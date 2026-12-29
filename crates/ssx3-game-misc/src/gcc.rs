@@ -139,11 +139,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00410F48),
-            fake_throw,
-            prev_cell(fake_throw),
-        );
+        hook(0x0041_0f48, fake_throw, prev_cell(fake_throw));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -154,7 +150,7 @@ mod tests {
     /// oracle) and a replay would run different code after the tail jump.
     fn throw_tail_via_slot(c: &mut Cpu, start: u32) {
         ssx3_ee_rt::prof::enter(c, start);
-        let port = ssx3_ee::get_override(start).expect("the throw tail has a slot");
+        let port = ssx3_game_base::ports::get(start).expect("the throw tail has a slot");
         port(c);
     }
 
@@ -173,7 +169,7 @@ mod tests {
         static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
             std::sync::OnceLock::new();
         TABLE.get_or_init(|| {
-            let mut table = ssx3_ee::FUNCTIONS.to_vec();
+            let mut table = ssx3_game_base::ports::ranges().to_vec();
             for (start, entry, f) in [
                 (
                     0x0041_2d08,

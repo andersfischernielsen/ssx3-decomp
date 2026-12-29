@@ -1249,83 +1249,43 @@ mod tests {
 
     /// Hook the gated fakes (once per process) and open this machine's gate.
     fn arm(c: &mut Cpu) {
+        hook(0x0020_2768, fake_vmeth, prev_cell(fake_vmeth));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_00202768),
-            fake_vmeth,
-            prev_cell(fake_vmeth),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022CD40),
+            0x0022_cd40,
             fake_section_man_init,
             prev_cell(fake_section_man_init),
         );
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0022_d278, fake_event_loaded, prev_cell(fake_event_loaded));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D278),
-            fake_event_loaded,
-            prev_cell(fake_event_loaded),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D478),
+            0x0022_d478,
             fake_request_activate,
             prev_cell(fake_request_activate),
         );
+        hook(0x0022_e288, fake_push_free, prev_cell(fake_push_free));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022E288),
-            fake_push_free,
-            prev_cell(fake_push_free),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231250),
+            0x0023_1250,
             fake_request_state,
             prev_cell(fake_request_state),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231278),
+            0x0023_1278,
             fake_request_overlay,
             prev_cell(fake_request_overlay),
         );
+        hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
+        hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
+        hook(0x0014_4bc0, fake_track, prev_cell(fake_track));
+        hook(0x0022_e180, fake_select_peak, prev_cell(fake_select_peak));
+        hook(0x002d_bf98, fake_fog_finish, prev_cell(fake_fog_finish));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-            fake_be_instance,
-            prev_cell(fake_be_instance),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-            fake_be_interface,
-            prev_cell(fake_be_interface),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BC0),
-            fake_track,
-            prev_cell(fake_track),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022E180),
-            fake_select_peak,
-            prev_cell(fake_select_peak),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DBF98),
-            fake_fog_finish,
-            prev_cell(fake_fog_finish),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2F98),
+            0x002e_2f98,
             fake_clear_sources,
             prev_cell(fake_clear_sources),
         );
+        hook(0x002e_2ff8, fake_add_sources, prev_cell(fake_add_sources));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2FF8),
-            fake_add_sources,
-            prev_cell(fake_add_sources),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E30D0),
+            0x002e_30d0,
             fake_render_flares,
             prev_cell(fake_render_flares),
         );

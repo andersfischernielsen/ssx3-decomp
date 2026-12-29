@@ -906,84 +906,43 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_get_be,
-                prev_cell(fake_get_be),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_get_interface,
                 prev_cell(fake_get_interface),
             );
+            hook(0x0014_4bc0, fake_track_record, prev_cell(fake_track_record));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BC0),
-                fake_track_record,
-                prev_cell(fake_track_record),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B1E8),
+                0x0028_b1e8,
                 fake_get_be_library,
                 prev_cell(fake_get_be_library),
             );
+            hook(0x0028_8ae0, fake_is_replay, prev_cell(fake_is_replay));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00288AE0),
-                fake_is_replay,
-                prev_cell(fake_is_replay),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002917B8),
+                0x0029_17b8,
                 fake_get_surface_bank,
                 prev_cell(fake_get_surface_bank),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00287968),
+                0x0028_7968,
                 fake_get_channel_gain,
                 prev_cell(fake_get_channel_gain),
             );
+            hook(0x0028_8a20, fake_get_listener, prev_cell(fake_get_listener));
+            hook(0x0029_06b8, fake_play_pushed, prev_cell(fake_play_pushed));
+            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
+            hook(0x002a_9988, fake_set_radius, prev_cell(fake_set_radius));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0014_06c8, fake_transform, prev_cell(fake_transform));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00288A20),
-                fake_get_listener,
-                prev_cell(fake_get_listener),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002906B8),
-                fake_play_pushed,
-                prev_cell(fake_play_pushed),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD5F0),
-                fake_stop_handle,
-                prev_cell(fake_stop_handle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A9988),
-                fake_set_radius,
-                prev_cell(fake_set_radius),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_transform,
-                prev_cell(fake_transform),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406F0),
+                0x0014_06f0,
                 fake_bone_transform,
                 prev_cell(fake_bone_transform),
             );
+            hook(0x0014_06f8, fake_has_bone, prev_cell(fake_has_bone));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406F8),
-                fake_has_bone,
-                prev_cell(fake_has_bone),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00287920),
+                0x0028_7920,
                 fake_get_channel_volume,
                 prev_cell(fake_get_channel_volume),
             );

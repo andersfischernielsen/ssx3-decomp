@@ -911,7 +911,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier`).
     const GATE: u32 = DATA + 0x2d30;
@@ -1124,53 +1123,29 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0035_da00, fake_save_body, prev_cell(fake_save_body));
+        hook(0x0031_77f0, fake_bxrand, prev_cell(fake_bxrand));
+        hook(0x0035_f218, fake_init, prev_cell(fake_init));
+        hook(0x0035_ed90, fake_translate, prev_cell(fake_translate));
+        hook(0x0035_e770, fake_get_pose, prev_cell(fake_get_pose));
+        hook(0x0035_d340, fake_integrate, prev_cell(fake_integrate));
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035DA00),
-            fake_save_body,
-            prev_cell(fake_save_body),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
-            fake_bxrand,
-            prev_cell(fake_bxrand),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0035F218),
-            fake_init,
-            prev_cell(fake_init),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035ED90),
-            fake_translate,
-            prev_cell(fake_translate),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035E770),
-            fake_get_pose,
-            prev_cell(fake_get_pose),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035D340),
-            fake_integrate,
-            prev_cell(fake_integrate),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035E248),
+            0x0035_e248,
             fake_update_inertia,
             prev_cell(fake_update_inertia),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035D288),
+            0x0035_d288,
             fake_update_momentum,
             prev_cell(fake_update_momentum),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035EDC8),
+            0x0035_edc8,
             fake_collide_world,
             prev_cell(fake_collide_world),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_0032C648),
+            0x0032_c648,
             fake_sphere_set_transform,
             prev_cell(fake_sphere_set_transform),
         );

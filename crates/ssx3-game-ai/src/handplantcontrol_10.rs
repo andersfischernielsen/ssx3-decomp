@@ -520,16 +520,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B2C0),
-            fake_init_table,
-            prev_cell(fake_init_table),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
+        hook(0x0011_b2c0, fake_init_table, prev_cell(fake_init_table));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         c.bus.write32(GATE, MAGIC);
     }
 

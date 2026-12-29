@@ -1506,71 +1506,23 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+        hook(0x0042_6b48, fake_bind_rpc, prev_cell(fake_bind_rpc));
+        hook(0x0040_0740, fake_mod_version, prev_cell(fake_mod_version));
+        hook(0x003f_f5e8, fake_init_rpc, prev_cell(fake_init_rpc));
+        hook(0x0042_5c60, fake_sce_printf, prev_cell(fake_sce_printf));
+        hook(0x0042_5638, fake_vprintf, prev_cell(fake_vprintf));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_mem_copy,
-            prev_cell(fake_mem_copy),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426B48),
-            fake_bind_rpc,
-            prev_cell(fake_bind_rpc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00400740),
-            fake_mod_version,
-            prev_cell(fake_mod_version),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FF5E8),
-            fake_init_rpc,
-            prev_cell(fake_init_rpc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425C60),
-            fake_sce_printf,
-            prev_cell(fake_sce_printf),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425638),
-            fake_vprintf,
-            prev_cell(fake_vprintf),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040E300),
+            0x0040_e300,
             fake_ieee754_fmodf,
             prev_cell(fake_ieee754_fmodf),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F9D0),
-            fake_isnanf,
-            prev_cell(fake_isnanf),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00413AF8),
-            fake_extendsfdf2,
-            prev_cell(fake_extendsfdf2),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F878),
-            fake_matherr,
-            prev_cell(fake_matherr),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FB8),
-            fake_getreent,
-            prev_cell(fake_getreent),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004127A8),
-            fake_truncdfsf2,
-            prev_cell(fake_truncdfsf2),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412500),
-            fake_cmpdf2,
-            prev_cell(fake_cmpdf2),
-        );
+        hook(0x0040_f9d0, fake_isnanf, prev_cell(fake_isnanf));
+        hook(0x0041_3af8, fake_extendsfdf2, prev_cell(fake_extendsfdf2));
+        hook(0x0040_f878, fake_matherr, prev_cell(fake_matherr));
+        hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
+        hook(0x0041_27a8, fake_truncdfsf2, prev_cell(fake_truncdfsf2));
+        hook(0x0041_2500, fake_cmpdf2, prev_cell(fake_cmpdf2));
         c.bus.write32(GATE, MAGIC);
     }
 

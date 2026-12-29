@@ -980,32 +980,24 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D32B8),
+            0x003d_32b8,
             fake_track_get_beat_pos,
             prev_cell(fake_track_get_beat_pos),
         );
+        hook(0x003d_5450, fake_select_map, prev_cell(fake_select_map));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D5450),
-            fake_select_map,
-            prev_cell(fake_select_map),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF608),
+            0x002a_f608,
             fake_plat_fade_volume,
             prev_cell(fake_plat_fade_volume),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF428),
+            0x002a_f428,
             fake_get_track_volume,
             prev_cell(fake_get_track_volume),
         );
+        hook(0x002a_f4b0, fake_get_aux_send, prev_cell(fake_get_aux_send));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF4B0),
-            fake_get_aux_send,
-            prev_cell(fake_get_aux_send),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF480),
+            0x002a_f480,
             fake_get_track_handle,
             prev_cell(fake_get_track_handle),
         );

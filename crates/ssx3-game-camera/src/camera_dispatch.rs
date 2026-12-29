@@ -283,7 +283,6 @@ pub(crate) mod tests {
     use ssx3_ee_rt::vu0::Src;
     use ssx3_game_base::camera_target::RiderCameraTarget;
     use ssx3_game_base::race::Rider;
-    use std::ptr::addr_of_mut;
 
     /// Fixture words, clear of everything the entries write.
     pub(crate) const GATE: u32 = DATA + 0x6a_0000;
@@ -443,7 +442,7 @@ pub(crate) mod tests {
                 callee(c, $target, $work);
             })*
             fn hook_fakes() {
-                $(fakes::hook(addr_of_mut!($shard::$slot), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)), $name, fakes::prev_cell($name));)*
             }
         };
     }

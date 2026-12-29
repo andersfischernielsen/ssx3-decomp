@@ -394,7 +394,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintnewrace_2`).
@@ -554,36 +553,28 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0014_5970, fake_get_instance, prev_cell(fake_get_instance));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145970),
-                fake_get_instance,
-                prev_cell(fake_get_instance),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00146E98),
+                0x0014_6e98,
                 fake_get_human_rider,
                 prev_cell(fake_get_human_rider),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147398),
+                0x0014_7398,
                 fake_get_character,
                 prev_cell(fake_get_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144C78),
+                0x0014_4c78,
                 fake_get_track_peak,
                 prev_cell(fake_get_track_peak),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00237CD8),
-                fake_game_rand,
-                prev_cell(fake_game_rand),
-            );
+            hook(0x0023_7cd8, fake_game_rand, prev_cell(fake_game_rand));
         });
     }
 

@@ -685,96 +685,24 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and open the gate / reset the
     /// per-machine pass journal.
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162568),
-            fake_162568,
-            prev_cell(fake_162568),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162998),
-            fake_162998,
-            prev_cell(fake_162998),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162A20),
-            fake_162a20,
-            prev_cell(fake_162a20),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162B80),
-            fake_162b80,
-            prev_cell(fake_162b80),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162C78),
-            fake_162c78,
-            prev_cell(fake_162c78),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00163010),
-            fake_163010,
-            prev_cell(fake_163010),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00163270),
-            fake_163270,
-            prev_cell(fake_163270),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001633B0),
-            fake_1633b0,
-            prev_cell(fake_1633b0),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00163450),
-            fake_163450,
-            prev_cell(fake_163450),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162B90),
-            fake_162b90,
-            prev_cell(fake_162b90),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001635F8),
-            fake_1635f8,
-            prev_cell(fake_1635f8),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00164878),
-            fake_164878,
-            prev_cell(fake_164878),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001646A0),
-            fake_1646a0,
-            prev_cell(fake_1646a0),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001641C0),
-            fake_1641c0,
-            prev_cell(fake_1641c0),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001643A8),
-            fake_1643a8,
-            prev_cell(fake_1643a8),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00165540),
-            fake_165540,
-            prev_cell(fake_165540),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162458),
-            fake_chase_dtor,
-            prev_cell(fake_chase_dtor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_00177650),
-            fake_static_init,
-            prev_cell(fake_static_init),
-        );
+        hook(0x0016_2568, fake_162568, prev_cell(fake_162568));
+        hook(0x0016_2998, fake_162998, prev_cell(fake_162998));
+        hook(0x0016_2a20, fake_162a20, prev_cell(fake_162a20));
+        hook(0x0016_2b80, fake_162b80, prev_cell(fake_162b80));
+        hook(0x0016_2c78, fake_162c78, prev_cell(fake_162c78));
+        hook(0x0016_3010, fake_163010, prev_cell(fake_163010));
+        hook(0x0016_3270, fake_163270, prev_cell(fake_163270));
+        hook(0x0016_33b0, fake_1633b0, prev_cell(fake_1633b0));
+        hook(0x0016_3450, fake_163450, prev_cell(fake_163450));
+        hook(0x0016_2b90, fake_162b90, prev_cell(fake_162b90));
+        hook(0x0016_35f8, fake_1635f8, prev_cell(fake_1635f8));
+        hook(0x0016_4878, fake_164878, prev_cell(fake_164878));
+        hook(0x0016_46a0, fake_1646a0, prev_cell(fake_1646a0));
+        hook(0x0016_41c0, fake_1641c0, prev_cell(fake_1641c0));
+        hook(0x0016_43a8, fake_1643a8, prev_cell(fake_1643a8));
+        hook(0x0016_5540, fake_165540, prev_cell(fake_165540));
+        hook(0x0016_2458, fake_chase_dtor, prev_cell(fake_chase_dtor));
+        hook(0x0017_7650, fake_static_init, prev_cell(fake_static_init));
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(PASS_N, 0);
     }

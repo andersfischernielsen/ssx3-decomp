@@ -343,7 +343,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fakes, fill, fresh};
     use ssx3_ee::s12;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP};
-    use std::ptr::addr_of_mut;
 
     const WAIT_FROM_SPR: u32 = 0x0038_f768;
     const GATE: u32 = DATA + 0x65_1000;
@@ -462,7 +461,11 @@ mod tests {
                     }
                     record_call(c, $target);
                 }
-                fakes::hook(addr_of_mut!(s12::$slot), $fake, fakes::prev_cell($fake));
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!(s12::$slot)),
+                    $fake,
+                    fakes::prev_cell($fake),
+                );
             }};
         }
         hook!(

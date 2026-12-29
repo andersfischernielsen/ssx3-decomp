@@ -983,7 +983,6 @@ mod tests {
     use ssx3_game_base::race::{Rider, RiderMetrix};
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::WScriptCacheEntry;
-    use std::ptr::addr_of_mut;
 
     const GP_WORLD: u32 = 0x16c8;
 
@@ -1324,12 +1323,12 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002370A0),
+                0x0023_70a0,
                 fake_input_sync_dtor,
                 prev_cell(fake_input_sync_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00242518),
+                0x0024_2518,
                 fake_occlusion_man_dtor,
                 prev_cell(fake_occlusion_man_dtor),
             );
@@ -1736,33 +1735,13 @@ mod tests {
     fn arm_load(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7e30, fake_alloc_named, prev_cell(fake_alloc_named));
+            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x0014_4bc0, fake_race_record, prev_cell(fake_race_record));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_alloc_named,
-                prev_cell(fake_alloc_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BC0),
-                fake_race_record,
-                prev_cell(fake_race_record),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D278),
+                0x0022_d278,
                 fake_section_loaded,
                 prev_cell(fake_section_loaded),
             );
@@ -1798,7 +1777,7 @@ mod tests {
                     0x0041_605c,
                     0x0041_6810,
                 ];
-                ssx3_ee::FUNCTIONS
+                ssx3_game_base::ports::ranges()
                     .iter()
                     .filter(|e| REAL.contains(&e.start))
                     .copied()

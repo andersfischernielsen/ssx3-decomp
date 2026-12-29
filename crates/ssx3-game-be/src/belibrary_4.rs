@@ -914,7 +914,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `belibrary_4`).
     const GATE: u32 = DATA + 0x3240;
@@ -1143,7 +1142,11 @@ mod tests {
         ONCE.call_once(|| {
             macro_rules! hook_fake {
                 ($slot:ident, $fake:ident) => {
-                    hook(addr_of_mut!(ssx3_ee::s01::$slot), $fake, prev_cell($fake));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::s01::$slot)),
+                        $fake,
+                        prev_cell($fake),
+                    );
                 };
             }
             hook_fake!(OVERRIDE_0014C6A0, fake_load_db);

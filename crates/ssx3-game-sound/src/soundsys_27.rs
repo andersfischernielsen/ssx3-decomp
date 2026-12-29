@@ -568,47 +568,31 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A78F8),
+                0x002a_78f8,
                 fake_ini_skip_whitespace,
                 prev_cell(fake_ini_skip_whitespace),
             );
+            hook(0x002a_78e0, fake_ini_get_char, prev_cell(fake_ini_get_char));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A78E0),
-                fake_ini_get_char,
-                prev_cell(fake_ini_get_char),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_002906B8),
+                0x0029_06b8,
                 fake_audio_play_pushed_sound,
                 prev_cell(fake_audio_play_pushed_sound),
             );
+            hook(0x003b_58a0, fake_snd_lock, prev_cell(fake_snd_lock));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58A0),
-                fake_snd_lock,
-                prev_cell(fake_snd_lock),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B8AB8),
+                0x003b_8ab8,
                 fake_snd_handle_is_done,
                 prev_cell(fake_snd_handle_is_done),
             );
+            hook(0x003b_58d8, fake_snd_unlock, prev_cell(fake_snd_unlock));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58D8),
-                fake_snd_unlock,
-                prev_cell(fake_snd_unlock),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD5F0),
+                0x002a_d5f0,
                 fake_bank_monitor_stop_handle,
                 prev_cell(fake_bank_monitor_stop_handle),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00287968),
+                0x0028_7968,
                 fake_get_channel_gain_ptr,
                 prev_cell(fake_get_channel_gain_ptr),
             );

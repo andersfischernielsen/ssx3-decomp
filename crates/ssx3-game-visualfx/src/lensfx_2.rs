@@ -1014,42 +1014,33 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EE010),
+                0x002e_e010,
                 fake_irradiance_ref_get_entry,
                 prev_cell(fake_irradiance_ref_get_entry),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EF0E8),
+                0x002e_f0e8,
                 fake_world_painter_get_irradiance_name0,
                 prev_cell(fake_world_painter_get_irradiance_name0),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EF140),
+                0x002e_f140,
                 fake_world_painter_get_irradiance_name1,
                 prev_cell(fake_world_painter_get_irradiance_name1),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EF198),
+                0x002e_f198,
                 fake_world_painter_get_irradiance_name2,
                 prev_cell(fake_world_painter_get_irradiance_name2),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038ABF8),
+                0x0038_abf8,
                 fake_irradiance_get_entry,
                 prev_cell(fake_irradiance_get_entry),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040DA10),
-                fake_logf,
-                prev_cell(fake_logf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D758),
-                fake_expf,
-                prev_cell(fake_expf),
-            );
+            hook(0x0040_da10, fake_logf, prev_cell(fake_logf));
+            hook(0x0040_d758, fake_expf, prev_cell(fake_expf));
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -729,7 +729,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `movieplayer`).
     const GATE: u32 = DATA + 0x4ae0;
@@ -1020,76 +1019,56 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0023_d570, fake_set_mode, prev_cell(fake_set_mode));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023D570),
-                fake_set_mode,
-                prev_cell(fake_set_mode),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023FB20),
+                0x0023_fb20,
                 fake_request_card_info,
                 prev_cell(fake_request_card_info),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00241FB0),
+                0x0024_1fb0,
                 fake_read_current_dir_info,
                 prev_cell(fake_read_current_dir_info),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023CDB0),
+                0x0023_cdb0,
                 fake_build_save_title,
                 prev_cell(fake_build_save_title),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00241D40),
+                0x0024_1d40,
                 fake_get_save_type_tag,
                 prev_cell(fake_get_save_type_tag),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00241AA0),
+                0x0024_1aa0,
                 fake_get_product_code,
                 prev_cell(fake_get_product_code),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2540),
+                0x002c_2540,
                 fake_ustr_from_ascii,
                 prev_cell(fake_ustr_from_ascii),
             );
+            hook(0x002c_26d0, fake_ustr_sprintf, prev_cell(fake_ustr_sprintf));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C26D0),
-                fake_ustr_sprintf,
-                prev_cell(fake_ustr_sprintf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00241CD8),
+                0x0024_1cd8,
                 fake_poll_card_status,
                 prev_cell(fake_poll_card_status),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023EB50),
+                0x0023_eb50,
                 fake_set_state_no_card,
                 prev_cell(fake_set_state_no_card),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00242050),
+                0x0024_2050,
                 fake_return_to_slot_state,
                 prev_cell(fake_return_to_slot_state),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DBDB0),
-                fake_ustr_cmp,
-                prev_cell(fake_ustr_cmp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C4480),
-                fake_card_script,
-                prev_cell(fake_card_script),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C6128),
-                fake_card_name,
-                prev_cell(fake_card_name),
-            );
+            hook(0x003d_bdb0, fake_ustr_cmp, prev_cell(fake_ustr_cmp));
+            hook(0x002c_4480, fake_card_script, prev_cell(fake_card_script));
+            hook(0x002c_6128, fake_card_name, prev_cell(fake_card_name));
         });
         c.bus.write32(GATE, MAGIC);
     }

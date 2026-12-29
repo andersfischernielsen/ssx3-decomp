@@ -520,7 +520,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv`
     /// row `boardwakefx_6`).
@@ -606,13 +605,9 @@ mod tests {
     }
 
     fn arm() {
+        hook(0x0014_0910, fake_get_position, prev_cell(fake_get_position));
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140910),
-            fake_get_position,
-            prev_cell(fake_get_position),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00312AA0),
+            0x0031_2aa0,
             fake_get_layer_anim_id,
             prev_cell(fake_get_layer_anim_id),
         );

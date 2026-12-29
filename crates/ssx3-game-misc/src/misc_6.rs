@@ -1722,41 +1722,13 @@ mod tests {
 
     fn arm_logf(c: &mut Cpu) {
         arm_gate(c);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040E550),
-            fake_ieee754_logf,
-            prev_cell(fake_ieee754_logf),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F9D0),
-            fake_isnanf,
-            prev_cell(fake_isnanf),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00413AF8),
-            fake_extendsfdf2,
-            prev_cell(fake_extendsfdf2),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00411F70),
-            fake_subdf3,
-            prev_cell(fake_subdf3),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FB8),
-            fake_getreent,
-            prev_cell(fake_getreent),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F878),
-            fake_matherr,
-            prev_cell(fake_matherr),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004127A8),
-            fake_truncdfsf2,
-            prev_cell(fake_truncdfsf2),
-        );
+        hook(0x0040_e550, fake_ieee754_logf, prev_cell(fake_ieee754_logf));
+        hook(0x0040_f9d0, fake_isnanf, prev_cell(fake_isnanf));
+        hook(0x0041_3af8, fake_extendsfdf2, prev_cell(fake_extendsfdf2));
+        hook(0x0041_1f70, fake_subdf3, prev_cell(fake_subdf3));
+        hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
+        hook(0x0040_f878, fake_matherr, prev_cell(fake_matherr));
+        hook(0x0041_27a8, fake_truncdfsf2, prev_cell(fake_truncdfsf2));
     }
 
     fn old_logf(c: &mut Cpu) {
@@ -1998,17 +1970,17 @@ mod tests {
     fn arm_race(c: &mut Cpu) {
         arm_gate(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012A250),
+            0x0012_a250,
             fake_ai_all_players_finished,
             prev_cell(fake_ai_all_players_finished),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_00113B10),
+            0x0011_3b10,
             fake_ai_set_race_state,
             prev_cell(fake_ai_set_race_state),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231250),
+            0x0023_1250,
             fake_game_module_request_state,
             prev_cell(fake_game_module_request_state),
         );
@@ -2119,7 +2091,7 @@ mod tests {
     fn arm_hud(c: &mut Cpu) {
         arm_gate(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0021EA00),
+            0x0021_ea00,
             fake_hud_panel_segment,
             prev_cell(fake_hud_panel_segment),
         );
@@ -2246,7 +2218,7 @@ mod tests {
     fn arm_light(c: &mut Cpu) {
         arm_gate(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F5400),
+            0x002f_5400,
             fake_get_instance_lighting,
             prev_cell(fake_get_instance_lighting),
         );
@@ -2326,7 +2298,7 @@ mod tests {
     fn arm_track(c: &mut Cpu) {
         arm_gate(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF6C0),
+            0x002a_f6c0,
             fake_plat_set_volume,
             prev_cell(fake_plat_set_volume),
         );
@@ -2457,17 +2429,17 @@ mod tests {
     fn arm_stream(c: &mut Cpu) {
         arm_gate(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
+            0x003e_5700,
             fake_ea_mutex_lock,
             prev_cell(fake_ea_mutex_lock),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
+            0x003e_5760,
             fake_ea_mutex_unlock,
             prev_cell(fake_ea_mutex_unlock),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DCFC0),
+            0x003d_cfc0,
             fake_ea_file_set_request_priority,
             prev_cell(fake_ea_file_set_request_priority),
         );
@@ -2678,41 +2650,13 @@ mod tests {
 
     fn arm_meter(c: &mut Cpu) {
         arm_gate(c);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E91F8),
-            mb_get_pos,
-            prev_cell(mb_get_pos),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E9220),
-            mb_get_size,
-            prev_cell(mb_get_size),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E9290),
-            mb_get_scale,
-            prev_cell(mb_get_scale),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001F10F8),
-            mb_align,
-            prev_cell(mb_align),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0021E750),
-            mb_align_x,
-            prev_cell(mb_align_x),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0021E7A8),
-            mb_align_y,
-            prev_cell(mb_align_y),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391CB0),
-            mb_draw_prims,
-            prev_cell(mb_draw_prims),
-        );
+        hook(0x001e_91f8, mb_get_pos, prev_cell(mb_get_pos));
+        hook(0x001e_9220, mb_get_size, prev_cell(mb_get_size));
+        hook(0x001e_9290, mb_get_scale, prev_cell(mb_get_scale));
+        hook(0x001f_10f8, mb_align, prev_cell(mb_align));
+        hook(0x0021_e750, mb_align_x, prev_cell(mb_align_x));
+        hook(0x0021_e7a8, mb_align_y, prev_cell(mb_align_y));
+        hook(0x0039_1cb0, mb_draw_prims, prev_cell(mb_draw_prims));
     }
 
     fn mb_setup(c: &mut Cpu, seed: u32) {
@@ -2893,7 +2837,6 @@ mod approach_jump_tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x4a40;
     const MAGIC: u32 = 0x5e43_0c01;
@@ -2996,44 +2939,15 @@ mod approach_jump_tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-            fake_query,
-            prev_cell(fake_query),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026AB20),
-            fake_point_at,
-            prev_cell(fake_point_at),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100680),
-            fake_follow,
-            prev_cell(fake_follow),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010BFA8),
-            fake_plan,
-            prev_cell(fake_plan),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010C140),
-            fake_crouch,
-            prev_cell(fake_crouch),
-        );
+        hook(0x0014_06c0, fake_query, prev_cell(fake_query));
+        hook(0x0026_ab20, fake_point_at, prev_cell(fake_point_at));
+        hook(0x0010_0680, fake_follow, prev_cell(fake_follow));
+        hook(0x0010_bfa8, fake_plan, prev_cell(fake_plan));
+        hook(0x0010_c140, fake_crouch, prev_cell(fake_crouch));
         for (slot, f) in [
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010B980),
-                fake_find_jump_marker as fn(&mut Cpu),
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100610),
-                fake_get_steer_target,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100348),
-                fake_compute_steer,
-            ),
+            (0x0010_b980, fake_find_jump_marker as fn(&mut Cpu)),
+            (0x0010_0610, fake_get_steer_target),
+            (0x0010_0348, fake_compute_steer),
         ] {
             hook(slot, f, prev_cell(f));
         }
@@ -3271,7 +3185,7 @@ mod probe_rail_tests {
             let dir = DATA + 0x7100;
             c.bus.write64(RESULT, 0);
             fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00334680),
+                0x0033_4680,
                 fold_nearest_rail,
                 fakes::prev_cell(fold_nearest_rail),
             );
@@ -3363,7 +3277,6 @@ mod release_chunk_tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
     const GATE: u32 = DATA + 0x4e80;
@@ -3393,7 +3306,7 @@ mod release_chunk_tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );

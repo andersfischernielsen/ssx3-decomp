@@ -1079,7 +1079,6 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::lens::LensViews;
     use ssx3_game_base::vbase::VbPtr;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardwakefx_3`).
@@ -1275,31 +1274,11 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
-                fake_spawn_at,
-                prev_cell(fake_spawn_at),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311AE8),
-                fake_get_layer,
-                prev_cell(fake_get_layer),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EE6F0),
-                fake_weather,
-                prev_cell(fake_weather),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F4118),
-                fake_splash,
-                prev_cell(fake_splash),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
+            hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
+            hook(0x0031_1ae8, fake_get_layer, prev_cell(fake_get_layer));
+            hook(0x002e_e6f0, fake_weather, prev_cell(fake_weather));
+            hook(0x002f_4118, fake_splash, prev_cell(fake_splash));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         });
     }
 

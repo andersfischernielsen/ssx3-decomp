@@ -832,77 +832,36 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
+            hook(0x0037_14b8, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_rider_ctor,
-                prev_cell(fake_rider_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003714B8),
-                fake_emitter_ctor,
-                prev_cell(fake_emitter_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F7A68),
+                0x002f_7a68,
                 fake_board_spark_emitter_ctor,
                 prev_cell(fake_board_spark_emitter_ctor),
             );
+            hook(0x0036_ccb8, fake_gfx_config, prev_cell(fake_gfx_config));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036CCB8),
-                fake_gfx_config,
-                prev_cell(fake_gfx_config),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036CBF8),
+                0x0036_cbf8,
                 fake_gfx_set_flags,
                 prev_cell(fake_gfx_set_flags),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036CE00),
+                0x0036_ce00,
                 fake_gfx_set_scale,
                 prev_cell(fake_gfx_set_scale),
             );
+            hook(0x0036_ce28, fake_gfx_set_fade, prev_cell(fake_gfx_set_fade));
+            hook(0x0036_d008, fake_gfx_setup, prev_cell(fake_gfx_setup));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036CE28),
-                fake_gfx_set_fade,
-                prev_cell(fake_gfx_set_fade),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036D008),
-                fake_gfx_setup,
-                prev_cell(fake_gfx_setup),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036D3D8),
+                0x0036_d3d8,
                 fake_gfx_set_alpha,
                 prev_cell(fake_gfx_set_alpha),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DAA78),
-                fake_reset,
-                prev_cell(fake_reset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B978),
-                fake_rider_dtor,
-                prev_cell(fake_rider_dtor),
-            );
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x002d_aa78, fake_reset, prev_cell(fake_reset));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
         });
         c.bus.write32(GATE, MAGIC);
     }

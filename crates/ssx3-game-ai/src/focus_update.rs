@@ -720,26 +720,10 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A310),
-            fake_query,
-            prev_cell(fake_query),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A3A0),
-            fake_enter,
-            prev_cell(fake_enter),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A460),
-            fake_leave,
-            prev_cell(fake_leave),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_001298C8),
-            fake_fc,
-            prev_cell(fake_fc),
-        );
+        hook(0x0030_a310, fake_query, prev_cell(fake_query));
+        hook(0x0030_a3a0, fake_enter, prev_cell(fake_enter));
+        hook(0x0030_a460, fake_leave, prev_cell(fake_leave));
+        hook(0x0012_98c8, fake_fc, prev_cell(fake_fc));
         c.bus.write32(GATE_WORD, MAGIC);
     }
 

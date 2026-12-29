@@ -132,7 +132,6 @@ mod tests {
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     /// The gate word of the fakes (the real callees run while it is off) and its magic.
@@ -245,16 +244,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-            fake_strlen,
-            &PREV_STRLEN,
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            fake_memcpy,
-            &PREV_MEMCPY,
-        );
+        hook(0x0041_6810, fake_strlen, &PREV_STRLEN);
+        hook(0x0041_605c, fake_memcpy, &PREV_MEMCPY);
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -761,7 +761,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GET_HUMAN_RIDER: u32 = 0x0014_6e98;
     const GET_OVERALL: u32 = 0x0014_8950;
@@ -1255,7 +1254,7 @@ mod tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }

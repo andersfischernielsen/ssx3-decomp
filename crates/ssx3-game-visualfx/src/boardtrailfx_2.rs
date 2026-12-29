@@ -1119,37 +1119,12 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
-                fake_main_state,
-                prev_cell(fake_main_state),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00312AA0),
-                fake_anim_state,
-                prev_cell(fake_anim_state),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C228),
-                fake_blend,
-                prev_cell(fake_blend),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C040),
-                fake_index,
-                prev_cell(fake_index),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311B20),
-                fake_sequence,
-                prev_cell(fake_sequence),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001446A0),
-                fake_event_flags,
-                prev_cell(fake_event_flags),
-            );
+            hook(0x0011_fe98, fake_main_state, prev_cell(fake_main_state));
+            hook(0x0031_2aa0, fake_anim_state, prev_cell(fake_anim_state));
+            hook(0x0031_c228, fake_blend, prev_cell(fake_blend));
+            hook(0x0031_c040, fake_index, prev_cell(fake_index));
+            hook(0x0031_1b20, fake_sequence, prev_cell(fake_sequence));
+            hook(0x0014_46a0, fake_event_flags, prev_cell(fake_event_flags));
         });
     }
 

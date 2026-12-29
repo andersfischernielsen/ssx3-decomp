@@ -1177,7 +1177,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_21`).
     const GATE: u32 = DATA + 0x4a50;
@@ -1357,51 +1356,23 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x002d_2510, fake_read_u32, prev_cell(fake_read_u32));
+            hook(0x002d_2790, fake_read_u8, prev_cell(fake_read_u8));
+            hook(0x0041_86c8, fake_vsprintf, prev_cell(fake_vsprintf));
+            hook(0x003e_5d30, fake_debug_printf, prev_cell(fake_debug_printf));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D2510),
-                fake_read_u32,
-                prev_cell(fake_read_u32),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D2790),
-                fake_read_u8,
-                prev_cell(fake_read_u8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004186C8),
-                fake_vsprintf,
-                prev_cell(fake_vsprintf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5D30),
-                fake_debug_printf,
-                prev_cell(fake_debug_printf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                0x0031_7d70,
                 fake_mem_alloc_named,
                 prev_cell(fake_mem_alloc_named),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_named,
                 prev_cell(fake_operator_new_named),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319CC8),
-                fake_report_stats,
-                prev_cell(fake_report_stats),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-                fake_mutex_lock,
-                prev_cell(fake_mutex_lock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-                fake_mutex_unlock,
-                prev_cell(fake_mutex_unlock),
-            );
+            hook(0x0031_9cc8, fake_report_stats, prev_cell(fake_report_stats));
+            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
+            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
         });
     }
 

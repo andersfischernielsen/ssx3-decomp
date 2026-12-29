@@ -91,10 +91,10 @@ pub fn install() {
 }
 
 fn chain(addr: u32, f: ssx3_ee_rt::funcs::GuestFn, prev: &Prev) {
-    let was = ssx3_ee::get_override(addr).expect("career guard: no function to wrap");
+    let was = ssx3_game_base::ports::get(addr).expect("career guard: no function to wrap");
     prev.set_for_host(was);
     assert!(
-        ssx3_ee::set_override(addr, f),
+        ssx3_game_base::ports::set(addr, f),
         "career guard: {addr:#x} has no override slot (hookable.txt)"
     );
 }
@@ -602,7 +602,7 @@ pub(crate) mod tests {
         // `self`, but on the fixture's data (fake interfaces, hash-word event
         // ids) one of them can still scribble on the place word (seed 12).
         crate::difftest::fakes::hook(
-            std::ptr::addr_of_mut!(s01::OVERRIDE_0014DC80),
+            0x0014_dc80,
             watch_get_be,
             crate::difftest::fakes::prev_cell(watch_get_be),
         );

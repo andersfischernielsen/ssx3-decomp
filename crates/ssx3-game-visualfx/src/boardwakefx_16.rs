@@ -921,37 +921,24 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_rider_ctor,
-                prev_cell(fake_rider_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_named,
                 prev_cell(fake_operator_new_named),
             );
+            hook(0x0037_14b8, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003714B8),
-                fake_emitter_ctor,
-                prev_cell(fake_emitter_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E26B8),
+                0x002e_26b8,
                 fake_configure_for_rider,
                 prev_cell(fake_configure_for_rider),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DF448),
+                0x002d_f448,
                 fake_setup_emitters,
                 prev_cell(fake_setup_emitters),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DF3B0),
-                fake_spray_reset,
-                prev_cell(fake_spray_reset),
-            );
+            hook(0x002d_f3b0, fake_spray_reset, prev_cell(fake_spray_reset));
         });
         c.bus.write32(GATE, MAGIC);
     }

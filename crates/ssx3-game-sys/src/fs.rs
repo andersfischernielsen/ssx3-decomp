@@ -1325,24 +1325,24 @@ mod tests {
     gated!(f_flush, g::f_00426358__generated, 0x0042_6358, nothing);
 
     fn install() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 17] = [
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00426D18), f_rpc),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00427498), f_alloc),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00427520), f_get),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00427C98), f_rebind),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00427A90), f_fsinit),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_0042C078), f_dintr),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_0042C0C0), f_eintr),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00426B48), f_bind),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00426408), f_initrpc),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00426020), f_addcmd),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_0041605C), f_memcpy),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00428E18), f_path),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00427988), f_lock),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_004279B8), f_unlock),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00427938), f_semainit),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00427438), f_fdsema),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_00426358), f_flush),
+        let slots: [(u32, fn(&mut Cpu)); 17] = [
+            (0x0042_6d18, f_rpc),
+            (0x0042_7498, f_alloc),
+            (0x0042_7520, f_get),
+            (0x0042_7c98, f_rebind),
+            (0x0042_7a90, f_fsinit),
+            (0x0042_c078, f_dintr),
+            (0x0042_c0c0, f_eintr),
+            (0x0042_6b48, f_bind),
+            (0x0042_6408, f_initrpc),
+            (0x0042_6020, f_addcmd),
+            (0x0041_605c, f_memcpy),
+            (0x0042_8e18, f_path),
+            (0x0042_7988, f_lock),
+            (0x0042_79b8, f_unlock),
+            (0x0042_7938, f_semainit),
+            (0x0042_7438, f_fdsema),
+            (0x0042_6358, f_flush),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

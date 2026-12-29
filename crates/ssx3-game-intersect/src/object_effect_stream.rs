@@ -281,7 +281,7 @@ mod tests {
     // machine.
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026EB48),
+            0x0026_eb48,
             fake_read_object_ref,
             prev_cell(fake_read_object_ref),
         );

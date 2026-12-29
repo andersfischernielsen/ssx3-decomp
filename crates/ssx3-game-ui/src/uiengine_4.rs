@@ -334,7 +334,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uiengine_4`).
     const GATE: u32 = DATA + 0x4030;
@@ -518,22 +517,18 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FF50),
+                0x0039_ff50,
                 fake_get_state_data,
                 prev_cell(fake_get_state_data),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FF78),
+                0x0039_ff78,
                 fake_get_event_thread,
                 prev_cell(fake_get_event_thread),
             );
+            hook(0x0039_c870, fake_start_thread, prev_cell(fake_start_thread));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C870),
-                fake_start_thread,
-                prev_cell(fake_start_thread),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0318),
+                0x003a_0318,
                 fake_get_user_data,
                 prev_cell(fake_get_user_data),
             );

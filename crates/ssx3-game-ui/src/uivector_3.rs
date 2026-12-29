@@ -2038,7 +2038,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -2228,15 +2228,15 @@ mod tests {
     fn with_generated_fragments(c: &mut Cpu, fragments: &[u32], old: fn(&mut Cpu)) {
         let saved: Vec<(u32, fn(&mut Cpu))> = fragments
             .iter()
-            .map(|&at| (at, ssx3_ee::get_override(at).expect("fragment slot")))
+            .map(|&at| (at, ssx3_game_base::ports::get(at).expect("fragment slot")))
             .collect();
         for &at in fragments {
             let body = ssx3_ee::generated_body(at).expect("fragment body");
-            assert!(ssx3_ee::set_override(at, body));
+            assert!(ssx3_game_base::ports::set(at, body));
         }
         old(c);
         for (at, f) in saved {
-            assert!(ssx3_ee::set_override(at, f));
+            assert!(ssx3_game_base::ports::set(at, f));
         }
     }
 

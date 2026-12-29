@@ -655,37 +655,20 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
+            hook(0x002a_dde0, fake_kill_timers, prev_cell(fake_kill_timers));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD5F0),
-                fake_stop_handle,
-                prev_cell(fake_stop_handle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADDE0),
-                fake_kill_timers,
-                prev_cell(fake_kill_timers),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00288AE0),
+                0x0028_8ae0,
                 fake_is_replay_playing,
                 prev_cell(fake_is_replay_playing),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00287968),
+                0x0028_7968,
                 fake_get_channel_gain,
                 prev_cell(fake_get_channel_gain),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002906B8),
-                fake_play_pushed,
-                prev_cell(fake_play_pushed),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
+            hook(0x0029_06b8, fake_play_pushed, prev_cell(fake_play_pushed));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         });
         put32(c, GATE, MAGIC);
     }

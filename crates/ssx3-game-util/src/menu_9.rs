@@ -1589,8 +1589,8 @@ mod tests {
     macro_rules! slots {
         ($(($m:ident, $slot:ident, $f:ident)),* $(,)?) => {
             fn arm(c: &mut Cpu) {
-                let slots: Vec<(*mut fn(&mut Cpu), fn(&mut Cpu))> = vec![
-                    $((std::ptr::addr_of_mut!(ssx3_ee::$m::$slot), $f as fn(&mut Cpu))),*
+                let slots: Vec<(u32, fn(&mut Cpu))> = vec![
+                    $((ssx3_game_base::ports::named(stringify!(ssx3_ee::$m::$slot)), $f as fn(&mut Cpu))),*
                 ];
                 for (slot, f) in slots {
                     hook(slot, f, prev_cell(f));

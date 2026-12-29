@@ -797,7 +797,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row ssxaudio_2).
     const GATE: u32 = DATA + 0x2540;
@@ -1015,7 +1014,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! hook_fake {
             ($slot:path, $fake:ident) => {
-                hook(addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    prev_cell($fake),
+                );
             };
         }
         hook_fake!(ee::s07::OVERRIDE_0028B1C0, fake_get_app);

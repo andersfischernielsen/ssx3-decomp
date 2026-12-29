@@ -411,7 +411,7 @@ mod tests {
         c.pc = GATHER_ALL;
         elf_image(c);
         put_margins(c);
-        let slot = std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00360A10);
+        let slot = 0x0036_0a10;
         hook(slot, fake_has_box, prev_cell(fake_has_box));
         c.bus.write32(GATE, MAGIC);
         let levels = 1 + (seed % 2) as i32;

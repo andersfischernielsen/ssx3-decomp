@@ -232,7 +232,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, RA as FIXTURE_RA, Rng, fresh};
     use ssx3_ee_rt::cpu::reg::SP as SP_REG;
-    use std::ptr::addr_of_mut;
 
     /// The gate word of the fakes (the real pushes run while it is off) and its magic.
     const GATE: u32 = DATA + 0x82c0;
@@ -309,41 +308,13 @@ mod tests {
 
     /// Hooks the fakes, opens the gate and names the call that unwinds.
     fn arm(c: &mut Cpu, unwind_at: u32) {
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320488),
-            fake8,
-            prev_cell(fake8),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320498),
-            fake16,
-            prev_cell(fake16),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003204A8),
-            fake32,
-            prev_cell(fake32),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003204B8),
-            fake64,
-            prev_cell(fake64),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003204D0),
-            fake128,
-            prev_cell(fake128),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003204E8),
-            fake256,
-            prev_cell(fake256),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320500),
-            fake512,
-            prev_cell(fake512),
-        );
+        hook(0x0032_0488, fake8, prev_cell(fake8));
+        hook(0x0032_0498, fake16, prev_cell(fake16));
+        hook(0x0032_04a8, fake32, prev_cell(fake32));
+        hook(0x0032_04b8, fake64, prev_cell(fake64));
+        hook(0x0032_04d0, fake128, prev_cell(fake128));
+        hook(0x0032_04e8, fake256, prev_cell(fake256));
+        hook(0x0032_0500, fake512, prev_cell(fake512));
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, unwind_at);

@@ -687,7 +687,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row
@@ -822,11 +821,7 @@ mod tests {
                 let mut r = prepare(c, seed, 0x003b_2a68);
                 elf_image(c);
                 crate::difftest::put_c_str(c, 0x0049_56b0, "SHP%dx%dx%d");
-                hook(
-                    addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B2B68),
-                    fake_create_hook,
-                    &PREV_CREATE_HOOK,
-                );
+                hook(0x003b_2b68, fake_create_hook, &PREV_CREATE_HOOK);
                 c.bus.write32(GATE, 0);
                 c.bus.write32(GATE_CREATE, MAGIC);
                 c.bus.write32(SHP_ALLOC_HOOK_SLOT, 0x003b_2b68);
@@ -899,11 +894,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x003b_27c8);
                 elf_image(c);
-                hook(
-                    addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                    fake_mem_set,
-                    &PREV_MEM_SET,
-                );
+                hook(0x003e_6448, fake_mem_set, &PREV_MEM_SET);
                 let keep = seed % 5 == 2;
                 c.bus.write32(GATE, if keep { MAGIC } else { 0 });
                 c.bus

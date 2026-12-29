@@ -421,7 +421,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row ssxaudio_4).
     const GATE: u32 = DATA + 0x2560;
@@ -533,7 +532,7 @@ mod tests {
                 }
             )*
             fn arm_generic() {
-                $( hook(addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
             }
         };
     }
@@ -619,26 +618,14 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         arm_generic();
+        hook(0x002c_0a58, fake_world_query, prev_cell(fake_world_query));
         hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002C0A58),
-            fake_world_query,
-            prev_cell(fake_world_query),
-        );
-        hook(
-            addr_of_mut!(ee::s01::OVERRIDE_00145D38),
+            0x0014_5d38,
             fake_new_player_flag,
             prev_cell(fake_new_player_flag),
         );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_0028CF98),
-            fake_play_music,
-            prev_cell(fake_play_music),
-        );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_00289650),
-            fake_virtual,
-            prev_cell(fake_virtual),
-        );
+        hook(0x0028_cf98, fake_play_music, prev_cell(fake_play_music));
+        hook(0x0028_9650, fake_virtual, prev_cell(fake_virtual));
         c.bus.write32(GATE, MAGIC);
     }
 

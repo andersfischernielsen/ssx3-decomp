@@ -232,7 +232,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
     const GATE: u32 = DATA + 0x4ea0;
@@ -275,7 +274,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );

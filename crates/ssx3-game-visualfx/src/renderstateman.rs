@@ -1093,14 +1093,13 @@ mod tests {
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+            0x0011_fe98,
             fake_rider_main_state,
             prev_cell(fake_rider_main_state),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_001298C8),
+            0x0012_98c8,
             fake_ai_frame_counter,
             prev_cell(fake_ai_frame_counter),
         );

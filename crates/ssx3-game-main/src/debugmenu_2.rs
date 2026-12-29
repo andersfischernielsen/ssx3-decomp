@@ -601,54 +601,53 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CA280),
+                0x002c_a280,
                 fake_menu_sys_item_dtor,
                 prev_cell(fake_menu_sys_item_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA80),
+                0x002c_aa80,
                 fake_menu_sys_page_dtor,
                 prev_cell(fake_menu_sys_page_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA58),
+                0x002c_aa58,
                 fake_menu_sys_page_ctor,
                 prev_cell(fake_menu_sys_page_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD2A0),
+                0x002c_d2a0,
                 fake_menu_sys_label_item_ctor,
                 prev_cell(fake_menu_sys_label_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD350),
+                0x002c_d350,
                 fake_menu_sys_spacer_item_ctor,
                 prev_cell(fake_menu_sys_spacer_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CCCC8),
+                0x002c_ccc8,
                 fake_menu_sys_submenu_item_ctor,
                 prev_cell(fake_menu_sys_submenu_item_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CBCC8),
+                0x002c_bcc8,
                 fake_menu_sys_page_insert_item,
                 prev_cell(fake_menu_sys_page_insert_item),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CBF60),
+                0x002c_bf60,
                 fake_menu_sys_page_on_activate,
                 prev_cell(fake_menu_sys_page_on_activate),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CBFD0),
+                0x002c_bfd0,
                 fake_menu_sys_page_on_deactivate,
                 prev_cell(fake_menu_sys_page_on_deactivate),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00250CB0),
+                0x0025_0cb0,
                 fake_ai_visual_effects_menus_static_init_destroy,
                 prev_cell(fake_ai_visual_effects_menus_static_init_destroy),
             );

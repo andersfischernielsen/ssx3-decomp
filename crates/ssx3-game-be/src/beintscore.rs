@@ -1442,104 +1442,71 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0015_49e8, fake_score_v02, prev_cell(fake_score_v02));
+            hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
+            hook(0x0014_a0e0, fake_get_profile, prev_cell(fake_get_profile));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001549E8),
-                fake_score_v02,
-                prev_cell(fake_score_v02),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_mem_fill,
-                prev_cell(fake_mem_fill),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
-                fake_get_profile,
-                prev_cell(fake_get_profile),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_character,
                 prev_cell(fake_get_character),
             );
+            hook(0x0014_dc80, fake_get_instance, prev_cell(fake_get_instance));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_get_instance,
-                prev_cell(fake_get_instance),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_get_interface,
                 prev_cell(fake_get_interface),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014AB20),
+                0x0014_ab20,
                 fake_high_score_table,
                 prev_cell(fake_high_score_table),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00154A58),
+                0x0015_4a58,
                 fake_update_best_stats,
                 prev_cell(fake_update_best_stats),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001557E0),
+                0x0015_57e0,
                 fake_can_submit_score,
                 prev_cell(fake_can_submit_score),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00155420),
+                0x0015_5420,
                 fake_update_records,
                 prev_cell(fake_update_records),
             );
+            hook(0x0014_f810, fake_handicap, prev_cell(fake_handicap));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F810),
-                fake_handicap,
-                prev_cell(fake_handicap),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00152398),
+                0x0015_2398,
                 fake_get_event_record,
                 prev_cell(fake_get_event_record),
             );
+            hook(0x0014_7170, fake_get_name, prev_cell(fake_get_name));
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147170),
-                fake_get_name,
-                prev_cell(fake_get_name),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00152460),
+                0x0015_2460,
                 fake_record_char_profile,
                 prev_cell(fake_record_char_profile),
             );
+            hook(0x0014_56a0, fake_event_target, prev_cell(fake_event_target));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001456A0),
-                fake_event_target,
-                prev_cell(fake_event_target),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E25D8),
+                0x001e_25d8,
                 fake_event_callback_a,
                 prev_cell(fake_event_callback_a),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E1EB8),
+                0x001e_1eb8,
                 fake_event_callback_b,
                 prev_cell(fake_event_callback_b),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E1550),
+                0x001e_1550,
                 fake_event_callback_c,
                 prev_cell(fake_event_callback_c),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001591E8),
+                0x0015_91e8,
                 fake_on_event_result,
                 prev_cell(fake_on_event_result),
             );

@@ -850,7 +850,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1496,11 +1496,7 @@ mod name_tests {
                 c.pc = 0x0025_f1e0;
                 fakes::machine(c, seed, 0x5e21_0f1e_0000, 0);
                 c.hooks.miss = fakes::fake_call;
-                hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE560),
-                    fake_get_at,
-                    prev_cell(fake_get_at),
-                );
+                hook(0x003e_e560, fake_get_at, prev_cell(fake_get_at));
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(LOBBY, if seed % 10 == 0 { 0 } else { 1 });
                 c.bus.write32(LOBBY + L_ROOM_LIST, 0x1234_5678);

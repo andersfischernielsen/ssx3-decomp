@@ -1336,11 +1336,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311318),
-                fake_sample,
-                prev_cell(fake_sample),
-            );
+            hook(0x0031_1318, fake_sample, prev_cell(fake_sample));
         });
         c.bus.write32(GATE, MAGIC);
     }

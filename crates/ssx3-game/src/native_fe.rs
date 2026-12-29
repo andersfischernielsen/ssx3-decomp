@@ -21,7 +21,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee_rt::cpu::reg::V0;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f0a0;
     const MAGIC: u32 = 0xfe12_0001;
@@ -46,11 +45,7 @@ mod tests {
 
     #[test]
     fn render_preserves_return_address_but_not_unwind_state() {
-        fakes::hook(
-            addr_of_mut!(crate::ssx3_ee::s13::OVERRIDE_00397840),
-            first_screen,
-            fakes::prev_cell(first_screen),
-        );
+        fakes::hook(0x0039_7840, first_screen, fakes::prev_cell(first_screen));
         for unwind in [false, true] {
             let mut c = difftest::fresh();
             let return_address = 0x1234_5678;

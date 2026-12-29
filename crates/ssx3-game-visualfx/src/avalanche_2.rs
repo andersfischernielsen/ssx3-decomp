@@ -935,42 +935,26 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D8EA8),
+                0x002d_8ea8,
                 fake_render_active,
                 prev_cell(fake_render_active),
             );
+            hook(0x002d_96e0, fake_bake_all, prev_cell(fake_bake_all));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D96E0),
-                fake_bake_all,
-                prev_cell(fake_bake_all),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DA028),
+                0x002d_a028,
                 fake_apply_history_data,
                 prev_cell(fake_apply_history_data),
             );
+            hook(0x002d_97a8, fake_start, prev_cell(fake_start));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D97A8),
-                fake_start,
-                prev_cell(fake_start),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D7EF8),
+                0x002d_7ef8,
                 fake_update_active,
                 prev_cell(fake_update_active),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x002d_8a00, fake_debug_draw, prev_cell(fake_debug_draw));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D8A00),
-                fake_debug_draw,
-                prev_cell(fake_debug_draw),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371688),
+                0x0037_1688,
                 fake_emitter_render,
                 prev_cell(fake_emitter_render),
             );

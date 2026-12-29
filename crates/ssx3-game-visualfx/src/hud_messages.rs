@@ -146,7 +146,7 @@ mod tests {
 
     fn arm_with_lanes() {
         arm();
-        let slot = std::ptr::addr_of_mut!(s15::OVERRIDE_00417828);
+        let slot = 0x0041_7828;
         hook(slot, sprintf_with_lanes, prev_cell(sprintf_with_lanes));
     }
 

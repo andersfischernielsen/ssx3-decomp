@@ -3163,7 +3163,6 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x017c_0000;
     const GATE: u32 = 0x017c_f000;
@@ -3307,7 +3306,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -3857,7 +3856,7 @@ mod tests {
 
             fn install_extra_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -4106,16 +4105,8 @@ mod tests {
     }
 
     fn install_hand_fakes() {
-        fakes::hook(
-            addr_of_mut!(ee::s12::OVERRIDE_003921F0),
-            fake_003921f0,
-            fakes::prev_cell(fake_003921f0),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s06::OVERRIDE_00241710),
-            fake_00241710,
-            fakes::prev_cell(fake_00241710),
-        );
+        fakes::hook(0x0039_21f0, fake_003921f0, fakes::prev_cell(fake_003921f0));
+        fakes::hook(0x0024_1710, fake_00241710, fakes::prev_cell(fake_00241710));
     }
 
     /// The floats the fake float getters answer with (PS2-valid: no NaN or infinity).

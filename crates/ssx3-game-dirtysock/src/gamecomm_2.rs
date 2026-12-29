@@ -1233,85 +1233,84 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002579C8),
+                0x0025_79c8,
                 fake_2579c8,
                 prev_cell(fake_2579c8),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255E40),
+                0x0025_5e40,
                 fake_255e40,
                 prev_cell(fake_255e40),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257678),
+                0x0025_7678,
                 fake_257678,
                 prev_cell(fake_257678),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002578F8),
+                0x0025_78f8,
                 fake_2578f8,
                 prev_cell(fake_2578f8),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266DF8),
+                0x0026_6df8,
                 fake_266df8,
                 prev_cell(fake_266df8),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258CB0),
+                0x0025_8cb0,
                 fake_258cb0,
                 prev_cell(fake_258cb0),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FA88),
+                0x0039_fa88,
                 fake_39fa88,
                 prev_cell(fake_39fa88),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0020AB50),
+                0x0020_ab50,
                 fake_20ab50,
                 prev_cell(fake_20ab50),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257CD8),
+                0x0025_7cd8,
                 fake_257cd8,
                 prev_cell(fake_257cd8),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
+                0x003e_6574,
                 fake_3e6574,
                 prev_cell(fake_3e6574),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002581B8),
+                0x0025_81b8,
                 fake_2581b8,
                 prev_cell(fake_2581b8),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258870),
+                0x0025_8870,
                 fake_258870,
                 prev_cell(fake_258870),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258188),
+                0x0025_8188,
                 fake_258188,
                 prev_cell(fake_258188),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255DC0),
+                0x0025_5dc0,
                 fake_255dc0,
                 prev_cell(fake_255dc0),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_317e50,
                 prev_cell(fake_317e50),
             );
             macro_rules! hook_all {
                 ($($slot:path, $fake:ident;)*) => {
-                    $(hook(addr_of_mut!($slot), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));)*
                 };
             }
             hook_all! {

@@ -125,7 +125,7 @@ pub fn install() {
     });
     let _ = CONFIG.set(Config { want, rider });
     install_world_swap();
-    assert!(ssx3_ee::set_override(
+    assert!(ssx3_game_base::ports::set(
         INIT_LOAD_SCREEN_UPDATE,
         init_load_screen_update
     ));
@@ -147,9 +147,12 @@ fn wrap_race_states() {
         })
         .collect();
     let _ = INNER.set(inner);
-    assert!(ssx3_ee::set_override(RACE_STARTED[0], countdown_update));
-    assert!(ssx3_ee::set_override(RACE_STARTED[1], freeride_update));
-    assert!(ssx3_ee::set_override(RACE_STARTED[2], race_enter));
+    assert!(ssx3_game_base::ports::set(
+        RACE_STARTED[0],
+        countdown_update
+    ));
+    assert!(ssx3_game_base::ports::set(RACE_STARTED[1], freeride_update));
+    assert!(ssx3_game_base::ports::set(RACE_STARTED[2], race_enter));
 }
 
 fn inner(addr: u32) -> GuestFn {
@@ -263,10 +266,13 @@ pub(crate) fn install_world_swap() {
 }
 
 fn install_world_swap_once() {
-    let was =
-        ssx3_ee::get_override(GAME_MODULE_LOAD_WORLD).expect("event boot: no world load to wrap");
+    let was = ssx3_game_base::ports::get(GAME_MODULE_LOAD_WORLD)
+        .expect("event boot: no world load to wrap");
     LOAD_WORLD_PREV.set_for_host(was);
-    assert!(ssx3_ee::set_override(GAME_MODULE_LOAD_WORLD, load_world));
+    assert!(ssx3_game_base::ports::set(
+        GAME_MODULE_LOAD_WORLD,
+        load_world
+    ));
 }
 
 /// Put the original location name back, then swap the next one in. Only at

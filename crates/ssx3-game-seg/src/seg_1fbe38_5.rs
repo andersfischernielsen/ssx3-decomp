@@ -800,39 +800,26 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030BAC8),
+                0x0030_bac8,
                 fake_add_collect_items,
                 prev_cell(fake_add_collect_items),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B928),
+                0x0030_b928,
                 fake_define_collect_set,
                 prev_cell(fake_define_collect_set),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FAE38),
+                0x002f_ae38,
                 fake_attach_modifier,
                 prev_cell(fake_attach_modifier),
             );
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0035_9228, fake_ctor_delta, prev_cell(fake_ctor_delta));
+            hook(0x0035_8c80, fake_ctor_combo, prev_cell(fake_ctor_combo));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00359228),
-                fake_ctor_delta,
-                prev_cell(fake_ctor_delta),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00358C80),
-                fake_ctor_combo,
-                prev_cell(fake_ctor_combo),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00343010),
+                0x0034_3010,
                 fake_ctor_conveyor,
                 prev_cell(fake_ctor_conveyor),
             );

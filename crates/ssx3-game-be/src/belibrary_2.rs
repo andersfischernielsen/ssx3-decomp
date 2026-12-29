@@ -416,7 +416,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `belibrary_2`).
     const GATE: u32 = DATA + 0x3220;
@@ -693,42 +692,34 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D448),
+                0x0014_d448,
                 fake_find_bolt_index,
                 prev_cell(fake_find_bolt_index),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+                0x0014_dc80,
                 fake_belibrary_get_instance,
                 prev_cell(fake_belibrary_get_instance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_belibrary_get_interface,
                 prev_cell(fake_belibrary_get_interface),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014AD28),
+                0x0014_ad28,
                 fake_be_get_char_profile_data,
                 prev_cell(fake_be_get_char_profile_data),
             );
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x0041_6404, fake_strchr, prev_cell(fake_strchr));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416404),
-                fake_strchr,
-                prev_cell(fake_strchr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D988),
+                0x0014_d988,
                 fake_bolts_get_char_bolt_count,
                 prev_cell(fake_bolts_get_char_bolt_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D998),
+                0x0014_d998,
                 fake_bolts_get_char_bolts,
                 prev_cell(fake_bolts_get_char_bolts),
             );

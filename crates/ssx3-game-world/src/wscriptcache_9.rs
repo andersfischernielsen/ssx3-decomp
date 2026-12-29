@@ -1719,201 +1719,104 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5440),
+                0x003b_5440,
                 fake_snd_initialized,
                 prev_cell(fake_snd_initialized),
             );
+            hook(0x003e_6448, fake_mem_set, prev_cell(fake_mem_set));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_mem_set,
-                prev_cell(fake_mem_set),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E62B0),
+                0x003e_62b0,
                 fake_assert_not_busy,
                 prev_cell(fake_assert_not_busy),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E06D8),
+                0x003e_06d8,
                 fake_stream_create,
                 prev_cell(fake_stream_create),
             );
+            hook(0x003e_0ad8, fake_priority, prev_cell(fake_priority));
+            hook(0x003e_0948, fake_filter, prev_cell(fake_filter));
+            hook(0x003e_0bf8, fake_get_channel, prev_cell(fake_get_channel));
+            hook(0x003e_0c88, fake_queue_range, prev_cell(fake_queue_range));
+            hook(0x003e_0d80, fake_queue_file, prev_cell(fake_queue_file));
+            hook(0x003d_f690, fake_async_load, prev_cell(fake_async_load));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E0AD8),
-                fake_priority,
-                prev_cell(fake_priority),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E0948),
-                fake_filter,
-                prev_cell(fake_filter),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E0BF8),
-                fake_get_channel,
-                prev_cell(fake_get_channel),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E0C88),
-                fake_queue_range,
-                prev_cell(fake_queue_range),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E0D80),
-                fake_queue_file,
-                prev_cell(fake_queue_file),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF690),
-                fake_async_load,
-                prev_cell(fake_async_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DF9D8),
+                0x003d_f9d8,
                 fake_async_get_result,
                 prev_cell(fake_async_get_result),
             );
+            hook(0x003a_ed40, fake_audio_init, prev_cell(fake_audio_init));
+            hook(0x003a_eef8, fake_audio_start, prev_cell(fake_audio_start));
+            hook(0x003a_e888, fake_set_rate, prev_cell(fake_set_rate));
+            hook(0x003e_4e98, fake_get_ticks, prev_cell(fake_get_ticks));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AED40),
-                fake_audio_init,
-                prev_cell(fake_audio_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AEEF8),
-                fake_audio_start,
-                prev_cell(fake_audio_start),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AE888),
-                fake_set_rate,
-                prev_cell(fake_set_rate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E4E98),
-                fake_get_ticks,
-                prev_cell(fake_get_ticks),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5008),
+                0x003e_5008,
                 fake_get_tick_rate,
                 prev_cell(fake_get_tick_rate),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042E508),
+                0x0042_e508,
                 fake_ms_timer_update,
                 prev_cell(fake_ms_timer_update),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0758),
+                0x003b_0758,
                 fake_make_callbacks,
                 prev_cell(fake_make_callbacks),
             );
+            hook(0x003b_0430, fake_decoder_ctor, prev_cell(fake_decoder_ctor));
+            hook(0x003b_0600, fake_decode_frame, prev_cell(fake_decode_frame));
+            hook(0x003a_ed20, fake_allocator, prev_cell(fake_allocator));
+            hook(0x003a_e9a0, fake_get_time_ms, prev_cell(fake_get_time_ms));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0430),
-                fake_decoder_ctor,
-                prev_cell(fake_decoder_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0600),
-                fake_decode_frame,
-                prev_cell(fake_decode_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AED20),
-                fake_allocator,
-                prev_cell(fake_allocator),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AE9A0),
-                fake_get_time_ms,
-                prev_cell(fake_get_time_ms),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B05C0),
+                0x003b_05c0,
                 fake_get_frame_rate,
                 prev_cell(fake_get_frame_rate),
             );
+            hook(0x003b_58a0, fake_snd_lock, prev_cell(fake_snd_lock));
+            hook(0x003b_58d8, fake_snd_unlock, prev_cell(fake_snd_unlock));
+            hook(0x003b_7b48, fake_get_status, prev_cell(fake_get_status));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58A0),
-                fake_snd_lock,
-                prev_cell(fake_snd_lock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58D8),
-                fake_snd_unlock,
-                prev_cell(fake_snd_unlock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B7B48),
-                fake_get_status,
-                prev_cell(fake_get_status),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B7C40),
+                0x003b_7c40,
                 fake_get_request_status,
                 prev_cell(fake_get_request_status),
             );
+            hook(0x003b_5f60, fake_get_latency, prev_cell(fake_get_latency));
+            hook(0x003b_11f0, fake_is_mpeg_tag, prev_cell(fake_is_mpeg_tag));
+            hook(0x003b_11a0, fake_codec_create, prev_cell(fake_codec_create));
+            hook(0x003b_04f8, fake_set_codec, prev_cell(fake_set_codec));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5F60),
-                fake_get_latency,
-                prev_cell(fake_get_latency),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B11F0),
-                fake_is_mpeg_tag,
-                prev_cell(fake_is_mpeg_tag),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B11A0),
-                fake_codec_create,
-                prev_cell(fake_codec_create),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B04F8),
-                fake_set_codec,
-                prev_cell(fake_set_codec),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0538),
+                0x003b_0538,
                 fake_release_codec,
                 prev_cell(fake_release_codec),
             );
+            hook(0x003b_0720, fake_chunk_init, prev_cell(fake_chunk_init));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0720),
-                fake_chunk_init,
-                prev_cell(fake_chunk_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AECB8),
+                0x003a_ecb8,
                 fake_chunk_callback,
                 prev_cell(fake_chunk_callback),
             );
+            hook(0x003a_ead0, fake_on_chunk, prev_cell(fake_on_chunk));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AEAD0),
-                fake_on_chunk,
-                prev_cell(fake_on_chunk),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E12E0),
+                0x003e_12e0,
                 fake_stream_get_chunk,
                 prev_cell(fake_stream_get_chunk),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5928),
+                0x003e_5928,
                 fake_service_callbacks,
                 prev_cell(fake_service_callbacks),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E13E8),
+                0x003e_13e8,
                 fake_release_chunk,
                 prev_cell(fake_release_chunk),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E1530),
+                0x003e_1530,
                 fake_stream_is_idle,
                 prev_cell(fake_stream_is_idle),
             );

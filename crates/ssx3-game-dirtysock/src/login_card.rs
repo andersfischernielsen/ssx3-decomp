@@ -122,10 +122,9 @@ macro_rules! switched {
         fn arm() {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
-                use std::ptr::addr_of_mut;
-                $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
-                hook(addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266728), alloc, prev_cell(alloc));
-                hook(addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266760), free, prev_cell(free));
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
+                hook(0x0026_6728, alloc, prev_cell(alloc));
+                hook(0x0026_6760, free, prev_cell(free));
             });
         }
     };

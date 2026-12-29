@@ -1251,7 +1251,6 @@ mod tests {
         BlockEntry, NODE_PLAYER, ScriptMainNode, ScriptPlayerEntity,
     };
     use ssx3_game_base::script_engine::{ScriptBankInfo, ScriptObjEvent};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     /// The layouts the fixtures write raw (the old bodies read them): the engine's choice tables,
@@ -1495,7 +1494,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine, every answer unscripted, the stack below `sp` zeroed.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(COUNTER, 0);
                 for i in 0..FAKED.len() as u32 {

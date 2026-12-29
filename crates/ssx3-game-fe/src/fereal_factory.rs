@@ -533,7 +533,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const ENTRY: u32 = 0x001a_0830;
@@ -678,7 +677,7 @@ mod tests {
             fn install_fakes() {
                 $(
                     hook(
-                        addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $fake,
                         &$previous,
                     );

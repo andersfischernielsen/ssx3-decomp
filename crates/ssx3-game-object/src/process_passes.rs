@@ -304,7 +304,7 @@ mod tests {
     fn arm_next() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            let slot = std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354EF8);
+            let slot = 0x0035_4ef8;
             hook(slot, next, prev_cell(next));
         });
     }

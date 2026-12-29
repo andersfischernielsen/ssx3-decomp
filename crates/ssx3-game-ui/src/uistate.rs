@@ -583,7 +583,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uistate`).
     const GATE: u32 = DATA + 0x40a0;
@@ -787,23 +786,19 @@ mod tests {
     fn install_dtor_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0039_f8c8, fake_destroy_all, prev_cell(fake_destroy_all));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F8C8),
-                fake_destroy_all,
-                prev_cell(fake_destroy_all),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397948),
+                0x0039_7948,
                 fake_list_delete_all,
                 prev_cell(fake_list_delete_all),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A4868),
+                0x003a_4868,
                 fake_list_node_dtor_body,
                 prev_cell(fake_list_node_dtor_body),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
@@ -813,43 +808,35 @@ mod tests {
     fn install_process_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0039_7840, fake_list_first, prev_cell(fake_list_first));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397840),
-                fake_list_first,
-                prev_cell(fake_list_first),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397718),
+                0x0039_7718,
                 fake_list_sentinel,
                 prev_cell(fake_list_sentinel),
             );
+            hook(0x0039_7740, fake_list_unlink, prev_cell(fake_list_unlink));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397740),
-                fake_list_unlink,
-                prev_cell(fake_list_unlink),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039E868),
+                0x0039_e868,
                 fake_update_screens,
                 prev_cell(fake_update_screens),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F7B8),
+                0x0039_f7b8,
                 fake_set_parent_chain,
                 prev_cell(fake_set_parent_chain),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039EB60),
+                0x0039_eb60,
                 fake_has_state_in_phase,
                 prev_cell(fake_has_state_in_phase),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FA88),
+                0x0039_fa88,
                 fake_get_active_state,
                 prev_cell(fake_get_active_state),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039EA90),
+                0x0039_ea90,
                 fake_restart_state,
                 prev_cell(fake_restart_state),
             );

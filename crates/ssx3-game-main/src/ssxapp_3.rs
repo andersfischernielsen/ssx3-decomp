@@ -671,7 +671,6 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use ssx3_game_base::world::World;
-    use std::ptr::addr_of_mut;
 
     const GP_HANDLE_TABLES: u32 = 0x16c8;
 
@@ -726,19 +725,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
+            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get,
-                prev_cell(fake_be_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_iface,
-                prev_cell(fake_be_iface),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326C60),
+                0x0032_6c60,
                 fake_pad_queue_flush,
                 prev_cell(fake_pad_queue_flush),
             );
@@ -881,7 +871,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -917,11 +907,7 @@ mod tests {
     fn arm_net_sprintf() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                net_sprintf,
-                prev_cell(net_sprintf),
-            );
+            hook(0x0041_7828, net_sprintf, prev_cell(net_sprintf));
         });
     }
 
@@ -1100,31 +1086,11 @@ mod tests {
     fn arm_leaves(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_alloc_named,
-                prev_cell(fake_alloc_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003184E8),
-                fake_assign_cstr,
-                prev_cell(fake_assign_cstr),
-            );
+            hook(0x0031_7e30, fake_alloc_named, prev_cell(fake_alloc_named));
+            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x0031_84e8, fake_assign_cstr, prev_cell(fake_assign_cstr));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1199,7 +1165,7 @@ mod tests {
                     0x0041_acc0,
                     0x0041_aa88,
                 ];
-                ssx3_ee::FUNCTIONS
+                ssx3_game_base::ports::ranges()
                     .iter()
                     .filter(|e| REAL.contains(&e.start))
                     .copied()

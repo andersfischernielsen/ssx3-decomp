@@ -249,29 +249,12 @@ mod tests {
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C300),
-                fake_init_sys,
-                prev_cell(fake_init_sys),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424020),
-                fake_flush_cache,
-                prev_cell(fake_flush_cache),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031AF80),
-                fake_main,
-                prev_cell(fake_main),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C6E8),
-                fake_exit,
-                prev_cell(fake_exit),
-            );
+            hook(0x0042_c300, fake_init_sys, prev_cell(fake_init_sys));
+            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
+            hook(0x0031_af80, fake_main, prev_cell(fake_main));
+            hook(0x0042_c6e8, fake_exit, prev_cell(fake_exit));
         });
     }
 

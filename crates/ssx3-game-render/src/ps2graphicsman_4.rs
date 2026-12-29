@@ -539,7 +539,7 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366E30),
+            0x0036_6e30,
             fake_vram_free_texture_blocks,
             prev_cell(fake_vram_free_texture_blocks),
         );

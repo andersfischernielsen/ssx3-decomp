@@ -563,14 +563,13 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258A48),
+            0x0025_8a48,
             fake_game_comm_on_race_end,
             prev_cell(fake_game_comm_on_race_end),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012B090),
+            0x0012_b090,
             fake_ai_destroy_all_riders,
             prev_cell(fake_ai_destroy_all_riders),
         );

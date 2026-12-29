@@ -3086,10 +3086,10 @@ mod tests {
     fn arm(c: &mut Cpu, r: &mut Rng) {
         macro_rules! slots {
             ($(($sh:ident, $name:ident, $fake:ident)),* $(,)?) => {
-                [$((std::ptr::addr_of_mut!(ssx3_ee::$sh::$name), $fake as fn(&mut Cpu))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu))),*]
             };
         }
-        let table: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 23] = slots![
+        let table: [(u32, fn(&mut Cpu)); 23] = slots![
             (s15, OVERRIDE_004186C8, fake_vsprintf),
             (s14, OVERRIDE_003E5D30, fake_print),
             (s14, OVERRIDE_003E6240, fake_valid),
@@ -3583,10 +3583,10 @@ mod tests {
     fn arm2(c: &mut Cpu, r: &mut Rng) {
         macro_rules! slots {
             ($(($sh:ident, $name:ident, $fake:ident)),* $(,)?) => {
-                [$((std::ptr::addr_of_mut!(ssx3_ee::$sh::$name), $fake as fn(&mut Cpu))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu))),*]
             };
         }
-        let table: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = slots![
+        let table: [(u32, fn(&mut Cpu)); 7] = slots![
             (s13, OVERRIDE_003ADE08, fake_av_file),
             (s13, OVERRIDE_003ADDC0, fake_av_mem),
             (s12, OVERRIDE_0037D090, fake_filter),
@@ -3959,22 +3959,10 @@ mod tests {
 
     fn open_params_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, p: u32) {
         for (slot, f) in [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_002535F8),
-                fake_open_params_close as fn(&mut Cpu),
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00253AD0),
-                fake_open_params_alloc as fn(&mut Cpu),
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ADE08),
-                fake_open_params_file as fn(&mut Cpu),
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ADDC0),
-                fake_open_params_mem as fn(&mut Cpu),
-            ),
+            (0x0025_35f8, fake_open_params_close as fn(&mut Cpu)),
+            (0x0025_3ad0, fake_open_params_alloc as fn(&mut Cpu)),
+            (0x003a_de08, fake_open_params_file as fn(&mut Cpu)),
+            (0x003a_ddc0, fake_open_params_mem as fn(&mut Cpu)),
         ] {
             hook(slot, f, prev_cell(f));
         }
@@ -4483,10 +4471,10 @@ mod tests {
     fn arm3(c: &mut Cpu, r: &mut Rng) {
         macro_rules! slots {
             ($(($sh:ident, $name:ident, $fake:ident)),* $(,)?) => {
-                [$((std::ptr::addr_of_mut!(ssx3_ee::$sh::$name), $fake as fn(&mut Cpu))),*]
+                [$((ssx3_game_base::ports::named(stringify!(ssx3_ee::$sh::$name)), $fake as fn(&mut Cpu))),*]
             };
         }
-        let table: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 13] = slots![
+        let table: [(u32, fn(&mut Cpu)); 13] = slots![
             (s14, OVERRIDE_003E6B10, fake_link_recv),
             (s14, OVERRIDE_003E6C80, fake_link_send),
             (s14, OVERRIDE_003E6E08, fake_util_create),
@@ -5011,11 +4999,7 @@ mod tests {
     }
 
     fn arm4(c: &mut Cpu, r: &mut Rng) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252F60),
-            fake_alloc_hook,
-            prev_cell(fake_alloc_hook),
-        );
+        hook(0x0025_2f60, fake_alloc_hook, prev_cell(fake_alloc_hook));
         c.bus.write32(GATE4, MAGIC4);
         let v = r.next_u32();
         c.bus.write32(ANSWER4, v);

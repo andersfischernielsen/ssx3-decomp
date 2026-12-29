@@ -974,7 +974,6 @@ mod tests {
     use ssx3_game_base::lens::LensViews;
     use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::wake::WakeVerts;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardwakefx_11`).
@@ -1344,76 +1343,24 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
+            hook(0x002f_4a08, fake_draw_sun, prev_cell(fake_draw_sun));
+            hook(0x002e_2868, fake_draw_quad, prev_cell(fake_draw_quad));
+            hook(0x002e_3578, fake_push, prev_cell(fake_push));
+            hook(0x002e_3668, fake_pop, prev_cell(fake_pop));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
-                fake_spawn_at,
-                prev_cell(fake_spawn_at),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F4A08),
-                fake_draw_sun,
-                prev_cell(fake_draw_sun),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2868),
-                fake_draw_quad,
-                prev_cell(fake_draw_quad),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E3578),
-                fake_push,
-                prev_cell(fake_push),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E3668),
-                fake_pop,
-                prev_cell(fake_pop),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EE268),
+                0x002e_e268,
                 fake_sun_intensity,
                 prev_cell(fake_sun_intensity),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00377CF0),
-                fake_draw_sprite,
-                prev_cell(fake_draw_sprite),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E3338),
-                fake_prepare_view,
-                prev_cell(fake_prepare_view),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E3478),
-                fake_draw_flares,
-                prev_cell(fake_draw_flares),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4370),
-                fake_pv_rect,
-                prev_cell(fake_pv_rect),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4540),
-                fake_pv_matrix,
-                prev_cell(fake_pv_matrix),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4578),
-                fake_pv_fov,
-                prev_cell(fake_pv_fov),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F4DB8),
-                fake_pv_sun,
-                prev_cell(fake_pv_sun),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2B00),
-                fake_pv_project,
-                prev_cell(fake_pv_project),
-            );
+            hook(0x0037_7cf0, fake_draw_sprite, prev_cell(fake_draw_sprite));
+            hook(0x002e_3338, fake_prepare_view, prev_cell(fake_prepare_view));
+            hook(0x002e_3478, fake_draw_flares, prev_cell(fake_draw_flares));
+            hook(0x002e_4370, fake_pv_rect, prev_cell(fake_pv_rect));
+            hook(0x002e_4540, fake_pv_matrix, prev_cell(fake_pv_matrix));
+            hook(0x002e_4578, fake_pv_fov, prev_cell(fake_pv_fov));
+            hook(0x002f_4db8, fake_pv_sun, prev_cell(fake_pv_sun));
+            hook(0x002e_2b00, fake_pv_project, prev_cell(fake_pv_project));
         });
     }
 

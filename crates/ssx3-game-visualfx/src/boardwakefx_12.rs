@@ -262,7 +262,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardwakefx_12`).
@@ -380,13 +379,9 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x002e_2fa8, fake_add_source, prev_cell(fake_add_source));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2FA8),
-                fake_add_source,
-                prev_cell(fake_add_source),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E3130),
+                0x002e_3130,
                 fake_update_visibility,
                 prev_cell(fake_update_visibility),
             );

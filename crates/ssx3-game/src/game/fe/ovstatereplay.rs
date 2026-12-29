@@ -85,8 +85,6 @@ pub(crate) mod tests {
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::*;
 
-    use std::ptr::addr_of_mut;
-
     /// The 52 fragments of `docs/porting/fragments.tsv`.
     const FRAGMENTS: [u32; 52] = [
         0x0017_fe2c,
@@ -200,7 +198,7 @@ pub(crate) mod tests {
                 }
             )*
             pub(crate) fn oc1526_hook() {
-                $( fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, fakes::prev_cell($name)); )*
             }
         };
     }

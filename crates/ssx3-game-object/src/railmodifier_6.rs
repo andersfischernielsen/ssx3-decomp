@@ -513,7 +513,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
-    use std::ptr::addr_of_mut;
 
     const WORLD_SETS: u32 = 0x08;
     const MODEL_SET_REFS: u32 = 0x44;
@@ -594,12 +593,12 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035C5A0),
+            0x0035_c5a0,
             fake_get_world_matrix,
             prev_cell(fake_get_world_matrix),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FED8),
+            0x0034_fed8,
             fake_instance_get_node_matrix,
             prev_cell(fake_instance_get_node_matrix),
         );

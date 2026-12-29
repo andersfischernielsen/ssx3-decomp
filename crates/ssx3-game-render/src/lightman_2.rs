@@ -1245,11 +1245,7 @@ mod tests {
 
     #[test]
     fn vfx_screen_tint_render_boundary() {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E0A8),
-            fake_tint_virtual,
-            prev_cell(fake_tint_virtual),
-        );
+        hook(0x0038_e0a8, fake_tint_virtual, prev_cell(fake_tint_virtual));
         fakes::boundary(
             old_vfx_screen_tint_render,
             new_vfx_screen_tint_render,
@@ -1533,16 +1529,8 @@ mod tests {
 
     #[test]
     fn light_man_create_boundary() {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_create_alloc,
-            prev_cell(fake_create_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038AE10),
-            fake_create_ctor,
-            prev_cell(fake_create_ctor),
-        );
+        hook(0x0031_7d70, fake_create_alloc, prev_cell(fake_create_alloc));
+        hook(0x0038_ae10, fake_create_ctor, prev_cell(fake_create_ctor));
         fakes::boundary(
             old_light_man_create,
             new_light_man_create,
@@ -1838,37 +1826,16 @@ mod tests {
 
     #[test]
     fn light_man_v05_boundary() {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00394C88),
+            0x0039_4c88,
             fake_v05_get_instance,
             prev_cell(fake_v05_get_instance),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C128),
-            fake_v05_asin,
-            prev_cell(fake_v05_asin),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038DC50),
-            fake_v05_hook_a,
-            prev_cell(fake_v05_hook_a),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038DC58),
-            fake_v05_hook_b,
-            prev_cell(fake_v05_hook_b),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038DC60),
-            fake_v05_hook_c,
-            prev_cell(fake_v05_hook_c),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038DC68),
-            fake_v05_hook_d,
-            prev_cell(fake_v05_hook_d),
-        );
+        hook(0x0031_c128, fake_v05_asin, prev_cell(fake_v05_asin));
+        hook(0x0038_dc50, fake_v05_hook_a, prev_cell(fake_v05_hook_a));
+        hook(0x0038_dc58, fake_v05_hook_b, prev_cell(fake_v05_hook_b));
+        hook(0x0038_dc60, fake_v05_hook_c, prev_cell(fake_v05_hook_c));
+        hook(0x0038_dc68, fake_v05_hook_d, prev_cell(fake_v05_hook_d));
         fakes::boundary(old_light_man_v05, new_light_man_v05, 130, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_dc70);
             elf_image(c);

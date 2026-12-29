@@ -637,7 +637,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3aa0;
     const MAGIC: u32 = 0x5e25_003b;
@@ -726,31 +725,11 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
-                fake_update,
-                prev_cell(fake_update),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395330),
-                fake_width,
-                prev_cell(fake_width),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00386D10),
-                fake_mesh,
-                prev_cell(fake_mesh),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00386DD0),
-                fake_edge,
-                prev_cell(fake_edge),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
+            hook(0x0037_d968, fake_update, prev_cell(fake_update));
+            hook(0x0039_5330, fake_width, prev_cell(fake_width));
+            hook(0x0038_6d10, fake_mesh, prev_cell(fake_mesh));
+            hook(0x0038_6dd0, fake_edge, prev_cell(fake_edge));
+            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
         });
     }
 

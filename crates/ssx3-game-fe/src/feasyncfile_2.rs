@@ -4435,7 +4435,7 @@ pub mod harness {
             /// Hook every fake into its override slot and open the gate.
             fn arm(c: &mut Cpu) {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );)*
@@ -5624,7 +5624,7 @@ mod t1 {
             },
         );
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A9CC0),
+            0x001a_9cc0,
             real_show_net_error_popup,
             fakes::prev_cell(real_show_net_error_popup),
         );
@@ -6792,12 +6792,12 @@ mod t2 {
 
             fn arm_real(c: &mut Cpu) {
                 fakes::hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                    0x0041_7828,
                     real_sprintf,
                     fakes::prev_cell(real_sprintf),
                 );
                 $(fakes::hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$module::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$slot)),
                     $name,
                     fakes::prev_cell($name),
                 );)*
@@ -7200,7 +7200,7 @@ mod t3 {
             )*
             fn arm_real_strings() {
                 $(fakes::hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     fakes::prev_cell($name),
                 );)*
@@ -8380,26 +8380,10 @@ mod t5 {
     }
 
     fn arm_terms(c: &mut Cpu) {
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-            terms_hash,
-            &PREV_TERMS_HASH,
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-            terms_sprintf,
-            &PREV_TERMS_SPRINTF,
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-            terms_strlen,
-            &PREV_TERMS_STRLEN,
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-            terms_copy,
-            &PREV_TERMS_COPY,
-        );
+        fakes::hook(0x0031_7670, terms_hash, &PREV_TERMS_HASH);
+        fakes::hook(0x0041_7828, terms_sprintf, &PREV_TERMS_SPRINTF);
+        fakes::hook(0x0041_6810, terms_strlen, &PREV_TERMS_STRLEN);
+        fakes::hook(0x0041_66f4, terms_copy, &PREV_TERMS_COPY);
         c.bus.write32(TERMS_GATE, TERMS_MAGIC);
     }
 
@@ -8876,11 +8860,7 @@ mod t6 {
 
     fn init_fixture(c: &mut Cpu, seed: u32) {
         machine(c, seed, 0x002a_8cb0);
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5B68),
-            real_get_free,
-            fakes::prev_cell(real_get_free),
-        );
+        fakes::hook(0x003b_5b68, real_get_free, fakes::prev_cell(real_get_free));
         c.bus.write32(REAL_GATE, MAGIC);
         // The sound driver's lock and unlock hooks, which `SND_Lock`/`SND_Unlock` call on both
         // sides: the driver's defaults, as the executable initialises them.

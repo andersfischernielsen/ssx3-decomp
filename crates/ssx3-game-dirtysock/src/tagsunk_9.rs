@@ -981,102 +981,37 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0026_4990, fake_free_packet, prev_cell(fake_free_packet));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0026_4960, fake_alloc_packet, prev_cell(fake_alloc_packet));
+            hook(0x0025_5dc0, fake_channel_recv, prev_cell(fake_channel_recv));
+            hook(0x0026_4cf0, fake_set_local, prev_cell(fake_set_local));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264990),
-                fake_free_packet,
-                prev_cell(fake_free_packet),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264960),
-                fake_alloc_packet,
-                prev_cell(fake_alloc_packet),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255DC0),
-                fake_channel_recv,
-                prev_cell(fake_channel_recv),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264CF0),
-                fake_set_local,
-                prev_cell(fake_set_local),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264E50),
+                0x0026_4e50,
                 fake_send_character_msg,
                 prev_cell(fake_send_character_msg),
             );
+            hook(0x0014_dc80, fake_get_instance, prev_cell(fake_get_instance));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_get_instance,
-                prev_cell(fake_get_instance),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_get_interface,
                 prev_cell(fake_get_interface),
             );
+            hook(0x0014_8b78, fake_attr_1, prev_cell(fake_attr_1));
+            hook(0x0014_8bc8, fake_attr_2, prev_cell(fake_attr_2));
+            hook(0x0014_8c18, fake_attr_3, prev_cell(fake_attr_3));
+            hook(0x0014_8c68, fake_attr_4, prev_cell(fake_attr_4));
+            hook(0x0014_8cb8, fake_attr_5, prev_cell(fake_attr_5));
+            hook(0x0014_8d08, fake_attr_6, prev_cell(fake_attr_6));
+            hook(0x0014_8d58, fake_attr_7, prev_cell(fake_attr_7));
+            hook(0x0026_4be8, fake_send_packet, prev_cell(fake_send_packet));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148B78),
-                fake_attr_1,
-                prev_cell(fake_attr_1),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148BC8),
-                fake_attr_2,
-                prev_cell(fake_attr_2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148C18),
-                fake_attr_3,
-                prev_cell(fake_attr_3),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148C68),
-                fake_attr_4,
-                prev_cell(fake_attr_4),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148CB8),
-                fake_attr_5,
-                prev_cell(fake_attr_5),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148D08),
-                fake_attr_6,
-                prev_cell(fake_attr_6),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148D58),
-                fake_attr_7,
-                prev_cell(fake_attr_7),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264BE8),
-                fake_send_packet,
-                prev_cell(fake_send_packet),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264B20),
+                0x0026_4b20,
                 fake_flush_send_queue,
                 prev_cell(fake_flush_send_queue),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255E00),
-                fake_channel_send,
-                prev_cell(fake_channel_send),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
+            hook(0x0025_5e00, fake_channel_send, prev_cell(fake_channel_send));
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1386,8 +1321,7 @@ mod tests {
                 arm(c);
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    use std::ptr::addr_of_mut;
-                    $( hook(addr_of_mut!(ssx3_ee::$shard::$ovr), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$ovr)), $name, prev_cell($name)); )*
                 });
             }
         };

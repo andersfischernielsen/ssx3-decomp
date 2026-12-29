@@ -1246,7 +1246,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, fakes::prev_cell($name));)*
             }
         };
     }
@@ -1595,7 +1595,7 @@ mod tests {
                 }
             )*
             fn install_real() {
-                $(fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, fakes::prev_cell($name));)*
             }
         };
     }

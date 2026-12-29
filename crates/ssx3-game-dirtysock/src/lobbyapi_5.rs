@@ -474,7 +474,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `lobbyapi_5`).
     const GATE: u32 = DATA + 0x2800;
@@ -715,7 +714,7 @@ mod tests {
             macro_rules! hook_one {
                 ($module:ident, $addr:ident, $fake:ident) => {
                     hook(
-                        addr_of_mut!(ssx3_ee::$module::$addr),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$addr)),
                         $fake,
                         prev_cell($fake),
                     );

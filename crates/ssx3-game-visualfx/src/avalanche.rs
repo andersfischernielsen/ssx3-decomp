@@ -1361,78 +1361,42 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x002d_9b40, fake_destroy_all, prev_cell(fake_destroy_all));
+            hook(0x0037_15b0, fake_reset_one, prev_cell(fake_reset_one));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D9B40),
-                fake_destroy_all,
-                prev_cell(fake_destroy_all),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003715B0),
-                fake_reset_one,
-                prev_cell(fake_reset_one),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D7CA8),
+                0x002d_7ca8,
                 fake_update_instance,
                 prev_cell(fake_update_instance),
             );
+            hook(0x002d_81b0, fake_stop, prev_cell(fake_stop));
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
+            hook(0x0034_1aa0, fake_anim_ctor, prev_cell(fake_anim_ctor));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D81B0),
-                fake_stop,
-                prev_cell(fake_stop),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00341AA0),
-                fake_anim_ctor,
-                prev_cell(fake_anim_ctor),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
+                0x0028_b180,
                 fake_audio_get_instance,
                 prev_cell(fake_audio_get_instance),
             );
+            hook(0x0029_e560, fake_audio_stub, prev_cell(fake_audio_stub));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_0029E560),
-                fake_audio_stub,
-                prev_cell(fake_audio_stub),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D66A0),
+                0x002d_66a0,
                 fake_bake_node_history,
                 prev_cell(fake_bake_node_history),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DA028),
+                0x002d_a028,
                 fake_apply_history_data,
                 prev_cell(fake_apply_history_data),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371600),
+                0x0037_1600,
                 fake_emitter_reset,
                 prev_cell(fake_emitter_reset),
             );

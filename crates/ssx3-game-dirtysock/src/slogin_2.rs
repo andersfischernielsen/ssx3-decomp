@@ -1156,107 +1156,26 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F7920),
-                fake_003f7920,
-                prev_cell(fake_003f7920),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F7958),
-                fake_003f7958,
-                prev_cell(fake_003f7958),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FCF00),
-                fake_003fcf00,
-                prev_cell(fake_003fcf00),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F8178),
-                fake_003f8178,
-                prev_cell(fake_003f8178),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F7BD0),
-                fake_003f7bd0,
-                prev_cell(fake_003f7bd0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F7C00),
-                fake_003f7c00,
-                prev_cell(fake_003f7c00),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F7D98),
-                fake_003f7d98,
-                prev_cell(fake_003f7d98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F7E90),
-                fake_003f7e90,
-                prev_cell(fake_003f7e90),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6C50),
-                fake_003f6c50,
-                prev_cell(fake_003f6c50),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6C70),
-                fake_003f6c70,
-                prev_cell(fake_003f6c70),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6DC8),
-                fake_003f6dc8,
-                prev_cell(fake_003f6dc8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6E70),
-                fake_003f6e70,
-                prev_cell(fake_003f6e70),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6D98),
-                fake_003f6d98,
-                prev_cell(fake_003f6d98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6C60),
-                fake_003f6c60,
-                prev_cell(fake_003f6c60),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6E98),
-                fake_003f6e98,
-                prev_cell(fake_003f6e98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F7DE0),
-                fake_003f7de0,
-                prev_cell(fake_003f7de0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F8258),
-                fake_003f8258,
-                prev_cell(fake_003f8258),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F7A30),
-                fake_003f7a30,
-                prev_cell(fake_003f7a30),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6EE0),
-                fake_003f6ee0,
-                prev_cell(fake_003f6ee0),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FCF98),
-                fake_003fcf98,
-                prev_cell(fake_003fcf98),
-            );
+            hook(0x003f_7920, fake_003f7920, prev_cell(fake_003f7920));
+            hook(0x003f_7958, fake_003f7958, prev_cell(fake_003f7958));
+            hook(0x003f_cf00, fake_003fcf00, prev_cell(fake_003fcf00));
+            hook(0x003f_8178, fake_003f8178, prev_cell(fake_003f8178));
+            hook(0x003f_7bd0, fake_003f7bd0, prev_cell(fake_003f7bd0));
+            hook(0x003f_7c00, fake_003f7c00, prev_cell(fake_003f7c00));
+            hook(0x003f_7d98, fake_003f7d98, prev_cell(fake_003f7d98));
+            hook(0x003f_7e90, fake_003f7e90, prev_cell(fake_003f7e90));
+            hook(0x003f_6c50, fake_003f6c50, prev_cell(fake_003f6c50));
+            hook(0x003f_6c70, fake_003f6c70, prev_cell(fake_003f6c70));
+            hook(0x003f_6dc8, fake_003f6dc8, prev_cell(fake_003f6dc8));
+            hook(0x003f_6e70, fake_003f6e70, prev_cell(fake_003f6e70));
+            hook(0x003f_6d98, fake_003f6d98, prev_cell(fake_003f6d98));
+            hook(0x003f_6c60, fake_003f6c60, prev_cell(fake_003f6c60));
+            hook(0x003f_6e98, fake_003f6e98, prev_cell(fake_003f6e98));
+            hook(0x003f_7de0, fake_003f7de0, prev_cell(fake_003f7de0));
+            hook(0x003f_8258, fake_003f8258, prev_cell(fake_003f8258));
+            hook(0x003f_7a30, fake_003f7a30, prev_cell(fake_003f7a30));
+            hook(0x003f_6ee0, fake_003f6ee0, prev_cell(fake_003f6ee0));
+            hook(0x003f_cf98, fake_003fcf98, prev_cell(fake_003fcf98));
         });
         c.bus.write32(GATE, MAGIC);
     }

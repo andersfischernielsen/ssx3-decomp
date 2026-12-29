@@ -1114,67 +1114,18 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031EEE8),
-                fake_consolidate,
-                prev_cell(fake_consolidate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031E818),
-                fake_malloc,
-                prev_cell(fake_malloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031ED60),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FB8),
-                fake_getreent,
-                prev_cell(fake_getreent),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031F2C8),
-                fake_memalign,
-                prev_cell(fake_memalign),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031E6D8),
-                fake_systrim,
-                prev_cell(fake_systrim),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031F858),
-                fake_ialloc,
-                prev_cell(fake_ialloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031D660),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031D790),
-                fake_spline_free,
-                prev_cell(fake_spline_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031DEE0),
-                fake_evaluate,
-                prev_cell(fake_evaluate),
-            );
+            hook(0x0031_eee8, fake_consolidate, prev_cell(fake_consolidate));
+            hook(0x0031_e818, fake_malloc, prev_cell(fake_malloc));
+            hook(0x0031_ed60, fake_free, prev_cell(fake_free));
+            hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
+            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+            hook(0x0031_f2c8, fake_memalign, prev_cell(fake_memalign));
+            hook(0x0031_e6d8, fake_systrim, prev_cell(fake_systrim));
+            hook(0x0031_f858, fake_ialloc, prev_cell(fake_ialloc));
+            hook(0x0031_d660, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0031_d790, fake_spline_free, prev_cell(fake_spline_free));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0031_dee0, fake_evaluate, prev_cell(fake_evaluate));
         });
     }
 

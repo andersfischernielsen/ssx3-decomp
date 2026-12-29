@@ -695,7 +695,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `lightman_4`).
     const GATE: u32 = DATA + 0x3870;
@@ -752,18 +751,10 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0039_1708, fake_font_load, prev_cell(fake_font_load));
+            hook(0x0038_e118, fake_draw_quad, prev_cell(fake_draw_quad));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391708),
-                fake_font_load,
-                prev_cell(fake_font_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E118),
-                fake_draw_quad,
-                prev_cell(fake_draw_quad),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E200),
+                0x0038_e200,
                 fake_draw_quad_rot90,
                 prev_cell(fake_draw_quad_rot90),
             );
@@ -1130,21 +1121,9 @@ mod tests {
     fn install_page_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F820),
-                fake_t4_block,
-                prev_cell(fake_t4_block),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F930),
-                fake_t8_block,
-                prev_cell(fake_t8_block),
-            );
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0038_f820, fake_t4_block, prev_cell(fake_t4_block));
+            hook(0x0038_f930, fake_t8_block, prev_cell(fake_t8_block));
         });
     }
 

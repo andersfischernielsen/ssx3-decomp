@@ -150,7 +150,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (n47, list `list-n47-be`).
     const GATE: u32 = DATA + 0x3e90;
@@ -246,26 +245,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014BDB8),
-                fake_get_db,
-                prev_cell(fake_get_db),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC50),
-                fake_table4,
-                prev_cell(fake_table4),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC40),
-                fake_table4_count,
-                prev_cell(fake_table4_count),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151C90),
-                fake_set_equipped,
-                prev_cell(fake_set_equipped),
-            );
+            hook(0x0014_bdb8, fake_get_db, prev_cell(fake_get_db));
+            hook(0x0014_dc50, fake_table4, prev_cell(fake_table4));
+            hook(0x0014_dc40, fake_table4_count, prev_cell(fake_table4_count));
+            hook(0x0015_1c90, fake_set_equipped, prev_cell(fake_set_equipped));
         });
         c.bus.write32(GATE, MAGIC);
     }

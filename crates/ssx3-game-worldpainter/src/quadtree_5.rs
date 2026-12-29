@@ -971,12 +971,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_ea_mem_copy,
-                prev_cell(fake_ea_mem_copy),
-            );
+            hook(0x003e_6574, fake_ea_mem_copy, prev_cell(fake_ea_mem_copy));
         });
         c.bus.write32(GATE, MAGIC);
     }

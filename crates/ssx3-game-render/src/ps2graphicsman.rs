@@ -1029,7 +1029,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row
     /// `ps2graphicsman`).
@@ -1298,61 +1297,29 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x0036_7230, fake_destroy_nb, prev_cell(fake_destroy_nb));
+            hook(0x0036_7310, fake_destroy_b, prev_cell(fake_destroy_b));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367230),
-                fake_destroy_nb,
-                prev_cell(fake_destroy_nb),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367310),
-                fake_destroy_b,
-                prev_cell(fake_destroy_b),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366548),
+                0x0036_6548,
                 fake_vram_free_unlocked,
                 prev_cell(fake_vram_free_unlocked),
             );
+            hook(0x0036_6ce0, fake_vram_alloc, prev_cell(fake_vram_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366CE0),
-                fake_vram_alloc,
-                prev_cell(fake_vram_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003663D8),
+                0x0036_63d8,
                 fake_vram_free_block,
                 prev_cell(fake_vram_free_block),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003672C0),
-                fake_free_btex,
-                prev_cell(fake_free_btex),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003671C8),
-                fake_free_nbtex,
-                prev_cell(fake_free_nbtex),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367440),
-                fake_load_texture,
-                prev_cell(fake_load_texture),
-            );
+            hook(0x0036_72c0, fake_free_btex, prev_cell(fake_free_btex));
+            hook(0x0036_71c8, fake_free_nbtex, prev_cell(fake_free_nbtex));
+            hook(0x0036_7440, fake_load_texture, prev_cell(fake_load_texture));
         });
     }
 
@@ -2274,7 +2241,7 @@ mod tests {
             )*
             fn install_bt_fakes() {
                 $(
-                    hook(addr_of_mut!(ssx3_ee::s12::$slot), $name, prev_cell($name));
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name, prev_cell($name));
                 )*
             }
         };

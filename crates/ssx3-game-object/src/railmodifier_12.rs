@@ -836,70 +836,46 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003513D0),
+            0x0035_13d0,
             fake_intersect_info_clear,
             prev_cell(fake_intersect_info_clear),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003612C0),
+            0x0036_12c0,
             fake_intersect_reset_matrix,
             prev_cell(fake_intersect_reset_matrix),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FBF0),
+            0x0034_fbf0,
             fake_world_obj_dtor,
             prev_cell(fake_world_obj_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035DDE8),
+            0x0035_dde8,
             fake_roller_init_body,
             prev_cell(fake_roller_init_body),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0035FE10),
+            0x0035_fe10,
             fake_world_objects_static_init,
             prev_cell(fake_world_objects_static_init),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00361E80),
+            0x0036_1e80,
             fake_intc_remove_vif_vu_handlers,
             prev_cell(fake_intc_remove_vif_vu_handlers),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00364CD0),
+            0x0036_4cd0,
             fake_material_setup,
             prev_cell(fake_material_setup),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003623D8),
-            fake_add_scissor,
-            prev_cell(fake_add_scissor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362660),
-            fake_add_zbuf,
-            prev_cell(fake_add_zbuf),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003626D8),
-            fake_add_test,
-            prev_cell(fake_add_test),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003625C0),
-            fake_add_clamp,
-            prev_cell(fake_add_clamp),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362478),
-            fold_add_alpha,
-            prev_cell(fold_add_alpha),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003627A8),
-            fold_finish,
-            prev_cell(fold_finish),
-        );
+        hook(0x0036_23d8, fake_add_scissor, prev_cell(fake_add_scissor));
+        hook(0x0036_2660, fake_add_zbuf, prev_cell(fake_add_zbuf));
+        hook(0x0036_26d8, fake_add_test, prev_cell(fake_add_test));
+        hook(0x0036_25c0, fake_add_clamp, prev_cell(fake_add_clamp));
+        hook(0x0036_2478, fold_add_alpha, prev_cell(fold_add_alpha));
+        hook(0x0036_27a8, fold_finish, prev_cell(fold_finish));
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -110,12 +110,11 @@ fn arm_all() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     arm();
     ONCE.call_once(|| {
-        use std::ptr::addr_of_mut;
-        let slot = addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C68);
+        let slot = 0x003f_4c68;
         hook(slot, fake_send, prev_cell(fake_send));
-        let slot = addr_of_mut!(ssx3_ee::s06::OVERRIDE_002591E8);
+        let slot = 0x0025_91e8;
         hook(slot, sort_alloc, prev_cell(sort_alloc));
-        let slot = addr_of_mut!(ssx3_ee::s06::OVERRIDE_00259210);
+        let slot = 0x0025_9210;
         hook(slot, sort_free, prev_cell(sort_free));
     });
 }

@@ -724,37 +724,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA58),
-                fake_page_ctor,
-                prev_cell(fake_page_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD2A0),
-                fake_label_ctor,
-                prev_cell(fake_label_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD350),
-                fake_spacer_ctor,
-                prev_cell(fake_spacer_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CD8F8),
-                fake_int_ctor,
-                prev_cell(fake_int_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CDCE8),
-                fake_float_ctor,
-                prev_cell(fake_float_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CBCC8),
-                fake_add_item,
-                prev_cell(fake_add_item),
-            );
+            hook(0x002c_aa58, fake_page_ctor, prev_cell(fake_page_ctor));
+            hook(0x002c_d2a0, fake_label_ctor, prev_cell(fake_label_ctor));
+            hook(0x002c_d350, fake_spacer_ctor, prev_cell(fake_spacer_ctor));
+            hook(0x002c_d8f8, fake_int_ctor, prev_cell(fake_int_ctor));
+            hook(0x002c_dce8, fake_float_ctor, prev_cell(fake_float_ctor));
+            hook(0x002c_bcc8, fake_add_item, prev_cell(fake_add_item));
         });
         c.bus.write32(GATE, MAGIC);
     }

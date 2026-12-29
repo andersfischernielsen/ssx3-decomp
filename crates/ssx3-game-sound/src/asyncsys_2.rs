@@ -699,7 +699,11 @@ mod tests {
     fn install() {
         macro_rules! hook_fake {
             ($slot:path, $fake:ident) => {
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    prev_cell($fake),
+                );
             };
         }
         hook_fake!(ee::s07::OVERRIDE_00289DF0, fake_finish_current);

@@ -2203,6 +2203,7 @@ dependencies = [
  "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
+ "ssx3-game-base",
  "ssx3-game-visualfx",
  "ssx3-gfx",
  "ssx3-iop",

@@ -137,7 +137,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `ps2bezierman`).
     const GATE: u32 = DATA + 0x3ac0;
@@ -209,31 +208,11 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038B0F8),
-                fake_free_caches,
-                prev_cell(fake_free_caches),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00374CA8),
-                fake_base_dtor,
-                prev_cell(fake_base_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00374C90),
-                fake_base_ctor,
-                prev_cell(fake_base_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00372B30),
-                fake_cache_ctor,
-                prev_cell(fake_cache_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038AF30),
-                fake_init,
-                prev_cell(fake_init),
-            );
+            hook(0x0038_b0f8, fake_free_caches, prev_cell(fake_free_caches));
+            hook(0x0037_4ca8, fake_base_dtor, prev_cell(fake_base_dtor));
+            hook(0x0037_4c90, fake_base_ctor, prev_cell(fake_base_ctor));
+            hook(0x0037_2b30, fake_cache_ctor, prev_cell(fake_cache_ctor));
+            hook(0x0038_af30, fake_init, prev_cell(fake_init));
         });
     }
 

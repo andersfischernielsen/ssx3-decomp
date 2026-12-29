@@ -587,7 +587,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row
     /// `ps2graphicsman_3`).
@@ -689,31 +688,11 @@ mod tests {
     }
 
     fn install_fakes() {
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-            fake_ea_memset,
-            prev_cell(fake_ea_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_ea_memcopy,
-            prev_cell(fake_ea_memcopy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00369098),
-            fake_evict,
-            prev_cell(fake_evict),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00368138),
-            fake_emit_path3,
-            prev_cell(fake_emit_path3),
-        );
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+        hook(0x003e_6448, fake_ea_memset, prev_cell(fake_ea_memset));
+        hook(0x003e_6574, fake_ea_memcopy, prev_cell(fake_ea_memcopy));
+        hook(0x0036_9098, fake_evict, prev_cell(fake_evict));
+        hook(0x0036_8138, fake_emit_path3, prev_cell(fake_emit_path3));
     }
 
     // --- GraphicsMan_ctor. --------------------------------------------------------------------

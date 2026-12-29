@@ -1205,10 +1205,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! slot {
             ($p:expr, $f:expr) => {
-                (std::ptr::addr_of_mut!($p), $f as fn(&mut Cpu))
+                (
+                    ssx3_game_base::ports::named(stringify!($p)),
+                    $f as fn(&mut Cpu),
+                )
             };
         }
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 17] = [
+        let slots: [(u32, fn(&mut Cpu)); 17] = [
             slot!(ssx3_ee::s10::OVERRIDE_00317E30, fake_new),
             slot!(ssx3_ee::s10::OVERRIDE_00317E50, fake_delete),
             slot!(ssx3_ee::s10::OVERRIDE_00317E98, fake_free),

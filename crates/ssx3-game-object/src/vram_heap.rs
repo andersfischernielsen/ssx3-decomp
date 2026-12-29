@@ -662,7 +662,7 @@ mod tests {
     /// fixtures build and use their heaps with the ports, so that they run the same with and
     /// without the oracle.
     fn port(addr: u32) -> fn(&mut Cpu) {
-        crate::ssx3_ee::get_override(addr).expect("a function with an override slot")
+        ssx3_game_base::ports::get(addr).expect("a function with an override slot")
     }
 
     /// Call `f` with `args` in `a0`.. and `t0`.., check that it returned, and return `v0`.
@@ -893,11 +893,7 @@ mod tests {
     }
 
     fn hook_evict_range() {
-        hook(
-            std::ptr::addr_of_mut!(s12::OVERRIDE_003669F0),
-            fake_evict_range,
-            prev_cell(fake_evict_range),
-        );
+        hook(0x0036_69f0, fake_evict_range, prev_cell(fake_evict_range));
     }
 
     // --- One boundary test per function. -------------------------------------------------------

@@ -685,7 +685,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `worldlightman_4`).
@@ -803,17 +802,13 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
+                0x0037_d968,
                 fake_update_view_matrices,
                 prev_cell(fake_update_view_matrices),
             );
+            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_rider_ctor,
-                prev_cell(fake_rider_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F64F0),
+                0x002f_64f0,
                 fake_clear_cheat_code,
                 prev_cell(fake_clear_cheat_code),
             );

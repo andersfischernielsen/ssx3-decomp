@@ -1210,7 +1210,6 @@ mod tests {
     use crate::driver_fakes::{self, OBJECT, OTHER, Returns, Row, Script};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// The gate word of the fakes and its magic (assignments.json: bankmonitor).
     const GATE: u32 = DATA + 0x2190;
@@ -1272,7 +1271,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );

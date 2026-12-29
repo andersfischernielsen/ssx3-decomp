@@ -4072,7 +4072,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     // Fixture map (this unit's assigned range 0x0108_0000..0x010c_0000, gate 0x0108_f000).
     const BASE: u32 = 0x0108_0000;
@@ -4215,7 +4214,7 @@ mod tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }
@@ -5686,7 +5685,7 @@ mod tests {
             )*
 
             fn install_raw_manager_callees() {
-                $(fakes::hook(addr_of_mut!(ssx3_ee::s03::$slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s03::$slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }
@@ -6449,7 +6448,6 @@ mod widget_created_tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::A1;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     // Fixture map: the tail of this unit's assigned range 0x0108_0000..0x010c_0000, own gate.
@@ -6526,31 +6524,11 @@ mod widget_created_tests {
     }
 
     fn install() {
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0C50),
-            set_string_old,
-            &PREV_SET_STRING,
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A1000),
-            set_text_id_old,
-            &PREV_SET_TEXT_ID,
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0B38),
-            free_text,
-            &PREV_FREE_TEXT,
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            allocate,
-            &PREV_ALLOCATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0B90),
-            count_lines,
-            &PREV_COUNT_LINES,
-        );
+        fakes::hook(0x003a_0c50, set_string_old, &PREV_SET_STRING);
+        fakes::hook(0x003a_1000, set_text_id_old, &PREV_SET_TEXT_ID);
+        fakes::hook(0x003a_0b38, free_text, &PREV_FREE_TEXT);
+        fakes::hook(0x0031_7e30, allocate, &PREV_ALLOCATE);
+        fakes::hook(0x003a_0b90, count_lines, &PREV_COUNT_LINES);
     }
 
     fn created_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
@@ -6676,7 +6654,6 @@ mod checking_card_tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::A1;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     // Fixture map: inside this unit's assigned range 0x0108_0000..0x010c_0000, own gate.
@@ -6727,26 +6704,10 @@ mod checking_card_tests {
     }
 
     fn install() {
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A9C50),
-            build,
-            &PREV_BUILD,
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A9BC0),
-            show,
-            &PREV_SHOW,
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C26D0),
-            format_old,
-            &PREV_FORMAT,
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2718),
-            ascii_old,
-            &PREV_ASCII,
-        );
+        fakes::hook(0x001a_9c50, build, &PREV_BUILD);
+        fakes::hook(0x001a_9bc0, show, &PREV_SHOW);
+        fakes::hook(0x002c_26d0, format_old, &PREV_FORMAT);
+        fakes::hook(0x002c_2718, ascii_old, &PREV_ASCII);
     }
 
     /// The localised line: the slot answers the wide format the seed selected.
@@ -6852,7 +6813,6 @@ mod f7c_tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     // Fixture map inside this unit's range 0x0108_0000..0x010c_0000; every test owns its machine,
@@ -6950,7 +6910,7 @@ mod f7c_tests {
                 }
             )*
             fn install_fakes() {
-                $( fakes::hook(addr_of_mut!($slot), $name, &$prev); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$prev); )*
             }
         };
     }
@@ -7095,21 +7055,9 @@ mod f7c_tests {
 
     fn install() {
         install_fakes();
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C26D0),
-            format_old,
-            &P_FORMAT,
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2718),
-            ascii_old,
-            &P_ASCII,
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00392680),
-            break_old,
-            &P_BREAK,
-        );
+        fakes::hook(0x002c_26d0, format_old, &P_FORMAT);
+        fakes::hook(0x002c_2718, ascii_old, &P_ASCII);
+        fakes::hook(0x0039_2680, break_old, &P_BREAK);
     }
 
     fn miss(c: &mut Cpu, target: u32) {

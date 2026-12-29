@@ -216,7 +216,6 @@ mod tests {
     use crate::ssx3_ee::{s00, s01};
     use ssx3_ee_rt::cpu::reg::RA;
     use ssx3_game_base::camera_target::RiderCameraTarget;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x74_0000;
     const MAGIC: u32 = 0x162a_2060;
@@ -421,11 +420,7 @@ mod tests {
     }
 
     fn install() {
-        fakes::hook(
-            addr_of_mut!(s00::OVERRIDE_001298C8),
-            frame_counter,
-            fakes::prev_cell(frame_counter),
-        );
+        fakes::hook(0x0012_98c8, frame_counter, fakes::prev_cell(frame_counter));
     }
 
     fn air_setup(c: &mut Cpu, seed: u32) {
@@ -441,11 +436,7 @@ mod tests {
                 fakes::fall_back(c, fakes::prev_cell(normal), body)
             }
         }
-        fakes::hook(
-            addr_of_mut!(s01::OVERRIDE_0015F668),
-            normal,
-            fakes::prev_cell(normal),
-        );
+        fakes::hook(0x0015_f668, normal, fakes::prev_cell(normal));
         c.bus.write16(TABLE + 0x48, 0);
         c.bus.write32(TABLE + 0x4c, 0x0015_f668);
         c.bus.write32(CAMERA + 0x30, OBJECT);

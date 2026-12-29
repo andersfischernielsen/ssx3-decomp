@@ -4498,27 +4498,12 @@ mod tests {
 
     /// The maths callees as fakes answering `f0` from `f12` (no nested soft-float calls).
     fn arm_math(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 5] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C228),
-                fake_atan,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BF60),
-                fake_sin,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C040),
-                fake_cos,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040DA10),
-                fake_logf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D758),
-                fake_expf,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 5] = [
+            (0x0031_c228, fake_atan),
+            (0x0031_bf60, fake_sin),
+            (0x0031_c040, fake_cos),
+            (0x0040_da10, fake_logf),
+            (0x0040_d758, fake_expf),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -4529,31 +4514,13 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 6] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326D60),
-                fake_create,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321500),
-                fake_error,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324678),
-                fake_emit,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 6] = [
+            (0x0031_7e30, fake_new),
+            (0x0031_7e98, fake_free),
+            (0x0032_6d60, fake_create),
+            (0x0032_1500, fake_error),
+            (0x0032_4678, fake_emit),
+            (0x0041_7828, fake_sprintf),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -5512,167 +5479,47 @@ mod tests {
     /// Hook the second list's fakes into the override slots (once per process) and gate them on
     /// for this machine.
     fn arm2(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 40] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                f2_alloc_named,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                f2_free,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                f2_delete,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326DF0),
-                f2_ctor,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321500),
-                f2_error,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003216E8),
-                f2_lookup_button,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003217D0),
-                f2_lookup_modifier,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321880),
-                f2_lookup_builtin,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321A40),
-                f2_find_identifier,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323268),
-                f2_parse_conditional,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323900),
-                f2_parse_additive,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323A68),
-                f2_parse_mult,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323BD8),
-                f2_parse_unary,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324138),
-                f2_parse_func2,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324398),
-                f2_parse_func1,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324EC8),
-                f2_emit_binary,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003250D8),
-                f2_emit_unary,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321590),
-                f2_skip_statement,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321638),
-                f2_free_node,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00321AF0),
-                f2_next_token,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003215F8),
-                f2_alloc_node,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00324678),
-                f2_emit_node,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FF8F0),
-                f2_port_close,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                f2_strcpy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004178B0),
-                f2_sscanf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C078),
-                f2_dintr,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0C0),
-                f2_eintr,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FF9A8),
-                f2_dma_buffer,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                f2_memcpy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FF708),
-                f2_port_open,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFBC0),
-                f2_get_state,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFCD8),
-                f2_get_req_state,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFD60),
-                f2_info_act,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFFA0),
-                f2_info_mode,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004000D8),
-                f2_set_main_mode,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00400190),
-                f2_set_act_direct,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00400250),
-                f2_set_act_align,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00400490),
-                f2_info_press_mode,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004004F0),
-                f2_enter_press_mode,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FFA58),
-                f2_pad_read,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 40] = [
+            (0x0031_7d70, f2_alloc_named),
+            (0x0031_7e98, f2_free),
+            (0x0031_7e50, f2_delete),
+            (0x0032_6df0, f2_ctor),
+            (0x0032_1500, f2_error),
+            (0x0032_16e8, f2_lookup_button),
+            (0x0032_17d0, f2_lookup_modifier),
+            (0x0032_1880, f2_lookup_builtin),
+            (0x0032_1a40, f2_find_identifier),
+            (0x0032_3268, f2_parse_conditional),
+            (0x0032_3900, f2_parse_additive),
+            (0x0032_3a68, f2_parse_mult),
+            (0x0032_3bd8, f2_parse_unary),
+            (0x0032_4138, f2_parse_func2),
+            (0x0032_4398, f2_parse_func1),
+            (0x0032_4ec8, f2_emit_binary),
+            (0x0032_50d8, f2_emit_unary),
+            (0x0032_1590, f2_skip_statement),
+            (0x0032_1638, f2_free_node),
+            (0x0032_1af0, f2_next_token),
+            (0x0032_15f8, f2_alloc_node),
+            (0x0032_4678, f2_emit_node),
+            (0x003f_f8f0, f2_port_close),
+            (0x0041_66f4, f2_strcpy),
+            (0x0041_78b0, f2_sscanf),
+            (0x0042_c078, f2_dintr),
+            (0x0042_c0c0, f2_eintr),
+            (0x003f_f9a8, f2_dma_buffer),
+            (0x0041_605c, f2_memcpy),
+            (0x003f_f708, f2_port_open),
+            (0x003f_fbc0, f2_get_state),
+            (0x003f_fcd8, f2_get_req_state),
+            (0x003f_fd60, f2_info_act),
+            (0x003f_ffa0, f2_info_mode),
+            (0x0040_00d8, f2_set_main_mode),
+            (0x0040_0190, f2_set_act_direct),
+            (0x0040_0250, f2_set_act_align),
+            (0x0040_0490, f2_info_press_mode),
+            (0x0040_04f0, f2_enter_press_mode),
+            (0x003f_fa58, f2_pad_read),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -6755,99 +6602,30 @@ mod tests {
     /// Hook this list's fakes into the override slots (once per process) and gate them on for
     /// this machine.
     fn arm3(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 23] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003233B8),
-                f3_or,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00323540),
-                f3_and,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003236D8),
-                f3_cmp,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003230E0),
-                f3_statement,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003266E8),
-                f3_directive,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326078),
-                f3_process_file,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326150),
-                f3_process_text,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326430),
-                f3_marker,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                f3_new,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                f3_free,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326CF0),
-                f3_stop,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E1A10),
-                f3_load,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                f3_sprintf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
-                f3_strcmp,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041ACC0),
-                f3_strrchr,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416CE0),
-                f3_strncpy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                f3_strcpy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                f3_memcpy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C228),
-                f3_atan,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BF60),
-                f3_sin,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C040),
-                f3_cos,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040DA10),
-                f3_log,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D758),
-                f3_exp,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 23] = [
+            (0x0032_33b8, f3_or),
+            (0x0032_3540, f3_and),
+            (0x0032_36d8, f3_cmp),
+            (0x0032_30e0, f3_statement),
+            (0x0032_66e8, f3_directive),
+            (0x0032_6078, f3_process_file),
+            (0x0032_6150, f3_process_text),
+            (0x0032_6430, f3_marker),
+            (0x0031_7e30, f3_new),
+            (0x0031_7e98, f3_free),
+            (0x0032_6cf0, f3_stop),
+            (0x003e_1a10, f3_load),
+            (0x0041_7828, f3_sprintf),
+            (0x0041_65a8, f3_strcmp),
+            (0x0041_acc0, f3_strrchr),
+            (0x0041_6ce0, f3_strncpy),
+            (0x0041_66f4, f3_strcpy),
+            (0x0041_605c, f3_memcpy),
+            (0x0031_c228, f3_atan),
+            (0x0031_bf60, f3_sin),
+            (0x0031_c040, f3_cos),
+            (0x0040_da10, f3_log),
+            (0x0040_d758, f3_exp),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

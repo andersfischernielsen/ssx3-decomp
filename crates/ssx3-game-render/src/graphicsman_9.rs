@@ -394,7 +394,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's own gate word and magic.
     const GATE: u32 = DATA + 0x3820;
@@ -480,25 +479,17 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036B9D8),
+                0x0036_b9d8,
                 fake_blur_downsample,
                 prev_cell(fake_blur_downsample),
             );
+            hook(0x0036_c188, fake_blended_fill, prev_cell(fake_blended_fill));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036C188),
-                fake_blended_fill,
-                prev_cell(fake_blended_fill),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036C398),
+                0x0036_c398,
                 fake_bloom_composite,
                 prev_cell(fake_bloom_composite),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00368138),
-                fake_path3_window,
-                prev_cell(fake_path3_window),
-            );
+            hook(0x0036_8138, fake_path3_window, prev_cell(fake_path3_window));
         });
     }
 

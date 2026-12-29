@@ -14,8 +14,11 @@ pub fn install() {
         ssx3_core::config::var("SSX3_DEBUG_LENSFX_VIS").and_then(|v| v.parse::<f32>().ok())
     {
         FORCED.store(v.to_bits(), std::sync::atomic::Ordering::Relaxed);
-        let _ = PREVIOUS.set(ssx3_ee::get_override(LENSFX_QUERY).expect("LensFX_v04 slot"));
-        assert!(ssx3_ee::set_override(LENSFX_QUERY, lensfx_query_forced));
+        let _ = PREVIOUS.set(ssx3_game_base::ports::get(LENSFX_QUERY).expect("LensFX_v04 slot"));
+        assert!(ssx3_game_base::ports::set(
+            LENSFX_QUERY,
+            lensfx_query_forced
+        ));
         eprintln!("[debug] LensFX visibility forced to {v}");
     }
 }

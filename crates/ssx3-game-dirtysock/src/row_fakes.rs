@@ -395,11 +395,10 @@ macro_rules! callees {
         fn arm() {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
-                use std::ptr::addr_of_mut;
-                $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $fake, prev_cell($fake));)*
-                $(hook(addr_of_mut!(ssx3_ee::$sshard::$sslot), $name, prev_cell($name));)*
-                $(hook(addr_of_mut!(ssx3_ee::$fshard::$fslot), $free, prev_cell($free));)*
-                $(hook(addr_of_mut!(ssx3_ee::$eshard::$eslot), $either, prev_cell($either));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, prev_cell($fake));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$sshard::$sslot)), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$fshard::$fslot)), $free, prev_cell($free));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$eshard::$eslot)), $either, prev_cell($either));)*
             });
         }
     };

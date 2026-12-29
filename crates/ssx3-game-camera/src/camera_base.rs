@@ -283,7 +283,6 @@ mod tests {
     use crate::ssx3_ee::{s01, s02, s10};
     use ssx3_ee_rt::cpu::reg::A0;
     use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
-    use std::ptr::addr_of_mut;
 
     const CAMERA: u32 = DATA + 0x5000;
 

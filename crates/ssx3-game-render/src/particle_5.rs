@@ -652,7 +652,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_5`).
     const GATE: u32 = DATA + 0x38e0;
@@ -757,31 +756,23 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0038_4dc0, fake_line_close, prev_cell(fake_line_close));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00384DC0),
-                fake_line_close,
-                prev_cell(fake_line_close),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385A38),
+                0x0038_5a38,
                 fake_pack_position,
                 prev_cell(fake_pack_position),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00387EC0),
+                0x0038_7ec0,
                 fake_emit_shadow_strips,
                 prev_cell(fake_emit_shadow_strips),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00369FF0),
-                fake_empty_hook,
-                prev_cell(fake_empty_hook),
-            );
+            hook(0x0036_9ff0, fake_empty_hook, prev_cell(fake_empty_hook));
         });
     }
 

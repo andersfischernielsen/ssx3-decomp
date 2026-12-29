@@ -438,7 +438,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `wscriptcache_5`).
     const GATE: u32 = DATA + 0x43a0;
@@ -483,7 +482,7 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AD290),
+                0x003a_d290,
                 fake_world_static_init_destroy,
                 prev_cell(fake_world_static_init_destroy),
             );

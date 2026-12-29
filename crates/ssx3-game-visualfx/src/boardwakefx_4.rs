@@ -1358,80 +1358,64 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4578),
+            0x002e_4578,
             fake_transition_stop,
             prev_cell(fake_transition_stop),
         );
+        hook(0x002e_4370, fake_start, prev_cell(fake_start));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4370),
-            fake_start,
-            prev_cell(fake_start),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4540),
+            0x002e_4540,
             fake_start_captured,
             prev_cell(fake_start_captured),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EB8F0),
+            0x002e_b8f0,
             fake_update_screen_rect,
             prev_cell(fake_update_screen_rect),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C03E8),
+            0x002c_03e8,
             fake_world_painter,
             prev_cell(fake_world_painter),
         );
+        hook(0x0031_77f0, fake_bxrand, prev_cell(fake_bxrand));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
-            fake_bxrand,
-            prev_cell(fake_bxrand),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            0x0031_7e50,
             fake_operator_delete,
             prev_cell(fake_operator_delete),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354648),
+            0x0035_4648,
             fake_game_process_ctor,
             prev_cell(fake_game_process_ctor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003546C8),
+            0x0035_46c8,
             fake_game_process_dtor,
             prev_cell(fake_game_process_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00282CD0),
+            0x0028_2cd0,
             fake_script_obj_ctor,
             prev_cell(fake_script_obj_ctor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00283298),
+            0x0028_3298,
             fake_script_obj_ctor2,
             prev_cell(fake_script_obj_ctor2),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_002832D8),
+            0x0028_32d8,
             fake_script_obj_unregister,
             prev_cell(fake_script_obj_unregister),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00283228),
+            0x0028_3228,
             fake_script_obj_dtor,
             prev_cell(fake_script_obj_dtor),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0027A4A0),
-            fake_get_target,
-            prev_cell(fake_get_target),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4D70),
-            fake_virt,
-            prev_cell(fake_virt),
-        );
+        hook(0x0027_a4a0, fake_get_target, prev_cell(fake_get_target));
+        hook(0x002e_4d70, fake_virt, prev_cell(fake_virt));
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -901,34 +901,33 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FA88),
+                0x0039_fa88,
                 fake_get_active_state,
                 prev_cell(fake_get_active_state),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A4868),
+                0x003a_4868,
                 fake_list_node_dtor_body,
                 prev_cell(fake_list_node_dtor_body),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FC48),
+                0x0039_fc48,
                 fake_uiobject_dtor,
                 prev_cell(fake_uiobject_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397458),
+                0x0039_7458,
                 fake_ui_anim_frame_count,
                 prev_cell(fake_ui_anim_frame_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397440),
+                0x0039_7440,
                 fake_ui_anim_is_done,
                 prev_cell(fake_ui_anim_is_done),
             );

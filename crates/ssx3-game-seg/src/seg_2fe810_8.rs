@@ -1331,68 +1331,36 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
+        hook(0x0040_6f78, fake_ipu_vdec, prev_cell(fake_ipu_vdec));
+        hook(0x0040_34a8, fake_error, prev_cell(fake_error));
+        hook(0x0040_72e8, fake_get_bits, prev_cell(fake_get_bits));
+        hook(0x0040_71f8, fake_flush_bits, prev_cell(fake_flush_bits));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406F78),
-            fake_ipu_vdec,
-            prev_cell(fake_ipu_vdec),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-            fake_error,
-            prev_cell(fake_error),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004072E8),
-            fake_get_bits,
-            prev_cell(fake_get_bits),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004071F8),
-            fake_flush_bits,
-            prev_cell(fake_flush_bits),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00405E10),
+            0x0040_5e10,
             fake_decode_dm_vector,
             prev_cell(fake_decode_dm_vector),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C80),
+            0x0040_2c80,
             fake_callback_nodata,
             prev_cell(fake_callback_nodata),
         );
+        hook(0x0040_70f0, fake_show_bits, prev_cell(fake_show_bits));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004070F0),
-            fake_show_bits,
-            prev_cell(fake_show_bits),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406E20),
+            0x0040_6e20,
             fake_ipu_wait_busy,
             prev_cell(fake_ipu_wait_busy),
         );
+        hook(0x0040_8af8, fake_ipu_from_dma, prev_cell(fake_ipu_from_dma));
+        hook(0x0040_6df0, fake_ipu_command, prev_cell(fake_ipu_command));
+        hook(0x0040_7a10, fake_extra_bit, prev_cell(fake_extra_bit));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408AF8),
-            fake_ipu_from_dma,
-            prev_cell(fake_ipu_from_dma),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406DF0),
-            fake_ipu_command,
-            prev_cell(fake_ipu_command),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407A10),
-            fake_extra_bit,
-            prev_cell(fake_extra_bit),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004076F8),
+            0x0040_76f8,
             fake_ext_user_data,
             prev_cell(fake_ext_user_data),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407A58),
+            0x0040_7a58,
             fake_update_temporal,
             prev_cell(fake_update_temporal),
         );

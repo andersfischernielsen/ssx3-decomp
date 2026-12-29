@@ -887,7 +887,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::Once;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_2fe810_3`).
@@ -1124,121 +1123,61 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
+            hook(0x0040_3470, fake_errorf, prev_cell(fake_errorf));
+            hook(0x0040_7520, fake_get_header, prev_cell(fake_get_header));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403470),
-                fake_errorf,
-                prev_cell(fake_errorf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407520),
-                fake_get_header,
-                prev_cell(fake_get_header),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403240),
+                0x0040_3240,
                 fake_flush_pending,
                 prev_cell(fake_flush_pending),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403098),
+                0x0040_3098,
                 fake_decode_picture,
                 prev_cell(fake_decode_picture),
             );
+            hook(0x0040_2f80, fake_decode_frame, prev_cell(fake_decode_frame));
+            hook(0x0040_30e0, fake_decode_field, prev_cell(fake_decode_field));
+            hook(0x0040_7f20, fake_setup_ref, prev_cell(fake_setup_ref));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402F80),
-                fake_decode_frame,
-                prev_cell(fake_decode_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004030E0),
-                fake_decode_field,
-                prev_cell(fake_decode_field),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407F20),
-                fake_setup_ref,
-                prev_cell(fake_setup_ref),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407DC0),
+                0x0040_7dc0,
                 fake_decode_slices,
                 prev_cell(fake_decode_slices),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407E90),
+                0x0040_7e90,
                 fake_output_picture,
                 prev_cell(fake_output_picture),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C80),
+                0x0040_2c80,
                 fake_callback_nodata,
                 prev_cell(fake_callback_nodata),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C30),
+                0x0040_2c30,
                 fake_dispatch_callback,
                 prev_cell(fake_dispatch_callback),
             );
+            hook(0x0040_86c0, fake_output_frame, prev_cell(fake_output_frame));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004086C0),
-                fake_output_frame,
-                prev_cell(fake_output_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004087D0),
+                0x0040_87d0,
                 fake_output_field_pair,
                 prev_cell(fake_output_field_pair),
             );
+            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
+            hook(0x0040_32b8, fake_output_last, prev_cell(fake_output_last));
+            hook(0x0040_5b48, fake_set_ipu, prev_cell(fake_set_ipu));
+            hook(0x0042_c078, fake_dintr, prev_cell(fake_dintr));
+            hook(0x0042_c0c0, fake_eintr, prev_cell(fake_eintr));
+            hook(0x0040_9638, fake_sce_ipu_sync, prev_cell(fake_sce_ipu_sync));
+            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
+            hook(0x0042_5c60, fake_sce_printf, prev_cell(fake_sce_printf));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-                fake_error,
-                prev_cell(fake_error),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004032B8),
-                fake_output_last,
-                prev_cell(fake_output_last),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00405B48),
-                fake_set_ipu,
-                prev_cell(fake_set_ipu),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C078),
-                fake_dintr,
-                prev_cell(fake_dintr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0C0),
-                fake_eintr,
-                prev_cell(fake_eintr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00409638),
-                fake_sce_ipu_sync,
-                prev_cell(fake_sce_ipu_sync),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424020),
-                fake_flush_cache,
-                prev_cell(fake_flush_cache),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425C60),
-                fake_sce_printf,
-                prev_cell(fake_sce_printf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403460),
+                0x0040_3460,
                 fake_default_error_print,
                 prev_cell(fake_default_error_print),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-                prev_cell(fake_sprintf),
-            );
+            hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
         });
         c.bus.write32(GATE, MAGIC);
     }

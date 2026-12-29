@@ -702,19 +702,10 @@ mod tests {
     /// Hook the fakes into their override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 3] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4DD8),
-                fake_get_config,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4FC0),
-                fake_set_config,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5158),
-                fake_snd_init,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x003b_4dd8, fake_get_config),
+            (0x003b_4fc0, fake_set_config),
+            (0x003b_5158, fake_snd_init),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

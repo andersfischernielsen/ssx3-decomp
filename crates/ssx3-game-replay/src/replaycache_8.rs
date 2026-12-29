@@ -818,7 +818,6 @@ mod tests {
         FREE_FRAME_LIST_AT, HIGHLIGHTS, Replay, ReplayFrame, ReplayFrameList, ReplayHighlight,
         highlight_addr,
     };
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     // A `ScriptPlayerEntity`: the system header, the channel players, the playing flag and the
@@ -1041,7 +1040,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

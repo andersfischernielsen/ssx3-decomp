@@ -942,57 +942,20 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_6574, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x001e_3570, fake_can_open, prev_cell(fake_can_open));
+            hook(0x0022_6610, fake_register_int, prev_cell(fake_register_int));
+            hook(0x002f_ae38, fake_attach, prev_cell(fake_attach));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E3570),
-                fake_can_open,
-                prev_cell(fake_can_open),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00226610),
-                fake_register_int,
-                prev_cell(fake_register_int),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FAE38),
-                fake_attach,
-                prev_cell(fake_attach),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00350750),
+                0x0035_0750,
                 fake_deadfade_ctor,
                 prev_cell(fake_deadfade_ctor),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00346350),
-                fake_flex_ctor,
-                prev_cell(fake_flex_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_move_node,
-                prev_cell(fake_move_node),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355DB8),
-                fake_add_roller,
-                prev_cell(fake_add_roller),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355B30),
-                fake_add_spline,
-                prev_cell(fake_add_spline),
-            );
+            hook(0x0034_6350, fake_flex_ctor, prev_cell(fake_flex_ctor));
+            hook(0x0014_06c0, fake_move_node, prev_cell(fake_move_node));
+            hook(0x0035_5db8, fake_add_roller, prev_cell(fake_add_roller));
+            hook(0x0035_5b30, fake_add_spline, prev_cell(fake_add_spline));
         });
         c.bus.write32(GATE, MAGIC);
     }

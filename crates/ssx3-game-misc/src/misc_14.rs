@@ -496,7 +496,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_14`).
     const GATE: u32 = DATA + 0x49e0;
@@ -557,16 +556,8 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         });
     }
 

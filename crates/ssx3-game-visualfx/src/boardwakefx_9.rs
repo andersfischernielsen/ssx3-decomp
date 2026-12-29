@@ -788,11 +788,7 @@ mod tests {
     fn arm_noise(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1928),
-                fake_noise,
-                prev_cell(fake_noise),
-            );
+            hook(0x002d_1928, fake_noise, prev_cell(fake_noise));
         });
         put32(c, GATE, MAGIC);
     }
@@ -826,11 +822,7 @@ mod tests {
     fn arm_draw_flare(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003781A0),
-                fake_draw_rotated,
-                prev_cell(fake_draw_rotated),
-            );
+            hook(0x0037_81a0, fake_draw_rotated, prev_cell(fake_draw_rotated));
         });
         put32(c, GATE, MAGIC);
     }
@@ -1190,22 +1182,9 @@ mod tests {
     }
 
     fn arm_emitter8(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
-            fake_spawn_at,
-            prev_cell(fake_spawn_at),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140910),
-            fake_get_velocity,
-            prev_cell(fake_get_velocity),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DE398),
-            fake_scatter_fold,
-            prev_cell(fake_scatter_fold),
-        );
+        hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
+        hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
+        hook(0x002d_e398, fake_scatter_fold, prev_cell(fake_scatter_fold));
         put32(c, GATE, MAGIC);
     }
 

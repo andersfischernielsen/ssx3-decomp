@@ -653,26 +653,10 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001441A0),
-            fake_release,
-            prev_cell(fake_release),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001441B8),
-            fake_level,
-            prev_cell(fake_level),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_00101688),
-            fake_reset,
-            prev_cell(fake_reset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_00101888),
-            fake_remove,
-            prev_cell(fake_remove),
-        );
+        hook(0x0014_41a0, fake_release, prev_cell(fake_release));
+        hook(0x0014_41b8, fake_level, prev_cell(fake_level));
+        hook(0x0010_1688, fake_reset, prev_cell(fake_reset));
+        hook(0x0010_1888, fake_remove, prev_cell(fake_remove));
         c.bus.write32(GATE, MAGIC);
     }
 

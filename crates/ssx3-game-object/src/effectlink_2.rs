@@ -385,47 +385,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0034_fb90, fake_base_ctor, prev_cell(fake_base_ctor));
+            hook(0x0035_3e80, fake_springs_load, prev_cell(fake_springs_load));
+            hook(0x0034_66a0, fake_build_mesh, prev_cell(fake_build_mesh));
+            hook(0x0034_75d8, fake_update_verts, prev_cell(fake_update_verts));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FB90),
-                fake_base_ctor,
-                prev_cell(fake_base_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353E80),
-                fake_springs_load,
-                prev_cell(fake_springs_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003466A0),
-                fake_build_mesh,
-                prev_cell(fake_build_mesh),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003475D8),
-                fake_update_verts,
-                prev_cell(fake_update_verts),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FB00),
+                0x0034_fb00,
                 fake_world_obj_ctor,
                 prev_cell(fake_world_obj_ctor),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353DA8),
-                fake_springs_ctor,
-                prev_cell(fake_springs_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353E08),
-                fake_springs_init,
-                prev_cell(fake_springs_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00346D38),
-                fake_midpoints,
-                prev_cell(fake_midpoints),
-            );
+            hook(0x0035_3da8, fake_springs_ctor, prev_cell(fake_springs_ctor));
+            hook(0x0035_3e08, fake_springs_init, prev_cell(fake_springs_init));
+            hook(0x0034_6d38, fake_midpoints, prev_cell(fake_midpoints));
         });
         c.bus.write32(GATE, MAGIC);
     }

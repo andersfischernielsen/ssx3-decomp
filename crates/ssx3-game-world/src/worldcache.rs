@@ -1524,107 +1524,95 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            0x0031_7e30,
             fake_operator_new_named,
             prev_cell(fake_operator_new_named),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+            0x0031_7d70,
             fake_ea_mem_alloc_named,
             prev_cell(fake_ea_mem_alloc_named),
         );
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7598),
+            0x003a_7598,
             fake_world_block_pool_init,
             prev_cell(fake_world_block_pool_init),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A76C0),
+            0x003a_76c0,
             fake_world_block_pool_dtor,
             prev_cell(fake_world_block_pool_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A77B0),
+            0x003a_77b0,
             fake_section_allocator_ctor,
             prev_cell(fake_section_allocator_ctor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A77D0),
+            0x003a_77d0,
             fake_section_allocator_dtor,
             prev_cell(fake_section_allocator_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7818),
+            0x003a_7818,
             fake_section_allocator_free_all,
             prev_cell(fake_section_allocator_free_all),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7B18),
+            0x003a_7b18,
             fake_world_memman_create_section_allocator,
             prev_cell(fake_world_memman_create_section_allocator),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7C30),
+            0x003a_7c30,
             fake_hull_page_dtor,
             prev_cell(fake_hull_page_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7C88),
+            0x003a_7c88,
             fake_section_table_ctor,
             prev_cell(fake_section_table_ctor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7E98),
+            0x003a_7e98,
             fake_world_cache_free,
             prev_cell(fake_world_cache_free),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6E20),
+            0x003a_6e20,
             fake_stream_man_dtor,
             prev_cell(fake_stream_man_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8E20),
+            0x003a_8e20,
             fake_world_cache_release_resource,
             prev_cell(fake_world_cache_release_resource),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8FB8),
+            0x003a_8fb8,
             fake_world_cache_streamer_dtor,
             prev_cell(fake_world_cache_streamer_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9AB0),
+            0x003a_9ab0,
             fake_world_cache_streamer_get_hull_count,
             prev_cell(fake_world_cache_streamer_get_hull_count),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9658),
+            0x003a_9658,
             fake_world_cache_streamer_set_view,
             prev_cell(fake_world_cache_streamer_set_view),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A84C8),
+            0x003a_84c8,
             fake_world_cache_expire_hull,
             prev_cell(fake_world_cache_expire_hull),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9558),
+            0x003a_9558,
             fake_world_cache_streamer_release_node_hulls,
             prev_cell(fake_world_cache_streamer_release_node_hulls),
         );

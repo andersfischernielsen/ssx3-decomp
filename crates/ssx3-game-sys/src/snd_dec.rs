@@ -2833,7 +2833,7 @@ mod tests {
         macro_rules! h {
             ($shard:ident, $slot:ident, $fake:ident) => {
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $fake,
                     prev_cell($fake),
                 );
@@ -3705,21 +3705,9 @@ mod tests {
 
     fn install_stream() {
         install();
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C7010),
-            fake_release_s,
-            prev_cell(fake_release_s),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C6DE0),
-            fake_pop_block_s,
-            prev_cell(fake_pop_block_s),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003CDE68),
-            fake_utk_decode_s,
-            prev_cell(fake_utk_decode_s),
-        );
+        hook(0x003c_7010, fake_release_s, prev_cell(fake_release_s));
+        hook(0x003c_6de0, fake_pop_block_s, prev_cell(fake_pop_block_s));
+        hook(0x003c_de68, fake_utk_decode_s, prev_cell(fake_utk_decode_s));
     }
 
     /// The decoder state of a fresh object: random words over the fields the functions touch.
@@ -4472,7 +4460,7 @@ mod tests {
     fn dec_eaxa_decode_loop_boundary() {
         install();
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003CCF90),
+            0x003c_cf90,
             fake_eaxa_decode_capped,
             prev_cell(fake_eaxa_decode_capped),
         );

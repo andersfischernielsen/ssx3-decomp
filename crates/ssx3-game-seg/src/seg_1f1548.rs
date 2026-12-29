@@ -441,27 +441,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370B60),
-                fake_base_ctor,
-                prev_cell(fake_base_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370C08),
-                fake_dtor,
-                prev_cell(fake_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F1768),
-                fake_create_ctor,
-                prev_cell(fake_create_ctor),
-            );
+            hook(0x0037_0b60, fake_base_ctor, prev_cell(fake_base_ctor));
+            hook(0x0037_0c08, fake_dtor, prev_cell(fake_dtor));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x002f_1768, fake_create_ctor, prev_cell(fake_create_ctor));
         });
         c.bus.write32(GATE, MAGIC);
     }

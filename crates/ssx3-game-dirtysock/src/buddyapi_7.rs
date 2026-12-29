@@ -681,32 +681,23 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6960),
+                0x003f_6960,
                 fake_voip_rpc_call,
                 prev_cell(fake_voip_rpc_call),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F6C40),
+                0x003f_6c40,
                 fake_voip_get_shared_status,
                 prev_cell(fake_voip_get_shared_status),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426F08),
+                0x0042_6f08,
                 fake_sif_check_stat,
                 prev_cell(fake_sif_check_stat),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426D18),
-                fake_sif_call_rpc,
-                prev_cell(fake_sif_call_rpc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426B48),
-                fake_sif_bind_rpc,
-                prev_cell(fake_sif_bind_rpc),
-            );
+            hook(0x0042_6d18, fake_sif_call_rpc, prev_cell(fake_sif_call_rpc));
+            hook(0x0042_6b48, fake_sif_bind_rpc, prev_cell(fake_sif_bind_rpc));
         });
         c.bus.write32(GATE, MAGIC);
     }

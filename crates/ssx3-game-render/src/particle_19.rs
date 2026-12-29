@@ -574,7 +574,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_19`).
     const GATE: u32 = DATA + 0x39c0;
@@ -707,23 +706,15 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0038_4dc0, fake_line_close, prev_cell(fake_line_close));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00384DC0),
-                fake_line_close,
-                prev_cell(fake_line_close),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00384FD0),
+                0x0038_4fd0,
                 fake_line_add_vertex,
                 prev_cell(fake_line_add_vertex),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
+                0x0037_d968,
                 fake_update_view_matrices,
                 prev_cell(fake_update_view_matrices),
             );

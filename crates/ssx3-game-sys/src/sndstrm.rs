@@ -2457,7 +2457,6 @@ mod status_value_tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, Map};
-    use std::ptr::addr_of_mut;
 
     const BASE: u32 = DATA + 0xf_0000;
     const GATE: u32 = BASE;
@@ -2613,7 +2612,7 @@ mod status_value_tests {
         macro_rules! hook {
             ($addr:literal, $shard:ident, $slot:ident) => {
                 fakes::hook(
-                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     external::<$addr>,
                     fakes::prev_cell(external::<$addr>),
                 );
@@ -2897,7 +2896,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{DATA, Rng, fill};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0xd_e000;
     const MAGIC: u32 = 0x5354_524d;
@@ -2984,7 +2982,7 @@ mod tests {
         ($(($addr:literal, $shard:ident, $slot:ident)),* $(,)?) => {
             fn hook_all() {
                 $( fakes::hook(
-                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     gated::<$addr>,
                     fakes::prev_cell(gated::<$addr>),
                 ); )*
@@ -3837,7 +3835,7 @@ mod tests {
         ($(($addr:literal, $shard:ident, $slot:ident)),* $(,)?) => {
             fn hook_all2() {
                 $( fakes::hook(
-                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     gated2::<$addr>,
                     fakes::prev_cell(gated2::<$addr>),
                 ); )*
@@ -4459,7 +4457,7 @@ mod tests {
         ($(($addr:literal, $shard:ident, $slot:ident)),* $(,)?) => {
             fn hook_all3() {
                 $( fakes::hook(
-                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     gated3::<$addr>,
                     fakes::prev_cell(gated3::<$addr>),
                 ); )*

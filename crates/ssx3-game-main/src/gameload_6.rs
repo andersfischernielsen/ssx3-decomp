@@ -599,7 +599,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gameload_6`).
     const GATE: u32 = DATA + 0x34d0;
@@ -1205,7 +1204,11 @@ mod tests {
 
     macro_rules! hook_fake {
         ($fake:ident, $ov:path) => {
-            hook(addr_of_mut!($ov), $fake, prev_cell($fake));
+            hook(
+                ssx3_game_base::ports::named(stringify!($ov)),
+                $fake,
+                prev_cell($fake),
+            );
         };
     }
 

@@ -1212,54 +1212,45 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F2220),
+                0x003f_2220,
                 fake_crypt_md5_transform,
                 prev_cell(fake_crypt_md5_transform),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F33B0),
+                0x003f_33b0,
                 fake_lobby_cipher_init,
                 prev_cell(fake_lobby_cipher_init),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C98),
+                0x003f_4c98,
                 fake_dirty_rpc_init_request,
                 prev_cell(fake_dirty_rpc_init_request),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C68),
+                0x003f_4c68,
                 fake_dirty_rpc_call,
                 prev_cell(fake_dirty_rpc_call),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256BB0),
+                0x0025_6bb0,
                 fake_net_rpc_alloc,
                 prev_cell(fake_net_rpc_alloc),
             );
+            hook(0x0025_6bd8, fake_net_rpc_free, prev_cell(fake_net_rpc_free));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256BD8),
-                fake_net_rpc_free,
-                prev_cell(fake_net_rpc_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F39C8),
+                0x003f_39c8,
                 fake_socket_lookup_create,
                 prev_cell(fake_socket_lookup_create),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F3860),
+                0x003f_3860,
                 fake_socket_lookup_done,
                 prev_cell(fake_socket_lookup_done),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F3940),
+                0x003f_3940,
                 fake_socket_lookup_free,
                 prev_cell(fake_socket_lookup_free),
             );

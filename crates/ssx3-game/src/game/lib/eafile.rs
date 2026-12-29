@@ -442,7 +442,11 @@ pub(crate) mod tests {
 
     macro_rules! oc813_hook {
         ($slot:path, $fake:ident) => {
-            hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+            hook(
+                ssx3_game_base::ports::named(stringify!($slot)),
+                $fake,
+                prev_cell($fake),
+            );
         };
     }
 

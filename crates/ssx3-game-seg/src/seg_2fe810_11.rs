@@ -879,7 +879,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv`).
     const GATE: u32 = DATA + 0x4640;
@@ -1221,97 +1220,69 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403620),
+                0x0040_3620,
                 fake_sequence_header,
                 prev_cell(fake_sequence_header),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407630),
+                0x0040_7630,
                 fake_picture_header,
                 prev_cell(fake_picture_header),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407AD0),
+                0x0040_7ad0,
                 fake_group_of_pictures,
                 prev_cell(fake_group_of_pictures),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C30),
+                0x0040_2c30,
                 fake_dispatch_callback,
                 prev_cell(fake_dispatch_callback),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C80),
+                0x0040_2c80,
                 fake_callback_nodata,
                 prev_cell(fake_callback_nodata),
             );
+            hook(0x0040_6ec8, fake_ipu_wait_cmd, prev_cell(fake_ipu_wait_cmd));
+            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406EC8),
-                fake_ipu_wait_cmd,
-                prev_cell(fake_ipu_wait_cmd),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-                fake_error,
-                prev_cell(fake_error),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004060C8),
+                0x0040_60c8,
                 fake_decode_slices,
                 prev_cell(fake_decode_slices),
             );
+            hook(0x0040_86c0, fake_output_frame, prev_cell(fake_output_frame));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004086C0),
-                fake_output_frame,
-                prev_cell(fake_output_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004087D0),
+                0x0040_87d0,
                 fake_output_field_pair,
                 prev_cell(fake_output_field_pair),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408508),
+                0x0040_8508,
                 fake_set_output_done,
                 prev_cell(fake_set_output_done),
             );
+            hook(0x0040_8530, fake_compute_pts, prev_cell(fake_compute_pts));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408530),
-                fake_compute_pts,
-                prev_cell(fake_compute_pts),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004081D8),
+                0x0040_81d8,
                 fake_check_output_buffer,
                 prev_cell(fake_check_output_buffer),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00409088),
+                0x0040_9088,
                 fake_convert_picture_csc,
                 prev_cell(fake_convert_picture_csc),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408278),
+                0x0040_8278,
                 fake_copy_output_raw,
                 prev_cell(fake_copy_output_raw),
             );
+            hook(0x0040_70f0, fake_show_bits, prev_cell(fake_show_bits));
+            hook(0x0040_71f8, fake_flush_bits, prev_cell(fake_flush_bits));
+            hook(0x0040_72e8, fake_get_bits, prev_cell(fake_get_bits));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004070F0),
-                fake_show_bits,
-                prev_cell(fake_show_bits),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004071F8),
-                fake_flush_bits,
-                prev_cell(fake_flush_bits),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004072E8),
-                fake_get_bits,
-                prev_cell(fake_get_bits),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407438),
+                0x0040_7438,
                 fake_next_start_code,
                 prev_cell(fake_next_start_code),
             );

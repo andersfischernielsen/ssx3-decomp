@@ -70,7 +70,6 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0, V1};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f0b8;
@@ -186,16 +185,8 @@ mod tests {
                 0xfedc_ba98_7654_3210 ^ u64::from(seed) ^ i as u64,
             ];
         }
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B5860),
-            fake_lock,
-            &PREV_LOCK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B5880),
-            fake_unlock,
-            &PREV_UNLOCK,
-        );
+        fakes::hook(0x003b_5860, fake_lock, &PREV_LOCK);
+        fakes::hook(0x003b_5880, fake_unlock, &PREV_UNLOCK);
     }
 
     fn run(c: &mut Cpu, body: GuestFn, locking: bool) {

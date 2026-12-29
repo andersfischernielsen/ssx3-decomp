@@ -974,7 +974,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintecon`).
     const GATE: u32 = DATA + 0x3090;
@@ -1136,38 +1135,18 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151C90),
+                0x0015_1c90,
                 fake_bolt_equipped,
                 prev_cell(fake_bolt_equipped),
             );
+            hook(0x0015_1ef0, fake_apply_deps, prev_cell(fake_apply_deps));
+            hook(0x0014_d558, fake_first_child, prev_cell(fake_first_child));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151EF0),
-                fake_apply_deps,
-                prev_cell(fake_apply_deps),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D558),
-                fake_first_child,
-                prev_cell(fake_first_child),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D4C8),
+                0x0014_d4c8,
                 fake_count_children,
                 prev_cell(fake_count_children),
             );

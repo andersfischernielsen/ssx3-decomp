@@ -808,7 +808,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_game_base::lens::LensViews;
     use ssx3_game_base::view_man::GameViewMan;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardwakefx_10`).
@@ -1150,7 +1149,11 @@ mod tests {
         ONCE.call_once(|| {
             macro_rules! hook_slot {
                 ($slot:path, $fake:ident) => {
-                    hook(addr_of_mut!($slot), $fake, prev_cell($fake));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!($slot)),
+                        $fake,
+                        prev_cell($fake),
+                    );
                 };
             }
             hook_slot!(ssx3_ee::s09::OVERRIDE_002EE448, fake_weather08);

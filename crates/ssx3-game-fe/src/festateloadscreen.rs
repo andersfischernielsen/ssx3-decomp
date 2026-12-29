@@ -1214,7 +1214,7 @@ mod tests {
             fn install() {
                 $(
                     fakes::hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$segment::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$segment::$slot)),
                         $name,
                         fakes::prev_cell($name),
                     );
@@ -1788,7 +1788,7 @@ mod tests {
 
         PRODUCED.with(|count| count.set(0));
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00389098),
+            0x0038_9098,
             clear_color_producer,
             fakes::prev_cell(clear_color_producer),
         );

@@ -327,16 +327,8 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
+        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -1212,7 +1212,7 @@ mod tests {
             std::sync::OnceLock::new();
         TABLE
             .get_or_init(|| {
-                ssx3_ee::FUNCTIONS
+                ssx3_game_base::ports::ranges()
                     .iter()
                     .filter(|e| {
                         [STRLEN, STRTOL, AV_STR_ICMP, AV_SUBTITLE_INIT].contains(&e.start)

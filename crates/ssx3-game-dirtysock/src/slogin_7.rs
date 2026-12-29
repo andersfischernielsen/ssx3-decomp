@@ -1477,11 +1477,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             macro_rules! hook_fake {
                 ($shard:ident, $slot:ident, $fake:ident) => {
                     hook(
-                        addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $fake,
                         prev_cell($fake),
                     );

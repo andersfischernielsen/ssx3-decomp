@@ -1448,52 +1448,15 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
-                fake_strcmp,
-                prev_cell(fake_strcmp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD2B8),
-                fake_getsect,
-                prev_cell(fake_getsect),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD210),
-                fake_findsec,
-                prev_cell(fake_findsec),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD6E0),
-                fake_getsym,
-                prev_cell(fake_getsym),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD1D8),
-                fake_iself,
-                prev_cell(fake_iself),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD1F0),
-                fake_getheader,
-                prev_cell(fake_getheader),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F77F0),
-                fake_relay,
-                prev_cell(fake_relay),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD2F8),
-                fake_reloc,
-                prev_cell(fake_reloc),
-            );
+            hook(0x0041_65a8, fake_strcmp, prev_cell(fake_strcmp));
+            hook(0x003f_d2b8, fake_getsect, prev_cell(fake_getsect));
+            hook(0x003f_d210, fake_findsec, prev_cell(fake_findsec));
+            hook(0x003f_d6e0, fake_getsym, prev_cell(fake_getsym));
+            hook(0x003f_d1d8, fake_iself, prev_cell(fake_iself));
+            hook(0x003f_d1f0, fake_getheader, prev_cell(fake_getheader));
+            hook(0x003f_77f0, fake_relay, prev_cell(fake_relay));
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x003f_d2f8, fake_reloc, prev_cell(fake_reloc));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -2563,19 +2526,18 @@ mod tests {
     fn arm_load(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD558),
+                0x003f_d558,
                 fake_load_elf_open,
                 prev_cell(fake_load_elf_open),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD758),
+                0x003f_d758,
                 fake_load_find_symbol,
                 prev_cell(fake_load_find_symbol),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD660),
+                0x003f_d660,
                 fake_load_relocate_all,
                 prev_cell(fake_load_relocate_all),
             );

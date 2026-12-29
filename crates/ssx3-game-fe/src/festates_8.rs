@@ -4349,7 +4349,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::view_man::GameViewMan;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = 0x015c_f000;
     const MAGIC: u32 = 0x4e31_3708;
@@ -4612,7 +4611,7 @@ mod tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }

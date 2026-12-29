@@ -496,7 +496,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
     /// `worldpainterman_2`).
@@ -535,11 +534,7 @@ mod tests {
 
     fn base(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BBC38),
-            fake_static_init,
-            prev_cell(fake_static_init),
-        );
+        hook(0x002b_bc38, fake_static_init, prev_cell(fake_static_init));
         c.pc = entry;
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
         c.bus.write32(GATE, MAGIC);

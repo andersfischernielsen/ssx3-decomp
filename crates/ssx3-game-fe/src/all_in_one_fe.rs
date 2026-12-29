@@ -327,7 +327,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{self, DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f000;
@@ -392,16 +391,8 @@ mod tests {
     }
 
     fn install_fakes() {
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039E2A0),
-            fake_ui_ctor,
-            &PREV_UI_CTOR,
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039E390),
-            fake_ui_dtor,
-            &PREV_UI_DTOR,
-        );
+        hook(0x0039_e2a0, fake_ui_ctor, &PREV_UI_CTOR);
+        hook(0x0039_e390, fake_ui_dtor, &PREV_UI_DTOR);
     }
 
     fn fill(c: &mut Cpu, r: &mut Rng, at: u32, bytes: u32) {

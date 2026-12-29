@@ -691,7 +691,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const ENTRY: u32 = 0x0037_9028;
 
@@ -825,21 +824,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
-                fake_update_view,
-                prev_cell(fake_update_view),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
-                fake_begin_block,
-                prev_cell(fake_begin_block),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
-                fake_end_block,
-                prev_cell(fake_end_block),
-            );
+            hook(0x0037_d968, fake_update_view, prev_cell(fake_update_view));
+            hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
+            hook(0x0038_f668, fake_end_block, prev_cell(fake_end_block));
         });
         c.bus.write32(GATE, MAGIC);
     }

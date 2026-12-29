@@ -895,22 +895,22 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ABF20),
+                0x003a_bf20,
                 fake_relocate_mesh,
                 prev_cell(fake_relocate_mesh),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC358),
+                0x003a_c358,
                 fake_relocate_instance,
                 prev_cell(fake_relocate_instance),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC800),
+                0x003a_c800,
                 fake_wscript_alloc,
                 prev_cell(fake_wscript_alloc),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC508),
+                0x003a_c508,
                 fake_patch_instance,
                 prev_cell(fake_patch_instance),
             );
@@ -1310,7 +1310,7 @@ mod tests {
 
     macro_rules! hook_slots {
         ($(($fake:ident, $m:ident, $slot:ident)),+ $(,)?) => {
-            $(hook(std::ptr::addr_of_mut!(ssx3_ee::$m::$slot), $fake, prev_cell($fake));)+
+            $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$m::$slot)), $fake, prev_cell($fake));)+
         };
     }
 

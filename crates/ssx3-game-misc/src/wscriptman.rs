@@ -179,7 +179,6 @@ mod tests {
     use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `wscriptman`).
     const GATE: u32 = DATA + 0x4b10;
@@ -314,31 +313,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A2E8),
-                fake_has,
-                prev_cell(fake_has),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A548),
-                fake_run,
-                prev_cell(fake_run),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00224DF0),
-                fake_v20,
-                prev_cell(fake_v20),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6B78),
-                fake_v22,
-                prev_cell(fake_v22),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00225B90),
-                fake_v35,
-                prev_cell(fake_v35),
-            );
+            hook(0x0030_a2e8, fake_has, prev_cell(fake_has));
+            hook(0x0030_a548, fake_run, prev_cell(fake_run));
+            hook(0x0022_4df0, fake_v20, prev_cell(fake_v20));
+            hook(0x003a_6b78, fake_v22, prev_cell(fake_v22));
+            hook(0x0022_5b90, fake_v35, prev_cell(fake_v35));
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -813,149 +813,148 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00247E60),
+                0x0024_7e60,
                 fake_render_toggles_menu_ctor,
                 prev_cell(fake_render_toggles_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00248970),
+                0x0024_8970,
                 fake_visual_effects_test_menu_ctor,
                 prev_cell(fake_visual_effects_test_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00249148),
+                0x0024_9148,
                 fake_light_glow_menu_ctor,
                 prev_cell(fake_light_glow_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00248DC8),
+                0x0024_8dc8,
                 fake_plants_menu_ctor,
                 prev_cell(fake_plants_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002498A0),
+                0x0024_98a0,
                 fake_depth_fog_menu_ctor,
                 prev_cell(fake_depth_fog_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00249B28),
+                0x0024_9b28,
                 fake_height_fog_menu_ctor,
                 prev_cell(fake_height_fog_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00249C68),
+                0x0024_9c68,
                 fake_detail_system_menu_ctor,
                 prev_cell(fake_detail_system_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024A228),
+                0x0024_a228,
                 fake_screen_tint_menu_ctor,
                 prev_cell(fake_screen_tint_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024ABB8),
+                0x0024_abb8,
                 fake_shadow_menu_ctor,
                 prev_cell(fake_shadow_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024AE90),
+                0x0024_ae90,
                 fake_snow_surface_menu_ctor,
                 prev_cell(fake_snow_surface_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024B0E8),
+                0x0024_b0e8,
                 fake_board_trail_menu_ctor,
                 prev_cell(fake_board_trail_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024B6D0),
+                0x0024_b6d0,
                 fake_flags_menu_ctor,
                 prev_cell(fake_flags_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024B7D0),
+                0x0024_b7d0,
                 fake_power_up_fx_toggles_menu_ctor,
                 prev_cell(fake_power_up_fx_toggles_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024BBE8),
+                0x0024_bbe8,
                 fake_snowfall_toggles_menu_ctor,
                 prev_cell(fake_snowfall_toggles_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024BF60),
+                0x0024_bf60,
                 fake_splash_toggles_menu_ctor,
                 prev_cell(fake_splash_toggles_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024CCA0),
+                0x0024_cca0,
                 fake_tube_menu_ctor,
                 prev_cell(fake_tube_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024CEB0),
+                0x0024_ceb0,
                 fake_path_arrow_menu_ctor,
                 prev_cell(fake_path_arrow_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024E7C8),
+                0x0024_e7c8,
                 fake_path_arrow_menu_dtor,
                 prev_cell(fake_path_arrow_menu_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024E388),
+                0x0024_e388,
                 fake_splash_toggles_menu_dtor,
                 prev_cell(fake_splash_toggles_menu_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024E200),
+                0x0024_e200,
                 fake_snowfall_toggles_menu_dtor,
                 prev_cell(fake_snowfall_toggles_menu_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024E0F8),
+                0x0024_e0f8,
                 fake_power_up_fx_toggles_menu_dtor,
                 prev_cell(fake_power_up_fx_toggles_menu_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024DFA0),
+                0x0024_dfa0,
                 fake_board_trail_menu_dtor,
                 prev_cell(fake_board_trail_menu_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024DD70),
+                0x0024_dd70,
                 fake_screen_tint_menu_dtor,
                 prev_cell(fake_screen_tint_menu_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024DC68),
+                0x0024_dc68,
                 fake_depth_fog_menu_dtor,
                 prev_cell(fake_depth_fog_menu_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024DAB8),
+                0x0024_dab8,
                 fake_light_glow_menu_dtor,
                 prev_cell(fake_light_glow_menu_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024D998),
+                0x0024_d998,
                 fake_visual_effects_test_menu_dtor,
                 prev_cell(fake_visual_effects_test_menu_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0024D710),
+                0x0024_d710,
                 fake_render_toggles_menu_dtor,
                 prev_cell(fake_render_toggles_menu_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CA280),
+                0x002c_a280,
                 fake_menu_item_dtor,
                 prev_cell(fake_menu_item_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA80),
+                0x002c_aa80,
                 fake_menu_base_dtor,
                 prev_cell(fake_menu_base_dtor),
             );

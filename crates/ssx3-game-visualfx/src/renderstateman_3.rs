@@ -842,54 +842,37 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
+            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
+            hook(0x0031_7e30, fake_alloc_named, prev_cell(fake_alloc_named));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_rider_ctor,
-                prev_cell(fake_rider_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B978),
-                fake_rider_dtor,
-                prev_cell(fake_rider_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_alloc_named,
-                prev_cell(fake_alloc_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                0x0031_7d70,
                 fake_ea_mem_alloc_named,
                 prev_cell(fake_ea_mem_alloc_named),
             );
+            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ea_mem_free,
-                prev_cell(fake_ea_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EF6A0),
+                0x002e_f6a0,
                 fake_air_streamer_reset,
                 prev_cell(fake_air_streamer_reset),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EFF98),
+                0x002e_ff98,
                 fake_visual_effects_man_ctor,
                 prev_cell(fake_visual_effects_man_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003759E8),
+                0x0037_59e8,
                 fake_detail_system_ctor,
                 prev_cell(fake_detail_system_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00372AA0),
+                0x0037_2aa0,
                 fake_path_arrow_ctor,
                 prev_cell(fake_path_arrow_ctor),
             );

@@ -1573,41 +1573,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x003a_8f10, fake_flag_section, prev_cell(fake_flag_section));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8F10),
-                fake_flag_section,
-                prev_cell(fake_flag_section),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8618),
+                0x003a_8618,
                 fake_is_hull_resident,
                 prev_cell(fake_is_hull_resident),
             );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8448),
-                fake_request_hull,
-                prev_cell(fake_request_hull),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AD230),
-                fake_world_hook,
-                prev_cell(fake_world_hook),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AA2F0),
-                fake_ctor,
-                prev_cell(fake_ctor),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
+            hook(0x003a_8448, fake_request_hull, prev_cell(fake_request_hull));
+            hook(0x003a_d230, fake_world_hook, prev_cell(fake_world_hook));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x003a_a2f0, fake_ctor, prev_cell(fake_ctor));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         });
         c.bus.write32(GATE, MAGIC);
     }

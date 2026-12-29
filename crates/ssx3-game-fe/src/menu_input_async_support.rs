@@ -101,7 +101,6 @@ mod tests {
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use ssx3_game_base::input::Input;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f220;
     const MAGIC: u32 = 0x6e13_0013;
@@ -236,23 +235,11 @@ mod tests {
         for i in 0..4 {
             c.f[12 + i] = 0x3e80_0000 ^ seed.rotate_left(9) ^ i as u32;
         }
+        hook(0x0032_1108, map_bool, prev_cell(map_bool));
+        hook(0x0032_0fa8, map_float, prev_cell(map_float));
+        hook(0x0032_0c48, old_bool_producer, prev_cell(old_bool_producer));
         hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00321108),
-            map_bool,
-            prev_cell(map_bool),
-        );
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00320FA8),
-            map_float,
-            prev_cell(map_float),
-        );
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00320C48),
-            old_bool_producer,
-            prev_cell(old_bool_producer),
-        );
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00320BF0),
+            0x0032_0bf0,
             old_float_producer,
             prev_cell(old_float_producer),
         );

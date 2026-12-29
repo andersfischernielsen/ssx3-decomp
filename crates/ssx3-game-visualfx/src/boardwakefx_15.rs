@@ -762,54 +762,45 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_rider_ctor,
-                prev_cell(fake_rider_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E3930),
+                0x002e_3930,
                 fake_player_pulse_reset,
                 prev_cell(fake_player_pulse_reset),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4578),
+                0x002e_4578,
                 fake_transition_stop,
                 prev_cell(fake_transition_stop),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4D88),
+                0x002e_4d88,
                 fake_snow_box_ctor,
                 prev_cell(fake_snow_box_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E6640),
+                0x002e_6640,
                 fake_speed_boost_reset,
                 prev_cell(fake_speed_boost_reset),
             );
+            hook(0x002e_2860, fake_screen_grab, prev_cell(fake_screen_grab));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2860),
-                fake_screen_grab,
-                prev_cell(fake_screen_grab),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                0x0031_7d70,
                 fake_mem_alloc_named,
                 prev_cell(fake_mem_alloc_named),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_named,
                 prev_cell(fake_operator_new_named),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319CC8),
+                0x0031_9cc8,
                 fake_mem_report_stats,
                 prev_cell(fake_mem_report_stats),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354648),
+                0x0035_4648,
                 fake_game_process_ctor,
                 prev_cell(fake_game_process_ctor),
             );

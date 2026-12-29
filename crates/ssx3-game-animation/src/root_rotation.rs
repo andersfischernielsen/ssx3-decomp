@@ -115,11 +115,7 @@ mod tests {
     fn arm_transform() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311BF0),
-                transform_roots,
-                prev_cell(transform_roots),
-            );
+            hook(0x0031_1bf0, transform_roots, prev_cell(transform_roots));
         });
     }
 

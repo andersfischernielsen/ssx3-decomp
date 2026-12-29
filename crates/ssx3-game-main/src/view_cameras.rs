@@ -81,7 +81,6 @@ mod tests {
     use crate::ssx3_ee::{s01, s02, s05};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V1};
     use ssx3_game_base::view_man::GameViewMan;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6e_0000;
     const MAGIC: u32 = 0x22e8_4038;
@@ -225,16 +224,8 @@ mod tests {
     /// `fake_update`). Every case runs twice, the second time over a live typed manager.
     #[test]
     fn game_view_man_update_cameras_boundary() {
-        fakes::hook(
-            addr_of_mut!(s01::OVERRIDE_0015DF98),
-            game_update,
-            fakes::prev_cell(game_update),
-        );
-        fakes::hook(
-            addr_of_mut!(s02::OVERRIDE_00168060),
-            base_update,
-            fakes::prev_cell(base_update),
-        );
+        fakes::hook(0x0015_df98, game_update, fakes::prev_cell(game_update));
+        fakes::hook(0x0016_8060, base_update, fakes::prev_cell(base_update));
 
         let shapes: [(u32, u32); 15] = [
             (3, 3),

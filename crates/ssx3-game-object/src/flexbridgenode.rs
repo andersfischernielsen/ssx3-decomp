@@ -1101,49 +1101,44 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353FC0),
+                0x0035_3fc0,
                 fake_flex_bridge_springs_step,
                 prev_cell(fake_flex_bridge_springs_step),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003475D8),
+                0x0034_75d8,
                 fake_flex_bridge_update_verts,
                 prev_cell(fake_flex_bridge_update_verts),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FE90),
+                0x0034_fe90,
                 fake_world_obj_save,
                 prev_cell(fake_world_obj_save),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003545D8),
+                0x0035_45d8,
                 fake_flex_bridge_springs_save,
                 prev_cell(fake_flex_bridge_springs_save),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00348058),
+                0x0034_8058,
                 fake_flex_rail_update_space_node,
                 prev_cell(fake_flex_rail_update_space_node),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BE0),
+                0x002d_1be0,
                 fake_world_get_nash,
                 prev_cell(fake_world_get_nash),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003291E0),
+                0x0032_91e0,
                 fake_spatial_hash_update,
                 prev_cell(fake_spatial_hash_update),
             );
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
+                0x0031_7e98,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );

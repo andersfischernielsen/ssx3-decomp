@@ -3553,7 +3553,6 @@ mod tests {
     use ssx3_game_base::wscript_state::{
         ProcessList, WScriptMissionPart, WScriptProcess, adopt_wscript_man,
     };
-    use std::ptr::addr_of_mut;
 
     /// `cAnimModel::bones`: the bone matrix table (32 bytes a bone, the position quad first).
     const MODEL_BONE_TABLE: u32 = 0x2c;
@@ -3743,7 +3742,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -5170,17 +5169,17 @@ mod tests {
 
     fn install_render_fakes() {
         fakes::hook(
-            addr_of_mut!(ee::s12::OVERRIDE_00389260),
+            0x0038_9260,
             fake_irradiance_clear,
             fakes::prev_cell(fake_irradiance_clear),
         );
         fakes::hook(
-            addr_of_mut!(ee::s12::OVERRIDE_00389590),
+            0x0038_9590,
             fake_irradiance_add_scaled,
             fakes::prev_cell(fake_irradiance_add_scaled),
         );
         fakes::hook(
-            addr_of_mut!(ee::s12::OVERRIDE_00389CB8),
+            0x0038_9cb8,
             fake_irradiance_camera_light,
             fakes::prev_cell(fake_irradiance_camera_light),
         );

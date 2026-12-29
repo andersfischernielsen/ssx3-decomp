@@ -1551,7 +1551,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
     /// `list-n26-worldpainter-quadtree-2`).
@@ -1785,116 +1784,40 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+        hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+        hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+        hook(0x002c_48c0, fake_set_state, prev_cell(fake_set_state));
         hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-            fake_strcpy,
-            prev_cell(fake_strcpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-            fake_strlen,
-            prev_cell(fake_strlen),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C48C0),
-            fake_set_state,
-            prev_cell(fake_set_state),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2540),
+            0x002c_2540,
             fake_ustr_from_ascii,
             prev_cell(fake_ustr_from_ascii),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C5278),
+            0x002c_5278,
             fake_clear_dir_cache,
             prev_cell(fake_clear_dir_cache),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C52D8),
+            0x002c_52d8,
             fake_clear_dir_entry,
             prev_cell(fake_clear_dir_entry),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040A360),
-            fake_mc_sync,
-            prev_cell(fake_mc_sync),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040A688),
-            fake_mc_get_dir,
-            prev_cell(fake_mc_get_dir),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00409D10),
-            fake_mc_open,
-            prev_cell(fake_mc_open),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00409E70),
-            fake_mc_close,
-            prev_cell(fake_mc_close),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00409F28),
-            fake_mc_seek,
-            prev_cell(fake_mc_seek),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040AB80),
-            fake_mc_flush,
-            prev_cell(fake_mc_flush),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040A090),
-            fake_mc_read,
-            prev_cell(fake_mc_read),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040A1A8),
-            fake_mc_write,
-            prev_cell(fake_mc_write),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00409E38),
-            fake_mc_mkdir,
-            prev_cell(fake_mc_mkdir),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040AA68),
-            fake_mc_delete,
-            prev_cell(fake_mc_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s06::OVERRIDE_002523A8),
-            fake_mem_free,
-            prev_cell(fake_mem_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C5168),
-            fake_v20,
-            prev_cell(fake_v20),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C5300),
-            fake_v22,
-            prev_cell(fake_v22),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C5588),
-            fake_v67,
-            prev_cell(fake_v67),
-        );
+        hook(0x0040_a360, fake_mc_sync, prev_cell(fake_mc_sync));
+        hook(0x0040_a688, fake_mc_get_dir, prev_cell(fake_mc_get_dir));
+        hook(0x0040_9d10, fake_mc_open, prev_cell(fake_mc_open));
+        hook(0x0040_9e70, fake_mc_close, prev_cell(fake_mc_close));
+        hook(0x0040_9f28, fake_mc_seek, prev_cell(fake_mc_seek));
+        hook(0x0040_ab80, fake_mc_flush, prev_cell(fake_mc_flush));
+        hook(0x0040_a090, fake_mc_read, prev_cell(fake_mc_read));
+        hook(0x0040_a1a8, fake_mc_write, prev_cell(fake_mc_write));
+        hook(0x0040_9e38, fake_mc_mkdir, prev_cell(fake_mc_mkdir));
+        hook(0x0040_aa68, fake_mc_delete, prev_cell(fake_mc_delete));
+        hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x002c_5168, fake_v20, prev_cell(fake_v20));
+        hook(0x002c_5300, fake_v22, prev_cell(fake_v22));
+        hook(0x002c_5588, fake_v67, prev_cell(fake_v67));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -3959,13 +3882,10 @@ mod tests {
                 let mut r = fakes::machine(c, seed, (SN_MAGIC as u64) << 32 ^ 0x002c_63f8, 0);
                 crate::difftest::elf_image(c);
                 for (slot, f) in [
-                    (
-                        addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2540),
-                        sn_from_ascii as fn(&mut Cpu),
-                    ),
-                    (addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C26D0), sn_sprintf),
-                    (addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670), sn_hash),
-                    (addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C5168), sn_lookup),
+                    (0x002c_2540, sn_from_ascii as fn(&mut Cpu)),
+                    (0x002c_26d0, sn_sprintf),
+                    (0x0031_7670, sn_hash),
+                    (0x002c_5168, sn_lookup),
                 ] {
                     hook(slot, f, prev_cell(f));
                 }

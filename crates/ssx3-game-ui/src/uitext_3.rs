@@ -375,7 +375,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uitext_3`).
     const GATE: u32 = DATA + 0x40e0;
@@ -507,13 +506,9 @@ mod tests {
     }
 
     fn arm() {
+        fakes::hook(0x0038_e5e8, fake_draw_quad_uv, prev_cell(fake_draw_quad_uv));
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E5E8),
-            fake_draw_quad_uv,
-            prev_cell(fake_draw_quad_uv),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E738),
+            0x0038_e738,
             fake_draw_quad_uv_rot90,
             prev_cell(fake_draw_quad_uv_rot90),
         );

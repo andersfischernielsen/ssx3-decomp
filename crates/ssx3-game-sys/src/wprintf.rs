@@ -734,11 +734,7 @@ mod tests {
         for k in 0..CVTBUF_LEN {
             c.bus.write8(CVTBUF + k, 0xbb);
         }
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004224A0),
-            fake_calloc_r,
-            fakes::prev_cell(fake_calloc_r),
-        );
+        fakes::hook(0x0042_24a0, fake_calloc_r, fakes::prev_cell(fake_calloc_r));
         c.bus.write32(CALLOC, CALLOC_MAGIC);
         c.bus.write32(CALLOC + 4, ARENA);
         c.bus.write32(FATAL_FLAG, 0);
@@ -813,7 +809,7 @@ mod tests {
             )*
             fn hook_old_helpers() {
                 $(
-                    fakes::hook(std::ptr::addr_of_mut!($slot), $fake, fakes::prev_cell($fake));
+                    fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));
                 )*
             }
         };

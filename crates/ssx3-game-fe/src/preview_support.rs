@@ -481,31 +481,15 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let mut r = fakes::machine(c, seed, 0x6e12_000a_0000_0000 ^ entry as u64, 0);
         fill(c, &mut r, BASE, 0x1000);
+        hook(0x0019_e588, fake_request, prev_cell(fake_request));
+        hook(0x0019_e538, fake_visible, prev_cell(fake_visible));
+        hook(0x0019_f2d0, fake_apply, prev_cell(fake_apply));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s03::OVERRIDE_0019E588),
-            fake_request,
-            prev_cell(fake_request),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s03::OVERRIDE_0019E538),
-            fake_visible,
-            prev_cell(fake_visible),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s03::OVERRIDE_0019F2D0),
-            fake_apply,
-            prev_cell(fake_apply),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039E2A0),
+            0x0039_e2a0,
             fake_ui_state_ctor,
             prev_cell(fake_ui_state_ctor),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A1CD0),
-            fake_pad_mask,
-            prev_cell(fake_pad_mask),
-        );
+        hook(0x001a_1cd0, fake_pad_mask, prev_cell(fake_pad_mask));
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(COUNTER, 0);
         c.bus.write32(UNWIND_AT, (seed / 7) % 3);

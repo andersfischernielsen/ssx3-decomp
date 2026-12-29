@@ -1092,7 +1092,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// Gate word and magic for this module (`target/gate/native/n23/gates.tsv` row
     /// `beintnewrace`).
@@ -1285,53 +1284,25 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144AA8),
+                0x0014_4aa8,
                 fake_set_num_human,
                 prev_cell(fake_set_num_human),
             );
+            hook(0x0014_4d98, fake_set_num_ai, prev_cell(fake_set_num_ai));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144D98),
-                fake_set_num_ai,
-                prev_cell(fake_set_num_ai),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144AF8),
+                0x0014_4af8,
                 fake_set_num_extra,
                 prev_cell(fake_set_num_extra),
             );
+            hook(0x0014_5970, fake_get_player, prev_cell(fake_get_player));
+            hook(0x0014_7828, fake_share, prev_cell(fake_share));
+            hook(0x0014_77e8, fake_is_sharing, prev_cell(fake_is_sharing));
+            hook(0x0014_7898, fake_clear_shared, prev_cell(fake_clear_shared));
+            hook(0x0014_51e8, fake_set_event, prev_cell(fake_set_event));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145970),
-                fake_get_player,
-                prev_cell(fake_get_player),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147828),
-                fake_share,
-                prev_cell(fake_share),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001477E8),
-                fake_is_sharing,
-                prev_cell(fake_is_sharing),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147898),
-                fake_clear_shared,
-                prev_cell(fake_clear_shared),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001451E8),
-                fake_set_event,
-                prev_cell(fake_set_event),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145600),
+                0x0014_5600,
                 fake_get_special_field6,
                 prev_cell(fake_get_special_field6),
             );

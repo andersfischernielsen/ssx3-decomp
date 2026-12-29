@@ -498,47 +498,26 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0031_82d8, fake_ctor_cstr, prev_cell(fake_ctor_cstr));
+            hook(0x0031_8260, fake_string_dtor, prev_cell(fake_string_dtor));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003182D8),
-                fake_ctor_cstr,
-                prev_cell(fake_ctor_cstr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
-                fake_string_dtor,
-                prev_cell(fake_string_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00268890),
+                0x0026_8890,
                 fake_init_string_fields,
                 prev_cell(fake_init_string_fields),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00260F10),
+                0x0026_0f10,
                 fake_reset_account_info,
                 prev_cell(fake_reset_account_info),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025B800),
-                fake_disconnect,
-                prev_cell(fake_disconnect),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s04::OVERRIDE_001DB718),
-                fake_list_clear,
-                prev_cell(fake_list_clear),
-            );
+            hook(0x0025_b800, fake_disconnect, prev_cell(fake_disconnect));
+            hook(0x001d_b718, fake_list_clear, prev_cell(fake_list_clear));
         });
         c.bus.write32(GATE, MAGIC);
     }

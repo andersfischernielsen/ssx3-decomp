@@ -935,64 +935,27 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F9208),
+                0x003f_9208,
                 fake_is_initialized,
                 prev_cell(fake_is_initialized),
             );
+            hook(0x0026_6728, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0026_6760, fake_free, prev_cell(fake_free));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x003f_86f0, fake_set_error, prev_cell(fake_set_error));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266728),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00266760),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F86F0),
-                fake_set_error,
-                prev_cell(fake_set_error),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F86B8),
+                0x003f_86b8,
                 fake_count_devices,
                 prev_cell(fake_count_devices),
             );
+            hook(0x003f_8550, fake_first_device, prev_cell(fake_first_device));
+            hook(0x003f_8588, fake_last_device, prev_cell(fake_last_device));
+            hook(0x003f_b2f8, fake_set_busy, prev_cell(fake_set_busy));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F8550),
-                fake_first_device,
-                prev_cell(fake_first_device),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F8588),
-                fake_last_device,
-                prev_cell(fake_last_device),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FB2F8),
-                fake_set_busy,
-                prev_cell(fake_set_busy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003FA6E8),
+                0x003f_a6e8,
                 fake_get_data_offset,
                 prev_cell(fake_get_data_offset),
             );

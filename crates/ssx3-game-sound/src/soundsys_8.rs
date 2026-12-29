@@ -1140,82 +1140,29 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5B20),
+                0x003b_5b20,
                 fake_spu_mem_set_base,
                 prev_cell(fake_spu_mem_set_base),
             );
+            hook(0x003b_5320, fake_shutdown, prev_cell(fake_shutdown));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x002a_8c20, fake_ctor, prev_cell(fake_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5320),
-                fake_shutdown,
-                prev_cell(fake_shutdown),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A8C20),
-                fake_ctor,
-                prev_cell(fake_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD550),
+                0x002a_d550,
                 fake_find_instance,
                 prev_cell(fake_find_instance),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD5F0),
-                fake_stop_handle,
-                prev_cell(fake_stop_handle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B1D8),
-                fake_get_race_man,
-                prev_cell(fake_get_race_man),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_0029D370),
-                fake_start_loop,
-                prev_cell(fake_start_loop),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_0029D678),
-                fake_stop_loop,
-                prev_cell(fake_stop_loop),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD650),
-                fake_stop_by_bank,
-                prev_cell(fake_stop_by_bank),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_has_bones,
-                prev_cell(fake_has_bones),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_matrix,
-                prev_cell(fake_matrix),
-            );
+            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
+            hook(0x0028_b1d8, fake_get_race_man, prev_cell(fake_get_race_man));
+            hook(0x0029_d370, fake_start_loop, prev_cell(fake_start_loop));
+            hook(0x0029_d678, fake_stop_loop, prev_cell(fake_stop_loop));
+            hook(0x002a_d650, fake_stop_by_bank, prev_cell(fake_stop_by_bank));
+            hook(0x0014_06c0, fake_has_bones, prev_cell(fake_has_bones));
+            hook(0x0014_06c8, fake_matrix, prev_cell(fake_matrix));
         });
         c.bus.write32(GATE, MAGIC);
     }

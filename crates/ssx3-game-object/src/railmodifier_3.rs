@@ -886,72 +886,35 @@ mod tests {
     ];
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0036_1f98, fake_add_handler, prev_cell(fake_add_handler));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00361F98),
-            fake_add_handler,
-            prev_cell(fake_add_handler),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362008),
+            0x0036_2008,
             fake_remove_handler_table,
             prev_cell(fake_remove_handler_table),
         );
+        hook(0x0036_1f60, fake_clear_slots, prev_cell(fake_clear_slots));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00361F60),
-            fake_clear_slots,
-            prev_cell(fake_clear_slots),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00361E30),
+            0x0036_1e30,
             fake_install_handlers,
             prev_cell(fake_install_handlers),
         );
+        hook(0x0042_4880, fake_disable_intc, prev_cell(fake_disable_intc));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424880),
-            fake_disable_intc,
-            prev_cell(fake_disable_intc),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00423AA0),
+            0x0042_3aa0,
             fake_remove_intc_handler,
             prev_cell(fake_remove_intc_handler),
         );
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00364CD0),
+            0x0036_4cd0,
             fake_material_setup,
             prev_cell(fake_material_setup),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003625C0),
-            fake_add_clamp,
-            prev_cell(fake_add_clamp),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362660),
-            fake_add_zbuf,
-            prev_cell(fake_add_zbuf),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003626D8),
-            fake_add_test,
-            prev_cell(fake_add_test),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362478),
-            fold_add_alpha,
-            prev_cell(fold_add_alpha),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003627A8),
-            fold_finish,
-            prev_cell(fold_finish),
-        );
+        hook(0x0036_25c0, fake_add_clamp, prev_cell(fake_add_clamp));
+        hook(0x0036_2660, fake_add_zbuf, prev_cell(fake_add_zbuf));
+        hook(0x0036_26d8, fake_add_test, prev_cell(fake_add_test));
+        hook(0x0036_2478, fold_add_alpha, prev_cell(fold_add_alpha));
+        hook(0x0036_27a8, fold_finish, prev_cell(fold_finish));
         c.bus.write32(GATE, MAGIC);
     }
 

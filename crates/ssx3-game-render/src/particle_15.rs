@@ -804,7 +804,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_15`).
     const GATE: u32 = DATA + 0x3980;
@@ -1038,51 +1037,35 @@ mod tests {
     }
 
     fn install_fakes() {
+        hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+        hook(0x0036_7cd0, fake_lock_texture, prev_cell(fake_lock_texture));
         hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_mem_copy,
-            prev_cell(fake_mem_copy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367CD0),
-            fake_lock_texture,
-            prev_cell(fake_lock_texture),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037BD98),
+            0x0037_bd98,
             fake_renderer_set_display_mode,
             prev_cell(fake_renderer_set_display_mode),
         );
+        hook(0x0041_6b18, fake_strncmp, prev_cell(fake_strncmp));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416B18),
-            fake_strncmp,
-            prev_cell(fake_strncmp),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003696C8),
+            0x0036_96c8,
             fake_get_texture_by_name,
             prev_cell(fake_get_texture_by_name),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003698E0),
+            0x0036_98e0,
             fake_alloc_blended,
             prev_cell(fake_alloc_blended),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00369A78),
+            0x0036_9a78,
             fake_match_blended,
             prev_cell(fake_match_blended),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370C60),
+            0x0037_0c60,
             fake_dynamic_emitter_alloc,
             prev_cell(fake_dynamic_emitter_alloc),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_operator_new,
-            prev_cell(fake_operator_new),
-        );
+        hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
     }
 
     // --- PS2GraphicsMan_FindDisplayMode. ------------------------------------------------------

@@ -243,7 +243,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::cell::{Cell, RefCell};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f03c;
     const MAGIC: u32 = 0x6e12_0004;
@@ -758,7 +757,7 @@ mod tests {
         macro_rules! hooks {
             ($($slot:path => $fake:ident),* $(,)?) => {
                 $(hook(
-                    addr_of_mut!($slot),
+                    ssx3_game_base::ports::named(stringify!($slot)),
                     $fake,
                     prev_cell($fake),
                 );)*

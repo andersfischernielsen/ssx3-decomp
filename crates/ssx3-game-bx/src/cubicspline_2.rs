@@ -634,22 +634,9 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031D790),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new,
-                prev_cell(fake_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319E48),
-                fake_pool_alloc,
-                prev_cell(fake_pool_alloc),
-            );
+            hook(0x0031_d790, fake_free, prev_cell(fake_free));
+            hook(0x0031_7e30, fake_new, prev_cell(fake_new));
+            hook(0x0031_9e48, fake_pool_alloc, prev_cell(fake_pool_alloc));
         });
     }
 

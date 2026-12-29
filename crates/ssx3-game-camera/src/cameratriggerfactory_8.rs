@@ -444,16 +444,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-            fake_sincos,
-            prev_cell(fake_sincos),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
+        hook(0x0031_be50, fake_sincos, prev_cell(fake_sincos));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         c.bus.write32(GATE, MAGIC);
     }
 

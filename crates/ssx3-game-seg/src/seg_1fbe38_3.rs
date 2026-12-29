@@ -941,54 +941,33 @@ mod tests {
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FAE38),
+                0x002f_ae38,
                 fake_attach_modifier,
                 prev_cell(fake_attach_modifier),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003578A8),
+                0x0035_78a8,
                 fake_particle_ctor,
                 prev_cell(fake_particle_ctor),
             );
+            hook(0x0034_add8, fake_flag_ctor, prev_cell(fake_flag_ctor));
+            hook(0x0035_5eb0, fake_add_halo, prev_cell(fake_add_halo));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034ADD8),
-                fake_flag_ctor,
-                prev_cell(fake_flag_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355EB0),
-                fake_add_halo,
-                prev_cell(fake_add_halo),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
+                0x0014_06c0,
                 fake_node_interface,
                 prev_cell(fake_node_interface),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get,
-                prev_cell(fake_be_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_interface,
-                prev_cell(fake_be_interface),
-            );
+            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
+            hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
         });
     }
 

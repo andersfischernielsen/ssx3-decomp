@@ -108,11 +108,11 @@ fn keep_removed_functions() {
         .into_iter()
         .flatten()
         .step_by(4)
-        .filter_map(|pc| Some((pc, ssx3_ee::get_override(pc)?)))
+        .filter_map(|pc| Some((pc, crate::ports::get(pc)?)))
         .collect();
     let ports = REMOVED_FUNCTION_PORTS.get_or_init(|| ports);
     for &pc in ports.keys() {
-        ssx3_ee::set_override(pc, removed);
+        crate::ports::set(pc, removed);
     }
 }
 
@@ -216,7 +216,7 @@ pub fn fresh() -> Box<Cpu> {
     });
     // Indirect calls (virtual methods, function pointers) resolve through the
     // generated function table.
-    ssx3_ee_rt::funcs::register_functions(&ssx3_ee::FUNCTIONS);
+    ssx3_ee_rt::funcs::register_functions(crate::ports::ranges());
     let mut c = ssx3_ps2::new_cpu();
     c.g[29][0] = SP as u64;
     c.g[31][0] = RA as u64;
@@ -1304,7 +1304,7 @@ fn jump_tables() -> Vec<(u32, u32)> {
 
 /// Whether `pc` is in the game's code, whatever function table a fixture has registered.
 pub(crate) fn in_game_code(pc: u32) -> bool {
-    let code = &ssx3_ee::FUNCTIONS;
+    let code = crate::ports::ranges();
     (code[0].start..code[code.len() - 1].end).contains(&pc)
 }
 
@@ -1319,7 +1319,7 @@ pub fn jump_table_like(w: u32) -> bool {
     }
     static CODE: std::sync::OnceLock<Code> = std::sync::OnceLock::new();
     let code = CODE.get_or_init(|| {
-        let table = &ssx3_ee::FUNCTIONS;
+        let table = crate::ports::ranges();
         let mut spans: Vec<(u32, u32)> = table.iter().map(|f| (f.start, f.end)).collect();
         spans.sort_unstable();
         Code {

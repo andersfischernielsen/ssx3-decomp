@@ -3315,7 +3315,6 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 7).
     const DATA: u32 = 0x0178_0000;
@@ -3489,7 +3488,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -4396,11 +4395,7 @@ mod tests {
             difftest::put_c_str(c, la(0x0046_0000, 0x7a10), "TextOption%d");
         }
         install_fakes();
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002C26D0),
-            fake_002c26d0,
-            fakes::prev_cell(fake_002c26d0),
-        );
+        fakes::hook(0x002c_26d0, fake_002c26d0, fakes::prev_cell(fake_002c26d0));
         c.hooks.miss = fake_miss;
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(PDA_REAL, 0);

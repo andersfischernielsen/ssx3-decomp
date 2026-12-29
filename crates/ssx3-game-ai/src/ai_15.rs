@@ -864,7 +864,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and open the gate for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1177,7 +1177,6 @@ mod tests {
 
     // OC428 fixture, moved whole from the deleted `ai.rs` test
     // (via `aijobs.rs`, where the job version of this test keeps its own copy).
-    use std::ptr::addr_of_mut;
 
     use crate::difftest::fakes::{FAKE, machine};
 
@@ -1255,7 +1254,7 @@ mod tests {
             /// Hooks the gated fakes into the callees' override slots (once
             /// per process; with the gate off they run what the slots held).
             pub(crate) fn oc428_install_fakes() {
-                $( fakes::hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, fakes::prev_cell($name)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, fakes::prev_cell($name)); )*
             }
         };
     }
@@ -1420,11 +1419,7 @@ mod tests {
                 c.release_object(rider);
             }
         }
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_00125C70),
-            publish,
-            prev_cell(publish),
-        );
+        hook(0x0012_5c70, publish, prev_cell(publish));
         oc428_install_fakes();
         fakes::boundary_unwinding(
             ssx3_ee::s00::f_001298e0__generated,

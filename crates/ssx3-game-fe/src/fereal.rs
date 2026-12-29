@@ -739,7 +739,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{self, DATA};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f140;
@@ -1016,7 +1015,7 @@ mod tests {
                 }
             )*
             fn arm(c: &mut Cpu) {
-                $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, &$previous);)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, &$previous);)*
                 arm_composed();
                 c.bus.write32(GATE, MAGIC);
             }
@@ -1215,7 +1214,7 @@ mod tests {
                 }
             )*
             fn arm_composed() {
-                $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, &$previous);)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, &$previous);)*
             }
         }
     }

@@ -71,7 +71,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_game_base::replay::adopt_replay_frame;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     // The stream's words in its `ReplayFrame`: `write_data` (the cursor) and `size` (the count).
@@ -217,11 +216,7 @@ mod tests {
 
     // Hook the fake into the override slot (once per process) and open the gate for this machine.
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_mem_copy,
-            &PREV_COPY,
-        );
+        hook(0x003e_6574, fake_mem_copy, &PREV_COPY);
         c.bus.write32(GATE, MAGIC);
     }
 

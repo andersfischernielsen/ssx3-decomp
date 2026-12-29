@@ -829,31 +829,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320550),
-            fake_eacore_sid,
-            prev_cell(fake_eacore_sid),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FB8),
-            fake_getreent,
-            prev_cell(fake_getreent),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412998),
-            fake_cp_push,
-            prev_cell(fake_cp_push),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00410F48),
-            fake_throw,
-            prev_cell(fake_throw),
-        );
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0032_0550, fake_eacore_sid, prev_cell(fake_eacore_sid));
+        hook(0x0041_5fb8, fake_getreent, prev_cell(fake_getreent));
+        hook(0x0041_2998, fake_cp_push, prev_cell(fake_cp_push));
+        hook(0x0041_0f48, fake_throw, prev_cell(fake_throw));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1344,7 +1324,7 @@ mod tests {
     /// oracle) and a replay would run different code after the tail jump.
     fn throw_tail_via_slot(c: &mut Cpu, start: u32) {
         ssx3_ee_rt::prof::enter(c, start);
-        let port = ssx3_ee::get_override(start).expect("the throw tail has a slot");
+        let port = ssx3_game_base::ports::get(start).expect("the throw tail has a slot");
         port(c);
     }
 
@@ -1363,7 +1343,7 @@ mod tests {
         static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
             std::sync::OnceLock::new();
         TABLE.get_or_init(|| {
-            let mut table = ssx3_ee::FUNCTIONS.to_vec();
+            let mut table = ssx3_game_base::ports::ranges().to_vec();
             for (start, entry, f) in [
                 (
                     0x0041_2d08,

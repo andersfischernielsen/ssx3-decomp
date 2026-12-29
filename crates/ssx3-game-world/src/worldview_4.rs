@@ -1035,46 +1035,30 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0032_c540, fake_32c540, prev_cell(fake_32c540));
+            hook(0x0032_7da8, fake_327da8, prev_cell(fake_327da8));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0032C540),
-                fake_32c540,
-                prev_cell(fake_32c540),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00327DA8),
-                fake_327da8,
-                prev_cell(fake_327da8),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ABF50),
+                0x003a_bf50,
                 fake_relocate_parts,
                 prev_cell(fake_relocate_parts),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ABFC0),
+                0x003a_bfc0,
                 fake_relocate_part,
                 prev_cell(fake_relocate_part),
             );
+            hook(0x003a_c048, fake_patch_chain, prev_cell(fake_patch_chain));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC048),
-                fake_patch_chain,
-                prev_cell(fake_patch_chain),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8618),
+                0x003a_8618,
                 fake_is_hull_resident,
                 prev_cell(fake_is_hull_resident),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9BB8),
+                0x003a_9bb8,
                 fake_check_node_box,
                 prev_cell(fake_check_node_box),
             );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
+            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
         });
         c.bus.write32(GATE, MAGIC);
     }

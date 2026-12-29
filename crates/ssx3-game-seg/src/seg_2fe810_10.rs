@@ -943,7 +943,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_2fe810_10`).
     const GATE: u32 = DATA + 0x4630;
@@ -1239,81 +1238,29 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0042_c078, fake_dintr, prev_cell(fake_dintr));
+            hook(0x0042_c0c0, fake_eintr, prev_cell(fake_eintr));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C078),
-                fake_dintr,
-                prev_cell(fake_dintr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0C0),
-                fake_eintr,
-                prev_cell(fake_eintr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C80),
+                0x0040_2c80,
                 fake_callback_nodata,
                 prev_cell(fake_callback_nodata),
             );
+            hook(0x0040_2c30, fake_dispatch, prev_cell(fake_dispatch));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C30),
-                fake_dispatch,
-                prev_cell(fake_dispatch),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406E20),
+                0x0040_6e20,
                 fake_ipu_wait_busy,
                 prev_cell(fake_ipu_wait_busy),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406DF0),
-                fake_ipu_command,
-                prev_cell(fake_ipu_command),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406EC8),
-                fake_ipu_wait_cmd,
-                prev_cell(fake_ipu_wait_cmd),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00409400),
-                fake_stop_dma,
-                prev_cell(fake_stop_dma),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-                fake_error,
-                prev_cell(fake_error),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403470),
-                fake_errorf,
-                prev_cell(fake_errorf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00407438),
-                fake_next_start,
-                prev_cell(fake_next_start),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004070F0),
-                fake_show_bits,
-                prev_cell(fake_show_bits),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004071F8),
-                fake_flush_bits,
-                prev_cell(fake_flush_bits),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004074B8),
-                fake_slice_tail,
-                prev_cell(fake_slice_tail),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00405FB8),
-                fake_mb_inc,
-                prev_cell(fake_mb_inc),
-            );
+            hook(0x0040_6df0, fake_ipu_command, prev_cell(fake_ipu_command));
+            hook(0x0040_6ec8, fake_ipu_wait_cmd, prev_cell(fake_ipu_wait_cmd));
+            hook(0x0040_9400, fake_stop_dma, prev_cell(fake_stop_dma));
+            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
+            hook(0x0040_3470, fake_errorf, prev_cell(fake_errorf));
+            hook(0x0040_7438, fake_next_start, prev_cell(fake_next_start));
+            hook(0x0040_70f0, fake_show_bits, prev_cell(fake_show_bits));
+            hook(0x0040_71f8, fake_flush_bits, prev_cell(fake_flush_bits));
+            hook(0x0040_74b8, fake_slice_tail, prev_cell(fake_slice_tail));
+            hook(0x0040_5fb8, fake_mb_inc, prev_cell(fake_mb_inc));
         });
     }
 

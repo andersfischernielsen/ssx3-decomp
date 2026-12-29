@@ -865,42 +865,33 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FE00),
+                0x0039_fe00,
                 fake_ui_object_load,
                 prev_cell(fake_ui_object_load),
             );
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FC48),
+                0x0039_fc48,
                 fake_ui_object_dtor,
                 prev_cell(fake_ui_object_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6548),
+                0x003a_6548,
                 fake_ui_object_flags_ctor,
                 prev_cell(fake_ui_object_flags_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FB30),
+                0x0039_fb30,
                 fake_ui_object_ctor,
                 prev_cell(fake_ui_object_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0021CCC8),
+                0x0021_ccc8,
                 fake_ui_subobject_init,
                 prev_cell(fake_ui_subobject_init),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         });
         c.bus.write32(GATE, MAGIC);
     }

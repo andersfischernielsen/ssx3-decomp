@@ -49,7 +49,7 @@ fn remember_previous() {
     let mut g = PREVIOUS.lock().unwrap();
     for &a in HOOKED {
         if g.iter().all(|(x, _)| *x != a)
-            && let Some(f) = ssx3_ee::get_override(a)
+            && let Some(f) = ssx3_game_base::ports::get(a)
         {
             g.push((a, f));
         }
@@ -492,7 +492,7 @@ pub fn install() -> bool {
         ),
     ] {
         assert!(
-            ssx3_ee::set_override(a, f),
+            ssx3_game_base::ports::set(a, f),
             "no override slot for {name}: list it in overrides.txt"
         );
     }

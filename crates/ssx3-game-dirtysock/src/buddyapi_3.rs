@@ -664,54 +664,53 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EEC88),
+                0x003e_ec88,
                 fake_lobby_hash_find_str,
                 prev_cell(fake_lobby_hash_find_str),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE468),
+                0x003e_e468,
                 fake_lobby_list_get_data,
                 prev_cell(fake_lobby_list_get_data),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EBB60),
+                0x003e_bb60,
                 fake_tag_field_strnzcpy,
                 prev_cell(fake_tag_field_strnzcpy),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EC180),
+                0x003e_c180,
                 fake_tag_field_set_string,
                 prev_cell(fake_tag_field_set_string),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5D88),
+                0x003f_5d88,
                 fake_proto_aries_tick,
                 prev_cell(fake_proto_aries_tick),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F0568),
+                0x003f_0568,
                 fake_buddy_api_send_presence,
                 prev_cell(fake_buddy_api_send_presence),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB6D8),
+                0x003e_b6d8,
                 fake_tag_field_find,
                 prev_cell(fake_tag_field_find),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003ED378),
+                0x003e_d378,
                 fake_tag_field_get_string,
                 prev_cell(fake_tag_field_get_string),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F0658),
+                0x003f_0658,
                 fake_buddy_api_set_pending_op,
                 prev_cell(fake_buddy_api_set_pending_op),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F00D8),
+                0x003f_00d8,
                 fake_buddy_api_send_packet,
                 prev_cell(fake_buddy_api_send_packet),
             );

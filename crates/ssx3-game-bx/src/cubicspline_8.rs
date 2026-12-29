@@ -368,27 +368,10 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00316A00),
-                fake_block_man,
-                prev_cell(fake_block_man),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317930),
-                fake_rand,
-                prev_cell(fake_rand),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031FF20),
-                fake_core_ctor,
-                prev_cell(fake_core_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031FF38),
-                fake_core_dtor,
-                prev_cell(fake_core_dtor),
-            );
+            hook(0x0031_6a00, fake_block_man, prev_cell(fake_block_man));
+            hook(0x0031_7930, fake_rand, prev_cell(fake_rand));
+            hook(0x0031_ff20, fake_core_ctor, prev_cell(fake_core_ctor));
+            hook(0x0031_ff38, fake_core_dtor, prev_cell(fake_core_dtor));
         });
     }
 

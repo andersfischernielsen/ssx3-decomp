@@ -284,7 +284,6 @@ mod boundary {
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, Rng, fill};
     use crate::ssx3_ee::s02;
     use ssx3_ee_rt::cpu::reg::*;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word (the fakes run only while it holds `MAGIC`), the call counter,
     /// the call that unwinds (0: none), the callees' journal (0x20 bytes per call) and the
@@ -371,7 +370,7 @@ mod boundary {
 
             /// Hook the steps into their override slots (once per process) and open the gate.
             fn arm(c: &mut Cpu) {
-                $(hook(addr_of_mut!(s02::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(s02::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

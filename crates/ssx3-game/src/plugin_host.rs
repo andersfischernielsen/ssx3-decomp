@@ -13,11 +13,11 @@ pub struct GameSlots;
 
 impl Slots for GameSlots {
     fn get(&self, addr: u32) -> Option<GuestFn> {
-        ssx3_ee::get_override(addr)
+        ssx3_game_base::ports::get(addr)
     }
 
     fn set(&mut self, addr: u32, f: GuestFn) -> bool {
-        ssx3_ee::set_override(addr, f)
+        ssx3_game_base::ports::set(addr, f)
     }
 }
 
@@ -343,6 +343,6 @@ mod tests {
             Err(HookError::NoSlot(0x003f_d810))
         );
         // A hook wraps what the slot holds, the function's port.
-        assert!(ssx3_ee::get_override(0x0028_2a80).is_some());
+        assert!(ssx3_game_base::ports::get(0x0028_2a80).is_some());
     }
 }

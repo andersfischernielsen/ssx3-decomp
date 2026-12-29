@@ -915,7 +915,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1408,39 +1408,18 @@ mod tests {
     });
 
     fn arm2(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_77f0, fake_rand, prev_cell(fake_rand));
+            hook(0x002d_1cb0, fake_world_wind, prev_cell(fake_world_wind));
+            hook(0x0031_7e30, fake_new_named, prev_cell(fake_new_named));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
-                fake_rand,
-                prev_cell(fake_rand),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1CB0),
-                fake_world_wind,
-                prev_cell(fake_world_wind),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new_named,
-                prev_cell(fake_new_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034BCA0),
+                0x0034_bca0,
                 fake_compute_verts,
                 prev_cell(fake_compute_verts),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034E348),
-                fake_create_mesh,
-                prev_cell(fake_create_mesh),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C2E0),
-                fake_fill,
-                prev_cell(fake_fill),
-            );
+            hook(0x0034_e348, fake_create_mesh, prev_cell(fake_create_mesh));
+            hook(0x0034_c2e0, fake_fill, prev_cell(fake_fill));
         });
         c.bus.write32(GATE2, MAGIC2);
     }

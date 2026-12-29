@@ -3094,7 +3094,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, adopt_stale, maybe_stale};
     use ssx3_game_base::inseq_state::{NODE_PLAYER, ScriptMainNode};
     use ssx3_game_base::script_engine::{DataManager, ScriptBankInfo, ScriptEngine, VidEngine};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 300;
@@ -3364,7 +3363,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

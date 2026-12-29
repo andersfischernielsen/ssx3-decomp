@@ -337,7 +337,7 @@ mod tests {
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003454E8),
+            0x0034_54e8,
             typed_get_path_length,
             prev_cell(typed_get_path_length),
         );

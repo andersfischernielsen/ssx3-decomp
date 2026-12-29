@@ -590,7 +590,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_game_base::vbase::adopt_vbase;
-    use std::ptr::addr_of_mut;
 
     // `BoardSparkFx` fields the fixtures write raw.
     const FX_EMITTER: u32 = 0x20;
@@ -775,17 +774,13 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+                0x0011_fe98,
                 fake_rider_main_state,
                 prev_cell(fake_rider_main_state),
             );
+            hook(0x0027_43c0, fake_get_word, prev_cell(fake_get_word));
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002743C0),
-                fake_get_word,
-                prev_cell(fake_get_word),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
+                0x0037_17c0,
                 fake_dynamic_update,
                 prev_cell(fake_dynamic_update),
             );

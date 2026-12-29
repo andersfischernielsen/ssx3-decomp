@@ -144,7 +144,6 @@ mod tests {
     use fakes::{fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f088;
     const MAGIC: u32 = 0x6e12_0016;
@@ -342,21 +341,9 @@ mod tests {
         c.bus.write32(UNWIND_PC, 0);
         c.bus.write32(REPEAT, 0);
         c.bus.write64(FIRST_RESULT, 0);
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_00397788),
-            node_flat,
-            prev_cell(node_flat),
-        );
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003A51A0),
-            group_flat,
-            prev_cell(group_flat),
-        );
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_0039BD38),
-            pair_flat,
-            prev_cell(pair_flat),
-        );
+        hook(0x0039_7788, node_flat, prev_cell(node_flat));
+        hook(0x003a_51a0, group_flat, prev_cell(group_flat));
+        hook(0x0039_bd38, pair_flat, prev_cell(pair_flat));
         // The real tables' traverseFlat slots, as the ELF has them (the synthetic image
         // does not); the nodes below use the fixture's own tables.
         for (table, target) in [
@@ -403,16 +390,13 @@ mod tests {
             slot(c, table, INPUT_SLOT, 0, target);
         }
         for (slot, fake) in [
-            (
-                addr_of_mut!(ee::s13::OVERRIDE_003A4BD8),
-                object_input as GuestFn,
-            ),
-            (addr_of_mut!(ee::s13::OVERRIDE_003A13E0), scroll_input),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039DFE8), slider_input),
-            (addr_of_mut!(ee::s13::OVERRIDE_00399970), list_box_input),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039BED8), pair_input),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039B000), menu_input),
-            (addr_of_mut!(ee::s13::OVERRIDE_00398798), group_input),
+            (0x003a_4bd8, object_input as GuestFn),
+            (0x003a_13e0, scroll_input),
+            (0x0039_dfe8, slider_input),
+            (0x0039_9970, list_box_input),
+            (0x0039_bed8, pair_input),
+            (0x0039_b000, menu_input),
+            (0x0039_8798, group_input),
         ] {
             hook(slot, fake, prev_cell(fake));
         }

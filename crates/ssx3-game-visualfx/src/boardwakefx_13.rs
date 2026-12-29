@@ -792,22 +792,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003717C0),
-            fake_spawn_at,
-            prev_cell(fake_spawn_at),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140910),
-            fake_get_velocity,
-            prev_cell(fake_get_velocity),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DE398),
-            fake_scatter_fold,
-            prev_cell(fake_scatter_fold),
-        );
+        hook(0x0037_17c0, fake_spawn_at, prev_cell(fake_spawn_at));
+        hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
+        hook(0x002d_e398, fake_scatter_fold, prev_cell(fake_scatter_fold));
         put32(c, GATE, MAGIC);
     }
 

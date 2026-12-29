@@ -823,7 +823,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP as SP_REG, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::Once;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_2fe810_5`).
@@ -972,15 +971,11 @@ mod tests {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00404758),
+                0x0040_4758,
                 fake_setup_pred_block,
                 prev_cell(fake_setup_pred_block),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403470),
-                fake_errorf,
-                prev_cell(fake_errorf),
-            );
+            hook(0x0040_3470, fake_errorf, prev_cell(fake_errorf));
         });
     }
 

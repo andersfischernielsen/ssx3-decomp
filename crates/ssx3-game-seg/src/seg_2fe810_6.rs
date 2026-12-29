@@ -287,7 +287,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::Once;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_2fe810_6`).
@@ -369,11 +368,7 @@ mod tests {
     fn install_fakes() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-                fake_error,
-                prev_cell(fake_error),
-            );
+            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
         });
     }
 

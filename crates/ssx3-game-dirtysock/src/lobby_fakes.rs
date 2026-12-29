@@ -173,7 +173,7 @@ fn arm_all() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     arm();
     ONCE.call_once(|| {
-        let slot = std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5910);
+        let slot = 0x003f_5910;
         hook(slot, fake_send, prev_cell(fake_send));
     });
 }

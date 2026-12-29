@@ -568,46 +568,22 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0017_85f0, fake_eye_entry, prev_cell(fake_eye_entry));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_001785F0),
-            fake_eye_entry,
-            prev_cell(fake_eye_entry),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_00178758),
+            0x0017_8758,
             fake_look_at_entry,
             prev_cell(fake_look_at_entry),
         );
+        hook(0x0016_2458, fake_chase_dtor, prev_cell(fake_chase_dtor));
+        hook(0x0015_f568, fake_position, prev_cell(fake_position));
+        hook(0x0015_f5b0, fake_direction, prev_cell(fake_direction));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162458),
-            fake_chase_dtor,
-            prev_cell(fake_chase_dtor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015F568),
-            fake_position,
-            prev_cell(fake_position),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015F5B0),
-            fake_direction,
-            prev_cell(fake_direction),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015F5F8),
+            0x0015_f5f8,
             fake_direction_alt,
             prev_cell(fake_direction_alt),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162568),
-            fake_gather,
-            prev_cell(fake_gather),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162318),
-            fake_base_ctor,
-            prev_cell(fake_base_ctor),
-        );
+        hook(0x0016_2568, fake_gather, prev_cell(fake_gather));
+        hook(0x0016_2318, fake_base_ctor, prev_cell(fake_base_ctor));
         c.bus.write32(GATE, MAGIC);
     }
 

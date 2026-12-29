@@ -366,7 +366,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::s10::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::s10::$slot)),
                             $name,
                             prev_cell($name),
                         );

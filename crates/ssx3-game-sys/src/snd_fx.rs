@@ -1105,12 +1105,12 @@ mod tests {
         macro_rules! slot {
             ($shard:ident, $name:ident, $fake:expr) => {
                 (
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$name),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$name)),
                     $fake as fn(&mut Cpu),
                 )
             };
         }
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 24] = [
+        let slots: [(u32, fn(&mut Cpu)); 24] = [
             slot!(s13, OVERRIDE_003B8290, fake_mask),
             slot!(s13, OVERRIDE_003B8218, fake_get_fx),
             slot!(s13, OVERRIDE_003C36A8, fake_wrapper),

@@ -1005,7 +1005,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP as SP_REG, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_11`).
     const GATE: u32 = DATA + 0x3940;
@@ -1227,56 +1226,20 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0037_c8a0, fake_upload, prev_cell(fake_upload));
+            hook(0x0037_cb90, fake_reset_method, prev_cell(fake_reset_method));
+            hook(0x0031_7e30, fake_new_named, prev_cell(fake_new_named));
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0026_e9d0, fake_stream_write, prev_cell(fake_stream_write));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037C8A0),
-                fake_upload,
-                prev_cell(fake_upload),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037CB90),
-                fake_reset_method,
-                prev_cell(fake_reset_method),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new_named,
-                prev_cell(fake_new_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026E9D0),
-                fake_stream_write,
-                prev_cell(fake_stream_write),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00374180),
+                0x0037_4180,
                 fake_tess_positions,
                 prev_cell(fake_tess_positions),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00374298),
-                fake_tess_uvs,
-                prev_cell(fake_tess_uvs),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00374440),
-                fake_tess_uv2,
-                prev_cell(fake_tess_uv2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00374518),
-                fake_tess_alt,
-                prev_cell(fake_tess_alt),
-            );
+            hook(0x0037_4298, fake_tess_uvs, prev_cell(fake_tess_uvs));
+            hook(0x0037_4440, fake_tess_uv2, prev_cell(fake_tess_uv2));
+            hook(0x0037_4518, fake_tess_alt, prev_cell(fake_tess_alt));
         });
         c.bus.write32(GATE, MAGIC);
     }

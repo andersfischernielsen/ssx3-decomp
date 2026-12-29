@@ -1038,52 +1038,19 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_06c0, fake_bool, prev_cell(fake_bool));
+            hook(0x0014_06c8, fake_ai_index, prev_cell(fake_ai_index));
+            hook(0x0014_06d0, fake_position, prev_cell(fake_position));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_bool,
-                prev_cell(fake_bool),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_ai_index,
-                prev_cell(fake_ai_index),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406D0),
-                fake_position,
-                prev_cell(fake_position),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406E0),
+                0x0014_06e0,
                 fake_root_transform,
                 prev_cell(fake_root_transform),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015E360),
-                fake_camera_shake,
-                prev_cell(fake_camera_shake),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00390EC8),
-                fake_do_flash,
-                prev_cell(fake_do_flash),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D92D0),
-                fake_add_node,
-                prev_cell(fake_add_node),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D97A8),
-                fake_trigger,
-                prev_cell(fake_trigger),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355A78),
-                fake_add_spline,
-                prev_cell(fake_add_spline),
-            );
+            hook(0x0015_e360, fake_camera_shake, prev_cell(fake_camera_shake));
+            hook(0x0039_0ec8, fake_do_flash, prev_cell(fake_do_flash));
+            hook(0x002d_92d0, fake_add_node, prev_cell(fake_add_node));
+            hook(0x002d_97a8, fake_trigger, prev_cell(fake_trigger));
+            hook(0x0035_5a78, fake_add_spline, prev_cell(fake_add_spline));
         });
         put32(c, GATE, MAGIC);
     }

@@ -1059,57 +1059,24 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0040_72e8, fake_get_bits, prev_cell(fake_get_bits));
+        hook(0x0040_71f8, fake_flush_bits, prev_cell(fake_flush_bits));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004072E8),
-            fake_get_bits,
-            prev_cell(fake_get_bits),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004071F8),
-            fake_flush_bits,
-            prev_cell(fake_flush_bits),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406E20),
+            0x0040_6e20,
             fake_ipu_wait_busy,
             prev_cell(fake_ipu_wait_busy),
         );
+        hook(0x0040_6df0, fake_ipu_command, prev_cell(fake_ipu_command));
+        hook(0x0040_34a8, fake_error, prev_cell(fake_error));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406DF0),
-            fake_ipu_command,
-            prev_cell(fake_ipu_command),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-            fake_error,
-            prev_cell(fake_error),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004076F8),
+            0x0040_76f8,
             fake_extension_and_user_data,
             prev_cell(fake_extension_and_user_data),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-            fake_sprintf,
-            prev_cell(fake_sprintf),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C078),
-            fake_dintr,
-            prev_cell(fake_dintr),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0C0),
-            fake_eintr,
-            prev_cell(fake_eintr),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004114D0),
-            fake_muldi3,
-            prev_cell(fake_muldi3),
-        );
+        hook(0x0041_7828, fake_sprintf, prev_cell(fake_sprintf));
+        hook(0x0042_c078, fake_dintr, prev_cell(fake_dintr));
+        hook(0x0042_c0c0, fake_eintr, prev_cell(fake_eintr));
+        hook(0x0041_14d0, fake_muldi3, prev_cell(fake_muldi3));
         c.bus.write32(GATE, MAGIC);
     }
 

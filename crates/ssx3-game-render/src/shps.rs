@@ -69,7 +69,6 @@ mod tests {
     use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `shps`).
     const GATE: u32 = DATA + 0x3b20;
@@ -107,7 +106,7 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B3900),
+                0x003b_3900,
                 fake_shps_find_entry_by_name,
                 prev_cell(fake_shps_find_entry_by_name),
             );

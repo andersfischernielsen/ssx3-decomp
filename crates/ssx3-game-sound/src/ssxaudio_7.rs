@@ -1179,28 +1179,28 @@ mod tests {
             fn install_fakes() {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
                 )*
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028CF98),
+                    0x0028_cf98,
                     fake_play_music,
                     prev_cell(fake_play_music),
                 );
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_00295628),
+                    0x0029_5628,
                     fake_play_history_add,
                     prev_cell(fake_play_history_add),
                 );
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADCA0),
+                    0x002a_dca0,
                     fake_monitor_create,
                     prev_cell(fake_monitor_create),
                 );
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028BF38),
+                    0x0028_bf38,
                     fake_on_end_async,
                     prev_cell(fake_on_end_async),
                 );

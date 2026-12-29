@@ -1261,103 +1261,31 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 24] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BA6E8),
-                fake_handle,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BAA00),
-                fake_next,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C2440),
-                fake_stop_voices,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BA740),
-                fake_calc_send,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C27E0),
-                fake_apply_send,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C4318),
-                fake_get_pos,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58A0),
-                fake_lock,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58D8),
-                fake_unlock,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B64D8),
-                fake_bank_validate,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B8AB8),
-                fake_is_done,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C6540),
-                fake_patch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BB820),
-                fake_parse,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5E98),
-                fake_free,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4DD8),
-                fake_get_config,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4FC0),
-                fake_set_config,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5320),
-                fake_shutdown,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B98C0),
-                fake_stop_all,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5948),
-                fake_rm_tick,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B8D98),
-                fake_slot,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B89E0),
-                fake_stop,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B9FC8),
-                fake_status,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C51E8),
-                fake_copy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426F08),
-                fake_check,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426D18),
-                fake_call_rpc,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 24] = [
+            (0x003b_a6e8, fake_handle),
+            (0x003b_aa00, fake_next),
+            (0x003c_2440, fake_stop_voices),
+            (0x003b_a740, fake_calc_send),
+            (0x003c_27e0, fake_apply_send),
+            (0x003c_4318, fake_get_pos),
+            (0x003b_58a0, fake_lock),
+            (0x003b_58d8, fake_unlock),
+            (0x003b_64d8, fake_bank_validate),
+            (0x003b_8ab8, fake_is_done),
+            (0x003c_6540, fake_patch),
+            (0x003b_b820, fake_parse),
+            (0x003b_5e98, fake_free),
+            (0x003b_4dd8, fake_get_config),
+            (0x003b_4fc0, fake_set_config),
+            (0x003b_5320, fake_shutdown),
+            (0x003b_98c0, fake_stop_all),
+            (0x003b_5948, fake_rm_tick),
+            (0x003b_8d98, fake_slot),
+            (0x003b_89e0, fake_stop),
+            (0x003b_9fc8, fake_status),
+            (0x003c_51e8, fake_copy),
+            (0x0042_6f08, fake_check),
+            (0x0042_6d18, fake_call_rpc),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

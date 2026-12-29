@@ -247,11 +247,7 @@ mod tests {
                 0x0012_a180,
                 seeds,
                 &|c, seed| {
-                    hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011D640),
-                        fake_is_loaded,
-                        prev_cell(fake_is_loaded),
-                    );
+                    hook(0x0011_d640, fake_is_loaded, prev_cell(fake_is_loaded));
                     c.bus.write32(GATE, MAGIC);
                     c.bus.write32(STOP_AT, stop);
                     // The longest one first, for the unwinds.

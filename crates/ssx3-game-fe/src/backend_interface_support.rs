@@ -346,7 +346,6 @@ mod tests {
     use fakes::{Map, fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T3};
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x00f0_0000;
     const GATE: u32 = 0x00f0_f000;
@@ -479,7 +478,7 @@ mod tests {
             )*
 
             fn arm_initializers() {
-                $(hook(addr_of_mut!(ee::s01::$slot), $fake, prev_cell($fake));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake, prev_cell($fake));)*
             }
         };
     }
@@ -524,7 +523,7 @@ mod tests {
             )*
 
             fn arm_getters() {
-                $(hook(addr_of_mut!(ee::s01::$slot), $fake, prev_cell($fake));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake, prev_cell($fake));)*
             }
         };
     }
@@ -562,7 +561,7 @@ mod tests {
             )*
 
             fn arm_queries() {
-                $(hook(addr_of_mut!(ee::s01::$slot), $fake, prev_cell($fake));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::s01::$slot)), $fake, prev_cell($fake));)*
             }
         };
     }
@@ -574,11 +573,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317D70),
-            fake_allocate,
-            prev_cell(fake_allocate),
-        );
+        hook(0x0031_7d70, fake_allocate, prev_cell(fake_allocate));
         arm_initializers();
         arm_getters();
         arm_queries();

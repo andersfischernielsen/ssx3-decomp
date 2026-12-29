@@ -668,7 +668,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintoption`).
     const GATE: u32 = DATA + 0x3120;
@@ -809,56 +808,16 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F648),
-                fake_648,
-                prev_cell(fake_648),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F600),
-                fake_600,
-                prev_cell(fake_600),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F4F8),
-                fake_4f8,
-                prev_cell(fake_4f8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F458),
-                fake_458,
-                prev_cell(fake_458),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F678),
-                fake_678,
-                prev_cell(fake_678),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F6E8),
-                fake_6e8,
-                prev_cell(fake_6e8),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DCB20),
-                fake_dcb,
-                prev_cell(fake_dcb),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014F870),
-                fake_870,
-                prev_cell(fake_870),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
+            hook(0x0014_f648, fake_648, prev_cell(fake_648));
+            hook(0x0014_f600, fake_600, prev_cell(fake_600));
+            hook(0x0014_f4f8, fake_4f8, prev_cell(fake_4f8));
+            hook(0x0014_f458, fake_458, prev_cell(fake_458));
+            hook(0x0014_f678, fake_678, prev_cell(fake_678));
+            hook(0x0014_f6e8, fake_6e8, prev_cell(fake_6e8));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x003d_cb20, fake_dcb, prev_cell(fake_dcb));
+            hook(0x0014_f870, fake_870, prev_cell(fake_870));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         });
     }
 
@@ -890,16 +849,8 @@ mod tests {
     fn install_folds() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fold_sprintf,
-                prev_cell(fold_sprintf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-                fold_str_hash,
-                prev_cell(fold_str_hash),
-            );
+            hook(0x0041_7828, fold_sprintf, prev_cell(fold_sprintf));
+            hook(0x0031_7670, fold_str_hash, prev_cell(fold_str_hash));
         });
     }
 

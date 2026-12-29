@@ -1604,67 +1604,38 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            0x0031_7e30,
             fake_operator_new_named,
             prev_cell(fake_operator_new_named),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            0x0031_7e50,
             fake_builtin_delete,
             prev_cell(fake_builtin_delete),
         );
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+        hook(0x0031_8040, fake_alloc_buffer, prev_cell(fake_alloc_buffer));
+        hook(0x0031_80b8, fake_release, prev_cell(fake_release));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318040),
-            fake_alloc_buffer,
-            prev_cell(fake_alloc_buffer),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003180B8),
-            fake_release,
-            prev_cell(fake_release),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318120),
+            0x0031_8120,
             fake_copy_before_write,
             prev_cell(fake_copy_before_write),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318188),
+            0x0031_8188,
             fake_alloc_before_write,
             prev_cell(fake_alloc_before_write),
         );
+        hook(0x0031_83d8, fake_assign_copy, prev_cell(fake_assign_copy));
+        hook(0x0031_84e8, fake_assign_cstr, prev_cell(fake_assign_cstr));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003183D8),
-            fake_assign_copy,
-            prev_cell(fake_assign_copy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003184E8),
-            fake_assign_cstr,
-            prev_cell(fake_assign_cstr),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318830),
+            0x0031_8830,
             fake_concat_in_place,
             prev_cell(fake_concat_in_place),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            fake_memcpy,
-            prev_cell(fake_memcpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-            fake_strlen,
-            prev_cell(fake_strlen),
-        );
+        hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+        hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -2486,27 +2457,10 @@ mod tests {
     }
 
     fn arm_p(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            p_fake_new,
-            prev_cell(p_fake_new),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            p_fake_free,
-            prev_cell(p_fake_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            p_fake_memcpy,
-            prev_cell(p_fake_memcpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-            p_fake_strlen,
-            prev_cell(p_fake_strlen),
-        );
+        hook(0x0031_7e30, p_fake_new, prev_cell(p_fake_new));
+        hook(0x0031_7e98, p_fake_free, prev_cell(p_fake_free));
+        hook(0x0041_605c, p_fake_memcpy, prev_cell(p_fake_memcpy));
+        hook(0x0041_6810, p_fake_strlen, prev_cell(p_fake_strlen));
         c.bus.write32(GATE_P, MAGIC_P);
     }
 

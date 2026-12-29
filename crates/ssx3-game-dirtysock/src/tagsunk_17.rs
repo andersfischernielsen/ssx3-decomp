@@ -820,7 +820,7 @@ mod tests {
             fn $install(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -1296,7 +1296,6 @@ pub(crate) mod lobby_fixture {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_ee_rt::funcs::GuestFn;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x2c40;
     const MAGIC: u32 = 0x25aa_e0f7;
@@ -1557,7 +1556,11 @@ pub(crate) mod lobby_fixture {
                 let body: fn(&mut Cpu) = $body;
                 body(c)
             }
-            hook(addr_of_mut!($shard::$slot), fake, prev_cell(fake));
+            hook(
+                ssx3_game_base::ports::named(stringify!($shard::$slot)),
+                fake,
+                prev_cell(fake),
+            );
         }};
     }
 

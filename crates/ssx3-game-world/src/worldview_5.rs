@@ -402,20 +402,12 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8618),
+                0x003a_8618,
                 fake_is_hull_resident,
                 prev_cell(fake_is_hull_resident),
             );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040DA10),
-                fake_logf,
-                prev_cell(fake_logf),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D758),
-                fake_expf,
-                prev_cell(fake_expf),
-            );
+            hook(0x0040_da10, fake_logf, prev_cell(fake_logf));
+            hook(0x0040_d758, fake_expf, prev_cell(fake_expf));
         });
         c.bus.write32(GATE, MAGIC);
     }

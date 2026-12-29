@@ -374,7 +374,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_15`).
     const GATE: u32 = DATA + 0x2e10;
@@ -539,43 +538,19 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0042_4698, fake_sync, prev_cell(fake_sync));
+            hook(0x0038_f4f8, fake_begin_upload, prev_cell(fake_begin_upload));
+            hook(0x0038_f6a8, fake_next_index, prev_cell(fake_next_index));
+            hook(0x0038_f7b0, fake_wait, prev_cell(fake_wait));
+            hook(0x0039_4ed0, fake_intern_state, prev_cell(fake_intern_state));
+            hook(0x0039_5000, fake_find_bucket, prev_cell(fake_find_bucket));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424698),
-                fake_sync,
-                prev_cell(fake_sync),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F4F8),
-                fake_begin_upload,
-                prev_cell(fake_begin_upload),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F6A8),
-                fake_next_index,
-                prev_cell(fake_next_index),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F7B0),
-                fake_wait,
-                prev_cell(fake_wait),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00394ED0),
-                fake_intern_state,
-                prev_cell(fake_intern_state),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395000),
-                fake_find_bucket,
-                prev_cell(fake_find_bucket),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00364240),
+                0x0036_4240,
                 fake_compute_sort_key,
                 prev_cell(fake_compute_sort_key),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362978),
+                0x0036_2978,
                 fake_append_packet,
                 prev_cell(fake_append_packet),
             );

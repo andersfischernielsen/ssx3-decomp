@@ -807,57 +807,36 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x002b_b370, fake_wp_file_ctor, prev_cell(fake_wp_file_ctor));
+            hook(0x002b_b390, fake_wp_file_dtor, prev_cell(fake_wp_file_dtor));
+            hook(0x002b_b3f0, fake_wp_file_poll, prev_cell(fake_wp_file_poll));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB370),
-                fake_wp_file_ctor,
-                prev_cell(fake_wp_file_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB390),
-                fake_wp_file_dtor,
-                prev_cell(fake_wp_file_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB3F0),
-                fake_wp_file_poll,
-                prev_cell(fake_wp_file_poll),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB4D8),
+                0x002b_b4d8,
                 fake_wp_file_begin_load,
                 prev_cell(fake_wp_file_begin_load),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB570),
+                0x002b_b570,
                 fake_wp_file_set_data,
                 prev_cell(fake_wp_file_set_data),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB6E0),
+                0x002b_b6e0,
                 fake_debug_draw_current,
                 prev_cell(fake_debug_draw_current),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB928),
+                0x002b_b928,
                 fake_debug_draw_node,
                 prev_cell(fake_debug_draw_node),
             );
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
         });
         c.bus.write32(GATE, MAGIC);
     }

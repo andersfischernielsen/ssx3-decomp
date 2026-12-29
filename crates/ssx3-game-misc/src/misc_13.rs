@@ -378,7 +378,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::Once;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_13`).
@@ -543,33 +542,25 @@ mod tests {
     fn arm() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
+            hook(0x003e_5700, fake_mutex_lock, prev_cell(fake_mutex_lock));
+            hook(0x003e_5760, fake_mutex_unlock, prev_cell(fake_mutex_unlock));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-                fake_mutex_lock,
-                prev_cell(fake_mutex_lock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-                fake_mutex_unlock,
-                prev_cell(fake_mutex_unlock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F3BC8),
+                0x003f_3bc8,
                 fake_net_conn_query,
                 prev_cell(fake_net_conn_query),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F3CC0),
+                0x003f_3cc0,
                 fake_net_conn_status,
                 prev_cell(fake_net_conn_status),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F40B8),
+                0x003f_40b8,
                 fake_net_conn_disconnect,
                 prev_cell(fake_net_conn_disconnect),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255FA0),
+                0x0025_5fa0,
                 fake_comm_disconnect,
                 prev_cell(fake_comm_disconnect),
             );

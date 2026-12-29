@@ -1173,7 +1173,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $(hook(std::ptr::addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name));)*
             }
         };
     }
@@ -1553,9 +1553,9 @@ mod tests {
                 }
             )*
             fn install_producers() {
-                $(hook(std::ptr::addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name));)*
                 hook(
-                    std::ptr::addr_of_mut!(ee::s15::OVERRIDE_00417828),
+                    0x0041_7828,
                     old_sprintf,
                     prev_cell(old_sprintf),
                 );
@@ -1680,21 +1680,9 @@ mod tests {
         }
         install_fakes();
         install_producers();
-        hook(
-            std::ptr::addr_of_mut!(ee::s13::OVERRIDE_003A0C50),
-            ascii_f,
-            prev_cell(ascii_f),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ee::s01::OVERRIDE_0015E050),
-            camera_old,
-            prev_cell(camera_old),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ee::s13::OVERRIDE_003A4CB0),
-            size_old,
-            prev_cell(size_old),
-        );
+        hook(0x003a_0c50, ascii_f, prev_cell(ascii_f));
+        hook(0x0015_e050, camera_old, prev_cell(camera_old));
+        hook(0x003a_4cb0, size_old, prev_cell(size_old));
     }
 
     fn capture(c: &mut Cpu, body: GuestFn, returns_value: bool) {

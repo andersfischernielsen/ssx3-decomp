@@ -952,7 +952,6 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const DATA: u32 = 0x0100_0000;
@@ -1226,7 +1225,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$previous);)*
             }
         };
     }
@@ -1708,7 +1707,7 @@ mod tests {
                 }
             )*
             fn install_real() {
-                $(fakes::hook(addr_of_mut!($slot), $real, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $real, &$previous);)*
             }
         };
     }
@@ -2388,11 +2387,7 @@ mod tests {
     // that runs the typed body directly leaves it at 4:3.
     #[test]
     fn render_goes_through_the_slot_of_the_base_render() {
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_0039E6B8),
-            host_render,
-            fakes::prev_cell(host_render),
-        );
+        fakes::hook(0x0039_e6b8, host_render, fakes::prev_cell(host_render));
         let mut c = difftest::fresh();
         c.bus.write32(HOST_RENDER, HOST_RENDER_MAGIC);
         c.g[A0][0] = u64::from(SELF);

@@ -361,28 +361,16 @@ mod tests {
     );
 
     fn hook_leaves() {
+        fakes::hook(0x0040_2c30, leaf_dispatch, fakes::prev_cell(leaf_dispatch));
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C30),
-            leaf_dispatch,
-            fakes::prev_cell(leaf_dispatch),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406DF0),
+            0x0040_6df0,
             leaf_ipu_command,
             fakes::prev_cell(leaf_ipu_command),
         );
+        fakes::hook(0x0040_8b80, leaf_csc, fakes::prev_cell(leaf_csc));
+        fakes::hook(0x0040_8df0, leaf_csc_dma, fakes::prev_cell(leaf_csc_dma));
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408B80),
-            leaf_csc,
-            fakes::prev_cell(leaf_csc),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408DF0),
-            leaf_csc_dma,
-            fakes::prev_cell(leaf_csc_dma),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402E10),
+            0x0040_2e10,
             leaf_get_picture_common,
             fakes::prev_cell(leaf_get_picture_common),
         );

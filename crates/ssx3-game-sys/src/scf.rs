@@ -616,19 +616,10 @@ mod tests {
     fake_file!(fake_close, f_00427fe8__generated, |_c: &mut Cpu| 0);
 
     fn install_file_fakes() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 3] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00427D60),
-                fake_open,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004283A0),
-                fake_read,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00427FE8),
-                fake_close,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x0042_7d60, fake_open),
+            (0x0042_83a0, fake_read),
+            (0x0042_7fe8, fake_close),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

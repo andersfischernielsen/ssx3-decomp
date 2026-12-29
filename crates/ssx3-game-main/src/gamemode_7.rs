@@ -1034,77 +1034,36 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
+            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get,
-                prev_cell(fake_be_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_iface,
-                prev_cell(fake_be_iface),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001455D0),
+                0x0014_55d0,
                 fake_special_field,
                 prev_cell(fake_special_field),
             );
+            hook(0x0014_6e98, fake_human_rider, prev_cell(fake_human_rider));
+            hook(0x0014_7398, fake_character, prev_cell(fake_character));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00146E98),
-                fake_human_rider,
-                prev_cell(fake_human_rider),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147398),
-                fake_character,
-                prev_cell(fake_character),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147410),
+                0x0014_7410,
                 fake_alt_character,
                 prev_cell(fake_alt_character),
             );
+            hook(0x0014_5750, fake_rival, prev_cell(fake_rival));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145750),
-                fake_rival,
-                prev_cell(fake_rival),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147D20),
+                0x0014_7d20,
                 fake_raise_difficulty,
                 prev_cell(fake_raise_difficulty),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147E18),
+                0x0014_7e18,
                 fake_lower_difficulty,
                 prev_cell(fake_lower_difficulty),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140C68),
-                fake_vtable,
-                prev_cell(fake_vtable),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0012A250),
-                fake_race_active,
-                prev_cell(fake_race_active),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00122D78),
-                fake_estimate,
-                prev_cell(fake_estimate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00238BF8),
-                fake_sort_time,
-                prev_cell(fake_sort_time),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023C770),
-                fake_shuffle,
-                prev_cell(fake_shuffle),
-            );
+            hook(0x0014_0c68, fake_vtable, prev_cell(fake_vtable));
+            hook(0x0012_a250, fake_race_active, prev_cell(fake_race_active));
+            hook(0x0012_2d78, fake_estimate, prev_cell(fake_estimate));
+            hook(0x0023_8bf8, fake_sort_time, prev_cell(fake_sort_time));
+            hook(0x0023_c770, fake_shuffle, prev_cell(fake_shuffle));
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -89,8 +89,8 @@ mod tests {
     fn reads_in_the_installed_layer() {
         assert!(crate::install() > 0);
         assert!(crate::native_files::install());
-        assert!(ssx3_ee::set_override(COMPLETE_REQUEST, complete));
-        assert!(ssx3_ee::set_override(CD_READ, cd_read));
+        assert!(ssx3_game_base::ports::set(COMPLETE_REQUEST, complete));
+        assert!(ssx3_game_base::ports::set(CD_READ, cd_read));
 
         let mut c = fresh();
         let c = &mut *c;

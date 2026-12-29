@@ -897,7 +897,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_4`).
     const GATE: u32 = DATA + 0x4940;
@@ -1181,77 +1180,57 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00135CB0),
+                0x0013_5cb0,
                 fake_flip_progress,
                 prev_cell(fake_flip_progress),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00135DB0),
+                0x0013_5db0,
                 fake_spin_progress,
                 prev_cell(fake_spin_progress),
             );
+            hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
+            hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
+            hook(0x0014_95a8, fake_be_attrib, prev_cell(fake_be_attrib));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_instance,
-                prev_cell(fake_be_instance),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_interface,
-                prev_cell(fake_be_interface),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001495A8),
-                fake_be_attrib,
-                prev_cell(fake_be_attrib),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026AA80),
+                0x0026_aa80,
                 fake_path_query_events,
                 prev_cell(fake_path_query_events),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026A090),
+                0x0026_a090,
                 fake_path_query_events_reversed,
                 prev_cell(fake_path_query_events_reversed),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+                0x0011_fe98,
                 fake_get_main_state,
                 prev_cell(fake_get_main_state),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FEC8),
+                0x0011_fec8,
                 fake_set_sub_state,
                 prev_cell(fake_set_sub_state),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011E098),
+                0x0011_e098,
                 fake_rider_build_world_matrix,
                 prev_cell(fake_rider_build_world_matrix),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00115168),
+                0x0011_5168,
                 fake_rider_toggle_stance,
                 prev_cell(fake_rider_toggle_stance),
             );
+            hook(0x0031_28e8, fake_anim_play, prev_cell(fake_anim_play));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003128E8),
-                fake_anim_play,
-                prev_cell(fake_anim_play),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F00A0),
+                0x002f_00a0,
                 fake_apply_painter,
                 prev_cell(fake_apply_painter),
             );
+            hook(0x003b_8de8, fake_update_fade, prev_cell(fake_update_fade));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B8DE8),
-                fake_update_fade,
-                prev_cell(fake_update_fade),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B94B0),
+                0x003b_94b0,
                 fake_process_event,
                 prev_cell(fake_process_event),
             );

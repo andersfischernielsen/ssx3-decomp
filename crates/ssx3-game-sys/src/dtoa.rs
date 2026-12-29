@@ -2978,11 +2978,7 @@ mod tests {
 
     /// Arms the fake `_calloc_r` on this machine for `successes` blocks.
     fn arm_calloc(c: &mut Cpu, successes: u32) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004224A0),
-            fake_calloc_r,
-            prev_cell(fake_calloc_r),
-        );
+        hook(0x0042_24a0, fake_calloc_r, prev_cell(fake_calloc_r));
         c.bus.write32(CALLOC, CALLOC_MAGIC);
         c.bus.write32(CALLOC + 4, ARENA);
         c.bus.write32(CALLOC + 8, successes);
@@ -3007,23 +3003,11 @@ mod tests {
 
     /// Gates the fakes of the wrapper tests' callees on, answering `answer`.
     fn arm_fakes(c: &mut Cpu, answer: u64) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 4] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041A7E8),
-                fake_strtod,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004218D8),
-                fake_fcvtbuf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418D48),
-                fake_fcvt,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00413AF8),
-                fake_extendsfdf2,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 4] = [
+            (0x0041_a7e8, fake_strtod),
+            (0x0042_18d8, fake_fcvtbuf),
+            (0x0041_8d48, fake_fcvt),
+            (0x0041_3af8, fake_extendsfdf2),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -3673,35 +3657,14 @@ mod tests {
 
     /// Gates the second set of fakes on: the callees answer `answer`, `__cmpdf2` answers `cmp`.
     fn arm_fakes2(c: &mut Cpu, answer: u64, cmp: u64) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418E68),
-                fake_gcvt_dispatch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00421A50),
-                fake_ecvtbuf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418DF8),
-                fake_ecvt,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00421B98),
-                fake_gcvt_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412500),
-                fake_cmpdf2,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004127A8),
-                fake_truncdfsf2,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004198D8),
-                fake_strtod_r,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 7] = [
+            (0x0041_8e68, fake_gcvt_dispatch),
+            (0x0042_1a50, fake_ecvtbuf),
+            (0x0041_8df8, fake_ecvt),
+            (0x0042_1b98, fake_gcvt_r),
+            (0x0041_2500, fake_cmpdf2),
+            (0x0041_27a8, fake_truncdfsf2),
+            (0x0041_98d8, fake_strtod_r),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -3950,16 +3913,8 @@ mod tests {
     /// Arms the fake `_dtoa_r` (point position `decpt`, sign word, the digits `text` and a NUL)
     /// and `_realloc_r` (answering `realloc`), junk in the output buffer and the pointer cells.
     fn dtoa_world(c: &mut Cpu, decpt: i32, text: &[u8], realloc: u32) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 2] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00422780),
-                fake_dtoa_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00421F20),
-                fake_realloc_r,
-            ),
-        ];
+        let slots: [(u32, fn(&mut Cpu)); 2] =
+            [(0x0042_2780, fake_dtoa_r), (0x0042_1f20, fake_realloc_r)];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
         }
@@ -4231,7 +4186,7 @@ mod tests {
     fn real_dtoa_world(c: &mut Cpu, value: u64) {
         crate::difftest::elf_image(c);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412500),
+            0x0041_2500,
             fake_cmpdf2_denormal,
             prev_cell(fake_cmpdf2_denormal),
         );

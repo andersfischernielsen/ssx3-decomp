@@ -162,7 +162,7 @@ fn repo_root() -> PathBuf {
 static PREVIOUS: Mutex<Vec<(u32, fn(&mut Cpu))>> = Mutex::new(Vec::new());
 
 fn remember(addr: u32) {
-    if let Some(f) = ssx3_ee::get_override(addr) {
+    if let Some(f) = ssx3_game_base::ports::get(addr) {
         PREVIOUS.lock().unwrap().push((addr, f));
     }
 }
@@ -187,7 +187,7 @@ pub fn install() -> bool {
             Ok(f) => {
                 *LOG.lock().unwrap() = Some(f);
                 remember(COMPLETE_REQUEST);
-                assert!(ssx3_ee::set_override(
+                assert!(ssx3_game_base::ports::set(
                     COMPLETE_REQUEST,
                     complete_request_logged
                 ));
@@ -264,7 +264,7 @@ pub fn install() -> bool {
     ] {
         remember(addr);
         assert!(
-            ssx3_ee::set_override(addr, f),
+            ssx3_game_base::ports::set(addr, f),
             "{addr:#x}: no override slot (overrides.txt)"
         );
     }

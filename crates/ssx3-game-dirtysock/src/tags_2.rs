@@ -906,24 +906,23 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB6D8),
+                0x003e_b6d8,
                 fake_tag_field_find,
                 prev_cell(fake_tag_field_find),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB1E0),
+                0x003e_b1e0,
                 fake_tag_field_set_raw,
                 prev_cell(fake_tag_field_set_raw),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB090),
+                0x003e_b090,
                 fake_ds_timetosecs,
                 prev_cell(fake_ds_timetosecs),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EC7E0),
+                0x003e_c7e0,
                 fake_tag_field_set_date,
                 prev_cell(fake_tag_field_set_date),
             );
@@ -1367,32 +1366,15 @@ mod tests {
 
     fn writer_setup(c: &mut Cpu, entry: u32, seed: u32) {
         use crate::difftest::SP as STACK;
-        use std::ptr::addr_of_mut;
         let mut rng = fakes::machine(c, seed, entry as u64, 0);
         for reg in (1..=16).chain([18, 22]) {
             c.vu0().write_ctrl(reg, rng.next_u32());
         }
         crate::difftest::elf_image(c);
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB1E0),
-            writer_raw,
-            prev_cell(writer_raw),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB918),
-            writer_delete,
-            prev_cell(writer_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EF088),
-            writer_clock,
-            prev_cell(writer_clock),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-            writer_sprintf,
-            prev_cell(writer_sprintf),
-        );
+        hook(0x003e_b1e0, writer_raw, prev_cell(writer_raw));
+        hook(0x003e_b918, writer_delete, prev_cell(writer_delete));
+        hook(0x003e_f088, writer_clock, prev_cell(writer_clock));
+        hook(0x0041_7828, writer_sprintf, prev_cell(writer_sprintf));
         c.bus.write32(GATE, WRITER_MAGIC);
         c.bus.write32(MODE, seed % 4);
         c.hooks.event = writer_event;

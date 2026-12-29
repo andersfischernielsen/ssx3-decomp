@@ -387,12 +387,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
-        hook(
-            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D40C0),
-            fake_static_init,
-            prev_cell(fake_static_init),
-        );
+        hook(0x002d_40c0, fake_static_init, prev_cell(fake_static_init));
         c.bus.write32(GATE, MAGIC);
     }
 

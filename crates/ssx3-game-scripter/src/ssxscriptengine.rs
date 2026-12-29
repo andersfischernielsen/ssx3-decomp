@@ -1527,7 +1527,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_game_base::input::Input;
     use ssx3_game_base::script_engine::GP_SCRIPT_ENGINE;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 300;
@@ -1769,7 +1768,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine, every answer unscripted.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(COUNTER, 0);
                 c.bus.write32(ANS_VCALL, 0);

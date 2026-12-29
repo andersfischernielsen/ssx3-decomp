@@ -216,7 +216,6 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f080;
@@ -480,61 +479,17 @@ mod tests {
         c.bus.write64(RESULT, 0);
         c.bus.write32(UNWIND_PC, 0);
         c.bus.write32(UPDATE_MODE, 0);
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B20C8),
-            fake_post_event,
-            &PREV_POST_EVENT,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B21E0),
-            fake_song_update,
-            &PREV_SONG_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B4620),
-            fake_attach_loop_bank,
-            &PREV_ATTACH_LOOP_BANK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003D3030),
-            fake_get_track_stream,
-            &PREV_GET_TRACK_STREAM,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002ADFB0),
-            fake_get_track_data,
-            &PREV_GET_TRACK_DATA,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s07::OVERRIDE_0028AAF8),
-            fake_load_queue,
-            &PREV_LOAD_QUEUE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002A6D18),
-            fake_crowd_update,
-            &PREV_CROWD_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002ADC10),
-            fake_monitor_update,
-            &PREV_MONITOR_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B4388),
-            fake_music_update,
-            &PREV_MUSIC_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B0C78),
-            fake_speech_update,
-            &PREV_SPEECH_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002AAC28),
-            fake_streams_update,
-            &PREV_STREAMS_UPDATE,
-        );
+        fakes::hook(0x002b_20c8, fake_post_event, &PREV_POST_EVENT);
+        fakes::hook(0x002b_21e0, fake_song_update, &PREV_SONG_UPDATE);
+        fakes::hook(0x002b_4620, fake_attach_loop_bank, &PREV_ATTACH_LOOP_BANK);
+        fakes::hook(0x003d_3030, fake_get_track_stream, &PREV_GET_TRACK_STREAM);
+        fakes::hook(0x002a_dfb0, fake_get_track_data, &PREV_GET_TRACK_DATA);
+        fakes::hook(0x0028_aaf8, fake_load_queue, &PREV_LOAD_QUEUE);
+        fakes::hook(0x002a_6d18, fake_crowd_update, &PREV_CROWD_UPDATE);
+        fakes::hook(0x002a_dc10, fake_monitor_update, &PREV_MONITOR_UPDATE);
+        fakes::hook(0x002b_4388, fake_music_update, &PREV_MUSIC_UPDATE);
+        fakes::hook(0x002b_0c78, fake_speech_update, &PREV_SPEECH_UPDATE);
+        fakes::hook(0x002a_ac28, fake_streams_update, &PREV_STREAMS_UPDATE);
         c.g[A0][0] = wide(seed, PLAYER);
     }
 

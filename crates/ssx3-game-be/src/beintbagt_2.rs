@@ -521,17 +521,12 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0B0),
+                0x0014_a0b0,
                 fake_alt_character,
                 prev_cell(fake_alt_character),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014FEA8),
-                fake_slot_value,
-                prev_cell(fake_slot_value),
-            );
+            hook(0x0014_fea8, fake_slot_value, prev_cell(fake_slot_value));
         });
         put32(c, GATE, MAGIC);
     }

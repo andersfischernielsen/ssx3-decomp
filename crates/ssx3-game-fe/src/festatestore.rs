@@ -863,7 +863,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f150;
@@ -1167,7 +1166,7 @@ mod tests {
                 }
             )*
             fn arm(c: &mut Cpu) {
-                $(hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, &$previous);)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, &$previous);)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1723,26 +1722,10 @@ mod tests {
         crate::difftest::elf_image(c);
         fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         arm(c);
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015E050),
-            camera_old,
-            &P_CAMERA,
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A4AF8),
-            color_old,
-            &P_COLOR,
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-            sin_cos_old,
-            &P_SIN_COS,
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s03::OVERRIDE_0019F3E8),
-            transform_old,
-            &P_TRANSFORM,
-        );
+        hook(0x0015_e050, camera_old, &P_CAMERA);
+        hook(0x003a_4af8, color_old, &P_COLOR);
+        hook(0x0031_be50, sin_cos_old, &P_SIN_COS);
+        hook(0x0019_f3e8, transform_old, &P_TRANSFORM);
         c.pc = entry;
         c.g[GP][0] = GAME_GP as u64;
         c.g[A0][0] = 0x1234_5678_0000_0000 | OBJECT as u64;

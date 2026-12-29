@@ -116,8 +116,6 @@ pub(crate) mod tests {
 
     // -------------------------------------------- WScriptFn_AddParentModifierRev
 
-    use std::ptr::addr_of_mut;
-
     // Fixture objects, all in DATA+0x200000 and up (clear of the fake log).
 
     // Fixture objects, all in DATA+0x200000 and up (clear of the fake log).
@@ -151,7 +149,7 @@ pub(crate) mod tests {
                 }
             )*
             fn oc1476_hook() {
-                $( fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, fakes::prev_cell($name)); )*
             }
         };
     }

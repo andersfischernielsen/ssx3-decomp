@@ -1241,7 +1241,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintreward`).
     const GATE: u32 = DATA + 0x3170;
@@ -1516,146 +1515,102 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00156A60),
+                0x0015_6a60,
                 fake_is_better_place,
                 prev_cell(fake_is_better_place),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158910),
+                0x0015_8910,
                 fake_get_event_best_place,
                 prev_cell(fake_get_event_best_place),
             );
+            hook(0x0015_89b0, fake_collectible, prev_cell(fake_collectible));
+            hook(0x0015_8a50, fake_mission, prev_cell(fake_mission));
+            hook(0x0015_8af0, fake_earnings, prev_cell(fake_earnings));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001589B0),
-                fake_collectible,
-                prev_cell(fake_collectible),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158A50),
-                fake_mission,
-                prev_cell(fake_mission),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158AF0),
-                fake_earnings,
-                prev_cell(fake_earnings),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157BF0),
+                0x0015_7bf0,
                 fake_is_peak_goal_complete,
                 prev_cell(fake_is_peak_goal_complete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157A78),
+                0x0015_7a78,
                 fake_is_peak_complete,
                 prev_cell(fake_is_peak_complete),
             );
+            hook(0x0014_a0e0, fake_get_profile, prev_cell(fake_get_profile));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
-                fake_get_profile,
-                prev_cell(fake_get_profile),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_character,
                 prev_cell(fake_get_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157B70),
+                0x0015_7b70,
                 fake_is_rival_pending_for,
                 prev_cell(fake_is_rival_pending_for),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157D60),
+                0x0015_7d60,
                 fake_poster_unlocked,
                 prev_cell(fake_poster_unlocked),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157DA0),
+                0x0015_7da0,
                 fake_trading_card_unlocked,
                 prev_cell(fake_trading_card_unlocked),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157DE0),
+                0x0015_7de0,
                 fake_concept_art_unlocked,
                 prev_cell(fake_concept_art_unlocked),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157E60),
+                0x0015_7e60,
                 fake_video_unlocked,
                 prev_cell(fake_video_unlocked),
             );
+            hook(0x0015_7e20, fake_toy_unlocked, prev_cell(fake_toy_unlocked));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157E20),
-                fake_toy_unlocked,
-                prev_cell(fake_toy_unlocked),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157EE0),
+                0x0015_7ee0,
                 fake_rider_item_unlocked,
                 prev_cell(fake_rider_item_unlocked),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001575C0),
+                0x0015_75c0,
                 fake_count_posters,
                 prev_cell(fake_count_posters),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157620),
+                0x0015_7620,
                 fake_count_trading,
                 prev_cell(fake_count_trading),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157680),
+                0x0015_7680,
                 fake_count_concept,
                 prev_cell(fake_count_concept),
             );
+            hook(0x0015_7740, fake_count_videos, prev_cell(fake_count_videos));
+            hook(0x0015_76e0, fake_count_toys, prev_cell(fake_count_toys));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157740),
-                fake_count_videos,
-                prev_cell(fake_count_videos),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001576E0),
-                fake_count_toys,
-                prev_cell(fake_count_toys),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001577A0),
+                0x0015_77a0,
                 fake_count_rider_items,
                 prev_cell(fake_count_rider_items),
             );
+            hook(0x0015_72b0, fake_poster_count, prev_cell(fake_poster_count));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001572B0),
-                fake_poster_count,
-                prev_cell(fake_poster_count),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001572D0),
+                0x0015_72d0,
                 fake_trading_count,
                 prev_cell(fake_trading_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001572F0),
+                0x0015_72f0,
                 fake_concept_count,
                 prev_cell(fake_concept_count),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157330),
-                fake_video_count,
-                prev_cell(fake_video_count),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157310),
-                fake_toy_count,
-                prev_cell(fake_toy_count),
-            );
+            hook(0x0015_7330, fake_video_count, prev_cell(fake_video_count));
+            hook(0x0015_7310, fake_toy_count, prev_cell(fake_toy_count));
         });
     }
 

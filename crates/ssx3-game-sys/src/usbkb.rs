@@ -1251,26 +1251,10 @@ mod tests {
     }
 
     fn hook_fakes() {
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426D18),
-            fake_call_rpc,
-            fakes::prev_cell(fake_call_rpc),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426B48),
-            fake_bind_rpc,
-            fakes::prev_cell(fake_bind_rpc),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040C2E8),
-            fake_get_info,
-            fakes::prev_cell(fake_get_info),
-        );
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040C810),
-            fake_sync,
-            fakes::prev_cell(fake_sync),
-        );
+        fakes::hook(0x0042_6d18, fake_call_rpc, fakes::prev_cell(fake_call_rpc));
+        fakes::hook(0x0042_6b48, fake_bind_rpc, fakes::prev_cell(fake_bind_rpc));
+        fakes::hook(0x0040_c2e8, fake_get_info, fakes::prev_cell(fake_get_info));
+        fakes::hook(0x0040_c810, fake_sync, fakes::prev_cell(fake_sync));
     }
 
     /// The command fixtures: `sceSifCallRpc` fails (-1) or succeeds (0) by seed, so both the

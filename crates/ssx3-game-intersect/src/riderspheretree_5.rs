@@ -749,7 +749,7 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0032B6A8),
+            0x0032_b6a8,
             fake_triangle_intersect,
             prev_cell(fake_triangle_intersect),
         );

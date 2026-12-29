@@ -554,7 +554,7 @@ mod tests {
 
             fn arm_fakes(c: &mut Cpu) {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );)*
@@ -845,16 +845,8 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         arm_fakes(c);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B3D00),
-            real_entry_name,
-            prev_cell(real_entry_name),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
-            compare_names,
-            prev_cell(compare_names),
-        );
+        hook(0x003b_3d00, real_entry_name, prev_cell(real_entry_name));
+        hook(0x0041_65a8, compare_names, prev_cell(compare_names));
     }
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) -> Rng {

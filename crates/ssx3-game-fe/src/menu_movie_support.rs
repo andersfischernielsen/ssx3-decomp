@@ -234,7 +234,6 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3, V1};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f1d0;
@@ -369,21 +368,9 @@ mod tests {
                 0xfedc_ba98_7654_3210 ^ u64::from(seed) ^ index as u64,
             ];
         }
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003AEFA8),
-            fake_audio_done,
-            &PREVIOUS_AUDIO_DONE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003AE888),
-            fake_set_rate,
-            &PREVIOUS_SET_RATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B1140),
-            fake_release_frame,
-            &PREVIOUS_RELEASE_FRAME,
-        );
+        fakes::hook(0x003a_efa8, fake_audio_done, &PREVIOUS_AUDIO_DONE);
+        fakes::hook(0x003a_e888, fake_set_rate, &PREVIOUS_SET_RATE);
+        fakes::hook(0x003b_1140, fake_release_frame, &PREVIOUS_RELEASE_FRAME);
     }
 
     fn run(c: &mut Cpu, body: GuestFn, returns_value: bool) {
@@ -726,7 +713,7 @@ mod tests {
         macro_rules! install {
             ($shard:ident, $slot:ident, $target:ident) => {
                 fakes::hook(
-                    addr_of_mut!(ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                     shutdown_fake::<$target>,
                     fakes::prev_cell(shutdown_fake::<$target>),
                 );
@@ -738,12 +725,12 @@ mod tests {
         install!(s10, OVERRIDE_00317E98, EA_FREE);
         install!(s10, OVERRIDE_00317E50, BUILTIN_DELETE);
         fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003DE928),
+            0x003d_e928,
             real_shutdown_settings,
             fakes::prev_cell(real_shutdown_settings),
         );
         fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E6574),
+            0x003e_6574,
             real_shutdown_copy,
             fakes::prev_cell(real_shutdown_copy),
         );
@@ -1036,7 +1023,7 @@ mod tests {
         macro_rules! install_fake {
             ($shard:ident, $slot:ident, $target:ident) => {
                 fakes::hook(
-                    addr_of_mut!(ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                     audio_fake::<$target>,
                     fakes::prev_cell(audio_fake::<$target>),
                 );
@@ -1053,7 +1040,7 @@ mod tests {
         macro_rules! install_producer {
             ($slot:ident, $target:ident) => {
                 fakes::hook(
-                    addr_of_mut!(ee::s13::$slot),
+                    ssx3_game_base::ports::named(stringify!(ee::s13::$slot)),
                     real_audio_producer::<$target>,
                     fakes::prev_cell(real_audio_producer::<$target>),
                 );

@@ -709,7 +709,7 @@ mod tests {
         macro_rules! install {
             ($name:ident, $shard:ident, $slot:ident) => {
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );
@@ -818,7 +818,7 @@ mod tests {
         macro_rules! install {
             ($name:ident, $shard:ident, $slot:ident) => {
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );

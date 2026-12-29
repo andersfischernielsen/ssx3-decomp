@@ -861,47 +861,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_06c0, fake_type_query, prev_cell(fake_type_query));
+            hook(0x0014_06c8, fake_unary_query, prev_cell(fake_unary_query));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0030_a868, fake_mission_cmd, prev_cell(fake_mission_cmd));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_type_query,
-                prev_cell(fake_type_query),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_unary_query,
-                prev_cell(fake_unary_query),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A868),
-                fake_mission_cmd,
-                prev_cell(fake_mission_cmd),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00226610),
+                0x0022_6610,
                 fake_register_as_int,
                 prev_cell(fake_register_as_int),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00350E90),
-                fake_hide_ctor,
-                prev_cell(fake_hide_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355AD0),
-                fake_add_spline,
-                prev_cell(fake_add_spline),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355E38),
-                fake_add_rail,
-                prev_cell(fake_add_rail),
-            );
+            hook(0x0035_0e90, fake_hide_ctor, prev_cell(fake_hide_ctor));
+            hook(0x0035_5ad0, fake_add_spline, prev_cell(fake_add_spline));
+            hook(0x0035_5e38, fake_add_rail, prev_cell(fake_add_rail));
         });
         put32(c, GATE, MAGIC);
     }

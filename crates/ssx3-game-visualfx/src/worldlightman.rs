@@ -780,15 +780,14 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    use std::ptr::addr_of_mut;
-                    $( hook(addr_of_mut!($slot), $name, prev_cell($name)); )*
+                    $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
                     hook(
-                        addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                        0x0031_7d70,
                         fake_00317d70,
                         prev_cell(fake_00317d70),
                     );
                     hook(
-                        addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F5D30),
+                        0x002f_5d30,
                         fake_002f5d30,
                         prev_cell(fake_002f5d30),
                     );

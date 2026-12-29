@@ -326,7 +326,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_156860`).
     const GATE: u32 = DATA + 0x4440;
@@ -561,27 +560,23 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F42A0),
+                0x003f_42a0,
                 fake_net_conn_idle,
                 prev_cell(fake_net_conn_idle),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F3CC0),
+                0x003f_3cc0,
                 fake_net_conn_status,
                 prev_cell(fake_net_conn_status),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F3C50),
+                0x003f_3c50,
                 fake_net_conn_connect,
                 prev_cell(fake_net_conn_connect),
             );
+            hook(0x0025_5fe8, fake_set_error, prev_cell(fake_set_error));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00255FE8),
-                fake_set_error,
-                prev_cell(fake_set_error),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256038),
+                0x0025_6038,
                 fake_get_local_addr,
                 prev_cell(fake_get_local_addr),
             );
@@ -592,7 +587,7 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256228),
+                0x0025_6228,
                 fake_dnas_auth_init,
                 prev_cell(fake_dnas_auth_init),
             );

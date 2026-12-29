@@ -874,57 +874,53 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FBF0),
+            0x0034_fbf0,
             fake_world_obj_dtor,
             prev_cell(fake_world_obj_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370C08),
+            0x0037_0c08,
             fake_dynamic_emitter_dtor,
             prev_cell(fake_dynamic_emitter_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0035FC20),
+            0x0035_fc20,
             fake_uv_scroll_get_matrix,
             prev_cell(fake_uv_scroll_get_matrix),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003513D0),
+            0x0035_13d0,
             fake_intersect_info_clear,
             prev_cell(fake_intersect_info_clear),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003530D0),
+            0x0035_30d0,
             fake_free_transform,
             prev_cell(fake_free_transform),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353118),
+            0x0035_3118,
             fake_free_uv_scroll,
             prev_cell(fake_free_uv_scroll),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353150),
+            0x0035_3150,
             fake_free_tex_flip,
             prev_cell(fake_free_tex_flip),
         );
+        hook(0x0035_3188, fake_free_boost, prev_cell(fake_free_boost));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353188),
-            fake_free_boost,
-            prev_cell(fake_free_boost),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353278),
+            0x0035_3278,
             fake_remove_dead_particles,
             prev_cell(fake_remove_dead_particles),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003531D0),
+            0x0035_31d0,
             fake_free_particles,
             prev_cell(fake_free_particles),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00353228),
+            0x0035_3228,
             fake_reset_particles,
             prev_cell(fake_reset_particles),
         );

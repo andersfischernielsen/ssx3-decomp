@@ -562,12 +562,7 @@ mod tests {
     fn arm2(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C2E0),
-                fake_fill,
-                prev_cell(fake_fill),
-            );
+            hook(0x0034_c2e0, fake_fill, prev_cell(fake_fill));
         });
         c.bus.write32(GATE2, MAGIC2);
     }

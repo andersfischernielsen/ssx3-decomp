@@ -1052,31 +1052,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0032CA78),
-            fake_collide,
-            prev_cell(fake_collide),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003284B8),
-            fake_remove,
-            prev_cell(fake_remove),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328C20),
-            fake_insert,
-            prev_cell(fake_insert),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
+        hook(0x0032_ca78, fake_collide, prev_cell(fake_collide));
+        hook(0x0032_84b8, fake_remove, prev_cell(fake_remove));
+        hook(0x0032_8c20, fake_insert, prev_cell(fake_insert));
+        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         c.bus.write32(GATE, MAGIC);
     }
 

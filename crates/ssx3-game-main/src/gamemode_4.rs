@@ -781,84 +781,31 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
+            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
+            hook(0x0014_6e98, fake_human_rider, prev_cell(fake_human_rider));
+            hook(0x0014_7398, fake_rider_char, prev_cell(fake_rider_char));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get,
-                prev_cell(fake_be_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_iface,
-                prev_cell(fake_be_iface),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00146E98),
-                fake_human_rider,
-                prev_cell(fake_human_rider),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147398),
-                fake_rider_char,
-                prev_cell(fake_rider_char),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147410),
+                0x0014_7410,
                 fake_rider_alt_char,
                 prev_cell(fake_rider_alt_char),
             );
+            hook(0x0014_5750, fake_race_rival, prev_cell(fake_race_rival));
+            hook(0x0023_7cd8, fake_game_rand, prev_cell(fake_game_rand));
+            hook(0x0023_c770, fake_game_shuffle, prev_cell(fake_game_shuffle));
+            hook(0x0014_4bc0, fake_mode_level, prev_cell(fake_mode_level));
+            hook(0x0015_4ab8, fake_score_submit, prev_cell(fake_score_submit));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145750),
-                fake_race_rival,
-                prev_cell(fake_race_rival),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00237CD8),
-                fake_game_rand,
-                prev_cell(fake_game_rand),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023C770),
-                fake_game_shuffle,
-                prev_cell(fake_game_shuffle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BC0),
-                fake_mode_level,
-                prev_cell(fake_mode_level),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00154AB8),
-                fake_score_submit,
-                prev_cell(fake_score_submit),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
+                0x0014_a0e0,
                 fake_profile_index,
                 prev_cell(fake_profile_index),
             );
+            hook(0x0014_a080, fake_char_id, prev_cell(fake_char_id));
+            hook(0x0015_77e0, fake_profile_char, prev_cell(fake_profile_char));
+            hook(0x0015_a2e0, fake_profile_use, prev_cell(fake_profile_use));
+            hook(0x0015_9cd0, fake_profile_set, prev_cell(fake_profile_set));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
-                fake_char_id,
-                prev_cell(fake_char_id),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001577E0),
-                fake_profile_char,
-                prev_cell(fake_profile_char),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A2E0),
-                fake_profile_use,
-                prev_cell(fake_profile_use),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00159CD0),
-                fake_profile_set,
-                prev_cell(fake_profile_set),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00154EE8),
+                0x0015_4ee8,
                 fake_race_time_submit,
                 prev_cell(fake_race_time_submit),
             );

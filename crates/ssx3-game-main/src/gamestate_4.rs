@@ -900,7 +900,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_game_base::script_engine::ScriptEngine;
-    use std::ptr::addr_of_mut;
 
     /// `cSSXScriptEngine::mPlayingNISList`.
     const SCRIPT_F550: u32 = 0x550;
@@ -1306,7 +1305,11 @@ mod tests {
         ONCE.call_once(|| {
             macro_rules! hook_fake {
                 ($slot:path, $fake:ident) => {
-                    hook(addr_of_mut!($slot), $fake, prev_cell($fake));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!($slot)),
+                        $fake,
+                        prev_cell($fake),
+                    );
                 };
             }
             hook_fake!(ssx3_ee::s06::OVERRIDE_00237BE8, fake_unpack_sample);

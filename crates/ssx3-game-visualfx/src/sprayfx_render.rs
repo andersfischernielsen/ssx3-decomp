@@ -351,7 +351,7 @@ mod tests {
     /// Hook the fake into its override slot (once per process) and open the gate for this machine.
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371688),
+            0x0037_1688,
             fake_emitter_render,
             prev_cell(fake_emitter_render),
         );

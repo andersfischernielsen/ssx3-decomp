@@ -1925,7 +1925,7 @@ mod tests {
         macro_rules! slot {
             ($shard:ident, $name:ident, $f:ident) => {
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$name),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$name)),
                     $f,
                     prev_cell($f),
                 );

@@ -1119,7 +1119,7 @@ mod tests {
 
     fn arm_create_emitter(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002ECC28),
+            0x002e_cc28,
             fake_create_emitter,
             prev_cell(fake_create_emitter),
         );
@@ -1128,7 +1128,7 @@ mod tests {
 
     fn arm_attached_create(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F2130),
+            0x002f_2130,
             fake_attached_create,
             prev_cell(fake_attached_create),
         );
@@ -1136,11 +1136,7 @@ mod tests {
     }
 
     fn arm_find_index(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038AC50),
-            fake_find_index,
-            prev_cell(fake_find_index),
-        );
+        hook(0x0038_ac50, fake_find_index, prev_cell(fake_find_index));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1875,7 +1871,11 @@ mod tests {
     fn arm_update_view(c: &mut Cpu) {
         macro_rules! arm {
             ($slot:path, $fake:ident) => {
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake))
+                hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    prev_cell($fake),
+                )
             };
         }
         arm!(ssx3_ee::s00::OVERRIDE_0011FE98, uv_fake_state);

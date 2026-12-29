@@ -490,7 +490,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uitext_2`).
     const GATE: u32 = DATA + 0x40d0;
@@ -674,45 +673,17 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FE00),
+            0x0039_fe00,
             fake_ui_object_load,
             prev_cell(fake_ui_object_load),
         );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A18C0),
-            fake_clear_lines,
-            prev_cell(fake_clear_lines),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A1F18),
-            fake_set_text_id,
-            prev_cell(fake_set_text_id),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A1CF0),
-            fake_replace_wide,
-            prev_cell(fake_replace_wide),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A19F8),
-            fake_set_string,
-            prev_cell(fake_set_string),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_operator_new,
-            prev_cell(fake_operator_new),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            fake_memcpy,
-            prev_cell(fake_memcpy),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_free,
-            prev_cell(fake_free),
-        );
+        fakes::hook(0x003a_18c0, fake_clear_lines, prev_cell(fake_clear_lines));
+        fakes::hook(0x003a_1f18, fake_set_text_id, prev_cell(fake_set_text_id));
+        fakes::hook(0x003a_1cf0, fake_replace_wide, prev_cell(fake_replace_wide));
+        fakes::hook(0x003a_19f8, fake_set_string, prev_cell(fake_set_string));
+        fakes::hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+        fakes::hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+        fakes::hook(0x0031_7e98, fake_free, prev_cell(fake_free));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1108,30 +1079,14 @@ mod tests {
 
     fn arm_render(c: &mut Cpu) {
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A12D0),
+            0x003a_12d0,
             fake_scroll_get_font,
             prev_cell(fake_scroll_get_font),
         );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039DA20),
-            fake_set_range,
-            prev_cell(fake_set_range),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391E30),
-            fake_draw_text,
-            prev_cell(fake_draw_text),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003921F0),
-            fold_measure,
-            prev_cell(fold_measure),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FEB8),
-            fold_align,
-            prev_cell(fold_align),
-        );
+        fakes::hook(0x0039_da20, fake_set_range, prev_cell(fake_set_range));
+        fakes::hook(0x0039_1e30, fake_draw_text, prev_cell(fake_draw_text));
+        fakes::hook(0x0039_21f0, fold_measure, prev_cell(fold_measure));
+        fakes::hook(0x0039_feb8, fold_align, prev_cell(fold_align));
         c.bus.write32(GATE_R, MAGIC_R);
     }
 

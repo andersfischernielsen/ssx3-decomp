@@ -898,7 +898,6 @@ mod tests {
     use crate::ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     // Gate word and magic (`target/gate/native/n20/gates.tsv` row `ssxaudio_3`).
     const GATE: u32 = DATA + 0x2550;
@@ -1017,7 +1016,7 @@ mod tests {
                 }
             )*
             fn arm_whole_fakes() {
-                $( hook(addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
             }
         };
     }
@@ -1038,7 +1037,7 @@ mod tests {
                 }
             )*
             fn arm_void_fakes() {
-                $( hook(addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
             }
         };
     }
@@ -1117,21 +1116,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         arm_whole_fakes();
         arm_void_fakes();
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002AAD78),
-            fake_stream_queue,
-            prev_cell(fake_stream_queue),
-        );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_00288AC0),
-            fake_view_pos,
-            prev_cell(fake_view_pos),
-        );
-        hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
+        hook(0x002a_ad78, fake_stream_queue, prev_cell(fake_stream_queue));
+        hook(0x0028_8ac0, fake_view_pos, prev_cell(fake_view_pos));
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         c.bus.write32(GATE, MAGIC);
     }
 

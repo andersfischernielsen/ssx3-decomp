@@ -2202,11 +2202,7 @@ mod tests {
     store_v0!(t_rtti2, a_throw_type_match_rtti_2);
     #[test]
     fn throw_type_match_rtti_2_matches() {
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415840),
-            fake_dyncast,
-            fakes::prev_cell(fake_dyncast),
-        );
+        fakes::hook(0x0041_5840, fake_dyncast, fakes::prev_cell(fake_dyncast));
         run_with(
             o_rtti2,
             t_rtti2,
@@ -2277,11 +2273,7 @@ mod tests {
     store_v0!(t_isp, a_is_pointer);
     #[test]
     fn is_pointer_matches() {
-        fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415840),
-            fake_dyncast,
-            fakes::prev_cell(fake_dyncast),
-        );
+        fakes::hook(0x0041_5840, fake_dyncast, fakes::prev_cell(fake_dyncast));
         run(o_isp, t_isp, 0x0041_5728, &|c, _r, seed| {
             c.bus
                 .write16(POOL_VT, if seed % 2 == 0 { 8 } else { 0xfff8u16 });

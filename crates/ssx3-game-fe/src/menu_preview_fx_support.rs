@@ -509,15 +509,11 @@ mod tests {
     fn setup_bolt_dtor(c: &mut Cpu, seed: u32) {
         setup(c, seed, 0x002e_cb28);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F2218),
+            0x002f_2218,
             fake_destroy_emitter,
             prev_cell(fake_destroy_emitter),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         c.bus.write32(OBJECT + bolt::EMITTER_OWNER, OWNER_A);
         for index in 0..bolt::ENTRY_COUNT {
             let active = match seed % 4 {
@@ -580,7 +576,7 @@ mod tests {
     fn setup_bolt_update(c: &mut Cpu, seed: u32) {
         setup(c, seed, 0x002e_cf78);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002ECCB8),
+            0x002e_ccb8,
             fake_refresh_emitters,
             prev_cell(fake_refresh_emitters),
         );
@@ -615,20 +611,16 @@ mod tests {
         c.bus
             .write32(EMITTER_RELEASE_ELF_WORD, ATTACHED_EMITTER_RELEASE);
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F1810),
+            0x002f_1810,
             fake_free_type_data,
             prev_cell(fake_free_type_data),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F17A8),
+            0x002f_17a8,
             fake_emitter_release,
             prev_cell(fake_emitter_release),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         let references = (c.g[GP][0] as u32).wrapping_add(attached::TYPE_REFERENCES_GP);
         c.bus
             .write32(references, [1, 2, 0, u32::MAX][(seed / 4) as usize % 4]);
@@ -702,17 +694,17 @@ mod tests {
             RIDER_ANIM_UPDATE_SEQUENCE,
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00314760),
+            0x0031_4760,
             fake_sequence_get_at,
             prev_cell(fake_sequence_get_at),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_001036A0),
+            0x0010_36a0,
             fake_update_sequence,
             prev_cell(fake_update_sequence),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00312598),
+            0x0031_2598,
             fake_evaluate_pose,
             prev_cell(fake_evaluate_pose),
         );

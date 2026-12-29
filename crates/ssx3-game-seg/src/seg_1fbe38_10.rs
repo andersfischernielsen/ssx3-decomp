@@ -1234,24 +1234,23 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A868),
+                0x0030_a868,
                 fake_mission_command,
                 prev_cell(fake_mission_command),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A728),
+                0x0030_a728,
                 fake_process_command,
                 prev_cell(fake_process_command),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030AF08),
+                0x0030_af08,
                 fake_get_event_arg,
                 prev_cell(fake_get_event_arg),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00122EE8),
+                0x0012_2ee8,
                 fake_rider_dispatch,
                 prev_cell(fake_rider_dispatch),
             );

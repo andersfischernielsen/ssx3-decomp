@@ -822,7 +822,7 @@ mod tests {
 
     fn arm_decode(c: &mut Cpu) {
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C76C0),
+            0x002c_76c0,
             fake_decode_stream,
             fakes::prev_cell(fake_decode_stream),
         );

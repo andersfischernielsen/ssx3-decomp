@@ -1267,122 +1267,37 @@ mod tests {
     fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
+            hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
+            hook(0x0025_2658, fake_name, prev_cell(fake_name));
+            hook(0x0025_2960, fake_overhead, prev_cell(fake_overhead));
+            hook(0x0031_9b98, fake_get_size, prev_cell(fake_get_size));
+            hook(0x003e_6188, fake_move, prev_cell(fake_move));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-                fake_lock,
-                prev_cell(fake_lock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-                fake_unlock,
-                prev_cell(fake_unlock),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252658),
-                fake_name,
-                prev_cell(fake_name),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252960),
-                fake_overhead,
-                prev_cell(fake_overhead),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319B98),
-                fake_get_size,
-                prev_cell(fake_get_size),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6188),
-                fake_move,
-                prev_cell(fake_move),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002516D0),
+                0x0025_16d0,
                 fake_init_block_header,
                 prev_cell(fake_init_block_header),
             );
+            hook(0x0032_0b68, fake_ceil_log2, prev_cell(fake_ceil_log2));
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+            hook(0x0025_2980, fake_alloc_named, prev_cell(fake_alloc_named));
+            hook(0x0025_2a10, fake_alloc_heap, prev_cell(fake_alloc_heap));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320B68),
-                fake_ceil_log2,
-                prev_cell(fake_ceil_log2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252980),
-                fake_alloc_named,
-                prev_cell(fake_alloc_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00252A10),
-                fake_alloc_heap,
-                prev_cell(fake_alloc_heap),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319B48),
+                0x0031_9b48,
                 fake_free_internal,
                 prev_cell(fake_free_internal),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_ea_alloc,
-                prev_cell(fake_ea_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003200E8),
-                fake_pool8_init,
-                prev_cell(fake_pool8_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320120),
-                fake_pool16_init,
-                prev_cell(fake_pool16_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320158),
-                fake_pool32_init,
-                prev_cell(fake_pool32_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320190),
-                fake_pool64_init,
-                prev_cell(fake_pool64_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003201D8),
-                fake_pool128_init,
-                prev_cell(fake_pool128_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320220),
-                fake_pool256_init,
-                prev_cell(fake_pool256_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00320270),
-                fake_pool512_init,
-                prev_cell(fake_pool512_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031F4E8),
-                fake_memalign,
-                prev_cell(fake_memalign),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319E48),
-                fake_pool_alloc,
-                prev_cell(fake_pool_alloc),
-            );
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0031_7d70, fake_ea_alloc, prev_cell(fake_ea_alloc));
+            hook(0x0032_00e8, fake_pool8_init, prev_cell(fake_pool8_init));
+            hook(0x0032_0120, fake_pool16_init, prev_cell(fake_pool16_init));
+            hook(0x0032_0158, fake_pool32_init, prev_cell(fake_pool32_init));
+            hook(0x0032_0190, fake_pool64_init, prev_cell(fake_pool64_init));
+            hook(0x0032_01d8, fake_pool128_init, prev_cell(fake_pool128_init));
+            hook(0x0032_0220, fake_pool256_init, prev_cell(fake_pool256_init));
+            hook(0x0032_0270, fake_pool512_init, prev_cell(fake_pool512_init));
+            hook(0x0031_f4e8, fake_memalign, prev_cell(fake_memalign));
+            hook(0x0031_9e48, fake_pool_alloc, prev_cell(fake_pool_alloc));
         });
     }
 

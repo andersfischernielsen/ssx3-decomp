@@ -1075,78 +1075,30 @@ mod tests {
     }
 
     fn arm_hooks() {
+        hook(0x002f_8ff8, fake_free_part1, prev_cell(fake_free_part1));
+        hook(0x002f_a5f8, fake_free_part2, prev_cell(fake_free_part2));
+        hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+        hook(0x002f_18d8, fake_init, prev_cell(fake_init));
+        hook(0x002f_1a00, fake_reset, prev_cell(fake_reset));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F8FF8),
-            fake_free_part1,
-            prev_cell(fake_free_part1),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FA5F8),
-            fake_free_part2,
-            prev_cell(fake_free_part2),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_mem_free,
-            prev_cell(fake_mem_free),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F18D8),
-            fake_init,
-            prev_cell(fake_init),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F1A00),
-            fake_reset,
-            prev_cell(fake_reset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F17D0),
+            0x002f_17d0,
             fake_load_type_data,
             prev_cell(fake_load_type_data),
         );
+        hook(0x002f_22c8, fake_find_bones, prev_cell(fake_find_bones));
+        hook(0x002d_1928, fake_noise, prev_cell(fake_noise));
+        hook(0x0037_10d0, fake_spawn, prev_cell(fake_spawn));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F22C8),
-            fake_find_bones,
-            prev_cell(fake_find_bones),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1928),
-            fake_noise,
-            prev_cell(fake_noise),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003710D0),
-            fake_spawn,
-            prev_cell(fake_spawn),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371380),
+            0x0037_1380,
             fake_render_emitter,
             prev_cell(fake_render_emitter),
         );
+        hook(0x0031_0c48, fake_bone_lookup, prev_cell(fake_bone_lookup));
+        hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
+        hook(0x002f_83b0, fake_init_part1, prev_cell(fake_init_part1));
+        hook(0x002f_9838, fake_init_part2, prev_cell(fake_init_part2));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00310C48),
-            fake_bone_lookup,
-            prev_cell(fake_bone_lookup),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F83B0),
-            fake_init_part1,
-            prev_cell(fake_init_part1),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F9838),
-            fake_init_part2,
-            prev_cell(fake_init_part2),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F19F0),
+            0x002f_19f0,
             fake_virtual_velocity,
             prev_cell(fake_virtual_velocity),
         );

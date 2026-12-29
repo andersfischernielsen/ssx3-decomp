@@ -603,7 +603,7 @@ mod tests {
             fn arm() {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    $(hook(std::ptr::addr_of_mut!(s10::$slot), $name, prev_cell($name));)+
+                    $(hook(ssx3_game_base::ports::named(stringify!(s10::$slot)), $name, prev_cell($name));)+
                 });
             }
         }

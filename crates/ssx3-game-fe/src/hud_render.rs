@@ -1307,7 +1307,6 @@ pub(crate) mod tests {
     use ssx3_game_base::view_man::{GameViewMan, NUM_VIEW};
     use ssx3_game_base::wscript_state::WScriptMan;
     use std::cell::Cell;
-    use std::ptr::addr_of_mut;
 
     /// The rider's raw offsets the fixture writes.
     mod player {
@@ -1717,7 +1716,7 @@ pub(crate) mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ssx3_ee::$m::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$m::$slot)),
                     $fake,
                     fakes::prev_cell($fake),
                 );)*

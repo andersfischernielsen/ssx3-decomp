@@ -789,46 +789,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_query,
-                prev_cell(fake_query),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FAE38),
-                fake_attach,
-                prev_cell(fake_attach),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00348D98),
-                fake_float_ctor,
-                prev_cell(fake_float_ctor),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00349B48),
-                fake_spring_ctor,
-                prev_cell(fake_spring_ctor),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355978),
-                fake_parent_mod,
-                prev_cell(fake_parent_mod),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355BF0),
-                fake_move_tex,
-                prev_cell(fake_move_tex),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355C50),
-                fake_move_boost,
-                prev_cell(fake_move_boost),
-            );
+            hook(0x0014_06c0, fake_query, prev_cell(fake_query));
+            hook(0x002f_ae38, fake_attach, prev_cell(fake_attach));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0034_8d98, fake_float_ctor, prev_cell(fake_float_ctor));
+            hook(0x0034_9b48, fake_spring_ctor, prev_cell(fake_spring_ctor));
+            hook(0x0035_5978, fake_parent_mod, prev_cell(fake_parent_mod));
+            hook(0x0035_5bf0, fake_move_tex, prev_cell(fake_move_tex));
+            hook(0x0035_5c50, fake_move_boost, prev_cell(fake_move_boost));
         });
         c.bus.write32(GATE, MAGIC);
     }

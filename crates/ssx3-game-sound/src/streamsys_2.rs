@@ -901,8 +901,7 @@ mod tests {
                 }
             )*
             fn arm_fakes(c: &mut Cpu) {
-                use std::ptr::addr_of_mut;
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };

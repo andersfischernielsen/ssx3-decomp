@@ -829,52 +829,23 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_get_be,
-                prev_cell(fake_get_be),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_get_interface,
                 prev_cell(fake_get_interface),
             );
+            hook(0x0030_b4c0, fake_pending_a, prev_cell(fake_pending_a));
+            hook(0x0030_b4d8, fake_pending_b, prev_cell(fake_pending_b));
+            hook(0x0030_b4f0, fake_pending_c, prev_cell(fake_pending_c));
+            hook(0x0030_b508, fake_hud_target, prev_cell(fake_hud_target));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B4C0),
-                fake_pending_a,
-                prev_cell(fake_pending_a),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B4D8),
-                fake_pending_b,
-                prev_cell(fake_pending_b),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B4F0),
-                fake_pending_c,
-                prev_cell(fake_pending_c),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B508),
-                fake_hud_target,
-                prev_cell(fake_hud_target),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00238550),
+                0x0023_8550,
                 fake_rider_gate_hit,
                 prev_cell(fake_rider_gate_hit),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00343C60),
-                fake_crowd_add,
-                prev_cell(fake_crowd_add),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00343F38),
-                fake_crowd_remove,
-                prev_cell(fake_crowd_remove),
-            );
+            hook(0x0034_3c60, fake_crowd_add, prev_cell(fake_crowd_add));
+            hook(0x0034_3f38, fake_crowd_remove, prev_cell(fake_crowd_remove));
         });
         c.bus.write32(GATE, MAGIC);
     }

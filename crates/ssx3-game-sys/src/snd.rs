@@ -5478,51 +5478,18 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine, answering 0.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 11] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BA938),
-                fake_calc_pitch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C25E0),
-                fake_apply_pitch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B89E0),
-                fake_stop,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BA7B0),
-                fake_calc_volume,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C2A50),
-                fake_apply_volume,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C27E0),
-                fake_apply_send,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BA550),
-                fake_release,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BA6E8),
-                fake_handle,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BAA00),
-                fake_next,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8A88),
-                fake_ee_pitch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8560),
-                fake_ee_volume,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 11] = [
+            (0x003b_a938, fake_calc_pitch),
+            (0x003c_25e0, fake_apply_pitch),
+            (0x003b_89e0, fake_stop),
+            (0x003b_a7b0, fake_calc_volume),
+            (0x003c_2a50, fake_apply_volume),
+            (0x003c_27e0, fake_apply_send),
+            (0x003b_a550, fake_release),
+            (0x003b_a6e8, fake_handle),
+            (0x003b_aa00, fake_next),
+            (0x003c_8a88, fake_ee_pitch),
+            (0x003c_8560, fake_ee_volume),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -6264,79 +6231,25 @@ mod tests {
     /// The fakes of this list, hooked into their override slots (once per process; gated by
     /// the same word as [`arm`]'s). Call it after [`arm`].
     fn arm2(_c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 18] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C38E0),
-                fake_apply_pan,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C2EC8),
-                fake_apply_fx,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C3010),
-                fake_time_stretch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C30C8),
-                fake_distortion,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C3178),
-                fake_lowpass,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C3250),
-                fake_highpass,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C60E0),
-                fake_run_service,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B64D8),
-                fake_validate,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C6540),
-                fake_get_patch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BB588),
-                fake_play_patch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003BBDA0),
-                fake_pt_header,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5C60),
-                fake_mem_alloc,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C51E8),
-                fake_mem_copy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C7218),
-                fake_init_patch,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8158),
-                fake_ee_start,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C83A0),
-                fake_ee_activate,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8468),
-                fake_ee_stop,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8598),
-                fake_ee_aux,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 18] = [
+            (0x003c_38e0, fake_apply_pan),
+            (0x003c_2ec8, fake_apply_fx),
+            (0x003c_3010, fake_time_stretch),
+            (0x003c_30c8, fake_distortion),
+            (0x003c_3178, fake_lowpass),
+            (0x003c_3250, fake_highpass),
+            (0x003c_60e0, fake_run_service),
+            (0x003b_64d8, fake_validate),
+            (0x003c_6540, fake_get_patch),
+            (0x003b_b588, fake_play_patch),
+            (0x003b_bda0, fake_pt_header),
+            (0x003b_5c60, fake_mem_alloc),
+            (0x003c_51e8, fake_mem_copy),
+            (0x003c_7218, fake_init_patch),
+            (0x003c_8158, fake_ee_start),
+            (0x003c_83a0, fake_ee_activate),
+            (0x003c_8468, fake_ee_stop),
+            (0x003c_8598, fake_ee_aux),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -7205,7 +7118,7 @@ mod tests {
     macro_rules! slots3 {
         ($(($shard:ident, $slot:ident, $fake:ident)),* $(,)?) => {
             vec![$((
-                std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                 $fake as fn(&mut Cpu),
             )),*]
         };
@@ -7214,7 +7127,7 @@ mod tests {
     /// The fakes of this list, hooked into their override slots (once per process) and gated
     /// on for this machine (the gate word of [`arm`]). Slots no other fake uses.
     fn arm3(c: &mut Cpu) {
-        let slots: Vec<(*mut fn(&mut Cpu), fn(&mut Cpu))> = slots3![
+        let slots: Vec<(u32, fn(&mut Cpu))> = slots3![
             (s14, OVERRIDE_003C8B40, fake_set_ts),
             (s14, OVERRIDE_003C8B80, fake_set_dist),
             (s14, OVERRIDE_003C8D00, fake_set_lp),
@@ -7971,7 +7884,7 @@ mod tests {
         arm(c);
         arm2(c);
         arm3(c);
-        let slots: Vec<(*mut fn(&mut Cpu), fn(&mut Cpu))> = slots3![
+        let slots: Vec<(u32, fn(&mut Cpu))> = slots3![
             (s13, OVERRIDE_003B64D8, fake_val4),
             (s13, OVERRIDE_003C6540, fake_gp4),
             (s13, OVERRIDE_003B6528, fake_size4),

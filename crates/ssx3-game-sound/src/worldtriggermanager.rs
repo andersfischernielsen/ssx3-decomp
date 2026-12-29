@@ -1805,7 +1805,7 @@ mod tests {
     macro_rules! arm_slot {
         ($module:ident, $slot:ident, $fake:ident) => {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::$module::$slot),
+                ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$slot)),
                 $fake,
                 prev_cell($fake),
             );

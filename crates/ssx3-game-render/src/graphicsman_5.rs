@@ -583,7 +583,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill, fresh};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `graphicsman_5`).
     const GATE: u32 = DATA + 0x37e0;
@@ -650,16 +649,8 @@ mod tests {
     }
 
     fn install_clut_fakes() {
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
-            fake_begin,
-            prev_cell(fake_begin),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F598),
-            fake_end,
-            prev_cell(fake_end),
-        );
+        hook(0x0038_f460, fake_begin, prev_cell(fake_begin));
+        hook(0x0038_f598, fake_end, prev_cell(fake_end));
     }
 
     /// Common fixture for one seed: manager fog record + view matrix, mode, density, colour, the

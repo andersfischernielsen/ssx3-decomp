@@ -999,7 +999,6 @@ mod tests {
     use ssx3_game_base::splash::{SplashCrystal, SplashDrop};
     use ssx3_game_base::ui::TextureElement;
     use ssx3_game_base::view_man::GameViewMan;
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x01a0_0000;
     const GATE: u32 = 0x01a0_f000;
@@ -1105,88 +1104,72 @@ mod tests {
                 return;
             }
             i.set(true);
+            fakes::hook(0x0014_06c0, fake_get_ai, fakes::prev_cell(fake_get_ai));
+            fakes::hook(0x0014_06c8, fake_is_human, fakes::prev_cell(fake_is_human));
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_get_ai,
-                fakes::prev_cell(fake_get_ai),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_is_human,
-                fakes::prev_cell(fake_is_human),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F2810),
+                0x002f_2810,
                 fake_update_drop,
                 fakes::prev_cell(fake_update_drop),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F2C30),
+                0x002f_2c30,
                 fake_render_drop,
                 fakes::prev_cell(fake_render_drop),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F3030),
+                0x002f_3030,
                 fake_update_crystal,
                 fakes::prev_cell(fake_update_crystal),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F3418),
+                0x002f_3418,
                 fake_render_crystal,
                 fakes::prev_cell(fake_render_crystal),
             );
+            fakes::hook(0x002f_37a8, fake_add_drop, fakes::prev_cell(fake_add_drop));
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F37A8),
-                fake_add_drop,
-                fakes::prev_cell(fake_add_drop),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F3810),
+                0x002f_3810,
                 fake_emit_pending,
                 fakes::prev_cell(fake_emit_pending),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
+                0x0031_77f0,
                 fake_rand_next_main,
                 fakes::prev_cell(fake_rand_next_main),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003765B8),
+                0x0037_65b8,
                 fake_push_view,
                 fakes::prev_cell(fake_push_view),
             );
+            fakes::hook(0x0037_6768, fake_pop_view, fakes::prev_cell(fake_pop_view));
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00376768),
-                fake_pop_view,
-                fakes::prev_cell(fake_pop_view),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00376B90),
+                0x0037_6b90,
                 fake_get_viewport,
                 fakes::prev_cell(fake_get_viewport),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00377458),
+                0x0037_7458,
                 fake_set_ortho,
                 fakes::prev_cell(fake_set_ortho),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00379860),
+                0x0037_9860,
                 fake_draw_tri_strip,
                 fakes::prev_cell(fake_draw_tri_strip),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003956E8),
+                0x0039_56e8,
                 fake_push_matrix,
                 fakes::prev_cell(fake_push_matrix),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395730),
+                0x0039_5730,
                 fake_pop_matrix,
                 fakes::prev_cell(fake_pop_matrix),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395C38),
+                0x0039_5c38,
                 fake_load_matrix,
                 fakes::prev_cell(fake_load_matrix),
             );

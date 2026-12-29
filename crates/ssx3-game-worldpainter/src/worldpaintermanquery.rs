@@ -1277,7 +1277,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
     /// `worldpaintermanquery`).
@@ -1362,26 +1361,10 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C0408),
-            fake_ctor,
-            prev_cell(fake_ctor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C0B70),
-            fake_static_init,
-            prev_cell(fake_static_init),
-        );
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+        hook(0x002c_0408, fake_ctor, prev_cell(fake_ctor));
+        hook(0x002c_0b70, fake_static_init, prev_cell(fake_static_init));
         c.bus.write32(GATE, MAGIC);
     }
 

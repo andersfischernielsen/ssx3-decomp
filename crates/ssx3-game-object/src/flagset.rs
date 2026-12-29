@@ -1323,54 +1323,41 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0034_b228, fake_build_mesh, prev_cell(fake_build_mesh));
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B228),
-            fake_build_mesh,
-            prev_cell(fake_build_mesh),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354648),
+            0x0035_4648,
             fake_game_process_ctor,
             prev_cell(fake_game_process_ctor),
         );
+        hook(0x0034_af38, fake_group_ctor, prev_cell(fake_group_ctor));
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034AF38),
-            fake_group_ctor,
-            prev_cell(fake_group_ctor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_003546C8),
+            0x0035_46c8,
             fake_game_process_dtor,
             prev_cell(fake_game_process_dtor),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034AFE8),
+            0x0034_afe8,
             fake_group_matches,
             prev_cell(fake_group_matches),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B038),
+            0x0034_b038,
             fake_group_add_flag,
             prev_cell(fake_group_add_flag),
         );
+        hook(0x0034_c378, fake_group_load, prev_cell(fake_group_load));
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C378),
-            fake_group_load,
-            prev_cell(fake_group_load),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034D6F0),
+            0x0034_d6f0,
             fake_fence_add_impulse,
             prev_cell(fake_fence_add_impulse),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034CC80),
+            0x0034_cc80,
             fake_fence_propagate,
             prev_cell(fake_fence_propagate),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034CF98),
+            0x0034_cf98,
             fake_fence_update_verts,
             prev_cell(fake_fence_update_verts),
         );
@@ -2134,34 +2121,17 @@ mod tests {
     });
 
     fn arm2(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x002d_1cb0, fake_world_wind, prev_cell(fake_world_wind));
+            hook(0x002d_1c98, fake_world_frame, prev_cell(fake_world_frame));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1CB0),
-                fake_world_wind,
-                prev_cell(fake_world_wind),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1C98),
-                fake_world_frame,
-                prev_cell(fake_world_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034BCA0),
+                0x0034_bca0,
                 fake_compute_verts,
                 prev_cell(fake_compute_verts),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B168),
-                fake_cull,
-                prev_cell(fake_cull),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C2E0),
-                fake_draw,
-                prev_cell(fake_draw),
-            );
+            hook(0x0034_b168, fake_cull, prev_cell(fake_cull));
+            hook(0x0034_c2e0, fake_draw, prev_cell(fake_draw));
         });
         c.bus.write32(GATE2, MAGIC2);
     }

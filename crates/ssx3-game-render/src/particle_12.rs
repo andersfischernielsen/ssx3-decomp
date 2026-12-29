@@ -953,7 +953,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_12`).
     const GATE: u32 = DATA + 0x3950;
@@ -1122,38 +1121,18 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0037_1f98, fake_dma_send, prev_cell(fake_dma_send));
+            hook(0x0038_5eb0, fake_build_strips, prev_cell(fake_build_strips));
+            hook(0x0031_7e30, fake_new_named, prev_cell(fake_new_named));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371F98),
-                fake_dma_send,
-                prev_cell(fake_dma_send),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385EB0),
-                fake_build_strips,
-                prev_cell(fake_build_strips),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new_named,
-                prev_cell(fake_new_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00386128),
+                0x0038_6128,
                 fake_build_dma_packet,
                 prev_cell(fake_build_dma_packet),
             );
+            hook(0x0038_5ba0, fake_pack_uv, prev_cell(fake_pack_uv));
+            hook(0x0038_5aa0, fake_pack_color, prev_cell(fake_pack_color));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385BA0),
-                fake_pack_uv,
-                prev_cell(fake_pack_uv),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385AA0),
-                fake_pack_color,
-                prev_cell(fake_pack_color),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385A38),
+                0x0038_5a38,
                 fake_pack_position,
                 prev_cell(fake_pack_position),
             );

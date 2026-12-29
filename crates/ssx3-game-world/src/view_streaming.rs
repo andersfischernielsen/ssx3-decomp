@@ -147,7 +147,7 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            let slot = std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AA028);
+            let slot = 0x003a_a028;
             hook(slot, node, prev_cell(node));
         });
     }

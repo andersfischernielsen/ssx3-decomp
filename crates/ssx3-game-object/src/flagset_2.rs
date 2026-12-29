@@ -519,9 +519,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FE90),
+                0x0034_fe90,
                 fake_world_obj_save,
                 prev_cell(fake_world_obj_save),
             );
@@ -792,17 +791,8 @@ mod tests {
     fn arm2(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B168),
-                fake_cull,
-                prev_cell(fake_cull),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C2E0),
-                fake_draw,
-                prev_cell(fake_draw),
-            );
+            hook(0x0034_b168, fake_cull, prev_cell(fake_cull));
+            hook(0x0034_c2e0, fake_draw, prev_cell(fake_draw));
         });
         c.bus.write32(GATE2, MAGIC2);
     }

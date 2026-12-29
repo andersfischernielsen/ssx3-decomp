@@ -290,7 +290,6 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f07c;
@@ -423,21 +422,9 @@ mod tests {
         c.bus.write32(OUTCOME, 0);
         c.bus.write64(RESULT, 0);
         c.bus.write32(UNWIND_PC, 0);
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B3B88),
-            fake_post_event,
-            &PREV_POST_EVENT,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s08::OVERRIDE_002B4388),
-            fake_music_update,
-            &PREV_MUSIC_UPDATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B8160),
-            fake_master_volume,
-            &PREV_MASTER_VOLUME,
-        );
+        fakes::hook(0x002b_3b88, fake_post_event, &PREV_POST_EVENT);
+        fakes::hook(0x002b_4388, fake_music_update, &PREV_MUSIC_UPDATE);
+        fakes::hook(0x003b_8160, fake_master_volume, &PREV_MASTER_VOLUME);
         // The real MusicPlayer table (0x4838f8) holds POST_EVENT in this slot; the
         // fixtures point the player at their own TABLE instead.
         c.g[A0][0] = wide(seed, PLAYER);

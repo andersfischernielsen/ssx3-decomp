@@ -257,23 +257,11 @@ mod tests {
     fake!(fake_write_back, WRITE_BACK_DCACHE, f_00426358__generated);
 
     fn install_fakes() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 4] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004265D0),
-                fake_get_packet,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426678),
-                fake_free_packet,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004261B0),
-                fake_send_cmd,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426358),
-                fake_write_back,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 4] = [
+            (0x0042_65d0, fake_get_packet),
+            (0x0042_6678, fake_free_packet),
+            (0x0042_61b0, fake_send_cmd),
+            (0x0042_6358, fake_write_back),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

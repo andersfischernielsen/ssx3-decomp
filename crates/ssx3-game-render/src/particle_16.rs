@@ -543,7 +543,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_16`).
     const GATE: u32 = DATA + 0x3990;
@@ -614,16 +613,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_mem_fill,
-                prev_cell(fake_mem_fill),
-            );
+            hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
+            hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
         });
     }
 

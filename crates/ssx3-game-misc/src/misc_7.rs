@@ -873,7 +873,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -1612,7 +1612,6 @@ mod natural_air_tests {
     use crate::difftest::fakes::{fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill, put_words};
     use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     const RESULT: u32 = DATA + 0x7_0000;
     const GATE: u32 = DATA + 0x4a80;
@@ -1646,12 +1645,12 @@ mod natural_air_tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100610),
+            0x0010_0610,
             fake_get_steer_target,
             prev_cell(fake_get_steer_target),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100348),
+            0x0010_0348,
             fake_compute_steer,
             prev_cell(fake_compute_steer),
         );

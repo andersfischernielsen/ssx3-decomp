@@ -1103,14 +1103,13 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B5988),
+                0x002b_5988,
                 fake_world_trigger_dtor,
                 prev_cell(fake_world_trigger_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BD8),
+                0x002d_1bd8,
                 fake_world_get_instance,
                 prev_cell(fake_world_get_instance),
             );
@@ -2314,54 +2313,41 @@ mod gather_tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0039_56b0, fake_ensure, prev_cell(fake_ensure));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003956B0),
-                fake_ensure,
-                prev_cell(fake_ensure),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002425C0),
+                0x0024_25c0,
                 fake_build_visible,
                 prev_cell(fake_build_visible),
             );
+            hook(0x0022_9f30, fake_upload, prev_cell(fake_upload));
+            hook(0x0022_9f80, fake_empty_hook, prev_cell(fake_empty_hook));
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229F30),
-                fake_upload,
-                prev_cell(fake_upload),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229F80),
-                fake_empty_hook,
-                prev_cell(fake_empty_hook),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A698),
+                0x0022_a698,
                 fake_collect_patches,
                 prev_cell(fake_collect_patches),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A5A0),
+                0x0022_a5a0,
                 fake_collect_instances,
                 prev_cell(fake_collect_instances),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A770),
+                0x0022_a770,
                 fake_collect_effects,
                 prev_cell(fake_collect_effects),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A408),
+                0x0022_a408,
                 fake_classify_patches,
                 prev_cell(fake_classify_patches),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A368),
+                0x0022_a368,
                 fake_classify_instances,
                 prev_cell(fake_classify_instances),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A4A8),
+                0x0022_a4a8,
                 fake_classify_effects,
                 prev_cell(fake_classify_effects),
             );

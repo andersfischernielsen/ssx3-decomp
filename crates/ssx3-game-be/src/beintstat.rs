@@ -820,7 +820,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -993,21 +993,9 @@ mod tests {
     fn install_folds() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-                fold_str_hash,
-                prev_cell(fold_str_hash),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2580),
-                fold_to_ascii,
-                prev_cell(fold_to_ascii),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fold_sprintf,
-                prev_cell(fold_sprintf),
-            );
+            hook(0x0031_7670, fold_str_hash, prev_cell(fold_str_hash));
+            hook(0x002c_2580, fold_to_ascii, prev_cell(fold_to_ascii));
+            hook(0x0041_7828, fold_sprintf, prev_cell(fold_sprintf));
         });
     }
 

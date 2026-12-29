@@ -916,27 +916,18 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s07::OVERRIDE_0027D2E8),
+            0x0027_d2e8,
             fake_script_engine_get_instance,
             prev_cell(fake_script_engine_get_instance),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+            0x0011_fe98,
             fake_rider_main_state,
             prev_cell(fake_rider_main_state),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DE058),
-            fake_advance_ring,
-            prev_cell(fake_advance_ring),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DDD30),
-            fake_build_trail,
-            prev_cell(fake_build_trail),
-        );
+        hook(0x002d_e058, fake_advance_ring, prev_cell(fake_advance_ring));
+        hook(0x002d_dd30, fake_build_trail, prev_cell(fake_build_trail));
         c.bus.write32(GATE, MAGIC);
     }
 

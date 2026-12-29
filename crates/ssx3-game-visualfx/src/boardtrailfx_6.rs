@@ -639,27 +639,10 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4D70),
-                fake_ctor,
-                prev_cell(fake_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B978),
-                fake_rider_dtor,
-                prev_cell(fake_rider_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EB938),
-                fake_draw_rect,
-                prev_cell(fake_draw_rect),
-            );
+            hook(0x002e_4d70, fake_ctor, prev_cell(fake_ctor));
+            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x002e_b938, fake_draw_rect, prev_cell(fake_draw_rect));
         });
     }
 

@@ -932,7 +932,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x2740;
     const MAGIC: u32 = 0x5e21_0005;
@@ -1171,75 +1170,43 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C68),
+                0x003f_4c68,
                 fake_dirty_rpc_call,
                 prev_cell(fake_dirty_rpc_call),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C98),
+                0x003f_4c98,
                 fake_dirty_rpc_init_request,
                 prev_cell(fake_dirty_rpc_init_request),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4A78),
+                0x003f_4a78,
                 fake_process_replies,
                 prev_cell(fake_process_replies),
             );
+            hook(0x003f_4de8, fake_net_tick, prev_cell(fake_net_tick));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4DE8),
-                fake_net_tick,
-                prev_cell(fake_net_tick),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F5A70),
+                0x003f_5a70,
                 fake_proto_aries_peek,
                 prev_cell(fake_proto_aries_peek),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256BB0),
+                0x0025_6bb0,
                 fake_net_rpc_alloc,
                 prev_cell(fake_net_rpc_alloc),
             );
+            hook(0x0025_6bd8, fake_net_rpc_free, prev_cell(fake_net_rpc_free));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0042_4698, fake_sync_dcache, prev_cell(fake_sync_dcache));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256BD8),
-                fake_net_rpc_free,
-                prev_cell(fake_net_rpc_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424698),
-                fake_sync_dcache,
-                prev_cell(fake_sync_dcache),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004247D8),
+                0x0042_47d8,
                 fake_invalid_dcache,
                 prev_cell(fake_invalid_dcache),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424020),
-                fake_flush_cache,
-                prev_cell(fake_flush_cache),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004261B0),
-                fake_sif_send_cmd,
-                prev_cell(fake_sif_send_cmd),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
+            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
+            hook(0x0042_61b0, fake_sif_send_cmd, prev_cell(fake_sif_send_cmd));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
         });
     }
 

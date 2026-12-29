@@ -811,35 +811,23 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FE00),
+            0x0039_fe00,
             fake_ui_object_load,
             prev_cell(fake_ui_object_load),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FB30),
+            0x0039_fb30,
             fake_ui_object_ctor,
             prev_cell(fake_ui_object_ctor),
         );
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+            0x0031_7d70,
             fake_mem_alloc_named,
             prev_cell(fake_mem_alloc_named),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003915E8),
-            fake_font_ctor,
-            prev_cell(fake_font_ctor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003984B0),
-            fake_add_font,
-            prev_cell(fake_add_font),
-        );
+        hook(0x0039_15e8, fake_font_ctor, prev_cell(fake_font_ctor));
+        hook(0x0039_84b0, fake_add_font, prev_cell(fake_add_font));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1082,32 +1070,11 @@ mod tests {
     }
 
     fn arm_tex() {
-        use std::ptr::addr_of_mut;
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E22F0),
-            tex_fake_loadpack,
-            prev_cell(tex_fake_loadpack),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            tex_fake_new,
-            prev_cell(tex_fake_new),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            tex_fake_memset,
-            prev_cell(tex_fake_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s06::OVERRIDE_002523A8),
-            tex_fake_free,
-            prev_cell(tex_fake_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-            tex_fold_sprintf,
-            prev_cell(tex_fold_sprintf),
-        );
+        hook(0x003e_22f0, tex_fake_loadpack, prev_cell(tex_fake_loadpack));
+        hook(0x0031_7e30, tex_fake_new, prev_cell(tex_fake_new));
+        hook(0x0041_6210, tex_fake_memset, prev_cell(tex_fake_memset));
+        hook(0x0025_23a8, tex_fake_free, prev_cell(tex_fake_free));
+        hook(0x0041_7828, tex_fold_sprintf, prev_cell(tex_fold_sprintf));
     }
 
     /// The deterministic fake's answer to call number `n` (see `fakes::fake_det`).
@@ -1242,27 +1209,14 @@ mod tests {
     }
 
     fn arm_lb() {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00399920),
+            0x0039_9920,
             lb_fake_mode_entry,
             prev_cell(lb_fake_mode_entry),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391E30),
-            lb_fake_draw_text,
-            prev_cell(lb_fake_draw_text),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003921F0),
-            lb_fold_measure,
-            prev_cell(lb_fold_measure),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FEB8),
-            lb_fold_align,
-            prev_cell(lb_fold_align),
-        );
+        hook(0x0039_1e30, lb_fake_draw_text, prev_cell(lb_fake_draw_text));
+        hook(0x0039_21f0, lb_fold_measure, prev_cell(lb_fold_measure));
+        hook(0x0039_feb8, lb_fold_align, prev_cell(lb_fold_align));
     }
 
     fn lb_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {

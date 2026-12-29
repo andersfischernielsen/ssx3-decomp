@@ -961,7 +961,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintreward_5`).
@@ -1217,131 +1216,107 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0014_bdb8, fake_bolts_get_db, prev_cell(fake_bolts_get_db));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014BDB8),
-                fake_bolts_get_db,
-                prev_cell(fake_bolts_get_db),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D988),
+                0x0014_d988,
                 fake_bolts_get_char_bolt_count,
                 prev_cell(fake_bolts_get_char_bolt_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D998),
+                0x0014_d998,
                 fake_bolts_get_char_bolts,
                 prev_cell(fake_bolts_get_char_bolts),
             );
+            hook(0x0031_77f0, fake_bx_rand, prev_cell(fake_bx_rand));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
-                fake_bx_rand,
-                prev_cell(fake_bx_rand),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
+                0x0014_a0e0,
                 fake_get_rider_profile,
                 prev_cell(fake_get_rider_profile),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_rider_character,
                 prev_cell(fake_get_rider_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+                0x0014_dc80,
                 fake_library_get_instance,
                 prev_cell(fake_library_get_instance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_library_get_interface,
                 prev_cell(fake_library_get_interface),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001573F0),
+                0x0015_73f0,
                 fake_reward_set_bit,
                 prev_cell(fake_reward_set_bit),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A478),
+                0x0015_a478,
                 fake_get_rewards_file,
                 prev_cell(fake_get_rewards_file),
             );
+            hook(0x0015_0b48, fake_spend_money, prev_cell(fake_spend_money));
+            hook(0x0015_0928, fake_get_money, prev_cell(fake_get_money));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150B48),
-                fake_spend_money,
-                prev_cell(fake_spend_money),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150928),
-                fake_get_money,
-                prev_cell(fake_get_money),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001509C0),
+                0x0015_09c0,
                 fake_get_total_earned,
                 prev_cell(fake_get_total_earned),
             );
+            hook(0x0015_0a90, fake_add_money, prev_cell(fake_add_money));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150A90),
-                fake_add_money,
-                prev_cell(fake_add_money),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158BE0),
+                0x0015_8be0,
                 fake_get_next_points_threshold,
                 prev_cell(fake_get_next_points_threshold),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157BF0),
+                0x0015_7bf0,
                 fake_is_peak_goal_complete,
                 prev_cell(fake_is_peak_goal_complete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00159170),
+                0x0015_9170,
                 fake_grant_medal_reward,
                 prev_cell(fake_grant_medal_reward),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001589B0),
+                0x0015_89b0,
                 fake_get_collectible_tier,
                 prev_cell(fake_get_collectible_tier),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158A50),
+                0x0015_8a50,
                 fake_get_mission_tier,
                 prev_cell(fake_get_mission_tier),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00158910),
+                0x0015_8910,
                 fake_get_event_best_place,
                 prev_cell(fake_get_event_best_place),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00156A60),
+                0x0015_6a60,
                 fake_is_better_place,
                 prev_cell(fake_is_better_place),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015AD58),
+                0x0015_ad58,
                 fake_rewards_file_load,
                 prev_cell(fake_rewards_file_load),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157210),
+                0x0015_7210,
                 fake_get_reward_type_count,
                 prev_cell(fake_get_reward_type_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00157518),
+                0x0015_7518,
                 fake_count_unlocked,
                 prev_cell(fake_count_unlocked),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00159818),
-                fake_add_points,
-                prev_cell(fake_add_points),
-            );
+            hook(0x0015_9818, fake_add_points, prev_cell(fake_add_points));
         });
     }
 

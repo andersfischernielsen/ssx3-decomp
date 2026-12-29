@@ -3311,7 +3311,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     /// Where the wrappers store `v0` / `f0`.
@@ -3382,7 +3381,7 @@ mod tests {
             )*
             fn install() {
                 $(
-                    hook(addr_of_mut!(ee::$shard::$slot), $name, &$prev);
+                    hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, &$prev);
                 )*
             }
         };
@@ -4064,7 +4063,7 @@ mod tests {
             )*
             fn install_extra() {
                 $(
-                    hook(addr_of_mut!(ee::$shard::$slot), $name, &$prev);
+                    hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, &$prev);
                 )*
             }
         };
@@ -4719,7 +4718,7 @@ mod tests {
             )*
             fn install_script() {
                 $(
-                    hook(addr_of_mut!(ee::$shard::$slot), $name, &$prev);
+                    hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, &$prev);
                 )*
             }
         };

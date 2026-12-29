@@ -1145,12 +1145,12 @@ mod tests {
 
     fn forced_vu_state(c: &mut Cpu, state: Option<u32>) {
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FE7D8),
+            0x003f_e7d8,
             fake_vu0_get_state,
             fakes::prev_cell(fake_vu0_get_state),
         );
         fakes::hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FED08),
+            0x003f_ed08,
             fake_vu1_get_state,
             fakes::prev_cell(fake_vu1_get_state),
         );

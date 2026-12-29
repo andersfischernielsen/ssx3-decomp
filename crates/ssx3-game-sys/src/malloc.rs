@@ -1178,10 +1178,10 @@ mod tests {
     gated!(f_sbrk_r, g::f_0041fd70__generated, 0x0041_fd70, post_sbrk_r);
 
     fn install() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 3] = [
-            (std::ptr::addr_of_mut!(g::OVERRIDE_0041D990), f_extend),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_004244A0), f_sbrk),
-            (std::ptr::addr_of_mut!(g::OVERRIDE_0041FD70), f_sbrk_r),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x0041_d990, f_extend),
+            (0x0042_44a0, f_sbrk),
+            (0x0041_fd70, f_sbrk_r),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

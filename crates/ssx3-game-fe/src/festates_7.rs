@@ -6215,7 +6215,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 7).
     // Data layout: common 0x0000..0x4000, part A1 0x4000..0x7000, part A2 0x7000..0xa000,
@@ -6288,7 +6287,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -10207,7 +10206,6 @@ mod display_status_tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x0159_0000;
     const GATE: u32 = DATA + 0xf000;
@@ -10264,7 +10262,7 @@ mod display_status_tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };

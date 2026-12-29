@@ -193,11 +193,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B8818),
-                fake_static_init,
-                prev_cell(fake_static_init),
-            );
+            hook(0x002b_8818, fake_static_init, prev_cell(fake_static_init));
         });
         c.bus.write32(GATE, MAGIC);
     }

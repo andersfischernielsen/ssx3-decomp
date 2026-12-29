@@ -1438,31 +1438,11 @@ pub(crate) mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB6D8),
-            fake_tag_find,
-            prev_cell(fake_tag_find),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-            fake_strlen,
-            prev_cell(fake_strlen),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FC8),
-            fake_memcmp,
-            prev_cell(fake_memcmp),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            fake_memcpy,
-            prev_cell(fake_memcpy),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041610C),
-            fake_memmove,
-            prev_cell(fake_memmove),
-        );
+        hook(0x003e_b6d8, fake_tag_find, prev_cell(fake_tag_find));
+        hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+        hook(0x0041_5fc8, fake_memcmp, prev_cell(fake_memcmp));
+        hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+        hook(0x0041_610c, fake_memmove, prev_cell(fake_memmove));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -2190,7 +2170,11 @@ mod writer_tests {
                     }
                     ($body)(c)
                 }
-                hook(std::ptr::addr_of_mut!(s14::$slot), $name, prev_cell($name));
+                hook(
+                    ssx3_game_base::ports::named(stringify!(s14::$slot)),
+                    $name,
+                    prev_cell($name),
+                );
             }};
         }
         // The setters run their ports (each held to the original by its own boundary test), so
@@ -2305,16 +2289,8 @@ mod writer_tests {
     fn setup(c: &mut Cpu, entry: u32, seed: u32) {
         let mut rng = fakes::machine(c, seed, entry.into(), 0);
         elf_image(c);
-        hook(
-            std::ptr::addr_of_mut!(s14::OVERRIDE_003EB1E0),
-            raw_call,
-            prev_cell(raw_call),
-        );
-        hook(
-            std::ptr::addr_of_mut!(s14::OVERRIDE_003EB6D8),
-            find_call,
-            prev_cell(find_call),
-        );
+        hook(0x003e_b1e0, raw_call, prev_cell(raw_call));
+        hook(0x003e_b6d8, find_call, prev_cell(find_call));
         c.bus.write32(GATE, INSPECT);
         c.bus.write32(MODE, seed % 4);
         c.pc = entry;
@@ -3029,11 +3005,7 @@ mod writer_tests {
         }
         let mut c = fresh();
         setup(&mut c, 0x003e_c180, 2);
-        hook(
-            std::ptr::addr_of_mut!(s14::OVERRIDE_003EB918),
-            deleting,
-            prev_cell(deleting),
-        );
+        hook(0x003e_b918, deleting, prev_cell(deleting));
         let stack = c.g[SP][0];
         let mut r = TagRecord::guest(sx(RECORD + 1), 99);
         assert_eq!(r.set_string(&mut c, sx(NAME), 0).unwrap(), 0);

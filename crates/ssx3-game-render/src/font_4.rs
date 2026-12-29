@@ -1042,7 +1042,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `font_4`).
     const GATE: u32 = DATA + 0x3780;
@@ -1351,48 +1350,24 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391A48),
+                0x0039_1a48,
                 fake_upload_texture,
                 prev_cell(fake_upload_texture),
             );
+            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+            hook(0x003e_6574, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+            hook(0x0031_be50, fake_sin_cos, prev_cell(fake_sin_cos));
+            hook(0x0038_ae28, fake_light_dtor, prev_cell(fake_light_dtor));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-                fake_sin_cos,
-                prev_cell(fake_sin_cos),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038AE28),
-                fake_light_dtor,
-                prev_cell(fake_light_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003695D8),
+                0x0036_95d8,
                 fake_graphics_dtor,
                 prev_cell(fake_graphics_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00393048),
+                0x0039_3048,
                 fake_renderer_init,
                 prev_cell(fake_renderer_init),
             );

@@ -631,11 +631,8 @@ mod tests {
     #[test]
     fn mod_obj_update_with_real_methods() {
         for (slot, method) in [
-            (
-                std::ptr::addr_of_mut!(s11::OVERRIDE_00356BF0),
-                has_focus_count as fn(&mut Cpu),
-            ),
-            (std::ptr::addr_of_mut!(s11::OVERRIDE_00356D48), focus_count),
+            (0x0035_6bf0, has_focus_count as fn(&mut Cpu)),
+            (0x0035_6d48, focus_count),
         ] {
             hook(slot, method, prev_cell(method));
         }

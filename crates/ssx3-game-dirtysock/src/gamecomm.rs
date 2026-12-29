@@ -905,91 +905,47 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0025_7038, fake_set_state, prev_cell(fake_set_state));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257038),
-            fake_set_state,
-            prev_cell(fake_set_state),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258330),
+            0x0025_8330,
             fake_update_max_latency,
             prev_cell(fake_update_max_latency),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00258870),
+            0x0025_8870,
             fake_set_timeout_timer,
             prev_cell(fake_set_timeout_timer),
         );
+        hook(0x0025_6c78, fake_ctor, prev_cell(fake_ctor));
+        hook(0x0025_6ee0, fake_dtor, prev_cell(fake_dtor));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256C78),
-            fake_ctor,
-            prev_cell(fake_ctor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256EE0),
-            fake_dtor,
-            prev_cell(fake_dtor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00257678),
+            0x0025_7678,
             fake_latch_result_flags,
             prev_cell(fake_latch_result_flags),
         );
+        hook(0x0025_78f8, fake_end_session, prev_cell(fake_end_session));
+        hook(0x0025_81b8, fake_free_packet, prev_cell(fake_free_packet));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_002578F8),
-            fake_end_session,
-            prev_cell(fake_end_session),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_002581B8),
-            fake_free_packet,
-            prev_cell(fake_free_packet),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+            0x0014_dd58,
             fake_get_interface,
             prev_cell(fake_get_interface),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014E2C0),
+            0x0014_e2c0,
             fake_get_sync_data_size,
             prev_cell(fake_get_sync_data_size),
         );
+        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            0x0031_7e50,
             fake_builtin_delete,
             prev_cell(fake_builtin_delete),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_mem_free,
-            prev_cell(fake_mem_free),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031AD18),
-            fake_clear_tray,
-            prev_cell(fake_clear_tray),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E7340),
-            fake_ping_create,
-            prev_cell(fake_ping_create),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E73E0),
-            fake_ping_destroy,
-            prev_cell(fake_ping_destroy),
-        );
+        hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
+        hook(0x0031_ad18, fake_clear_tray, prev_cell(fake_clear_tray));
+        hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+        hook(0x003e_7340, fake_ping_create, prev_cell(fake_ping_create));
+        hook(0x003e_73e0, fake_ping_destroy, prev_cell(fake_ping_destroy));
         c.bus.write32(GATE, MAGIC);
     }
 

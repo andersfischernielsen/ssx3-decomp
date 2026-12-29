@@ -894,7 +894,7 @@ mod tests {
             0x0031_86d0,
         ];
         let t: &'static [ssx3_ee_rt::funcs::FnEntry] = Box::leak(
-            ssx3_ee::FUNCTIONS
+            ssx3_game_base::ports::ranges()
                 .iter()
                 .filter(|e| REAL.contains(&e.start) || e.start == extra)
                 .copied()
@@ -1021,7 +1021,7 @@ mod tests {
             /// Hook them into the override slots (once per process; the fixtures run in a child).
             fn wl_arm() {
                 $(fakes::hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     fakes::prev_cell($name),
                 );)*

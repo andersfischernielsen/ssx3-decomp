@@ -1546,7 +1546,6 @@ mod tests {
     use ssx3_game_base::replay::{
         HIGHLIGHTS, Replay, ReplayFrame, ReplayFrameList, ReplayHighlight,
     };
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const THE_WORLD: u32 = 0x004a_47b8;
@@ -1694,7 +1693,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -2202,7 +2201,7 @@ mod tests {
             /// Hook the fakes into the override slots (once per process) and gate them on for
             /// this machine.
             fn arm2(c: &mut Cpu) {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
                 c.bus.write32(GATE2, MAGIC2);
             }
         };

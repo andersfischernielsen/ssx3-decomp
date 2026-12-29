@@ -334,9 +334,9 @@ mod tests {
     fn arm_pass() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            let slot = std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022C1B0);
+            let slot = 0x0022_c1b0;
             hook(slot, begin, prev_cell(begin));
-            let slot = std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022C410);
+            let slot = 0x0022_c410;
             hook(slot, draw, prev_cell(draw));
         });
     }

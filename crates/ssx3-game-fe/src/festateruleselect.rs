@@ -878,7 +878,6 @@ mod tests {
     use fakes::{Map, fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x0110_0000;
     const GATE: u32 = DATA + 0xf000;
@@ -1447,7 +1446,11 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! install {
             ($module:ident, $slot:ident, $fake:ident) => {
-                hook(addr_of_mut!(ee::$module::$slot), $fake, prev_cell($fake));
+                hook(
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)),
+                    $fake,
+                    prev_cell($fake),
+                );
             };
         }
         install!(s03, OVERRIDE_001A0830, next_state);

@@ -554,7 +554,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                             $fake,
                             prev_cell($fake),
                         );

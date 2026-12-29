@@ -685,27 +685,23 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354648),
+                0x0035_4648,
                 fake_game_process_ctor,
                 prev_cell(fake_game_process_ctor),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EAA28),
+                0x002e_aa28,
                 fake_save_viewport,
                 prev_cell(fake_save_viewport),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392DE8),
+                0x0039_2de8,
                 fake_fx_trail_set_flag,
                 prev_cell(fake_fx_trail_set_flag),
             );
+            hook(0x0039_2d90, fake_fx_trail_add, prev_cell(fake_fx_trail_add));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392D90),
-                fake_fx_trail_add,
-                prev_cell(fake_fx_trail_add),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+                0x0011_fe98,
                 fake_rider_main_state,
                 prev_cell(fake_rider_main_state),
             );

@@ -915,7 +915,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::lighting::Irradiance;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_9`).
     const GATE: u32 = DATA + 0x3920;
@@ -1111,33 +1110,13 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_be50, fake_sin_cos, prev_cell(fake_sin_cos));
+            hook(0x0040_d588, fake_tanf, prev_cell(fake_tanf));
+            hook(0x0037_6938, fake_set_scissor, prev_cell(fake_set_scissor));
+            hook(0x0037_d968, fake_update_view, prev_cell(fake_update_view));
+            hook(0x0039_5330, fake_screen_width, prev_cell(fake_screen_width));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-                fake_sin_cos,
-                prev_cell(fake_sin_cos),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040D588),
-                fake_tanf,
-                prev_cell(fake_tanf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00376938),
-                fake_set_scissor,
-                prev_cell(fake_set_scissor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
-                fake_update_view,
-                prev_cell(fake_update_view),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395330),
-                fake_screen_width,
-                prev_cell(fake_screen_width),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395350),
+                0x0039_5350,
                 fake_screen_height,
                 prev_cell(fake_screen_height),
             );

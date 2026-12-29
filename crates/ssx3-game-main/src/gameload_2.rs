@@ -1094,7 +1094,7 @@ mod tests {
             )*
             fn gmu_install_fakes() {
                 $(
-                    hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, &$prev);
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, &$prev);
                 )*
             }
         };

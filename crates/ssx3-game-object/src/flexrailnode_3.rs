@@ -1184,87 +1184,26 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0034_7d90, fake_flex_ctor, prev_cell(fake_flex_ctor));
+            hook(0x0034_7ea8, fake_flex_ctor_2, prev_cell(fake_flex_ctor_2));
+            hook(0x0034_92a8, fake_float_mats, prev_cell(fake_float_mats));
+            hook(0x0034_9110, fake_float_bounds, prev_cell(fake_float_bounds));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00347D90),
-                fake_flex_ctor,
-                prev_cell(fake_flex_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00347EA8),
-                fake_flex_ctor_2,
-                prev_cell(fake_flex_ctor_2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003492A8),
-                fake_float_mats,
-                prev_cell(fake_float_mats),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00349110),
-                fake_float_bounds,
-                prev_cell(fake_float_bounds),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00348B90),
+                0x0034_8b90,
                 fake_space_register,
                 prev_cell(fake_space_register),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00349220),
-                fake_reset_pos,
-                prev_cell(fake_reset_pos),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034A028),
-                fake_spring_init,
-                prev_cell(fake_spring_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034A0B0),
-                fake_spring_v48,
-                prev_cell(fake_spring_v48),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00349F18),
-                fake_spring_v50,
-                prev_cell(fake_spring_v50),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new,
-                prev_cell(fake_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BD8),
-                fake_world,
-                prev_cell(fake_world),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BE0),
-                fake_cell,
-                prev_cell(fake_cell),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328F28),
-                fake_findkey,
-                prev_cell(fake_findkey),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003284B8),
-                fake_hash_remove,
-                prev_cell(fake_hash_remove),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FED8),
-                fake_node_matrix,
-                prev_cell(fake_node_matrix),
-            );
+            hook(0x0034_9220, fake_reset_pos, prev_cell(fake_reset_pos));
+            hook(0x0034_a028, fake_spring_init, prev_cell(fake_spring_init));
+            hook(0x0034_a0b0, fake_spring_v48, prev_cell(fake_spring_v48));
+            hook(0x0034_9f18, fake_spring_v50, prev_cell(fake_spring_v50));
+            hook(0x0031_7e30, fake_new, prev_cell(fake_new));
+            hook(0x002d_1bd8, fake_world, prev_cell(fake_world));
+            hook(0x002d_1be0, fake_cell, prev_cell(fake_cell));
+            hook(0x0032_8f28, fake_findkey, prev_cell(fake_findkey));
+            hook(0x0032_84b8, fake_hash_remove, prev_cell(fake_hash_remove));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0034_fed8, fake_node_matrix, prev_cell(fake_node_matrix));
         });
         c.bus.write32(GATE, MAGIC);
     }

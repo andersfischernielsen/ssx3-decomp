@@ -125,7 +125,6 @@ mod tests {
     use ssx3_ee::s08;
     use ssx3_ee_rt::GuestObject;
     use ssx3_ee_rt::cpu::reg::A1;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6e_1000;
     const MAGIC: u32 = 0xceaf_6702;
@@ -226,16 +225,8 @@ mod tests {
     /// Even groups (no uncached alias) on odd seeds: the kind is a live object, and the source
     /// is the separate record: raw code does not read or write a live object's block.
     fn check_blend<K: GuestObject>(old: GuestFn, typed: GuestFn, pc: u32, table: u32, size: u32) {
-        fakes::hook(
-            addr_of_mut!(s08::OVERRIDE_002BDA38),
-            camera,
-            fakes::prev_cell(camera),
-        );
-        fakes::hook(
-            addr_of_mut!(s08::OVERRIDE_002BDA48),
-            fog,
-            fakes::prev_cell(fog),
-        );
+        fakes::hook(0x002b_da38, camera, fakes::prev_cell(camera));
+        fakes::hook(0x002b_da48, fog, fakes::prev_cell(fog));
         fakes::boundary(old, typed, 56, &|c, seed| {
             let mut r = fakes::machine(c, seed, u64::from(pc), 0);
             c.pc = pc;

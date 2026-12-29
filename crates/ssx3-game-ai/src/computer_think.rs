@@ -318,9 +318,9 @@ mod tests {
             })*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010DBF0),
+                    0x0010_dbf0,
                     find_attack_target,
                     prev_cell(find_attack_target),
                 );

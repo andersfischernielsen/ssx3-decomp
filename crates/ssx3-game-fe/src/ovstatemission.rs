@@ -355,7 +355,6 @@ mod tests {
     use crate::difftest::fakes;
     use crate::difftest::{self, DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f018;
@@ -590,7 +589,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $name, &$prev);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$prev);)*
             }
         };
     }

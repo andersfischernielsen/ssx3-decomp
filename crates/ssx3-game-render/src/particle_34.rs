@@ -907,7 +907,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_game_base::wake::adopt_wake_verts;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_34`).
     const GATE: u32 = DATA + 0x3ab0;
@@ -1027,17 +1026,13 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
+                0x0037_d968,
                 fake_update_view_matrices,
                 prev_cell(fake_update_view_matrices),
             );
+            hook(0x003e_6448, fake_ea_memset, prev_cell(fake_ea_memset));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_ea_memset,
-                prev_cell(fake_ea_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003885E0),
+                0x0038_85e0,
                 fake_emit_board_wake_strips,
                 prev_cell(fake_emit_board_wake_strips),
             );

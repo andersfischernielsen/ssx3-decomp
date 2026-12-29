@@ -667,39 +667,15 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 8] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040BAA8),
-                fake_spdif,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040B9E8),
-                fake_language,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040BB38),
-                fake_date_format,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040BC08),
-                fake_notation,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040BFE0),
-                fake_local_time,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402520),
-                fake_read_clock,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 8] = [
+            (0x0031_7d70, fake_alloc),
+            (0x0031_7e50, fake_delete),
+            (0x0040_baa8, fake_spdif),
+            (0x0040_b9e8, fake_language),
+            (0x0040_bb38, fake_date_format),
+            (0x0040_bc08, fake_notation),
+            (0x0040_bfe0, fake_local_time),
+            (0x0040_2520, fake_read_clock),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

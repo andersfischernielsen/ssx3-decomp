@@ -1218,49 +1218,28 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0031_77f0, fake_rand, prev_cell(fake_rand));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
-                fake_rand,
-                prev_cell(fake_rand),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FB00),
+                0x0034_fb00,
                 fake_world_obj_ctor,
                 prev_cell(fake_world_obj_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FBF0),
+                0x0034_fbf0,
                 fake_world_obj_dtor,
                 prev_cell(fake_world_obj_dtor),
             );
+            hook(0x0035_13d0, fake_clear, prev_cell(fake_clear));
+            hook(0x0035_1398, fake_set_source, prev_cell(fake_set_source));
+            hook(0x0035_1538, fake_evaluate, prev_cell(fake_evaluate));
+            hook(0x0035_1330, fake_ctor, prev_cell(fake_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003513D0),
-                fake_clear,
-                prev_cell(fake_clear),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351398),
-                fake_set_source,
-                prev_cell(fake_set_source),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351538),
-                fake_evaluate,
-                prev_cell(fake_evaluate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351330),
-                fake_ctor,
-                prev_cell(fake_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351800),
+                0x0035_1800,
                 fake_evaluate_matrix,
                 prev_cell(fake_evaluate_matrix),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351A60),
+                0x0035_1a60,
                 fake_evaluate_channels,
                 prev_cell(fake_evaluate_channels),
             );

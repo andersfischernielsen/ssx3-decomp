@@ -3294,139 +3294,40 @@ mod tests {
     );
 
     fn install_fakes() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 33] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58A0),
-                fake_003b58a0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B58D8),
-                fake_003b58d8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5C60),
-                fake_003b5c60,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C1638),
-                fake_003c1638,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_00416210,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C36C8),
-                fake_003c36c8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426408),
-                fake_00426408,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042AB18),
-                fake_0042ab18,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C15D8),
-                fake_003c15d8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042BA68),
-                fake_0042ba68,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042ABA0),
-                fake_0042aba0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C35F8),
-                fake_003c35f8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C7D00),
-                fake_003c7d00,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425FF0),
-                fake_00425ff0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426020),
-                fake_00426020,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426B48),
-                fake_00426b48,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FDAA0),
-                fake_003fdaa0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C0B10),
-                fake_003c0b10,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C7480),
-                fake_003c7480,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003C60E0),
-                fake_003c60e0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042AD08),
-                fake_0042ad08,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003CBC00),
-                fake_003cbc00,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5E98),
-                fake_003b5e98,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003C8018),
-                fake_003c8018,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424180),
-                fake_00424180,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004241B0),
-                fake_004241b0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004241A0),
-                fake_004241a0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004261B0),
-                fake_004261b0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426698),
-                fake_00426698,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004266C8),
-                fake_004266c8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004261F0),
-                fake_004261f0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4F40),
-                fake_003f4f40,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042B6D0),
-                fake_0042b6d0,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 33] = [
+            (0x003b_58a0, fake_003b58a0),
+            (0x003b_58d8, fake_003b58d8),
+            (0x003b_5c60, fake_003b5c60),
+            (0x003c_1638, fake_003c1638),
+            (0x0041_6210, fake_00416210),
+            (0x003c_36c8, fake_003c36c8),
+            (0x0042_6408, fake_00426408),
+            (0x0042_ab18, fake_0042ab18),
+            (0x003c_15d8, fake_003c15d8),
+            (0x0042_ba68, fake_0042ba68),
+            (0x0042_aba0, fake_0042aba0),
+            (0x003c_35f8, fake_003c35f8),
+            (0x003c_7d00, fake_003c7d00),
+            (0x0042_5ff0, fake_00425ff0),
+            (0x0042_6020, fake_00426020),
+            (0x0042_6b48, fake_00426b48),
+            (0x003f_daa0, fake_003fdaa0),
+            (0x003c_0b10, fake_003c0b10),
+            (0x003c_7480, fake_003c7480),
+            (0x003c_60e0, fake_003c60e0),
+            (0x0042_ad08, fake_0042ad08),
+            (0x003c_bc00, fake_003cbc00),
+            (0x003b_5e98, fake_003b5e98),
+            (0x003c_8018, fake_003c8018),
+            (0x0042_4180, fake_00424180),
+            (0x0042_41b0, fake_004241b0),
+            (0x0042_41a0, fake_004241a0),
+            (0x0042_61b0, fake_004261b0),
+            (0x0042_6698, fake_00426698),
+            (0x0042_66c8, fake_004266c8),
+            (0x0042_61f0, fake_004261f0),
+            (0x003f_4f40, fake_003f4f40),
+            (0x0042_b6d0, fake_0042b6d0),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -3712,11 +3613,7 @@ mod tests {
     #[test]
     fn ssx_install_power_off_handler_matches_when_found() {
         install_fakes();
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00423BC0),
-            fake_start_thread,
-            prev_cell(fake_start_thread),
-        );
+        hook(0x0042_3bc0, fake_start_thread, prev_cell(fake_start_thread));
         let g = crate::difftest::GAME_GP;
         boundary_mapped(
             ssx3_ee::s10::f_00319930__generated,
@@ -4043,11 +3940,7 @@ mod tests {
             c.cycles = 0;
             gate(&mut c, &[]);
             crate::snd_ee::tests::fake_mixing_pass(&mut c);
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B5540),
-                fake_service,
-                prev_cell(fake_service),
-            );
+            hook(0x003b_5540, fake_service, prev_cell(fake_service));
             c.bus.write32(TICK_BY_THREAD, tick_by);
             c.state::<SndSync>().signals = waiting;
             c.bus.write8(SNDGS + 0x176, 0);
@@ -4678,59 +4571,20 @@ mod tests {
     fake!(fake_001001c8, s00, 0x001001c8, f_001001c8__generated, S_0);
 
     fn install_w3_fakes() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 13] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C3A8),
-                fake_0042c3a8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425C28),
-                fake_00425c28,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C6E8),
-                fake_0042c6e8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C0D8),
-                fake_0042c0d8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C1F0),
-                fake_0042c1f0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C7C8),
-                fake_0042c7c8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424B78),
-                fake_00424b78,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C410),
-                fake_0042c410,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042CBD0),
-                fake_0042cbd0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E4E98),
-                fake_003e4e98,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040FB88),
-                fake_0040fb88,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416FE0),
-                fake_00416fe0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_001001C8),
-                fake_001001c8,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 13] = [
+            (0x0042_c3a8, fake_0042c3a8),
+            (0x0042_5c28, fake_00425c28),
+            (0x0042_c6e8, fake_0042c6e8),
+            (0x0042_c0d8, fake_0042c0d8),
+            (0x0042_c1f0, fake_0042c1f0),
+            (0x0042_c7c8, fake_0042c7c8),
+            (0x0042_4b78, fake_00424b78),
+            (0x0042_c410, fake_0042c410),
+            (0x0042_cbd0, fake_0042cbd0),
+            (0x003e_4e98, fake_003e4e98),
+            (0x0040_fb88, fake_0040fb88),
+            (0x0041_6fe0, fake_00416fe0),
+            (0x0010_01c8, fake_001001c8),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -5181,55 +5035,19 @@ mod tests {
     }
 
     fn install_w4_fakes() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 12] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C8A0),
-                fake_0042c8a0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C910),
-                fake_0042c910,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C940),
-                fake_0042c940,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C968),
-                fake_0042c968,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C9A0),
-                fake_0042c9a0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042CA58),
-                fake_0042ca58,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425638),
-                fake_00425638,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004254D0),
-                fake_004254d0,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00413AF8),
-                fake_00413af8,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425320),
-                fake_00425320,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425C28),
-                fake_00425c28,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424110),
-                fake_00424110,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 12] = [
+            (0x0042_c8a0, fake_0042c8a0),
+            (0x0042_c910, fake_0042c910),
+            (0x0042_c940, fake_0042c940),
+            (0x0042_c968, fake_0042c968),
+            (0x0042_c9a0, fake_0042c9a0),
+            (0x0042_ca58, fake_0042ca58),
+            (0x0042_5638, fake_00425638),
+            (0x0042_54d0, fake_004254d0),
+            (0x0041_3af8, fake_00413af8),
+            (0x0042_5320, fake_00425320),
+            (0x0042_5c28, fake_00425c28),
+            (0x0042_4110, fake_00424110),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

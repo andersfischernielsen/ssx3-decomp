@@ -146,7 +146,6 @@ mod tests {
     use crate::ssx3_ee::{s12, s13};
     use ssx3_ee_rt::cpu::reg::{A1, SP};
     use ssx3_ee_rt::vu0::Src;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6d_1000;
     const MAGIC: u32 = 0x369c_56b0;
@@ -270,11 +269,7 @@ mod tests {
     // embedded at the manager address. Exercise both exits of the dispatch.
     #[test]
     fn graphics_man_draw_model_simple_boundary() {
-        fakes::hook(
-            addr_of_mut!(s12::OVERRIDE_0037E238),
-            fake_draw,
-            fakes::prev_cell(fake_draw),
-        );
+        fakes::hook(0x0037_e238, fake_draw, fakes::prev_cell(fake_draw));
         fakes::boundary(
             |c| run(c, s12::f_00369cb0__generated),
             |c| run(c, a_draw_model_simple),
@@ -331,11 +326,7 @@ mod tests {
     // A forced unwind leaves the changed matrix without copying it.
     #[test]
     fn ps2_graphics_man_get_world_to_clip_matrix_boundary() {
-        fakes::hook(
-            addr_of_mut!(s13::OVERRIDE_003956B0),
-            fake_ensure,
-            fakes::prev_cell(fake_ensure),
-        );
+        fakes::hook(0x0039_56b0, fake_ensure, fakes::prev_cell(fake_ensure));
         fakes::boundary(
             |c| run(c, s13::f_003953b8__generated),
             |c| run(c, a_get_world_to_clip_matrix),
@@ -374,11 +365,7 @@ mod tests {
     // include a high bit and a low half of zero to check the full load.
     #[test]
     fn ps2_graphics_man_ensure_view_matrices_boundary() {
-        fakes::hook(
-            addr_of_mut!(s12::OVERRIDE_0037D968),
-            fake_update,
-            fakes::prev_cell(fake_update),
-        );
+        fakes::hook(0x0037_d968, fake_update, fakes::prev_cell(fake_update));
         fakes::boundary(
             |c| run(c, s13::f_003956b0__generated),
             |c| run(c, a_ensure_view_matrices),

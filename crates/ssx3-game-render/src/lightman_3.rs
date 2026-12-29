@@ -416,7 +416,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv`, row `lightman_3`).
     const GATE: u32 = DATA + 0x3860;
@@ -480,11 +479,7 @@ mod tests {
     fn prepare(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ salt, 0);
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-            fake_draw_prims,
-            prev_cell(fake_draw_prims),
-        );
+        hook(0x0014_06c0, fake_draw_prims, prev_cell(fake_draw_prims));
         c.bus.write32(GATE, MAGIC);
         r
     }
@@ -675,7 +670,7 @@ mod tests {
     fn xform_fixture(c: &mut Cpu, seed: u32, salt: u64) -> (Rng, u32, u32, u32) {
         let (mut r, rect, uv) = fixture(c, seed, salt);
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E0A8),
+            0x0038_e0a8,
             fake_transform_point,
             prev_cell(fake_transform_point),
         );

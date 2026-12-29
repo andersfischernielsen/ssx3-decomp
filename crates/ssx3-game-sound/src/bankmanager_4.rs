@@ -1302,201 +1302,69 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and open the gate for this
     /// machine.
     fn arm(c: &mut Cpu) {
+        hook(0x0028_8ae0, fake_is_replay, prev_cell(fake_is_replay));
+        hook(0x0028_b1e8, fake_get_be, prev_cell(fake_get_be));
+        hook(0x0014_dc80, fake_be_instance, prev_cell(fake_be_instance));
+        hook(0x0014_dd58, fake_be_interface, prev_cell(fake_be_interface));
+        hook(0x0014_4bc0, fake_track, prev_cell(fake_track));
+        hook(0x002a_1e20, fake_peak_bit, prev_cell(fake_peak_bit));
+        hook(0x0028_7968, fake_gain_ptr, prev_cell(fake_gain_ptr));
+        hook(0x002b_49c0, fake_set_tag, prev_cell(fake_set_tag));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00288AE0),
-            fake_is_replay,
-            prev_cell(fake_is_replay),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B1E8),
-            fake_get_be,
-            prev_cell(fake_get_be),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-            fake_be_instance,
-            prev_cell(fake_be_instance),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-            fake_be_interface,
-            prev_cell(fake_be_interface),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BC0),
-            fake_track,
-            prev_cell(fake_track),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A1E20),
-            fake_peak_bit,
-            prev_cell(fake_peak_bit),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00287968),
-            fake_gain_ptr,
-            prev_cell(fake_gain_ptr),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B49C0),
-            fake_set_tag,
-            prev_cell(fake_set_tag),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B46D0),
+            0x002b_46d0,
             fake_request_overlay,
             prev_cell(fake_request_overlay),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B3CC0),
+            0x002b_3cc0,
             fake_set_volume_enabled,
             prev_cell(fake_set_volume_enabled),
         );
+        hook(0x002b_3c28, fake_set_volume, prev_cell(fake_set_volume));
+        hook(0x002b_4908, fake_get_sed, prev_cell(fake_get_sed));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B3C28),
-            fake_set_volume,
-            prev_cell(fake_set_volume),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B4908),
-            fake_get_sed,
-            prev_cell(fake_get_sed),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A42C8),
+            0x002a_42c8,
             fake_peak_challenge,
             prev_cell(fake_peak_challenge),
         );
+        hook(0x0028_5d98, fake_find_rider, prev_cell(fake_find_rider));
+        hook(0x0028_f108, fake_reset_fade, prev_cell(fake_reset_fade));
+        hook(0x002a_4318, fake_pred_time, prev_cell(fake_pred_time));
+        hook(0x002a_4368, fake_pred_points, prev_cell(fake_pred_points));
+        hook(0x002a_40e0, fake_pred_race, prev_cell(fake_pred_race));
+        hook(0x002a_4158, fake_pred_slope, prev_cell(fake_pred_slope));
+        hook(0x002a_41c8, fake_pred_big, prev_cell(fake_pred_big));
+        hook(0x002a_4238, fake_pred_half, prev_cell(fake_pred_half));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00285D98),
-            fake_find_rider,
-            prev_cell(fake_find_rider),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028F108),
-            fake_reset_fade,
-            prev_cell(fake_reset_fade),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A4318),
-            fake_pred_time,
-            prev_cell(fake_pred_time),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A4368),
-            fake_pred_points,
-            prev_cell(fake_pred_points),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A40E0),
-            fake_pred_race,
-            prev_cell(fake_pred_race),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A4158),
-            fake_pred_slope,
-            prev_cell(fake_pred_slope),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A41C8),
-            fake_pred_big,
-            prev_cell(fake_pred_big),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A4238),
-            fake_pred_half,
-            prev_cell(fake_pred_half),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00289C18),
+            0x0028_9c18,
             fake_character_level,
             prev_cell(fake_character_level),
         );
+        hook(0x0028_b1b0, fake_is_in_game, prev_cell(fake_is_in_game));
+        hook(0x0029_ce28, fake_pause_sfx, prev_cell(fake_pause_sfx));
+        hook(0x0029_4f78, fake_menu_sound, prev_cell(fake_menu_sound));
+        hook(0x002b_3d48, fake_fade_out, prev_cell(fake_fade_out));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B1B0),
-            fake_is_in_game,
-            prev_cell(fake_is_in_game),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_0029CE28),
-            fake_pause_sfx,
-            prev_cell(fake_pause_sfx),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_00294F78),
-            fake_menu_sound,
-            prev_cell(fake_menu_sound),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B3D48),
-            fake_fade_out,
-            prev_cell(fake_fade_out),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028F768),
+            0x0028_f768,
             fake_play_loading_loop,
             prev_cell(fake_play_loading_loop),
         );
+        hook(0x0028_bc58, fake_load_bank, prev_cell(fake_load_bank));
+        hook(0x0029_06b8, fake_sfx_end, prev_cell(fake_sfx_end));
+        hook(0x0028_7930, fake_get_curr_vol, prev_cell(fake_get_curr_vol));
+        hook(0x0031_7670, fake_hash, prev_cell(fake_hash));
+        hook(0x0039_f9d8, fake_find_state, prev_cell(fake_find_state));
+        hook(0x0011_d640, fake_v_state, prev_cell(fake_v_state));
+        hook(0x0028_d8a0, fake_group_music, prev_cell(fake_group_music));
+        hook(0x0011_d660, fake_v_play_song, prev_cell(fake_v_play_song));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028BC58),
-            fake_load_bank,
-            prev_cell(fake_load_bank),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_002906B8),
-            fake_sfx_end,
-            prev_cell(fake_sfx_end),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_00287930),
-            fake_get_curr_vol,
-            prev_cell(fake_get_curr_vol),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-            fake_hash,
-            prev_cell(fake_hash),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F9D8),
-            fake_find_state,
-            prev_cell(fake_find_state),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011D640),
-            fake_v_state,
-            prev_cell(fake_v_state),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028D8A0),
-            fake_group_music,
-            prev_cell(fake_group_music),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011D660),
-            fake_v_play_song,
-            prev_cell(fake_v_play_song),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B35A0),
+            0x002b_35a0,
             fake_play_song_entry,
             prev_cell(fake_play_song_entry),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADF60),
-            fake_snd_rand,
-            prev_cell(fake_snd_rand),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B42B8),
-            fake_next_active,
-            prev_cell(fake_next_active),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
+        hook(0x002a_df60, fake_snd_rand, prev_cell(fake_snd_rand));
+        hook(0x002b_42b8, fake_next_active, prev_cell(fake_next_active));
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
         c.bus.write32(GATE, MAGIC);
     }
 

@@ -646,19 +646,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
+                0x0014_a0e0,
                 fake_get_rider_profile,
                 prev_cell(fake_get_rider_profile),
             );
+            hook(0x0014_7798, fake_get_slot, prev_cell(fake_get_slot));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147798),
-                fake_get_slot,
-                prev_cell(fake_get_slot),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001523E8),
+                0x0015_23e8,
                 fake_test_char_profile_flag,
                 prev_cell(fake_test_char_profile_flag),
             );

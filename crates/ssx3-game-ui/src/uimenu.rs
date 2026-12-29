@@ -816,7 +816,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uimenu`).
     const GATE: u32 = DATA + 0x4050;
@@ -1098,75 +1097,39 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039DA20),
+                0x0039_da20,
                 fake_scroll_set_range,
                 prev_cell(fake_scroll_set_range),
             );
+            hook(0x0039_7840, fake_list_first, prev_cell(fake_list_first));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397840),
-                fake_list_first,
-                prev_cell(fake_list_first),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397718),
+                0x0039_7718,
                 fake_list_sentinel,
                 prev_cell(fake_list_sentinel),
             );
+            hook(0x0039_7870, fake_list_get_at, prev_cell(fake_list_get_at));
+            hook(0x0039_ff78, fake_event_thread, prev_cell(fake_event_thread));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397870),
-                fake_list_get_at,
-                prev_cell(fake_list_get_at),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FF78),
-                fake_event_thread,
-                prev_cell(fake_event_thread),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C870),
+                0x0039_c870,
                 fake_screen_start_thread,
                 prev_cell(fake_screen_start_thread),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0000),
+                0x003a_0000,
                 fake_object_update_anim,
                 prev_cell(fake_object_update_anim),
             );
+            hook(0x0039_fc48, fake_object_dtor, prev_cell(fake_object_dtor));
+            hook(0x0039_fe00, fake_object_load, prev_cell(fake_object_load));
+            hook(0x0039_75e0, fake_anim_apply, prev_cell(fake_anim_apply));
+            hook(0x0039_74b0, fake_anim_advance, prev_cell(fake_anim_advance));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FC48),
-                fake_object_dtor,
-                prev_cell(fake_object_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FE00),
-                fake_object_load,
-                prev_cell(fake_object_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003975E0),
-                fake_anim_apply,
-                prev_cell(fake_anim_apply),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003974B0),
-                fake_anim_advance,
-                prev_cell(fake_anim_advance),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039AD38),
+                0x0039_ad38,
                 fake_set_current_item,
                 prev_cell(fake_set_current_item),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FF50),
-                fake_get_size_vec,
-                prev_cell(fake_get_size_vec),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C778),
-                fake_set_size_vec,
-                prev_cell(fake_set_size_vec),
-            );
+            hook(0x0039_ff50, fake_get_size_vec, prev_cell(fake_get_size_vec));
+            hook(0x0039_c778, fake_set_size_vec, prev_cell(fake_set_size_vec));
         });
     }
 

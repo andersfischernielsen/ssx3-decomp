@@ -179,7 +179,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, RA as FIXTURE_RA, Rng, fresh};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, S0, S1, S2, S3, S4, SP as SP_REG, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     /// The gate word of the fakes (the real callees run while it is off) and its magic.
     const GATE: u32 = DATA + 0x82a0;
@@ -271,41 +270,17 @@ mod tests {
 
     /// Hooks the fakes, opens the gate and scripts the answers of the first three calls.
     fn arm(c: &mut Cpu, unwind_at: u32, answers: [u64; 3]) {
+        hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
+        hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
         hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-            fake_lock,
-            prev_cell(fake_lock),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-            fake_unlock,
-            prev_cell(fake_unlock),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319A90),
+            0x0031_9a90,
             fake_alloc_internal,
             prev_cell(fake_alloc_internal),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc_named,
-            prev_cell(fake_alloc_named),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031A088),
-            fake_is_pool,
-            prev_cell(fake_is_pool),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319F68),
-            fake_pool_free,
-            prev_cell(fake_pool_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003200C0),
-            fake_heap_free,
-            prev_cell(fake_heap_free),
-        );
+        hook(0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named));
+        hook(0x0031_a088, fake_is_pool, prev_cell(fake_is_pool));
+        hook(0x0031_9f68, fake_pool_free, prev_cell(fake_pool_free));
+        hook(0x0032_00c0, fake_heap_free, prev_cell(fake_heap_free));
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, unwind_at);

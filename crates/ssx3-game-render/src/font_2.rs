@@ -1270,17 +1270,17 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            0x0031_7e50,
             fake_operator_delete,
             prev_cell(fake_operator_delete),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00379028),
+            0x0037_9028,
             fake_draw_glyphs_w,
             prev_cell(fake_draw_glyphs_w),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391C48),
+            0x0039_1c48,
             fake_font_draw_text_f,
             prev_cell(fake_font_draw_text_f),
         );
@@ -1948,16 +1948,8 @@ mod tests {
     // is visible in the saved slots even when the drawing code would ignore it.
     fn aligned_fixture(c: &mut Cpu, seed: u32, salt: u64) {
         varargs_fixture(c, seed, salt);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003929F8),
-            fake_centered,
-            prev_cell(fake_centered),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392B40),
-            fake_right,
-            prev_cell(fake_right),
-        );
+        hook(0x0039_29f8, fake_centered, prev_cell(fake_centered));
+        hook(0x0039_2b40, fake_right, prev_cell(fake_right));
     }
 
     pair_u64!(

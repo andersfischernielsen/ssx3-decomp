@@ -113,7 +113,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f004;
@@ -193,21 +192,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_allocate,
-            &PREV_ALLOCATE,
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            &PREV_MEMSET,
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_free,
-            &PREV_FREE,
-        );
+        hook(0x0031_7e30, fake_allocate, &PREV_ALLOCATE);
+        hook(0x0041_6210, fake_memset, &PREV_MEMSET);
+        hook(0x0031_7e98, fake_free, &PREV_FREE);
         c.bus.write32(GATE, MAGIC);
     }
 

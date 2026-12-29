@@ -1058,76 +1058,35 @@ mod tests {
     gated_fake!(fake_render_patch_fx, RENDER_PATCH_FX, ssx3_ee::s12::OVERRIDE_0038D968, ssx3_ee::s12::f_0038d968__generated;);
 
     fn install_fakes() {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0037_d968, fake_update_view, prev_cell(fake_update_view));
+            hook(0x0031_be50, fake_sin_cos, prev_cell(fake_sin_cos));
+            hook(0x0037_4a88, fake_mark_used, prev_cell(fake_mark_used));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
-                fake_update_view,
-                prev_cell(fake_update_view),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-                fake_sin_cos,
-                prev_cell(fake_sin_cos),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00374A88),
-                fake_mark_used,
-                prev_cell(fake_mark_used),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00374AE0),
+                0x0037_4ae0,
                 fake_mark_used_mixed,
                 prev_cell(fake_mark_used_mixed),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00374B38),
+                0x0037_4b38,
                 fake_release_unused,
                 prev_cell(fake_release_unused),
             );
+            hook(0x0039_4ed0, fake_defer_find, prev_cell(fake_defer_find));
+            hook(0x0039_5000, fake_defer_find1, prev_cell(fake_defer_find1));
+            hook(0x0037_47a0, fake_cache_patch, prev_cell(fake_cache_patch));
+            hook(0x0038_c788, fake_build_packet, prev_cell(fake_build_packet));
+            hook(0x0038_ca70, fake_emit_type1, prev_cell(fake_emit_type1));
+            hook(0x0038_ce20, fake_emit_type2, prev_cell(fake_emit_type2));
+            hook(0x0036_4240, fake_compute_sort, prev_cell(fake_compute_sort));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00394ED0),
-                fake_defer_find,
-                prev_cell(fake_defer_find),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395000),
-                fake_defer_find1,
-                prev_cell(fake_defer_find1),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003747A0),
-                fake_cache_patch,
-                prev_cell(fake_cache_patch),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038C788),
-                fake_build_packet,
-                prev_cell(fake_build_packet),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038CA70),
-                fake_emit_type1,
-                prev_cell(fake_emit_type1),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038CE20),
-                fake_emit_type2,
-                prev_cell(fake_emit_type2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00364240),
-                fake_compute_sort,
-                prev_cell(fake_compute_sort),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362978),
+                0x0036_2978,
                 fake_append_packet,
                 prev_cell(fake_append_packet),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038D968),
+                0x0038_d968,
                 fake_render_patch_fx,
                 prev_cell(fake_render_patch_fx),
             );

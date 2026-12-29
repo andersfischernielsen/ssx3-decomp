@@ -1100,54 +1100,29 @@ mod tests {
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0035_5d10, fake_add_modifier, prev_cell(fake_add_modifier));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355D10),
-                fake_add_modifier,
-                prev_cell(fake_add_modifier),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
+                0x0028_b180,
                 fake_audio_instance,
                 prev_cell(fake_audio_instance),
             );
+            hook(0x0029_74a0, fake_audio_play, prev_cell(fake_audio_play));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002974A0),
-                fake_audio_play,
-                prev_cell(fake_audio_play),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317810),
+                0x0031_7810,
                 fake_rand_next_game,
                 prev_cell(fake_rand_next_game),
             );
+            hook(0x0014_dc80, fake_cbe_get_be, prev_cell(fake_cbe_get_be));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_cbe_get_be,
-                prev_cell(fake_cbe_get_be),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_cbe_get_interface,
                 prev_cell(fake_cbe_get_interface),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144BE0),
-                fake_get_track,
-                prev_cell(fake_get_track),
-            );
+            hook(0x0014_4be0, fake_get_track, prev_cell(fake_get_track));
         });
     }
 
@@ -1925,7 +1900,6 @@ mod queue_range_tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
     const GATE: u32 = DATA + 0x4e90;
@@ -1956,7 +1930,7 @@ mod queue_range_tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );

@@ -767,38 +767,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+            hook(0x0037_c720, fake_brightness, prev_cell(fake_brightness));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B978),
-                fake_rider_dtor,
-                prev_cell(fake_rider_dtor),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037C720),
-                fake_brightness,
-                prev_cell(fake_brightness),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4370),
+                0x002e_4370,
                 fake_transition_start,
                 prev_cell(fake_transition_start),
             );
+            hook(0x002e_2860, fake_flare_ctor, prev_cell(fake_flare_ctor));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E2860),
-                fake_flare_ctor,
-                prev_cell(fake_flare_ctor),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F43E0),
+                0x002f_43e0,
                 fake_default_flares,
                 prev_cell(fake_default_flares),
             );

@@ -471,7 +471,7 @@ mod tests {
 
             fn arm_fakes(c: &mut Cpu) {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );)*
@@ -616,7 +616,7 @@ mod tests {
 
             fn arm_real(c: &mut Cpu) {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );)*
@@ -675,23 +675,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317618),
-            hash_elf,
-            prev_cell(hash_elf),
-        );
+        hook(0x0031_7618, hash_elf, prev_cell(hash_elf));
         arm_fakes(c);
         arm_real(c);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397948),
-            real_delete_all,
-            prev_cell(real_delete_all),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A4868),
-            real_node_dtor,
-            prev_cell(real_node_dtor),
-        );
+        hook(0x0039_7948, real_delete_all, prev_cell(real_delete_all));
+        hook(0x003a_4868, real_node_dtor, prev_cell(real_node_dtor));
         c.bus.write32(GATE, MAGIC);
     }
 

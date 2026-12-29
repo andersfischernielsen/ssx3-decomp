@@ -851,26 +851,13 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x003b_0720, fake_allocator, prev_cell(fake_allocator));
+            hook(0x003a_f378, fake_str_icmp, prev_cell(fake_str_icmp));
+            hook(0x0041_e9e0, fake_strtol, prev_cell(fake_strtol));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0720),
-                fake_allocator,
-                prev_cell(fake_allocator),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AF378),
-                fake_str_icmp,
-                prev_cell(fake_str_icmp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041E9E0),
-                fake_strtol,
-                prev_cell(fake_strtol),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AF300),
+                0x003a_f300,
                 fake_skip_whitespace,
                 prev_cell(fake_skip_whitespace),
             );

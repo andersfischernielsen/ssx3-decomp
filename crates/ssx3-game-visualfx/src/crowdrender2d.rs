@@ -836,52 +836,31 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_18c8, fake_file_load, prev_cell(fake_file_load));
+            hook(0x003b_39b8, fake_shape_locate, prev_cell(fake_shape_locate));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E18C8),
-                fake_file_load,
-                prev_cell(fake_file_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B39B8),
-                fake_shape_locate,
-                prev_cell(fake_shape_locate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                0x0031_7d70,
                 fake_mem_alloc_named,
                 prev_cell(fake_mem_alloc_named),
             );
+            hook(0x002d_b9c8, fake_anim_ctor, prev_cell(fake_anim_ctor));
+            hook(0x002d_ba08, fake_step_frame, prev_cell(fake_step_frame));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DB9C8),
-                fake_anim_ctor,
-                prev_cell(fake_anim_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DBA08),
-                fake_step_frame,
-                prev_cell(fake_step_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DB748),
+                0x002d_b748,
                 fake_load_textures,
                 prev_cell(fake_load_textures),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DB890),
+                0x002d_b890,
                 fake_release_textures,
                 prev_cell(fake_release_textures),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002523A8),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
+            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
         });
     }
 

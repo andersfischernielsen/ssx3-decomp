@@ -219,7 +219,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uitext_5`).
     const GATE: u32 = DATA + 0x4100;
@@ -355,31 +354,15 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        fakes::hook(0x003a_12d0, fake_get_font, prev_cell(fake_get_font));
+        fakes::hook(0x003a_1bf8, fake_add_line, prev_cell(fake_add_line));
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A12D0),
-            fake_get_font,
-            prev_cell(fake_get_font),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A1BF8),
-            fake_add_line,
-            prev_cell(fake_add_line),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392C60),
+            0x0039_2c60,
             fake_font_get_char_width_w,
             prev_cell(fake_font_get_char_width_w),
         );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_operator_new,
-            prev_cell(fake_operator_new),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_free,
-            prev_cell(fake_free),
-        );
+        fakes::hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+        fakes::hook(0x0031_7e98, fake_free, prev_cell(fake_free));
         c.bus.write32(GATE, MAGIC);
     }
 

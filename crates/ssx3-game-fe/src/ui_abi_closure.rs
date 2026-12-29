@@ -658,7 +658,11 @@ mod tests {
         fakes::machine(c, seed, u64::from(MAGIC ^ entry), 0);
         macro_rules! install {
             ($slot:path, $fake:ident) => {
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(
+                    ssx3_game_base::ports::named(stringify!($slot)),
+                    $fake,
+                    prev_cell($fake),
+                );
             };
         }
         install!(ee::s13::OVERRIDE_003979F8, visitor);
@@ -937,7 +941,11 @@ mod tests {
             setup(c, seed, GROUP_INPUT);
             macro_rules! install {
                 ($slot:path, $fake:ident) => {
-                    hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!($slot)),
+                        $fake,
+                        prev_cell($fake),
+                    );
                 };
             }
             install!(ee::s13::OVERRIDE_00397788, real_node);

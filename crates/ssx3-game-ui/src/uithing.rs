@@ -834,29 +834,28 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FB30),
+            0x0039_fb30,
             fake_ui_object_ctor,
             prev_cell(fake_ui_object_ctor),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FE00),
+            0x0039_fe00,
             fake_ui_object_load,
             prev_cell(fake_ui_object_load),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A1000),
+            0x003a_1000,
             fake_ui_text_set_id,
             prev_cell(fake_ui_text_set_id),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003975E0),
+            0x0039_75e0,
             fake_ui_anim_apply,
             prev_cell(fake_ui_anim_apply),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003974B0),
+            0x0039_74b0,
             fake_ui_anim_advance,
             prev_cell(fake_ui_anim_advance),
         );
@@ -1323,15 +1322,15 @@ mod tests {
     fn with_generated_fragments(c: &mut Cpu, fragments: &[u32], old: fn(&mut Cpu)) {
         let saved: Vec<(u32, fn(&mut Cpu))> = fragments
             .iter()
-            .map(|&at| (at, ssx3_ee::get_override(at).expect("fragment slot")))
+            .map(|&at| (at, ssx3_game_base::ports::get(at).expect("fragment slot")))
             .collect();
         for &at in fragments {
             let body = ssx3_ee::generated_body(at).expect("fragment body");
-            assert!(ssx3_ee::set_override(at, body));
+            assert!(ssx3_game_base::ports::set(at, body));
         }
         old(c);
         for (at, f) in saved {
-            assert!(ssx3_ee::set_override(at, f));
+            assert!(ssx3_game_base::ports::set(at, f));
         }
     }
 

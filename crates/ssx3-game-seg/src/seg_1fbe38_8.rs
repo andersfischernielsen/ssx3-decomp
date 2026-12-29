@@ -858,42 +858,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_arity2,
-                prev_cell(fake_arity2),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_arity1,
-                prev_cell(fake_arity1),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00358B28),
-                fake_rail,
-                prev_cell(fake_rail),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278ED0),
-                fake_nis_hash,
-                prev_cell(fake_nis_hash),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278E50),
-                fake_nis_cat,
-                prev_cell(fake_nis_cat),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278F38),
-                fake_nis_ready,
-                prev_cell(fake_nis_ready),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278F68),
-                fake_nis_play,
-                prev_cell(fake_nis_play),
-            );
+            hook(0x0014_06c0, fake_arity2, prev_cell(fake_arity2));
+            hook(0x0014_06c8, fake_arity1, prev_cell(fake_arity1));
+            hook(0x0035_8b28, fake_rail, prev_cell(fake_rail));
+            hook(0x0027_8ed0, fake_nis_hash, prev_cell(fake_nis_hash));
+            hook(0x0027_8e50, fake_nis_cat, prev_cell(fake_nis_cat));
+            hook(0x0027_8f38, fake_nis_ready, prev_cell(fake_nis_ready));
+            hook(0x0027_8f68, fake_nis_play, prev_cell(fake_nis_play));
         });
         put32(c, GATE, MAGIC);
     }

@@ -342,7 +342,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beprepoststate`).
@@ -399,20 +398,16 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151600),
+                0x0015_1600,
                 fake_init_char_profile,
                 prev_cell(fake_init_char_profile),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001519E0),
+                0x0015_19e0,
                 fake_reset_char_rivalries,
                 prev_cell(fake_reset_char_rivalries),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
         });
     }
 

@@ -488,7 +488,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `angerfx`).
     const GATE: u32 = DATA + 0x3c90;
@@ -649,51 +648,31 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0011_b698, fake_rider_ctor, prev_cell(fake_rider_ctor));
+            hook(0x0011_b978, fake_rider_dtor, prev_cell(fake_rider_dtor));
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B698),
-                fake_rider_ctor,
-                prev_cell(fake_rider_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011B978),
-                fake_rider_dtor,
-                prev_cell(fake_rider_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
+            hook(0x0031_7e98, fake_mem_man_free, prev_cell(fake_mem_man_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_man_free,
-                prev_cell(fake_mem_man_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370CF8),
+                0x0037_0cf8,
                 fake_dyn_emitter_free,
                 prev_cell(fake_dyn_emitter_free),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003714F8),
+                0x0037_14f8,
                 fake_m_emitter_dtor,
                 prev_cell(fake_m_emitter_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003715B0),
+                0x0037_15b0,
                 fake_m_emitter_free,
                 prev_cell(fake_m_emitter_free),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D4BE0),
-                fake_anger_reset,
-                prev_cell(fake_anger_reset),
-            );
+            hook(0x002d_4be0, fake_anger_reset, prev_cell(fake_anger_reset));
         });
         c.bus.write32(GATE, MAGIC);
     }

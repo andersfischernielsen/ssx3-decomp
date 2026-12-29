@@ -954,36 +954,20 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00359F88),
+                0x0035_9f88,
                 fake_multispline_ctor,
                 prev_cell(fake_multispline_ctor),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003554B0),
+                0x0035_54b0,
                 fake_set_transform,
                 prev_cell(fake_set_transform),
             );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003581B8),
-                fake_mp_add,
-                prev_cell(fake_mp_add),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003581F0),
-                fake_mp_remove,
-                prev_cell(fake_mp_remove),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1CF0),
-                fake_ava_matrix,
-                prev_cell(fake_ava_matrix),
-            );
+            hook(0x0035_81b8, fake_mp_add, prev_cell(fake_mp_add));
+            hook(0x0035_81f0, fake_mp_remove, prev_cell(fake_mp_remove));
+            hook(0x002d_1cf0, fake_ava_matrix, prev_cell(fake_ava_matrix));
         });
         c.bus.write32(GATE, MAGIC);
     }

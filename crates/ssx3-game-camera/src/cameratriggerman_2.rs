@@ -471,56 +471,16 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C678),
-            fake_clear_flags,
-            prev_cell(fake_clear_flags),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C6B0),
-            fake_find,
-            prev_cell(fake_find),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C6E0),
-            fake_find_by_id,
-            prev_cell(fake_find_by_id),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C718),
-            fake_add,
-            prev_cell(fake_add),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C778),
-            fake_remove,
-            prev_cell(fake_remove),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016D260),
-            fake_pop,
-            prev_cell(fake_pop),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016D238),
-            fake_push,
-            prev_cell(fake_push),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016E1D8),
-            fake_apply_action,
-            prev_cell(fake_apply_action),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_00176808),
-            fake_position,
-            prev_cell(fake_position),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C628),
-            fake_contains,
-            prev_cell(fake_contains),
-        );
+        hook(0x0016_c678, fake_clear_flags, prev_cell(fake_clear_flags));
+        hook(0x0016_c6b0, fake_find, prev_cell(fake_find));
+        hook(0x0016_c6e0, fake_find_by_id, prev_cell(fake_find_by_id));
+        hook(0x0016_c718, fake_add, prev_cell(fake_add));
+        hook(0x0016_c778, fake_remove, prev_cell(fake_remove));
+        hook(0x0016_d260, fake_pop, prev_cell(fake_pop));
+        hook(0x0016_d238, fake_push, prev_cell(fake_push));
+        hook(0x0016_e1d8, fake_apply_action, prev_cell(fake_apply_action));
+        hook(0x0017_6808, fake_position, prev_cell(fake_position));
+        hook(0x0016_c628, fake_contains, prev_cell(fake_contains));
         c.bus.write32(GATE, MAGIC);
         for at in [
             N_POSITION, N_CONTAINS, N_FIND, N_FINDID, N_POP, N_REMOVE, TYPED,

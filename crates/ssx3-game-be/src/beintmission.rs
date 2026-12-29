@@ -926,7 +926,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintmission`).
@@ -1068,33 +1067,17 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0031_7d70, fake_memman_alloc, prev_cell(fake_memman_alloc));
+        hook(0x0014_a0e0, fake_profile, prev_cell(fake_profile));
+        hook(0x0014_a080, fake_character, prev_cell(fake_character));
+        hook(0x0015_4240, fake_find_mission, prev_cell(fake_find_mission));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_memman_alloc,
-            prev_cell(fake_memman_alloc),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
-            fake_profile,
-            prev_cell(fake_profile),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
-            fake_character,
-            prev_cell(fake_character),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00154240),
-            fake_find_mission,
-            prev_cell(fake_find_mission),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00153D78),
+            0x0015_3d78,
             fake_is_mission_complete,
             prev_cell(fake_is_mission_complete),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001542A0),
+            0x0015_42a0,
             fake_count_missions_on_track,
             prev_cell(fake_count_missions_on_track),
         );

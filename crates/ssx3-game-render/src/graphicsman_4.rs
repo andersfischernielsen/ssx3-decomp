@@ -1413,13 +1413,9 @@ mod tests {
     fn install_alloc_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00369A78),
+                0x0036_9a78,
                 fake_match_blended_matrix,
                 prev_cell(fake_match_blended_matrix),
             );
@@ -1580,7 +1576,7 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00379860),
+                0x0037_9860,
                 fake_draw_tri_strip,
                 prev_cell(fake_draw_tri_strip),
             );

@@ -2141,13 +2141,13 @@ pub(crate) mod tests {
             fn install() {
                 $(
                     fakes::hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         fakes::prev_cell($name),
                     );
                 )*
                 fakes::hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00423DE0),
+                    0x0042_3de0,
                     fake_wait,
                     fakes::prev_cell(fake_wait),
                 );
@@ -2987,7 +2987,7 @@ pub(crate) mod tests {
             fn install_fx() {
                 $(
                     fakes::hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::s14::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::s14::$slot)),
                         $name,
                         fakes::prev_cell($name),
                     );

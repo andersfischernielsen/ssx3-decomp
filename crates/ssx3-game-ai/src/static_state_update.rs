@@ -38,7 +38,6 @@ mod tests {
     use crate::ssx3_ee::{s00, s01};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V0, V1};
     use ssx3_game_base::vbase::VbPtr;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6b_0000;
     const MAGIC: u32 = 0x1369_58e0;
@@ -94,11 +93,7 @@ mod tests {
 
     #[test]
     fn rider_static_state_update_boundary() {
-        fakes::hook(
-            addr_of_mut!(s00::OVERRIDE_0011E098),
-            fake_build,
-            fakes::prev_cell(fake_build),
-        );
+        fakes::hook(0x0011_e098, fake_build, fakes::prev_cell(fake_build));
         fakes::boundary(
             |c| run(c, s01::f_00136958__generated),
             |c| run(c, a_update),

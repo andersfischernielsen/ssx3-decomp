@@ -629,7 +629,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map, hook};
     use crate::difftest::{self, CYCLE_BUDGET, DATA, Rng, fill};
     use std::cell::RefCell;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     /// The manager, its vtable, the forced width/height, the state-block destination.
@@ -698,7 +697,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $( hook(addr_of_mut!($slot), $fake, &$prev); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, &$prev); )*
             }
         };
     }

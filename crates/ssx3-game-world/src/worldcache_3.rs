@@ -1163,7 +1163,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `worldcache_3`).
     const GATE: u32 = DATA + 0x4300;
@@ -1358,76 +1357,64 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x003a_7768, fake_alloc_block, prev_cell(fake_alloc_block));
+            hook(0x003a_7790, fake_free_block, prev_cell(fake_free_block));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7768),
-                fake_alloc_block,
-                prev_cell(fake_alloc_block),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7790),
-                fake_free_block,
-                prev_cell(fake_free_block),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6D50),
+                0x003a_6d50,
                 fake_streamman_ctor,
                 prev_cell(fake_streamman_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7010),
+                0x003a_7010,
                 fake_streamman_cancel,
                 prev_cell(fake_streamman_cancel),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7AA8),
+                0x003a_7aa8,
                 fake_world_memman_dtor,
                 prev_cell(fake_world_memman_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7B98),
+                0x003a_7b98,
                 fake_memman_free_section_allocator,
                 prev_cell(fake_memman_free_section_allocator),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7D80),
+                0x003a_7d80,
                 fake_section_table_dtor,
                 prev_cell(fake_section_table_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8230),
+                0x003a_8230,
                 fake_free_section_table,
                 prev_cell(fake_free_section_table),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8330),
+                0x003a_8330,
                 fake_release_all_hulls,
                 prev_cell(fake_release_all_hulls),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8528),
+                0x003a_8528,
                 fake_free_hull_page,
                 prev_cell(fake_free_hull_page),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8F80),
+                0x003a_8f80,
                 fake_streamer_ctor,
                 prev_cell(fake_streamer_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9188),
+                0x003a_9188,
                 fake_streamer_reset,
                 prev_cell(fake_streamer_reset),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9890),
+                0x003a_9890,
                 fake_streamer_is_section_unloaded,
                 prev_cell(fake_streamer_is_section_unloaded),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
         });
     }
 
@@ -2244,66 +2231,18 @@ mod tests {
     fn arm_ld(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                ld_alloc,
-                prev_cell(ld_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                ld_new,
-                prev_cell(ld_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                ld_free,
-                prev_cell(ld_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                ld_memcpy,
-                prev_cell(ld_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                ld_strlen,
-                prev_cell(ld_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7A20),
-                ld_memman_ctor,
-                prev_cell(ld_memman_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7C88),
-                ld_table_ctor,
-                prev_cell(ld_table_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E18C8),
-                ld_file_load,
-                prev_cell(ld_file_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AAD98),
-                ld_chunk_create,
-                prev_cell(ld_chunk_create),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6E98),
-                ld_stream_init,
-                prev_cell(ld_stream_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9000),
-                ld_attach,
-                prev_cell(ld_attach),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A82C8),
-                ld_hull_slots,
-                prev_cell(ld_hull_slots),
-            );
+            hook(0x0031_7d70, ld_alloc, prev_cell(ld_alloc));
+            hook(0x0031_7e30, ld_new, prev_cell(ld_new));
+            hook(0x0031_7e98, ld_free, prev_cell(ld_free));
+            hook(0x0041_605c, ld_memcpy, prev_cell(ld_memcpy));
+            hook(0x0041_6810, ld_strlen, prev_cell(ld_strlen));
+            hook(0x003a_7a20, ld_memman_ctor, prev_cell(ld_memman_ctor));
+            hook(0x003a_7c88, ld_table_ctor, prev_cell(ld_table_ctor));
+            hook(0x003e_18c8, ld_file_load, prev_cell(ld_file_load));
+            hook(0x003a_ad98, ld_chunk_create, prev_cell(ld_chunk_create));
+            hook(0x003a_6e98, ld_stream_init, prev_cell(ld_stream_init));
+            hook(0x003a_9000, ld_attach, prev_cell(ld_attach));
+            hook(0x003a_82c8, ld_hull_slots, prev_cell(ld_hull_slots));
         });
         c.bus.write32(LD_GATE, LD_MAGIC);
     }
@@ -2344,7 +2283,7 @@ mod tests {
                     0x003a_9858,
                     0x003a_7f90,
                 ];
-                ssx3_ee::FUNCTIONS
+                ssx3_game_base::ports::ranges()
                     .iter()
                     .filter(|e| REAL.contains(&e.start))
                     .copied()

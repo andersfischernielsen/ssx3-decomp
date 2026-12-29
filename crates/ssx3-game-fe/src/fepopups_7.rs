@@ -2933,7 +2933,6 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use ssx3_game_base::race::Rider;
-    use std::ptr::addr_of_mut;
 
     // Fixture map (this unit's assigned range 0x0138_0000..0x013c_0000, gate 0x0138_f000).
     const BASE: u32 = 0x0138_0000;
@@ -3003,7 +3002,7 @@ mod tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }
@@ -4501,36 +4500,12 @@ mod tests {
             ssx3_ee::s06::f_00231320__generated,
             |c| seen(c, 4)
         );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-            f_slot,
-            fakes::prev_cell(f_slot),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-            f_field,
-            fakes::prev_cell(f_field),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00146E98),
-            f_index,
-            fakes::prev_cell(f_index),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s05::OVERRIDE_0020E900),
-            f_base,
-            fakes::prev_cell(f_base),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F840),
-            f_close,
-            fakes::prev_cell(f_close),
-        );
-        fakes::hook(
-            addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231320),
-            f_release,
-            fakes::prev_cell(f_release),
-        );
+        fakes::hook(0x0014_dc80, f_slot, fakes::prev_cell(f_slot));
+        fakes::hook(0x0014_dd58, f_field, fakes::prev_cell(f_field));
+        fakes::hook(0x0014_6e98, f_index, fakes::prev_cell(f_index));
+        fakes::hook(0x0020_e900, f_base, fakes::prev_cell(f_base));
+        fakes::hook(0x0039_f840, f_close, fakes::prev_cell(f_close));
+        fakes::hook(0x0023_1320, f_release, fakes::prev_cell(f_release));
         let mut c = difftest::fresh();
         fakes::machine(&mut c, 0, 0x1e8098, 0);
         c.bus.write32(T_GATE, MAGIC);

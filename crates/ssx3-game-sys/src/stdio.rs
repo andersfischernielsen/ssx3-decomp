@@ -3697,7 +3697,7 @@ mod tests {
 
     /// `hook` and `prev_cell` know a fake by its address: two fakes folded into one function
     /// would leave the second slot unhooked. Fail loudly instead.
-    fn assert_distinct(slots: &[(*mut fn(&mut Cpu), fn(&mut Cpu))]) {
+    fn assert_distinct(slots: &[(u32, fn(&mut Cpu))]) {
         for (i, (_, f)) in slots.iter().enumerate() {
             for (_, g) in &slots[..i] {
                 assert_ne!(
@@ -3709,79 +3709,25 @@ mod tests {
     }
 
     fn install_fakes() {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 18] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FD10),
-                fake_read_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FC50),
-                fake_lseek_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FDD0),
-                fake_write_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FB98),
-                fake_close_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FCB0),
-                fake_open_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00420010),
-                fake_sfp,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417008),
-                fake_fseek,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0042C6E8),
-                fake_exit,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424488),
-                fake_stub_close,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424460),
-                fake_stub_open,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004243E8),
-                fake_stub_read,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424368),
-                fake_stub_write,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424498),
-                fake_stub_lseek,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424558),
-                fake_stub_fstat,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041B728),
-                fake_vfprintf_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041CA70),
-                fake_vfiprintf_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041C938),
-                fake_buffered_write,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041C788),
-                fake_thousands,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 18] = [
+            (0x0041_fd10, fake_read_r),
+            (0x0041_fc50, fake_lseek_r),
+            (0x0041_fdd0, fake_write_r),
+            (0x0041_fb98, fake_close_r),
+            (0x0041_fcb0, fake_open_r),
+            (0x0042_0010, fake_sfp),
+            (0x0041_7008, fake_fseek),
+            (0x0042_c6e8, fake_exit),
+            (0x0042_4488, fake_stub_close),
+            (0x0042_4460, fake_stub_open),
+            (0x0042_43e8, fake_stub_read),
+            (0x0042_4368, fake_stub_write),
+            (0x0042_4498, fake_stub_lseek),
+            (0x0042_4558, fake_stub_fstat),
+            (0x0041_b728, fake_vfprintf_r),
+            (0x0041_ca70, fake_vfiprintf_r),
+            (0x0041_c938, fake_buffered_write),
+            (0x0041_c788, fake_thousands),
         ];
         assert_distinct(&slots);
         for (slot, f) in slots {
@@ -4465,43 +4411,16 @@ mod tests {
 
     fn x_install() {
         install_fakes();
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 9] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041B658),
-                fake_x_disp,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417AB8),
-                fake_x_svfscanf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041B550),
-                fake_x_bw,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004200F0),
-                fake_x_sinit,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FE30),
-                fake_x_fflush,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_004174B0),
-                fake_x_smakebuf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417648),
-                fake_x_srefill,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FBF0),
-                fake_x_fstat_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417418),
-                fake_x_fwalk,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 9] = [
+            (0x0041_b658, fake_x_disp),
+            (0x0041_7ab8, fake_x_svfscanf),
+            (0x0041_b550, fake_x_bw),
+            (0x0042_00f0, fake_x_sinit),
+            (0x0041_fe30, fake_x_fflush),
+            (0x0041_74b0, fake_x_smakebuf),
+            (0x0041_7648, fake_x_srefill),
+            (0x0041_fbf0, fake_x_fstat_r),
+            (0x0041_7418, fake_x_fwalk),
         ];
         assert_distinct(&slots);
         for (slot, f) in slots {
@@ -5159,35 +5078,14 @@ mod tests {
 
     fn n3_install() {
         x_install();
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425260),
-                fake_n3_tty_init,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425040),
-                fake_n3_tty_write,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00425190),
-                fake_n3_tty_read,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415FB8),
-                fake_n3_getreent,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041FF98),
-                fake_n3_sfmoreglue,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041DBF8),
-                fake_n3_malloc_r,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041AF88),
-                fake_n3_float_to_str,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 7] = [
+            (0x0042_5260, fake_n3_tty_init),
+            (0x0042_5040, fake_n3_tty_write),
+            (0x0042_5190, fake_n3_tty_read),
+            (0x0041_5fb8, fake_n3_getreent),
+            (0x0041_ff98, fake_n3_sfmoreglue),
+            (0x0041_dbf8, fake_n3_malloc_r),
+            (0x0041_af88, fake_n3_float_to_str),
         ];
         assert_distinct(&slots);
         for (slot, f) in slots {

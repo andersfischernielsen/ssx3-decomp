@@ -176,27 +176,10 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_00317e98,
-                prev_cell(fake_00317e98),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_00317e50,
-                prev_cell(fake_00317e50),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A6430),
-                fake_002a6430,
-                prev_cell(fake_002a6430),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A6848),
-                fake_002a6848,
-                prev_cell(fake_002a6848),
-            );
+            hook(0x0031_7e98, fake_00317e98, prev_cell(fake_00317e98));
+            hook(0x0031_7e50, fake_00317e50, prev_cell(fake_00317e50));
+            hook(0x002a_6430, fake_002a6430, prev_cell(fake_002a6430));
+            hook(0x002a_6848, fake_002a6848, prev_cell(fake_002a6848));
         });
         c.bus.write32(GATE, MAGIC);
     }

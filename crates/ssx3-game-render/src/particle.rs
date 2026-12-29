@@ -949,7 +949,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::emitter_rings::{adopt_colour_ring, adopt_quad_ring};
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle`).
     const GATE: u32 = DATA + 0x38a0;
@@ -1086,43 +1085,23 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_77f0, fake_random, prev_cell(fake_random));
+            hook(0x0037_10d0, fake_spawn, prev_cell(fake_spawn));
+            hook(0x0037_0b60, fake_emitter_ctor, prev_cell(fake_emitter_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003177F0),
-                fake_random,
-                prev_cell(fake_random),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003710D0),
-                fake_spawn,
-                prev_cell(fake_spawn),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370B60),
-                fake_emitter_ctor,
-                prev_cell(fake_emitter_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003715B0),
+                0x0037_15b0,
                 fake_memitter_free,
                 prev_cell(fake_memitter_free),
             );
+            hook(0x0037_0c08, fake_emitter_dtor, prev_cell(fake_emitter_dtor));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370C08),
-                fake_emitter_dtor,
-                prev_cell(fake_emitter_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00370D60),
+                0x0037_0d60,
                 fake_emitter_reset,
                 prev_cell(fake_emitter_reset),
             );
+            hook(0x0031_7e98, fake_mem_free, prev_cell(fake_mem_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
@@ -1812,11 +1791,7 @@ mod tests {
         const EM: u32 = F + 0x7400;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026EA20),
-                fake_stream_read,
-                prev_cell(fake_stream_read),
-            );
+            hook(0x0026_ea20, fake_stream_read, prev_cell(fake_stream_read));
         });
         fakes::boundary(
             old_dynamic_emitter_load,

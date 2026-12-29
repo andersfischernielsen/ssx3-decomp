@@ -947,7 +947,7 @@ mod tests {
             )*
 
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -1685,7 +1685,7 @@ mod tests {
             let mut c = crate::difftest::fresh();
             let _ = init(&mut c, 7, 0x5e07_0041_0000 ^ 0x125970);
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_001250A8),
+                0x0012_50a8,
                 fake_add_velocity_native,
                 prev_cell(fake_add_velocity_native),
             );

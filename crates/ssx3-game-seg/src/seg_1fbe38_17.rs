@@ -828,57 +828,36 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
+            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get,
-                prev_cell(fake_be_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_be_get_interface,
                 prev_cell(fake_be_get_interface),
             );
+            hook(0x0014_4ce0, fake_location_id, prev_cell(fake_location_id));
+            hook(0x0022_cea8, fake_section_load, prev_cell(fake_section_load));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144CE0),
-                fake_location_id,
-                prev_cell(fake_location_id),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022CEA8),
-                fake_section_load,
-                prev_cell(fake_section_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D088),
+                0x0022_d088,
                 fake_section_activate,
                 prev_cell(fake_section_activate),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00231250),
+                0x0023_1250,
                 fake_game_set_state,
                 prev_cell(fake_game_set_state),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
+                0x0028_b180,
                 fake_audio_get_instance,
                 prev_cell(fake_audio_get_instance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A49E8),
+                0x002a_49e8,
                 fake_audio_begin_dj,
                 prev_cell(fake_audio_begin_dj),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00357A78),
-                fake_create_slot,
-                prev_cell(fake_create_slot),
-            );
+            hook(0x0035_7a78, fake_create_slot, prev_cell(fake_create_slot));
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -809,67 +809,46 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1CB0),
+                0x002d_1cb0,
                 fake_world_get_flag_manager,
                 prev_cell(fake_world_get_flag_manager),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034C600),
+                0x0034_c600,
                 fake_flag_manager_remove_flag,
                 prev_cell(fake_flag_manager_remove_flag),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FBF0),
+                0x0034_fbf0,
                 fake_world_obj_dtor,
                 prev_cell(fake_world_obj_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FE90),
+                0x0034_fe90,
                 fake_world_obj_save,
                 prev_cell(fake_world_obj_save),
             );
+            hook(0x0034_b228, fake_build_mesh, prev_cell(fake_build_mesh));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034B228),
-                fake_build_mesh,
-                prev_cell(fake_build_mesh),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BD8),
+                0x002d_1bd8,
                 fake_world_instance,
                 prev_cell(fake_world_instance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1C70),
+                0x002d_1c70,
                 fake_seconds_per_tick,
                 prev_cell(fake_seconds_per_tick),
             );
+            hook(0x0034_9220, fake_reset_pos, prev_cell(fake_reset_pos));
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00349220),
-                fake_reset_pos,
-                prev_cell(fake_reset_pos),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BE0),
+                0x002d_1be0,
                 fake_world_get_nash,
                 prev_cell(fake_world_get_nash),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328F28),
-                fake_spatial_key,
-                prev_cell(fake_spatial_key),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328C20),
-                fake_hash_insert,
-                prev_cell(fake_hash_insert),
-            );
+            hook(0x0032_8f28, fake_spatial_key, prev_cell(fake_spatial_key));
+            hook(0x0032_8c20, fake_hash_insert, prev_cell(fake_hash_insert));
         });
         c.bus.write32(GATE, MAGIC);
     }

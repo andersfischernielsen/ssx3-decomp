@@ -264,7 +264,7 @@ mod tests {
 
     fn arm_with_lanes() {
         arm();
-        let slot = std::ptr::addr_of_mut!(s13::OVERRIDE_0039EBE0);
+        let slot = 0x0039_ebe0;
         hook(slot, keeps_lanes, prev_cell(keeps_lanes));
     }
 

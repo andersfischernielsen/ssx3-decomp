@@ -671,7 +671,6 @@ mod tests {
     use crate::difftest::fakes::{self, boundary_mapped, kernel_map};
     use crate::difftest::{DATA, Rng};
     use ssx3_ee as ee;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const MB: u32 = DATA + 0x1d_0000;
@@ -724,21 +723,9 @@ mod tests {
     }
 
     fn install() {
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00426D18),
-            fake_rpc,
-            &PREV_RPC,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_003FF9A8),
-            fake_dma,
-            &PREV_DMA,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00425C60),
-            fake_printf,
-            &PREV_PRINTF,
-        );
+        fakes::hook(0x0042_6d18, fake_rpc, &PREV_RPC);
+        fakes::hook(0x003f_f9a8, fake_dma, &PREV_DMA);
+        fakes::hook(0x0042_5c60, fake_printf, &PREV_PRINTF);
     }
 
     /// The result in `v0` goes to RAM, so the oracle compares it.

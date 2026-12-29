@@ -1238,143 +1238,43 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook_slot!(addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70), fake_alloc);
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s02::OVERRIDE_00195880),
-                fake_locale_ctor
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get_instance
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_get_interface
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s02::OVERRIDE_00195B70),
-                fake_load_common_table
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DB6D8),
-                fake_crowd_render_ctor
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DB980),
-                fake_crowd_anim_create
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_002292E0),
-                fake_crowd_reset
-            );
-            hook_slot!(addr_of_mut!(ssx3_ee::s10::OVERRIDE_00316CD0), fake_app_ctor);
-            hook_slot!(addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448), fake_mem_fill);
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023C850),
-                fake_mc_manager_exists
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002B4B48),
-                fake_world_trigger_destroy
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00284C28),
-                fake_audio_shutdown
-            );
-            hook_slot!(addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317400), fake_app_v02);
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_operator_delete
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00398438),
-                fake_font_set_free_fonts
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326A68),
-                fake_pad_queue_shutdown
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00278308),
-                fake_script_engine_unload
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DEDC0),
-                fake_ea_file_unmount_big
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD98),
-                fake_be_library_shutdown
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002380E8),
-                fake_game_mode_man_destroy
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A35E8),
-                fake_fe_async_manager_dtor
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229278),
-                fake_purge_target
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C7440),
-                fake_console_config_create
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00326A28),
-                fake_pad_queue_init
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00375A08),
-                fake_ps2_graphics_man_create
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038DBD0),
-                fake_light_man_create
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038AEF8),
-                fake_ps2_bezier_man_create
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00227BF0),
-                fake_parse_command_line
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B39B8),
-                fake_shps_find
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00369FF8),
-                fake_graphics_snapshot
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00232328),
-                fake_game_module_create
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00316EF8),
-                fake_app_set_next_module
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00237CF8),
-                fake_game_mode_man_get_instance
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A3590),
-                fake_fe_async_manager_ctor
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A3648),
-                fake_fe_async_manager_init
-            );
-            hook_slot!(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DB700),
-                fake_slot46_target
-            );
+            hook_slot!(0x0031_7d70, fake_alloc);
+            hook_slot!(0x0019_5880, fake_locale_ctor);
+            hook_slot!(0x0014_dc80, fake_be_get_instance);
+            hook_slot!(0x0014_dd58, fake_be_get_interface);
+            hook_slot!(0x0019_5b70, fake_load_common_table);
+            hook_slot!(0x002d_b6d8, fake_crowd_render_ctor);
+            hook_slot!(0x002d_b980, fake_crowd_anim_create);
+            hook_slot!(0x0022_92e0, fake_crowd_reset);
+            hook_slot!(0x0031_6cd0, fake_app_ctor);
+            hook_slot!(0x003e_6448, fake_mem_fill);
+            hook_slot!(0x0023_c850, fake_mc_manager_exists);
+            hook_slot!(0x002b_4b48, fake_world_trigger_destroy);
+            hook_slot!(0x0028_4c28, fake_audio_shutdown);
+            hook_slot!(0x0031_7400, fake_app_v02);
+            hook_slot!(0x0031_7e50, fake_operator_delete);
+            hook_slot!(0x0039_8438, fake_font_set_free_fonts);
+            hook_slot!(0x0032_6a68, fake_pad_queue_shutdown);
+            hook_slot!(0x0027_8308, fake_script_engine_unload);
+            hook_slot!(0x003d_edc0, fake_ea_file_unmount_big);
+            hook_slot!(0x0014_dd98, fake_be_library_shutdown);
+            hook_slot!(0x0023_80e8, fake_game_mode_man_destroy);
+            hook_slot!(0x001a_35e8, fake_fe_async_manager_dtor);
+            hook_slot!(0x0022_9278, fake_purge_target);
+            hook_slot!(0x002c_7440, fake_console_config_create);
+            hook_slot!(0x0032_6a28, fake_pad_queue_init);
+            hook_slot!(0x0037_5a08, fake_ps2_graphics_man_create);
+            hook_slot!(0x0038_dbd0, fake_light_man_create);
+            hook_slot!(0x0038_aef8, fake_ps2_bezier_man_create);
+            hook_slot!(0x0022_7bf0, fake_parse_command_line);
+            hook_slot!(0x003b_39b8, fake_shps_find);
+            hook_slot!(0x0036_9ff8, fake_graphics_snapshot);
+            hook_slot!(0x0023_2328, fake_game_module_create);
+            hook_slot!(0x0031_6ef8, fake_app_set_next_module);
+            hook_slot!(0x0023_7cf8, fake_game_mode_man_get_instance);
+            hook_slot!(0x001a_3590, fake_fe_async_manager_ctor);
+            hook_slot!(0x001a_3648, fake_fe_async_manager_init);
+            hook_slot!(0x002d_b700, fake_slot46_target);
         });
         c.bus.write32(GATE, MAGIC);
     }

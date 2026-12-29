@@ -308,7 +308,7 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B76E8),
+                0x003b_76e8,
                 fake_queue_request,
                 prev_cell(fake_queue_request),
             );

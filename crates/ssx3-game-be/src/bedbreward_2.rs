@@ -695,67 +695,26 @@ mod tests {
     callee_fake!(fake_bx_dtor, ssx3_ee::s10::f_00318260__generated);
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0031_84e8, fake_assign_cstr, prev_cell(fake_assign_cstr));
+        hook(0x0031_7fe8, fake_bx_copy, prev_cell(fake_bx_copy));
+        hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+        hook(0x0031_82d8, fake_bx_ctor, prev_cell(fake_bx_ctor));
+        hook(0x0014_c620, fake_bolts_init, prev_cell(fake_bolts_init));
+        hook(0x0015_a778, fake_rewards_ctor, prev_cell(fake_rewards_ctor));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003184E8),
-            fake_assign_cstr,
-            prev_cell(fake_assign_cstr),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317FE8),
-            fake_bx_copy,
-            prev_cell(fake_bx_copy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-            fake_strcpy,
-            prev_cell(fake_strcpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003182D8),
-            fake_bx_ctor,
-            prev_cell(fake_bx_ctor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014C620),
-            fake_bolts_init,
-            prev_cell(fake_bolts_init),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A778),
-            fake_rewards_ctor,
-            prev_cell(fake_rewards_ctor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A488),
+            0x0015_a488,
             fake_rewards_new_ctor,
             prev_cell(fake_rewards_new_ctor),
         );
+        hook(0x0015_c228, fake_clear_option, prev_cell(fake_clear_option));
+        hook(0x0015_1368, fake_profile_dtor, prev_cell(fake_profile_dtor));
+        hook(0x0015_a7d0, fake_rewards_dtor, prev_cell(fake_rewards_dtor));
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015C228),
-            fake_clear_option,
-            prev_cell(fake_clear_option),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151368),
-            fake_profile_dtor,
-            prev_cell(fake_profile_dtor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015A7D0),
-            fake_rewards_dtor,
-            prev_cell(fake_rewards_dtor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014C658),
+            0x0014_c658,
             fake_bolts_destroy,
             prev_cell(fake_bolts_destroy),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
-            fake_bx_dtor,
-            prev_cell(fake_bx_dtor),
-        );
+        hook(0x0031_8260, fake_bx_dtor, prev_cell(fake_bx_dtor));
         c.bus.write32(GATE, MAGIC);
     }
 

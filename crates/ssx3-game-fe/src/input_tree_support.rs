@@ -350,7 +350,6 @@ mod tests {
     use fakes::{fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f098;
     const MAGIC: u32 = 0x6e12_0018;
@@ -481,16 +480,8 @@ mod tests {
 
     fn operator_setup(c: &mut Cpu, seed: u32, entry: u32) {
         setup(c, seed, entry);
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003A4D00),
-            input_operator,
-            prev_cell(input_operator),
-        );
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003A4D70),
-            focus_operator,
-            prev_cell(focus_operator),
-        );
+        hook(0x003a_4d00, input_operator, prev_cell(input_operator));
+        hook(0x003a_4d70, focus_operator, prev_cell(focus_operator));
         slot(
             c,
             TABLE,
@@ -753,38 +744,32 @@ mod tests {
 
     fn install_menu_fakes() {
         for (target, fake) in [
-            (
-                addr_of_mut!(ee::s04::OVERRIDE_001E1138),
-                input_state_base as GuestFn,
-            ),
-            (addr_of_mut!(ee::s04::OVERRIDE_001E1148), input_select_base),
-            (addr_of_mut!(ee::s04::OVERRIDE_001E1150), input_next_base),
-            (
-                addr_of_mut!(ee::s04::OVERRIDE_001E1158),
-                input_previous_base,
-            ),
-            (addr_of_mut!(ee::s04::OVERRIDE_001E1160), input_option_base),
-            (addr_of_mut!(ee::s04::OVERRIDE_001E1168), input_misc_base),
-            (addr_of_mut!(ee::s02::OVERRIDE_0017FDF0), input_state_fe),
-            (addr_of_mut!(ee::s02::OVERRIDE_0017FEA0), input_select_fe),
-            (addr_of_mut!(ee::s02::OVERRIDE_0017FEC0), input_next_fe),
-            (addr_of_mut!(ee::s02::OVERRIDE_0017FEE0), input_previous_fe),
-            (addr_of_mut!(ee::s02::OVERRIDE_0017FF00), input_option_fe),
-            (addr_of_mut!(ee::s02::OVERRIDE_0017FF20), input_misc_fe),
-            (addr_of_mut!(ee::s13::OVERRIDE_003A4BD8), selected_object),
-            (addr_of_mut!(ee::s13::OVERRIDE_003A13E0), selected_scroll),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039FF78), get_event),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039C870), play_frame),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039AB50), find_next),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039AC48), find_previous),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039AE98), select_index),
-            (addr_of_mut!(ee::s13::OVERRIDE_00397870), get_at),
-            (addr_of_mut!(ee::s13::OVERRIDE_003A5B18), widget_event),
-            (addr_of_mut!(ee::s13::OVERRIDE_003A5B20), widget_menu),
-            (addr_of_mut!(ee::s13::OVERRIDE_003A0318), get_user_data),
-            (addr_of_mut!(ee::s13::OVERRIDE_0039FF50), get_state),
-            (addr_of_mut!(ee::s04::OVERRIDE_001E1078), sound_base),
-            (addr_of_mut!(ee::s03::OVERRIDE_001A2E58), sound_fe),
+            (0x001e_1138, input_state_base as GuestFn),
+            (0x001e_1148, input_select_base),
+            (0x001e_1150, input_next_base),
+            (0x001e_1158, input_previous_base),
+            (0x001e_1160, input_option_base),
+            (0x001e_1168, input_misc_base),
+            (0x0017_fdf0, input_state_fe),
+            (0x0017_fea0, input_select_fe),
+            (0x0017_fec0, input_next_fe),
+            (0x0017_fee0, input_previous_fe),
+            (0x0017_ff00, input_option_fe),
+            (0x0017_ff20, input_misc_fe),
+            (0x003a_4bd8, selected_object),
+            (0x003a_13e0, selected_scroll),
+            (0x0039_ff78, get_event),
+            (0x0039_c870, play_frame),
+            (0x0039_ab50, find_next),
+            (0x0039_ac48, find_previous),
+            (0x0039_ae98, select_index),
+            (0x0039_7870, get_at),
+            (0x003a_5b18, widget_event),
+            (0x003a_5b20, widget_menu),
+            (0x003a_0318, get_user_data),
+            (0x0039_ff50, get_state),
+            (0x001e_1078, sound_base),
+            (0x001a_2e58, sound_fe),
         ] {
             hook(target, fake, prev_cell(fake));
         }

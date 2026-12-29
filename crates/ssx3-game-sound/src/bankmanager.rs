@@ -1344,7 +1344,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(
                     fakes::hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                         $name,
                         fakes::prev_cell($name),
                     );

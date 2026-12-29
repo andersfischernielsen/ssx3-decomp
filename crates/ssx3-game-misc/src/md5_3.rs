@@ -202,7 +202,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
-    use std::ptr::addr_of_mut;
     use std::sync::Once;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `md5_3`).
@@ -302,21 +301,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C350),
-                fake_transform,
-                prev_cell(fake_transform),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031D3A8),
-                fake_update,
-                prev_cell(fake_update),
-            );
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0031_c350, fake_transform, prev_cell(fake_transform));
+            hook(0x0031_d3a8, fake_update, prev_cell(fake_update));
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -941,21 +941,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00314418),
-            fake_collect,
-            prev_cell(fake_collect),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030F2B0),
-            fake_blend,
-            prev_cell(fake_blend),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00389CB8),
-            fake_light,
-            prev_cell(fake_light),
-        );
+        hook(0x0031_4418, fake_collect, prev_cell(fake_collect));
+        hook(0x0030_f2b0, fake_blend, prev_cell(fake_blend));
+        hook(0x0038_9cb8, fake_light, prev_cell(fake_light));
         c.bus.write32(GATE, MAGIC);
         put32(c, REC, 0);
     }

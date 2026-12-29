@@ -95,7 +95,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, RA as FIXTURE_RA, fresh};
     use ssx3_ee_rt::cpu::reg::{S0, S1, SP as SP_REG};
-    use std::ptr::addr_of_mut;
 
     /// The gate word of the fakes (the real callees run while it is off) and its magic.
     const GATE: u32 = DATA + 0x8290;
@@ -146,21 +145,9 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu, unwind_at: u32) {
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5700),
-            fake_lock,
-            prev_cell(fake_lock),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319B48),
-            fake_free,
-            prev_cell(fake_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E5760),
-            fake_unlock,
-            prev_cell(fake_unlock),
-        );
+        hook(0x003e_5700, fake_lock, prev_cell(fake_lock));
+        hook(0x0031_9b48, fake_free, prev_cell(fake_free));
+        hook(0x003e_5760, fake_unlock, prev_cell(fake_unlock));
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, unwind_at);

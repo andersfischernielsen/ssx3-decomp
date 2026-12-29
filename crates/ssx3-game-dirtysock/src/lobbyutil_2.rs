@@ -970,11 +970,7 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE900),
-            fake_hash_grow,
-            prev_cell(fake_hash_grow),
-        );
+        hook(0x003e_e900, fake_hash_grow, prev_cell(fake_hash_grow));
         c.bus.write32(GATE, MAGIC);
     }
 

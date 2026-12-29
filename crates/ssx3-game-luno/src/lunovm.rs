@@ -2154,27 +2154,12 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 5] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc_named,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new_named,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_mem_free,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_002259A8),
-                fake_table_read,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 5] = [
+            (0x0031_7d70, fake_alloc_named),
+            (0x0031_7e30, fake_new_named),
+            (0x0031_7e50, fake_delete),
+            (0x0031_7e98, fake_mem_free),
+            (0x0022_59a8, fake_table_read),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -3273,11 +3258,7 @@ mod tests {
                 // The real `LunoVMRegister_Read` of a second entry reads stale words of the
                 // earlier callees' frames (return addresses, which differ between the two
                 // sides): up to one entry runs the real reader, more entries a fake one.
-                hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_00225CA0),
-                    fake_reg_read,
-                    prev_cell(fake_reg_read),
-                );
+                hook(0x0022_5ca0, fake_reg_read, prev_cell(fake_reg_read));
                 put32(c, GATE_REG_READ, if fill > 1 { MAGIC } else { 0 });
                 stack(c, fill);
             },

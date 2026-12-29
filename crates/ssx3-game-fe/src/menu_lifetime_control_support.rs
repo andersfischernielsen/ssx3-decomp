@@ -215,7 +215,6 @@ mod tests {
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, GP, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f230;
@@ -568,7 +567,11 @@ mod tests {
 
         macro_rules! hook {
             ($shard:ident, $slot:ident, $function:ident, $previous:ident) => {
-                fakes::hook(addr_of_mut!(ee::$shard::$slot), $function, &$previous);
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
+                    $function,
+                    &$previous,
+                );
             };
         }
         hook!(s13, OVERRIDE_0039E2A0, owned_ctor, PREV_CTOR);

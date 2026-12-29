@@ -853,27 +853,10 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_query,
-                prev_cell(fake_query),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002709D8),
-                fake_replay,
-                prev_cell(fake_replay),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355878),
-                fake_add_fade,
-                prev_cell(fake_add_fade),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355888),
-                fake_add_debounce,
-                prev_cell(fake_add_debounce),
-            );
+            hook(0x0014_06c0, fake_query, prev_cell(fake_query));
+            hook(0x0027_09d8, fake_replay, prev_cell(fake_replay));
+            hook(0x0035_5878, fake_add_fade, prev_cell(fake_add_fade));
+            hook(0x0035_5888, fake_add_debounce, prev_cell(fake_add_debounce));
         });
     }
 

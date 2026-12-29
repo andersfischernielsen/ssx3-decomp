@@ -1026,21 +1026,13 @@ mod tests {
     }
 
     fn arm() {
+        hook(0x002c_17c0, fake_quad_init, prev_cell(fake_quad_init));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C17C0),
-            fake_quad_init,
-            prev_cell(fake_quad_init),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BAF08),
+            0x002b_af08,
             fake_wp_data_relocate,
             prev_cell(fake_wp_data_relocate),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
     }
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {

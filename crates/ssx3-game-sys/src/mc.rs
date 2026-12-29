@@ -826,7 +826,6 @@ mod tests {
     use crate::difftest::{DATA, Rng};
     use ssx3_ee as ee;
     use std::cell::RefCell;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     // The mailbox between a fixture and the fakes (the fixture's machine only).
@@ -959,46 +958,14 @@ mod tests {
     }
 
     fn install() {
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00426D18),
-            fake_rpc,
-            &PREV_RPC,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00426F08),
-            fake_check,
-            &PREV_CHECK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00409D10),
-            fake_open,
-            &PREV_OPEN,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_0040A360),
-            fake_sync,
-            &PREV_SYNC,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00426408),
-            fake_init_rpc,
-            &PREV_INIT_RPC,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00426B48),
-            fake_bind,
-            &PREV_BIND,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00425C60),
-            fake_printf,
-            &PREV_PRINTF,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_0040A328),
-            fake_delay,
-            &PREV_DELAY,
-        );
+        fakes::hook(0x0042_6d18, fake_rpc, &PREV_RPC);
+        fakes::hook(0x0042_6f08, fake_check, &PREV_CHECK);
+        fakes::hook(0x0040_9d10, fake_open, &PREV_OPEN);
+        fakes::hook(0x0040_a360, fake_sync, &PREV_SYNC);
+        fakes::hook(0x0042_6408, fake_init_rpc, &PREV_INIT_RPC);
+        fakes::hook(0x0042_6b48, fake_bind, &PREV_BIND);
+        fakes::hook(0x0042_5c60, fake_printf, &PREV_PRINTF);
+        fakes::hook(0x0040_a328, fake_delay, &PREV_DELAY);
     }
 
     /// The old `PollSema` of a busy lock fails; everything else as the default map.

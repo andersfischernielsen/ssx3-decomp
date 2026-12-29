@@ -976,22 +976,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031D660),
-                fake_spline_alloc,
-                prev_cell(fake_spline_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ea_mem_free,
-                prev_cell(fake_ea_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319E48),
-                fake_pool_alloc,
-                prev_cell(fake_pool_alloc),
-            );
+            hook(0x0031_d660, fake_spline_alloc, prev_cell(fake_spline_alloc));
+            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+            hook(0x0031_9e48, fake_pool_alloc, prev_cell(fake_pool_alloc));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1016,7 +1003,7 @@ mod tests {
     /// the oracle.
     fn run_port(c: &mut Cpu, addr: u32, args: &[u64]) -> u64 {
         const BACK: u32 = 0x0000_7770;
-        let f = ssx3_ee::get_override(addr).expect("a function with an override slot");
+        let f = ssx3_game_base::ports::get(addr).expect("a function with an override slot");
         for (i, a) in args.iter().enumerate() {
             c.g[[A0, A1, A2, A3][i]][0] = *a;
         }

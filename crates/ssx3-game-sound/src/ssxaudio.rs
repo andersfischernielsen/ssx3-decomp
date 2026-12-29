@@ -1021,7 +1021,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x2530;
     const MAGIC: u32 = 0x5e20_0044;
@@ -1142,7 +1141,7 @@ mod tests {
                 }
             )*
             fn arm_generic(_c: &mut Cpu) {
-                $( hook(addr_of_mut!(ee::$shard::$slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, prev_cell($name)); )*
             }
         };
     }
@@ -1224,21 +1223,13 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0028_4c68, fake_ctor, prev_cell(fake_ctor));
         hook(
-            addr_of_mut!(ee::s07::OVERRIDE_00284C68),
-            fake_ctor,
-            prev_cell(fake_ctor),
-        );
-        hook(
-            addr_of_mut!(ee::s07::OVERRIDE_00287920),
+            0x0028_7920,
             fake_get_channel_volume,
             prev_cell(fake_get_channel_volume),
         );
-        hook(
-            addr_of_mut!(ee::s08::OVERRIDE_00295628),
-            fake_track_sound,
-            prev_cell(fake_track_sound),
-        );
+        hook(0x0029_5628, fake_track_sound, prev_cell(fake_track_sound));
         arm_generic(c);
         c.bus.write32(GATE, MAGIC);
     }

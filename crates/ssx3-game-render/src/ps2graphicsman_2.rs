@@ -728,7 +728,6 @@ mod tests {
     use crate::difftest::{DATA, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row
     /// `ps2graphicsman_2`).
@@ -901,41 +900,21 @@ mod tests {
     );
 
     fn hook_load_fakes() {
+        hook(0x0036_7150, fake_load_nb, prev_cell(fake_load_nb));
+        hook(0x0036_7260, fake_load_b, prev_cell(fake_load_b));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367150),
-            fake_load_nb,
-            prev_cell(fake_load_nb),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367260),
-            fake_load_b,
-            prev_cell(fake_load_b),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366CE0),
+            0x0036_6ce0,
             fake_load_vram_alloc,
             prev_cell(fake_load_vram_alloc),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366E90),
+            0x0036_6e90,
             fake_load_copy_to_temp,
             prev_cell(fake_load_copy_to_temp),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416CE0),
-            fake_load_strncpy,
-            prev_cell(fake_load_strncpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_load_new,
-            prev_cell(fake_load_new),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_load_memcopy,
-            prev_cell(fake_load_memcopy),
-        );
+        hook(0x0041_6ce0, fake_load_strncpy, prev_cell(fake_load_strncpy));
+        hook(0x0031_7e30, fake_load_new, prev_cell(fake_load_new));
+        hook(0x003e_6574, fake_load_memcopy, prev_cell(fake_load_memcopy));
     }
 
     fn old_load(c: &mut Cpu) {
@@ -1225,26 +1204,10 @@ mod tests {
     });
 
     fn hook_gtn_fakes() {
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004165A8),
-            fake_gtn_strcmp,
-            prev_cell(fake_gtn_strcmp),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-            fake_gtn_strcpy,
-            prev_cell(fake_gtn_strcpy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B3900),
-            fake_gtn_shps,
-            prev_cell(fake_gtn_shps),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003673D0),
-            fake_gtn_vtable,
-            prev_cell(fake_gtn_vtable),
-        );
+        hook(0x0041_65a8, fake_gtn_strcmp, prev_cell(fake_gtn_strcmp));
+        hook(0x0041_66f4, fake_gtn_strcpy, prev_cell(fake_gtn_strcpy));
+        hook(0x003b_3900, fake_gtn_shps, prev_cell(fake_gtn_shps));
+        hook(0x0036_73d0, fake_gtn_vtable, prev_cell(fake_gtn_vtable));
     }
 
     fn old_gtn(c: &mut Cpu) {
@@ -1382,11 +1345,7 @@ mod tests {
     });
 
     fn hook_init_fakes() {
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00365E40),
-            fake_init_vh,
-            prev_cell(fake_init_vh),
-        );
+        hook(0x0036_5e40, fake_init_vh, prev_cell(fake_init_vh));
     }
 
     fn old_init(c: &mut Cpu) {

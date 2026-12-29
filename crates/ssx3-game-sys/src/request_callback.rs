@@ -67,7 +67,6 @@ mod tests {
     use crate::difftest::{DATA, RA as CALLER, SP as STACK, fakes, fill};
     use crate::ssx3_ee::s14;
     use ssx3_ee_rt::cpu::reg::{A0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6d_0000;
     const MAGIC: u32 = 0x3dcf_7081;
@@ -138,11 +137,7 @@ mod tests {
             assert_eq!(c.bus.read32(LOG + 0x160) != 0, done);
             log(c, RESULT_LOG);
         }
-        fakes::hook(
-            addr_of_mut!(s14::OVERRIDE_003E0170),
-            fake_on_read,
-            fakes::prev_cell(fake_on_read),
-        );
+        fakes::hook(0x003e_0170, fake_on_read, fakes::prev_cell(fake_on_read));
         fakes::boundary_mapped(
             |c| run(c, s14::f_003dcf70__generated),
             |c| run(c, a_set_callback),

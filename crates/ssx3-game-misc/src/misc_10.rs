@@ -853,7 +853,6 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::{GP_WSCRIPT_MAN, WScriptMan};
-    use std::ptr::addr_of_mut;
 
     const WOFA_DIRECTORY_GP: u32 = 0x16c8;
     /// `TheWScriptMan->Inst` (written raw by the fixture; half the seeds adopt the manager).
@@ -1318,85 +1317,57 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FEE8),
+                0x0011_fee8,
                 fake_get_sub_state,
                 prev_cell(fake_get_sub_state),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+                0x0011_fe98,
                 fake_get_main_state,
                 prev_cell(fake_get_main_state),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00116120),
+                0x0011_6120,
                 fake_check_reset_path,
                 prev_cell(fake_check_reset_path),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_001135B8),
+                0x0011_35b8,
                 fake_air_predictor_prime,
                 prev_cell(fake_air_predictor_prime),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010EB30),
+                0x0010_eb30,
                 fake_start_wipeout,
                 prev_cell(fake_start_wipeout),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00108388),
+                0x0010_8388,
                 fake_play_bump_anim,
                 prev_cell(fake_play_bump_anim),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010C1D0),
+                0x0010_c1d0,
                 fake_roll_skip_tricks,
                 prev_cell(fake_roll_skip_tricks),
             );
+            hook(0x0014_0c70, fake_pulse_rumble, prev_cell(fake_pulse_rumble));
+            hook(0x0014_08f0, fake_get_position, prev_cell(fake_get_position));
+            hook(0x0014_0910, fake_get_velocity, prev_cell(fake_get_velocity));
+            hook(0x0031_1ae8, fake_anim_layer, prev_cell(fake_anim_layer));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140C70),
-                fake_pulse_rumble,
-                prev_cell(fake_pulse_rumble),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001408F0),
-                fake_get_position,
-                prev_cell(fake_get_position),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00140910),
-                fake_get_velocity,
-                prev_cell(fake_get_velocity),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311AE8),
-                fake_anim_layer,
-                prev_cell(fake_anim_layer),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317810),
+                0x0031_7810,
                 fake_rand_next_game,
                 prev_cell(fake_rand_next_game),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FAE38),
+                0x002f_ae38,
                 fake_attach_modifier,
                 prev_cell(fake_attach_modifier),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc_named,
-                prev_cell(fake_alloc_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00341AA0),
-                fake_anim_ctor,
-                prev_cell(fake_anim_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
+            hook(0x0031_7d70, fake_alloc_named, prev_cell(fake_alloc_named));
+            hook(0x0034_1aa0, fake_anim_ctor, prev_cell(fake_anim_ctor));
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
         });
         c.bus.write32(GATE, MAGIC);
     }

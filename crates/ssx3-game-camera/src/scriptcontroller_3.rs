@@ -673,47 +673,43 @@ mod tests {
     /// machine.
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_00169418),
+            0x0016_9418,
             fake_script_camera_algo_ctor,
             prev_cell(fake_script_camera_algo_ctor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015FFF0),
+            0x0015_fff0,
             fake_camera_wobble_init,
             prev_cell(fake_camera_wobble_init),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00160228),
+            0x0016_0228,
             fake_camera_wobble_get_offset,
             prev_cell(fake_camera_wobble_get_offset),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001603F0),
+            0x0016_03f0,
             fake_camera_wobble_phase,
             prev_cell(fake_camera_wobble_phase),
         );
+        hook(0x0031_be50, fake_math_sin_cos, prev_cell(fake_math_sin_cos));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-            fake_math_sin_cos,
-            prev_cell(fake_math_sin_cos),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031B748),
+            0x0031_b748,
             fake_mat4_to_pos_quat,
             prev_cell(fake_mat4_to_pos_quat),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            0x0031_7e50,
             fake_builtin_delete,
             prev_cell(fake_builtin_delete),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016AD98),
+            0x0016_ad98,
             fake_algorithmic_reset_impl,
             prev_cell(fake_algorithmic_reset_impl),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016B180),
+            0x0016_b180,
             fake_algorithmic_update_impl,
             prev_cell(fake_algorithmic_update_impl),
         );

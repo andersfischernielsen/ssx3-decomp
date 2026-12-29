@@ -405,16 +405,8 @@ mod tests {
     const LOAD_TRIGGERS: u32 = 8;
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-            fake_sincos,
-            prev_cell(fake_sincos),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C170),
-            fake_load_file,
-            prev_cell(fake_load_file),
-        );
+        hook(0x0031_be50, fake_sincos, prev_cell(fake_sincos));
+        hook(0x0016_c170, fake_load_file, prev_cell(fake_load_file));
         c.bus.write32(GATE, MAGIC);
     }
 

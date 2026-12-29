@@ -1019,39 +1019,26 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0022_6610, fake_cast_int, prev_cell(fake_cast_int));
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00226610),
-                fake_cast_int,
-                prev_cell(fake_cast_int),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030BA80),
+                0x0030_ba80,
                 fake_collected_count,
                 prev_cell(fake_collected_count),
             );
+            hook(0x0030_a6d8, fake_jump_to_task, prev_cell(fake_jump_to_task));
+            hook(0x0030_a700, fake_goto_task, prev_cell(fake_goto_task));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A6D8),
-                fake_jump_to_task,
-                prev_cell(fake_jump_to_task),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A700),
-                fake_goto_task,
-                prev_cell(fake_goto_task),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030A728),
+                0x0030_a728,
                 fake_process_command,
                 prev_cell(fake_process_command),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00303D90),
+                0x0030_3d90,
                 fake_game_mode_matches,
                 prev_cell(fake_game_mode_matches),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00303E60),
+                0x0030_3e60,
                 fake_event_matches,
                 prev_cell(fake_event_matches),
             );

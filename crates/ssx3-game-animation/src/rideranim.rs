@@ -1768,8 +1768,8 @@ mod tests {
             /// Hook the fakes into their override slots (once per process) and gate them on
             /// for this machine.
             fn arm(c: &mut Cpu) {
-                let slots: Vec<(*mut fn(&mut Cpu), fn(&mut Cpu))> = vec![$((
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                let slots: Vec<(u32, fn(&mut Cpu))> = vec![$((
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name as fn(&mut Cpu),
                 )),*];
                 for (slot, f) in slots {
@@ -2727,8 +2727,8 @@ mod tests {
 
             /// Hook the second list's fakes into their override slots (once per process).
             fn arm2(c: &mut Cpu) {
-                let slots: Vec<(*mut fn(&mut Cpu), fn(&mut Cpu))> = vec![$((
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                let slots: Vec<(u32, fn(&mut Cpu))> = vec![$((
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name as fn(&mut Cpu),
                 )),*];
                 for (slot, f) in slots {

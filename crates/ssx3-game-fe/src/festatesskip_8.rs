@@ -1529,7 +1529,6 @@ mod update_tests {
     use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::wscript_state::WScriptMan;
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x01b4_0000;
     const GATE: u32 = 0x01b4_f000;
@@ -1736,7 +1735,7 @@ mod update_tests {
 
     macro_rules! hook_all {
         ($(($slot:path, $fake:ident)),* $(,)?) => {
-            $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+            $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
         };
     }
 

@@ -996,44 +996,23 @@ mod tests {
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0035_5cb0, fake_add_particle, prev_cell(fake_add_particle));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00355CB0),
-                fake_add_particle,
-                prev_cell(fake_add_particle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003578A8),
+                0x0035_78a8,
                 fake_particle_ctor,
                 prev_cell(fake_particle_ctor),
             );
+            hook(0x0030_b9a0, fake_collect_item, prev_cell(fake_collect_item));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B9A0),
-                fake_collect_item,
-                prev_cell(fake_collect_item),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030B7F8),
+                0x0030_b7f8,
                 fake_deactivate_all,
                 prev_cell(fake_deactivate_all),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022D6C8),
-                fake_event_begin,
-                prev_cell(fake_event_begin),
-            );
+            hook(0x0022_d6c8, fake_event_begin, prev_cell(fake_event_begin));
         });
     }
 

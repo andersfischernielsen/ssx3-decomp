@@ -814,7 +814,7 @@ mod tests {
             )*
             fn arm(c: &mut Cpu) {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     $name,
                     prev_cell($name),
                 );)*
@@ -1003,7 +1003,7 @@ mod tests {
             )*
             fn arm_value_leaves() {
                 $(hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s13::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::s13::$slot)),
                     $name,
                     prev_cell($name),
                 );)*

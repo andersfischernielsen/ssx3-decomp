@@ -106,7 +106,6 @@ mod tests {
     use fakes::{fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f240;
     const MAGIC: u32 = 0x6e13_0015;
@@ -243,11 +242,7 @@ mod tests {
                 },
             );
         }
-        hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003953B0),
-            get_parameters,
-            prev_cell(get_parameters),
-        );
+        hook(0x0039_53b0, get_parameters, prev_cell(get_parameters));
     }
 
     fn record_outcome(c: &mut Cpu, implementation: GuestFn) {

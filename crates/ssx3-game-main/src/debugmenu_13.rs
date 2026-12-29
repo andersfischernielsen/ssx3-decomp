@@ -499,24 +499,19 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CA280),
+                0x002c_a280,
                 fake_menu_item_ctor,
                 prev_cell(fake_menu_item_ctor),
             );
+            hook(0x002c_aa80, fake_menu_ctor, prev_cell(fake_menu_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA80),
-                fake_menu_ctor,
-                prev_cell(fake_menu_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002501E8),
+                0x0025_01e8,
                 fake_avalanche_menu_ctor,
                 prev_cell(fake_avalanche_menu_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00250AE0),
+                0x0025_0ae0,
                 fake_avalanche_menu_ctor_flags,
                 prev_cell(fake_avalanche_menu_ctor_flags),
             );

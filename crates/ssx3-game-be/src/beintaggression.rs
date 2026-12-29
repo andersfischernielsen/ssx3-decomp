@@ -740,33 +740,29 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0014_a0e0, fake_get_profile, prev_cell(fake_get_profile));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
-                fake_get_profile,
-                prev_cell(fake_get_profile),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_character,
                 prev_cell(fake_get_character),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_001448D8),
+                0x0014_48d8,
                 fake_new_race_get_instance,
                 prev_cell(fake_new_race_get_instance),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145750),
+                0x0014_5750,
                 fake_get_peak_rival_character,
                 prev_cell(fake_get_peak_rival_character),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E2A08),
+                0x001e_2a08,
                 fake_message_center,
                 prev_cell(fake_message_center),
             );
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );

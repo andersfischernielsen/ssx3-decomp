@@ -922,7 +922,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintecon_2`).
@@ -1261,83 +1260,71 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0015_1a88, fake_bolt_map, prev_cell(fake_bolt_map));
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151A88),
-            fake_bolt_map,
-            prev_cell(fake_bolt_map),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001519E0),
+            0x0015_19e0,
             fake_reset_rivalries,
             prev_cell(fake_reset_rivalries),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150558),
+            0x0015_0558,
             fake_init_default_tricks,
             prev_cell(fake_init_default_tricks),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001513B8),
+            0x0015_13b8,
             fake_apply_default_bolts,
             prev_cell(fake_apply_default_bolts),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D998),
+            0x0014_d998,
             fake_get_char_bolts,
             prev_cell(fake_get_char_bolts),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D988),
+            0x0014_d988,
             fake_get_char_bolt_count,
             prev_cell(fake_get_char_bolt_count),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            0x0031_7e30,
             fake_operator_new_named,
             prev_cell(fake_operator_new_named),
         );
+        hook(0x0014_bdb8, fake_get_db, prev_cell(fake_get_db));
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014BDB8),
-            fake_get_db,
-            prev_cell(fake_get_db),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014D448),
+            0x0014_d448,
             fake_find_bolt_index,
             prev_cell(fake_find_bolt_index),
         );
+        hook(0x0015_1c90, fake_set_equipped, prev_cell(fake_set_equipped));
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151C90),
-            fake_set_equipped,
-            prev_cell(fake_set_equipped),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151EF0),
+            0x0015_1ef0,
             fake_apply_dependencies,
             prev_cell(fake_apply_dependencies),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00150E50),
+            0x0015_0e50,
             fake_get_attribute_cost,
             prev_cell(fake_get_attribute_cost),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147F78),
+            0x0014_7f78,
             fake_char_get_instance,
             prev_cell(fake_char_get_instance),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
+            0x0014_dc80,
             fake_get_be_instance,
             prev_cell(fake_get_be_instance),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+            0x0014_dd58,
             fake_get_be_interface,
             prev_cell(fake_get_be_interface),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145630),
+            0x0014_5630,
             fake_get_special_event_score,
             prev_cell(fake_get_special_event_score),
         );

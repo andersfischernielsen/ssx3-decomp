@@ -140,7 +140,6 @@ mod tests {
     use crate::difftest::{DATA, RA as CALLER, SP as STACK, elf_image, fakes};
     use crate::ssx3_ee::{s12, s13};
     use ssx3_ee_rt::cpu::reg::{RA, SP, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6c_0000;
     const MAGIC: u32 = 0x3769_3853;
@@ -217,7 +216,7 @@ mod tests {
                 callee(c, $target);
             })*
             fn hook_fakes() {
-                $(fakes::hook(addr_of_mut!($shard::$slot), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)), $name, fakes::prev_cell($name));)*
             }
         };
     }

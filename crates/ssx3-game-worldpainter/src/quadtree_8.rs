@@ -1103,42 +1103,29 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C51D0),
+                0x002c_51d0,
                 fake_get_port_error,
                 prev_cell(fake_get_port_error),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C5320),
+                0x002c_5320,
                 fake_get_free_space_for_port,
                 prev_cell(fake_get_free_space_for_port),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2540),
+                0x002c_2540,
                 fake_ustr_from_ascii,
                 prev_cell(fake_ustr_from_ascii),
             );
+            hook(0x002c_26d0, fake_ustr_sprintf, prev_cell(fake_ustr_sprintf));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C26D0),
-                fake_ustr_sprintf,
-                prev_cell(fake_ustr_sprintf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C2580),
+                0x002c_2580,
                 fake_ustr_to_ascii,
                 prev_cell(fake_ustr_to_ascii),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
-                fake_strcpy,
-                prev_cell(fake_strcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-                fake_str_hash,
-                prev_cell(fake_str_hash),
-            );
+            hook(0x0041_66f4, fake_strcpy, prev_cell(fake_strcpy));
+            hook(0x0031_7670, fake_str_hash, prev_cell(fake_str_hash));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -1625,10 +1612,13 @@ mod tests {
     fn arm_set_state(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             macro_rules! h {
                 ($slot:expr, $f:ident) => {
-                    hook(addr_of_mut!($slot), $f, prev_cell($f));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!($slot)),
+                        $f,
+                        prev_cell($f),
+                    );
                 };
             }
             h!(ssx3_ee::s15::OVERRIDE_00417828, fake_mc_sprintf);
@@ -1657,7 +1647,7 @@ mod tests {
         static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
             std::sync::OnceLock::new();
         TABLE
-            .get_or_init(|| ssx3_ee::FUNCTIONS.iter().copied().collect())
+            .get_or_init(|| ssx3_game_base::ports::ranges().iter().copied().collect())
             .as_slice()
     }
 

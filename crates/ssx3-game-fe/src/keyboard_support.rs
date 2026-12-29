@@ -290,7 +290,6 @@ mod tests {
     use crate::difftest::fakes::{Map, fall_back, hook};
     use crate::difftest::{self, DATA, fakes};
     use std::cell::{Cell, RefCell};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f050;
@@ -478,15 +477,15 @@ mod tests {
 
             fn install_fakes() {
                 $(
-                    hook(addr_of_mut!(ssx3_ee::$shard::$slot), $fake, &$previous);
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $fake, &$previous);
                 )*
                 hook(
-                    addr_of_mut!(ssx3_ee::s15::OVERRIDE_004166F4),
+                    0x0041_66f4,
                     fake_strcpy,
                     &PREVIOUS_STRCPY,
                 );
                 hook(
-                    addr_of_mut!(ssx3_ee::s15::OVERRIDE_004162D0),
+                    0x0041_62d0,
                     real_strcat,
                     &PREVIOUS_STRCAT,
                 );

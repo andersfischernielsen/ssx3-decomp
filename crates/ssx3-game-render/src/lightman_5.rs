@@ -209,7 +209,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, SP, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3880;
     const MAGIC: u32 = 0x5e47_0001;
@@ -271,26 +270,10 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F9C0),
-                fake_page_t4,
-                prev_cell(fake_page_t4),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038FC48),
-                fake_page_t8,
-                prev_cell(fake_page_t8),
-            );
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0038_f9c0, fake_page_t4, prev_cell(fake_page_t4));
+            hook(0x0038_fc48, fake_page_t8, prev_cell(fake_page_t8));
         });
     }
 

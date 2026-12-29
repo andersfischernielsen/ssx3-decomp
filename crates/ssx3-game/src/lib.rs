@@ -197,7 +197,7 @@ pub fn install() -> usize {
             _ => f,
         };
         assert!(
-            ssx3_ee::set_override(addr, f),
+            ssx3_game_base::ports::set(addr, f),
             "{name} ({addr:#x}) has no override slot: list it in crates/ssx3-game/overrides.txt and rerun recomp-ee"
         );
         n += 1;

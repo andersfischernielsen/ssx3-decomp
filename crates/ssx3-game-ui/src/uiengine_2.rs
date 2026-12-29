@@ -410,22 +410,13 @@ mod tests {
     fold_fake!(fold_sin_cos, ssx3_ee::s10::f_0031be50__generated);
 
     fn arm() {
-        use std::ptr::addr_of_mut;
+        hook(0x0039_8a60, fold_swap_words, prev_cell(fold_swap_words));
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00398A60),
-            fold_swap_words,
-            prev_cell(fold_swap_words),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FEB8),
+            0x0039_feb8,
             fold_apply_alignment,
             prev_cell(fold_apply_alignment),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-            fold_sin_cos,
-            prev_cell(fold_sin_cos),
-        );
+        hook(0x0031_be50, fold_sin_cos, prev_cell(fold_sin_cos));
     }
 
     /// The virtual calls (the size getter and the sprite drawer) are fake targets: the getter

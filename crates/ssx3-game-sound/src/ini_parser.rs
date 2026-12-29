@@ -520,8 +520,7 @@ mod tests {
             fn arm_game_bodies(c: &mut Cpu) {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| {
-                    use std::ptr::addr_of_mut;
-                    $(hook(addr_of_mut!($slot), $fake, prev_cell($fake));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));)*
                 });
                 c.bus.write32(GAME_GATE, GAME_MAGIC);
             }

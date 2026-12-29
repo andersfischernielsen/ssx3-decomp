@@ -991,33 +991,29 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
+        hook(0x0031_9cc8, fake_mem_report, prev_cell(fake_mem_report));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00319CC8),
-            fake_mem_report,
-            prev_cell(fake_mem_report),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4F28),
+            0x002e_4f28,
             fake_snow_box_dtor,
             prev_cell(fake_snow_box_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003546C8),
+            0x0035_46c8,
             fake_game_process_dtor,
             prev_cell(fake_game_process_dtor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E4F10),
+            0x002e_4f10,
             fake_snow_box_reset,
             prev_cell(fake_snow_box_reset),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+            0x0011_fe98,
             fake_rider_main_state,
             prev_cell(fake_rider_main_state),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E6C08),
+            0x002e_6c08,
             fake_update_points,
             prev_cell(fake_update_points),
         );

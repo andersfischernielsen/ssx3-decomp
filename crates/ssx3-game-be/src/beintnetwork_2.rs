@@ -535,32 +535,19 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0014_dc80, fake_get_be, prev_cell(fake_get_be));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_get_be,
-                prev_cell(fake_get_be),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_get_interface,
                 prev_cell(fake_get_interface),
             );
+            hook(0x0015_1600, fake_init_profile, prev_cell(fake_init_profile));
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00151600),
-                fake_init_profile,
-                prev_cell(fake_init_profile),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00156810),
+                0x0015_6810,
                 fake_reset_rivalries,
                 prev_cell(fake_reset_rivalries),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0015BB08),
-                fake_discard,
-                prev_cell(fake_discard),
-            );
+            hook(0x0015_bb08, fake_discard, prev_cell(fake_discard));
         });
     }
 

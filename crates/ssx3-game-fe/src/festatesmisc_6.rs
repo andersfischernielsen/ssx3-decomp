@@ -2014,7 +2014,6 @@ mod tests {
     use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::wscript_state::WScriptMan;
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 6).
     const DATA: u32 = 0x0174_0000;
@@ -2148,7 +2147,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };

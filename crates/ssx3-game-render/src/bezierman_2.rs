@@ -625,7 +625,6 @@ mod tests {
     use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const SEEDS: u32 = 240;
     /// This module's fake gate word and its magic.
@@ -702,7 +701,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $( hook(addr_of_mut!(ssx3_ee::s12::$slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s12::$slot)), $name, prev_cell($name)); )*
             }
         };
     }

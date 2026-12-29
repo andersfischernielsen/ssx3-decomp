@@ -616,29 +616,20 @@ mod tests {
     }
 
     fn arm() {
-        use std::ptr::addr_of_mut;
         hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADE88),
+            0x002a_de88,
             fake_sound_manager_ref_ctor,
             prev_cell(fake_sound_manager_ref_ctor),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002ADEE8),
+            0x002a_dee8,
             fake_sound_manager_ref_dtor,
             prev_cell(fake_sound_manager_ref_dtor),
         );
+        hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_operator_new,
-            prev_cell(fake_operator_new),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            0x0031_7e50,
             fake_builtin_delete,
             prev_cell(fake_builtin_delete),
         );

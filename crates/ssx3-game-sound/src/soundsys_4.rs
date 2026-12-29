@@ -1117,7 +1117,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 static ARMED: std::sync::Once = std::sync::Once::new();
                 ARMED.call_once(|| {
-                    $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                    $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 });
                 c.bus.write32(GATE, MAGIC);
             }

@@ -4247,7 +4247,7 @@ mod tests {
     fn arm(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
             )*};
         }
         hooks! {
@@ -4636,13 +4636,9 @@ mod tests {
 
     /// The fakes of the callees of this list (`SetMode`, `RequestCardInfo`), hooked once.
     fn arm_extra(c: &mut Cpu) {
+        hook(0x0023_d570, fake_set_mode, prev_cell(fake_set_mode));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023D570),
-            fake_set_mode,
-            prev_cell(fake_set_mode),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023FB20),
+            0x0023_fb20,
             fake_request_card_info,
             prev_cell(fake_request_card_info),
         );
@@ -5231,7 +5227,7 @@ mod tests {
     fn arm_z(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
             )*};
         }
         hooks! {
@@ -5897,7 +5893,7 @@ mod tests {
         ($(($addr:literal, $slot:ident, $gen:ident, $fake:ident)),* $(,)?) => {
             $( gated!($fake, $addr, ssx3_ee::s06::$gen); )*
             fn arm_handlers() {
-                $( hook(std::ptr::addr_of_mut!(ssx3_ee::s06::$slot), $fake, prev_cell($fake)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s06::$slot)), $fake, prev_cell($fake)); )*
             }
         };
     }
@@ -5962,7 +5958,7 @@ mod tests {
     fn arm_n(c: &mut Cpu) {
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
             )*};
         }
         hooks! {
@@ -6443,19 +6439,11 @@ mod tests {
 
     /// The fakes of the callees of this list, hooked once.
     fn arm_q(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_0023FB58),
-            fake_reset,
-            prev_cell(fake_reset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_002410D0),
-            fake_clamp,
-            prev_cell(fake_clamp),
-        );
+        hook(0x0023_fb58, fake_reset, prev_cell(fake_reset));
+        hook(0x0024_10d0, fake_clamp, prev_cell(fake_clamp));
         macro_rules! hooks {
             ($(($slot:path, $fake:ident)),* $(,)?) => {$(
-                hook(std::ptr::addr_of_mut!($slot), $fake, prev_cell($fake));
+                hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, prev_cell($fake));
             )*};
         }
         hooks! {

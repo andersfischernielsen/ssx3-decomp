@@ -735,43 +735,35 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0031_7d70, fake_ea_alloc, prev_cell(fake_ea_alloc));
+        hook(0x003e_b6d8, fake_tag_find, prev_cell(fake_tag_find));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_ea_alloc,
-            prev_cell(fake_ea_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EB6D8),
-            fake_tag_find,
-            prev_cell(fake_tag_find),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003ECF30),
+            0x003e_cf30,
             fake_tag_get_number,
             prev_cell(fake_tag_get_number),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8F08),
+            0x003e_8f08,
             fake_lobby_api_status,
             prev_cell(fake_lobby_api_status),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8688),
+            0x003e_8688,
             fake_lobby_api_destroy_list,
             prev_cell(fake_lobby_api_destroy_list),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025F338),
+            0x0025_f338,
             fake_lobby_man_get_rank_list_count,
             prev_cell(fake_lobby_man_get_rank_list_count),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00259A60),
+            0x0025_9a60,
             fake_lobby_man_on_rank_list_changed,
             prev_cell(fake_lobby_man_on_rank_list_changed),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025E420),
+            0x0025_e420,
             fake_lobby_man_send_snapshot,
             prev_cell(fake_lobby_man_send_snapshot),
         );

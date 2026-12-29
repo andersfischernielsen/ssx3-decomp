@@ -422,11 +422,7 @@ mod tests {
     // of the sole guest call. (The rider stays untyped: the journals lie inside its block.)
     #[test]
     fn rider_rotate_around_axis_boundary() {
-        fakes::hook(
-            std::ptr::addr_of_mut!(s00::OVERRIDE_0011E098),
-            matrix_call,
-            fakes::prev_cell(matrix_call),
-        );
+        fakes::hook(0x0011_e098, matrix_call, fakes::prev_cell(matrix_call));
         fakes::boundary_mapped(
             |c| run(c, s00::f_0011dfe0__generated),
             |c| run(c, a_rider_rotate_around_axis),

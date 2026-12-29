@@ -526,7 +526,6 @@ mod tests {
     use crate::difftest::{self, DATA, GAME_GP, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f034;
@@ -647,7 +646,7 @@ mod tests {
                 }
             )*
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, &$previous);)*
             }
         };
     }
@@ -941,26 +940,10 @@ mod tests {
         difftest::elf_image(c);
         fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         install_fakes();
-        fakes::hook(
-            addr_of_mut!(ee::s03::OVERRIDE_0019F3E8),
-            transform_old,
-            &PREV_TRANSFORM,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s03::OVERRIDE_0019F548),
-            board_transform_old,
-            &PREV_BOARD_TRANSFORM,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_0031BE50),
-            sin_cos_old,
-            &PREV_SIN_COS,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s01::OVERRIDE_0015E050),
-            camera_old,
-            &PREV_CAMERA,
-        );
+        fakes::hook(0x0019_f3e8, transform_old, &PREV_TRANSFORM);
+        fakes::hook(0x0019_f548, board_transform_old, &PREV_BOARD_TRANSFORM);
+        fakes::hook(0x0031_be50, sin_cos_old, &PREV_SIN_COS);
+        fakes::hook(0x0015_e050, camera_old, &PREV_CAMERA);
         c.pc = entry;
         for offset in (0..0x4000).step_by(4) {
             c.bus.write32(BASE + offset, 0);

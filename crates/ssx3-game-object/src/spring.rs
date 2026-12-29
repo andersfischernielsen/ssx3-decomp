@@ -603,13 +603,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_operator_new,
-            prev_cell(fake_operator_new),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354C08),
+            0x0035_4c08,
             fake_process_list_add,
             prev_cell(fake_process_list_add),
         );

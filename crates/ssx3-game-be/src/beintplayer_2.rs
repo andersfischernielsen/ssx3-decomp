@@ -856,7 +856,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
     /// `beintplayer_2`).
@@ -1092,96 +1091,24 @@ mod tests {
     getter_fake!(fake_get_attrib2, 6u32, ssx3_ee::s01::f_001485b0__generated);
 
     fn arm() {
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
-            fake_profile,
-            prev_cell(fake_profile),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
-            fake_character,
-            prev_cell(fake_character),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147798),
-            fake_slot,
-            prev_cell(fake_slot),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001483A0),
-            fake_set_attrib0,
-            prev_cell(fake_set_attrib0),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148470),
-            fake_set_attrib1,
-            prev_cell(fake_set_attrib1),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148540),
-            fake_set_attrib2,
-            prev_cell(fake_set_attrib2),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148610),
-            fake_set_attrib3,
-            prev_cell(fake_set_attrib3),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001486E0),
-            fake_set_attrib4,
-            prev_cell(fake_set_attrib4),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001487B0),
-            fake_set_attrib5,
-            prev_cell(fake_set_attrib5),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148880),
-            fake_set_attrib6,
-            prev_cell(fake_set_attrib6),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001484E0),
-            fake_get_attrib1,
-            prev_cell(fake_get_attrib1),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148680),
-            fake_get_attrib3,
-            prev_cell(fake_get_attrib3),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148410),
-            fake_get_attrib0,
-            prev_cell(fake_get_attrib0),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148750),
-            fake_get_attrib4,
-            prev_cell(fake_get_attrib4),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_00148820),
-            fake_get_attrib5,
-            prev_cell(fake_get_attrib5),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001488F0),
-            fake_get_attrib6,
-            prev_cell(fake_get_attrib6),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s01::OVERRIDE_001485B0),
-            fake_get_attrib2,
-            prev_cell(fake_get_attrib2),
-        );
+        hook(0x0014_a0e0, fake_profile, prev_cell(fake_profile));
+        hook(0x0014_a080, fake_character, prev_cell(fake_character));
+        hook(0x0014_7798, fake_slot, prev_cell(fake_slot));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0014_83a0, fake_set_attrib0, prev_cell(fake_set_attrib0));
+        hook(0x0014_8470, fake_set_attrib1, prev_cell(fake_set_attrib1));
+        hook(0x0014_8540, fake_set_attrib2, prev_cell(fake_set_attrib2));
+        hook(0x0014_8610, fake_set_attrib3, prev_cell(fake_set_attrib3));
+        hook(0x0014_86e0, fake_set_attrib4, prev_cell(fake_set_attrib4));
+        hook(0x0014_87b0, fake_set_attrib5, prev_cell(fake_set_attrib5));
+        hook(0x0014_8880, fake_set_attrib6, prev_cell(fake_set_attrib6));
+        hook(0x0014_84e0, fake_get_attrib1, prev_cell(fake_get_attrib1));
+        hook(0x0014_8680, fake_get_attrib3, prev_cell(fake_get_attrib3));
+        hook(0x0014_8410, fake_get_attrib0, prev_cell(fake_get_attrib0));
+        hook(0x0014_8750, fake_get_attrib4, prev_cell(fake_get_attrib4));
+        hook(0x0014_8820, fake_get_attrib5, prev_cell(fake_get_attrib5));
+        hook(0x0014_88f0, fake_get_attrib6, prev_cell(fake_get_attrib6));
+        hook(0x0014_85b0, fake_get_attrib2, prev_cell(fake_get_attrib2));
     }
 
     macro_rules! pair_v0 {

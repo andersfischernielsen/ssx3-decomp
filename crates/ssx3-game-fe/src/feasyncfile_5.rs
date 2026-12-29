@@ -3555,7 +3555,6 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 5).
     const DATA: u32 = 0x0110_0000;
@@ -3645,7 +3644,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -5581,7 +5580,6 @@ mod chat_tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::ptr::addr_of_mut;
 
     const BASE: u32 = 0x011d_0000;
     const GATE: u32 = BASE + 0xf000;
@@ -5738,7 +5736,7 @@ mod chat_tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!(ee::$m::$slot), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$m::$slot)), $name, fakes::prev_cell($name));)*
             }
         };
     }
@@ -5755,7 +5753,7 @@ mod chat_tests {
             )*
 
             fn install_folds() {
-                $(fakes::hook(addr_of_mut!(ee::$m::$slot), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$m::$slot)), $name, fakes::prev_cell($name));)*
             }
         };
     }
@@ -6083,16 +6081,8 @@ mod chat_tests {
     fn install() {
         install_fakes();
         install_folds();
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E30),
-            hook_new,
-            fakes::prev_cell(hook_new),
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E98),
-            hook_free,
-            fakes::prev_cell(hook_free),
-        );
+        fakes::hook(0x0031_7e30, hook_new, fakes::prev_cell(hook_new));
+        fakes::hook(0x0031_7e98, hook_free, fakes::prev_cell(hook_free));
     }
 
     fn miss(c: &mut Cpu, target: u32) {

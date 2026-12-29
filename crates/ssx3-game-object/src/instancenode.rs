@@ -852,28 +852,24 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
+        hook(0x0031_7d70, fake_cmem_alloc, prev_cell(fake_cmem_alloc));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_cmem_alloc,
-            prev_cell(fake_cmem_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_003506D8),
+            0x0035_06d8,
             fake_dead_node_ctor,
             prev_cell(fake_dead_node_ctor),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D19B8),
+            0x002d_19b8,
             fake_obj_trigger_hook,
             prev_cell(fake_obj_trigger_hook),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1A78),
+            0x002d_1a78,
             fake_run_obj_script0_hook,
             prev_cell(fake_run_obj_script0_hook),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1A30),
+            0x002d_1a30,
             fake_run_obj_script3_hook,
             prev_cell(fake_run_obj_script3_hook),
         );

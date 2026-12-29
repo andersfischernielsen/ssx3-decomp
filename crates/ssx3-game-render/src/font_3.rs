@@ -434,7 +434,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `font_3`).
     const GATE: u32 = DATA + 0x3770;
@@ -535,23 +534,15 @@ mod tests {
     }
 
     fn install_fakes() {
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+        hook(0x0031_7930, fake_rand, prev_cell(fake_rand));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317930),
-            fake_rand,
-            prev_cell(fake_rand),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F300),
+            0x0038_f300,
             fake_spr_stream_set_mode,
             prev_cell(fake_spr_stream_set_mode),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392DF0),
+            0x0039_2df0,
             fake_build_sine_table,
             prev_cell(fake_build_sine_table),
         );

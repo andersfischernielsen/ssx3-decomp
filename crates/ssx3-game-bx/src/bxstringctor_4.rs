@@ -427,19 +427,14 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0031_7d70, fake_mem_alloc, prev_cell(fake_mem_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_mem_alloc,
-                prev_cell(fake_mem_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00264E50),
+                0x0026_4e50,
                 fake_send_character_msg,
                 prev_cell(fake_send_character_msg),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026AFB8),
+                0x0026_afb8,
                 fake_find_near_ai_paths,
                 prev_cell(fake_find_near_ai_paths),
             );

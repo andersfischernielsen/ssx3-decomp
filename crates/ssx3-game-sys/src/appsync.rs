@@ -313,21 +313,9 @@ mod tests {
         gated(c, &SIGNAL_PREV, ee::s10::f_0031ab10__generated, SIGNAL_FN);
     }
     fn install_fakes() {
-        hook(
-            std::ptr::addr_of_mut!(ee::s05::OVERRIDE_00227F58),
-            fake_timer,
-            &TIMER_PREV,
-        );
-        hook(
-            std::ptr::addr_of_mut!(ee::s10::OVERRIDE_0031AAC8),
-            fake_sync,
-            &SYNC_PREV,
-        );
-        hook(
-            std::ptr::addr_of_mut!(ee::s10::OVERRIDE_0031AB10),
-            fake_signal,
-            &SIGNAL_PREV,
-        );
+        hook(0x0022_7f58, fake_timer, &TIMER_PREV);
+        hook(0x0031_aac8, fake_sync, &SYNC_PREV);
+        hook(0x0031_ab10, fake_signal, &SIGNAL_PREV);
     }
 
     /// `this` adjustments of the slots: none, small, negative, large, the 16-bit minimum.

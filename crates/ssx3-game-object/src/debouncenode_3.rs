@@ -939,67 +939,50 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BD8),
+                0x002d_1bd8,
                 fake_world_get_instance,
                 prev_cell(fake_world_get_instance),
             );
+            hook(0x0031_7e30, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+            hook(0x0034_42e0, fake_group_reset, prev_cell(fake_group_reset));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ea_mem_free,
-                prev_cell(fake_ea_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003442E0),
-                fake_group_reset,
-                prev_cell(fake_group_reset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00344730),
+                0x0034_4730,
                 fake_set_mesh_frame,
                 prev_cell(fake_set_mesh_frame),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00344800),
+                0x0034_4800,
                 fake_group_free_meshes,
                 prev_cell(fake_group_free_meshes),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00344AA0),
+                0x0034_4aa0,
                 fake_build_matrices,
                 prev_cell(fake_build_matrices),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FB90),
+                0x0034_fb90,
                 fake_world_obj_ctor_2,
                 prev_cell(fake_world_obj_ctor_2),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351398),
+                0x0035_1398,
                 fake_intersect_set_source,
                 prev_cell(fake_intersect_set_source),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003513D0),
+                0x0035_13d0,
                 fake_intersect_clear,
                 prev_cell(fake_intersect_clear),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003612C0),
+                0x0036_12c0,
                 fake_intersect_reset_matrix,
                 prev_cell(fake_intersect_reset_matrix),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_mem_fill,
-                prev_cell(fake_mem_fill),
-            );
+            hook(0x003e_6448, fake_mem_fill, prev_cell(fake_mem_fill));
         });
         c.bus.write32(GATE, MAGIC);
     }

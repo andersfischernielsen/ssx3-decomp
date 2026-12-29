@@ -1204,7 +1204,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_27`).
     const GATE: u32 = DATA + 0x3a40;
@@ -1318,46 +1317,14 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
-                fake_update,
-                prev_cell(fake_update),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037DE88),
-                fake_clip,
-                prev_cell(fake_clip),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0036A2C0),
-                fake_set_world,
-                prev_cell(fake_set_world),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395C68),
-                fake_get_camera,
-                prev_cell(fake_get_camera),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F5148),
-                fake_light,
-                prev_cell(fake_light),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395000),
-                fake_find,
-                prev_cell(fake_find),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00364240),
-                fake_sort,
-                prev_cell(fake_sort),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362978),
-                fake_append,
-                prev_cell(fake_append),
-            );
+            hook(0x0037_d968, fake_update, prev_cell(fake_update));
+            hook(0x0037_de88, fake_clip, prev_cell(fake_clip));
+            hook(0x0036_a2c0, fake_set_world, prev_cell(fake_set_world));
+            hook(0x0039_5c68, fake_get_camera, prev_cell(fake_get_camera));
+            hook(0x002f_5148, fake_light, prev_cell(fake_light));
+            hook(0x0039_5000, fake_find, prev_cell(fake_find));
+            hook(0x0036_4240, fake_sort, prev_cell(fake_sort));
+            hook(0x0036_2978, fake_append, prev_cell(fake_append));
         });
     }
 

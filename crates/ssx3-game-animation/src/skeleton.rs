@@ -606,7 +606,6 @@ mod tests {
     use ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
     use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const MODEL: u32 = DATA + 0x65_0040;
@@ -996,11 +995,7 @@ mod tests {
             a_build_matrices(c);
             journal(c);
         }
-        fakes::hook(
-            addr_of_mut!(s10::OVERRIDE_00310120),
-            fake_build,
-            &PREV_BUILD,
-        );
+        fakes::hook(0x0031_0120, fake_build, &PREV_BUILD);
         fakes::boundary(old, typed, 64, &|c, seed| {
             model(c, seed, 0x0031_03f0);
             match seed % 8 {
@@ -1075,12 +1070,8 @@ mod tests {
             a_remove(c);
             journal(c);
         }
-        fakes::hook(addr_of_mut!(s10::OVERRIDE_00313C08), fake_free, &PREV_FREE);
-        fakes::hook(
-            addr_of_mut!(s10::OVERRIDE_00317E50),
-            fake_delete,
-            &PREV_DELETE,
-        );
+        fakes::hook(0x0031_3c08, fake_free, &PREV_FREE);
+        fakes::hook(0x0031_7e50, fake_delete, &PREV_DELETE);
         fakes::boundary(old, typed, 64, &|c, seed| {
             let shape = seed % 10;
             list(c, seed, 0x0031_45f8, shape == 3);

@@ -1388,56 +1388,20 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0025_91e8, fake_mem_alloc, prev_cell(fake_mem_alloc));
+        hook(0x0025_9210, fake_mem_free, prev_cell(fake_mem_free));
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+        hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+        hook(0x003e_e028, fake_list_grow, prev_cell(fake_list_grow));
+        hook(0x003e_ea48, fake_hash_string, prev_cell(fake_hash_string));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_002591E8),
-            fake_mem_alloc,
-            prev_cell(fake_mem_alloc),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s06::OVERRIDE_00259210),
-            fake_mem_free,
-            prev_cell(fake_mem_free),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-            fake_memcpy,
-            prev_cell(fake_memcpy),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE028),
-            fake_list_grow,
-            prev_cell(fake_list_grow),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EEA48),
-            fake_hash_string,
-            prev_cell(fake_hash_string),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE900),
+            0x003e_e900,
             fake_hash_grow_pool,
             prev_cell(fake_hash_grow_pool),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EF210),
-            fake_merge_sort,
-            prev_cell(fake_merge_sort),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE3E0),
-            fake_filter,
-            prev_cell(fake_filter),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EEAB8),
-            fake_compare,
-            prev_cell(fake_compare),
-        );
+        hook(0x003e_f210, fake_merge_sort, prev_cell(fake_merge_sort));
+        hook(0x003e_e3e0, fake_filter, prev_cell(fake_filter));
+        hook(0x003e_eab8, fake_compare, prev_cell(fake_compare));
         c.bus.write32(GATE, MAGIC);
     }
 

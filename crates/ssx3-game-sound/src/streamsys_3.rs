@@ -1306,94 +1306,49 @@ mod tests {
     }
 
     fn install() {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ee::s08::OVERRIDE_002ADE88),
+                0x002a_de88,
                 fake_csound_sys_ctor,
                 prev_cell(fake_csound_sys_ctor),
             );
             hook(
-                addr_of_mut!(ee::s07::OVERRIDE_0028B9B8),
+                0x0028_b9b8,
                 fake_bank_manager_ctor,
                 prev_cell(fake_bank_manager_ctor),
             );
             hook(
-                addr_of_mut!(ee::s08::OVERRIDE_002AA490),
+                0x002a_a490,
                 fake_stream_array_ctor,
                 prev_cell(fake_stream_array_ctor),
             );
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
             hook(
-                addr_of_mut!(ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ee::s10::OVERRIDE_00317D70),
+                0x0031_7d70,
                 fake_mem_man_alloc,
                 prev_cell(fake_mem_man_alloc),
             );
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
             hook(
-                addr_of_mut!(ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ee::s08::OVERRIDE_002AA7F0),
+                0x002a_a7f0,
                 fake_create_stream,
                 prev_cell(fake_create_stream),
             );
+            hook(0x002a_69a0, fake_crowd_ctor, prev_cell(fake_crowd_ctor));
+            hook(0x002b_28c0, fake_music_ctor, prev_cell(fake_music_ctor));
+            hook(0x002b_07f8, fake_speech_ctor, prev_cell(fake_speech_ctor));
             hook(
-                addr_of_mut!(ee::s08::OVERRIDE_002A69A0),
-                fake_crowd_ctor,
-                prev_cell(fake_crowd_ctor),
-            );
-            hook(
-                addr_of_mut!(ee::s08::OVERRIDE_002B28C0),
-                fake_music_ctor,
-                prev_cell(fake_music_ctor),
-            );
-            hook(
-                addr_of_mut!(ee::s08::OVERRIDE_002B07F8),
-                fake_speech_ctor,
-                prev_cell(fake_speech_ctor),
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003B7818),
+                0x003b_7818,
                 fake_sndstrm_create,
                 prev_cell(fake_sndstrm_create),
             );
-            hook(
-                addr_of_mut!(ee::s08::OVERRIDE_002A9C00),
-                fake_ctor_2,
-                prev_cell(fake_ctor_2),
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003B7D80),
-                fake_modify_hold,
-                prev_cell(fake_modify_hold),
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003B58A0),
-                fake_lock,
-                prev_cell(fake_lock),
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003B58D8),
-                fake_unlock,
-                prev_cell(fake_unlock),
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003B7FB8),
-                fake_pitch_mult,
-                prev_cell(fake_pitch_mult),
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003B80E0),
-                fake_time_mult,
-                prev_cell(fake_time_mult),
-            );
+            hook(0x002a_9c00, fake_ctor_2, prev_cell(fake_ctor_2));
+            hook(0x003b_7d80, fake_modify_hold, prev_cell(fake_modify_hold));
+            hook(0x003b_58a0, fake_lock, prev_cell(fake_lock));
+            hook(0x003b_58d8, fake_unlock, prev_cell(fake_unlock));
+            hook(0x003b_7fb8, fake_pitch_mult, prev_cell(fake_pitch_mult));
+            hook(0x003b_80e0, fake_time_mult, prev_cell(fake_time_mult));
         });
     }
 

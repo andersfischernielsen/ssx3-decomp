@@ -230,7 +230,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f200;
@@ -616,71 +615,19 @@ mod tests {
             difftest::adopt_stale::<bolt_file::BoltSlot>(c, slot);
             difftest::adopt_stale::<bolt_file::BoltTotals>(c, COUNTERS);
         }
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317F60),
-            composed_file_size,
-            &PREV_FILE_SIZE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_00416404),
-            fake_strchr,
-            &PREV_STRCHR,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s15::OVERRIDE_004166F4),
-            fake_strcpy,
-            &PREV_STRCPY,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E3208),
-            fake_open,
-            &PREV_OPEN,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E34E8),
-            fake_size,
-            &PREV_SIZE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E32F8),
-            fake_close,
-            &PREV_CLOSE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s03::OVERRIDE_0019D578),
-            fake_ensure,
-            &PREV_ENSURE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s03::OVERRIDE_0019D738),
-            fake_evict,
-            &PREV_EVICT,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s10::OVERRIDE_00317E30),
-            fake_allocate,
-            &PREV_ALLOCATE,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E5700),
-            fake_mutex_lock,
-            &PREV_MUTEX_LOCK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E5760),
-            fake_mutex_unlock,
-            &PREV_MUTEX_UNLOCK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003DF748),
-            fake_async_load,
-            &PREV_ASYNC_LOAD,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E1BB8),
-            fake_sync_load,
-            &PREV_SYNC_LOAD,
-        );
+        fakes::hook(0x0031_7f60, composed_file_size, &PREV_FILE_SIZE);
+        fakes::hook(0x0041_6404, fake_strchr, &PREV_STRCHR);
+        fakes::hook(0x0041_66f4, fake_strcpy, &PREV_STRCPY);
+        fakes::hook(0x003e_3208, fake_open, &PREV_OPEN);
+        fakes::hook(0x003e_34e8, fake_size, &PREV_SIZE);
+        fakes::hook(0x003e_32f8, fake_close, &PREV_CLOSE);
+        fakes::hook(0x0019_d578, fake_ensure, &PREV_ENSURE);
+        fakes::hook(0x0019_d738, fake_evict, &PREV_EVICT);
+        fakes::hook(0x0031_7e30, fake_allocate, &PREV_ALLOCATE);
+        fakes::hook(0x003e_5700, fake_mutex_lock, &PREV_MUTEX_LOCK);
+        fakes::hook(0x003e_5760, fake_mutex_unlock, &PREV_MUTEX_UNLOCK);
+        fakes::hook(0x003d_f748, fake_async_load, &PREV_ASYNC_LOAD);
+        fakes::hook(0x003e_1bb8, fake_sync_load, &PREV_SYNC_LOAD);
     }
 
     fn run(c: &mut Cpu, body: GuestFn, returns_value: bool) {
@@ -874,31 +821,11 @@ mod tests {
         if seed >= 64 {
             c.bus.write32(UNWIND_AT, (seed - 64) / 8);
         }
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B58A0),
-            fake_sound_lock,
-            &PREV_SOUND_LOCK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B58D8),
-            fake_sound_unlock,
-            &PREV_SOUND_UNLOCK,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003B7FB8),
-            fake_pitch,
-            &PREV_PITCH,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s14::OVERRIDE_003E4E98),
-            fake_ticks,
-            &PREV_TICKS,
-        );
-        fakes::hook(
-            addr_of_mut!(ee::s13::OVERRIDE_003AEE98),
-            composed_audio_pitch,
-            &PREV_AUDIO_PITCH,
-        );
+        fakes::hook(0x003b_58a0, fake_sound_lock, &PREV_SOUND_LOCK);
+        fakes::hook(0x003b_58d8, fake_sound_unlock, &PREV_SOUND_UNLOCK);
+        fakes::hook(0x003b_7fb8, fake_pitch, &PREV_PITCH);
+        fakes::hook(0x003e_4e98, fake_ticks, &PREV_TICKS);
+        fakes::hook(0x003a_ee98, composed_audio_pitch, &PREV_AUDIO_PITCH);
     }
 
     fn old_set_rate(c: &mut Cpu) {

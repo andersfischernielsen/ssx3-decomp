@@ -890,62 +890,41 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_6574, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x002f_ae38, fake_attach, prev_cell(fake_attach));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_002FAE38),
-                fake_attach,
-                prev_cell(fake_attach),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003421A0),
+                0x0034_21a0,
                 fake_anim_teeter_ctor,
                 prev_cell(fake_anim_teeter_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00342C08),
+                0x0034_2c08,
                 fake_debounce_ctor,
                 prev_cell(fake_debounce_ctor),
             );
+            hook(0x0035_1b40, fake_mesh_ctor, prev_cell(fake_mesh_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00351B40),
-                fake_mesh_ctor,
-                prev_cell(fake_mesh_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003578A8),
+                0x0035_78a8,
                 fake_particle_ctor,
                 prev_cell(fake_particle_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00350750),
+                0x0035_0750,
                 fake_deadfade_ctor,
                 prev_cell(fake_deadfade_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003506D8),
+                0x0035_06d8,
                 fake_dead_node_ctor,
                 prev_cell(fake_dead_node_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00350F60),
+                0x0035_0f60,
                 fake_restore_node_ctor,
                 prev_cell(fake_restore_node_ctor),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_00354808),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
+            hook(0x0035_4808, fake_delete, prev_cell(fake_delete));
         });
         c.bus.write32(GATE, MAGIC);
     }

@@ -462,7 +462,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_7`).
     const GATE: u32 = DATA + 0x2d90;
@@ -637,33 +636,21 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0036_2cc8, fake_reset_frame, prev_cell(fake_reset_frame));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00362CC8),
-            fake_reset_frame,
-            prev_cell(fake_reset_frame),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003660A8),
+            0x0036_60a8,
             fake_link_free_block,
             prev_cell(fake_link_free_block),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+            0x0031_7e30,
             fake_operator_new_named,
             prev_cell(fake_operator_new_named),
         );
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+        hook(0x003e_6574, fake_ea_mem_copy, prev_cell(fake_ea_mem_copy));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_ea_mem_copy,
-            prev_cell(fake_ea_mem_copy),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00390198),
+            0x0039_0198,
             fake_tex_man_swizzle_t8,
             prev_cell(fake_tex_man_swizzle_t8),
         );

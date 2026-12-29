@@ -828,14 +828,13 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229180),
+                0x0022_9180,
                 fake_crowd_man_2d_ctor,
                 prev_cell(fake_crowd_man_2d_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022E3B8),
+                0x0022_e3b8,
                 fake_game_view_man_ctor,
                 prev_cell(fake_game_view_man_ctor),
             );

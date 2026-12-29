@@ -1522,7 +1522,6 @@ mod tests {
     use crate::difftest::{self, GAME_GP, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const DATA: u32 = 0x0114_0000;
@@ -1747,7 +1746,7 @@ mod tests {
                 }
             )*
             fn install() {
-                $(fakes::hook(addr_of_mut!(ee::$shard::$slot), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, &$previous);)*
             }
         };
     }
@@ -2678,7 +2677,6 @@ mod n37_tests {
     use crate::difftest::{self, GAME_GP, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1};
-    use std::ptr::addr_of_mut;
 
     const BASE: u32 = 0x0118_0000;
     const GATE: u32 = BASE;
@@ -2757,7 +2755,7 @@ mod n37_tests {
             $(fakes_table!(@one $kind $name $shard $generated $target);)*
             fn install() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                     $name,
                     fakes::prev_cell($name),
                 );)*

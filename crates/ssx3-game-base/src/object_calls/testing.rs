@@ -342,7 +342,7 @@ macro_rules! scripted_callees {
             use $crate::difftest::fakes::{hook, prev_cell};
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook($crate::ports::named(stringify!($slot)), $name, prev_cell($name));)*
             });
         }
     };

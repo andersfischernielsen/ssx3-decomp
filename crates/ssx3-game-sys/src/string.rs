@@ -613,11 +613,7 @@ mod tests {
     fn cplus_type_matcher_boundary() {
         store_v0!(o, ssx3_ee::s15::f_00412928__generated);
         store_v0!(t, a_cplus_type_matcher);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00415260),
-            fake_rtti2,
-            prev_cell(fake_rtti2),
-        );
+        hook(0x0041_5260, fake_rtti2, prev_cell(fake_rtti2));
         run(o, t, 0x0041_2928, SEEDS, &|c, r, seed| {
             let obj = DATA + 0x100;
             let desc = DATA + 0x200;

@@ -1026,46 +1026,33 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                0x0031_7d70,
                 fake_ui_anim_alloc,
                 prev_cell(fake_ui_anim_alloc),
             );
+            hook(0x0031_7e98, fake_ui_anim_free, prev_cell(fake_ui_anim_free));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ui_anim_free,
-                prev_cell(fake_ui_anim_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_ui_anim_delete,
                 prev_cell(fake_ui_anim_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_ui,
                 prev_cell(fake_operator_new_ui),
             );
+            hook(0x0039_72a0, fake_ui_anim_ctor, prev_cell(fake_ui_anim_ctor));
+            hook(0x0039_71c8, fake_ui_anim_eval, prev_cell(fake_ui_anim_eval));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003972A0),
-                fake_ui_anim_ctor,
-                prev_cell(fake_ui_anim_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003971C8),
-                fake_ui_anim_eval,
-                prev_cell(fake_ui_anim_eval),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397278),
+                0x0039_7278,
                 fake_ui_anim_count_safe,
                 prev_cell(fake_ui_anim_count_safe),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0048),
+                0x003a_0048,
                 fake_ui_object_set_anim_param,
                 prev_cell(fake_ui_object_set_anim_param),
             );

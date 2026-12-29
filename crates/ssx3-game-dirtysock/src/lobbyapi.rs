@@ -796,7 +796,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `lobbyapi`).
     const GATE: u32 = DATA + 0x27c0;
@@ -893,25 +892,17 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C98),
+                0x003f_4c98,
                 fake_dirty_rpc_init_request,
                 prev_cell(fake_dirty_rpc_init_request),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F4C68),
+                0x003f_4c68,
                 fake_dirty_rpc_call,
                 prev_cell(fake_dirty_rpc_call),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00256BD8),
-                fake_net_rpc_free,
-                prev_cell(fake_net_rpc_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
+            hook(0x0025_6bd8, fake_net_rpc_free, prev_cell(fake_net_rpc_free));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
         });
         c.bus.write32(GATE, MAGIC);
     }

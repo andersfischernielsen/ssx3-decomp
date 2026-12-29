@@ -542,7 +542,6 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
     use ssx3_game_base::world_painter::{WorldPainterQuery, WpMan, WpMix, WpSection};
-    use std::ptr::addr_of_mut;
 
     /// The data object's travel word.
     const OBJ_DIST: u32 = 0x00;
@@ -656,40 +655,16 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002C0A10),
+            0x002c_0a10,
             fake_update_lookup,
             prev_cell(fake_update_lookup),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BCCC8),
-            fake_blend,
-            prev_cell(fake_blend),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BDAC8),
-            fake_isequal,
-            prev_cell(fake_isequal),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BE0C8),
-            fake_setdefaults,
-            prev_cell(fake_setdefaults),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BAF90),
-            fake_wp_find,
-            prev_cell(fake_wp_find),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-            fake_alloc,
-            prev_cell(fake_alloc),
-        );
+        hook(0x002b_ccc8, fake_blend, prev_cell(fake_blend));
+        hook(0x002b_dac8, fake_isequal, prev_cell(fake_isequal));
+        hook(0x002b_e0c8, fake_setdefaults, prev_cell(fake_setdefaults));
+        hook(0x002b_af90, fake_wp_find, prev_cell(fake_wp_find));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
         c.bus.write32(GATE, MAGIC);
     }
 

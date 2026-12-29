@@ -102,9 +102,9 @@ mod tests {
 
     fn arm_with_lanes() {
         arm();
-        let slot = std::ptr::addr_of_mut!(s00::OVERRIDE_00117A58);
+        let slot = 0x0011_7a58;
         hook(slot, find_slot_with_lanes, prev_cell(find_slot_with_lanes));
-        let slot = std::ptr::addr_of_mut!(s00::OVERRIDE_001170A8);
+        let slot = 0x0011_70a8;
         hook(
             slot,
             show_number_with_lanes,

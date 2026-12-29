@@ -253,7 +253,6 @@ mod tests {
     use crate::ssx3_ee::{s12, s15};
     use ssx3_ee_rt::cpu::reg::{A2, SP};
     use ssx3_ee_rt::vu0::Src;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x69_1000;
     const MAGIC: u32 = 0x3895_ac50;
@@ -379,7 +378,7 @@ mod tests {
     #[test]
     fn irradiance_add_directional_boundary() {
         fakes::hook(
-            addr_of_mut!(s12::OVERRIDE_00389308),
+            0x0038_9308,
             fake_directional,
             fakes::prev_cell(fake_directional),
         );
@@ -601,11 +600,7 @@ mod tests {
     // and replace the name array. Stop on the first or third comparison.
     #[test]
     fn irradiance_find_index_boundary() {
-        fakes::hook(
-            addr_of_mut!(s15::OVERRIDE_004165A8),
-            fake_compare,
-            fakes::prev_cell(fake_compare),
-        );
+        fakes::hook(0x0041_65a8, fake_compare, fakes::prev_cell(fake_compare));
         fakes::boundary(
             |c| run(c, s12::f_0038ac50__generated),
             |c| run(c, a_find_index),

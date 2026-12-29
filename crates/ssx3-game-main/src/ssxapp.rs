@@ -1142,7 +1142,7 @@ mod tests {
                 ONCE.call_once(|| {
                     $(
                         hook(
-                            std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                             $name,
                             prev_cell($name),
                         );
@@ -2543,15 +2543,11 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_00229398),
+                0x0022_9398,
                 fake_load_remove_all,
                 prev_cell(fake_load_remove_all),
             );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s05::OVERRIDE_002292E0),
-                fake_load_reset,
-                prev_cell(fake_load_reset),
-            );
+            hook(0x0022_92e0, fake_load_reset, prev_cell(fake_load_reset));
         });
     }
 

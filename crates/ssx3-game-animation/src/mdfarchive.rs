@@ -577,35 +577,14 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fk_new,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fk_delete,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-                fk_str_hash,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B47F8),
-                fk_unpack,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fk_mem_copy,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fk_sprintf,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00314EF0),
-                fk_set_handle,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 7] = [
+            (0x0031_7e30, fk_new),
+            (0x0031_7e50, fk_delete),
+            (0x0031_7670, fk_str_hash),
+            (0x003b_47f8, fk_unpack),
+            (0x003e_6574, fk_mem_copy),
+            (0x0041_7828, fk_sprintf),
+            (0x0031_4ef0, fk_set_handle),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

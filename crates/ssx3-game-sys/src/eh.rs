@@ -2876,11 +2876,7 @@ mod tests {
     }
 
     fn install_frame_state_for() {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00414818),
-            fake_frame_state_for,
-            &FSF_PREV,
-        );
+        hook(0x0041_4818, fake_frame_state_for, &FSF_PREV);
     }
 
     // The fake resolves to a frame state at `DB+0x1000` (seed % 3 == 0: none, the chain ends).
@@ -2943,11 +2939,7 @@ mod tests {
     }
 
     fn install_next_stack_level() {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00410B80),
-            fake_next_stack_level,
-            &NSL_PREV,
-        );
+        hook(0x0041_0b80, fake_next_stack_level, &NSL_PREV);
     }
 
     // Nine chains over the probe pc 0x1500 (frame returns resolve to 0x1800):
@@ -3082,26 +3074,10 @@ mod tests {
         gated(c, SJ_GATE, &SJ_PREV, ssx3_ee::s15::f_00410570__generated, 0);
     }
     fn install_fakes() {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412800),
-            fake_terminate,
-            &TERM_PREV,
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00412CD8),
-            fake_throw_bad_cast,
-            &THROW_PREV,
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418910),
-            fake_free,
-            &FREE_PREV,
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00410570),
-            fake_sjthrow,
-            &SJ_PREV,
-        );
+        hook(0x0041_2800, fake_terminate, &TERM_PREV);
+        hook(0x0041_2cd8, fake_throw_bad_cast, &THROW_PREV);
+        hook(0x0041_8910, fake_free, &FREE_PREV);
+        hook(0x0041_0570, fake_sjthrow, &SJ_PREV);
     }
 
     // ----------------------------------------------------------------- decode_sleb128
@@ -3641,7 +3617,7 @@ mod tests {
     /// calls) would differ from a replay's, where the port runs.
     fn check_eh_spec_via_slot(c: &mut Cpu) {
         ssx3_ee_rt::prof::enter(c, 0x0041_2b20);
-        let port = ssx3_ee::get_override(0x0041_2b20).expect("__check_eh_spec has a slot");
+        let port = ssx3_game_base::ports::get(0x0041_2b20).expect("__check_eh_spec has a slot");
         port(c);
     }
 
@@ -3649,7 +3625,7 @@ mod tests {
         static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
             std::sync::OnceLock::new();
         TABLE.get_or_init(|| {
-            let mut table = ssx3_ee::FUNCTIONS.to_vec();
+            let mut table = ssx3_game_base::ports::ranges().to_vec();
             let e = table
                 .iter_mut()
                 .find(|e| e.start == 0x0041_2b20)
@@ -3944,7 +3920,11 @@ mod tests {
         install_fakes();
         macro_rules! h {
             ($slot:ident, $fake:ident, $prev:ident) => {
-                hook(std::ptr::addr_of_mut!(ssx3_ee::s15::$slot), $fake, &$prev)
+                hook(
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::s15::$slot)),
+                    $fake,
+                    &$prev,
+                )
             };
         }
         h!(OVERRIDE_00410F48, f_throw, F_THROW_PREV);

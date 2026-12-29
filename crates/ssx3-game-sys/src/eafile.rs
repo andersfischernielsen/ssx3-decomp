@@ -5139,7 +5139,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{DATA, Rng, SP};
-    use std::ptr::addr_of_mut;
 
     // -- gated fakes of the register-level callees -------------------------------------------
     //
@@ -5220,7 +5219,7 @@ mod tests {
     macro_rules! hook_all {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_all() {
-                $( fakes::hook(addr_of_mut!($slot), gated::<$addr>, fakes::prev_cell(gated::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated::<$addr>, fakes::prev_cell(gated::<$addr>)); )*
             }
         };
     }
@@ -6507,7 +6506,7 @@ mod tests {
     macro_rules! hook_fs {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_fs() {
-                $( fakes::hook(addr_of_mut!($slot), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
             }
         };
     }
@@ -7474,7 +7473,7 @@ mod tests {
     macro_rules! hook_w2 {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_w2() {
-                $( fakes::hook(addr_of_mut!($slot), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
             }
         };
     }
@@ -7758,12 +7757,12 @@ mod tests {
         fn fixture(c: &mut Cpu, seed: u32) {
             let mut r = base_w2(c, seed, 0x003d_e928_0013, 0x003d_e928);
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6220),
+                0x003e_6220,
                 real_memory::<EA_MEM_ZERO>,
                 fakes::prev_cell(real_memory::<EA_MEM_ZERO>),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
+                0x003e_6574,
                 real_memory::<EA_MEM_COPY>,
                 fakes::prev_cell(real_memory::<EA_MEM_COPY>),
             );
@@ -8501,7 +8500,7 @@ mod tests {
     macro_rules! hook_w3 {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_w3() {
-                $( fakes::hook(addr_of_mut!($slot), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
             }
         };
     }
@@ -9282,7 +9281,7 @@ mod tests {
     macro_rules! hook_w4 {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_w4() {
-                $( fakes::hook(addr_of_mut!($slot), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_fs::<$addr>, fakes::prev_cell(gated_fs::<$addr>)); )*
             }
         };
     }
@@ -9760,7 +9759,7 @@ mod tests {
     macro_rules! hook_results {
         ($(($addr:literal, $slot:path)),* $(,)?) => {
             fn hook_results() {
-                $( fakes::hook(addr_of_mut!($slot), gated_result::<$addr>, fakes::prev_cell(gated_result::<$addr>)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), gated_result::<$addr>, fakes::prev_cell(gated_result::<$addr>)); )*
             }
         };
     }

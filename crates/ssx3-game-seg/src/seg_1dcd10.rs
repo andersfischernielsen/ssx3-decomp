@@ -579,14 +579,9 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
-            fake_begin_block,
-            prev_cell(fake_begin_block),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
+            0x0038_f668,
             fake_end_block_aligned,
             prev_cell(fake_end_block_aligned),
         );

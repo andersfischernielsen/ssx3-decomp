@@ -744,7 +744,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use std::cell::RefCell;
     use std::collections::BTreeMap;
-    use std::ptr::addr_of_mut;
 
     const WORLD_CACHE: u32 = 0x00;
     const WORLD_WSCRIPT_CACHE: u32 = 0x04;
@@ -961,68 +960,56 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7d70, fake_malloc, prev_cell(fake_malloc));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_malloc,
-                prev_cell(fake_malloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7DD0),
+                0x003a_7dd0,
                 fake_world_cache_ctor,
                 prev_cell(fake_world_cache_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC7C8),
+                0x003a_c7c8,
                 fake_wscript_cache_ctor,
                 prev_cell(fake_wscript_cache_ctor),
             );
+            hook(0x002b_b130, fake_painter_ctor, prev_cell(fake_painter_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB130),
-                fake_painter_ctor,
-                prev_cell(fake_painter_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0032DC10),
+                0x0032_dc10,
                 fake_world_path_init,
                 prev_cell(fake_world_path_init),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7E38),
+                0x003a_7e38,
                 fake_world_cache_dtor,
                 prev_cell(fake_world_cache_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC8F0),
+                0x003a_c8f0,
                 fake_wscript_cache_dtor,
                 prev_cell(fake_wscript_cache_dtor),
             );
+            hook(0x002b_b140, fake_painter_dtor, prev_cell(fake_painter_dtor));
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB140),
-                fake_painter_dtor,
-                prev_cell(fake_painter_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0032DE20),
+                0x0032_de20,
                 fake_free_sphere_tree_cache,
                 prev_cell(fake_free_sphere_tree_cache),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6800),
+                0x003a_6800,
                 fake_world_reset_sections,
                 prev_cell(fake_world_reset_sections),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9800),
+                0x003a_9800,
                 fake_get_section_count,
                 prev_cell(fake_get_section_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9858),
+                0x003a_9858,
                 fake_is_section_resident,
                 prev_cell(fake_is_section_resident),
             );
@@ -1848,53 +1835,25 @@ mod tests {
     fn arm_load(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_7e30, fake_alloc_named, prev_cell(fake_alloc_named));
+            hook(0x0031_7e98, fake_free, prev_cell(fake_free));
+            hook(0x0041_605c, fake_memcpy, prev_cell(fake_memcpy));
+            hook(0x0041_6810, fake_strlen, prev_cell(fake_strlen));
+            hook(0x003e_1908, fake_file_loadz, prev_cell(fake_file_loadz));
+            hook(0x003a_7f90, fake_cache_reset, prev_cell(fake_cache_reset));
+            hook(0x003a_7fc0, fake_cache_load, prev_cell(fake_cache_load));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_alloc_named,
-                prev_cell(fake_alloc_named),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041605C),
-                fake_memcpy,
-                prev_cell(fake_memcpy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416810),
-                fake_strlen,
-                prev_cell(fake_strlen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E1908),
-                fake_file_loadz,
-                prev_cell(fake_file_loadz),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7F90),
-                fake_cache_reset,
-                prev_cell(fake_cache_reset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A7FC0),
-                fake_cache_load,
-                prev_cell(fake_cache_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9800),
+                0x003a_9800,
                 fake_get_section_count,
                 prev_cell(fake_get_section_count),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AC800),
+                0x003a_c800,
                 fake_wscript_alloc,
                 prev_cell(fake_wscript_alloc),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002BB1D0),
+                0x002b_b1d0,
                 fake_painter_resize,
                 prev_cell(fake_painter_resize),
             );
@@ -1934,7 +1893,7 @@ mod tests {
                     0x0041_605c,
                     0x0041_6810,
                 ];
-                ssx3_ee::FUNCTIONS
+                ssx3_game_base::ports::ranges()
                     .iter()
                     .filter(|e| REAL.contains(&e.start))
                     .copied()
@@ -2068,7 +2027,7 @@ mod tests {
                     0x0031_86d0,
                     0x0031_8d28,
                 ];
-                ssx3_ee::FUNCTIONS
+                ssx3_game_base::ports::ranges()
                     .iter()
                     .filter(|e| {
                         REAL.contains(&e.start)

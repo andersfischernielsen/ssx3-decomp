@@ -340,9 +340,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00113B10),
+                0x0011_3b10,
                 fake_ai_set_race_state,
                 prev_cell(fake_ai_set_race_state),
             );

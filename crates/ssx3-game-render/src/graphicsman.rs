@@ -736,7 +736,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `graphicsman`).
     const GATE: u32 = DATA + 0x37a0;
@@ -839,7 +838,7 @@ mod tests {
     fn prepare_armed(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = prepare(c, seed, entry);
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F2A8),
+            0x0038_f2a8,
             fake_vfx_plants_get_sway_matrix,
             prev_cell(fake_vfx_plants_get_sway_matrix),
         );

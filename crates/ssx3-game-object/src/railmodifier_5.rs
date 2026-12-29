@@ -1000,7 +1000,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// The typed words as the guest lays them out.
     const BLOCK_UV_SCROLL: u32 = 0x4;
@@ -1286,72 +1285,48 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
+                0x0038_f460,
                 fake_spr_begin_block,
                 prev_cell(fake_spr_begin_block),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F6A8),
+                0x0038_f6a8,
                 fake_spr_next_index,
                 prev_cell(fake_spr_next_index),
             );
+            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004247D8),
+                0x0042_47d8,
                 fake_invalid_dcache,
                 prev_cell(fake_invalid_dcache),
             );
+            hook(0x0042_4698, fake_sync_dcache, prev_cell(fake_sync_dcache));
+            hook(0x0038_f738, fake_spr_download, prev_cell(fake_spr_download));
+            hook(0x0038_f708, fake_spr_upload, prev_cell(fake_spr_upload));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424698),
-                fake_sync_dcache,
-                prev_cell(fake_sync_dcache),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F738),
-                fake_spr_download,
-                prev_cell(fake_spr_download),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F708),
-                fake_spr_upload,
-                prev_cell(fake_spr_upload),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035C040),
+                0x0035_c040,
                 fake_update_bounds,
                 prev_cell(fake_update_bounds),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BE0),
+                0x002d_1be0,
                 fake_world_get_nash,
                 prev_cell(fake_world_get_nash),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003291E0),
+                0x0032_91e0,
                 fake_spatial_hash_update,
                 prev_cell(fake_spatial_hash_update),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_operator_delete,
                 prev_cell(fake_operator_delete),
             );
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0035_53c0, fake_mod_obj_dtor, prev_cell(fake_mod_obj_dtor));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_003553C0),
-                fake_mod_obj_dtor,
-                prev_cell(fake_mod_obj_dtor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FBF0),
+                0x0034_fbf0,
                 fake_world_obj_dtor,
                 prev_cell(fake_world_obj_dtor),
             );

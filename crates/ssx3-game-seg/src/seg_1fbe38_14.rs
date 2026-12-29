@@ -994,64 +994,59 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D9538),
+                0x002d_9538,
                 fake_avalanche_set_emitter,
                 prev_cell(fake_avalanche_set_emitter),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
+                0x0014_dd58,
                 fake_be_get_interface,
                 prev_cell(fake_be_get_interface),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s04::OVERRIDE_001E3510),
+                0x001e_3510,
                 fake_request_message_center,
                 prev_cell(fake_request_message_center),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00101728),
+                0x0010_1728,
                 fake_add_danger_elem,
                 prev_cell(fake_add_danger_elem),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00101888),
+                0x0010_1888,
                 fake_remove_danger_elem,
                 prev_cell(fake_remove_danger_elem),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00101900),
+                0x0010_1900,
                 fake_acquire_danger_zone,
                 prev_cell(fake_acquire_danger_zone),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00101970),
+                0x0010_1970,
                 fake_release_danger_zone,
                 prev_cell(fake_release_danger_zone),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_0030BFC0),
+                0x0030_bfc0,
                 fake_check_rider_gate,
                 prev_cell(fake_check_rider_gate),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B180),
+                0x0028_b180,
                 fake_audio_get_instance,
                 prev_cell(fake_audio_get_instance),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002974A0),
+                0x0029_74a0,
                 fake_world_sound_play,
                 prev_cell(fake_world_sound_play),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00226610),
+                0x0022_6610,
                 fake_luno_var_cast,
                 prev_cell(fake_luno_var_cast),
             );

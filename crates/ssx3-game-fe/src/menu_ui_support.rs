@@ -362,7 +362,6 @@ mod tests {
     use fakes::{fall_back, hook, prev_cell};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f1a0;
     const MAGIC: u32 = 0x6e13_000b;
@@ -808,7 +807,11 @@ mod tests {
             setup(c, seed, 0x0020_ab50);
             macro_rules! install {
                 ($slot:path, $callback:ident) => {
-                    hook(addr_of_mut!($slot), $callback, prev_cell($callback));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!($slot)),
+                        $callback,
+                        prev_cell($callback),
+                    );
                 };
             }
             install!(ee::s10::OVERRIDE_00317D70, allocate);
@@ -864,21 +867,9 @@ mod tests {
         // manager mutation, and unwind from either call.
         fakes::boundary(old_engine_update, new_engine_update, 96, &|c, seed| {
             setup(c, seed, 0x0039_8038);
-            hook(
-                addr_of_mut!(ee::s02::OVERRIDE_001804B8),
-                poll_input,
-                prev_cell(poll_input),
-            );
-            hook(
-                addr_of_mut!(ee::s04::OVERRIDE_001E12A8),
-                poll_base,
-                prev_cell(poll_base),
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_0039F100),
-                update_states,
-                prev_cell(update_states),
-            );
+            hook(0x0018_04b8, poll_input, prev_cell(poll_input));
+            hook(0x001e_12a8, poll_base, prev_cell(poll_base));
+            hook(0x0039_f100, update_states, prev_cell(update_states));
             // The two real input tables' poll slots, as the shipped tables have them.
             for (table, target) in [(INPUT_TABLE, POLL_INPUT), (BASE_INPUT_TABLE, POLL_BASE)] {
                 crate::slot(c, table, INPUT_POLL_SLOT, target, 0);
@@ -921,21 +912,9 @@ mod tests {
             256,
             &|c, seed| {
                 setup(c, seed, 0x0039_b960);
-                hook(
-                    addr_of_mut!(ee::s02::OVERRIDE_00196B08),
-                    menu_notify,
-                    prev_cell(menu_notify),
-                );
-                hook(
-                    addr_of_mut!(ee::s13::OVERRIDE_00397870),
-                    list_get_at,
-                    prev_cell(list_get_at),
-                );
-                hook(
-                    addr_of_mut!(ee::s13::OVERRIDE_0039AD38),
-                    set_current_item,
-                    prev_cell(set_current_item),
-                );
+                hook(0x0019_6b08, menu_notify, prev_cell(menu_notify));
+                hook(0x0039_7870, list_get_at, prev_cell(list_get_at));
+                hook(0x0039_ad38, set_current_item, prev_cell(set_current_item));
                 // The audio-options table's notify slot, as the shipped table has it.
                 crate::slot(c, AUDIO_OPTIONS_TABLE, WIDGET_NOTIFY_SLOT, MENU_NOTIFY, 0);
                 let case = seed % 16;
@@ -1002,21 +981,9 @@ mod tests {
         // or clobbers lanes; unwind before and during insertion.
         fakes::boundary(old_background, new_background, 96, &|c, seed| {
             setup(c, seed, 0x0039_f238);
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_003A5AA8),
-                state_init,
-                prev_cell(state_init),
-            );
-            hook(
-                addr_of_mut!(ee::s02::OVERRIDE_00194778),
-                title_init,
-                prev_cell(title_init),
-            );
-            hook(
-                addr_of_mut!(ee::s13::OVERRIDE_00397910),
-                push_back,
-                prev_cell(push_back),
-            );
+            hook(0x003a_5aa8, state_init, prev_cell(state_init));
+            hook(0x0019_4778, title_init, prev_cell(title_init));
+            hook(0x0039_7910, push_back, prev_cell(push_back));
             // The base and title state tables' Init slots, as the shipped tables have them.
             for (table, target) in [(BASE_STATE_TABLE, STATE_INIT), (TITLE_TABLE, TITLE_INIT)] {
                 crate::slot(c, table, STATE_INIT_SLOT, target, 0);
@@ -1066,7 +1033,11 @@ mod tests {
             setup(c, seed, 0x003a_4888);
             macro_rules! install {
                 ($slot:path, $callback:ident) => {
-                    hook(addr_of_mut!($slot), $callback, prev_cell($callback));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!($slot)),
+                        $callback,
+                        prev_cell($callback),
+                    );
                 };
             }
             install!(ee::s13::OVERRIDE_00397948, delete_all);

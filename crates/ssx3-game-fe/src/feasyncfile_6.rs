@@ -3760,7 +3760,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
-    use std::ptr::addr_of_mut;
 
     // The unit's private test range (0x01140000..0x01150000): objects, controls and journals.
     const OWN: u32 = 0x0114_0000;
@@ -3817,7 +3816,7 @@ mod tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }
@@ -6436,7 +6435,6 @@ mod text_tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
-    use std::ptr::addr_of_mut;
 
     // The unit's second private range (0x01150000..0x01160000), own gate and magic.
     const BASE: u32 = 0x0115_0000;
@@ -6478,7 +6476,7 @@ mod text_tests {
             )*
 
             fn install() {
-                $(fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, fakes::prev_cell($name));)*
             }
         };
     }
@@ -6915,7 +6913,6 @@ mod room_tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, SP};
-    use std::ptr::addr_of_mut;
 
     // The unit's third private range (0x01160000..0x01170000), own gate and magic.
     const BASE: u32 = 0x0116_0000;
@@ -6947,7 +6944,7 @@ mod room_tests {
             )*
 
             fn install() {
-                $(fakes::hook(addr_of_mut!($slot), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $name, fakes::prev_cell($name));)*
             }
         };
     }

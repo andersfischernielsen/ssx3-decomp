@@ -1320,7 +1320,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::lighting::{Irradiance, PlayerLights};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3750;
     const MAGIC: u32 = 0x5e25_0006;
@@ -1504,41 +1503,25 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0041_86c8, fake_vsprintf, prev_cell(fake_vsprintf));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_004186C8),
-            fake_vsprintf,
-            prev_cell(fake_vsprintf),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391CB0),
+            0x0039_1cb0,
             fake_font_draw_text,
             prev_cell(fake_font_draw_text),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391FB0),
+            0x0039_1fb0,
             fake_font_measure_text,
             prev_cell(fake_font_measure_text),
         );
+        hook(0x0031_bf60, fake_math_sin, prev_cell(fake_math_sin));
+        hook(0x0031_7e30, fake_builtin_new, prev_cell(fake_builtin_new));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BF60),
-            fake_math_sin,
-            prev_cell(fake_math_sin),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-            fake_builtin_new,
-            prev_cell(fake_builtin_new),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+            0x0031_7e50,
             fake_builtin_delete,
             prev_cell(fake_builtin_delete),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
         c.bus.write32(GATE, MAGIC);
     }
 
@@ -1715,26 +1698,14 @@ mod tests {
     }
 
     fn arm_format(c: &mut Cpu) {
+        hook(0x0031_91c0, fake_bx_format_v, prev_cell(fake_bx_format_v));
+        hook(0x0031_8260, fake_bx_dtor, prev_cell(fake_bx_dtor));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003191C0),
-            fake_bx_format_v,
-            prev_cell(fake_bx_format_v),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
-            fake_bx_dtor,
-            prev_cell(fake_bx_dtor),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00392908),
+            0x0039_2908,
             fake_draw_centered,
             prev_cell(fake_draw_centered),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392A60),
-            fake_draw_right,
-            prev_cell(fake_draw_right),
-        );
+        hook(0x0039_2a60, fake_draw_right, prev_cell(fake_draw_right));
         c.bus.write32(GATE, MAGIC);
     }
 

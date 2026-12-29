@@ -589,7 +589,7 @@ mod tests {
             fn arm() {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::s01::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::s01::$slot)),
                         $name,
                         prev_cell($name),
                     );

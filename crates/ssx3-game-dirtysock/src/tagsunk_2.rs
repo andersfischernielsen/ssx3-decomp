@@ -1479,87 +1479,30 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x003e_e560, fake_get_at, prev_cell(fake_get_at));
+            hook(0x003e_e558, fake_visible, prev_cell(fake_visible));
+            hook(0x003e_8a70, fake_get_text, prev_cell(fake_get_text));
+            hook(0x003e_8b10, fake_send, prev_cell(fake_send));
+            hook(0x003e_8dc0, fake_ping, prev_cell(fake_ping));
+            hook(0x0031_7d70, fake_alloc, prev_cell(fake_alloc));
+            hook(0x0031_80b8, fake_reset_string, prev_cell(fake_reset_string));
+            hook(0x0025_a730, fake_lookup, prev_cell(fake_lookup));
+            hook(0x0025_d860, fake_move_to_room, prev_cell(fake_move_to_room));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE560),
-                fake_get_at,
-                prev_cell(fake_get_at),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003EE558),
-                fake_visible,
-                prev_cell(fake_visible),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8A70),
-                fake_get_text,
-                prev_cell(fake_get_text),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8B10),
-                fake_send,
-                prev_cell(fake_send),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E8DC0),
-                fake_ping,
-                prev_cell(fake_ping),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_003180B8),
-                fake_reset_string,
-                prev_cell(fake_reset_string),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025A730),
-                fake_lookup,
-                prev_cell(fake_lookup),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025D860),
-                fake_move_to_room,
-                prev_cell(fake_move_to_room),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025F150),
+                0x0025_f150,
                 fake_get_room_name,
                 prev_cell(fake_get_room_name),
             );
+            hook(0x0025_fb80, fake_priv, prev_cell(fake_priv));
+            hook(0x0025_fc70, fake_lock_chal, prev_cell(fake_lock_chal));
+            hook(0x0026_1058, fake_clear_login, prev_cell(fake_clear_login));
             hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025FB80),
-                fake_priv,
-                prev_cell(fake_priv),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_0025FC70),
-                fake_lock_chal,
-                prev_cell(fake_lock_chal),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00261058),
-                fake_clear_login,
-                prev_cell(fake_clear_login),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00261070),
+                0x0026_1070,
                 fake_clear_messages,
                 prev_cell(fake_clear_messages),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00261408),
-                fake_disconnect,
-                prev_cell(fake_disconnect),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002689B8),
-                fake_buddy_dtor,
-                prev_cell(fake_buddy_dtor),
-            );
+            hook(0x0026_1408, fake_disconnect, prev_cell(fake_disconnect));
+            hook(0x0026_89b8, fake_buddy_dtor, prev_cell(fake_buddy_dtor));
         });
         c.bus.write32(GATE, MAGIC);
     }
@@ -2745,7 +2688,6 @@ mod tests {
 
         fn hooks(c: &mut Cpu) {
             use ssx3_ee::{s06, s14, s15};
-            use std::ptr::addr_of_mut;
             macro_rules! intercept {
                 ($name:ident, $shard:ident, $slot:ident, $original:ident, $target:expr) => {
                     fn $name(c: &mut Cpu) {
@@ -2754,7 +2696,11 @@ mod tests {
                         }
                         reply(c, $target);
                     }
-                    hook(addr_of_mut!($shard::$slot), $name, prev_cell($name));
+                    hook(
+                        ssx3_game_base::ports::named(stringify!($shard::$slot)),
+                        $name,
+                        prev_cell($name),
+                    );
                 };
             }
             intercept!(

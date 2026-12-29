@@ -264,11 +264,7 @@ mod tests {
 
     /// Hook the fake into the override slot (once per process) and gate it on for this machine.
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ADC50),
-            fake_table_entry,
-            prev_cell(fake_table_entry),
-        );
+        hook(0x003a_dc50, fake_table_entry, prev_cell(fake_table_entry));
         c.bus.write32(GATE, MAGIC);
     }
 

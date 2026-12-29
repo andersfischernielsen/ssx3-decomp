@@ -324,13 +324,9 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0031_6a20, fake_align_size, prev_cell(fake_align_size));
             hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00316A20),
-                fake_align_size,
-                prev_cell(fake_align_size),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
+                0x0031_7e30,
                 fake_operator_new_named,
                 prev_cell(fake_operator_new_named),
             );

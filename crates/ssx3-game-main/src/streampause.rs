@@ -694,37 +694,20 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                0x0031_7d70,
                 fake_mem_alloc_one,
                 prev_cell(fake_mem_alloc_one),
             );
+            hook(0x0022_6830, fake_ssxapp_ctor, prev_cell(fake_ssxapp_ctor));
+            hook(0x0031_7930, fake_random_init, prev_cell(fake_random_init));
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_00226830),
-                fake_ssxapp_ctor,
-                prev_cell(fake_ssxapp_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317930),
-                fake_random_init,
-                prev_cell(fake_random_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
+                0x0031_8260,
                 fake_bxstring_dtor,
                 prev_cell(fake_bxstring_dtor),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00316D28),
-                fake_app_man_dtor,
-                prev_cell(fake_app_man_dtor),
-            );
+            hook(0x0031_6d28, fake_app_man_dtor, prev_cell(fake_app_man_dtor));
         });
         c.bus.write32(GATE, MAGIC);
     }

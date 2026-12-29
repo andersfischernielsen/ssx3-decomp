@@ -209,7 +209,6 @@ fn ai_slot(c: &mut ssx3_ee_rt::Cpu, i: usize, len: usize) -> Result<usize, Unwou
 
 #[cfg(test)]
 mod tests {
-    use std::ptr::addr_of_mut;
 
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -296,7 +295,7 @@ mod tests {
             /// Hooks the gated fakes into the callees' override slots (once
             /// per process; with the gate off they run what the slots held).
             pub(crate) fn oc428_install_fakes() {
-                $( fakes::hook(addr_of_mut!(ee::$shard::$slot), $name, fakes::prev_cell($name)); )*
+                $( fakes::hook(ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)), $name, fakes::prev_cell($name)); )*
             }
         };
     }
@@ -518,7 +517,7 @@ mod tests {
         }
         oc428_install_fakes();
         fakes::hook(
-            addr_of_mut!(ee::s00::OVERRIDE_00125C70),
+            0x0012_5c70,
             player_ctor_released,
             fakes::prev_cell(player_ctor_released),
         );

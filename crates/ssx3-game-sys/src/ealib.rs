@@ -2901,7 +2901,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
     use crate::difftest::{DATA, Rng, fill};
-    use std::ptr::addr_of_mut;
 
     // -- gated fakes of the register-level callees -------------------------------------------
     //
@@ -3079,7 +3078,7 @@ mod tests {
         ($(($addr:literal, $shard:ident, $slot:ident)),* $(,)?) => {
             fn hook_all() {
                 $( fakes::hook(
-                    addr_of_mut!(ssx3_ee::$shard::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)),
                     gated::<$addr>,
                     fakes::prev_cell(gated::<$addr>),
                 ); )*
@@ -4165,12 +4164,12 @@ mod tests {
 
     fn hook_timer_kernel() {
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424880),
+            0x0042_4880,
             timer_kernel_fake::<0x0042_4880>,
             fakes::prev_cell(timer_kernel_fake::<0x0042_4880>),
         );
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00423AA0),
+            0x0042_3aa0,
             timer_kernel_fake::<0x0042_3aa0>,
             fakes::prev_cell(timer_kernel_fake::<0x0042_3aa0>),
         );

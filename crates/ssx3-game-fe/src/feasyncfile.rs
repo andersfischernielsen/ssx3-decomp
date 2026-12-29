@@ -3318,7 +3318,6 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x0100_0000;
     const GATE: u32 = DATA + 0xf000;
@@ -3409,14 +3408,14 @@ mod tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
                 fakes::hook(
-                    addr_of_mut!(ee::s10::OVERRIDE_00317670),
+                    0x0031_7670,
                     fake_hash,
                     fakes::prev_cell(fake_hash),
                 );
                 fakes::hook(
-                    addr_of_mut!(ee::s15::OVERRIDE_00417828),
+                    0x0041_7828,
                     fake_sprintf,
                     fakes::prev_cell(fake_sprintf),
                 );
@@ -4016,7 +4015,7 @@ mod tests {
             )*
 
             fn install_folds() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }

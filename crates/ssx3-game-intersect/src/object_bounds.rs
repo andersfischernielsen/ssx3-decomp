@@ -478,7 +478,7 @@ mod tests {
 
     fn hook_modifier_block() {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00352B88),
+            0x0035_2b88,
             fake_modifier_block,
             prev_cell(fake_modifier_block),
         );
@@ -498,7 +498,7 @@ mod tests {
             // Hook the fakes into the override slots (once per process) and open the gate for
             // this machine.
             fn arm(c: &mut Cpu) {
-                $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
+                $(hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
             }
         };

@@ -138,7 +138,7 @@ struct Results {
 /// The first address of the function that `pc` is in, or `pc` itself if it is in none of the
 /// table (`PackVertex` has no row there).
 fn function_start(pc: u32) -> u32 {
-    let code = &ssx3_ee::FUNCTIONS;
+    let code = crate::ports::ranges();
     let i = code.partition_point(|f| f.start <= pc);
     match i.checked_sub(1).map(|i| &code[i]) {
         Some(f) if pc < f.end => f.start,
@@ -518,16 +518,13 @@ macro_rules! child_callees {
             use ssx3_ee_rt::funcs::{FnEntry, register_functions};
             static TABLE: std::sync::LazyLock<Vec<FnEntry>> = std::sync::LazyLock::new(|| {
                 let mut table: Vec<FnEntry> = vec![
-                    $(FnEntry { start: $addr, end: $addr + 4, f: ssx3_ee::$shard::$f },)*
-                    $($(FnEntry { start: $real, end: $real + 4, f: ssx3_ee::$real_shard::$real_f },)*)?
+                    $(FnEntry { start: $addr, end: $addr + 4, f: $crate::ports::entry($addr).expect("a function") },)*
+                    $($(FnEntry { start: $real, end: $real + 4, f: $crate::ports::entry($real).expect("a function") },)*)?
                 ];
                 table.sort_by_key(|f| f.start);
                 table
             });
-            // SAFETY: the child process runs this one test, on one thread.
-            $(unsafe {
-                ssx3_ee::$shard::$slot = $crate::child_callees!(@fake $addr $(, $fake)?);
-            })*
+            $($crate::ports::set($addr, $crate::child_callees!(@fake $addr $(, $fake)?));)*
             register_functions(&TABLE);
         }
     };
@@ -777,7 +774,7 @@ pub mod hook {
     pub const FIRMWARE: u32 = 0xfff0_0006;
 }
 
-/// Puts the gated test fake `fake` in an override slot, remembering in `prev`
+/// Puts the gated test fake `fake` in the slot of the function at `addr`, remembering in `prev`
 /// what the slot held (the body the fake runs when its gate is off).
 ///
 /// Each fake is hooked once per process: later calls do nothing. A fake that
@@ -786,7 +783,7 @@ pub mod hook {
 /// gate set would loop forever. Hooked once, every chain follows install
 /// order and ends at the generated body. Never put the old body back on drop
 /// either (a fake chained on top meanwhile would be lost or loop).
-pub fn hook(slot: *mut fn(&mut Cpu), fake: fn(&mut Cpu), prev: &std::sync::atomic::AtomicUsize) {
+pub fn hook(addr: u32, fake: fn(&mut Cpu), prev: &std::sync::atomic::AtomicUsize) {
     // The port is in the slot before a fake chains onto it.
     super::install_ports();
     use std::collections::HashSet;
@@ -799,12 +796,9 @@ pub fn hook(slot: *mut fn(&mut Cpu), fake: fn(&mut Cpu), prev: &std::sync::atomi
     {
         return;
     }
-    // SAFETY: override slots are plain `fn` pointers; every test hooks them
-    // under this lock.
-    unsafe {
-        prev.store(*slot as usize, std::sync::atomic::Ordering::Relaxed);
-        *slot = fake;
-    }
+    let old = crate::ports::get(addr).unwrap_or_else(|| panic!("no function starts at {addr:#x}"));
+    prev.store(old as usize, std::sync::atomic::Ordering::Relaxed);
+    crate::ports::set(addr, fake);
 }
 
 fn record_hook(c: &mut Cpu, rec: [u64; 7]) -> u64 {
@@ -1233,7 +1227,7 @@ pub fn test_allocator(c: &mut Cpu) {
     c.g[A2][0] = 0x4_0000;
     c.g[RA][0] = super::RA as u64;
     c.pc = 0x0031_ff60;
-    ssx3_ee::s10::DLHeap_InitArena(c);
+    crate::ports::entry(0x0031_ff60).expect("DLHeap_InitArena")(c);
     let mut patch = Vec::new();
     let mut i = 0;
     while i < len {

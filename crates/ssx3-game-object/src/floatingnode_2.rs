@@ -393,24 +393,19 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0035_68b0, fake_mod_obj_v50, prev_cell(fake_mod_obj_v50));
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_003568B0),
-            fake_mod_obj_v50,
-            prev_cell(fake_mod_obj_v50),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D1BE0),
+            0x002d_1be0,
             fake_world_get_nash,
             prev_cell(fake_world_get_nash),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_003291E0),
+            0x0032_91e0,
             fake_spatial_hash_update,
             prev_cell(fake_spatial_hash_update),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s11::OVERRIDE_00356078),
+            0x0035_6078,
             fake_get_root_transform,
             prev_cell(fake_get_root_transform),
         );

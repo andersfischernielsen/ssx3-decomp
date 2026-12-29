@@ -786,17 +786,8 @@ mod send_tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424160),
-                fake_set_dma,
-                prev_cell(fake_set_dma),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004261B0),
-                fake_send_cmd,
-                prev_cell(fake_send_cmd),
-            );
+            fakes::hook(0x0042_4160, fake_set_dma, prev_cell(fake_set_dma));
+            fakes::hook(0x0042_61b0, fake_send_cmd, prev_cell(fake_send_cmd));
         });
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(DMA_CALLS, 0);

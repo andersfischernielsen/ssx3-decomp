@@ -683,7 +683,6 @@ mod tests {
     use super::*;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use std::ptr::addr_of_mut;
 
     /// The gate word of the fakes (the real bodies run while it is off).
     const GATE: u32 = DATA + 0x2140;
@@ -797,7 +796,7 @@ mod tests {
 
             fn arm(c: &mut Cpu) {
                 $(
-                    hook(addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));
+                    hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::$shard::$slot)), $name, prev_cell($name));
                 )*
                 c.bus.write32(GATE, MAGIC);
             }

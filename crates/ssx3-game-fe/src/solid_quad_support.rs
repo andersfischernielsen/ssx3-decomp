@@ -256,7 +256,6 @@ mod tests {
     use crate::difftest::{self, DATA, GAME_GP, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V1};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f180;
@@ -528,7 +527,7 @@ mod tests {
                 }
             )*
             fn arm() {
-                $(fakes::hook(addr_of_mut!(ee::s12::$slot), $name, &$previous);)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!(ee::s12::$slot)), $name, &$previous);)*
             }
         };
     }

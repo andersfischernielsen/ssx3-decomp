@@ -887,7 +887,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_14`).
     const GATE: u32 = DATA + 0x3970;
@@ -1243,71 +1242,19 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037BD38),
-                fake_gs_valid,
-                prev_cell(fake_gs_valid),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367078),
-                fake_tex_reset,
-                prev_cell(fake_tex_reset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003673D8),
-                fake_tex_alloc,
-                prev_cell(fake_tex_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367340),
-                fake_tex_tempheap,
-                prev_cell(fake_tex_tempheap),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FD910),
-                fake_sce_reset,
-                prev_cell(fake_sce_reset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6690),
-                fake_timer_mode,
-                prev_cell(fake_timer_mode),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00382AF0),
-                fake_display_regs,
-                prev_cell(fake_display_regs),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424020),
-                fake_flush_cache,
-                prev_cell(fake_flush_cache),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_operator_new,
-                prev_cell(fake_operator_new),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6188),
-                fake_ea_mem_move,
-                prev_cell(fake_ea_mem_move),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B47F8),
-                fake_eac_unpack,
-                prev_cell(fake_eac_unpack),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_002523A8),
-                fake_mem_free,
-                prev_cell(fake_mem_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367D20),
-                fake_tex_update,
-                prev_cell(fake_tex_update),
-            );
+            hook(0x0037_bd38, fake_gs_valid, prev_cell(fake_gs_valid));
+            hook(0x0036_7078, fake_tex_reset, prev_cell(fake_tex_reset));
+            hook(0x0036_73d8, fake_tex_alloc, prev_cell(fake_tex_alloc));
+            hook(0x0036_7340, fake_tex_tempheap, prev_cell(fake_tex_tempheap));
+            hook(0x003f_d910, fake_sce_reset, prev_cell(fake_sce_reset));
+            hook(0x003e_6690, fake_timer_mode, prev_cell(fake_timer_mode));
+            hook(0x0038_2af0, fake_display_regs, prev_cell(fake_display_regs));
+            hook(0x0042_4020, fake_flush_cache, prev_cell(fake_flush_cache));
+            hook(0x0031_7e30, fake_operator_new, prev_cell(fake_operator_new));
+            hook(0x003e_6188, fake_ea_mem_move, prev_cell(fake_ea_mem_move));
+            hook(0x003b_47f8, fake_eac_unpack, prev_cell(fake_eac_unpack));
+            hook(0x0025_23a8, fake_mem_free, prev_cell(fake_mem_free));
+            hook(0x0036_7d20, fake_tex_update, prev_cell(fake_tex_update));
         });
     }
 

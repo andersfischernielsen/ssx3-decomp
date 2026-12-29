@@ -755,21 +755,20 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B2528),
+                0x003b_2528,
                 fake_normalize_bpp,
                 prev_cell(fake_normalize_bpp),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B2558),
+                0x003b_2558,
                 fake_calc_image_size,
                 prev_cell(fake_calc_image_size),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B2688),
+                0x003b_2688,
                 fake_palette_entries_for_bpp,
                 prev_cell(fake_palette_entries_for_bpp),
             );

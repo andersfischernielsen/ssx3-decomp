@@ -985,91 +985,39 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            fakes::hook(0x0031_7d70, fake_alloc, fakes::prev_cell(fake_alloc));
+            fakes::hook(0x002d_25a0, fake_t3vec, fakes::prev_cell(fake_t3vec));
+            fakes::hook(0x002d_2510, fake_float, fakes::prev_cell(fake_float));
             fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc,
-                fakes::prev_cell(fake_alloc),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D25A0),
-                fake_t3vec,
-                fakes::prev_cell(fake_t3vec),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002D2510),
-                fake_float,
-                fakes::prev_cell(fake_float),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041AA88),
+                0x0041_aa88,
                 fake_strcasecmp,
                 fakes::prev_cell(fake_strcasecmp),
             );
+            fakes::hook(0x0031_82d8, fake_bx_copy, fakes::prev_cell(fake_bx_copy));
             fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003182D8),
-                fake_bx_copy,
-                fakes::prev_cell(fake_bx_copy),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003186D0),
+                0x0031_86d0,
                 fake_bx_prefix,
                 fakes::prev_cell(fake_bx_prefix),
             );
+            fakes::hook(0x0031_8260, fake_bx_dtor, fakes::prev_cell(fake_bx_dtor));
             fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
-                fake_bx_dtor,
-                fakes::prev_cell(fake_bx_dtor),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318630),
+                0x0031_8630,
                 fake_bx_add_big,
                 fakes::prev_cell(fake_bx_add_big),
             );
+            fakes::hook(0x0031_68b0, fake_big_ctor, fakes::prev_cell(fake_big_ctor));
+            fakes::hook(0x0031_68e8, fake_big_dtor, fakes::prev_cell(fake_big_dtor));
             fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003168B0),
-                fake_big_ctor,
-                fakes::prev_cell(fake_big_ctor),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003168E8),
-                fake_big_dtor,
-                fakes::prev_cell(fake_big_dtor),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A6948),
+                0x003a_6948,
                 fake_valid_map,
                 fakes::prev_cell(fake_valid_map),
             );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040DA10),
-                fake_logf,
-                fakes::prev_cell(fake_logf),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031C228),
-                fake_atan,
-                fakes::prev_cell(fake_atan),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_0031BE50),
-                fake_sincos,
-                fakes::prev_cell(fake_sincos),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_getbe,
-                fakes::prev_cell(fake_getbe),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_getiface,
-                fakes::prev_cell(fake_getiface),
-            );
-            fakes::hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00144CC0),
-                fake_station,
-                fakes::prev_cell(fake_station),
-            );
+            fakes::hook(0x0040_da10, fake_logf, fakes::prev_cell(fake_logf));
+            fakes::hook(0x0031_c228, fake_atan, fakes::prev_cell(fake_atan));
+            fakes::hook(0x0031_be50, fake_sincos, fakes::prev_cell(fake_sincos));
+            fakes::hook(0x0014_dc80, fake_getbe, fakes::prev_cell(fake_getbe));
+            fakes::hook(0x0014_dd58, fake_getiface, fakes::prev_cell(fake_getiface));
+            fakes::hook(0x0014_4cc0, fake_station, fakes::prev_cell(fake_station));
         });
         c.bus.write32(GATE, MAGIC);
     }

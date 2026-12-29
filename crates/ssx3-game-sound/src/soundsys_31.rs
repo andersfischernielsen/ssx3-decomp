@@ -668,62 +668,25 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0028_7968, fake_gain, prev_cell(fake_gain));
+            hook(0x0029_06b8, fake_play_pushed, prev_cell(fake_play_pushed));
+            hook(0x0028_b1d8, fake_get_race_man, prev_cell(fake_get_race_man));
+            hook(0x002a_3c00, fake_arcade_say, prev_cell(fake_arcade_say));
+            hook(0x0028_8ae0, fake_replay, prev_cell(fake_replay));
+            hook(0x0028_5d98, fake_find_rider, prev_cell(fake_find_rider));
+            hook(0x002d_a1c0, fake_proximity, prev_cell(fake_proximity));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00287968),
-                fake_gain,
-                prev_cell(fake_gain),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_002906B8),
-                fake_play_pushed,
-                prev_cell(fake_play_pushed),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_0028B1D8),
-                fake_get_race_man,
-                prev_cell(fake_get_race_man),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A3C00),
-                fake_arcade_say,
-                prev_cell(fake_arcade_say),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00288AE0),
-                fake_replay,
-                prev_cell(fake_replay),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00285D98),
-                fake_find_rider,
-                prev_cell(fake_find_rider),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002DA1C0),
-                fake_proximity,
-                prev_cell(fake_proximity),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002A9988),
+                0x002a_9988,
                 fake_sndplay_radius,
                 prev_cell(fake_sndplay_radius),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s07::OVERRIDE_00288A20),
+                0x0028_8a20,
                 fake_closest_camera,
                 prev_cell(fake_closest_camera),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AD5F0),
-                fake_stop_handle,
-                prev_cell(fake_stop_handle),
-            );
+            hook(0x002a_d5f0, fake_stop_handle, prev_cell(fake_stop_handle));
         });
         c.bus.write32(GATE, MAGIC);
     }

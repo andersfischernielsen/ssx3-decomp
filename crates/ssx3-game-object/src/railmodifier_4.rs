@@ -824,31 +824,11 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003663D8),
-            fake_free_block,
-            prev_cell(fake_free_block),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00366618),
-            fake_free_all,
-            prev_cell(fake_free_all),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_003670E0),
-            fake_init_table,
-            prev_cell(fake_init_table),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00365E40),
-            fake_heap_init,
-            prev_cell(fake_heap_init),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
+        hook(0x0036_63d8, fake_free_block, prev_cell(fake_free_block));
+        hook(0x0036_6618, fake_free_all, prev_cell(fake_free_all));
+        hook(0x0036_70e0, fake_init_table, prev_cell(fake_init_table));
+        hook(0x0036_5e40, fake_heap_init, prev_cell(fake_heap_init));
+        hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
         c.bus.write32(GATE, MAGIC);
     }
 

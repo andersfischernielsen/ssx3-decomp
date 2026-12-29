@@ -796,7 +796,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintplayer`).
     const GATE: u32 = DATA + 0x3130;
@@ -976,40 +975,36 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A0E0),
+                0x0014_a0e0,
                 fake_get_rider_profile,
                 prev_cell(fake_get_rider_profile),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014A080),
+                0x0014_a080,
                 fake_get_rider_character,
                 prev_cell(fake_get_rider_character),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147798),
+                0x0014_7798,
                 fake_get_player_slot,
                 prev_cell(fake_get_player_slot),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00145F90),
+                0x0014_5f90,
                 fake_get_char_state_flag,
                 prev_cell(fake_get_char_state_flag),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00152398),
+                0x0015_2398,
                 fake_get_char_profile_event_record,
                 prev_cell(fake_get_char_profile_event_record),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00152430),
+                0x0015_2430,
                 fake_set_char_profile_flag,
                 prev_cell(fake_set_char_profile_flag),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416CE0),
-                fake_strncpy,
-                prev_cell(fake_strncpy),
-            );
+            hook(0x0041_6ce0, fake_strncpy, prev_cell(fake_strncpy));
         });
     }
 

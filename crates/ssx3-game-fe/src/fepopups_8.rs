@@ -3152,7 +3152,6 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use ssx3_game_base::race::Rider;
-    use std::ptr::addr_of_mut;
 
     // Fixture map (this unit's assigned range 0x013c_0000..0x0140_0000, gate 0x013c_f000).
     const BASE: u32 = 0x013c_0000;
@@ -3235,7 +3234,7 @@ mod tests {
             )*
 
             fn install_fakes() {
-                $(fakes::hook(addr_of_mut!($slot), $fake, fakes::prev_cell($fake));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($slot)), $fake, fakes::prev_cell($fake));)*
             }
         };
     }

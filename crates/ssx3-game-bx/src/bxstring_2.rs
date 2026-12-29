@@ -1518,11 +1518,10 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         macro_rules! hook_one {
             ($module:ident, $slot:ident, $fake:ident) => {
                 hook(
-                    addr_of_mut!(ssx3_ee::$module::$slot),
+                    ssx3_game_base::ports::named(stringify!(ssx3_ee::$module::$slot)),
                     $fake,
                     prev_cell($fake),
                 );

@@ -808,32 +808,15 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426078),
+                0x0042_6078,
                 fake_send_cmd_inner,
                 prev_cell(fake_send_cmd_inner),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00428E18),
-                fake_path_cmd,
-                prev_cell(fake_path_cmd),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426B48),
-                fake_bind_rpc,
-                prev_cell(fake_bind_rpc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426D18),
-                fake_call_rpc,
-                prev_cell(fake_call_rpc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00426050),
-                fake_callback,
-                prev_cell(fake_callback),
-            );
+            hook(0x0042_8e18, fake_path_cmd, prev_cell(fake_path_cmd));
+            hook(0x0042_6b48, fake_bind_rpc, prev_cell(fake_bind_rpc));
+            hook(0x0042_6d18, fake_call_rpc, prev_cell(fake_call_rpc));
+            hook(0x0042_6050, fake_callback, prev_cell(fake_callback));
         });
     }
 

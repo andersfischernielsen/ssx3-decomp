@@ -1442,7 +1442,6 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::lighting::PlayerLights;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `font_5`).
     const GATE: u32 = DATA + 0x3790;
@@ -1637,38 +1636,18 @@ mod tests {
     }
 
     fn install_fakes() {
+        hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+        hook(0x0031_7e98, fake_ea_mem_free, prev_cell(fake_ea_mem_free));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
         hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-            fake_memset,
-            prev_cell(fake_memset),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-            fake_ea_mem_free,
-            prev_cell(fake_ea_mem_free),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003921F0),
+            0x0039_21f0,
             fake_measure_text_w,
             prev_cell(fake_measure_text_w),
         );
+        hook(0x0039_1e30, fake_draw_text_w, prev_cell(fake_draw_text_w));
+        hook(0x0039_1c48, fake_draw_text_f, prev_cell(fake_draw_text_f));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391E30),
-            fake_draw_text_w,
-            prev_cell(fake_draw_text_w),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00391C48),
-            fake_draw_text_f,
-            prev_cell(fake_draw_text_f),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_003929F8),
+            0x0039_29f8,
             fake_draw_text_centered_f,
             prev_cell(fake_draw_text_centered_f),
         );

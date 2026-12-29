@@ -2280,35 +2280,14 @@ mod tests {
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 7] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311318),
-                fake_sample_channel,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00310F18),
-                fake_alloc,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_003130A8),
-                fake_decode,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00312C20),
-                fake_eval,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311110),
-                fake_free_caches,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_ea_free,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 7] = [
+            (0x0031_1318, fake_sample_channel),
+            (0x0031_0f18, fake_alloc),
+            (0x0031_30a8, fake_decode),
+            (0x0031_2c20, fake_eval),
+            (0x0031_1110, fake_free_caches),
+            (0x0031_7e98, fake_ea_free),
+            (0x0031_7e50, fake_delete),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -3049,19 +3028,10 @@ mod tests {
     /// [`arm`] and the fakes of list 2.
     fn arm2(c: &mut Cpu) {
         arm(c);
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 3] = [
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_new,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_mem_fill,
-            ),
-            (
-                std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E22F0),
-                fake_load_pack,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 3] = [
+            (0x0031_7e30, fake_new),
+            (0x003e_6448, fake_mem_fill),
+            (0x003e_22f0, fake_load_pack),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));

@@ -726,12 +726,12 @@ mod tests {
 
     fn arm(c: &mut Cpu) {
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035D908),
+            0x0035_d908,
             fake_apply_impulse,
             prev_cell(fake_apply_impulse),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_0035CFF0),
+            0x0035_cff0,
             fake_set_angular_momentum,
             prev_cell(fake_set_angular_momentum),
         );

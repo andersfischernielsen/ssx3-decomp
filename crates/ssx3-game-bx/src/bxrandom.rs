@@ -394,32 +394,19 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
+        hook(0x0031_7a08, fake_rand_next, prev_cell(fake_rand_next));
+        hook(0x0031_7958, fake_rand_seed, prev_cell(fake_rand_seed));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317A08),
-            fake_rand_next,
-            prev_cell(fake_rand_next),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317958),
-            fake_rand_seed,
-            prev_cell(fake_rand_seed),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317810),
+            0x0031_7810,
             fake_rand_next_game,
             prev_cell(fake_rand_next_game),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317830),
+            0x0031_7830,
             fake_rand_float_range,
             prev_cell(fake_rand_float_range),
         );
-        hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-            fake_ea_mem_copy,
-            prev_cell(fake_ea_mem_copy),
-        );
+        hook(0x003e_6574, fake_ea_mem_copy, prev_cell(fake_ea_mem_copy));
         c.bus.write32(GATE, MAGIC);
     }
 

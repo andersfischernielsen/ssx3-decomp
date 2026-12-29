@@ -377,16 +377,8 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CA280),
-            fake_item_dtor,
-            prev_cell(fake_item_dtor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA80),
-            fake_page_dtor,
-            prev_cell(fake_page_dtor),
-        );
+        hook(0x002c_a280, fake_item_dtor, prev_cell(fake_item_dtor));
+        hook(0x002c_aa80, fake_page_dtor, prev_cell(fake_page_dtor));
         c.bus.write32(GATE, MAGIC);
     }
 

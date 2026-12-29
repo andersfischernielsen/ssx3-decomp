@@ -209,7 +209,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_game_base::vbase::adopt_vbase;
-    use std::ptr::addr_of_mut;
 
     const OWNER_STATE: u32 = 0x77c;
     const OWNER_ANIM: u32 = 0x784;
@@ -430,25 +429,17 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
+                0x0011_fe98,
                 fake_rider_main_state,
                 prev_cell(fake_rider_main_state),
             );
+            hook(0x0031_2aa0, fake_anim_id, prev_cell(fake_anim_id));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00312AA0),
-                fake_anim_id,
-                prev_cell(fake_anim_id),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311B20),
+                0x0031_1b20,
                 fake_anim_sequence,
                 prev_cell(fake_anim_sequence),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001446A0),
-                fake_event_flags,
-                prev_cell(fake_event_flags),
-            );
+            hook(0x0014_46a0, fake_event_flags, prev_cell(fake_event_flags));
         });
     }
 

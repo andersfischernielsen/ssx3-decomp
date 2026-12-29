@@ -1117,7 +1117,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_17`).
     const GATE: u32 = DATA + 0x39a0;
@@ -1254,36 +1253,16 @@ mod tests {
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x003e_6448, fake_memset, prev_cell(fake_memset));
+            hook(0x0036_45b8, fake_defer, prev_cell(fake_defer));
             hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003645B8),
-                fake_defer,
-                prev_cell(fake_defer),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00382AF0),
+                0x0038_2af0,
                 fake_set_display_regs,
                 prev_cell(fake_set_display_regs),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00387EC0),
-                fake_emit_shadow,
-                prev_cell(fake_emit_shadow),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00393008),
-                fake_light_hook,
-                prev_cell(fake_light_hook),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00371F98),
-                fake_dma_send,
-                prev_cell(fake_dma_send),
-            );
+            hook(0x0038_7ec0, fake_emit_shadow, prev_cell(fake_emit_shadow));
+            hook(0x0039_3008, fake_light_hook, prev_cell(fake_light_hook));
+            hook(0x0037_1f98, fake_dma_send, prev_cell(fake_dma_send));
         });
     }
 

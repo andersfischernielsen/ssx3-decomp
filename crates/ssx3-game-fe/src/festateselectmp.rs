@@ -184,7 +184,6 @@ mod tests {
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f010;
     const MAGIC: u32 = 0x6e11_0005;
@@ -330,38 +329,14 @@ mod tests {
     );
 
     fn arm(c: &mut Cpu) {
+        hook(0x0031_7670, fake_hash, prev_cell(fake_hash));
+        hook(0x0039_7cc0, fake_add_screen, prev_cell(fake_add_screen));
+        hook(0x0039_c870, fake_play_frame, prev_cell(fake_play_frame));
+        hook(0x001a_0830, fake_create_state, prev_cell(fake_create_state));
+        hook(0x001a_16c0, fake_back_state, prev_cell(fake_back_state));
+        hook(0x0039_f400, fake_switch_state, prev_cell(fake_switch_state));
         hook(
-            addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-            fake_hash,
-            prev_cell(fake_hash),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397CC0),
-            fake_add_screen,
-            prev_cell(fake_add_screen),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C870),
-            fake_play_frame,
-            prev_cell(fake_play_frame),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A0830),
-            fake_create_state,
-            prev_cell(fake_create_state),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A16C0),
-            fake_back_state,
-            prev_cell(fake_back_state),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F400),
-            fake_switch_state,
-            prev_cell(fake_switch_state),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039E2A0),
+            0x0039_e2a0,
             fake_ui_state_ctor,
             prev_cell(fake_ui_state_ctor),
         );

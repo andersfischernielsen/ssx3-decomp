@@ -680,7 +680,6 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (the fakes are hooked once per process; other tests'
     /// machines run the real bodies), then the word of random bits that steers the answers and
@@ -788,7 +787,7 @@ mod tests {
                 }
             )*
             fn hook_logged() {
-                $( hook(addr_of_mut!($slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
             }
         };
     }
@@ -818,7 +817,7 @@ mod tests {
                 }
             )*
             fn hook_folded() {
-                $( hook(addr_of_mut!($slot), $name, prev_cell($name)); )*
+                $( hook(ssx3_game_base::ports::named(stringify!($slot)), $name, prev_cell($name)); )*
             }
         };
     }

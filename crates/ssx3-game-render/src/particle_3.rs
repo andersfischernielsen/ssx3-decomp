@@ -1182,7 +1182,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP as SP_REG, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv`).
     const GATE: u32 = DATA + 0x38c0;
@@ -1545,93 +1544,77 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0037_d758, fake_add_light, prev_cell(fake_add_light));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D758),
-                fake_add_light,
-                prev_cell(fake_add_light),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+                0x0031_7d70,
                 fake_ea_mem_alloc_named,
                 prev_cell(fake_ea_mem_alloc_named),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
+                0x0031_7e50,
                 fake_builtin_delete,
                 prev_cell(fake_builtin_delete),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00367B60),
+                0x0036_7b60,
                 fake_tex_man_unlock_vram,
                 prev_cell(fake_tex_man_unlock_vram),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395288),
+                0x0039_5288,
                 fake_graphics_man_ctor,
                 prev_cell(fake_graphics_man_ctor),
             );
+            hook(0x0037_cb50, fake_free_texture, prev_cell(fake_free_texture));
+            hook(0x0037_d738, fake_lock_texture, prev_cell(fake_lock_texture));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037CB50),
-                fake_free_texture,
-                prev_cell(fake_free_texture),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D738),
-                fake_lock_texture,
-                prev_cell(fake_lock_texture),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00376468),
+                0x0037_6468,
                 fake_select_matching_display_mode,
                 prev_cell(fake_select_matching_display_mode),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003762F8),
+                0x0037_62f8,
                 fake_find_display_mode,
                 prev_cell(fake_find_display_mode),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_003764C0),
+                0x0037_64c0,
                 fake_select_display_mode,
                 prev_cell(fake_select_display_mode),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395350),
+                0x0039_5350,
                 fake_get_screen_height,
                 prev_cell(fake_get_screen_height),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00376938),
+                0x0037_6938,
                 fake_set_scissor_clamped,
                 prev_cell(fake_set_scissor_clamped),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00364B88),
+                0x0036_4b88,
                 fake_defer_man_set_scissor,
                 prev_cell(fake_defer_man_set_scissor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037D968),
+                0x0037_d968,
                 fake_update_view_matrices,
                 prev_cell(fake_update_view_matrices),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003950C0),
+                0x0039_50c0,
                 fake_copy_view_state,
                 prev_cell(fake_copy_view_state),
             );
+            hook(0x0039_6108, fake_is_valid, prev_cell(fake_is_valid));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00396108),
-                fake_is_valid,
-                prev_cell(fake_is_valid),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385138),
+                0x0038_5138,
                 fake_grid_mesh_ctor,
                 prev_cell(fake_grid_mesh_ctor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00385290),
+                0x0038_5290,
                 fake_grid_mesh_dtor,
                 prev_cell(fake_grid_mesh_dtor),
             );

@@ -1197,62 +1197,17 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DC80),
-                fake_be_get,
-                prev_cell(fake_be_get),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_0014DD58),
-                fake_be_iface,
-                prev_cell(fake_be_iface),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00416210),
-                fake_memset,
-                prev_cell(fake_memset),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001454F8),
-                fake_race_mode,
-                prev_cell(fake_race_mode),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418EF8),
-                fake_qsort,
-                prev_cell(fake_qsort),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00239938),
-                fake_pick,
-                prev_cell(fake_pick),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00239AA0),
-                fake_init,
-                prev_cell(fake_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s06::OVERRIDE_00238B70),
-                fake_sort_score,
-                prev_cell(fake_sort_score),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_00147488),
-                fake_player_char,
-                prev_cell(fake_player_char),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001474C8),
-                fake_player_name,
-                prev_cell(fake_player_name),
-            );
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0014_dc80, fake_be_get, prev_cell(fake_be_get));
+            hook(0x0014_dd58, fake_be_iface, prev_cell(fake_be_iface));
+            hook(0x0041_6210, fake_memset, prev_cell(fake_memset));
+            hook(0x0014_54f8, fake_race_mode, prev_cell(fake_race_mode));
+            hook(0x0041_8ef8, fake_qsort, prev_cell(fake_qsort));
+            hook(0x0023_9938, fake_pick, prev_cell(fake_pick));
+            hook(0x0023_9aa0, fake_init, prev_cell(fake_init));
+            hook(0x0023_8b70, fake_sort_score, prev_cell(fake_sort_score));
+            hook(0x0014_7488, fake_player_char, prev_cell(fake_player_char));
+            hook(0x0014_74c8, fake_player_name, prev_cell(fake_player_name));
         });
         c.bus.write32(GATE, MAGIC);
     }

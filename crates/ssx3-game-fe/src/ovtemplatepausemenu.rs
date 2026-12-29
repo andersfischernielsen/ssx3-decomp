@@ -815,7 +815,6 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3f130;
     const MAGIC: u32 = 0x6e13_0004;
@@ -1121,7 +1120,7 @@ mod tests {
             )*
             fn install() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$section::$slot),
+                    ssx3_game_base::ports::named(stringify!(ee::$section::$slot)),
                     $name,
                     fakes::prev_cell($name),
                 );)*

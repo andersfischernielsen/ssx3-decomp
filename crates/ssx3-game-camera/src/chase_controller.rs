@@ -441,7 +441,6 @@ mod tests {
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::tick;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x72_0000;
     const MAGIC: u32 = 0x161b_b83d;
@@ -642,7 +641,7 @@ mod tests {
                 fake(c, $target);
             })*
             fn hook_fakes() {
-                $(fakes::hook(addr_of_mut!($shard::$slot), $name, fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)), $name, fakes::prev_cell($name));)*
             }
         };
     }

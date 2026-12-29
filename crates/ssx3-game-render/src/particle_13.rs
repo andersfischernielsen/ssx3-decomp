@@ -718,7 +718,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic.
     const GATE: u32 = DATA + 0x3960;
@@ -811,11 +810,7 @@ mod tests {
     fn install_dma_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                fake_dma_mem_set,
-                prev_cell(fake_dma_mem_set),
-            );
+            hook(0x003e_6448, fake_dma_mem_set, prev_cell(fake_dma_mem_set));
         });
     }
 
@@ -959,17 +954,17 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0037BC40),
+                0x0037_bc40,
                 fake_display_gs_calc_buffer_size,
                 prev_cell(fake_display_gs_calc_buffer_size),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00413AF8),
+                0x0041_3af8,
                 fake_display_extendsfdf2,
                 prev_cell(fake_display_extendsfdf2),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
+                0x0041_7828,
                 fake_display_sprintf,
                 prev_cell(fake_display_sprintf),
             );

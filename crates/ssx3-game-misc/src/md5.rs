@@ -270,7 +270,6 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `md5`).
     const GATE: u32 = DATA + 0x4ab0;
@@ -368,16 +367,8 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317690),
-                fake_hash64,
-                prev_cell(fake_hash64),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317710),
-                fake_hash,
-                prev_cell(fake_hash),
-            );
+            hook(0x0031_7690, fake_hash64, prev_cell(fake_hash64));
+            hook(0x0031_7710, fake_hash, prev_cell(fake_hash));
         });
         c.bus.write32(GATE, MAGIC);
     }

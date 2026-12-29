@@ -3612,7 +3612,6 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 4).
     const DATA: u32 = 0x014c_0000;
@@ -3701,7 +3700,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -5182,7 +5181,6 @@ mod hud_draw_tests {
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use ssx3_game_base::script_engine::{ScriptEngine, VidEngine};
-    use std::ptr::addr_of_mut;
 
     const R: u32 = 0x01a8_0000;
     const GATE: u32 = R + 0xf000;
@@ -5384,7 +5382,7 @@ mod hud_draw_tests {
                 ONCE.call_once(|| {
                     $(
                         fakes::hook(
-                            addr_of_mut!(ee::$shard::$slot),
+                            ssx3_game_base::ports::named(stringify!(ee::$shard::$slot)),
                             $name,
                             fakes::prev_cell($name),
                         );

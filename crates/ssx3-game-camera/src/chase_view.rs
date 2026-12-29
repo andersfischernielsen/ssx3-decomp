@@ -626,7 +626,6 @@ pub(crate) mod tests {
     use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
     use ssx3_game_base::camera_target::RiderCameraTarget;
     use std::cell::Cell;
-    use std::ptr::addr_of_mut;
 
     const TARGET_PTR: u32 = 0x30;
     const LOOK: u32 = 0x20;
@@ -752,7 +751,7 @@ pub(crate) mod tests {
                 callee(c,$pc);
             })*
             fn hook() {
-                $(fakes::hook(addr_of_mut!($shard::$slot),$name,fakes::prev_cell($name));)*
+                $(fakes::hook(ssx3_game_base::ports::named(stringify!($shard::$slot)),$name,fakes::prev_cell($name));)*
             }
         };
     }
@@ -847,7 +846,11 @@ pub(crate) mod tests {
                         fakes::fall_back(c, fakes::prev_cell($name), body)
                     }
                 }
-                fakes::hook(addr_of_mut!($shard::$slot), $name, fakes::prev_cell($name));
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!($shard::$slot)),
+                    $name,
+                    fakes::prev_cell($name),
+                );
             };
         }
         getter!(position, s01, OVERRIDE_0015F568, f_0015f568__generated);

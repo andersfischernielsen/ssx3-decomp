@@ -662,7 +662,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::Once;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_2fe810_4`).
@@ -913,81 +912,33 @@ mod tests {
     fn install_fakes() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
+            hook(0x0040_72e8, fake_get_bits, prev_cell(fake_get_bits));
+            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
+            hook(0x0040_6e20, fake_ipu_wait, prev_cell(fake_ipu_wait));
+            hook(0x0040_6df0, fake_ipu_cmd, prev_cell(fake_ipu_cmd));
+            hook(0x0040_3ad0, fake_load_iq, prev_cell(fake_load_iq));
+            hook(0x0040_76f8, fake_ext_data, prev_cell(fake_ext_data));
+            hook(0x0040_2d78, fake_wa_restore, prev_cell(fake_wa_restore));
+            hook(0x0040_2d88, fake_wa_alloc, prev_cell(fake_wa_alloc));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004072E8),
-                fake_get_bits,
-                prev_cell(fake_get_bits),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-                fake_error,
-                prev_cell(fake_error),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406E20),
-                fake_ipu_wait,
-                prev_cell(fake_ipu_wait),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00406DF0),
-                fake_ipu_cmd,
-                prev_cell(fake_ipu_cmd),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403AD0),
-                fake_load_iq,
-                prev_cell(fake_load_iq),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004076F8),
-                fake_ext_data,
-                prev_cell(fake_ext_data),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402D78),
-                fake_wa_restore,
-                prev_cell(fake_wa_restore),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402D88),
-                fake_wa_alloc,
-                prev_cell(fake_wa_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004039F0),
+                0x0040_39f0,
                 fake_setup_frame_buffers,
                 prev_cell(fake_setup_frame_buffers),
             );
+            hook(0x0040_3600, fake_set_pic, prev_cell(fake_set_pic));
+            hook(0x0040_5b48, fake_set_mpeg1, prev_cell(fake_set_mpeg1));
+            hook(0x0040_3470, fake_errorf, prev_cell(fake_errorf));
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403600),
-                fake_set_pic,
-                prev_cell(fake_set_pic),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00405B48),
-                fake_set_mpeg1,
-                prev_cell(fake_set_mpeg1),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00403470),
-                fake_errorf,
-                prev_cell(fake_errorf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00404758),
+                0x0040_4758,
                 fake_setup_pred_block,
                 prev_cell(fake_setup_pred_block),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00408988),
+                0x0040_8988,
                 fake_fetch_ref_blocks,
                 prev_cell(fake_fetch_ref_blocks),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004094E8),
-                fake_restart_dma,
-                prev_cell(fake_restart_dma),
-            );
+            hook(0x0040_94e8, fake_restart_dma, prev_cell(fake_restart_dma));
         });
     }
 

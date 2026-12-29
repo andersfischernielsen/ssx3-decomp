@@ -523,7 +523,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uimenu_2`).
     const GATE: u32 = DATA + 0x4060;
@@ -728,42 +727,30 @@ mod tests {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FF50),
+                0x0039_ff50,
                 fake_get_state_data,
                 prev_cell(fake_get_state_data),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FF78),
+                0x0039_ff78,
                 fake_get_event_thread,
                 prev_cell(fake_get_event_thread),
             );
+            hook(0x0039_c870, fake_start_thread, prev_cell(fake_start_thread));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C870),
-                fake_start_thread,
-                prev_cell(fake_start_thread),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C820),
+                0x0039_c820,
                 fake_replace_thread,
                 prev_cell(fake_replace_thread),
             );
+            hook(0x0039_7870, fake_get_at, prev_cell(fake_get_at));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397870),
-                fake_get_at,
-                prev_cell(fake_get_at),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039AD38),
+                0x0039_ad38,
                 fake_set_current_item,
                 prev_cell(fake_set_current_item),
             );
+            hook(0x0039_fe00, fake_object_load, prev_cell(fake_object_load));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FE00),
-                fake_object_load,
-                prev_cell(fake_object_load),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A0318),
+                0x003a_0318,
                 fake_get_user_data,
                 prev_cell(fake_get_user_data),
             );

@@ -2145,7 +2145,6 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
-    use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 5).
     const DATA: u32 = 0x0170_0000;
@@ -2221,7 +2220,7 @@ mod tests {
 
             fn install_fakes() {
                 $(fakes::hook(
-                    addr_of_mut!(ee::$module::$slot), $name, fakes::prev_cell($name),
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)), $name, fakes::prev_cell($name),
                 );)*
             }
         };
@@ -3260,7 +3259,6 @@ mod meter_tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
-    use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x01b0_0000;
     const GATE: u32 = 0x01b0_f000;
@@ -3343,43 +3341,31 @@ mod meter_tests {
                 return;
             }
             installed.set(true);
+            fakes::hook(0x0014_06c0, fake_get_ai, fakes::prev_cell(fake_get_ai));
+            fakes::hook(0x0014_06c8, fake_is_human, fakes::prev_cell(fake_is_human));
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0),
-                fake_get_ai,
-                fakes::prev_cell(fake_get_ai),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C8),
-                fake_is_human,
-                fakes::prev_cell(fake_is_human),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00379860),
+                0x0037_9860,
                 fake_draw_tri_strip,
                 fakes::prev_cell(fake_draw_tri_strip),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_00392908),
+                0x0039_2908,
                 fake_draw_text,
                 fakes::prev_cell(fake_draw_text),
             );
+            fakes::hook(0x0041_7828, fake_sprintf, fakes::prev_cell(fake_sprintf));
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_sprintf,
-                fakes::prev_cell(fake_sprintf),
-            );
-            fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003956E8),
+                0x0039_56e8,
                 fake_push_matrix,
                 fakes::prev_cell(fake_push_matrix),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395730),
+                0x0039_5730,
                 fake_pop_matrix,
                 fakes::prev_cell(fake_pop_matrix),
             );
             fakes::hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00395C38),
+                0x0039_5c38,
                 fake_load_matrix,
                 fakes::prev_cell(fake_load_matrix),
             );

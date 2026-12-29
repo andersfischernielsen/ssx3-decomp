@@ -712,7 +712,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::Once;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row
@@ -1045,78 +1044,22 @@ mod tests {
     fn install_fakes() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
+            hook(0x003b_4478, fake_calc_total, prev_cell(fake_calc_total));
+            hook(0x003b_3a10, fake_find_long, prev_cell(fake_find_long));
+            hook(0x003b_4540, fake_relocate, prev_cell(fake_relocate));
+            hook(0x003b_39d8, fake_get_bpp, prev_cell(fake_get_bpp));
+            hook(0x003b_4218, fake_swizzle, prev_cell(fake_swizzle));
+            hook(0x0041_7828, fake_alloc, prev_cell(fake_alloc));
+            hook(0x003b_0720, fake_free, prev_cell(fake_free));
+            hook(0x003b_08e0, fake_free_frame, prev_cell(fake_free_frame));
+            hook(0x003b_1228, fake_init_buffer, prev_cell(fake_init_buffer));
+            hook(0x003b_13d8, fake_get_hdr, prev_cell(fake_get_hdr));
+            hook(0x003b_07f8, fake_init_frame, prev_cell(fake_init_frame));
+            hook(0x0040_2708, fake_sce_init, prev_cell(fake_sce_init));
+            hook(0x0040_27b8, fake_sce_create, prev_cell(fake_sce_create));
+            hook(0x0040_2c08, fake_sce_callback, prev_cell(fake_sce_callback));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4478),
-                fake_calc_total,
-                prev_cell(fake_calc_total),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B3A10),
-                fake_find_long,
-                prev_cell(fake_find_long),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4540),
-                fake_relocate,
-                prev_cell(fake_relocate),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B39D8),
-                fake_get_bpp,
-                prev_cell(fake_get_bpp),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B4218),
-                fake_swizzle,
-                prev_cell(fake_swizzle),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00417828),
-                fake_alloc,
-                prev_cell(fake_alloc),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0720),
-                fake_free,
-                prev_cell(fake_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B08E0),
-                fake_free_frame,
-                prev_cell(fake_free_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B1228),
-                fake_init_buffer,
-                prev_cell(fake_init_buffer),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B13D8),
-                fake_get_hdr,
-                prev_cell(fake_get_hdr),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B07F8),
-                fake_init_frame,
-                prev_cell(fake_init_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402708),
-                fake_sce_init,
-                prev_cell(fake_sce_init),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004027B8),
-                fake_sce_create,
-                prev_cell(fake_sce_create),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C08),
-                fake_sce_callback,
-                prev_cell(fake_sce_callback),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003ADEC8),
+                0x003a_dec8,
                 fake_av_player_init,
                 prev_cell(fake_av_player_init),
             );

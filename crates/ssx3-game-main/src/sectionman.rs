@@ -402,19 +402,18 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022E360),
+                0x0022_e360,
                 fake_dequeue_section,
                 prev_cell(fake_dequeue_section),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022E278),
+                0x0022_e278,
                 fake_pop_free_node,
                 prev_cell(fake_pop_free_node),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038AC50),
+                0x0038_ac50,
                 fake_irradiance_find_index,
                 prev_cell(fake_irradiance_find_index),
             );

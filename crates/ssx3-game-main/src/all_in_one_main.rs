@@ -1104,102 +1104,49 @@ mod tests {
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s04::OVERRIDE_001DD580),
+                0x001d_d580,
                 fake_ui_screen_flags,
                 prev_cell(fake_ui_screen_flags),
             );
+            hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+            hook(0x0031_8260, fake_bxstring, prev_cell(fake_bxstring));
             hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-                fake_delete,
-                prev_cell(fake_delete),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00318260),
-                fake_bxstring,
-                prev_cell(fake_bxstring),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CA280),
+                0x002c_a280,
                 fake_menu_item_dtor,
                 prev_cell(fake_menu_item_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002CAA80),
+                0x002c_aa80,
                 fake_menu_page_dtor,
                 prev_cell(fake_menu_page_dtor),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C558),
+                0x0039_c558,
                 fake_ui_screen_dtor,
                 prev_cell(fake_ui_screen_dtor),
             );
+            hook(0x0039_77e8, fake_list_ctor, prev_cell(fake_list_ctor));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003977E8),
-                fake_list_ctor,
-                prev_cell(fake_list_ctor),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039FB30),
+                0x0039_fb30,
                 fake_ui_thing_ctor,
                 prev_cell(fake_ui_thing_ctor),
             );
+            hook(0x001a_1cd0, fake_get_pad_mask, prev_cell(fake_get_pad_mask));
+            hook(0x001a_1cb8, fake_set_pad_mask, prev_cell(fake_set_pad_mask));
             hook(
-                addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A1CD0),
-                fake_get_pad_mask,
-                prev_cell(fake_get_pad_mask),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s03::OVERRIDE_001A1CB8),
-                fake_set_pad_mask,
-                prev_cell(fake_set_pad_mask),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039E390),
+                0x0039_e390,
                 fake_ui_state_dtor,
                 prev_cell(fake_ui_state_dtor),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317670),
-                fake_hash,
-                prev_cell(fake_hash),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_00397CC0),
-                fake_add_screen,
-                prev_cell(fake_add_screen),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039C870),
-                fake_play_frame,
-                prev_cell(fake_play_frame),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_0039F190),
-                fake_pop_state,
-                prev_cell(fake_pop_state),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
-                fake_alloc_one,
-                prev_cell(fake_alloc_one),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E30),
-                fake_alloc_many,
-                prev_cell(fake_alloc_many),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0041610C),
-                fake_memmove,
-                prev_cell(fake_memmove),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E98),
-                fake_free_many,
-                prev_cell(fake_free_many),
-            );
+            hook(0x0031_7670, fake_hash, prev_cell(fake_hash));
+            hook(0x0039_7cc0, fake_add_screen, prev_cell(fake_add_screen));
+            hook(0x0039_c870, fake_play_frame, prev_cell(fake_play_frame));
+            hook(0x0039_f190, fake_pop_state, prev_cell(fake_pop_state));
+            hook(0x0031_7d70, fake_alloc_one, prev_cell(fake_alloc_one));
+            hook(0x0031_7e30, fake_alloc_many, prev_cell(fake_alloc_many));
+            hook(0x0041_610c, fake_memmove, prev_cell(fake_memmove));
+            hook(0x0031_7e98, fake_free_many, prev_cell(fake_free_many));
         });
     }
 

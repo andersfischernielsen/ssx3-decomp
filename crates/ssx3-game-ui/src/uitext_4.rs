@@ -631,7 +631,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uitext_4`).
     const GATE: u32 = DATA + 0x40f0;
@@ -848,33 +847,29 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
+            hook(0x0038_e118, fake_draw_quad, prev_cell(fake_draw_quad));
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E118),
-                fake_draw_quad,
-                prev_cell(fake_draw_quad),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E200),
+                0x0038_e200,
                 fake_draw_quad_rot90,
                 prev_cell(fake_draw_quad_rot90),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E2E8),
+                0x0038_e2e8,
                 fake_draw_quad_xform,
                 prev_cell(fake_draw_quad_xform),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E468),
+                0x0038_e468,
                 fake_draw_quad_rot90_xform,
                 prev_cell(fake_draw_quad_rot90_xform),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038E880),
+                0x0038_e880,
                 fake_draw_uv_xform,
                 prev_cell(fake_draw_uv_xform),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038EA60),
+                0x0038_ea60,
                 fake_draw_uv_rot_xform,
                 prev_cell(fake_draw_uv_rot_xform),
             );

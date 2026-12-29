@@ -561,7 +561,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `lightman_6`).
     const GATE: u32 = DATA + 0x3890;
@@ -661,7 +660,7 @@ mod tests {
 
     fn install_spr_fakes() {
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F598),
+            0x0038_f598,
             fake_spr_stream_end_block,
             prev_cell(fake_spr_stream_end_block),
         );
@@ -669,27 +668,23 @@ mod tests {
 
     fn install_filter_fakes() {
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00390458),
+            0x0039_0458,
             fake_reset_color_filter,
             prev_cell(fake_reset_color_filter),
         );
+        hook(0x0038_f460, fake_begin_block, prev_cell(fake_begin_block));
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F460),
-            fake_begin_block,
-            prev_cell(fake_begin_block),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_003905E8),
+            0x0039_05e8,
             fake_emit_filter_packet,
             prev_cell(fake_emit_filter_packet),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038F668),
+            0x0038_f668,
             fake_end_block_aligned,
             prev_cell(fake_end_block_aligned),
         );
         hook(
-            addr_of_mut!(ssx3_ee::s12::OVERRIDE_00368138),
+            0x0036_8138,
             fake_emit_path3_window,
             prev_cell(fake_emit_path3_window),
         );

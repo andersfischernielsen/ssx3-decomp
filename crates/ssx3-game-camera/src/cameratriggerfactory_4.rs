@@ -1253,46 +1253,22 @@ mod tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0016_2568, fake_gather, prev_cell(fake_gather));
+        hook(0x0011_fe98, fake_motion_state, prev_cell(fake_motion_state));
+        hook(0x0031_7e50, fake_delete, prev_cell(fake_delete));
+        hook(0x0016_2318, fake_chase_ctor, prev_cell(fake_chase_ctor));
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162568),
-            fake_gather,
-            prev_cell(fake_gather),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
-            fake_motion_state,
-            prev_cell(fake_motion_state),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
-            fake_delete,
-            prev_cell(fake_delete),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s01::OVERRIDE_00162318),
-            fake_chase_ctor,
-            prev_cell(fake_chase_ctor),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_00166C60),
+            0x0016_6c60,
             fake_reset_for_rider,
             prev_cell(fake_reset_for_rider),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_00166550),
+            0x0016_6550,
             fake_init_from_rider,
             prev_cell(fake_init_from_rider),
         );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C6B0),
-            fake_find,
-            prev_cell(fake_find),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C718),
-            fake_add,
-            prev_cell(fake_add),
-        );
+        hook(0x0016_c6b0, fake_find, prev_cell(fake_find));
+        hook(0x0016_c718, fake_add, prev_cell(fake_add));
         c.bus.write32(GATE, MAGIC);
     }
 

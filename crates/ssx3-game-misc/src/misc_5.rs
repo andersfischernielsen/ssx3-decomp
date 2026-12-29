@@ -939,24 +939,23 @@ mod tests {
     }
 
     fn arm_path(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AF370),
+            0x002a_f370,
             fake_path_time,
             fakes::prev_cell(fake_path_time),
         );
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s08::OVERRIDE_002AEFA8),
+            0x002a_efa8,
             fake_path_refresh,
             fakes::prev_cell(fake_path_refresh),
         );
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D4B00),
+            0x003d_4b00,
             fake_path_select,
             fakes::prev_cell(fake_path_select),
         );
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D4F10),
+            0x003d_4f10,
             fake_path_tracks,
             fakes::prev_cell(fake_path_tracks),
         );
@@ -1100,9 +1099,8 @@ mod tests {
     }
 
     fn arm_sync(c: &mut Cpu) {
-        use std::ptr::addr_of_mut;
         fakes::hook(
-            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424698),
+            0x0042_4698,
             fake_sync_dcache,
             fakes::prev_cell(fake_sync_dcache),
         );
@@ -1286,7 +1284,6 @@ mod chase_tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x4ac0;
     const MAGIC: u32 = 0x5e43_0c03;
@@ -1431,41 +1428,17 @@ mod chase_tests {
     folded!(fold_select_target, ssx3_ee::s00::f_0010bd10__generated);
 
     fn arm(c: &mut Cpu) {
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 10] = [
-            (addr_of_mut!(ssx3_ee::s01::OVERRIDE_001406C0), fake_query),
-            (addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026AB20), fake_point_at),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100680),
-                fake_not_ready,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010C140),
-                fake_crouch_boost,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010C0A8),
-                fake_set_crouch,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00112A50),
-                fake_select_path,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010B980),
-                fold_find_jump_marker,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100610),
-                fold_get_steer_target,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_00100348),
-                fold_compute_steer,
-            ),
-            (
-                addr_of_mut!(ssx3_ee::s00::OVERRIDE_0010BD10),
-                fold_select_target,
-            ),
+        let slots: [(u32, fn(&mut Cpu)); 10] = [
+            (0x0014_06c0, fake_query),
+            (0x0026_ab20, fake_point_at),
+            (0x0010_0680, fake_not_ready),
+            (0x0010_c140, fake_crouch_boost),
+            (0x0010_c0a8, fake_set_crouch),
+            (0x0011_2a50, fake_select_path),
+            (0x0010_b980, fold_find_jump_marker),
+            (0x0010_0610, fold_get_steer_target),
+            (0x0010_0348, fold_compute_steer),
+            (0x0010_bd10, fold_select_target),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
@@ -1699,7 +1672,6 @@ mod board_press_tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x4b28;
     const MAGIC: u32 = 0x5e43_0c04;
@@ -1743,13 +1715,9 @@ mod board_press_tests {
     }
 
     fn arm(c: &mut Cpu) {
+        hook(0x0026_aa80, fake_query_events, prev_cell(fake_query_events));
         hook(
-            addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026AA80),
-            fake_query_events,
-            prev_cell(fake_query_events),
-        );
-        hook(
-            addr_of_mut!(ssx3_ee::s07::OVERRIDE_0026A090),
+            0x0026_a090,
             fake_query_events_reversed,
             prev_cell(fake_query_events_reversed),
         );
@@ -1897,7 +1865,6 @@ mod slot32_expf_tests {
     use crate::ssx3_ee;
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::WScriptMan;
-    use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (cluster n47).
     const GATE: u32 = DATA + 0x4c00;
@@ -1946,16 +1913,8 @@ mod slot32_expf_tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040E878),
-                fake_rem_pio2f,
-                prev_cell(fake_rem_pio2f),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6574),
-                fake_mem_copy,
-                prev_cell(fake_mem_copy),
-            );
+            hook(0x0040_e878, fake_rem_pio2f, prev_cell(fake_rem_pio2f));
+            hook(0x003e_6574, fake_mem_copy, prev_cell(fake_mem_copy));
         });
         c.bus.write32(GATE, MAGIC);
     }

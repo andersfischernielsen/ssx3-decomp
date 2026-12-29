@@ -640,7 +640,6 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
-    use std::ptr::addr_of_mut;
     use std::sync::Once;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_2fe810_2`).
@@ -773,16 +772,8 @@ mod tests {
     fn install_fakes() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402C30),
-                fake_dispatch,
-                prev_cell(fake_dispatch),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_004034A8),
-                fake_error,
-                prev_cell(fake_error),
-            );
+            hook(0x0040_2c30, fake_dispatch, prev_cell(fake_dispatch));
+            hook(0x0040_34a8, fake_error, prev_cell(fake_error));
         });
     }
 
@@ -1108,16 +1099,8 @@ mod tests {
     fn install_krem_folds() {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F9F8),
-                fold_scalbnf,
-                prev_cell(fold_scalbnf),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_0040F8E8),
-                fold_floorf,
-                prev_cell(fold_floorf),
-            );
+            hook(0x0040_f9f8, fold_scalbnf, prev_cell(fold_scalbnf));
+            hook(0x0040_f8e8, fold_floorf, prev_cell(fold_floorf));
         });
     }
 

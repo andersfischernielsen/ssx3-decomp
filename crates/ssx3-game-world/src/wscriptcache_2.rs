@@ -1606,82 +1606,49 @@ mod tests {
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            use std::ptr::addr_of_mut;
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003AECB8),
+                0x003a_ecb8,
                 fake_av_player_get_chunk_callback,
                 prev_cell(fake_av_player_get_chunk_callback),
             );
+            hook(0x003b_0720, fake_allocator, prev_cell(fake_allocator));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0720),
-                fake_allocator,
-                prev_cell(fake_allocator),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0B40),
+                0x003b_0b40,
                 fake_feed_bitstream,
                 prev_cell(fake_feed_bitstream),
             );
+            hook(0x003b_2b68, fake_shp_free, prev_cell(fake_shp_free));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B2B68),
-                fake_shp_free,
-                prev_cell(fake_shp_free),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B10D0),
+                0x003b_10d0,
                 fake_pop_free_frame,
                 prev_cell(fake_pop_free_frame),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402A10),
+                0x0040_2a10,
                 fake_sce_mpeg_get_picture,
                 prev_cell(fake_sce_mpeg_get_picture),
             );
+            hook(0x003b_0fb8, fake_get_picture, prev_cell(fake_get_picture));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0FB8),
-                fake_get_picture,
-                prev_cell(fake_get_picture),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00402B38),
+                0x0040_2b38,
                 fake_sce_mpeg_is_end,
                 prev_cell(fake_sce_mpeg_is_end),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B0FA8),
+                0x003b_0fa8,
                 fake_codec_get_frame_rate_impl,
                 prev_cell(fake_codec_get_frame_rate_impl),
             );
+            hook(0x003b_1300, fake_get_bits, prev_cell(fake_get_bits));
+            hook(0x003b_2360, fake_marker_bit, prev_cell(fake_marker_bit));
+            hook(0x003b_1258, fake_show_bits, prev_cell(fake_show_bits));
+            hook(0x003b_1290, fake_flush_buffer, prev_cell(fake_flush_buffer));
             hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B1300),
-                fake_get_bits,
-                prev_cell(fake_get_bits),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B2360),
-                fake_marker_bit,
-                prev_cell(fake_marker_bit),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B1258),
-                fake_show_bits,
-                prev_cell(fake_show_bits),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B1290),
-                fake_flush_buffer,
-                prev_cell(fake_flush_buffer),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B1340),
+                0x003b_1340,
                 fake_flush_buffer32,
                 prev_cell(fake_flush_buffer32),
             );
-            hook(
-                addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B1270),
-                fake_get_bits1,
-                prev_cell(fake_get_bits1),
-            );
+            hook(0x003b_1270, fake_get_bits1, prev_cell(fake_get_bits1));
         });
         c.bus.write32(GATE, MAGIC);
     }

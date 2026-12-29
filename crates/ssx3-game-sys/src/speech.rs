@@ -3936,11 +3936,7 @@ mod tests {
     fn random_no_repeat_boundary() {
         store_v0!(o, ssx3_ee::s14::f_003db5c0__generated);
         store_v0!(t, a_random_no_repeat);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DB4D0),
-            fake_rand,
-            prev_cell(fake_rand),
-        );
+        hook(0x003d_b4d0, fake_rand, prev_cell(fake_rand));
         run(o, t, 0x003d_b5c0, &|c, r, seed| {
             let range = pick(r, &[1u32, 2, 3, 4, 6, 22, 50, 100, 0x1_0000]);
             let key = if seed % 4 == 0 {
@@ -4340,11 +4336,7 @@ mod tests {
     fn resolve_event_parts_boundary() {
         store_v0!(o, ssx3_ee::s14::f_003d95b8__generated);
         store_v0!(t, a_resolve_event_parts);
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D93C0),
-            fake_assign,
-            prev_cell(fake_assign),
-        );
+        hook(0x003d_93c0, fake_assign, prev_cell(fake_assign));
         run(o, t, 0x003d_95b8, &|c, r, seed| {
             let ly = DATA + 0x100;
             let sl = DATA + 0x500;
@@ -4617,7 +4609,7 @@ mod tests {
             fn install_scripted() {
                 $(
                     hook(
-                        std::ptr::addr_of_mut!(ssx3_ee::s14::$slot),
+                        ssx3_game_base::ports::named(stringify!(ssx3_ee::s14::$slot)),
                         $name,
                         prev_cell($name),
                     );
@@ -4716,26 +4708,10 @@ mod tests {
 
     fn install_fakes() {
         install_scripted();
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D7418),
-            fake_queue_args,
-            prev_cell(fake_queue_args),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DB208),
-            fake_eval,
-            prev_cell(fake_eval),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003D8CB0),
-            fake_pick,
-            prev_cell(fake_pick),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003DA3A8),
-            fake_ids,
-            prev_cell(fake_ids),
-        );
+        hook(0x003d_7418, fake_queue_args, prev_cell(fake_queue_args));
+        hook(0x003d_b208, fake_eval, prev_cell(fake_eval));
+        hook(0x003d_8cb0, fake_pick, prev_cell(fake_pick));
+        hook(0x003d_a3a8, fake_ids, prev_cell(fake_ids));
     }
 
     /// `map` plus the hooks of this list: the fallback hook answers `FB_ANS[a0]`, the accept

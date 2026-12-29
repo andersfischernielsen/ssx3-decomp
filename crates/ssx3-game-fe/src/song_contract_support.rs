@@ -347,7 +347,6 @@ mod tests {
     use crate::difftest::{DATA, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
-    use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f0a8;
@@ -665,7 +664,11 @@ mod tests {
         c.g[A3][0] = wide(seed / 3, 0x8342_0000 ^ seed);
         macro_rules! hook {
             ($module:ident, $slot:ident, $fake:ident, $previous:ident) => {
-                fakes::hook(addr_of_mut!(ee::$module::$slot), $fake, &$previous);
+                fakes::hook(
+                    ssx3_game_base::ports::named(stringify!(ee::$module::$slot)),
+                    $fake,
+                    &$previous,
+                );
             };
         }
         hook!(s14, OVERRIDE_003D5450, fake_select, PREV_SELECT);
