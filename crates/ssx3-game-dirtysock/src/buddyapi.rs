@@ -1951,7 +1951,23 @@ mod record_tests {
         text.iter().flat_map(escape).collect()
     }
 
+    /// `BuddyApi_showNameTable` (0x4512c0): where the names of what a player shows are, from
+    /// `DISC` to `PASS` (`lobby_data` writes the names).
+    fn show_names(c: &mut Cpu) {
+        const NAMES: [u32; 6] = [
+            0x004a_4ac8,
+            0x004a_4ac0,
+            0x004a_4ab8,
+            0x004a_4ab0,
+            0x004a_4aa8,
+            0x004a_4aa0,
+        ];
+        crate::difftest::put_words(c, 0x0045_12c0, &NAMES);
+    }
+
     fn parse_presence(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        crate::tags::data::lobby_data(c);
+        show_names(c);
         let shape = seed as usize;
         let mut record = Vec::new();
         // Each name of the table, an unknown one, or none.

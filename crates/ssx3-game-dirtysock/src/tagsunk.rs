@@ -1960,6 +1960,7 @@ mod request_tests {
         ] {
             let mut c = crate::difftest::fresh();
             setup(&mut c, 0, 0x0025_aae0, 0x200);
+            crate::tags::data::lobby_data(&mut c);
             let chat = quoted(len);
             c.g[A1][0] = sx(text(&mut c, 0, &chat));
             if stop {
@@ -1992,6 +1993,7 @@ mod request_tests {
             NORMAL + 4 * CALLS,
             &|c, seed| {
                 setup(c, seed, 0x0025_bf18, 0x200);
+                crate::tags::data::lobby_data(c);
                 c.g[A1][0] = 0x1122_3344_0000_0000 | u64::from(INFO);
                 let user = name(c, seed, 0, 0x200) as u32;
                 put32(c, LOBBY + 0x48, user);
@@ -2035,6 +2037,7 @@ mod request_tests {
             for before in [&b""[..], b"TEXT=old\nNAME=x\n"] {
                 let mut c = crate::difftest::fresh();
                 setup(&mut c, 0, 0x0025_9288, 0x200);
+                crate::tags::data::lobby_data(&mut c);
                 let (value, frame) = match case.checked_sub(NAMES) {
                     None => (name(&mut c, case, 0, 0x200), 0x140),
                     Some(i) => {
@@ -2241,6 +2244,7 @@ mod reply_tests {
                     0,
                     &[("X", Some(b"1")), ("OPTS", list)],
                 );
+                crate::tags::data::lobby_data(c);
                 let Some(n) = seed.checked_sub(normal) else {
                     return;
                 };

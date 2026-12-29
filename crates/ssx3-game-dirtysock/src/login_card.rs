@@ -392,9 +392,136 @@ fn call(c: &mut Cpu, target: u32, args: [u32; 2]) -> Option<u64> {
     Some(c.g[V0][0])
 }
 
+/// The icon's size and the checksum `SLogin_VerifyIconChecksum` wants of it.
+const ICON_BYTES: usize = 0x296e;
+/// The last four bytes of [`icon`], chosen so that its CRC-32 is the game's icon checksum
+/// (`0x0836c71d`).
+const ICON_TAIL: [u8; 4] = [0x98, 0x5e, 0x49, 0x87];
+
+/// An icon of our own that passes the icon check: a pattern, then [`ICON_TAIL`].
+fn icon() -> Vec<u8> {
+    let pattern = (0..ICON_BYTES as u32 - 4).map(|i| (i.wrapping_mul(0x9e37_79b1) >> 24) as u8);
+    pattern.chain(ICON_TAIL).collect()
+}
+
+/// What the login and its card layer read from the executable, which the synthetic image does
+/// not hold: the two interfaces' method tables, the cipher key, the save's names and title, the
+/// card layer's handler tables, the record store's sentinel and the start values of the login's
+/// small globals. The method and handler tables point at the game's own functions.
+fn game_data(c: &mut Cpu) {
+    // The CRC-32 interface: start, stop, started, reset, update, finish, digest size.
+    let crc = [
+        0x003f_b3a0,
+        0x003f_b430,
+        0x003f_b480,
+        0x003f_b490,
+        0x003f_b4c0,
+        0x003f_b558,
+        0x003f_b5b0,
+    ];
+    difftest::put_words(c, 0x0049_7508, &crc);
+    // The XOR cipher interface: start, stop, started, set key, encrypt, decrypt, rewind.
+    let cipher = [
+        0x003f_b5f8,
+        0x003f_b620,
+        0x003f_b640,
+        0x003f_b650,
+        0x003f_b6a0,
+        0x003f_b730,
+        0x003f_b7c0,
+    ];
+    difftest::put_words(c, 0x0049_7528, &cipher);
+    // The CRC state: no table yet.
+    difftest::put_words(c, 0x0045_1518, &[0; 5]);
+    // The card layer's step handlers by operation: none, create, delete, open (each for any
+    // unit, then for one), close, seek/write/read, the three cleanups.
+    const NONE: u32 = 0x003f_8c30;
+    const OPEN: u32 = 0x003f_8c38;
+    const TRANSFER: u32 = 0x003f_8ef8;
+    const CLOSE: u32 = 0x003f_8ff0;
+    const CLEANUP: u32 = 0x003f_9130;
+    const CREATE: u32 = 0x003f_a8f8;
+    const DELETE: u32 = 0x003f_ae50;
+    let ops = [
+        NONE, CREATE, DELETE, OPEN, CREATE, DELETE, OPEN, CLOSE, TRANSFER, TRANSFER, TRANSFER,
+        CLEANUP, CLEANUP, CLEANUP,
+    ];
+    difftest::put_words(c, 0x0045_1468, &ops);
+    // Its result checks by request state.
+    const ANY: u32 = 0x003f_87f8;
+    const UNIT: u32 = 0x003f_8800;
+    const SEARCH: u32 = 0x003f_8838;
+    const MOVED: u32 = 0x003f_8880;
+    const FLUSHED: u32 = 0x003f_8908;
+    const CLOSED: u32 = 0x003f_8968;
+    const RELEASED: u32 = 0x003f_89c8;
+    const MKDIR: u32 = 0x003f_8a08;
+    const OPENED: u32 = 0x003f_8a58;
+    const DELETED: u32 = 0x003f_8ac0;
+    const RMDIR: u32 = 0x003f_8b28;
+    const FREE: u32 = 0x003f_8b78;
+    const SPACE: u32 = 0x003f_8bb0;
+    const STATE_23: u32 = 0x003f_8be8;
+    let states = [
+        ANY, UNIT, SEARCH, FREE, SPACE, MKDIR, OPENED, MOVED, FLUSHED, CLOSED, OPENED, MOVED,
+        FLUSHED, CLOSED, OPENED, MOVED, FLUSHED, CLOSED, RMDIR, DELETED, DELETED, DELETED, OPENED,
+        STATE_23, FLUSHED, CLOSED, RELEASED, MOVED, MOVED, MOVED,
+    ];
+    difftest::put_words(c, 0x0045_14a0, &states);
+    // `SLogin_OnStepDone`'s targets, the card layer's unit split targets and the store's
+    // alignment arm (switch tables: the oracle runs lay them over the image as well).
+    let step_done = [
+        0x003f_7258,
+        0x003f_7260,
+        0x003f_7288,
+        0x003f_7298,
+        0x003f_7290,
+        0x003f_7298,
+    ];
+    difftest::put_words(c, 0x0049_70a0, &step_done);
+    let split = [
+        0x003f_a72c,
+        0x003f_a738,
+        0x003f_a748,
+        0x003f_a750,
+        0x003f_a758,
+        0x003f_a768,
+        0x003f_a778,
+        0x003f_a784,
+    ];
+    difftest::put_words(c, 0x0049_73e0, &split);
+    difftest::put_words(c, 0x0049_7580, &[0x003f_b884; 5]);
+    // The cipher key, the save's title, names and directory prefix, `icon.sys`'s magic, the
+    // search pattern's lead and the store's name.
+    difftest::put_c_str(c, 0x0049_7060, "Copyright Electronic Arts");
+    difftest::put_c_str(c, 0x0049_7390, "EA Login");
+    difftest::put_c_str(c, 0x0049_73a0, "view.ico");
+    difftest::put_c_str(c, 0x0049_7400, "PSCD10088");
+    difftest::put_c_str(c, 0x0049_7410, "view.ico");
+    difftest::put_c_str(c, 0x0049_7420, "icon.sys");
+    difftest::put_c_str(c, 0x004a_4bc8, "slogin");
+    difftest::put_c_str(c, 0x004a_4bd0, "PS2D");
+    difftest::put_c_str(c, 0x004a_4be0, "*");
+    // The ASCII symbols' Shift-JIS second bytes (`SLoginMc_AsciiToSjis`).
+    const SJIS: [u8; 33] = [
+        0x40, 0x49, 0x68, 0x94, 0x90, 0x93, 0x95, 0x66, 0x69, 0x6a, 0x96, 0x7b, 0x43, 0x7c, 0x44,
+        0x5e, 0x46, 0x47, 0x71, 0x81, 0x72, 0x48, 0x97, 0x6d, 0x8f, 0x6e, 0x4f, 0x51, 0x65, 0x6f,
+        0x62, 0x70, 0x50,
+    ];
+    put(c, 0x0049_73b0, &SJIS);
+    // The record store's block sentinel.
+    put(c, 0x0049_7550, b"TAG SENTINEL");
+    // Not started, no session, no card request or driver, no key, the cipher stopped (4).
+    difftest::put_words(c, 0x004a_4bc0, &[0, 0]);
+    difftest::put_words(c, 0x004a_4bd8, &[0, 0]);
+    difftest::put_words(c, 0x004a_4be4, &[0, 0, 0, 4]);
+    put(c, ICON, &icon());
+}
+
 fn play(operations: &[Operation], files: &Files, typed: bool, fault: Fault) -> Outcome {
     let mut c = difftest::fresh();
     difftest::elf_image(&mut c);
+    game_data(&mut c);
     c.g[GP][0] = sx(GAME_GP);
     c.hooks.miss = driver;
     // Memory that nobody wrote has something in it.

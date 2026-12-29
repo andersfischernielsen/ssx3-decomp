@@ -3044,6 +3044,7 @@ mod tests {
                 36,
                 &|c, seed| {
                     let case = setup(c, seed, PC);
+                    crate::tags::data::lobby_data(c);
                     let criteria = OWNER + LOBBY_MATCH_TYPE;
                     c.g[A1][0] = sx(criteria);
                     c.g[A2][0] = 0x1234_0000_8642_4321;
@@ -3081,6 +3082,7 @@ mod tests {
                 40,
                 &|c, seed| {
                     let case = setup(c, seed, PC);
+                    crate::tags::data::lobby_data(c);
                     let mode = match case {
                         2 | 5 | 6 => 0,
                         3 => 0x10000,

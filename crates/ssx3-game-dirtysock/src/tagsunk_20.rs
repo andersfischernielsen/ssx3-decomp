@@ -1140,6 +1140,25 @@ mod reply_tests {
                 ];
                 let status = if seed < FAILED { 0 } else { 0x8000_0003 };
                 reply(c, seed, 0x0025_e7f0, status, &fields);
+                // The game data the reply's readers need: the tag tables, the field names, the
+                // record's template "l*" (0x4a2f30) and the hex digit tables of its numbers and
+                // escapes (0x4961c0, 0x4962c0).
+                crate::tags::tests::write_tag_tables(c);
+                for (at, key) in [
+                    (KEY_PERS, "PERS"),
+                    (KEY_STAT, "STAT"),
+                    (KEY_RANK, "RANK"),
+                    (KEY_ADDR, "ADDR"),
+                    (KEY_ROOM, "ROOM"),
+                ] {
+                    crate::difftest::put_c_str(c, at, key);
+                }
+                crate::difftest::put_c_str(c, 0x004a_2f30, "l*");
+                for i in 0..256u32 {
+                    let digit = (i as u8 as char).to_digit(16).unwrap_or(0);
+                    c.bus.write8(0x0049_61c0 + i, (digit as u8) << 4);
+                    c.bus.write8(0x0049_62c0 + i, digit as u8);
+                }
                 poke(c, 0, INFO + 8, 0x7788_99aa);
                 if status == 0 {
                     poke(c, 2, LIST_HEAD, OLD_LIST);

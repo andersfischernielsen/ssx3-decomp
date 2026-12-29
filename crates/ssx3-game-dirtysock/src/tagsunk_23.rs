@@ -1728,6 +1728,7 @@ mod record_tests {
         }
         let record = text(c, 0, &record);
         c.bus.write32(PACKET + 0xc, record);
+        crate::tags::data::lobby_data(c);
         s.always(
             BUDDY_MAN_IS_BLOCKED,
             if seed % 13 == 12 { 0x8000_0000 } else { 0 },

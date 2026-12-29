@@ -2783,6 +2783,12 @@ pub(crate) mod checksum_tests {
         c.bus.write32(GAME_GP + STATE_GP, STATE);
         let checksum = crate::slogin_6::crc32_get_interface() as u32;
         c.bus.write32(STATE + HASH_IFACE, checksum);
+        // The interface's methods (game data at 0x497508): `Crc32_Init`, `Crc32_Update` and
+        // `Crc32_Final`, the ports of slogin_10.
+        c.bus.write32(checksum + HASH_RESET, 0x003f_b490);
+        c.bus.write32(checksum + HASH_UPDATE, 0x003f_b4c0);
+        c.bus
+            .write32(checksum + HASH_FINAL, crate::slogin_10::CRC32_FINAL);
         assert!(crate::slogin_6::crc32_build_table(&mut c, TABLE.into()).is_ok());
         for (at, byte) in (TEXT..).zip(*b"123456789") {
             c.bus.write8(at, byte);

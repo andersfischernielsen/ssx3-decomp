@@ -1908,8 +1908,16 @@ fn binary_words_matches_pointer() {
     use crate::difftest::{DATA, elf_image, fresh};
     let mut c = fresh();
     elf_image(&mut c);
+    // The game data the decoder reads: its hex digit table, the empty text a null field reads
+    // as, and the long-word template "l*" at 0x4a2f30.
+    for i in 0..256u32 {
+        let digit = (i as u8 as char).to_digit(16).unwrap_or(0);
+        c.bus.write8(HEX_DECODE_LO + i, digit as u8);
+    }
+    crate::difftest::put_c_str(&mut c, EMPTY_NAME, "");
     let out = DATA + 0x6c;
     let template = 0x004a_2f30;
+    crate::difftest::put_c_str(&mut c, 0x004a_2f30, "l*");
     for bytes in [
         &b"7FFFFFFF80000000"[..],
         b"-a,,f",

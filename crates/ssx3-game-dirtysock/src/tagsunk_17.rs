@@ -1182,6 +1182,12 @@ mod tests {
         };
         match entry {
             0x0025_b9c8 => {
+                // The `sprintf` formats of the opt-ins, the gender and the birth date (game
+                // data): the old body prints them into 16-byte buffers on its stack, which a
+                // format of hash words overruns.
+                crate::difftest::put_c_str(c, 0x004a_3030, "%c%c");
+                crate::difftest::put_c_str(c, 0x004a_3038, "%c");
+                crate::difftest::put_c_str(c, 0x0048_0870, "%04d%02d%02d");
                 c.g[A1][0] = 0x1122_3344_0000_0000 | sx(INFO);
                 put32(c, INFO, name);
                 put32(c, INFO + 4, PASS);

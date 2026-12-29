@@ -1178,6 +1178,7 @@ mod request_tests {
             for stop in [false, true] {
                 let mut c = crate::difftest::fresh();
                 setup(&mut c, 0, 0x0025_f4c0, 0x100);
+                crate::tags::data::lobby_data(&mut c);
                 challenge(&mut c, numbers, bytes);
                 if stop {
                     interrupt(&mut c, 7 + 6, 7);
@@ -1211,6 +1212,7 @@ mod request_tests {
             &|c, seed| {
                 use crate::difftest::GAME_GP;
                 setup(c, seed, 0x0025_f4c0, 0x100);
+                crate::tags::data::lobby_data(c);
                 c.g[A1][0] = name(c, seed, 0, 0x100);
                 c.g[A2][0] = 0x1234_5678_0000_0000 | u64::from(seed);
                 put32(c, LOBBY + L_PEER_NAME, 0x8765_4320);
@@ -1311,6 +1313,7 @@ mod reply_tests {
                     Some(_) => STATUSES[1],
                 };
                 reply(c, seed, 0x0025_eb00, status, &fields);
+                crate::tags::data::lobby_data(c);
                 event_at(c, ROOM, 0x164);
                 poke(c, 0, INFO + 8, 0x7788_99aa);
                 match (seed.checked_sub(NORMAL), seed.checked_sub(FAILED + 2)) {
@@ -1333,6 +1336,7 @@ mod reply_tests {
             NORMAL + ROUNDS * 2,
             &|c, seed| {
                 setup(c, seed, 0x0025_f288, 0x400);
+                crate::tags::data::lobby_data(c);
                 as_reply(c);
                 put32(c, LOBBY + L_ROOM_LIST, 0x8abc_0001);
                 put32(c, LOBBY + L_STATE, [0x8000_0000, 0][usize::from(seed == 0)]);

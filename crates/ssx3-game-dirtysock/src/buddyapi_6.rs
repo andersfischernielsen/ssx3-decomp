@@ -2558,6 +2558,9 @@ mod keyboard_tests {
     const LONGEST: usize = 0xff - 9;
 
     fn load_modules(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        // The modules' file names, which the synthetic image does not hold.
+        put_text(c, USB_KB_USBD_IRX, b"USBD.IRX");
+        put_text(c, USB_KB_USBKB_IRX, b"USBKB.IRX");
         let length = [1, 0x20, LONGEST, 0, LONGEST + 1, 0x300][seed as usize / 6];
         let dir = text(c, 0, &letters(length));
         let with = text(c, 1, &b"maxkbd=2"[..seed as usize % 3 * 4]);

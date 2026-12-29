@@ -2809,6 +2809,12 @@ mod tests {
         );
     }
 
+    /// The format of a card path, `dir/file` (`str_pct_s_pct_s_g`), which the old bodies print
+    /// the path with and the synthetic image does not hold.
+    fn path_format(c: &mut Cpu) {
+        crate::difftest::put_c_str(c, 0x004a_33e8, "%s/%s");
+    }
+
     #[test]
     fn c_shared_login_man_mc_open_boundary() {
         fakes::boundary_mapped(
@@ -2817,6 +2823,7 @@ mod tests {
             72,
             &|c, seed| {
                 mc_fixture(c, seed, 0x0026_60c8);
+                path_format(c);
             },
             mc_map,
             &[],
@@ -2848,6 +2855,7 @@ mod tests {
             72,
             &|c, seed| {
                 mc_fixture(c, seed, 0x0026_61d8);
+                path_format(c);
                 c.g[A2][0] = u64::from((seed / 9) % 8);
             },
             mc_map,

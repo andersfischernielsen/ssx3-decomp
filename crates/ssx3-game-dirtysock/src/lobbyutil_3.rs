@@ -844,6 +844,15 @@ mod hash_tests {
         check(HASH);
     }
 
+    /// The digest's hex digits: `gp+0x1aa8` points at the game's "0123456789abcdef" (0x497028),
+    /// which the synthetic image does not hold.
+    fn hex_digits(c: &mut Cpu) {
+        const HEX_TABLE_GP: u32 = 0x1aa8;
+        const DIGITS: u32 = 0x0049_7028;
+        put_text(c, DIGITS, b"0123456789abcdef");
+        c.bus.write32(GAME_GP + HEX_TABLE_GP, DIGITS);
+    }
+
     fn hash(fixture: Fixture) -> Vec<u8> {
         let (_, mut c) = alone(Row { fixture, ..HASH }, 0);
         (0..0x21).map(|i| c.bus.read8(DIGEST + i)).collect()
@@ -857,6 +866,7 @@ mod hash_tests {
             put_text(c, FIRST, b"hello world");
             let ranges = text(c, 0, b"00890000:0089000b,0");
             args(c, &[sx(ranges), u64::MAX, sx(DIGEST), 0x21]);
+            hex_digits(c);
         }
         assert_eq!(hash(known), b"c5b69f22b5038c2c476e1d492d321a37\0");
     }
@@ -869,6 +879,7 @@ mod hash_tests {
             let ranges = text(c, 0, b"890010");
             args(c, &[sx(ranges), u64::MAX, sx(DIGEST), 0x21]);
             dirty_stack(c);
+            hex_digits(c);
         }
         assert_eq!(hash(endless), b"4862e287113ff1b3c9124d2142f68558\0");
     }

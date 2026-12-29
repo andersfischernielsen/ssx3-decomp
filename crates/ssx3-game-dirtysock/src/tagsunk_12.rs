@@ -429,6 +429,7 @@ mod tests {
             24,
             &|c, seed| {
                 let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
+                c.pc = 0x0026_7468;
                 elf_image(c);
                 fill(c, &mut r, LOBBY_COLOR_TABLE, 56 * 4);
                 fill(c, &mut r, LOBBY_HANDLES, 0x80 / 4);
@@ -541,6 +542,7 @@ mod reply_tests {
         let n = RANKS.len() as u32;
         boundary(old, typed, n * n, &|c, seed| {
             setup(c, seed, entry, 0x400);
+            crate::tags::data::lobby_data(c);
             as_reply(c);
             for (r, rank) in [(A2, seed % n), (A3, seed / n)] {
                 let padded = [&[b'9'; RANK_FIELD as usize][..], RANKS[rank as usize]].concat();
