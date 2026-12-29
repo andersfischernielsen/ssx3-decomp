@@ -120,6 +120,10 @@ type CallerCounts = std::collections::HashMap<(u32, bool, String), u64>;
 static MMIO_CALLERS: std::sync::Mutex<Option<CallerCounts>> = std::sync::Mutex::new(None);
 const CALLER_SAMPLE: u64 = 64;
 
+/// The profile's key for a VU0 microprogram start at `addr` (`vcallms`): above every
+/// register, so `SSX3_MMIO_PROFILE` also counts the microprograms the game still runs.
+pub const VCALLMS_KEY: u32 = 0xf000_0000;
+
 fn profile_mode() -> u8 {
     *MMIO_PROFILE.get_or_init(|| match ssx3_core::config::var_os("SSX3_MMIO_PROFILE") {
         None => 0,
@@ -245,6 +249,9 @@ impl Platform for Machine {
         profile(p, true);
         self.hw.write64(p, v, ram, spr)
     }
+    fn lend_vu0_data(&mut self, data: &mut Vec<u8>) {
+        std::mem::swap(&mut self.hw.vu0.data, data);
+    }
     fn write128(&mut self, p: u32, v: u128, ram: &mut [u8], spr: &mut [u8]) {
         profile(p, true);
         self.hw.write128(p, v, ram, spr)
@@ -287,8 +294,11 @@ macro_rules! impl_vu0 {
                 v.macro_begin();
                 v.macro_end_upper();
             }
-            fn macro_op(&mut self, word: u32) {
+            fn macro_op(&mut self, word: u32, data: &mut Vec<u8>) {
+                // The bus owns VU0 data memory: lend it to the model for the op.
+                std::mem::swap(&mut self.hw.vu0.data, data);
                 self.hw.vu0.macro_op(word);
+                std::mem::swap(&mut self.hw.vu0.data, data);
             }
             fn vf(&self, r: usize) -> [u32; 4] {
                 self.hw.vu0.vf[r]
@@ -308,14 +318,18 @@ macro_rules! impl_vu0 {
             fn write_ctrl(&mut self, reg: u32, val: u32) {
                 self.hw.vu0.write_ctrl(reg, val);
             }
-            fn vcallms(&mut self, addr: u32) {
+            fn vcallms(&mut self, addr: u32, data: &mut Vec<u8>) {
+                profile(VCALLMS_KEY | addr << 4, true);
                 let vu = &mut self.hw.vu0;
+                // The bus owns VU0 data memory: lend it to the model for the run.
+                std::mem::swap(&mut vu.data, data);
                 vu.start(addr);
                 let cap = crate::vu::capture::begin(vu, vu.tpc);
                 vu.run(1_000_000, &mut |_| {});
                 if let Some(c) = cap {
                     crate::vu::capture::end(c, vu);
                 }
+                std::mem::swap(&mut vu.data, data);
             }
         }
     };

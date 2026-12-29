@@ -291,7 +291,7 @@ pub fn sce_dev_vu0_exec(c: &mut Cpu, tpc: u32) {
     c.bus.plat.write_ctrl(C2_CMSAR0, tpc & 0xffff);
     // `vcallmsr`: the microprogram at CMSAR0 (in doublewords).
     let start = c.bus.plat.read_ctrl(C2_CMSAR0) * 8;
-    c.bus.plat.vcallms(start);
+    c.vcallms(start);
 }
 
 /// `sceDevVu0GetTpc` (0x3fe828): VU0's microprogram counter (control register 26), 16 bits.
@@ -1487,7 +1487,7 @@ mod tests {
                 let mut r = at(c, seed, 0x1248_0003, 0x003f_eb78);
                 c.g[A1][0] = REGS[seed as usize % REGS.len()] as u64;
                 c.g[A0][0] = BUF as u64;
-                for w in machine_of(&mut c.bus.plat).hw.vu0.data.chunks_mut(4) {
+                for w in c.bus.vu0_data.chunks_mut(4) {
                     w.copy_from_slice(&r.next_u32().to_le_bytes());
                 }
             }
@@ -1589,7 +1589,7 @@ mod tests {
             &|c, seed| {
                 let mut r = at(c, seed, 0x1248_000a, 0x003f_ed88);
                 c.g[A0][0] = CND_BUF as u64;
-                for w in machine_of(&mut c.bus.plat).hw.vu0.data.chunks_mut(4) {
+                for w in c.bus.vu0_data.chunks_mut(4) {
                     w.copy_from_slice(&r.next_u32().to_le_bytes());
                 }
                 running(c, seed % 5 == 1, seed % 2 == 1);
@@ -1606,7 +1606,7 @@ mod tests {
             16,
             &|c, seed| {
                 let mut r = at(c, seed, 0x1248_0009, 0x003f_ed60);
-                for w in machine_of(&mut c.bus.plat).hw.vu0.data.chunks_mut(4) {
+                for w in c.bus.vu0_data.chunks_mut(4) {
                     w.copy_from_slice(&r.next_u32().to_le_bytes());
                 }
             }

@@ -12,6 +12,8 @@ use crate::platform::{NullPlatform, Platform};
 
 pub const RAM_SIZE: usize = 32 * 1024 * 1024;
 pub const SPR_SIZE: usize = 16 * 1024;
+/// VU0 data memory: 4 KiB at `0x1100_4000`, mirrored up to `0x1100_7fff`.
+pub const VU0_DATA_SIZE: usize = 4 * 1024;
 /// What [`Bus::mark`] marks written.
 const PAGE: usize = 4096;
 
@@ -48,6 +50,10 @@ pub struct Bus {
     #[cfg(feature = "dirty-pages")]
     pub dirty: Vec<u64>,
     pub spr: Vec<u8>,
+    /// VU0 data memory, plain memory like the scratchpad (#411): EE code uploads matrices
+    /// and planes there and reads them back; a VU0 microprogram (tests only) gets it lent
+    /// ([`crate::vu0::Vu0::vcallms`]).
+    pub vu0_data: Vec<u8>,
     /// IOP RAM (2 MiB), visible to the EE at 0x1C00_0000.
     /// The hardware model behind memory-mapped I/O (and VU0, see
     /// [`Cpu::vu0`](crate::Cpu::vu0)).
@@ -63,6 +69,7 @@ pub struct Bus {
 enum Target {
     Ram(usize),
     Spr(usize),
+    Vu0(usize),
     Io(u32),
     None,
 }
@@ -80,11 +87,21 @@ fn target(addr: u32) -> Target {
             if p < 0x0200_0000 {
                 Target::Ram(p as usize)
             } else {
-                Target::Io(p)
+                io(p)
             }
         }
-        0x1 => Target::Io(addr),
+        0x1 => io(addr),
         _ => Target::None,
+    }
+}
+
+/// A physical address above RAM: VU0 data memory, else the platform's I/O.
+#[inline(always)]
+fn io(p: u32) -> Target {
+    if p & !0x3fff == 0x1100_4000 {
+        Target::Vu0((p & 0xfff) as usize)
+    } else {
+        Target::Io(p)
     }
 }
 
@@ -107,6 +124,16 @@ macro_rules! rd {
     }};
 }
 
+impl Bus {
+    /// An I/O write with VU0 data memory lent to the platform ([`Platform::lend_vu0_data`]).
+    #[inline]
+    fn io_write(&mut self, f: impl FnOnce(&mut dyn Platform, &mut [u8], &mut [u8])) {
+        self.plat.lend_vu0_data(&mut self.vu0_data);
+        f(&mut *self.plat, &mut self.ram, &mut self.spr);
+        self.plat.lend_vu0_data(&mut self.vu0_data);
+    }
+}
+
 impl Default for Bus {
     fn default() -> Self {
         Self::new(Box::new(NullPlatform::default()))
@@ -120,6 +147,7 @@ impl Bus {
             #[cfg(feature = "dirty-pages")]
             dirty: vec![0; RAM_SIZE / PAGE / 64],
             spr: vec![0; SPR_SIZE],
+            vu0_data: vec![0; VU0_DATA_SIZE],
             plat,
             unmapped: 0,
             last_unmapped: 0,
@@ -152,6 +180,7 @@ impl Bus {
                 self.ram[o]
             }
             Target::Spr(o) => self.spr[o],
+            Target::Vu0(o) => self.vu0_data[o],
             Target::Io(p) => (self.plat.read32(p & !3) >> ((p & 3) * 8)) as u8,
             Target::None => {
                 self.miss(addr);
@@ -168,6 +197,7 @@ impl Bus {
                 rd!(self.ram, o, u16, 2)
             }
             Target::Spr(o) => rd!(self.spr, o, u16, 2),
+            Target::Vu0(o) => rd!(self.vu0_data, o, u16, 2),
             Target::Io(p) => (self.plat.read32(p & !3) >> ((p & 2) * 8)) as u16,
             Target::None => {
                 self.miss(addr);
@@ -184,6 +214,7 @@ impl Bus {
                 rd!(self.ram, o, u32, 4)
             }
             Target::Spr(o) => rd!(self.spr, o, u32, 4),
+            Target::Vu0(o) => rd!(self.vu0_data, o, u32, 4),
             Target::Io(p) => self.plat.read32(p),
             Target::None => {
                 self.miss(addr);
@@ -200,6 +231,7 @@ impl Bus {
                 rd!(self.ram, o, u64, 8)
             }
             Target::Spr(o) => rd!(self.spr, o, u64, 8),
+            Target::Vu0(o) => rd!(self.vu0_data, o, u64, 8),
             Target::Io(p) => self.plat.read64(p),
             Target::None => {
                 self.miss(addr);
@@ -216,6 +248,7 @@ impl Bus {
                 rd!(self.ram, o, u128, 16)
             }
             Target::Spr(o) => rd!(self.spr, o, u128, 16),
+            Target::Vu0(o) => rd!(self.vu0_data, o, u128, 16),
             Target::Io(p) => self.plat.read128(p),
             Target::None => {
                 self.miss(addr);
@@ -245,7 +278,8 @@ impl Bus {
                 self.ram[o] = v;
             }
             Target::Spr(o) => self.spr[o] = v,
-            Target::Io(p) => self.plat.write8(p, v, &mut self.ram, &mut self.spr),
+            Target::Vu0(o) => self.vu0_data[o] = v,
+            Target::Io(p) => self.io_write(|plat, ram, spr| plat.write8(p, v, ram, spr)),
             Target::None => self.miss(addr),
         }
     }
@@ -258,7 +292,8 @@ impl Bus {
                 self.ram[o..o + 2].copy_from_slice(&v.to_le_bytes());
             }
             Target::Spr(o) => self.spr[o..o + 2].copy_from_slice(&v.to_le_bytes()),
-            Target::Io(p) => self.plat.write16(p, v, &mut self.ram, &mut self.spr),
+            Target::Vu0(o) => self.vu0_data[o..o + 2].copy_from_slice(&v.to_le_bytes()),
+            Target::Io(p) => self.io_write(|plat, ram, spr| plat.write16(p, v, ram, spr)),
             Target::None => self.miss(addr),
         }
     }
@@ -271,7 +306,8 @@ impl Bus {
                 self.ram[o..o + 4].copy_from_slice(&v.to_le_bytes());
             }
             Target::Spr(o) => self.spr[o..o + 4].copy_from_slice(&v.to_le_bytes()),
-            Target::Io(p) => self.plat.write32(p, v, &mut self.ram, &mut self.spr),
+            Target::Vu0(o) => self.vu0_data[o..o + 4].copy_from_slice(&v.to_le_bytes()),
+            Target::Io(p) => self.io_write(|plat, ram, spr| plat.write32(p, v, ram, spr)),
             Target::None => self.miss(addr),
         }
     }
@@ -284,7 +320,8 @@ impl Bus {
                 self.ram[o..o + 8].copy_from_slice(&v.to_le_bytes());
             }
             Target::Spr(o) => self.spr[o..o + 8].copy_from_slice(&v.to_le_bytes()),
-            Target::Io(p) => self.plat.write64(p, v, &mut self.ram, &mut self.spr),
+            Target::Vu0(o) => self.vu0_data[o..o + 8].copy_from_slice(&v.to_le_bytes()),
+            Target::Io(p) => self.io_write(|plat, ram, spr| plat.write64(p, v, ram, spr)),
             Target::None => self.miss(addr),
         }
     }
@@ -297,7 +334,8 @@ impl Bus {
                 self.ram[o..o + 16].copy_from_slice(&v.to_le_bytes());
             }
             Target::Spr(o) => self.spr[o..o + 16].copy_from_slice(&v.to_le_bytes()),
-            Target::Io(p) => self.plat.write128(p, v, &mut self.ram, &mut self.spr),
+            Target::Vu0(o) => self.vu0_data[o..o + 16].copy_from_slice(&v.to_le_bytes()),
+            Target::Io(p) => self.io_write(|plat, ram, spr| plat.write128(p, v, ram, spr)),
             Target::None => self.miss(addr),
         }
     }
@@ -321,6 +359,7 @@ impl Bus {
                     self.ram[o] = *b;
                 }
                 Target::Spr(o) => self.spr[o] = *b,
+                Target::Vu0(o) => self.vu0_data[o] = *b,
                 _ => {}
             }
         }
@@ -343,6 +382,7 @@ impl Bus {
                     self.ram[o]
                 }
                 Target::Spr(o) => self.spr[o],
+                Target::Vu0(o) => self.vu0_data[o],
                 _ => 0,
             })
             .collect()

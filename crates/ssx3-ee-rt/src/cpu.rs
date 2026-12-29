@@ -379,6 +379,31 @@ impl Hooks {
     };
 }
 
+/// [`Cpu::vu0`]: the platform's VU0 with the bus's VU0 data memory lent to it; dropping the
+/// guard gives the memory back.
+pub struct Vu0Guard<'a> {
+    bus: &'a mut Bus,
+}
+
+impl std::ops::Deref for Vu0Guard<'_> {
+    type Target = dyn Vu0;
+    fn deref(&self) -> &(dyn Vu0 + 'static) {
+        &*self.bus.plat
+    }
+}
+
+impl std::ops::DerefMut for Vu0Guard<'_> {
+    fn deref_mut(&mut self) -> &mut (dyn Vu0 + 'static) {
+        &mut *self.bus.plat
+    }
+}
+
+impl Drop for Vu0Guard<'_> {
+    fn drop(&mut self) {
+        self.bus.plat.lend_vu0_data(&mut self.bus.vu0_data);
+    }
+}
+
 pub struct Cpu {
     /// 32 × 128-bit GPRs as `[low64, high64]`. Non-MMI ops touch only `[0]`.
     pub g: [[u64; 2]; 32],
@@ -446,10 +471,12 @@ impl Cpu {
         Self::new(Box::new(NullPlatform::default()), Hooks::DETACHED)
     }
 
-    /// VU0 (COP2 macro mode) on the hardware model.
+    /// VU0 (COP2 macro mode) on the hardware model, with VU0 data memory (the bus owns it)
+    /// lent to it while the guard lives: the loads and stores (`lqi`, `sqi`, ...) reach it.
     #[inline(always)]
-    pub fn vu0(&mut self) -> &mut dyn Vu0 {
-        &mut *self.bus.plat
+    pub fn vu0(&mut self) -> Vu0Guard<'_> {
+        self.bus.plat.lend_vu0_data(&mut self.bus.vu0_data);
+        Vu0Guard { bus: &mut self.bus }
     }
 
     /// `syscall` at `pc` (generated code sets `c.pc` to the return address first).

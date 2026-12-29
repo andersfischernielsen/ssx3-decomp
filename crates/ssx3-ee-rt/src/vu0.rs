@@ -158,7 +158,8 @@ macro_rules! declare_vu0 {
             fn vnop(&mut self);
             /// Decode and execute a macro instruction at run time (only for
             /// encodings the generator could not lower).
-            fn macro_op(&mut self, word: u32);
+            /// `data` is VU0 data memory (the bus owns it), for the ops that load or store.
+            fn macro_op(&mut self, word: u32, data: &mut Vec<u8>);
             /// VF register `r` as raw float bits (x, y, z, w).
             fn vf(&self, r: usize) -> [u32; 4];
             fn set_vf(&mut self, r: usize, v: [u32; 4]);
@@ -173,8 +174,8 @@ macro_rules! declare_vu0 {
             fn read_ctrl(&mut self, reg: u32) -> u32;
             fn write_ctrl(&mut self, reg: u32, val: u32);
             /// `vcallms`: run the VU0 microprogram at byte address `addr` to
-            /// completion.
-            fn vcallms(&mut self, addr: u32);
+            /// completion over `data`, VU0 data memory (the bus owns it).
+            fn vcallms(&mut self, addr: u32, data: &mut Vec<u8>);
         }
     };
 }
