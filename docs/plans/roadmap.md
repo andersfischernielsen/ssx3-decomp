@@ -173,8 +173,9 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
 1. **Kernel users.** ✅ (C3) No game function creates, signals or waits on a semaphore, starts a
    thread, sets an alarm or registers a handler through the kernel: the PS2 system libraries are
    native Rust in `ssx3-game-sys`, and the kernel's thread, semaphore, alarm and
-   handler-registration services and records are deleted. Left: interrupt routing and the
-   hardware-setting syscalls (`single-loop.md`, "What is left of the kernel").
+   handler-registration services and records are deleted. The firmware and hardware settings
+   are typed calls (`Cpu::firmware`, `Hooks::hardware`, #411): no production code issues a
+   syscall (`single-loop.md`, "What is left of the kernel").
 2. **Guest RAM as storage.** Locals on guest stacks are gone (#408): a buffer a register-level
    callee receives is lent below `sp` for that call only (`scratch::lend`). Mutex and queue structs in
    RAM, register-level callers of typed callees. Typed state in Rust, with the RAM layout kept
@@ -306,8 +307,12 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    `FpuF32`). No production code runs a VU0 macro op (#410): the VU0 math is typed, the
    microprograms are `vu0lib`'s typed routines, and the VF/ACC/Q values the old code left
    behind are plain storage for the context savers until the VU0 model goes (#412).
-5. **Hardware state.** DMAC/INTC/timer registers and the VIF model the frame build replays
-   through (`native-rendering.md`, N6).
+5. **Hardware state.** The game reads and writes no DMAC, INTC, timer or VIF register (#411):
+   scratchpad transfers are native copies, the EA timer is a tick callback, the flip, the resets
+   and the SIF acknowledge are typed calls, and interrupts reach the native handlers from the
+   platform's status words. Left: the GS privileged registers and the CSR VSync poll of the
+   flip, the reference models behind the typed calls (#412) and the VIF model the frame build
+   replays through (`native-rendering.md`, N6).
 6. **Oracle and generated code**: see "Delete the generated code".
 
 Done when no guest thread, semaphore, alarm or guest-stack local exists, the register-file `Cpu`

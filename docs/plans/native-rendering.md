@@ -362,6 +362,15 @@ the DMA-end interrupts and the flip packet `Renderer_SetDisplayRegs`
 builds, which the renderer reads for the frame blend and clear) and the
 register models' code for the emulated paths (`SSX3_RENDER=emu`).
 
+State (2026-12-29, #411): the kick thread is native (`ssx3-ps2/src/kick.rs`:
+no guest thread, no semaphore, no chain kicked), and the graphics manager,
+`Renderer_SetDisplayRegs`/`SetDisplayMode` and `Dma_SendGifNormal` are typed
+Rust. They reach the hardware through typed calls (`Hooks::hardware`: the
+flip's GIF send, the resets; no DMA, VIF or GIF register is written and no
+channel is waited on); the only I/O left are the GS privileged registers and
+the CSR VSync poll. The models behind those calls and the emulated paths go
+with the reference models in #412.
+
 ### N5: movies ✅
 
 Done 2026-10-18: Sony libmpeg's API is native (`crates/ssx3-game/src/movie.rs`:
@@ -389,20 +398,19 @@ profile of the game thread `ee-thread-1`, busy 81% of the time):
 | what | still emulated | per frame / cost | plan |
 | --- | --- | --- | --- |
 | frame build | the VIF1 model replays every captured `Cmd::Vu` and the models' VIF chains in RAM into VU1 memory images for the native VU programs (`frame::native`, `play_chain`) | ~10% of the game thread | typed geometry per draw (no VU memory images); chains converted once and cached |
-| VU0 macro mode | each COP2 op goes through `dyn Vu0` into the VU model (stage, commit, flush) | ~9% of the game thread | direct native vector ops, results bit-identical (unit tests against the model) |
-| flip | `Renderer_SetDisplayRegs` runs as guest code: GS privileged registers, the flip GIF packet, a GIF DMA | 1 call | stays guest code for now (1,092 generated lines, soft-float conversions, little to gain: the GS is detached, the packet is what the renderer reads). The ~120 CSR polls per frame are the game's own vsync wait (`CSR` bit 3), not the flip |
-| scratchpad DMA | `SprStream` and others kick SPR to/from DMAs (ch 8/9) | ~25 | native copies at the stream's API |
-| timers, INTC, DMAC status | registers the game reads | a few | keep as plain state (no timing model) |
-| EE kernel | threads (host threads with a baton), semaphores, interrupt handlers | ~4 thread switches | keep; a native scheduler later |
+| VU0 macro mode | done (#410): the VU0 math is typed; no production code runs a macro op or a microprogram | | |
+| flip | done (#411): `Renderer_SetDisplayRegs` is typed Rust; it writes the GS privileged registers, polls CSR for the VSync and sends the flip packet with one typed GIF send (`Hardware::GifSend`) | 1 call | |
+| scratchpad DMA | done (#411): channel 8/9 transfers are native copies (`ssx3_game_base::spr`), no DMA registers | | |
+| timers, INTC, DMAC status | done (#411): the game reads and writes none; the EA timer is a tick callback (`Hooks::tick_timer`), interrupts reach the native handlers from the platform's status words, resets and acknowledges are typed calls | | |
+| EE kernel | done (C3): jobs on one loop, no threads, semaphores or alarms; interrupt handlers are native and routed by the platform | | |
 | sound | `ssx3-snd` drives the SPU2 voice model as its mixer | 1 tick / 512 samples | already native; the SPU2 model is the mixer |
 | memory | 32 MiB guest RAM, scratchpad, PS2 float semantics | everywhere | stays while game logic is recompiled |
 | movies | done (N5) | | |
 | light queries | done: the native flare visibility query reads the depth of the frame two before, tagged with its frame number, waiting for the render thread when it is late (`depth_of`, 100 ms cap; `SSX3_DEPTH_SYNC=0` for the latest). Two race runs end with identical RAM; the browser (no render thread) keeps the latest depth | | |
 
-What is left is either small (scratchpad DMAs, a few status registers) or
-part of running recompiled game code (guest memory, the EE kernel's
-threads, PS2 float and VU0 semantics). Those go as the game logic becomes
-typed Rust (`plans/roadmap.md` phase 2), the next step.
+What is left is the frame build's VU memory images and guest memory
+(#403); the reference models (VIF/VU1, the GS, the DMAC) remain only behind
+the typed hardware calls and for the emulated paths, and go in #412.
 
 ### Using the matching C++ decompilation (2026-10-20)
 
@@ -447,6 +455,6 @@ measurements"). The porting loop itself is in `AGENTS.md`.
 | N1 | ✅ | all seven programs: meshes, strips/ribbons, riders, Bézier terrain, particles, snow (type 3 0x2400 PRIM-only and 0x3bf0 line shape stay on the CPU); ~73% of VU calls on the GPU, merged into ~0.85M batches per 6000 frames; race replay frames match the CPU programs to rounding; native render 6.5 → 5.3 ms per frame |
 | N2 | ✅ | stages A (every draw captured), B (frames from the buckets, no chain walk) and C (draw functions and RenderFrame without packets) done: every draw producer, the bucket links and RenderFrame are native in packetless mode. Earlier: D1 capture infrastructure (`ssx3_game::capture`, `ssx3_render::direct`): strips and ribbons drawn from native commands; model and rider vertex data resident on the GPU; uploads per race frame 3.2 -> ~1.5 MB; browser race 16-21 -> ~13-15 ms per frame, renderer 44% -> 29% of the worker. Next: D1 for riders / Bézier / particles, then D2 (the draw functions native, no packets: `DrawModel` first, ~3% of the browser worker) |
 | N3 | 🟡 | step 1: incremental snapshots and page write generations; step 2: the typed frame built on the game thread from live memory, the renderer gets only the texture pages it reads (no 32 MiB snapshot) |
-| N4 | 🟡 | functionally reached in native mode: GS detached, kicks complete without running, chains are bare `END`s; the kick thread is still guest code |
+| N4 | 🟡 | native mode: GS detached, the kick native, the graphics manager and the flip typed over typed hardware calls; left: the models behind those calls and the emulated paths (#412) |
 | N5 | ✅ | movies: native libmpeg API over `ssx3-mpeg` |
-| N6 | 🟡 | PC port: the inventory above |
+| N6 | 🟡 | PC port: the inventory above; scratchpad, timers, interrupts, the kernel, the flip and VU0 done; left: the frame build's VU memory images, guest memory (#403) |
