@@ -120,9 +120,10 @@ fn queue_node_event(c: &mut Cpu, node: u32) -> R<bool> {
     if rd32(c, node.wrapping_add(8)) & NODE_EVENT == 0 {
         return Ok(false);
     }
-    // The event and the queue header: `PATH_QueueAppend` and `PATHI_copyevent` get their
-    // addresses.
-    lend(c, 0x20, |c, event| {
+    // The event, the queue header and the queue's first slot, as in the game's frame:
+    // `PATH_QueueAppend` and `PATHI_copyevent` get their addresses, and the append writes the
+    // event into the slot after the header.
+    lend(c, 0x30, |c, event| {
         let queue = event.wrapping_add(0x10);
         gcall(c, MEMSET, [queue, 0, 0x10])?;
         gcall(c, MEMSET, [event, 0, 0x10])?;
