@@ -570,6 +570,10 @@ pub fn run(plugins: Vec<Box<dyn ssx3_engine::ssx3_plugin::Plugin>>) {
             .map(|(k, v)| format!("{}={v}", ssx3_ps2::kernel::syscall_name(*k)))
             .collect::<Vec<_>>()
     );
+    for ((dmac, cause, address), n) in &ssx3_ps2::m!(c).kernel.handler_counts {
+        let source = if *dmac { "dmac" } else { "intc" };
+        eprintln!("handler\t{source}\t{cause}\t{address:#010x}\t{n}");
+    }
     eprintln!("modules: {:?}", ssx3_ps2::m!(c).sif.loaded_modules);
     eprintln!(
         "unknown sif servers: {:x?}",
