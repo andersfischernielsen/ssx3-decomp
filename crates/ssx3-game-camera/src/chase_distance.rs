@@ -4,15 +4,13 @@
 use crate::abi;
 use crate::call::call_ptr;
 use crate::chase_view::{
-    CHECK_DISTANCE, WORLD_UP, add, gp_float, length, per_tick_factor, per_tick_step, returning,
-    scale, set_vec, sub, vector,
+    CHECK_DISTANCE, Vu0Left, WORLD_UP, gp_float, per_tick_factor, per_tick_step, returning,
 };
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A2, AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::Src;
 use ssx3_game_base::race::{read_chase, with_chase};
 
 const ZERO: FpuF32 = FpuF32::ZERO;
@@ -58,17 +56,19 @@ fn blend(old: FpuF32, sample: FpuF32, keep: FpuF32) -> (FpuF32, FpuF32) {
 /// Move the look-at point up or the eye down. The scaled up vector remains
 /// in v0, including its upper two lanes, and the height in v1.
 fn offset_point(c: &mut Cpu, algo: Addr, point: Point, amount: FpuF32, down: bool) {
+    let mut vu = Vu0Left::default();
     let up = WORLD_UP.read_vec4(c);
-    let offset = scale(c, up, amount);
+    let offset = vu.scale(up, amount);
     let old = read_chase(c, algo.0, |x| match point {
         Point::LookAt => vec(x.target_pos),
         Point::Eye => vec(x.position),
     });
     let new = if down {
-        sub(c, old, offset)
+        vu.sub(old, offset)
     } else {
-        add(c, old, offset)
+        vu.add(old, offset)
     };
+    vu.flush(c);
     with_chase(c, algo.0, |x| match point {
         Point::LookAt => x.target_pos = field(new),
         Point::Eye => x.position = field(new),
@@ -142,6 +142,7 @@ fn speed_distance(
 /// the chosen weight is converted to the app rate.
 fn follow_distance(
     c: &mut Cpu,
+    vu: &mut Vu0Left,
     dir: Vec4,
     old: FpuF32,
     distance: FpuF32,
@@ -150,10 +151,10 @@ fn follow_distance(
 ) -> (FpuF32, Vec4) {
     let shrinking = abi::c_lt_s(c, distance, old);
     let keep = per_tick_factor(c, if shrinking { shrink } else { grow });
-    let len = FpuF32(length(c, dir).0);
+    let len = FpuF32(vu.length(dir).0);
     let (follow, added) = blend(old, distance, keep);
     let k = follow.div(len);
-    let back = scale(c, dir, k);
+    let back = vu.scale(dir, k);
     c.f[..5].copy_from_slice(&[added.0, follow.0, k.0, keep.0, old.0]);
     abi::set_fpr(c, 12, distance);
     (follow, back)
@@ -183,12 +184,14 @@ fn a_apply_follow_distance(c: &mut Cpu) {
             x.last_boost_warp = current.0;
             x.extra_boost_dist = bonus.0;
         });
-        let (follow, back) = follow_distance(c, dir, old, distance + bonus, grow, shrink);
+        let mut vu = Vu0Left::default();
+        let (follow, back) = follow_distance(c, &mut vu, dir, old, distance + bonus, grow, shrink);
         let look = with_chase(c, algo.0, |x| {
             x.last_dist = follow.0;
             vec(x.target_pos)
         });
-        let eye = sub(c, look, back);
+        let eye = vu.sub(look, back);
+        vu.flush(c);
         with_chase(c, algo.0, |x| x.position = field(eye));
         abi::set_reg(c, AT, u64::from(ONE.0));
         abi::set_reg(c, V1, algorithm);
@@ -200,23 +203,19 @@ fn a_apply_follow_distance(c: &mut Cpu) {
 }
 
 /// The cross product is unnormalised. Its w is explicitly cleared by a
-/// masked VU subtraction, including the instruction's flag effects.
+/// masked VU subtraction.
 fn side_offset(
     c: &mut Cpu,
+    vu: &mut Vu0Left,
     look: Vec4,
     eye: Vec4,
     up: Vec4,
     side: FpuF32,
     look_factor: FpuF32,
 ) -> Option<(Vec4, Vec4)> {
-    let dir = sub(c, look, eye);
-    set_vec(c, 4, up);
-    set_vec(c, 5, dir);
-    c.vu0().opmula(4, 5);
-    c.vu0().opmsub(6, 5, 4);
-    c.vu0().sub(0b0001, 6, 6, Src::Vec(6));
-    let cross = vector(c, 6);
-    let side_len = FpuF32(length(c, cross).0);
+    let dir = vu.sub(look, eye);
+    let cross = vu.cross(c, up, dir);
+    let side_len = FpuF32(vu.length(cross).0);
     abi::set_fpr(c, 1, side);
     abi::set_fpr(c, 12, side_len);
     if !abi::c_lt_s(c, ZERO, side_len) {
@@ -226,12 +225,12 @@ fn side_offset(
         return None;
     }
 
-    let distance = FpuF32(length(c, dir).0);
+    let distance = FpuF32(vu.length(dir).0);
     let k = (side * distance).div(side_len);
-    let offset = scale(c, cross, k);
-    let eye = add(c, eye, offset);
-    let shift = scale(c, offset, look_factor);
-    let look = add(c, look, shift);
+    let offset = vu.scale(cross, k);
+    let eye = vu.add(eye, offset);
+    let shift = vu.scale(offset, look_factor);
+    let look = vu.add(look, shift);
     abi::set_fret(c, k);
     abi::set_gpr128(c, V0, shift.to_bits());
     abi::set_reg(c, V1, abi::mfc1(look_factor));
@@ -245,7 +244,10 @@ fn a_apply_side_offset(c: &mut Cpu) {
     returning(c, |c| {
         let (look, eye) = read_chase(c, algo.0, |x| (vec(x.target_pos), vec(x.position)));
         let up = WORLD_UP.read_vec4(c);
-        if let Some((eye, look)) = side_offset(c, look, eye, up, side, look_factor) {
+        let mut vu = Vu0Left::default();
+        let moved = side_offset(c, &mut vu, look, eye, up, side, look_factor);
+        vu.flush(c);
+        if let Some((eye, look)) = moved {
             with_chase(c, algo.0, |x| {
                 x.position = field(eye);
                 x.target_pos = field(look);

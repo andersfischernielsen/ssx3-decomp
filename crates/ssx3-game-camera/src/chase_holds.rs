@@ -4,17 +4,13 @@
 
 use crate::abi;
 use crate::call::{VSlot, call_ptr};
-use crate::chase_view::{
-    CHECK_DISTANCE, WORLD_UP, add, gp_float, length, per_tick_factor, products, returning, scale,
-    set_vec, sub, vector,
-};
+use crate::chase_view::{CHECK_DISTANCE, Vu0Left, WORLD_UP, gp_float, per_tick_factor, returning};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32 as F, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::Src;
 use ssx3_game_base::race::{read_chase, with_chase};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -78,10 +74,10 @@ fn ease(c: &mut Cpu, t: F) -> F {
     }
 }
 
-fn blend(c: &mut Cpu, a: Vec4, b: Vec4, weight: F) -> Vec4 {
-    let first = scale(c, a, F::ONE - weight);
-    let second = scale(c, b, weight);
-    add(c, first, second)
+fn blend(vu: &mut Vu0Left, a: Vec4, b: Vec4, weight: F) -> Vec4 {
+    let first = vu.scale(a, F::ONE - weight);
+    let second = vu.scale(b, weight);
+    vu.add(first, second)
 }
 
 enum PlantPhase {
@@ -92,10 +88,16 @@ enum PlantPhase {
 
 /// Capture the look-to-eye displacement while planted, then release the
 /// constraint over the given duration. The timer pool already tracks Hz.
-fn handplant_eye(c: &mut Cpu, camera: Addr, planted: bool, duration: F) -> PlantPhase {
+fn handplant_eye(
+    c: &mut Cpu,
+    vu: &mut Vu0Left,
+    camera: Addr,
+    planted: bool,
+    duration: F,
+) -> PlantPhase {
     if planted {
         let (look, eye) = read_chase(c, camera.0, |x| (vec(x.target_pos), vec(x.position)));
-        let offset = sub(c, look, eye);
+        let offset = vu.sub(look, eye);
         with_chase(c, camera.0, |x| {
             x.seconds_since_handplant = F::ZERO.0;
             x.last_handplant_look = field(offset);
@@ -121,8 +123,8 @@ fn handplant_eye(c: &mut Cpu, camera: Addr, planted: bool, duration: F) -> Plant
             vec(x.position),
         )
     });
-    let held_eye = sub(c, look, offset);
-    let result = blend(c, held_eye, eye, weight);
+    let held_eye = vu.sub(look, offset);
+    let result = blend(vu, held_eye, eye, weight);
     with_chase(c, camera.0, |x| x.position = field(result));
     PlantPhase::Blending(weight)
 }
@@ -159,7 +161,9 @@ fn a_apply_handplant_hold(c: &mut Cpu) {
     let [duration, height, keep, decay] = [3, 4, 5, 6].map(|i| abi::farg(c, i));
     returning(c, |c| {
         let planted = rider.off(IS_HANDPLANT).read_u32(c) != 0;
-        let phase = handplant_eye(c, camera, planted, duration);
+        let mut vu = Vu0Left::default();
+        let phase = handplant_eye(c, &mut vu, camera, planted, duration);
+        vu.flush(c);
         let position = rider.off(POSITION).read_vec4(c);
         with_chase(c, camera.0, |x| x.last_rider_pos = field(position));
         let flag = rider.off(IS_HANDPLANT).lw(c);
@@ -188,26 +192,15 @@ fn a_apply_handplant_hold(c: &mut Cpu) {
     });
 }
 
-fn pullback_direction(c: &mut Cpu, displacement: Vec4) -> Vec4 {
-    set_vec(c, 3, displacement);
-    products(c, Src::Vec(3));
-    c.vu0().rsqrt(0, 3, 4, 0);
-    c.vu0().waitq();
-    c.vu0().mul(0b1111, 5, 3, Src::Q);
-    vector(c, 5)
+/// The displacement over its length, through VU0's reciprocal square root.
+fn pullback_direction(vu: &mut Vu0Left, displacement: Vec4) -> Vec4 {
+    vu.unit(displacement)
 }
 
-fn perpendicular(c: &mut Cpu, up: Vec4, pull: Vec4) -> (Vec4, Vec4) {
-    set_vec(c, 4, up);
-    set_vec(c, 5, pull);
-    c.vu0().opmula(4, 5);
-    c.vu0().opmsub(6, 5, 4);
-    c.vu0().sub(0b0001, 6, 6, Src::Vec(6));
-    let cross = vector(c, 6);
-    set_vec(c, 3, cross);
-    set_vec(c, 5, cross);
-    products(c, Src::Vec(5));
-    (cross, vector(c, 4))
+/// The unnormalised `up x pull` and its products with itself (the squared length in x).
+fn perpendicular(c: &Cpu, vu: &mut Vu0Left, up: Vec4, pull: Vec4) -> (Vec4, Vec4) {
+    let cross = vu.cross(c, up, pull);
+    (cross, vu.dot(cross, cross))
 }
 
 struct Pullback {
@@ -222,6 +215,7 @@ struct Pullback {
 /// sideways. A zero-length perpendicular skips the lateral normalization.
 fn rail_pullback(
     c: &mut Cpu,
+    vu: &mut Vu0Left,
     camera: Addr,
     target: F,
     side: F,
@@ -236,27 +230,27 @@ fn rail_pullback(
             F(x.view_cam_last_factor),
         )
     });
-    let displacement = sub(c, eye, look);
+    let displacement = vu.sub(eye, look);
     let k = per_tick_factor(c, keep);
     let weight = k * old + (F::ONE - k) * target;
     with_chase(c, camera.0, |x| x.view_cam_last_factor = weight.0);
 
-    let direction = pullback_direction(c, displacement);
-    let mut pull = scale(c, direction, weight * back);
+    let direction = pullback_direction(vu, displacement);
+    let mut pull = vu.scale(direction, weight * back);
     let lift = weight * height;
     pull.z = VuF32((F(pull.z.0) + lift).0);
     let up = WORLD_UP.read_vec4(c);
-    let (cross, squares) = perpendicular(c, up, pull);
+    let (cross, squares) = perpendicular(c, vu, up, pull);
     let squared = F(squares.x.0);
     let (lateral, factor, divisor) = if abi::c_lt_s(c, F::ZERO, squared) {
-        let magnitude = F(length(c, cross).0);
+        let magnitude = F(vu.length(cross).0);
         let gain = (weight * side).div(magnitude);
-        (scale(c, cross, gain), gain, magnitude)
+        (vu.scale(cross, gain), gain, magnitude)
     } else {
         (cross, squared, lift)
     };
-    let offset = add(c, pull, lateral);
-    let moved = add(c, eye, offset);
+    let offset = vu.add(pull, lateral);
+    let moved = vu.add(eye, offset);
     with_chase(c, camera.0, |x| x.position = field(moved));
     Pullback {
         offset,
@@ -286,7 +280,9 @@ fn a_apply_rail_pullback(c: &mut Cpu) {
         } else {
             F::ZERO
         };
-        let result = rail_pullback(c, camera, rail, side, back, height, keep);
+        let mut vu = Vu0Left::default();
+        let result = rail_pullback(c, &mut vu, camera, rail, side, back, height, keep);
+        vu.flush(c);
         abi::set_word(c, AT, F::ONE.0);
         abi::set_reg(c, A0, algorithm);
         abi::set_gpr128(c, V0, result.offset.to_bits());
@@ -304,7 +300,7 @@ const OFF: u32 = 3;
 
 /// Reversing a blend keeps the current weight. Only a fresh hold
 /// captures the displacement, and only leaving a full hold starts at one.
-fn transition(c: &mut Cpu, camera: Addr, previous: u32, want: bool) {
+fn transition(c: &mut Cpu, vu: &mut Vu0Left, camera: Addr, previous: u32, want: bool) {
     match (previous, want) {
         (OFF, true) => {
             with_chase(c, camera.0, |x| {
@@ -312,7 +308,7 @@ fn transition(c: &mut Cpu, camera: Addr, previous: u32, want: bool) {
                 x.slow_cam_blend = F::ZERO.0;
             });
             let (look, eye) = read_chase(c, camera.0, |x| (vec(x.target_pos), vec(x.position)));
-            let saved = sub(c, look, eye);
+            let saved = vu.sub(look, eye);
             with_chase(c, camera.0, |x| x.slow_cam_enter_look = field(saved));
         }
         (HELD, false) => with_chase(c, camera.0, |x| {
@@ -348,9 +344,16 @@ enum Hold {
 }
 
 /// Both ramp increments are already per tick in the literal pool.
-fn advance_hold(c: &mut Cpu, camera: Addr, want: bool, in_time: F, out_time: F) -> Hold {
+fn advance_hold(
+    c: &mut Cpu,
+    vu: &mut Vu0Left,
+    camera: Addr,
+    want: bool,
+    in_time: F,
+    out_time: F,
+) -> Hold {
     let previous = get_state(c, camera);
-    transition(c, camera, previous, want);
+    transition(c, vu, camera, previous, want);
     match get_state(c, camera) {
         BLENDING_IN => {
             let step = gp_float(c, 0x6928).div(in_time);
@@ -392,7 +395,7 @@ struct HeldView {
 
 /// Ease both the look-at point and its displacement from the eye. The
 /// new distance is the mean of the free and blended distances.
-fn held_view(c: &mut Cpu, camera: Addr, position: Vec4, progress: F) -> HeldView {
+fn held_view(c: &mut Cpu, vu: &mut Vu0Left, camera: Addr, position: Vec4, progress: F) -> HeldView {
     let weight = ease(c, progress);
     let (look, eye, held) = read_chase(c, camera.0, |x| {
         (
@@ -401,15 +404,15 @@ fn held_view(c: &mut Cpu, camera: Addr, position: Vec4, progress: F) -> HeldView
             vec(x.slow_cam_enter_look),
         )
     });
-    let free = sub(c, look, eye);
-    let mixed = blend(c, free, held, weight);
-    let original = F(length(c, free).0);
-    let magnitude = F(length(c, mixed).0);
+    let free = vu.sub(look, eye);
+    let mixed = blend(vu, free, held, weight);
+    let original = F(vu.length(free).0);
+    let magnitude = F(vu.length(mixed).0);
     let half_length = magnitude * HALF;
     let correction = (original * HALF + half_length).div(magnitude);
-    let displacement = scale(c, mixed, correction);
-    let new_look = blend(c, look, position, weight);
-    let new_eye = sub(c, new_look, displacement);
+    let displacement = vu.scale(mixed, correction);
+    let new_look = blend(vu, look, position, weight);
+    let new_eye = vu.sub(new_look, displacement);
     with_chase(c, camera.0, |x| {
         x.target_pos = field(new_look);
         x.position = field(new_eye);
@@ -434,7 +437,8 @@ fn a_apply_low_speed_hold(c: &mut Cpu) {
             && rider.off(IS_AIR).read_u32(c) == 0
             && rider.off(IS_HANDPLANT).read_u32(c) == 0;
         abi::set_reg(c, A2, want as u64);
-        match advance_hold(c, camera, want, in_time, out_time) {
+        let mut vu = Vu0Left::default();
+        match advance_hold(c, &mut vu, camera, want, in_time, out_time) {
             Hold::Inactive => {
                 abi::set_word(c, V0, OFF);
                 abi::set_word(c, V1, OFF);
@@ -455,7 +459,7 @@ fn a_apply_low_speed_hold(c: &mut Cpu) {
             }
             Hold::Active(progress) => {
                 let position = rider.off(POSITION).read_vec4(c);
-                let view = held_view(c, camera, position, progress);
+                let view = held_view(c, &mut vu, camera, position, progress);
                 abi::set_word(c, AT, HALF.0);
                 abi::set_gpr128(c, V0, view.eye.to_bits());
                 abi::set_reg(c, V1, abi::mfc1(view.weight));
@@ -469,6 +473,7 @@ fn a_apply_low_speed_hold(c: &mut Cpu) {
                 ]);
             }
         }
+        vu.flush(c);
         call_ptr(c, CHECK_DISTANCE, 0x0016_4694)
     });
 }
@@ -477,31 +482,37 @@ const ZERO_VECTOR: Addr = Addr(0x004f_f120);
 
 /// Align to the rider's velocity while preserving the look-at distance.
 /// A stationary rider still executes the final subtraction on VU0.
-fn rail_correction(c: &mut Cpu, camera: Addr, velocity: Option<Vec4>, height: F) -> (Vec4, F) {
+fn rail_correction(
+    c: &mut Cpu,
+    vu: &mut Vu0Left,
+    camera: Addr,
+    velocity: Option<Vec4>,
+    height: F,
+) -> (Vec4, F) {
     let (eye, look) = read_chase(c, camera.0, |x| (vec(x.position), vec(x.target_pos)));
     let (desired, speed) = if let Some(direction) = velocity {
-        let delta = sub(c, look, eye);
-        let distance = F(length(c, delta).0);
-        let speed = F(length(c, direction).0);
-        let along = scale(c, direction, distance.div(speed));
+        let delta = vu.sub(look, eye);
+        let distance = F(vu.length(delta).0);
+        let speed = F(vu.length(direction).0);
+        let along = vu.scale(direction, distance.div(speed));
         let up = WORLD_UP.read_vec4(c);
-        let lift = scale(c, up, height);
-        let back = sub(c, along, lift);
-        (sub(c, look, back), speed)
+        let lift = vu.scale(up, height);
+        let back = vu.sub(along, lift);
+        (vu.sub(look, back), speed)
     } else {
         (eye, F::ZERO)
     };
-    (sub(c, desired, eye), speed)
+    (vu.sub(desired, eye), speed)
 }
 
-fn rail_align(c: &mut Cpu, camera: Addr, correction: Vec4, keep: F) -> (Vec4, F) {
+fn rail_align(c: &mut Cpu, vu: &mut Vu0Left, camera: Addr, correction: Vec4, keep: F) -> (Vec4, F) {
     let k = per_tick_factor(c, keep);
     let (old, eye) = read_chase(c, camera.0, |x| (vec(x.last_rail_move), vec(x.position)));
     // Multiply by k directly. Recovering it as 1 - (1 - k) can round.
-    let retained = scale(c, old, k);
-    let applied = scale(c, correction, F::ONE - k);
-    let offset = add(c, retained, applied);
-    let moved = add(c, eye, offset);
+    let retained = vu.scale(old, k);
+    let applied = vu.scale(correction, F::ONE - k);
+    let offset = vu.add(retained, applied);
+    let moved = vu.add(eye, offset);
     with_chase(c, camera.0, |x| {
         x.last_rail_move = field(offset);
         x.position = field(moved);
@@ -518,13 +529,15 @@ fn a_apply_rail_align(c: &mut Cpu) {
         let speed = rider.off(SPEED).read_fpu(c);
         let moving = abi::c_lt_s(c, F::ZERO, speed);
         let velocity = moving.then(|| rider.off(VELOCITY).read_vec4(c));
-        let (correction, magnitude) = rail_correction(c, camera, velocity, height);
+        let mut vu = Vu0Left::default();
+        let (correction, magnitude) = rail_correction(c, &mut vu, camera, velocity, height);
         let target = if rider.off(IS_RAIL_SLIDING).read_u32(c) != 0 {
             correction
         } else {
             ZERO_VECTOR.read_vec4(c)
         };
-        let (offset, applied) = rail_align(c, camera, target, keep);
+        let (offset, applied) = rail_align(c, &mut vu, camera, target, keep);
+        vu.flush(c);
 
         abi::set_reg(c, A2, algorithm);
         abi::set_word(c, AT, F::ONE.0);

@@ -2,13 +2,12 @@
 
 use crate::abi;
 use crate::call::{Flow, VSlot, call_ptr};
-use crate::chase_view::{gp_float, length, per_tick_step, returning, set_vec, vector};
+use crate::chase_view::{Vu0Left, gp_float, per_tick_step, returning};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::Src;
 use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{read_chase, read_rider, with_chase};
 use ssx3_game_base::tick;
@@ -91,17 +90,13 @@ fn a_update_handplant_fade(c: &mut Cpu) {
 
 /// Normalize all four lanes with VU0's divide and multiply. Moving the
 /// magnitude back through a scalar register retains velocity.zw in vf3.
-fn vertical_direction(c: &mut Cpu, velocity: Vec4) -> (FpuF32, FpuF32) {
-    let magnitude = FpuF32(length(c, velocity).0);
+fn vertical_direction(vu: &mut Vu0Left, velocity: Vec4) -> (FpuF32, FpuF32) {
+    let magnitude = FpuF32(vu.length(velocity).0);
     let mut divisor = velocity;
     divisor.x.0 = magnitude.0;
     divisor.y.0 = (abi::mfc1(magnitude) >> 32) as u32;
-    set_vec(c, 3, divisor);
-    c.vu0().div(0, 3, 3, 0);
-    set_vec(c, 4, velocity);
-    c.vu0().waitq();
-    c.vu0().mul(0b1111, 5, 4, Src::Q);
-    (FpuF32(vector(c, 5).z.0), magnitude)
+    let unit = vu.over(divisor, velocity);
+    (FpuF32(unit.z.0), magnitude)
 }
 
 /// Slot 9 is RiderCameraTarget_GetPreviousNormal (the rider's last ground normal, `+0x380`).
@@ -118,13 +113,13 @@ fn previous_normal(c: &mut Cpu, target: u64) -> Vec4 {
 }
 
 /// A drop needs both a steep velocity and a shallow previous ground normal.
-fn taking_drop(c: &mut Cpu, camera: Addr, speed: FpuF32, velocity: Vec4) -> bool {
+fn taking_drop(c: &mut Cpu, vu: &mut Vu0Left, camera: Addr, speed: FpuF32, velocity: Vec4) -> bool {
     abi::set_gpr128(c, V0, velocity.to_bits());
     abi::set_fret(c, speed);
     if !abi::c_lt_s(c, ZERO, speed) {
         return false;
     }
-    let (vertical, magnitude) = vertical_direction(c, velocity);
+    let (vertical, magnitude) = vertical_direction(vu, velocity);
     let steep = gp_float(c, 0x6af0);
     abi::set_fret(c, vertical);
     abi::set_fpr(c, 1, magnitude);
@@ -147,7 +142,10 @@ fn taking_drop(c: &mut Cpu, camera: Addr, speed: FpuF32, velocity: Vec4) -> bool
 }
 
 fn takeoff(c: &mut Cpu, camera: Addr, speed: FpuF32, velocity: Vec4) -> Flow {
-    if taking_drop(c, camera, speed, velocity) {
+    let mut vu = Vu0Left::default();
+    let drop = taking_drop(c, &mut vu, camera, speed, velocity);
+    vu.flush(c);
+    if drop {
         with_chase(c, camera.0, |a| {
             a.half_pipe_init_wait = ZERO.0;
             a.doing_half_pipe_cam = 1;
@@ -272,7 +270,9 @@ mod tests {
         c.bus.write32(at + 0x284, c.fcr31);
         let acc = c.vu0().acc();
         put_vec(c, at + 0x500, acc);
-        for vi in (1..=23).chain([27]) {
+        // The status, MAC and clip flags (16 to 18) are not reproduced: the harness compares
+        // them softly.
+        for vi in (1..=15).chain([19, 20, 21, 22, 23, 27]) {
             let bits = c.vu0().read_ctrl(vi);
             c.bus.write32(at + 0x510 + vi * 4, bits);
         }

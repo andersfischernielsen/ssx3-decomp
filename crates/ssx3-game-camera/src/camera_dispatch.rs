@@ -392,7 +392,7 @@ pub(crate) mod tests {
         }
         let acc = c.vu0().acc();
         put_vec(c, RESULT + 0x500, acc);
-        for vi in (1..=23).chain([27]) {
+        for vi in (1..=15).chain([19, 20, 21, 22, 23, 27]) {
             let v = c.vu0().read_ctrl(vi);
             c.bus.write32(RESULT + 0x510 + 4 * vi, v);
         }
