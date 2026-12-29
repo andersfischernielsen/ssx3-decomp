@@ -85,6 +85,35 @@ const TIMER_TICK: [Time; 4] = [
     Time::from_hz(15_734),
 ];
 
+// Register bits the typed operations use.
+const GIF_CTRL_RST: u32 = 1;
+const GIF_CTRL_PSE: u32 = 8;
+const GIF_MODE_M3R: u32 = 1;
+const GIF_MODE_IMT: u32 = 4;
+const CHCR_FROM_MEMORY: u32 = 1;
+/// MOD 1: source chain.
+const CHCR_CHAIN: u32 = 1 << 2;
+const CHCR_STR: u32 = 0x100;
+const D_CTRL_DMAE: u32 = 1;
+/// The `D_CTRL` fields `sceDmaPutEnv` sets: RELE, MFD, STS and STD.
+const D_CTRL_ENV: u32 = 0xfe;
+/// Channels 0-4/8/9 and SIS, MEIS, BEIS (`sceDmaReset`'s `D_STAT` write).
+const D_STAT_RESET: u32 = 0xff1f;
+/// VIFn register offsets and bits.
+const VIF_FBRST: u32 = 0x10;
+const VIF_ERR: u32 = 0x20;
+const VIF_FBRST_RST: u32 = 1;
+const VIF_ERR_ME0: u32 = 2;
+const VIF_ERR_ME1: u32 = 4;
+/// `MSKPATH3 0` and three NOPs (`Dma_SendGifNormal`'s quadword at 0x44b430).
+const VIF1_PATH3_UNMASK: Qword = 0x0600_0000;
+/// `sceGsResetPath`'s packet at 0x451560: `STCYCL 4,4`, `STMASK 0`, `STMOD 0`, `MSKPATH3 0`,
+/// `BASE 0`, `OFFSET 0`, `ITOP 0`.
+const VIF1_RESET_CODES: [Qword; 2] = [
+    0x0500_0000_0000_0000_2000_0000_0100_0404,
+    0x0400_0000_0200_0000_0300_0000_0600_0000,
+];
+
 pub struct Hw {
     pub i_stat: u32,
     pub i_mask: u32,
@@ -485,17 +514,8 @@ impl Hw {
             0x1000_2000..=0x1000_2FFF => {
                 self.with_ipu(ram, spr, |ipu, dma| ipu.write32(p & 0xFFF, v, dma));
             }
-            0x1000_3000 => {
-                self.gif_ctrl = v & 8;
-                if v & 1 != 0 {
-                    self.gif_ctrl = 0;
-                    self.gs.path3_reset();
-                }
-            }
-            0x1000_3010 => {
-                self.gif_mode = v;
-                self.gs.set_path3_mask_reg(v & 1 != 0);
-            }
+            0x1000_3000 => self.write_gif_ctrl(v),
+            0x1000_3010 => self.write_gif_mode(v),
             0x1000_3800..=0x1000_3BFF => {
                 self.vif0.write_reg(p - 0x1000_3800, v);
                 if !self.vif0.stalled() && self.vif0.pending_words() > 0 {
@@ -531,14 +551,7 @@ impl Hw {
                 }
             }
             0x1000_E000 => self.d_ctrl = v,
-            0x1000_E010 => {
-                // Low bits: write 1 clears status; high bits: write 1 toggles mask.
-                let stat = self.d_stat & 0x3ff & !(v & 0x3ff);
-                let mask = ((self.d_stat >> 16) ^ (v >> 16)) & 0x3ff;
-                let other = self.d_stat & 0xE000_E000 & !(v & 0xE000);
-                self.d_stat = stat | (mask << 16) | other;
-                self.irq_dirty = true;
-            }
+            0x1000_E010 => self.write_d_stat(v),
             0x1000_E020 => self.d_pcr = v,
             0x1000_E030 => self.d_sqwc = v,
             0x1000_E040 => self.d_rbsr = v,
@@ -604,6 +617,115 @@ impl Hw {
                 self.write64(p + 8, (v >> 64) as u64, ram, spr);
             }
         }
+    }
+
+    /// `GIF_CTRL`: RST (bit 0) resets PATH3; PSE (bit 3) is kept.
+    fn write_gif_ctrl(&mut self, v: u32) {
+        self.gif_ctrl = v & GIF_CTRL_PSE;
+        if v & GIF_CTRL_RST != 0 {
+            self.gif_ctrl = 0;
+            self.gs.path3_reset();
+        }
+    }
+
+    /// `GIF_MODE`: M3R (bit 0) masks PATH3; IMT (bit 2) only shows in `GIF_STAT`.
+    fn write_gif_mode(&mut self, v: u32) {
+        self.gif_mode = v;
+        self.gs.set_path3_mask_reg(v & GIF_MODE_M3R != 0);
+    }
+
+    /// `D_STAT`: low bits, write 1 clears the status; high bits, write 1 toggles the mask.
+    fn write_d_stat(&mut self, v: u32) {
+        let stat = self.d_stat & 0x3ff & !(v & 0x3ff);
+        let mask = ((self.d_stat >> 16) ^ (v >> 16)) & 0x3ff;
+        let other = self.d_stat & 0xE000_E000 & !(v & 0xE000);
+        self.d_stat = stat | (mask << 16) | other;
+        self.irq_dirty = true;
+    }
+
+    // ---------------------------------------------------------- typed operations
+    //
+    // What the game's libraries did with register write sequences ([`ssx3_ee_rt::Hardware`],
+    // `machine::hardware`). Each does to the model exactly what its sequence did (the tests
+    // below run the sequence on a second `Hw`); each DMA completes on return.
+
+    /// `Dma_SendGifNormal`: `MSKPATH3 0` through the VIF1 FIFO, `GIF_MODE` = IMT (PATH3 not
+    /// masked), then `qwc` qwords at `madr` (bit 31: scratchpad) by DMA channel 2 in normal mode.
+    pub fn gif_send(&mut self, madr: u32, qwc: u32, ram: &mut [u8], spr: &mut [u8]) {
+        self.vif1
+            .write(&[VIF1_PATH3_UNMASK], &mut self.vu1, &mut self.gs);
+        self.vif_irq();
+        self.write_gif_mode(GIF_MODE_IMT);
+        let gif = &mut self.ch[ch::GIF];
+        gif.madr = madr;
+        gif.qwc = qwc & 0xffff;
+        gif.chcr = CHCR_STR | CHCR_FROM_MEMORY;
+        self.dma_start(ch::GIF, ram, spr);
+    }
+
+    /// `Vu0_UploadMicrocodeA/B`: the source chain at `tadr` through VIF0 (DMA channel 0). VU0
+    /// data memory must be lent to `self.vu0` for the call.
+    pub fn vif0_chain(&mut self, tadr: u32, ram: &mut [u8], spr: &mut [u8]) {
+        let vif0 = &mut self.ch[ch::VIF0];
+        vif0.tadr = tadr;
+        vif0.qwc = 0;
+        vif0.chcr = CHCR_STR | CHCR_CHAIN;
+        self.dma_start(ch::VIF0, ram, spr);
+    }
+
+    /// `sceGsResetPath`: VIF1 reset with its DMAtag-mismatch error masked, the VIF1 reset codes,
+    /// then a GIF (PATH3) reset.
+    pub fn reset_path(&mut self) {
+        self.vif1.write_reg(VIF_FBRST, VIF_FBRST_RST);
+        self.vif1.write_reg(VIF_ERR, VIF_ERR_ME0);
+        self.vif1
+            .write(&VIF1_RESET_CODES, &mut self.vu1, &mut self.gs);
+        self.vif_irq();
+        self.write_gif_ctrl(GIF_CTRL_RST);
+    }
+
+    /// `sceDevVif0Reset`: VIF0 reset with its DMAtag-mismatch and VIFcode errors masked.
+    pub fn reset_vif0(&mut self) {
+        self.vif0.write_reg(VIF_FBRST, VIF_FBRST_RST);
+        self.vif0.write_reg(VIF_ERR, VIF_ERR_ME0 | VIF_ERR_ME1);
+    }
+
+    /// `sceDmaReset`: zero SADR, CHCR, TADR, MADR, ASR1 and ASR0 (not QWC) of each channel in
+    /// `channels` (bit per channel), clear the end status of channels 0-4/8/9 and SIS/MEIS/BEIS,
+    /// then mask what of those was unmasked, publish the all-zero DMA environment (the
+    /// RELE/MFD/STS/STD fields of `D_CTRL`, `D_PCR`, `D_SQWC`, `D_RBOR`, `D_RBSR`: the game's
+    /// tables give 0 for selector 0), and set DMAE when `enable`. Returns the old DMAE.
+    pub fn dmac_reset(&mut self, channels: u32, enable: bool) -> u32 {
+        let was = self.d_ctrl & D_CTRL_DMAE;
+        for (i, chn) in self.ch.iter_mut().enumerate() {
+            if channels & (1 << i) != 0 {
+                *chn = Channel {
+                    qwc: chn.qwc,
+                    ..Channel::default()
+                };
+            }
+        }
+        self.write_d_stat(D_STAT_RESET);
+        self.write_d_stat(self.d_stat & (D_STAT_RESET << 16));
+        self.d_ctrl &= !D_CTRL_ENV;
+        self.d_pcr = 0;
+        self.d_sqwc = 0;
+        self.d_rbor = 0;
+        self.d_rbsr = 0;
+        if enable {
+            self.d_ctrl |= D_CTRL_DMAE;
+        }
+        was
+    }
+
+    /// Clear the pending end status of the DMAC `channels` (bit per channel); returns the bits
+    /// that were set (nothing is written when none were).
+    pub fn dmac_ack(&mut self, channels: u32) -> u32 {
+        let set = self.d_stat & channels & 0x3ff;
+        if set != 0 {
+            self.write_d_stat(set);
+        }
+        set
     }
 
     /// Run an IPU access with DMA channels 3/4 attached, then post channel
@@ -917,5 +1039,289 @@ mod tests {
     fn the_timer_clocks_are_the_machines() {
         let cycles = TIMER_TICK.map(Time::cycles);
         assert_eq!(cycles, [2, 32, 512, 18_743]);
+    }
+
+    // The typed operations against the register write sequences the game made: the sequence on
+    // one `Hw`, the operation on another, then every piece of model state they can touch.
+
+    fn vif_state(v: &Vif) -> String {
+        format!(
+            "{:x?}",
+            (
+                (
+                    v.stat, v.err, v.mark, v.cycle, v.mode, v.num, v.mask, v.code
+                ),
+                (v.itops, v.base, v.ofst, v.tops, v.itop, v.top, v.row, v.col),
+                (
+                    v.dbf,
+                    v.path3_masked,
+                    v.errors,
+                    v.pending_words(),
+                    v.stalled()
+                ),
+                (v.read_reg(0), v.commands),
+            )
+        )
+    }
+
+    fn snapshot(hw: &mut Hw) -> (String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+        let csr = hw.gs.read_priv(0x1000);
+        let siglblid = hw.gs.read_priv(0x1080);
+        let regs = format!(
+            "{:x?}",
+            (
+                (hw.i_stat, hw.i_mask, hw.ch),
+                (
+                    hw.d_ctrl, hw.d_stat, hw.d_pcr, hw.d_sqwc, hw.d_rbsr, hw.d_rbor
+                ),
+                (hw.d_enable, hw.gif_ctrl, hw.gif_mode, hw.irq_dirty),
+                (hw.gs.gif_stat(), hw.gs.path3_pending(), csr, siglblid),
+                vif_state(&hw.vif0),
+                vif_state(&hw.vif1),
+            )
+        );
+        (
+            regs,
+            hw.vu0.data.clone(),
+            hw.vu0.code.clone(),
+            hw.vu1.data.clone(),
+            hw.vu1.code.clone(),
+        )
+    }
+
+    fn memory() -> (Vec<u8>, Vec<u8>) {
+        (vec![0u8; 0x1_0000], vec![0u8; 0x4000])
+    }
+
+    fn put_q(mem: &mut [u8], at: u32, q: Qword) {
+        mem[at as usize..at as usize + 16].copy_from_slice(&q.to_le_bytes());
+    }
+
+    fn quad(w: [u32; 4]) -> Qword {
+        w.iter()
+            .enumerate()
+            .fold(0, |q, (i, &x)| q | (x as Qword) << (32 * i))
+    }
+
+    /// A GIF packet: a tag (two A+D qwords, EOP) writing SIGNAL and FINISH.
+    fn gif_packet(mem: &mut [u8], at: u32, id: u32) {
+        let tag = 2 | 1 << 15 | 1u128 << 60 | 0xeu128 << 64;
+        put_q(mem, at, tag);
+        put_q(
+            mem,
+            at + 16,
+            (0xffffu128 << 32 | id as u128) | 0x60u128 << 64,
+        );
+        put_q(mem, at + 32, 0x61u128 << 64);
+    }
+
+    /// Both machines start masked (`MSKPATH3 1`, `GIF_MODE` M3R) with a packet waiting.
+    fn masked_path3(hw: &mut Hw, ram: &mut [u8], spr: &mut [u8]) {
+        hw.write128(0x1000_5000, 0x0600_8000, ram, spr);
+        hw.write32(0x1000_3010, 1, ram, spr);
+        gif_packet(ram, 0x400, 0x1234);
+        hw.write32(0x1000_a010, 0x400, ram, spr);
+        hw.write32(0x1000_a020, 3, ram, spr);
+        hw.write32(0x1000_a000, 0x101, ram, spr);
+        hw.irq_dirty = false;
+    }
+
+    #[test]
+    fn gif_send_is_dma_send_gif_normal() {
+        for (madr, qwc) in [(0x200u32, 3u32), (0x8000_0100, 0xabcd_0003)] {
+            let (mut ram, mut spr) = memory();
+            gif_packet(&mut ram, 0x200, 0x5a5a);
+            gif_packet(&mut spr, 0x100, 0xa5a5);
+            let (mut old, mut new) = (Hw::new(), Hw::new());
+            masked_path3(&mut old, &mut ram, &mut spr);
+            masked_path3(&mut new, &mut ram, &mut spr);
+            let (mut ram_new, mut spr_new) = (ram.clone(), spr.clone());
+
+            old.write128(0x1000_5000, VIF1_PATH3_UNMASK, &mut ram, &mut spr);
+            old.write32(0x1000_3010, 4, &mut ram, &mut spr);
+            old.write32(0x1000_a010, madr, &mut ram, &mut spr);
+            old.write32(0x1000_a020, qwc, &mut ram, &mut spr);
+            old.write32(0x1000_a000, 0x101, &mut ram, &mut spr);
+
+            new.gif_send(madr, qwc, &mut ram_new, &mut spr_new);
+            assert_eq!(snapshot(&mut old), snapshot(&mut new), "madr {madr:#x}");
+            assert_eq!((ram, spr), (ram_new, spr_new));
+            assert_eq!(new.ch[ch::GIF].chcr & CHCR_STR, 0);
+        }
+    }
+
+    #[test]
+    fn vif0_chain_is_vu0_upload_microcode() {
+        let (mut ram, mut spr) = memory();
+        // cnt (two qwords): STCYCL 1,1, NOPs, UNPACK V4-32 of one qword to VU0 quadword 5;
+        // then end.
+        put_q(&mut ram, 0x100, 1 << 28 | 2);
+        put_q(&mut ram, 0x110, quad([0x0100_0101, 0, 0, 0x6c01_0005]));
+        put_q(
+            &mut ram,
+            0x120,
+            quad([0x1111_1111, 0x2222_2222, 0x3333_3333, 0x4444_4444]),
+        );
+        put_q(&mut ram, 0x130, 7 << 28);
+        let (mut old, mut new) = (Hw::new(), Hw::new());
+        for hw in [&mut old, &mut new] {
+            hw.ch[ch::VIF0].qwc = 9;
+            hw.d_stat = 0x0001_0000;
+        }
+        let (mut ram_new, mut spr_new) = (ram.clone(), spr.clone());
+
+        old.write32(0x1000_8030, 0x100, &mut ram, &mut spr);
+        old.write32(0x1000_8020, 0, &mut ram, &mut spr);
+        old.write32(0x1000_8000, 0x104, &mut ram, &mut spr);
+
+        new.vif0_chain(0x100, &mut ram_new, &mut spr_new);
+        assert_eq!(snapshot(&mut old), snapshot(&mut new));
+        assert_eq!(&new.vu0.data[0x50..0x54], &0x1111_1111u32.to_le_bytes());
+        assert_eq!(new.d_stat & 1, 1);
+    }
+
+    #[test]
+    fn reset_path_is_sce_gs_reset_path() {
+        let (mut ram, mut spr) = memory();
+        let (mut old, mut new) = (Hw::new(), Hw::new());
+        for hw in [&mut old, &mut new] {
+            masked_path3(hw, &mut ram, &mut spr);
+            // STCYCL 2,1, STMOD 1, BASE 0x20, OFFSET 0x40 and an UNPACK waiting for its data.
+            let q = quad([0x0100_0102, 0x0500_0001, 0x0300_0020, 0x0200_0040]);
+            hw.write128(0x1000_5000, q, &mut ram, &mut spr);
+            hw.write128(
+                0x1000_5000,
+                quad([0, 0, 0, 0x6c04_0000]),
+                &mut ram,
+                &mut spr,
+            );
+            hw.write32(0x1000_3c20, 7, &mut ram, &mut spr);
+            hw.gif_ctrl = 8;
+            hw.irq_dirty = false;
+        }
+        assert!(old.vif1.pending_words() > 0);
+
+        old.write32(0x1000_3c10, 1, &mut ram, &mut spr);
+        old.write32(0x1000_3c20, 2, &mut ram, &mut spr);
+        old.write128(0x1000_5000, VIF1_RESET_CODES[0], &mut ram, &mut spr);
+        old.write128(0x1000_5000, VIF1_RESET_CODES[1], &mut ram, &mut spr);
+        old.write32(0x1000_3000, 1, &mut ram, &mut spr);
+
+        new.reset_path();
+        assert_eq!(snapshot(&mut old), snapshot(&mut new));
+        assert_eq!(
+            (new.vif1.cycle, new.vif1.err, new.gs.path3_pending()),
+            (0x404, 2, 0)
+        );
+    }
+
+    #[test]
+    fn reset_vif0_is_sce_dev_vif0_reset() {
+        let (mut ram, mut spr) = memory();
+        let (mut old, mut new) = (Hw::new(), Hw::new());
+        for hw in [&mut old, &mut new] {
+            let q = quad([0x0100_0102, 0x0500_0001, 0x0300_0020, 0x6c04_0000]);
+            hw.write128(0x1000_4000, q, &mut ram, &mut spr);
+            hw.write32(0x1000_3820, 1, &mut ram, &mut spr);
+        }
+
+        old.write32(0x1000_3810, 1, &mut ram, &mut spr);
+        old.write32(0x1000_3820, 6, &mut ram, &mut spr);
+
+        new.reset_vif0();
+        assert_eq!(snapshot(&mut old), snapshot(&mut new));
+        assert_eq!((new.vif0.err, new.vif0.pending_words()), (6, 0));
+    }
+
+    /// The register blocks `sceDmaReset` zeroes, in its order (the table at 0x451590 holds
+    /// `CH_BASE`).
+    const RESET_OFFSETS: [u32; 6] = [0x80, 0x0, 0x30, 0x10, 0x50, 0x40];
+
+    fn busy_dmac(hw: &mut Hw) {
+        for (i, chn) in hw.ch.iter_mut().enumerate() {
+            let k = i as u32 + 1;
+            *chn = Channel {
+                chcr: 0x0105_0045 * k,
+                madr: 0x1000 * k,
+                qwc: 3 * k,
+                tadr: 0x2000 * k,
+                asr: [0x3000 * k, 0x4000 * k],
+                sadr: 0x10 * k,
+            };
+        }
+        hw.d_ctrl = 0x7ff;
+        hw.d_stat = 0xe3ff_e3ff;
+        hw.d_pcr = 0x1234_5678;
+        hw.d_sqwc = 0x0101_0202;
+        hw.d_rbor = 0x0010_0000;
+        hw.d_rbsr = 0x0000_fff0;
+    }
+
+    #[test]
+    fn dmac_reset_is_sce_dma_reset() {
+        for (channels, enable, ctrl) in [
+            (0x1f, true, 0x7ff),
+            (0x1f, false, 0x7fe),
+            (0x3ff, true, 0x100),
+            (0, false, 0x701),
+        ] {
+            let (mut ram, mut spr) = memory();
+            let (mut old, mut new) = (Hw::new(), Hw::new());
+            for hw in [&mut old, &mut new] {
+                busy_dmac(hw);
+                hw.d_ctrl = ctrl;
+            }
+
+            let was_old = old.read32(0x1000_e000) & 1;
+            for (i, base) in CH_BASE.iter().enumerate() {
+                if channels & (1 << i) != 0 {
+                    for off in RESET_OFFSETS {
+                        old.write32(base + off, 0, &mut ram, &mut spr);
+                    }
+                }
+            }
+            old.write32(0x1000_e010, 0xff1f, &mut ram, &mut spr);
+            let stat = old.read32(0x1000_e010);
+            old.write32(0x1000_e010, stat & 0xff1f_0000, &mut ram, &mut spr);
+            // sceDmaPutEnv of the zero environment: the STS, STD and MFD tables (0x497818,
+            // 0x497828, 0x497838) give 0 for selector 0; RCYC 0 clears RELE.
+            let ctrl = old.read32(0x1000_e000) & !0x30 & !0xc0 & !0xc & !0x2;
+            old.write32(0x1000_e000, ctrl, &mut ram, &mut spr);
+            for reg in [0x1000_e020, 0x1000_e030, 0x1000_e050, 0x1000_e040] {
+                old.write32(reg, 0, &mut ram, &mut spr);
+            }
+            if enable {
+                let ctrl = old.read32(0x1000_e000);
+                old.write32(0x1000_e000, ctrl | 1, &mut ram, &mut spr);
+            }
+
+            let was_new = new.dmac_reset(channels, enable);
+            assert_eq!(was_old, was_new, "channels {channels:#x}");
+            assert_eq!(
+                snapshot(&mut old),
+                snapshot(&mut new),
+                "channels {channels:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn dmac_ack_is_the_sif0_status_ack() {
+        for stat in [0u32, 0x20, 0x0020_0020, 0xe3ff_e3df, 0xe3ff_e3ff] {
+            let (mut ram, mut spr) = memory();
+            let (mut old, mut new) = (Hw::new(), Hw::new());
+            for hw in [&mut old, &mut new] {
+                hw.d_stat = stat;
+            }
+
+            let set_old = old.read32(0x1000_e010) & 0x20;
+            if set_old != 0 {
+                old.write32(0x1000_e010, 0x20, &mut ram, &mut spr);
+            }
+
+            let set_new = new.dmac_ack(0x20);
+            assert_eq!(set_old, set_new, "D_STAT {stat:#x}");
+            assert_eq!(snapshot(&mut old), snapshot(&mut new), "D_STAT {stat:#x}");
+        }
     }
 }

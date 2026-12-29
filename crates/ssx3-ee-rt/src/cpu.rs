@@ -102,6 +102,10 @@ pub struct Hooks {
     /// Call the native handler registered for `entry` every `period` from now on, in place of
     /// the counter interrupt a timer was programmed for (`EATimer_Init`); `None` stops it.
     pub tick_timer: fn(&mut Cpu, Option<TickTimer>),
+    /// A DMAC, VIF or GIF operation of the game's libraries as one typed call ([`Hardware`]),
+    /// complete on return; its result (`ResetDmac`: the old DMAE bit, `AckDmac`: the channels
+    /// acknowledged; 0 for the others).
+    pub hardware: fn(&mut Cpu, Hardware) -> u32,
     /// End the job `id` (a [`Hooks::start_job`] id) unfinished: it is not polled again. True
     /// when it was running. Ending the calling job takes effect when its poll returns.
     pub end_job: fn(&mut Cpu, i32) -> bool,
@@ -115,6 +119,30 @@ pub struct TickTimer {
     pub period: Time,
     /// The guest entry the native handler is registered for.
     pub entry: u32,
+}
+
+/// The DMAC, VIF and GIF operations the game's libraries made through register write sequences,
+/// as typed calls ([`Hooks::hardware`]). Each completes on return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hardware {
+    /// `Dma_SendGifNormal`: PATH3 unmasked (`MSKPATH3 0` through the VIF1 FIFO, `GIF_MODE` 4),
+    /// then `qwc` qwords at `madr` (the MADR form: bit 31 selects the scratchpad) into the GS by
+    /// PATH3 (DMA channel 2, normal mode).
+    GifSend { madr: u32, qwc: u32 },
+    /// `Vu0_UploadMicrocodeA/B`: the source chain at `tadr` through VIF0 (DMA channel 0).
+    Vif0Chain { tadr: u32 },
+    /// `sceGsResetPath`: VIF1 reset (FBRST 1, ERR 2), the VIF1 reset codes (`STCYCL 4,4`,
+    /// `STMASK 0`, `STMOD 0`, `MSKPATH3 0`, `BASE 0`, `OFFSET 0`, `ITOP 0`), GIF reset.
+    ResetPath,
+    /// `sceDevVif0Reset`: VIF0 FBRST 1, ERR 6.
+    ResetVif0,
+    /// `sceDmaReset`: zero the registers of the `channels` in use (bit per channel), clear and
+    /// mask the end status of channels 0-4/8/9 and SIS/MEIS/BEIS, publish the all-zero DMA
+    /// environment, set DMAE if `enable`; returns the old DMAE.
+    ResetDmac { channels: u32, enable: bool },
+    /// Clear the pending DMAC end status in `channels` (bit per channel); returns the bits that
+    /// were set.
+    AckDmac { channels: u32 },
 }
 
 /// The calls of the PS2 kernel that are hardware or firmware settings, not services: what the
@@ -375,6 +403,9 @@ fn no_job_query(_: &mut Cpu, _: i32) -> bool {
 fn no_firmware(_: &mut Cpu, call: Firmware) -> Option<i64> {
     panic!("{call:?} without a platform");
 }
+fn no_hardware(_: &mut Cpu, op: Hardware) -> u32 {
+    panic!("{op:?} without a platform");
+}
 fn no_miss(_: &mut Cpu, pc: u32) {
     panic!("no translated code at {pc:#x}");
 }
@@ -397,6 +428,7 @@ impl Hooks {
         start_job: no_start_job,
         firmware: no_firmware,
         tick_timer: no_tick_timer,
+        hardware: no_hardware,
         end_job: no_job_query,
         job_alive: no_job_query,
     };

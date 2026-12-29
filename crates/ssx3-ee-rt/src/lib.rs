@@ -36,7 +36,7 @@ pub mod time;
 pub mod vu0;
 
 pub use bus::Bus;
-pub use cpu::{Cpu, Firmware, Hooks, TickTimer};
+pub use cpu::{Cpu, Firmware, Hardware, Hooks, TickTimer};
 pub use platform::Platform;
 pub use state::{GuestArray, GuestObject};
 pub use time::Time;
