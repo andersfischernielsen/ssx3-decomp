@@ -28,7 +28,8 @@
       outcomes for `pack`.
       --pending runs only the crates' pending tests; with --update-pending the ones that
       recorded leave vectors-pending.txt (then `pack CRATE`, without --fresh). The logs hold
-      the failures of the others.
+      the failures of the others. A test that runs the generated code outside the harness
+      passes here but fails a replay: replay the crates afterwards and put those back.
 
 vectors-pending.txt: the tests whose outcomes are not recorded yet because their fixture
 still needs data of the real executable (or does not end on the synthetic image). Replay
