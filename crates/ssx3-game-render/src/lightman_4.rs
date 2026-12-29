@@ -6,8 +6,8 @@
 //! layouts, reached through named offsets. Calls into code that is still register-level stay
 //! `call_full`/`gvcall` calls by address with whole 64-bit lanes where the old body leaves them
 //! live, so the call logs match the generated twins'. The renderer's 2D draws build their
-//! vertices in a scratch frame of the old body's size at the old offsets and lend them to the
-//! one virtual draw call (accepted Rule 4 bridge: typed-owned scratch, one call, not read back).
+//! vertices (and the sprite its rect) in lent guest memory (`scratch::lend`) for the one draw
+//! call that reads them; the sprite's colour copy is a Rust value.
 //!
 //! Floats: the 2D colour scaling (`* 255.0f` / `* 128.0f` / `* 128.0f`) and its `cvt.w.s`
 //! conversion go through [`FpuF32`] in the old operation order; the UV and position words are
@@ -15,7 +15,7 @@
 //! arithmetic; it writes constant float words.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the lent vertex/rect scratch), event back-edge delivery timing in the fixed-count loops
+//! the lent vertices and rect), event back-edge delivery timing in the fixed-count loops
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due),
 //! LO/HI scratch of the texture-page address arithmetic, and stale argument registers for
 //! callees that ignore them. Kernel services: none.
@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::Font;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -111,25 +112,6 @@ fn rd64_unaligned(c: &mut Cpu, a: u32) -> u64 {
     Addr(a).read_u64_unaligned(c)
 }
 
-/// Write eight bytes without alignment requirements (the old `sdl`/`sdr` pair).
-#[inline]
-fn wr64_unaligned(c: &mut Cpu, a: u32, v: u64) {
-    Addr(a).write_u64_unaligned(c, v)
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return
-/// and left lowered on unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -145,10 +127,10 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// `void Render2D_DrawFilledRect(void *self, const float p0[2], const float p1[2],
 /// const float colour[4], float z)` (0x38ec40): build the four untextured strip vertices
 /// `(p0..p1, z, 1)` with colour `{a, r, g, b}` scaled by `{128, 255, 255, 255}` and UVs
-/// `(0,0)..(1,1)` in the old `0xe0`-byte frame, then submit them through the renderer's
+/// `(0,0)..(1,1)` in lent guest memory, then submit them through the renderer's
 /// `RenderTriStrip(4, verts, 0)` slot (71). Returns the callee's whole `v0`.
 pub fn render2d_draw_filled_rect(c: &mut Cpu, p0: u32, p1: u32, colour: u32, z: FpuF32) -> R<u64> {
-    with_frame(c, 0xe0, |c, frame| {
+    lend(c, 4 * VERTEX_SIZE, |c, frame| {
         let byte_scale = FpuF32::from_f32(255.0);
         let alpha_scale = FpuF32::from_f32(128.0);
         let red = FpuF32(rd32(c, colour.wrapping_add(4))) * byte_scale;
@@ -162,7 +144,7 @@ pub fn render2d_draw_filled_rect(c: &mut Cpu, p0: u32, p1: u32, colour: u32, z: 
         let b_word = blue.to_i32() as u32;
         let a_word = alpha.to_i32() as u32;
         // The old first qword of the vertex array keeps the stack's stale pad word and copies
-        // it to all four vertices.
+        // it to all four vertices (the lent memory's stale word here).
         let pad = rd32(c, frame.wrapping_add(VERTEX_PAD));
         for i in 0..4u32 {
             let v = frame.wrapping_add(VERTEX_SIZE.wrapping_mul(i));
@@ -263,7 +245,7 @@ pub fn dma_send_gif_chain(c: &mut Cpu, tadr: u64, flags: u64) -> R<()> {
 /// quads and the colour, then submit them through the renderer's `DrawLineStrip(2, verts, 0)`
 /// slot (73). Returns the callee's whole `v0`.
 pub fn render2d_draw_line(c: &mut Cpu, p0: u32, p1: u32, colour: u32) -> R<u64> {
-    with_frame(c, 0x70, |c, frame| {
+    lend(c, 2 * VERTEX_SIZE, |c, frame| {
         let byte_scale = FpuF32::from_f32(255.0);
         let alpha_scale = FpuF32::from_f32(128.0);
         let red = FpuF32(rd32(c, colour.wrapping_add(4))) * byte_scale;
@@ -301,53 +283,59 @@ pub fn render2d_draw_line(c: &mut Cpu, p0: u32, p1: u32, colour: u32) -> R<u64> 
 // --- Render2D_DrawSprite (0x003a20a0). ---------------------------------------------------------
 
 /// `void Render2D_DrawSprite(void* o, const float r[4], const float c[4], int flags)`
-/// (0x3a20a0): copy the rect and colour into the old `0xf0`-byte frame, give up when the sprite
-/// texture id is negative, store the texture id at `((*gp-0x854)->+0xe84)->+0x10`, flip the two
+/// (0x3a20a0): copy the rect and colour, give up when the sprite texture id is negative, store the texture id at `((*gp-0x854)->+0xe84)->+0x10`, flip the two
 /// UV axes by `flags` bits 0/1, build four 128-scaled-colour vertices and submit them through
 /// `Render2D_DrawQuad` (0x38e118) or, when `flags & 4`, `Render2D_DrawQuadRot90` (0x38e200).
 pub fn render2d_draw_sprite(c: &mut Cpu, o: u32, rect: u32, colour: u32, flags: u64) -> R<()> {
-    with_frame(c, 0xf0, |c, frame| {
-        // Rect copy (16 bytes, unaligned as the old ldl/ldr + sdl/sdr pair).
-        let rect_lo = rd64_unaligned(c, rect);
-        let rect_hi = rd64_unaligned(c, rect.wrapping_add(8));
-        wr64_unaligned(c, frame, rect_lo);
-        wr64_unaligned(c, frame.wrapping_add(8), rect_hi);
-        let tex = c.lw(o);
-        // Colour copy (16 bytes, unaligned).
-        let colour_lo = rd64_unaligned(c, colour);
-        let colour_hi = rd64_unaligned(c, colour.wrapping_add(8));
-        wr64_unaligned(c, frame.wrapping_add(0x10), colour_lo);
-        wr64_unaligned(c, frame.wrapping_add(0x18), colour_hi);
-        if (tex as i64) < 0 {
-            return Ok(());
-        }
+    // Rect copy (16 bytes, unaligned as the old ldl/ldr + sdl/sdr pair), lent to the draw below.
+    let rect_lo = rd64_unaligned(c, rect);
+    let rect_hi = rd64_unaligned(c, rect.wrapping_add(8));
+    let tex = c.lw(o);
+    // Colour copy (16 bytes, unaligned), taken before the texture store below.
+    let colour_lo = rd64_unaligned(c, colour);
+    let colour_hi = rd64_unaligned(c, colour.wrapping_add(8));
+    if (tex as i64) < 0 {
+        return Ok(());
+    }
+    let colour_words = [
+        colour_lo as u32,
+        (colour_lo >> 32) as u32,
+        colour_hi as u32,
+        (colour_hi >> 32) as u32,
+    ];
+    let gp = c.g[GP][0] as u32;
+    let gfx = c.lw(gp.wrapping_sub(0x854)) as u32;
+    let top = c.lw(gfx.wrapping_add(0xe84)) as u32;
+    c.sh(top.wrapping_add(0x10), tex);
 
-        let gp = c.g[GP][0] as u32;
-        let gfx = c.lw(gp.wrapping_sub(0x854)) as u32;
-        let top = c.lw(gfx.wrapping_add(0xe84)) as u32;
-        c.sh(top.wrapping_add(0x10), tex);
+    let mut t0 = FpuF32(rd32(c, o.wrapping_add(0x0c)));
+    let mut t1 = FpuF32(rd32(c, o.wrapping_add(0x18)));
+    let mut s0 = FpuF32(rd32(c, o.wrapping_add(0x10)));
+    let mut s1 = FpuF32(rd32(c, o.wrapping_add(0x14)));
+    if flags & 1 != 0 {
+        s0 = s1;
+        s1 = FpuF32(rd32(c, o.wrapping_add(0x10)));
+    }
+    if flags & 2 != 0 {
+        t0 = t1;
+        t1 = FpuF32(rd32(c, o.wrapping_add(0x0c)));
+    }
 
-        let mut t0 = FpuF32(rd32(c, o.wrapping_add(0x0c)));
-        let mut t1 = FpuF32(rd32(c, o.wrapping_add(0x18)));
-        let mut s0 = FpuF32(rd32(c, o.wrapping_add(0x10)));
-        let mut s1 = FpuF32(rd32(c, o.wrapping_add(0x14)));
-        if flags & 1 != 0 {
-            s0 = s1;
-            s1 = FpuF32(rd32(c, o.wrapping_add(0x10)));
-        }
-        if flags & 2 != 0 {
-            t0 = t1;
-            t1 = FpuF32(rd32(c, o.wrapping_add(0x0c)));
-        }
-
-        let scale = FpuF32::from_f32(128.0);
-        let verts = frame.wrapping_add(0x20);
+    let scale = FpuF32::from_f32(128.0);
+    let [a, r, g, b] = colour_words.map(|w| (FpuF32(w) * scale).to_i32() as u32);
+    let ctx = c.lw(gp.wrapping_sub(0x844));
+    let target = if flags & 4 == 0 {
+        RENDER2D_DRAW_QUAD
+    } else {
+        RENDER2D_DRAW_QUAD_ROT90
+    };
+    // The rect at `+0`, the four vertices at `+0x10`.
+    lend(c, 0x10 + 4 * VERTEX_SIZE, |c, frame| -> R<()> {
+        c.bus.write64(frame, rect_lo);
+        c.bus.write64(frame.wrapping_add(8), rect_hi);
+        let verts = frame.wrapping_add(0x10);
         for i in 0..4u32 {
             let v = verts.wrapping_add(VERTEX_SIZE.wrapping_mul(i));
-            let a = (FpuF32(rd32(c, frame.wrapping_add(0x10))) * scale).to_i32() as u32;
-            let r = (FpuF32(rd32(c, frame.wrapping_add(0x14))) * scale).to_i32() as u32;
-            let g = (FpuF32(rd32(c, frame.wrapping_add(0x18))) * scale).to_i32() as u32;
-            let b = (FpuF32(rd32(c, frame.wrapping_add(0x1c))) * scale).to_i32() as u32;
             wr32(c, v.wrapping_add(VERTEX_Q), ONE_BITS);
             wr32(c, v.wrapping_add(VERTEX_R), r);
             wr32(c, v.wrapping_add(VERTEX_G), g);
@@ -367,15 +355,8 @@ pub fn render2d_draw_sprite(c: &mut Cpu, o: u32, rect: u32, colour: u32, flags: 
         wr32(c, v3.wrapping_add(VERTEX_S), s1.0);
         wr32(c, v3.wrapping_add(VERTEX_T), t1.0);
 
-        let gp = c.g[GP][0] as u32;
-        let ctx = c.lw(gp.wrapping_sub(0x844));
         let verts_ptr = sx(verts) as u64;
         let rect_ptr = sx(frame) as u64;
-        let target = if flags & 4 == 0 {
-            RENDER2D_DRAW_QUAD
-        } else {
-            RENDER2D_DRAW_QUAD_ROT90
-        };
         call_full(c, target, [ctx, verts_ptr, rect_ptr, 0, 0, 0, 0, 0])?;
         Ok(())
     })

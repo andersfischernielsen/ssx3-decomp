@@ -12,7 +12,7 @@
 //!
 //! `XForm_SetRotationZ` (`cRiderAnimBase::setHeadingOffset`) builds a quaternion from half the
 //! negated angle: the sine and cosine come from `Math_SinCos` (a guest call by address, with the
-//! two result slots in a small frame below `sp`), the axis is `t4vect_ZAxis`. The multiplies go
+//! two result slots lent guest memory, `scratch::lend`), the axis is `t4vect_ZAxis`. The multiplies go
 //! through [`FpuF32`] in the old operation order.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and register-save spills, the scratch
@@ -25,9 +25,9 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -47,9 +47,9 @@ const INIT_PRIORITY: u32 = 0xffff;
 /// `t4vect_Origin` and `t4vect_ZAxis`.
 const T4VECT_ORIGIN: u32 = 0x004f_f130;
 const T4VECT_ZAXIS: u32 = 0x004f_f160;
-/// The result slots of `Math_SinCos` in the scratch frame.
-const SINCOS_SIN: u32 = 0x10;
-const SINCOS_COS: u32 = 0x14;
+/// The result slots of `Math_SinCos` in the lent memory.
+const SINCOS_SIN: u32 = 0x0;
+const SINCOS_COS: u32 = 0x4;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -59,17 +59,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// The words `AnimTables_StaticInitDestroy` writes, in store order: (address, value), the literal-pool loads resolved against the game image.
@@ -802,9 +791,9 @@ pub fn xform_set_rotation_z(c: &mut Cpu, this: u32, angle: FpuF32) -> R<()> {
     with_anim(c, this, |a| a.orientation_offset[0] = origin);
     let half = negated * FpuF32(0x3f00_0000);
     c.f[12] = half.0;
-    let (sin, cos) = framed(c, 0x20, |c, buf| {
+    let (sin, cos) = lend(c, 0x10, |c, buf| {
         gcall(c, MATH_SINCOS, [buf + SINCOS_SIN, buf + SINCOS_COS])?;
-        Ok((rd32(c, buf + SINCOS_SIN), rd32(c, buf + SINCOS_COS)))
+        Ok::<_, Unwound>((rd32(c, buf + SINCOS_SIN), rd32(c, buf + SINCOS_COS)))
     })?;
     let sin = FpuF32(sin);
     let ax = FpuF32(rd32(c, T4VECT_ZAXIS));
@@ -892,6 +881,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
+    use ssx3_ee_rt::cpu::sx;
 
     /// The gate of the fake `Math_SinCos` (the real body runs when it is off).
     const GATE: u32 = DATA + 0x5000;

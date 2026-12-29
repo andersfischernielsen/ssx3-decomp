@@ -14,10 +14,11 @@
 //! the generated bodies'). V-table methods use the slot's signed halfword `this` adjustment
 //! (`call_virtual`).
 //!
-//! The three opponent-shuffle functions pass a guest stack array to `GameRand_Shuffle`
-//! (0x23c770), whose installed native owner (`gamemode_3::game_rand_shuffle`) shuffles it in
-//! place; the functions then read the shuffled array back. The array lives in a scratch frame
-//! of the old frame's size (`with_stack`) and is the only guest-stack data these bodies use.
+//! The three opponent-shuffle functions build their character array in Rust and lend it as
+//! guest memory (`scratch::lend`, in `shuffle_words`) to `GameRand_Shuffle` (0x23c770), whose
+//! installed native owner (`gamemode_3::game_rand_shuffle`) shuffles it in place; the shuffled
+//! words are read back into Rust right after the call. It is the only guest-stack data these
+//! bodies use.
 //! `gm_handler7_on_rider_finished` reads the results time word once before any call, as the old
 //! body copies the 0xac-byte results block to its stack first; it never reads the rest of the
 //! copied block.
@@ -40,6 +41,7 @@ use ssx3_game_base::gamemode::{
     read_game_mode_man, read_race_handler, with_game_mode_man, with_race_handler,
 };
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -182,18 +184,32 @@ fn call_virtual(c: &mut Cpu, vtable: u32, slot: u32, object: u32, extra: &[u64])
     call_full(c, method, regs)
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
+/// The words read back from [`shuffle_words`]: the ten shuffled ones and the two after them,
+/// which the old bodies' scans can reach on inputs the game never gives (stack words there).
+const SHUFFLED_WORDS: usize = 12;
+
+/// Lend `words` to `GameRand_Shuffle(at, count)` as guest memory (it shuffles them in place
+/// through their address) and read back [`SHUFFLED_WORDS`] words as the old `lw` gave them.
+fn shuffle_words(c: &mut Cpu, words: &[u32], count: u64) -> R<[u64; SHUFFLED_WORDS]> {
+    lend(
+        c,
+        4 * SHUFFLED_WORDS as u32,
+        |c, at| -> R<[u64; SHUFFLED_WORDS]> {
+            for (k, w) in words.iter().enumerate() {
+                c.sw(at.wrapping_add(4 * k as u32), *w as u64);
+            }
+            call_full(c, GAME_RAND_SHUFFLE, [at as u64, count, 0, 0, 0, 0, 0, 0])?;
+            let mut out = [0u64; SHUFFLED_WORDS];
+            for (k, slot) in out.iter_mut().enumerate() {
+                *slot = c.lw(at.wrapping_add(4 * k as u32));
+            }
+            Ok(out)
+        },
+    )
 }
+
+/// The characters 0..9, in order, as the old bodies' count-down loops left them.
+const CHARACTERS: [u32; 10] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 /// The heat and rider of the finish-time word at byte `rel` of a race handler's time table, when
 /// the word is inside it.
@@ -339,82 +355,72 @@ pub fn gm_handler7_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
 /// `cleanRiderRanksPoints` (`vt + 0x20`) and clears the manager's round/deadline/restore fields.
 pub fn gm_handler_unused_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     let this = self_full as u32;
-    with_stack(c, 0x70, |c, base| {
-        let be = call_full(c, BE_GET, [0; 8])?;
-        let _race = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
-        let be = call_full(c, BE_GET, [0; 8])?;
-        let player = call_full(c, BE_IFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
-        let gm = gm_ptr(c);
-        let ai = rd32(c, AI_COUNT) as i32;
-        with_game_mode_man(c, gm, |m| {
-            m.is_last_heat = 1;
-            m.heat_num = 1;
-            m.sim_ai = 0;
-            m.number_ai = ai;
-        });
-        let human = call_full(c, PLAYER_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
-        let ch = call_full(c, PLAYER_CHARACTER, [player, human, 0, 0, 0, 0, 0, 0])?;
+    let be = call_full(c, BE_GET, [0; 8])?;
+    let _race = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
+    let be = call_full(c, BE_GET, [0; 8])?;
+    let player = call_full(c, BE_IFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
+    let gm = gm_ptr(c);
+    let ai = rd32(c, AI_COUNT) as i32;
+    with_game_mode_man(c, gm, |m| {
+        m.is_last_heat = 1;
+        m.heat_num = 1;
+        m.sim_ai = 0;
+        m.number_ai = ai;
+    });
+    let human = call_full(c, PLAYER_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
+    let ch = call_full(c, PLAYER_CHARACTER, [player, human, 0, 0, 0, 0, 0, 0])?;
 
-        let mut id: u64 = 9;
-        let mut ptr = base.wrapping_add(0x24);
-        loop {
-            c.sw(ptr, id);
-            id = sx((id as u32).wrapping_sub(1));
-            let more = (id as i64) >= 0;
-            ptr = ptr.wrapping_sub(4);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0023_c6a0);
-            }
+    // The 0..9 array, filled from 9 down to 0 (the event checks of its nine back edges).
+    for _ in 0..9 {
+        if event_due(c) {
+            deliver_event_here(c, 0x0023_c6a0);
         }
-        call_full(c, GAME_RAND_SHUFFLE, [base as u64, 10, 0, 0, 0, 0, 0, 0])?;
+    }
+    let list = shuffle_words(c, &CHARACTERS, 10)?;
 
-        let gm = gm_ptr(c);
-        let mut src = base;
-        let mut j: u64 = 0;
-        loop {
-            let id = if j == human {
-                ch
-            } else {
-                let mut char_id = c.lw(src);
-                if char_id == ch {
-                    src = src.wrapping_add(4);
-                    char_id = c.lw(src);
-                }
-                src = src.wrapping_add(4);
-                char_id
-            };
-            let seat = j as usize;
-            with_game_mode_man(c, gm, |m| m.characters[seat] = id as u32 as i32);
-            j = sx((j as u32).wrapping_add(1));
-            let more = (j as i64) < 10;
-            if !more {
-                break;
+    let gm = gm_ptr(c);
+    let mut src = 0usize;
+    let mut j: u64 = 0;
+    loop {
+        let id = if j == human {
+            ch
+        } else {
+            let mut char_id = list[src];
+            if char_id == ch {
+                src += 1;
+                char_id = list[src];
             }
-            if event_due(c) {
-                deliver_event_here(c, 0x0023_c6d8);
-            }
+            src += 1;
+            char_id
+        };
+        let seat = j as usize;
+        with_game_mode_man(c, gm, |m| m.characters[seat] = id as u32 as i32);
+        j = sx((j as u32).wrapping_add(1));
+        let more = (j as i64) < 10;
+        if !more {
+            break;
         }
-        let vt = rd32(c, this);
-        call_virtual(c, vt, VT_CLEAN_RANKS, this, &[])?;
-        let gm = gm_ptr(c);
-        with_game_mode_man(c, gm, |m| {
-            m.next_location = -1;
-            m.restore_heat = 1;
-            m.unk_94 = 0;
-            m.next_heat = 1;
-            m.time_limit = 0;
-            m.point_target = 0;
-            m.unk_80 = 0;
-            m.is_event_done = 0;
-            m.is_timed_event = 0;
-            m.has_point_target = 0;
-            m.unk_90 = 0;
-        });
-        Ok(())
-    })
+        if event_due(c) {
+            deliver_event_here(c, 0x0023_c6d8);
+        }
+    }
+    let vt = rd32(c, this);
+    call_virtual(c, vt, VT_CLEAN_RANKS, this, &[])?;
+    let gm = gm_ptr(c);
+    with_game_mode_man(c, gm, |m| {
+        m.next_location = -1;
+        m.restore_heat = 1;
+        m.unk_94 = 0;
+        m.next_heat = 1;
+        m.time_limit = 0;
+        m.point_target = 0;
+        m.unk_80 = 0;
+        m.is_event_done = 0;
+        m.is_timed_event = 0;
+        m.has_point_target = 0;
+        m.unk_90 = 0;
+    });
+    Ok(())
 }
 
 // --- GMHandler0_PickOpponents (0x00239938). ---------------------------------------------------
@@ -425,84 +431,79 @@ pub fn gm_handler_unused_reset(c: &mut Cpu, self_full: u64) -> R<()> {
 /// eight shuffled characters; on the game path (`D_00535C11 != 0`) the rival seat is replaced by
 /// the last list entry.
 pub fn gm_handler0_pick_opponents(c: &mut Cpu) -> R<()> {
-    with_stack(c, 0x90, |c, base| {
-        let be = call_full(c, BE_GET, [0; 8])?;
-        let player = call_full(c, BE_IFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
-        let be = call_full(c, BE_GET, [0; 8])?;
-        let race = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
-        let human = call_full(c, PLAYER_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
-        let char_a = call_full(c, PLAYER_CHARACTER, [player, human, 0, 0, 0, 0, 0, 0])?;
-        let char_b = call_full(c, RACE_RIVAL, [race, 0, 0, 0, 0, 0, 0, 0])?;
+    let be = call_full(c, BE_GET, [0; 8])?;
+    let player = call_full(c, BE_IFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
+    let be = call_full(c, BE_GET, [0; 8])?;
+    let race = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
+    let human = call_full(c, PLAYER_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
+    let char_a = call_full(c, PLAYER_CHARACTER, [player, human, 0, 0, 0, 0, 0, 0])?;
+    let char_b = call_full(c, RACE_RIVAL, [race, 0, 0, 0, 0, 0, 0, 0])?;
 
-        let mut list_ptr = base;
-        let mut i: u64 = 0;
-        let mut n: u64 = 0;
+    // The characters other than the two, in order (at least eight of the ten).
+    let mut words = [0u32; 10];
+    let mut i: u64 = 0;
+    let mut n: u64 = 0;
+    loop {
+        if i == char_a {
+            i = sx((i as u32).wrapping_add(1));
+        } else if i == char_b {
+            i = sx((i as u32).wrapping_add(1));
+        } else {
+            words[n as usize] = i as u32;
+            n = sx((n as u32).wrapping_add(1));
+            i = sx((i as u32).wrapping_add(1));
+        }
+        let more = (i as i64) < 10;
+        if !more {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x0023_99b8);
+        }
+    }
+    let list = shuffle_words(c, &words[..n as usize], n)?;
+
+    let word32 = |v: u64| v as u32 as i32;
+    let gm = gm_ptr(c);
+    with_game_mode_man(c, gm, |m| m.characters[0] = word32(char_a));
+    let cheat0 = call_full(c, PLAYER_ALT_CHARACTER, [player, human, 0, 0, 0, 0, 0, 0])?;
+    let gm = gm_ptr(c);
+    with_game_mode_man(c, gm, |m| {
+        m.cheat_characters[0] = word32(cheat0);
+        m.characters[1] = word32(char_b);
+        m.cheat_characters[1] = 0;
+    });
+    if (n as i64) > 0 {
+        // Seats 2.. (at most 9: the loop stops once `next + 2` reaches 10).
+        let mut next: u64 = 0;
+        let mut word = list[0];
         loop {
-            if i == char_a {
-                i = sx((i as u32).wrapping_add(1));
-            } else if i == char_b {
-                i = sx((i as u32).wrapping_add(1));
-            } else {
-                c.sw(list_ptr, i);
-                n = sx((n as u32).wrapping_add(1));
-                list_ptr = list_ptr.wrapping_add(4);
-                i = sx((i as u32).wrapping_add(1));
-            }
-            let more = (i as i64) < 10;
+            let seat = next as usize + 2;
+            next = sx((next as u32).wrapping_add(1));
+            with_game_mode_man(c, gm, |m| {
+                m.cheat_characters[seat] = 0;
+                m.characters[seat] = word32(word);
+            });
+            let more = (next as i64) < (n as i64);
             if !more {
                 break;
             }
+            let limit = sx((next as u32).wrapping_add(2));
+            if !((limit as i64) < 10) {
+                break;
+            }
+            word = list[next as usize];
             if event_due(c) {
-                deliver_event_here(c, 0x0023_99b8);
+                deliver_event_here(c, 0x0023_9a28);
             }
         }
-        call_full(c, GAME_RAND_SHUFFLE, [base as u64, n, 0, 0, 0, 0, 0, 0])?;
-
-        let word32 = |v: u64| v as u32 as i32;
+    }
+    if c.lb(QUICK_RACE) as i64 != 0 {
         let gm = gm_ptr(c);
-        with_game_mode_man(c, gm, |m| m.characters[0] = word32(char_a));
-        let cheat0 = call_full(c, PLAYER_ALT_CHARACTER, [player, human, 0, 0, 0, 0, 0, 0])?;
-        let gm = gm_ptr(c);
-        with_game_mode_man(c, gm, |m| {
-            m.cheat_characters[0] = word32(cheat0);
-            m.characters[1] = word32(char_b);
-            m.cheat_characters[1] = 0;
-        });
-        if (n as i64) > 0 {
-            // Seats 2.. (at most 9: the loop stops once `next + 2` reaches 10).
-            let mut next: u64 = 0;
-            let mut src = base;
-            let mut word = c.lw(src);
-            loop {
-                let seat = next as usize + 2;
-                next = sx((next as u32).wrapping_add(1));
-                src = src.wrapping_add(4);
-                with_game_mode_man(c, gm, |m| {
-                    m.cheat_characters[seat] = 0;
-                    m.characters[seat] = word32(word);
-                });
-                let more = (next as i64) < (n as i64);
-                if !more {
-                    break;
-                }
-                let limit = sx((next as u32).wrapping_add(2));
-                if !((limit as i64) < 10) {
-                    break;
-                }
-                word = c.lw(src);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0023_9a28);
-                }
-            }
-        }
-        if c.lb(QUICK_RACE) as i64 != 0 {
-            let gm = gm_ptr(c);
-            let last = (n as u32).wrapping_sub(1);
-            let word = c.lw(base.wrapping_add(last.wrapping_shl(2)));
-            with_game_mode_man(c, gm, |m| m.characters[1] = word32(word));
-        }
-        Ok(())
-    })
+        let word = list[n as usize - 1];
+        with_game_mode_man(c, gm, |m| m.characters[1] = word32(word));
+    }
+    Ok(())
 }
 
 // --- GMHandler1_OnRiderFinished (0x0023a760). --------------------------------------------------
@@ -711,76 +712,66 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
 /// skipped, the rest are appended from slot 2 down, with the cheat entries cleared, until 10
 /// slots are filled or the scan ends.
 pub fn gm_handler8_pick_opponents(c: &mut Cpu) -> R<()> {
-    with_stack(c, 0x40, |c, base| {
-        let mut value: u64 = 9;
-        let mut ptr = base.wrapping_add(0x24);
-        loop {
-            c.sw(ptr, value);
-            value = sx((value as u32).wrapping_sub(1));
-            let more = (value as i64) >= 0;
-            ptr = ptr.wrapping_sub(4);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0023_b0b8);
-            }
+    // The 0..9 array, filled from 9 down to 0 (the event checks of its nine back edges).
+    for _ in 0..9 {
+        if event_due(c) {
+            deliver_event_here(c, 0x0023_b0b8);
         }
-        call_full(c, GAME_RAND_SHUFFLE, [base as u64, 10, 0, 0, 0, 0, 0, 0])?;
+    }
+    let list = shuffle_words(c, &CHARACTERS, 10)?;
 
-        let gm = gm_ptr(c);
-        let mut n: u64 = 2;
-        let mut j: u64 = 0;
-        let mut candidate = c.lw(base);
-        loop {
-            if (j as i64) >= 10 {
-                break;
-            }
-            let chars0 = sx(read_game_mode_man(c, gm, |m| m.characters[0]) as u32);
-            if candidate == chars0 {
-                if j != 0 && event_due(c) {
-                    deliver_event_here(c, 0x0023_b12c);
-                }
-                j = sx((j as u32).wrapping_add(1));
-                if (j as i64) >= 10 {
-                    break;
-                }
-                candidate = c.lw(base.wrapping_add((j as u32).wrapping_shl(2)));
-                continue;
-            }
-            let chars1 = sx(read_game_mode_man(c, gm, |m| m.characters[1]) as u32);
-            if candidate == chars1 {
-                if j != 0 && event_due(c) {
-                    deliver_event_here(c, 0x0023_b12c);
-                }
-                j = sx((j as u32).wrapping_add(1));
-                if (j as i64) >= 10 {
-                    break;
-                }
-                candidate = c.lw(base.wrapping_add((j as u32).wrapping_shl(2)));
-                continue;
-            }
-            if (n as i64) >= 10 {
-                break;
-            }
+    let gm = gm_ptr(c);
+    let mut n: u64 = 2;
+    let mut j: u64 = 0;
+    let mut candidate = list[0];
+    loop {
+        if (j as i64) >= 10 {
+            break;
+        }
+        let chars0 = sx(read_game_mode_man(c, gm, |m| m.characters[0]) as u32);
+        if candidate == chars0 {
             if j != 0 && event_due(c) {
-                deliver_event_here(c, 0x0023_b118);
+                deliver_event_here(c, 0x0023_b12c);
             }
-            // Seats 2..=9 (the scan stops once `n` reaches 10).
-            let seat = n as usize;
-            with_game_mode_man(c, gm, |m| {
-                m.characters[seat] = candidate as u32 as i32;
-                m.cheat_characters[seat] = 0;
-            });
-            n = sx((n as u32).wrapping_add(1));
             j = sx((j as u32).wrapping_add(1));
             if (j as i64) >= 10 {
                 break;
             }
-            candidate = c.lw(base.wrapping_add((j as u32).wrapping_shl(2)));
+            candidate = list[j as usize];
+            continue;
         }
-        Ok(())
-    })
+        let chars1 = sx(read_game_mode_man(c, gm, |m| m.characters[1]) as u32);
+        if candidate == chars1 {
+            if j != 0 && event_due(c) {
+                deliver_event_here(c, 0x0023_b12c);
+            }
+            j = sx((j as u32).wrapping_add(1));
+            if (j as i64) >= 10 {
+                break;
+            }
+            candidate = list[j as usize];
+            continue;
+        }
+        if (n as i64) >= 10 {
+            break;
+        }
+        if j != 0 && event_due(c) {
+            deliver_event_here(c, 0x0023_b118);
+        }
+        // Seats 2..=9 (the scan stops once `n` reaches 10).
+        let seat = n as usize;
+        with_game_mode_man(c, gm, |m| {
+            m.characters[seat] = candidate as u32 as i32;
+            m.cheat_characters[seat] = 0;
+        });
+        n = sx((n as u32).wrapping_add(1));
+        j = sx((j as u32).wrapping_add(1));
+        if (j as i64) >= 10 {
+            break;
+        }
+        candidate = list[j as usize];
+    }
+    Ok(())
 }
 
 // --- GMHandler1_v07 (0x0023ac10). --------------------------------------------------------------

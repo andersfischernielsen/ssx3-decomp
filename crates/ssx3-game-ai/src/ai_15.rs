@@ -17,12 +17,12 @@
 //!
 //! The wipeout state constructor, when it runs as a base sub-object (`inChrg == 0`), copies two
 //! vtables to its own stack frame and stores the frame addresses in the rider base (a gcc 2.9x
-//! quirk; the pointers dangle after the return). The copy is reproduced in a scratch frame of the
-//! same size (0x130) so the stored addresses are the old body's.
+//! quirk; the pointers dangle after the return). The copies are lent guest memory
+//! (`scratch::lend`, the old frame's 0x130 bytes), so the stored addresses are the old body's.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
-//! saved registers (except the vtable frame above and the out-parameter buffer of the big-file
-//! mount), the stale argument registers the old bodies leave behind for callees that do not read
+//! saved registers (the vtable copies above and the big-file mount's out-parameter are lent
+//! guest memory), the stale argument registers the old bodies leave behind for callees that do not read
 //! them, `HI`/`LO` left by the `mult`s that index the option block, and the empty loop that
 //! "constructs" the six option entries of the AI state block.
 
@@ -177,8 +177,11 @@ const VT_RIDER: u32 = 0x0045_97f8;
 const VT_SCRIPT_BYTES: u32 = 0x48;
 const VT_RIDER_BYTES: u32 = 0xb0;
 const VT_DELTA: u32 = 0x8;
-const WS_FRAME: u32 = 0x130;
 const WS_RIDER_VT_COPY: u32 = 0x50;
+/// The two vtable copies (the script object's at 0, the rider's at `WS_RIDER_VT_COPY`), lent as
+/// large as the old frame (0x130): the rider keeps their addresses, so they sit where the old
+/// frame put them.
+const WS_VT_COPIES: u32 = 0x130;
 
 const BLEND_MINUS_ONE: u32 = 0xbf80_0000;
 
@@ -195,17 +198,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// A word at `gp + off`.
 fn gp_word(c: &mut Cpu, off: i32) -> u32 {
     rd32(c, GP_BASE.wrapping_add(off as u32))
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, or the old body's own frame); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// The address of option entry `i`.
@@ -253,24 +245,24 @@ pub fn ai_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// data source (named by the first entry of the name table), store it in the anim table and
 /// register it in the game anim map (as bank 0), run the post hook and unmount.
 pub fn ai_load_anim_data_sources(c: &mut Cpu) -> R<()> {
-    // The out-parameter of the mount (the archive handle) lives in the old frame (0x50 bytes).
-    framed(c, 0x50, |c, handle| {
-        gcall(c, EAFILE_MOUNT_BIG, [0x0045_7f58, 0, 100, handle])?;
-        // The loop runs once: bank 0.
-        // `gp - 0x1ff0` is the name table itself (its first word is the name).
-        let name = gp_word(c, G_ANIM_NAMES);
-        let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0x18, 0x0045_7f70, 0, 0])?;
-        let bank = gcall(c, ADF_DATA_SOURCE_CTOR, [mem, name])?;
-        let table = gp_word(c, G_ANIM_TABLE);
-        let map = gp_word(c, G_ANIM_MAP);
-        with_database(c, table, |d| d.data_sources[0] = bank);
-        gcall(c, GAME_ANIM_MAP_REGISTER_BANK, [map, 0, bank])?;
-        let map = gp_word(c, G_ANIM_MAP);
-        gcall(c, ANIM_DATA_EMPTY_HOOK, [map])?;
-        let handle_value = rd32(c, handle);
-        gcall(c, EAFILE_UNMOUNT_BIG, [handle_value, 100])?;
-        Ok(())
-    })
+    // The mount's out-parameter (the archive handle) is lent; it is read right after the mount.
+    let handle = ssx3_game_base::scratch::lend(c, 4, |c, out| -> R<u32> {
+        gcall(c, EAFILE_MOUNT_BIG, [0x0045_7f58, 0, 100, out])?;
+        Ok(rd32(c, out))
+    })?;
+    // The loop runs once: bank 0.
+    // `gp - 0x1ff0` is the name table itself (its first word is the name).
+    let name = gp_word(c, G_ANIM_NAMES);
+    let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0x18, 0x0045_7f70, 0, 0])?;
+    let bank = gcall(c, ADF_DATA_SOURCE_CTOR, [mem, name])?;
+    let table = gp_word(c, G_ANIM_TABLE);
+    let map = gp_word(c, G_ANIM_MAP);
+    with_database(c, table, |d| d.data_sources[0] = bank);
+    gcall(c, GAME_ANIM_MAP_REGISTER_BANK, [map, 0, bank])?;
+    let map = gp_word(c, G_ANIM_MAP);
+    gcall(c, ANIM_DATA_EMPTY_HOOK, [map])?;
+    gcall(c, EAFILE_UNMOUNT_BIG, [handle, 100])?;
+    Ok(())
 }
 
 /// Give the player at `player` its input and its pad.
@@ -530,20 +522,21 @@ pub fn ai_apply_player_rider_settings(c: &mut Cpu, _ai: u32, obj: u32, i: u32) -
 /// object's vtable (0x48 bytes at the frame) and the rider's (0xb0 bytes at the frame `+ 0x50`)
 /// with their `this` deltas moved by the sub-object offset; `this + 0x44` cleared; returns `this`.
 pub fn rider_wipeout_state_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32> {
-    // The old body's frame holds the vtable copies the rider base then points into.
-    framed(c, WS_FRAME, |c, frame| {
-        let link = this.wrapping_add(WS_RIDER_LINK);
-        if in_chrg != 0 {
-            let base = this.wrapping_add(WS_RIDER_AT);
-            set_vbase(c, link, base);
-            gcall(c, RIDER_CTOR, [base, in_chrg])?;
-        }
-        let rider = vbase(c, link);
-        wr32(c, rider.wrapping_add(RB_VT_SCRIPT), VT_SCRIPT);
-        wr32(c, rider.wrapping_add(RB_VT_SCRIPT_RIDER), VT_SCRIPT_RIDER);
-        wr32(c, rider.wrapping_add(RB_VT_RIDER), VT_RIDER);
-        if in_chrg == 0 {
-            // The script object's vtable to the frame; the rider base points at it.
+    let link = this.wrapping_add(WS_RIDER_LINK);
+    if in_chrg != 0 {
+        let base = this.wrapping_add(WS_RIDER_AT);
+        set_vbase(c, link, base);
+        gcall(c, RIDER_CTOR, [base, in_chrg])?;
+    }
+    let rider = vbase(c, link);
+    wr32(c, rider.wrapping_add(RB_VT_SCRIPT), VT_SCRIPT);
+    wr32(c, rider.wrapping_add(RB_VT_SCRIPT_RIDER), VT_SCRIPT_RIDER);
+    wr32(c, rider.wrapping_add(RB_VT_RIDER), VT_RIDER);
+    if in_chrg == 0 {
+        // The vtable copies the rider base points into are guest memory (lent, as the old body
+        // kept them in its frame; the pointers outlive the call as they did).
+        ssx3_game_base::scratch::lend(c, WS_VT_COPIES, |c, frame| {
+            // The script object's vtable to the copy; the rider base points at it.
             copy_words(c, frame, VT_SCRIPT, VT_SCRIPT_BYTES);
             wr32(c, rider.wrapping_add(RB_VT_SCRIPT), frame);
             // The sub-object delta: this - (rider base - 0x70).
@@ -553,16 +546,16 @@ pub fn rider_wipeout_state_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32> 
                 frame.wrapping_add(VT_DELTA),
                 half.wrapping_add(delta) as u64,
             );
-            // The rider's vtable to the frame + 0x50, its delta moved the same way.
+            // The rider's vtable to the copy + 0x50, its delta moved the same way.
             let copy = frame.wrapping_add(WS_RIDER_VT_COPY);
             copy_words(c, copy, VT_RIDER, VT_RIDER_BYTES);
             let half = c.lhu(VT_RIDER.wrapping_add(VT_DELTA)) as u32;
             c.sh(copy.wrapping_add(VT_DELTA), half.wrapping_add(delta) as u64);
             wr32(c, rider.wrapping_add(RB_VT_RIDER), copy);
-        }
-        wr32(c, this.wrapping_add(WS_CLEARED), 0);
-        Ok(this)
-    })
+        });
+    }
+    wr32(c, this.wrapping_add(WS_CLEARED), 0);
+    Ok(this)
 }
 
 /// `void RiderWipeoutSub_SwitchToAnimSetB(sub)` (0x12dcb0): the wipeout animation currently on
@@ -1064,7 +1057,16 @@ mod tests {
 
     // --- AI_LoadAnimDataSources. ---------------------------------------------------------------
 
-    // Straight-line (the loop runs once): the mount handle is read from the frame, which the
+    /// The mount fakes do not write the handle: the old body reads it from its frame
+    /// (`sp - 0x50`), the typed side from the word it lends (`lend(c, 4, ..)`: `sp - 0x10`). Both
+    /// get the word at `sp - 0x50`.
+    fn same_handle_slot(c: &mut Cpu) {
+        let sp = c.g[SP][0] as u32;
+        let v = c.bus.read32(sp.wrapping_sub(0x50));
+        put32(c, sp.wrapping_sub(4) & !0xf, v);
+    }
+
+    // Straight-line (the loop runs once): the mount handle is read from the stack, which the
     // fixture sets to a word or leaves as the machine's random stack.
     boundary_test!(
         ai_load_anim_data_sources_boundary,
@@ -1083,6 +1085,7 @@ mod tests {
             if r.next_u32() % 2 == 0 {
                 put32(c, sp.wrapping_sub(0x50), 0x00ab_cdef);
             }
+            same_handle_slot(c);
         }
     );
 
@@ -1167,6 +1170,7 @@ mod tests {
                 );
                 let v = r.next_u32();
                 put32(c, GAME_GP.wrapping_add(G_ANIM_MAP as u32), v);
+                same_handle_slot(c);
             },
         );
     }

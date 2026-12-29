@@ -10,13 +10,12 @@
 //! pointer, quit id, error code) are kept as `u64` and forwarded unwrapped.
 //!
 //! The message builders (`ConfirmCharacter`, `HostRecvSelect`, `HostRecvConfirm`,
-//! `SendBragMsg6`, `SendBragMsg8`, `SendQuit`) fill a 20-byte stack packet and lend it to the
-//! single legacy `cSetupMan_SendPacket` call; the frame size is the old body's (so the lend
-//! starts at the old `sp`). The event objects and 12-byte list nodes are allocated from guest
-//! heap and spliced into `LobbyMan->mEventList`.
+//! `SendBragMsg6`, `SendBragMsg8`, `SendQuit`) fill a 20-byte packet lent (`scratch::lend`) to
+//! the single legacy `cSetupMan_SendPacket` call, at the old frame's base. The event objects and
+//! 12-byte list nodes are allocated from guest heap and spliced into `LobbyMan->mEventList`.
 //!
-//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames/register saves
-//! (apart from the packet scratch frame), the dead stack stores after each list splice, event
+//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames/register saves,
+//! the dead stack stores after each list splice, event
 //! back-edge delivery in the 60 Hz boundary fixtures (the checks are kept in the typed bodies),
 //! the unreachable self-restart stack/return-address nesting (the real tables never hold the
 //! function start; the typed poll re-reads `a0`/`a1` for the prologue arguments), and stale
@@ -26,10 +25,11 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -121,19 +121,6 @@ fn call_full(c: &mut Cpu, target: u32, lanes: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// and left lowered when it unwinds, as the old prologue/epilogue pair did.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call virtual slot `vt_off` of the card object whose vtable pointer is at `card + 0`, with
@@ -341,35 +328,36 @@ pub fn c_setup_man_send_brag_msg6(c: &mut Cpu, this_full: u64, id: u32) -> R<u64
         6u32
     };
     let state_now = c.lw(this.wrapping_add(SETUP_STATE));
-    with_stack(c, 0x70, |c, frame| -> R<u64> {
+    // The packet is lent to SendPacket alone, at the old frame's base.
+    lend(c, 0x70, |c, frame| {
         c.sw(frame, msg_type as u64);
         c.sw(frame.wrapping_add(4), id as u64);
         c.sw(frame.wrapping_add(8), state_now);
-        call_full(c, SETUP_MAN_SEND_PACKET, &[this_full, sx(frame), 0x14])?;
-        let event = call_full(
-            c,
-            EA_MEM_ALLOC_NAMED,
-            &[0x10, ALLOC_TAG_BRAG as u64, ALLOC_FLAGS as u64, 0],
-        )?;
-        let event_lo = event as u32;
-        c.sw(event_lo, EVENT_TYPE_FB as u64);
-        c.sw(event_lo.wrapping_add(4), VT_NET_EVENT_FB as u64);
-        c.sw(event_lo.wrapping_add(8), 0);
-        c.sw(event_lo.wrapping_add(0xc), id as u64);
-        let lobby = c.lw(gp(c, GP_LOBBY_MAN));
-        let head = c.lw((lobby as u32).wrapping_add(LOBBY_EVENT_LIST));
-        let node = call_full(
-            c,
-            EA_MEM_ALLOC_NAMED,
-            &[0xc, ALLOC_TAG_NODE as u64, ALLOC_FLAGS as u64, 0],
-        )?;
-        let node_lo = node as u32;
-        if sx(node_lo.wrapping_add(8)) != 0 {
-            c.sw(node_lo.wrapping_add(8), event_lo as u64);
-        }
-        splice_list(c, node_lo, head as u32);
-        Ok(head)
-    })
+        call_full(c, SETUP_MAN_SEND_PACKET, &[this_full, sx(frame), 0x14])
+    })?;
+    let event = call_full(
+        c,
+        EA_MEM_ALLOC_NAMED,
+        &[0x10, ALLOC_TAG_BRAG as u64, ALLOC_FLAGS as u64, 0],
+    )?;
+    let event_lo = event as u32;
+    c.sw(event_lo, EVENT_TYPE_FB as u64);
+    c.sw(event_lo.wrapping_add(4), VT_NET_EVENT_FB as u64);
+    c.sw(event_lo.wrapping_add(8), 0);
+    c.sw(event_lo.wrapping_add(0xc), id as u64);
+    let lobby = c.lw(gp(c, GP_LOBBY_MAN));
+    let head = c.lw((lobby as u32).wrapping_add(LOBBY_EVENT_LIST));
+    let node = call_full(
+        c,
+        EA_MEM_ALLOC_NAMED,
+        &[0xc, ALLOC_TAG_NODE as u64, ALLOC_FLAGS as u64, 0],
+    )?;
+    let node_lo = node as u32;
+    if sx(node_lo.wrapping_add(8)) != 0 {
+        c.sw(node_lo.wrapping_add(8), event_lo as u64);
+    }
+    splice_list(c, node_lo, head as u32);
+    Ok(head)
 }
 
 // --- cSetupMan_SendBragMsg8 (0x00265568). ------------------------------------------------------
@@ -394,36 +382,37 @@ pub fn c_setup_man_send_brag_msg8(c: &mut Cpu, this_full: u64, slot: u32, value:
         }
         8u32
     };
-    with_stack(c, 0x80, |c, frame| -> R<u64> {
+    // The packet is lent to SendPacket alone, at the old frame's base.
+    lend(c, 0x80, |c, frame| {
         c.sw(frame, msg_type as u64);
         c.sw(frame.wrapping_add(4), slot as u64);
         c.sw(frame.wrapping_add(8), value as u64);
-        call_full(c, SETUP_MAN_SEND_PACKET, &[this_full, sx(frame), 0x14])?;
-        let event = call_full(
-            c,
-            EA_MEM_ALLOC_NAMED,
-            &[0x14, ALLOC_TAG_BRAG as u64, ALLOC_FLAGS as u64, 0],
-        )?;
-        let event_lo = event as u32;
-        c.sw(event_lo, EVENT_TYPE_FC as u64);
-        c.sw(event_lo.wrapping_add(4), VT_NET_EVENT_FC as u64);
-        c.sw(event_lo.wrapping_add(8), 0);
-        c.sw(event_lo.wrapping_add(0xc), slot as u64);
-        c.sw(event_lo.wrapping_add(0x10), value as u64);
-        let lobby = c.lw(gp(c, GP_LOBBY_MAN));
-        let head = c.lw((lobby as u32).wrapping_add(LOBBY_EVENT_LIST));
-        let node = call_full(
-            c,
-            EA_MEM_ALLOC_NAMED,
-            &[0xc, ALLOC_TAG_NODE as u64, ALLOC_FLAGS as u64, 0],
-        )?;
-        let node_lo = node as u32;
-        if sx(node_lo.wrapping_add(8)) != 0 {
-            c.sw(node_lo.wrapping_add(8), event_lo as u64);
-        }
-        splice_list(c, node_lo, head as u32);
-        Ok(head)
-    })
+        call_full(c, SETUP_MAN_SEND_PACKET, &[this_full, sx(frame), 0x14])
+    })?;
+    let event = call_full(
+        c,
+        EA_MEM_ALLOC_NAMED,
+        &[0x14, ALLOC_TAG_BRAG as u64, ALLOC_FLAGS as u64, 0],
+    )?;
+    let event_lo = event as u32;
+    c.sw(event_lo, EVENT_TYPE_FC as u64);
+    c.sw(event_lo.wrapping_add(4), VT_NET_EVENT_FC as u64);
+    c.sw(event_lo.wrapping_add(8), 0);
+    c.sw(event_lo.wrapping_add(0xc), slot as u64);
+    c.sw(event_lo.wrapping_add(0x10), value as u64);
+    let lobby = c.lw(gp(c, GP_LOBBY_MAN));
+    let head = c.lw((lobby as u32).wrapping_add(LOBBY_EVENT_LIST));
+    let node = call_full(
+        c,
+        EA_MEM_ALLOC_NAMED,
+        &[0xc, ALLOC_TAG_NODE as u64, ALLOC_FLAGS as u64, 0],
+    )?;
+    let node_lo = node as u32;
+    if sx(node_lo.wrapping_add(8)) != 0 {
+        c.sw(node_lo.wrapping_add(8), event_lo as u64);
+    }
+    splice_list(c, node_lo, head as u32);
+    Ok(head)
 }
 
 // --- cSetupMan_SendQuit (0x00265768). ----------------------------------------------------------
@@ -437,42 +426,47 @@ pub fn c_setup_man_send_quit(c: &mut Cpu, this_full: u64, id_full: u64) -> R<u64
     if c.lw(this.wrapping_add(SETUP_STATE)) == 0xa {
         return Ok(0xa);
     }
-    with_stack(c, 0x70, |c, frame| -> R<u64> {
-        let first_word = if id_full == QUIT_ID {
-            let lobby = c.lw(gp(c, GP_LOBBY_MAN));
-            let event = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                &[8, ALLOC_TAG_EVENT as u64, ALLOC_FLAGS as u64, 0],
-            )?;
-            let event_lo = event as u32;
-            c.sw(event_lo, EVENT_TYPE_QUIT as u64);
-            c.sw(event_lo.wrapping_add(4), VT_NET_EVENT as u64);
-            let head = c.lw((lobby as u32).wrapping_add(LOBBY_EVENT_LIST));
-            c.sw(frame.wrapping_add(0x10), head);
-            let node = call_full(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                &[0xc, ALLOC_TAG_NODE as u64, ALLOC_FLAGS as u64, 0],
-            )?;
-            let node_lo = node as u32;
-            if sx(node_lo.wrapping_add(8)) != 0 {
-                c.sw(node_lo.wrapping_add(8), event_lo as u64);
-            }
-            splice_list(c, node_lo, head as u32);
-            QUIT_BUFFER_ID
-        } else {
-            id_full as u32
-        };
+    // The packet's first word, and on a quit the list head the original leaves in its last word.
+    let (first_word, last_word) = if id_full == QUIT_ID {
+        let lobby = c.lw(gp(c, GP_LOBBY_MAN));
+        let event = call_full(
+            c,
+            EA_MEM_ALLOC_NAMED,
+            &[8, ALLOC_TAG_EVENT as u64, ALLOC_FLAGS as u64, 0],
+        )?;
+        let event_lo = event as u32;
+        c.sw(event_lo, EVENT_TYPE_QUIT as u64);
+        c.sw(event_lo.wrapping_add(4), VT_NET_EVENT as u64);
+        let head = c.lw((lobby as u32).wrapping_add(LOBBY_EVENT_LIST));
+        let node = call_full(
+            c,
+            EA_MEM_ALLOC_NAMED,
+            &[0xc, ALLOC_TAG_NODE as u64, ALLOC_FLAGS as u64, 0],
+        )?;
+        let node_lo = node as u32;
+        if sx(node_lo.wrapping_add(8)) != 0 {
+            c.sw(node_lo.wrapping_add(8), event_lo as u64);
+        }
+        splice_list(c, node_lo, head as u32);
+        (QUIT_BUFFER_ID, Some(head))
+    } else {
+        (id_full as u32, None)
+    };
+    // The packet is lent to SendPacket alone, at the old frame's base. Its bytes 0xc..0x10 (and
+    // 0x10..0x14 unless it quits) are what lies on the stack there, as in the original.
+    lend(c, 0x70, |c, frame| {
         c.sw(frame, first_word as u64);
         c.sw(frame.wrapping_add(4), 0xffff_ffff);
         c.sw(frame.wrapping_add(8), 0);
-        call_full(c, SETUP_MAN_SEND_PACKET, &[this_full, sx(frame), 0x14])?;
-        let lobby = c.lw(gp(c, GP_LOBBY_MAN));
-        call_full(c, LOBBY_MAN_CLEAR_CHALLENGE_LOCK, &[lobby, id_full])?;
-        c.sw(this.wrapping_add(SETUP_STATE), 0xb);
-        Ok(0xb)
-    })
+        if let Some(head) = last_word {
+            c.sw(frame.wrapping_add(0x10), head);
+        }
+        call_full(c, SETUP_MAN_SEND_PACKET, &[this_full, sx(frame), 0x14])
+    })?;
+    let lobby = c.lw(gp(c, GP_LOBBY_MAN));
+    call_full(c, LOBBY_MAN_CLEAR_CHALLENGE_LOCK, &[lobby, id_full])?;
+    c.sw(this.wrapping_add(SETUP_STATE), 0xb);
+    Ok(0xb)
 }
 
 // --- cSharedLoginMan_Update (0x00265a68). ------------------------------------------------
@@ -488,57 +482,59 @@ pub fn c_shared_login_man_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     const POLL_DONE: u64 = 2;
     let state_at = (this_full as u32).wrapping_add(SETUP_STATE);
     let error_at = (this_full as u32).wrapping_add(4);
-    request_frame(c, FRAME, |c, sp| {
-        card_method(c, CARD_VT_UPDATE)?;
-        let state = c.lw(state_at);
-        if state >= STATE_COUNT {
-            return Ok(0);
-        }
-        let polls = matches!(state, 0x3 | 0x7 | 0xb | 0xf);
-        if !polls
-            && !matches!(
-                state,
-                0x2 | 0x4 | 0x6 | 0x8 | 0xa | 0xc | 0xe | 0x10 | 0x12..=0x15
-            )
-        {
-            // The original leaves the address of its jump table.
-            return Ok(MC_UPDATE_TABLE as u64);
-        }
-        if polls {
+    card_method(c, CARD_VT_UPDATE)?;
+    let state = c.lw(state_at);
+    if state >= STATE_COUNT {
+        return Ok(0);
+    }
+    let polls = matches!(state, 0x3 | 0x7 | 0xb | 0xf);
+    if !polls
+        && !matches!(
+            state,
+            0x2 | 0x4 | 0x6 | 0x8 | 0xa | 0xc | 0xe | 0x10 | 0x12..=0x15
+        )
+    {
+        // The original leaves the address of its jump table.
+        return Ok(MC_UPDATE_TABLE as u64);
+    }
+    if polls {
+        // The poll's status word, lent at the old frame's base and read back right after.
+        let (error, status) = lend(c, FRAME, |c, sp| -> R<(u64, u64)> {
             c.sw(sp, 0);
             let error = call_wide(c, SLOGIN_POLL, [sx(sp)])?;
-            c.sw(error_at, error);
-            if error == 0 && c.lw(sp) != POLL_DONE {
-                return Ok(POLL_DONE);
-            }
-            let next = c.lw(state_at) as u32;
-            let next = sx(next.wrapping_add(if error != 0 { 2 } else { 1 }));
-            c.sw(state_at, next);
-            return Ok(next);
+            Ok((error, c.lw(sp)))
+        })?;
+        c.sw(error_at, error);
+        if error == 0 && status != POLL_DONE {
+            return Ok(POLL_DONE);
         }
-        let busy = card_method(c, CARD_VT_IS_BUSY)?;
-        if busy != 0 {
-            return Ok(busy);
-        }
-        let next = match state {
-            0x2 => return call_wide(c, SHARED_LOGIN_MAN_DO_LOAD, [this_full]),
-            0x6 => return call_wide(c, SHARED_LOGIN_MAN_DO_UPDATE, [this_full]),
-            0xa => return call_wide(c, SHARED_LOGIN_MAN_DO_CREATE, [this_full]),
-            0xe => return call_wide(c, SHARED_LOGIN_MAN_DO_DELETE, [this_full]),
-            0x12 => return call_wide(c, SHARED_LOGIN_MAN_DO_FINISH, [this_full]),
-            0x13 => {
-                card_method(c, CARD_VT_FORMAT)?;
-                STATE_FORMATTED
-            }
-            0x14 if c.lw(gp(c, GP_SAVED_RESULT)) != 0 => STATE_GIVE_UP,
-            0x14 => STATE_RETRY,
-            _ => {
-                return card_method(c, CARD_VT_CHECK_DEVICE);
-            }
-        };
+        let next = c.lw(state_at) as u32;
+        let next = sx(next.wrapping_add(if error != 0 { 2 } else { 1 }));
         c.sw(state_at, next);
-        Ok(next)
-    })
+        return Ok(next);
+    }
+    let busy = card_method(c, CARD_VT_IS_BUSY)?;
+    if busy != 0 {
+        return Ok(busy);
+    }
+    let next = match state {
+        0x2 => return call_wide(c, SHARED_LOGIN_MAN_DO_LOAD, [this_full]),
+        0x6 => return call_wide(c, SHARED_LOGIN_MAN_DO_UPDATE, [this_full]),
+        0xa => return call_wide(c, SHARED_LOGIN_MAN_DO_CREATE, [this_full]),
+        0xe => return call_wide(c, SHARED_LOGIN_MAN_DO_DELETE, [this_full]),
+        0x12 => return call_wide(c, SHARED_LOGIN_MAN_DO_FINISH, [this_full]),
+        0x13 => {
+            card_method(c, CARD_VT_FORMAT)?;
+            STATE_FORMATTED
+        }
+        0x14 if c.lw(gp(c, GP_SAVED_RESULT)) != 0 => STATE_GIVE_UP,
+        0x14 => STATE_RETRY,
+        _ => {
+            return card_method(c, CARD_VT_CHECK_DEVICE);
+        }
+    };
+    c.sw(state_at, next);
+    Ok(next)
 }
 
 /// Call this method of the card object with a zero argument, which only the device check reads.

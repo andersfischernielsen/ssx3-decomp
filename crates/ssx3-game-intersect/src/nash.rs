@@ -6,23 +6,22 @@
 //! (`ssx3_game_base::nash::NashHash`): its count of removals is changed through `with_hash`.
 
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::call::Unwound;
 use ssx3_game_base::nash::with_hash;
+use ssx3_game_base::scratch::lend;
 
 use crate::aifwddiff::{
-    Key, SPATIAL_HASH_INSERT, free_empty_table, gcall_wide, put_key, remove_from_table,
-    root_address, spatial_key_from_aabb_value,
+    SPATIAL_HASH_INSERT, free_empty_table, gcall_wide, put_key, remove_from_table, root_address,
+    spatial_key_from_aabb_value,
 };
 
 /// Test fixtures: how many items were ever removed (`NashHash::removals`).
 #[cfg(test)]
 const REMOVALS: u32 = 0xa0;
 
-/// A key in guest memory: four words, aligned like the stack.
+/// A key lent to a call by address: four words.
 const KEY_SIZE: u32 = 0x10;
-const KEY_ALIGN: u32 = 16;
 
 /// The list of a cell that an item is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +43,8 @@ pub fn insert(
 ) -> Result<(), Unwound> {
     let key = spatial_key_from_aabb_value(c, min, max)?;
     let root = root_address(hash, key.signs());
-    with_key(c, key, |c, key_at| {
+    lend(c, KEY_SIZE, |c, key_at| {
+        put_key(c, key_at, key);
         let args = [sx(root), list as u64, item, sx(key_at)];
         gcall_wide(c, SPATIAL_HASH_INSERT, args)
     })
@@ -64,33 +64,20 @@ pub fn remove(
     with_hash(c, hash, |h| h.removals = h.removals.wrapping_add(1));
     let key = spatial_key_from_aabb_value(c, min, max)?;
     let octant = key.octant();
-    with_key(c, key, |c, key_at| {
+    lend(c, KEY_SIZE, |c, key_at| {
+        put_key(c, key_at, key);
         remove_from_table(c, hash, octant, list as u64, item, key_at)
     })?;
     free_empty_table(c, hash, octant)
 }
 
-/// Lend `key` to a call by address, below the stack pointer. An unwind leaves the pointer there.
-fn with_key(
-    c: &mut Cpu,
-    key: Key,
-    f: impl FnOnce(&mut Cpu, u32) -> Result<(), Unwound>,
-) -> Result<(), Unwound> {
-    let stack = c.g[SP][0];
-    let at = (stack as u32).wrapping_sub(KEY_SIZE) & !(KEY_ALIGN - 1);
-    c.g[SP][0] = sx(at);
-    put_key(c, at, key);
-    f(c, at)?;
-    c.g[SP][0] = stack;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aifwddiff::get_key;
+    use crate::aifwddiff::{Key, get_key};
     use crate::difftest::fakes::{fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fresh};
+    use ssx3_ee_rt::cpu::reg::*;
 
     const GATE: u32 = DATA + 0x8010;
     const MAGIC: u32 = 0x5e0a_0002;
@@ -209,7 +196,8 @@ mod tests {
         (BOX.0.map(f32::to_bits), BOX.1.map(f32::to_bits))
     }
 
-    /// The stack pointer goes back after a return, and stays below the key after an unwind.
+    /// The key is lent below the stack pointer, which goes back after a return and after an
+    /// unwind alike.
     #[test]
     fn the_key_is_lent_below_the_stack_pointer() {
         let (min, max) = corners();
@@ -220,7 +208,7 @@ mod tests {
                 c.bus.write32(HASH_RETURNS, returns as u32);
                 let r = call(&mut c, HASH, List::Others, ITEM, min, max);
                 assert_eq!(r.is_ok(), returns);
-                assert_eq!(c.g[SP][0], if returns { stack } else { stack - 0x18 });
+                assert_eq!(c.g[SP][0], stack);
             }
         }
     }

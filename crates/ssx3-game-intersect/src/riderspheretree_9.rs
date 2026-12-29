@@ -18,8 +18,8 @@
 //! arithmetic that reaches RAM or a branch (the radius, the distances, the edge test's
 //! quotient and square root) goes through `FpuF32`. The vector scratch is Rust values; the
 //! buffers a register-level callee reads (the plane point, the child centre, the stack
-//! arguments of the recursion, the flipped direction, the distance slot) live in a scratch
-//! frame below `sp` at the old offsets.
+//! arguments of the recursion, the flipped direction, the distance slot) are guest memory lent
+//! below `sp` (`scratch::lend`).
 //!
 //! Whole registers: `SphereTree_CollideTriangleNode` takes `this`, `p1`, `p2`, the normal and
 //! the depth as 64-bit registers: the old body hands them on unchanged, compares the depth as
@@ -43,6 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -99,14 +100,14 @@ const LV_CHILD_STEP: u32 = 0x10;
 /// whole depth register.
 const MAX_DEPTH: i64 = 3;
 
-/// The recursion's scratch frame below `sp`, at the offsets the old 0x140-byte frame used for
-/// the same words. Everything a callee is handed from it: the two stack argument words (the
+/// The guest memory the recursion lends below `sp` (`scratch::lend`), at the offsets the old
+/// 0x140-byte frame used for the same words. Everything a callee is handed from it: the two stack argument words (the
 /// out pointers, `lw`: 4 bytes each, at `ARG_OUT_A` and `ARG_OUT_B` of an `sp`: the entry `sp`
 /// holds ours, the frame base the ones the recursion reads), the plane point (read by the
 /// point test, a quad) and the child centre (read by the recursion, a quad). No callee writes
 /// through any of them (see `sphere_tree_collide_triangle_node`), so 0x30 bytes cover every
 /// byte a callee can reach.
-const NODE_FRAME: u32 = 0x30;
+const NODE_LENT: u32 = 0x30;
 const ARG_OUT_A: u32 = 0x0;
 const ARG_OUT_B: u32 = 0x8;
 const NODE_PLANE_POINT: u32 = 0x10;
@@ -207,17 +208,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Call the guest function `f` with whole 64-bit `a0`..`a3` and the `t0`.. registers `t` (the
 /// ones it reads; `gcall` only sets the word `a0`..`a3`); its whole `v0`.
 fn call_regs(c: &mut Cpu, f: u32, a: [u64; 4], t: &[u64]) -> R<u64> {
@@ -300,7 +290,7 @@ fn near_triangle_edges(c: &mut Cpu, pos: u32, p1: u32, p2: u32, p3: u32, radius:
 /// old body reads them (the first after the plane point, the second after the first output is
 /// stored), and the recursion passes them on at its own stack arguments.
 ///
-/// The scratch frame is 0x30 bytes, not the old 0x140. The old frame held: the outgoing
+/// The lent guest memory is 0x30 bytes, not the old 0x140-byte frame. The old frame held: the outgoing
 /// stack arguments (+0x00, +0x08), the plane point (+0x10) and the child centre (+0x20), the
 /// only addresses ever taken (`sp + 0x10` into `t0` of the point test, `sp + 0x20` into `t1` of
 /// the recursion; the stack arguments are `sp + 0` / `sp + 8` by convention), all kept here at
@@ -352,7 +342,7 @@ pub fn sphere_tree_collide_triangle_node(
     let mask = c.lbu(bits.wrapping_add(base)) as u32;
     let d = depth as i64;
     let leaf = !(d < limit && d < MAX_DEPTH && mask != 0);
-    framed(c, NODE_FRAME, |c, buf| {
+    lend(c, NODE_LENT, |c, buf| {
         let plane_pt = buf.wrapping_add(NODE_PLANE_POINT);
         let child_pos = buf.wrapping_add(NODE_CHILD_POS);
         wrq(c, plane_pt, vsub(pos_q, vscale(norm, vu(plane_dist))));
@@ -545,7 +535,7 @@ pub fn coll_segment_collide_triangle_2sided(
     if !facing.lt(FpuF32::ZERO) {
         return call_regs(c, f, [new_this, a1, a2, a3], &[v, t1, t2, t3]);
     }
-    framed(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         let flipped = vscale(rdq(c, v_at), VuF32(0xbf80_0000));
         wrq(c, buf, flipped);
         call_regs(c, f, [new_this, a1, a2, a3], &[sx(buf), t1, t2, t3])
@@ -574,7 +564,7 @@ pub fn coll_sphere_collide_triangle(
     out_dist: u32,
 ) -> R<bool> {
     let (this_at, plane_at) = (this as u32, plane as u32);
-    framed(c, 0x10, |c, slot| {
+    lend(c, 0x10, |c, slot| {
         if call_regs(c, PLANE_DISTANCE, [this, plane, p0, sx(slot)], &[])? == 0 {
             return Ok(false);
         }
@@ -885,7 +875,7 @@ mod tests {
         }
     }
 
-    /// A whole register for the log. The bodies pass buffers of their own frames, which sit at
+    /// A whole register for the log. The bodies pass buffers lent below `sp`, which sit at
     /// different stack addresses in the old and the typed body: a low word in the stack window
     /// is logged as 1 (the upper half is kept).
     fn reg64(c: &mut Cpu, reg: usize) -> u64 {

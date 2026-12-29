@@ -7,12 +7,11 @@
 //! 0x0041605c, `MD5_Transform` 0x0031c350, `MD5_Update` 0x0031d3a8), so the call logs match the
 //! old bodies'. `MD5_Update` reproduces the old body's split between the first partial buffer
 //! copy, the buffered-block transform, the full-block loop and the final tail copy, including
-//! each arm's `v0` leftover. `MD5_Final` lowers the old 0x40-byte frame as a typed-owned scratch
-//! frame, writes the eight count bytes at its `+0` slot and lends it read-only to the second
-//! `MD5_Update` (same size and offset as the old frame).
+//! each arm's `v0` leftover. `MD5_Final` keeps the eight count bytes in Rust and lends them
+//! (`scratch::lend`) read-only to the second `MD5_Update`.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved registers
-//! (apart from the scratch frame above), stale argument registers for callees that ignore them,
+//! (apart from the lent count bytes above), stale argument registers for callees that ignore them,
 //! noncanonical upper halves of the 32-bit `int nbytes` parameter (the ABI sign-extends it), and
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due). Kernel services: none. No function is held out of `TYPED`.
@@ -20,9 +19,10 @@
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -48,23 +48,8 @@ const MD5_CTX_BUF: u32 = 0x18;
 /// MD5 block size in bytes.
 const MD5_BLOCK: i32 = 64;
 
-/// `MD5_Final`'s old frame size (`data[8]` at `sp+0`).
-const MD5_FINAL_FRAME: u32 = 0x40;
-
-// --- Helpers. ----------------------------------------------------------------------------------
-
-/// Run `f` in a scratch frame of `bytes` below `sp`; restored on normal completion (the old frame
-/// stays lowered when a callee unwinds).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
+/// The eight count bytes `MD5_Final` lends the second `MD5_Update`.
+const MD5_COUNT_BYTES: u32 = 8;
 
 // --- MD5_Update (0x0031d3a8). ------------------------------------------------------------------
 
@@ -162,32 +147,33 @@ fn a_md5_update(c: &mut Cpu) {
 // --- MD5_Final (0x0031d4d0). -------------------------------------------------------------------
 
 /// `void MD5_Final(MD5_CTX *ctx, unsigned char digest[16])` (0x0031d4d0; `md5_finish`): pad the
-/// message with the 64-byte padding block, append the 8-byte little-endian bit count from a
-/// scratch frame, then store the 16 state bytes into `digest`; leaves `v0 = 0`.
+/// message with the 64-byte padding block, append the 8-byte little-endian bit count (lent
+/// guest memory), then store the 16 state bytes into `digest`; leaves `v0 = 0`.
 pub fn md5_final(c: &mut Cpu, ctx: u32, digest: u32) -> R<()> {
-    with_stack(c, MD5_FINAL_FRAME, |c, frame| -> R<()> {
-        let mut data = [0u8; 8];
-        for i in 0..8usize {
-            let word = c.lw(ctx.wrapping_add(4 * ((i >> 2) as u32))) as u32;
-            data[i] = (word >> ((i & 3) * 8)) as u8;
-        }
+    let mut data = [0u8; 8];
+    for (i, b) in data.iter_mut().enumerate() {
+        let word = c.lw(ctx.wrapping_add(4 * ((i >> 2) as u32))) as u32;
+        *b = (word >> ((i & 3) * 8)) as u8;
+    }
+
+    let count0 = c.lw(ctx.wrapping_add(MD5_CTX_LO)) as u32;
+    let len = ((0x37u32.wrapping_sub(count0 >> 3)) & 0x3f).wrapping_add(1);
+    gcall(c, MD5_UPDATE, [ctx, MD5_FINISH_PAD, len])?;
+    // The second update reads the count bytes through its data pointer.
+    lend(c, MD5_COUNT_BYTES, |c, count| {
         for (i, &b) in data.iter().enumerate() {
-            c.sb(frame.wrapping_add(i as u32), u64::from(b));
+            c.sb(count.wrapping_add(i as u32), u64::from(b));
         }
+        gcall(c, MD5_UPDATE, [ctx, count, MD5_COUNT_BYTES])
+    })?;
 
-        let count0 = c.lw(ctx.wrapping_add(MD5_CTX_LO)) as u32;
-        let len = ((0x37u32.wrapping_sub(count0 >> 3)) & 0x3f).wrapping_add(1);
-        gcall(c, MD5_UPDATE, [ctx, MD5_FINISH_PAD, len])?;
-        gcall(c, MD5_UPDATE, [ctx, frame, 8])?;
-
-        for i in 0..16u32 {
-            let word = c.lw(ctx.wrapping_add(MD5_CTX_STATE + 4 * (i >> 2))) as u32;
-            let byte = (word >> ((i & 3) * 8)) as u8;
-            c.sb(digest.wrapping_add(i), u64::from(byte));
-        }
-        c.g[V0][0] = 0;
-        Ok(())
-    })
+    for i in 0..16u32 {
+        let word = c.lw(ctx.wrapping_add(MD5_CTX_STATE + 4 * (i >> 2))) as u32;
+        let byte = (word >> ((i & 3) * 8)) as u8;
+        c.sb(digest.wrapping_add(i), u64::from(byte));
+    }
+    c.g[V0][0] = 0;
+    Ok(())
 }
 
 fn a_md5_final(c: &mut Cpu) {

@@ -10,10 +10,10 @@
 //! `uistatestack::uiobject_apply_alignment_value` core and `UIIcon_SwapWords` as a plain swap.
 //!
 //! Real boundaries (decided in `target/gate/native/n47/shape.md`): the virtual size getter
-//! (vtable slot `+0xa0`) fills a 12-byte size vector in a `with_stack` frame that is lent to it
-//! and read back, and the renderer's sprite drawer (vtable slot `+0x238`) reads the four-vertex
-//! buffer in the same frame. Every float goes through [`FpuF32`] (the matrix and corner products
-//! keep the compiled operation order) or [`VuF32`] (the final VU0 add).
+//! (vtable slot `+0xa0`) fills a 12-byte size vector in guest memory lent to it
+//! (`scratch::lend`) and read back, and the renderer's sprite drawer (vtable slot `+0x238`) reads
+//! the four-vertex buffer in the same lent block. Every float goes through [`FpuF32`] (the matrix
+//! and corner products keep the compiled operation order) or [`VuF32`] (the final VU0 add).
 //!
 //! Undefined old reads: the untextured path leaves the uvs as stack words in the old body (they
 //! reach the vertex buffer only); the native body writes zeros there, and the boundary test keeps
@@ -32,6 +32,7 @@ use crate::uistatestack::uiobject_apply_alignment_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_util::math_sincos::sin_cos;
 
@@ -65,9 +66,10 @@ const VT_GET_SIZE: u32 = 0xa0;
 /// The 3x3 base matrix the rotations start from (`D_004FF170`, nine words).
 const BASE_MATRIX: u32 = 0x004f_f170;
 
-/// The old frame: four `0x30`-byte vertices from `+0` (`u v q _ r g b a pos[4]`) and the size
-/// vector lent to the getter at `+0xd0`.
-const ICON_FRAME: u32 = 0x2a0;
+/// The guest memory lent to the two virtual calls, at the old frame's offsets: four `0x30`-byte
+/// vertices from `+0` (`u v q _ r g b a pos[4]`) for the sprite drawer and the 12-byte size
+/// vector at `+0xd0` for the getter.
+const ICON_LEND: u32 = 0xe0;
 const VERT_STRIDE: u32 = 0x30;
 const FRAME_SIZE_VEC: u32 = 0xd0;
 
@@ -97,19 +99,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// `m = r * m` for a rotation of `angle` about unit axis `axis` (`Rotate_8A78`): the rotation
@@ -216,7 +205,7 @@ pub fn ui_icon_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> R<()
     let delta = c.lh(vt.wrapping_add(VT_GET_SIZE)) as u32;
     let get_size = rd32(c, vt.wrapping_add(VT_GET_SIZE + 4));
 
-    with_stack(c, ICON_FRAME, |c, frame| {
+    lend(c, ICON_LEND, |c, frame| {
         // Real boundary: the virtual size getter fills the 12-byte size vector lent to it.
         let size_at = frame.wrapping_add(FRAME_SIZE_VEC);
         call_full(

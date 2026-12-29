@@ -12,23 +12,24 @@
 //! Floats: `cGameComm_GetInputDelay` performs the PS2 `cvt.s.w`, `mul.s` and `add.s` sequence
 //! through `FpuF32`; no other function on this list does floating-point arithmetic.
 //!
-//! Resumable dispatcher loops: `cGameComm_RecvBulkData` (head `0x258218`),
+//! Loops with event back edges: `cGameComm_RecvBulkData` (head `0x258218`),
 //! `cGameComm_ExchangeSetupData` (head `0x2585c0`) and `cGameComm_WaitForPeerReady` (head
-//! `0x258720`) keep the old frame layout and callee-saved register interface for the event
-//! unwind/resume points (their adapters accept the old loop-head PCs). `cGameComm_FlushSendQueue`
+//! `0x258720`) keep their state in Rust and no stack frame: nothing resumes them at those heads
+//! any more (under the frame driver an event never unwinds; outside it an unwind ends the run),
+//! so their adapters halt with a message there. `cGameComm_FlushSendQueue`
 //! is a structured loop (`deliver_event_here` at `0x257df8`).
 //!
 //! `cGameComm_SendPacket` and `cGameComm_ProcessControlPackets` are typed here (cluster n47).
 //! `SendPacket` builds the packet (4-byte header and payload) in Rust and lends it, in a scratch
-//! frame of the old frame size (`0x140`, so the address matches the old body's `sp`), to the
+//! lent buffer of the old frame size (`0x140`, so the address matches the old body's `sp`), to the
 //! register-level `ChannelSend` or to the one `EA_MemCopy` into the queued packet; the old
 //! payload copy into the stack buffer is a Rust read of the source. `ProcessControlPackets`
 //! pops each command through the owned `gamecomm_2::pop_packet_value` core and reads its type,
 //! `AITick` and `CheckSum` from the returned bytes (the old 12-byte stack record is gone).
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers (apart from the
-//! resumable frames and the 12-byte command buffer lent to the single `SendPacket` call in
-//! `SendPauseState`/`WaitForPeerReady`), event back-edge delivery in the 60 Hz boundary fixtures
+//! buffers lent with `scratch::lend`: the packet in `SendPacket` and the 12-byte command record
+//! given to each `SendPacket` call of `SendPauseState`/`WaitForPeerReady`), event back-edge delivery in the 60 Hz boundary fixtures
 //! (native code charges no cycles), and stale argument registers for callees that ignore them.
 //! Kernel services: none.
 
@@ -41,6 +42,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -194,27 +196,22 @@ fn call4(c: &mut Cpu, target: u32, a: [u64; 4]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` when `f` completes
-/// and leaving it lowered on an unwind, as the old prologue/epilogue pair did.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
-/// Fill a 12-byte command record on the scratch frame: cmd in byte 0, zero padding in bytes
-/// 1..12 (the old frame left those bytes stale, but the packet header's `FromPlayerID`/padding
-/// are never defined by the old body; typed code owns the buffer it lends to `SendPacket`).
-fn cmd_record(c: &mut Cpu, at: u32, cmd: u8) {
-    for i in 0..12u32 {
-        c.sb(at.wrapping_add(i), 0);
-    }
-    c.sb(at, cmd as u64);
+/// `cGameComm_SendPacket(self, 3, &record, 12)` with the 12-byte command record lent to it:
+/// `cmd` in byte 0, zero padding in bytes 1..12 (the old frame left those bytes stale, but the
+/// packet header's `FromPlayerID`/padding are never defined by the old body).
+fn send_cmd(c: &mut Cpu, this: u64, cmd: u8) -> R<()> {
+    lend(c, 0x10, |c, record| {
+        for i in 0..12u32 {
+            c.sb(record.wrapping_add(i), 0);
+        }
+        c.sb(record, cmd as u64);
+        call4(
+            c,
+            C_GAME_COMM_SEND_PACKET,
+            [this, 3, sx(record) as u64, 0xc],
+        )
+    })?;
+    Ok(())
 }
 
 /// `cGameComm_FlushSendQueue`'s ring slot pointer for the signed 64-bit tail `tail`.
@@ -290,8 +287,9 @@ pub fn c_game_comm_flush_send_queue(c: &mut Cpu, comm: u64) -> R<()> {
 /// block at the queue head (ring of 32, signed remainder). Returns 1 when queued or sent, 0
 /// after an error.
 ///
-/// Boundary: the packet bytes are built in Rust and lent in a scratch frame (the old frame's
-/// size, so `ChannelSend` and `EA_MemCopy` see the old `sp`) to those two register-level calls.
+/// Boundary: the packet bytes are built in Rust and lent (`scratch::lend`, the old frame's size,
+/// so `ChannelSend` and `EA_MemCopy` see the old buffer address) to those two register-level
+/// calls.
 pub fn c_game_comm_send_packet(c: &mut Cpu, this64: u64, kind: u64, data: u64, len: u64) -> R<u64> {
     let this = this64 as u32;
     if c.lw(this.wrapping_add(C_ERROR)) != 0 {
@@ -305,8 +303,8 @@ pub fn c_game_comm_send_packet(c: &mut Cpu, this64: u64, kind: u64, data: u64, l
     } else {
         0x140
     };
-    with_stack(c, frame, |c, buf| {
-        call4(c, C_GAME_COMM_FLUSH_SEND_QUEUE, [this64, 0, 0, 0])?;
+    call4(c, C_GAME_COMM_FLUSH_SEND_QUEUE, [this64, 0, 0, 0])?;
+    lend(c, frame, |c, buf| -> R<u64> {
         let mut bytes = vec![kind as u8, 0, total as u8, (total >> 8) as u8];
         if count > 0 {
             let source = data as u32;
@@ -528,93 +526,39 @@ pub fn c_game_comm_set_timer_b12c(c: &mut Cpu, this: u32, data: u32, size: u32) 
 
 // --- cGameComm_RecvBulkData (0x002581f8). ------------------------------------------------------
 
-fn recv_bulk_finish(c: &mut Cpu, frame: u32) {
-    c.lq(S0, frame.wrapping_add(0x30));
-    c.lq(S1, frame.wrapping_add(0x20));
-    c.lq(S2, frame.wrapping_add(0x10));
-    let ra = c.ld(frame);
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(0x40));
-    c.pc = ra as u32;
-}
-
-/// Run the receive loop from arm `0x258218`: when `resume` is `Some((v0, chunk))`, first apply
-/// the `0x258218` update using the reloaded `mAsyncReadData` in `v0` and the chunk size in `s1`.
-fn recv_bulk_run(
-    c: &mut Cpu,
-    frame: u32,
-    self_whole: u64,
-    s2: u64,
-    mut head: Option<(u64, u64)>,
-) -> R<()> {
+/// `void cGameComm_asyncReadUpdate(cGameComm* self)` (0x002581f8): pull up to `0xec`-byte
+/// `type 2` (BE sync) packets into `mAsyncReadData` while `mAsyncReadSize` remains; a null data
+/// pointer exits immediately. The back edge's event check stays at `0x258218`.
+pub fn c_game_comm_recv_bulk_data(c: &mut Cpu, self_whole: u64) -> R<()> {
     let lo = self_whole as u32;
     loop {
-        if let Some((v0, chunk)) = head.take() {
-            let old_remaining = c.lw(lo.wrapping_add(C_ASYNC_READ_SIZE));
-            let new_data = sx((v0 as u32).wrapping_add(chunk as u32));
-            let new_remaining = sx((old_remaining as u32).wrapping_sub(chunk as u32));
-            c.sw(lo.wrapping_add(C_ASYNC_READ_DATA), new_data);
-            let positive = (new_remaining as i64) > 0;
-            c.sw(lo.wrapping_add(C_ASYNC_READ_SIZE), new_remaining);
-            if !positive {
-                c.sw(lo.wrapping_add(C_ASYNC_READ_DATA), 0);
-                c.sw(lo.wrapping_add(C_ASYNC_READ_SIZE), 0);
-            }
-        }
-        // 0x258238
-        let remaining = c.lw(lo.wrapping_add(C_ASYNC_READ_DATA));
-        if remaining == 0 {
-            recv_bulk_finish(c, frame);
+        let data = c.lw(lo.wrapping_add(C_ASYNC_READ_DATA));
+        if data == 0 {
             return Ok(());
         }
         let mut chunk = c.lw(lo.wrapping_add(C_ASYNC_READ_SIZE));
         if !((chunk as i64) < 237i64) {
-            chunk = s2;
+            chunk = RECV_BULK_CHUNK as u64;
         }
-        c.g[S1][0] = chunk;
-        let v0 = call4(c, C_GAME_COMM_POP_PACKET, [self_whole, 2, remaining, chunk])?;
+        let v0 = call4(c, C_GAME_COMM_POP_PACKET, [self_whole, 2, data, chunk])?;
         if v0 == 0 {
-            recv_bulk_finish(c, frame);
             return Ok(());
         }
         let loaded = c.lw(lo.wrapping_add(C_ASYNC_READ_DATA));
-        c.g[V0][0] = loaded;
         if back_edge_unwinds(c, RECV_BULK_HEAD) {
             return Err(Unwound);
         }
-        head = Some((loaded, chunk));
+        let old_remaining = c.lw(lo.wrapping_add(C_ASYNC_READ_SIZE));
+        let new_data = sx((loaded as u32).wrapping_add(chunk as u32));
+        let new_remaining = sx((old_remaining as u32).wrapping_sub(chunk as u32));
+        c.sw(lo.wrapping_add(C_ASYNC_READ_DATA), new_data);
+        let positive = (new_remaining as i64) > 0;
+        c.sw(lo.wrapping_add(C_ASYNC_READ_SIZE), new_remaining);
+        if !positive {
+            c.sw(lo.wrapping_add(C_ASYNC_READ_DATA), 0);
+            c.sw(lo.wrapping_add(C_ASYNC_READ_SIZE), 0);
+        }
     }
-}
-
-fn recv_bulk_entry(c: &mut Cpu) -> R<()> {
-    let stack = c.g[SP][0] as u32;
-    let frame = stack.wrapping_sub(0x40);
-    c.g[SP][0] = sx(frame);
-    c.sq(S0, frame.wrapping_add(0x30));
-    c.sq(S2, frame.wrapping_add(0x10));
-    c.sq(S1, frame.wrapping_add(0x20));
-    c.sd(frame, c.g[RA][0]);
-    let self_whole = c.g[A0][0];
-    c.g[S0][0] = self_whole;
-    let s2 = RECV_BULK_CHUNK as u64;
-    c.g[S2][0] = s2;
-    recv_bulk_run(c, frame, self_whole, s2, None)
-}
-
-fn recv_bulk_resume(c: &mut Cpu) -> R<()> {
-    let frame = c.g[SP][0] as u32;
-    let self_whole = c.g[S0][0];
-    let s2 = c.g[S2][0];
-    let chunk = c.g[S1][0];
-    let v0 = c.g[V0][0];
-    recv_bulk_run(c, frame, self_whole, s2, Some((v0, chunk)))
-}
-
-/// `void cGameComm_asyncReadUpdate(cGameComm* self)` (0x002581f8): pull up to `0xec`-byte
-/// `type 2` (BE sync) packets into `mAsyncReadData` while `mAsyncReadSize` remains; a null data
-/// pointer exits immediately.
-pub fn c_game_comm_recv_bulk_data(c: &mut Cpu) -> R<()> {
-    recv_bulk_entry(c)
 }
 
 // --- cGameComm_SendBulkData (0x002582a0). ------------------------------------------------------
@@ -713,38 +657,66 @@ pub fn c_game_comm_ping_server(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> R<()
 
 // --- cGameComm_ExchangeSetupData (0x00258448). ------------------------------------------------
 
-fn exchange_finish(c: &mut Cpu, frame: u32) {
-    c.lq(S1, frame.wrapping_add(0x30));
-    c.lq(S2, frame.wrapping_add(0x20));
-    c.lq(S3, frame.wrapping_add(0x10));
-    c.lq(S0, frame.wrapping_add(0x40));
-    let ra = c.ld(frame);
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(0x50));
-    c.pc = ra as u32;
-}
-
-fn exchange_wait_loop(
-    c: &mut Cpu,
-    frame: u32,
-    s1: u64,
-    s2: u64,
-    s3: u64,
-    s0: u64,
-    mut state: u64,
-) -> R<()> {
-    let lo = s1 as u32;
-    loop {
-        if (state ^ 0xe) == 0 {
-            break;
-        }
-        if c.lw(lo.wrapping_add(C_ERROR)) != 0 {
-            break;
-        }
+/// `void cGameComm_syncGame(cGameComm* self)` (0x00258448): allocate the BE sync buffer,
+/// prepare the net profiles, exchange the server/client settings (or swap the player
+/// settings), save the AI random state, loop `Update`/yield until the state is GameActive
+/// (`0xe`) or the link errored, free the BE buffer, restore the random state, copy the latency
+/// to the BE global and end the session when the signatures differ. The wait loop's event check
+/// stays at its back edge (`0x2585c0`).
+pub fn c_game_comm_exchange_setup_data(c: &mut Cpu, this: u64) -> R<()> {
+    let lo = this as u32;
+    let app = c.lw(gp_sub(c, GP_APP));
+    let be = c.lw((app as u32).wrapping_add(APP_BE));
+    let iface = call4(c, BE_GET_INTERFACE, [be, 7, 0, 0])?;
+    let buffer_size = c.lw(lo.wrapping_add(C_BE_BUFFER_SIZE));
+    let buffer = call4(
+        c,
+        OPERATOR_NEW_NAMED,
+        [buffer_size, sx(BEBUFFER_NAME) as u64, 0x100, 0],
+    )?;
+    c.sw(lo.wrapping_add(C_BE_BUFFER), buffer);
+    let _ = call4(c, BE_PREINIT, [iface, 0, 0, 0])?;
+    if c.lw(SYNC_PROFILES_FLAG) == 0 {
+        let signature = sx(lo.wrapping_add(C_CLIENT_SIGNATURE)) as u64;
+        let _ = call4(c, CBE_RULES_SWAP, [0, 0, 0, 0])?;
+        let _ = call4(c, EA_MEMSET, [signature, 0, 0x10, 0])?;
+        let _ = call4(c, STRNCPY, [signature, sx(BUILD_SIGNATURE) as u64, 0xf, 0])?;
+        let sys = c.lw(gp_sub(c, GP_COMM_SYSTEM));
+        let broadband = c.lw((sys as u32).wrapping_add(COMM_SYS_BROADBAND));
+        c.sw(lo.wrapping_add(C_CLIENT_BROADBAND), broadband);
+        let handle = c.lw(lo.wrapping_add(C_BE_BUFFER));
+        let _ = call4(c, BE_GET_SYNC_DATA, [iface, 1, handle, 0])?;
+        let handle = c.lw(lo.wrapping_add(C_BE_BUFFER));
+        let _ = call4(c, BE_SET_SYNC_DATA, [iface, 1, handle, 0])?;
+        let instance = call4(c, BE_GET_BE, [0, 0, 0, 0])?;
+        let player_iface = call4(c, BE_GET_INTERFACE, [instance, 1, 0, 0])?;
+        let pad = call4(c, BE_GET_PLAYER_CTRL, [player_iface, 0, 0, 0])?;
+        let _ = call4(c, BE_SET_PLAYER_CTRL, [player_iface, 1, pad, 0])?;
+        let vt = c.lw((player_iface as u32).wrapping_add(0xc));
+        let delta = c.lh((vt as u32).wrapping_add(8));
+        let fn_ = c.lw((vt as u32).wrapping_add(0xc));
+        let this_obj = sx((player_iface as u32).wrapping_add(delta as u32));
+        let _ = call4(c, fn_ as u32, [this_obj, 0, 0, 0])?;
+    } else {
+        let signature = sx(lo.wrapping_add(C_SERVER_SIGNATURE)) as u64;
+        let _ = call4(c, EA_MEMSET, [signature, 0, 0x10, 0])?;
+        let _ = call4(c, STRNCPY, [signature, sx(BUILD_SIGNATURE) as u64, 0xf, 0])?;
+        let sys = c.lw(gp_sub(c, GP_COMM_SYSTEM));
+        let broadband = c.lw((sys as u32).wrapping_add(COMM_SYS_BROADBAND));
+        c.sw(lo.wrapping_add(0xec), broadband);
+        let handle = c.lw(lo.wrapping_add(C_BE_BUFFER));
+        let _ = call4(c, BE_GET_SYNC_DATA, [iface, 0, handle, 0])?;
+        let handle = c.lw(lo.wrapping_add(C_BE_BUFFER));
+        let _ = call4(c, BE_SET_SYNC_DATA, [iface, 0, handle, 0])?;
+    }
+    let settings = sx(lo.wrapping_add(C_SERVER_SETTINGS)) as u64;
+    let _ = call4(c, RAND_SAVE, [settings, 0, 0, 0])?;
+    let mut state = c.lw(lo.wrapping_add(C_STATE));
+    while state != 0xe && c.lw(lo.wrapping_add(C_ERROR)) == 0 {
         if back_edge_unwinds(c, EXCHANGE_HEAD) {
             return Err(Unwound);
         }
-        let _ = call4(c, C_GAME_COMM_UPDATE, [s1, 0, 0, 0])?;
+        let _ = call4(c, C_GAME_COMM_UPDATE, [this, 0, 0, 0])?;
         let _ = call4(c, THREAD_YIELD_TICKS, [1, 0, 0, 0])?;
         state = c.lw(lo.wrapping_add(C_STATE));
     }
@@ -756,229 +728,67 @@ fn exchange_wait_loop(
     c.sw(lo.wrapping_add(C_NUM_SAMPLES), 3);
     c.sw(lo.wrapping_add(C_BE_BUFFER), 0);
     if closed != 0 {
-        exchange_finish(c, frame);
         return Ok(());
     }
-    let _ = call4(c, BE_POSTINIT, [s2, 0, 0, 0])?;
-    let _ = call4(c, RAND_RESTORE, [s0, 0, 0, 0])?;
+    let _ = call4(c, BE_POSTINIT, [iface, 0, 0, 0])?;
+    let _ = call4(c, RAND_RESTORE, [settings, 0, 0, 0])?;
     let next = call4(c, RAND_NEXT, [0, 0, 0, 0])?;
     let _ = call4(c, GAME_RAND_SEED, [next, 0, 0, 0])?;
     let latency = c.lw(lo.wrapping_add(C_LATENCY)) as u32;
     c.f[0] = latency;
     c.swc1(0, BE_LATENCY_GLOBAL);
     let client_ec = c.lw(lo.wrapping_add(0xec));
-    let closed_after = if client_ec == 0 {
-        c.lw(lo.wrapping_add(C_ERROR))
-    } else {
-        let client_bb = c.lw(lo.wrapping_add(C_CLIENT_BROADBAND));
-        if client_bb != 0 {
-            c.sw(lo.wrapping_add(C_NUM_SAMPLES), 2);
-        }
-        c.lw(lo.wrapping_add(C_ERROR))
-    };
-    let _ = s3;
-    c.lq(S0, frame.wrapping_add(0x40));
-    if closed_after != 0 {
-        exchange_finish(c, frame);
+    if client_ec != 0 && c.lw(lo.wrapping_add(C_CLIENT_BROADBAND)) != 0 {
+        c.sw(lo.wrapping_add(C_NUM_SAMPLES), 2);
+    }
+    if c.lw(lo.wrapping_add(C_ERROR)) != 0 {
         return Ok(());
     }
     let sig0 = sx(lo.wrapping_add(C_SERVER_SIGNATURE)) as u64;
     let sig1 = sx(lo.wrapping_add(C_CLIENT_SIGNATURE)) as u64;
     let cmp = call4(c, STRNCMP, [sig0, sig1, 9, 0])?;
     if cmp == 0 {
-        exchange_finish(c, frame);
         return Ok(());
     }
-    let _ = call4(c, C_GAME_COMM_LATCH_RESULT_FLAGS, [s1, 0, 0, 0])?;
-    let _ = call4(c, C_GAME_COMM_END_SESSION, [s1, 0, 0, 0])?;
-    exchange_finish(c, frame);
+    let _ = call4(c, C_GAME_COMM_LATCH_RESULT_FLAGS, [this, 0, 0, 0])?;
+    let _ = call4(c, C_GAME_COMM_END_SESSION, [this, 0, 0, 0])?;
     Ok(())
-}
-
-fn exchange_entry(c: &mut Cpu) -> R<()> {
-    let stack = c.g[SP][0] as u32;
-    let frame = stack.wrapping_sub(0x50);
-    c.g[SP][0] = sx(frame);
-    c.sq(S1, frame.wrapping_add(0x30));
-    c.sq(S2, frame.wrapping_add(0x20));
-    c.sq(S3, frame.wrapping_add(0x10));
-    c.sq(S0, frame.wrapping_add(0x40));
-    c.sd(frame, c.g[RA][0]);
-    let s1 = c.g[A0][0];
-    c.g[S1][0] = s1;
-    let lo = s1 as u32;
-    let app = c.lw(gp_sub(c, GP_APP));
-    let be = c.lw((app as u32).wrapping_add(APP_BE));
-    let iface = call4(c, BE_GET_INTERFACE, [be, 7, 0, 0])?;
-    let s2 = iface;
-    c.g[S2][0] = s2;
-    let buffer_size = c.lw(lo.wrapping_add(C_BE_BUFFER_SIZE));
-    let buffer = call4(
-        c,
-        OPERATOR_NEW_NAMED,
-        [buffer_size, sx(BEBUFFER_NAME) as u64, 0x100, 0],
-    )?;
-    c.sw(lo.wrapping_add(C_BE_BUFFER), buffer);
-    let _ = call4(c, BE_PREINIT, [s2, 0, 0, 0])?;
-    let s3: u64 = 0x0053_0000;
-    c.g[S3][0] = s3;
-    if c.lw(SYNC_PROFILES_FLAG) == 0 {
-        let s0 = sx(lo.wrapping_add(C_CLIENT_SIGNATURE)) as u64;
-        c.g[S0][0] = s0;
-        let _ = call4(c, CBE_RULES_SWAP, [0, 0, 0, 0])?;
-        let _ = call4(c, EA_MEMSET, [s0, 0, 0x10, 0])?;
-        let _ = call4(c, STRNCPY, [s0, sx(BUILD_SIGNATURE) as u64, 0xf, 0])?;
-        let sys = c.lw(gp_sub(c, GP_COMM_SYSTEM));
-        let broadband = c.lw((sys as u32).wrapping_add(COMM_SYS_BROADBAND));
-        c.sw(lo.wrapping_add(C_CLIENT_BROADBAND), broadband);
-        let handle = c.lw(lo.wrapping_add(C_BE_BUFFER));
-        let _ = call4(c, BE_GET_SYNC_DATA, [s2, 1, handle, 0])?;
-        let handle = c.lw(lo.wrapping_add(C_BE_BUFFER));
-        let _ = call4(c, BE_SET_SYNC_DATA, [s2, 1, handle, 0])?;
-        let instance = call4(c, BE_GET_BE, [0, 0, 0, 0])?;
-        let player_iface = call4(c, BE_GET_INTERFACE, [instance, 1, 0, 0])?;
-        let s0b = player_iface;
-        c.g[S0][0] = s0b;
-        let pad = call4(c, BE_GET_PLAYER_CTRL, [s0b, 0, 0, 0])?;
-        let _ = call4(c, BE_SET_PLAYER_CTRL, [s0b, 1, pad, 0])?;
-        let vt = c.lw((s0b as u32).wrapping_add(0xc));
-        let delta = c.lh((vt as u32).wrapping_add(8));
-        let fn_ = c.lw((vt as u32).wrapping_add(0xc));
-        let this_obj = sx((s0b as u32).wrapping_add(delta as u32));
-        let _ = call4(c, fn_ as u32, [this_obj, 0, 0, 0])?;
-    } else {
-        let s0 = sx(lo.wrapping_add(C_SERVER_SIGNATURE)) as u64;
-        c.g[S0][0] = s0;
-        let _ = call4(c, EA_MEMSET, [s0, 0, 0x10, 0])?;
-        let _ = call4(c, STRNCPY, [s0, sx(BUILD_SIGNATURE) as u64, 0xf, 0])?;
-        let sys = c.lw(gp_sub(c, GP_COMM_SYSTEM));
-        let broadband = c.lw((sys as u32).wrapping_add(COMM_SYS_BROADBAND));
-        c.sw(lo.wrapping_add(0xec), broadband);
-        let handle = c.lw(lo.wrapping_add(C_BE_BUFFER));
-        let _ = call4(c, BE_GET_SYNC_DATA, [s2, 0, handle, 0])?;
-        let handle = c.lw(lo.wrapping_add(C_BE_BUFFER));
-        let _ = call4(c, BE_SET_SYNC_DATA, [s2, 0, handle, 0])?;
-    }
-    let s0 = sx(lo.wrapping_add(C_SERVER_SETTINGS)) as u64;
-    c.g[S0][0] = s0;
-    let _ = call4(c, RAND_SAVE, [s0, 0, 0, 0])?;
-    let state = c.lw(lo.wrapping_add(C_STATE));
-    exchange_wait_loop(c, frame, s1, s2, s3, s0, state)
-}
-
-fn exchange_resume(c: &mut Cpu) -> R<()> {
-    let frame = c.g[SP][0] as u32;
-    let s1 = c.g[S1][0];
-    let s2 = c.g[S2][0];
-    let s3 = c.g[S3][0];
-    let s0 = c.g[S0][0];
-    let _ = call4(c, C_GAME_COMM_UPDATE, [s1, 0, 0, 0])?;
-    let _ = call4(c, THREAD_YIELD_TICKS, [1, 0, 0, 0])?;
-    let state = c.lw((s1 as u32).wrapping_add(C_STATE));
-    exchange_wait_loop(c, frame, s1, s2, s3, s0, state)
-}
-
-/// `void cGameComm_syncGame(cGameComm* self)` (0x00258448): allocate the BE sync buffer,
-/// prepare the net profiles, exchange the server/client settings (or swap the player
-/// settings), save the AI random state, loop `Update`/yield until the state is GameActive
-/// (`0xe`) or the link errored, free the BE buffer, restore the random state, copy the latency
-/// to the BE global and end the session when the signatures differ.
-pub fn c_game_comm_exchange_setup_data(c: &mut Cpu) -> R<()> {
-    exchange_entry(c)
 }
 
 // --- cGameComm_WaitForPeerReady (0x002586b0). --------------------------------------------------
 
-fn wait_peer_finish(c: &mut Cpu, frame: u32) {
-    c.lq(S0, frame.wrapping_add(0x30));
-    c.lq(S1, frame.wrapping_add(0x20));
-    let ra = c.ld(frame.wrapping_add(0x10));
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(0x40));
-    c.pc = ra as u32;
-}
-
-fn wait_peer_after_update(c: &mut Cpu, frame: u32, self_whole: u64, mut state: u64) -> R<()> {
-    let lo = self_whole as u32;
-    loop {
-        let done = state != 0;
-        let closed = c.lw(lo.wrapping_add(C_ERROR));
-        if !done && closed == 0 {
-            if back_edge_unwinds(c, WAIT_PEER_HEAD) {
-                return Err(Unwound);
-            }
-            let _ = call4(c, C_GAME_COMM_UPDATE, [self_whole, 0, 0, 0])?;
-            let _ = call4(c, THREAD_YIELD_TICKS, [1, 0, 0, 0])?;
-            state = c.lw(lo.wrapping_add(C_SYNC_WAIT_COMPLETE));
-            continue;
-        }
-        c.sw(lo.wrapping_add(C_LINK_TIMEOUT), 0);
-        if closed != 0 {
-            c.sw(lo.wrapping_add(C_LOADING), 0);
-            wait_peer_finish(c, frame);
-            return Ok(());
-        }
-        if c.lw(SYNC_PROFILES_FLAG) != 0 {
-            c.sw(lo.wrapping_add(C_LOADING), 0);
-            wait_peer_finish(c, frame);
-            return Ok(());
-        }
-        cmd_record(c, frame, 3);
-        let _ = call4(
-            c,
-            C_GAME_COMM_SEND_PACKET,
-            [self_whole, 3, sx(frame) as u64, 0xc],
-        )?;
-        c.sw(lo.wrapping_add(C_LOADING), 0);
-        wait_peer_finish(c, frame);
-        return Ok(());
-    }
-}
-
-fn wait_peer_entry(c: &mut Cpu) -> R<()> {
-    let stack = c.g[SP][0] as u32;
-    let frame = stack.wrapping_sub(0x40);
-    c.g[SP][0] = sx(frame);
-    c.sq(S0, frame.wrapping_add(0x30));
-    c.sq(S1, frame.wrapping_add(0x20));
-    c.sd(frame.wrapping_add(0x10), c.g[RA][0]);
-    let self_whole = c.g[A0][0];
-    c.g[S0][0] = self_whole;
-    let app = c.lw(gp_sub(c, GP_APP));
-    let be = c.lw((app as u32).wrapping_add(APP_BE));
-    let _ = call4(c, BE_GET_INTERFACE, [be, 7, 0, 0])?;
-    let s1: u64 = 0x0053_0000;
-    c.g[S1][0] = s1;
-    if c.lw(SYNC_PROFILES_FLAG) != 0 {
-        cmd_record(c, frame, 3);
-        let _ = call4(
-            c,
-            C_GAME_COMM_SEND_PACKET,
-            [self_whole, 3, sx(frame) as u64, 0xc],
-        )?;
-    }
-    let _ = call4(c, C_GAME_COMM_SET_TIMEOUT_TIMER, [self_whole, 0xe10, 0, 0])?;
-    let state = c.lw((self_whole as u32).wrapping_add(C_SYNC_WAIT_COMPLETE));
-    wait_peer_after_update(c, frame, self_whole, state)
-}
-
-fn wait_peer_resume(c: &mut Cpu) -> R<()> {
-    let frame = c.g[SP][0] as u32;
-    let self_whole = c.g[S0][0];
-    let s1: u64 = 0x0053_0000;
-    c.g[S1][0] = s1;
-    let _ = call4(c, C_GAME_COMM_UPDATE, [self_whole, 0, 0, 0])?;
-    let _ = call4(c, THREAD_YIELD_TICKS, [1, 0, 0, 0])?;
-    let state = c.lw((self_whole as u32).wrapping_add(C_SYNC_WAIT_COMPLETE));
-    wait_peer_after_update(c, frame, self_whole, state)
-}
-
 /// `void cGameComm_syncWait(cGameComm* self)` (0x002586b0): send the sync-wait command, arm the
 /// join timeout, drive `Update`/yield until `mSyncWaitComplete` or link error, clear the
 /// timeout, send the command once more when still connected and profiles are absent, and clear
-/// `mLoading`.
-pub fn c_game_comm_wait_for_peer_ready(c: &mut Cpu) -> R<()> {
-    wait_peer_entry(c)
+/// `mLoading`. The wait loop's event check stays at its back edge (`0x258720`).
+pub fn c_game_comm_wait_for_peer_ready(c: &mut Cpu, this: u64) -> R<()> {
+    let lo = this as u32;
+    let app = c.lw(gp_sub(c, GP_APP));
+    let be = c.lw((app as u32).wrapping_add(APP_BE));
+    let _ = call4(c, BE_GET_INTERFACE, [be, 7, 0, 0])?;
+    if c.lw(SYNC_PROFILES_FLAG) != 0 {
+        send_cmd(c, this, 3)?;
+    }
+    let _ = call4(c, C_GAME_COMM_SET_TIMEOUT_TIMER, [this, 0xe10, 0, 0])?;
+    let mut state = c.lw(lo.wrapping_add(C_SYNC_WAIT_COMPLETE));
+    let closed = loop {
+        let closed = c.lw(lo.wrapping_add(C_ERROR));
+        if state != 0 || closed != 0 {
+            break closed;
+        }
+        if back_edge_unwinds(c, WAIT_PEER_HEAD) {
+            return Err(Unwound);
+        }
+        let _ = call4(c, C_GAME_COMM_UPDATE, [this, 0, 0, 0])?;
+        let _ = call4(c, THREAD_YIELD_TICKS, [1, 0, 0, 0])?;
+        state = c.lw(lo.wrapping_add(C_SYNC_WAIT_COMPLETE));
+    };
+    c.sw(lo.wrapping_add(C_LINK_TIMEOUT), 0);
+    if closed == 0 && c.lw(SYNC_PROFILES_FLAG) == 0 {
+        send_cmd(c, this, 3)?;
+    }
+    c.sw(lo.wrapping_add(C_LOADING), 0);
+    Ok(())
 }
 
 // --- cGameComm_SendPauseState (0x00258790). ---------------------------------------------------
@@ -991,46 +801,35 @@ fn send_pause_state_body(c: &mut Cpu, self_whole: u64, pausing: u64) -> R<()> {
     if c.lw(lo.wrapping_add(C_CONNECTED)) == 0 {
         return Ok(());
     }
-    with_stack(c, 0x30, |c, frame| -> R<()> {
-        if pausing == 0 {
-            let started = c.lw(lo.wrapping_add(C_GAME_START_GATE));
-            cmd_record(c, frame, 1);
-            c.sw(lo.wrapping_add(C_PAUSE_MENU), 0);
-            c.sw(lo.wrapping_add(C_UNPAUSE_FLAG), 0);
-            c.sw(lo.wrapping_add(C_WAITING_TIMER), 0);
-            c.sw(lo.wrapping_add(C_WAITING_MESSAGE), 0);
-            let was_started = started != 0;
-            c.sw(lo.wrapping_add(C_SYNC_INPUT_DELAY), 0);
-            if was_started {
-                let _ = call4(c, C_GAME_COMM_UPDATE_IDLE_KICK_TIMER, [self_whole, 0, 0, 0])?;
-            } else {
-                let _ = call4(c, C_GAME_COMM_SET_TIMEOUT_TIMER, [self_whole, 0x708, 0, 0])?;
-            }
+    let cmd = if pausing == 0 {
+        let started = c.lw(lo.wrapping_add(C_GAME_START_GATE));
+        c.sw(lo.wrapping_add(C_PAUSE_MENU), 0);
+        c.sw(lo.wrapping_add(C_UNPAUSE_FLAG), 0);
+        c.sw(lo.wrapping_add(C_WAITING_TIMER), 0);
+        c.sw(lo.wrapping_add(C_WAITING_MESSAGE), 0);
+        c.sw(lo.wrapping_add(C_SYNC_INPUT_DELAY), 0);
+        if started != 0 {
+            let _ = call4(c, C_GAME_COMM_UPDATE_IDLE_KICK_TIMER, [self_whole, 0, 0, 0])?;
         } else {
-            let started = c.lw(lo.wrapping_add(C_GAME_START_GATE));
-            let was_started = started != 0;
-
-            let pause_count = if was_started {
-                c.sw(lo.wrapping_add(C_UNPAUSE_FLAG), 1);
-                c.lw(lo.wrapping_add(C_PAUSE_COUNT))
-            } else {
-                let _ = call4(c, C_GAME_COMM_SET_TIMEOUT_TIMER, [self_whole, 0xe4c, 1, 0])?;
-                c.lw(lo.wrapping_add(C_PAUSE_COUNT))
-            };
-            c.sw(lo.wrapping_add(C_PAUSE_MENU), 1);
-            cmd_record(c, frame, 0);
-            let next_count = sx((pause_count as u32).wrapping_add(1));
-            c.sw(lo.wrapping_add(C_PAUSE_COUNT), next_count);
-            c.sw(lo.wrapping_add(C_UNPAUSE_TIMER), 0);
-            c.sw(lo.wrapping_add(C_SYNC_INPUT_DELAY), 0);
+            let _ = call4(c, C_GAME_COMM_SET_TIMEOUT_TIMER, [self_whole, 0x708, 0, 0])?;
         }
-        let _ = call4(
-            c,
-            C_GAME_COMM_SEND_PACKET,
-            [self_whole, 3, sx(frame) as u64, 0xc],
-        )?;
-        Ok(())
-    })
+        1
+    } else {
+        let started = c.lw(lo.wrapping_add(C_GAME_START_GATE));
+        if started != 0 {
+            c.sw(lo.wrapping_add(C_UNPAUSE_FLAG), 1);
+        } else {
+            let _ = call4(c, C_GAME_COMM_SET_TIMEOUT_TIMER, [self_whole, 0xe4c, 1, 0])?;
+        }
+        let pause_count = c.lw(lo.wrapping_add(C_PAUSE_COUNT));
+        c.sw(lo.wrapping_add(C_PAUSE_MENU), 1);
+        let next_count = sx((pause_count as u32).wrapping_add(1));
+        c.sw(lo.wrapping_add(C_PAUSE_COUNT), next_count);
+        c.sw(lo.wrapping_add(C_UNPAUSE_TIMER), 0);
+        c.sw(lo.wrapping_add(C_SYNC_INPUT_DELAY), 0);
+        0
+    };
+    send_cmd(c, self_whole, cmd)
 }
 
 /// `void cGameComm_sendPauseCmd(cGameComm* self, int pause)` (0x00258790): send a type-3 command
@@ -1186,11 +985,15 @@ fn a_c_game_comm_recv_bulk_data(c: &mut Cpu) {
     let pc = c.pc;
     match pc {
         RECV_BULK_ENTRY => {
-            let _ = recv_bulk_entry(c);
+            let ra = c.g[RA][0];
+            let r = c_game_comm_recv_bulk_data(c, arg64(c, 0));
+            done_void(c, ra, r);
         }
-        RECV_BULK_HEAD => {
-            let _ = recv_bulk_resume(c);
-        }
+        RECV_BULK_HEAD => (c.hooks.fatal)(
+            c,
+            pc,
+            "cGameComm_RecvBulkData: resumed at its loop head (nothing resumes a loop now)",
+        ),
         _ => c.jump_out(pc, RECV_BULK_ENTRY, RECV_BULK_END),
     }
 }
@@ -1232,11 +1035,15 @@ fn a_c_game_comm_exchange_setup_data(c: &mut Cpu) {
     let pc = c.pc;
     match pc {
         EXCHANGE_ENTRY => {
-            let _ = exchange_entry(c);
+            let ra = c.g[RA][0];
+            let r = c_game_comm_exchange_setup_data(c, arg64(c, 0));
+            done_void(c, ra, r);
         }
-        EXCHANGE_HEAD => {
-            let _ = exchange_resume(c);
-        }
+        EXCHANGE_HEAD => (c.hooks.fatal)(
+            c,
+            pc,
+            "cGameComm_ExchangeSetupData: resumed at its loop head (nothing resumes a loop now)",
+        ),
         _ => c.jump_out(pc, EXCHANGE_ENTRY, EXCHANGE_END),
     }
 }
@@ -1245,11 +1052,15 @@ fn a_c_game_comm_wait_for_peer_ready(c: &mut Cpu) {
     let pc = c.pc;
     match pc {
         WAIT_PEER_ENTRY => {
-            let _ = wait_peer_entry(c);
+            let ra = c.g[RA][0];
+            let r = c_game_comm_wait_for_peer_ready(c, arg64(c, 0));
+            done_void(c, ra, r);
         }
-        WAIT_PEER_HEAD => {
-            let _ = wait_peer_resume(c);
-        }
+        WAIT_PEER_HEAD => (c.hooks.fatal)(
+            c,
+            pc,
+            "cGameComm_WaitForPeerReady: resumed at its loop head (nothing resumes a loop now)",
+        ),
         _ => c.jump_out(pc, WAIT_PEER_ENTRY, WAIT_PEER_END),
     }
 }

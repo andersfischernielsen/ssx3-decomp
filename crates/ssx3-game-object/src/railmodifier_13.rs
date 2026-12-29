@@ -9,27 +9,27 @@
 //! match the generated bodies'.
 //!
 //! `RollerModifier_ctor` (0x0035da70) and `RollerModifier_CollideWorld` (0x0035edc8) are typed
-//! too. Their legacy callees stay register-level, so the scratch those callees own is a lent
-//! stack buffer (accepted Rule 4 bridge, `with_frame`): the 0x20-byte `tPose` that legacy
-//! `Mat4_ToPosQuat` (0x0031b748) and `RollerModifier_GetPose` write (the constructor reads both
-//! back), and in the collision step the 0x6c-byte `CollSphereTree` that legacy
-//! `CollSphereTree_ctor`/`_dtor` (0x003303f0/0x003304e8) build and destroy plus the 0x80-byte hit
-//! record legacy `Nash_FindClosestContact` (0x00336850) fills (the body reads the contact
-//! position/normal back and hands the record on to `RollerModifier_ResolveContact`). Once those
-//! callees have owned cores, the buffers become Rust values. The rest of the body (quaternion
+//! too. Their legacy callees stay register-level, so the buffers those callees fill or keep are
+//! lent guest memory (`scratch::lend`): the 0x20-byte `tPose` that legacy `Mat4_ToPosQuat`
+//! (0x0031b748) and `RollerModifier_GetPose` write (the constructor reads both back), and in the
+//! collision step the 0x6c-byte `CollSphereTree` that legacy `CollSphereTree_ctor`/`_dtor`
+//! (0x003303f0/0x003304e8) build and destroy plus the 0x80-byte hit record legacy
+//! `Nash_FindClosestContact` (0x00336850) fills (the body reads the contact position/normal back
+//! and hands the record on to `RollerModifier_ResolveContact`), and the push vector handed to
+//! `RollerModifier_Translate`. Once those callees have owned cores, the buffers become Rust
+//! values. The rest of the body (quaternion
 //! rotation of the centre of mass, the world inverse-inertia product, the contact damping and
 //! restitution decision) is typed over `VuF32`/`FpuF32` in the old instruction order.
 //!
 //! `RollerModifier_ctor_2` requests its pose through `RollerModifier_GetPose` (0x35e770), whose
 //! installed typed owner (TYPED in `railmodifier`) always writes all 0x20 bytes of the pose
-//! (position quad at `frame+0x10`, quaternion at `frame+0x20`). The output is a `with_frame`
-//! scratch buffer at the old frame offset lent to that one call (accepted Rule 4 bridge).
+//! (position quad at `+0`, quaternion at `+0x10`) into a buffer lent to that one call.
 //!
 //! Floats: the scalar 0.5 halving of the nine inverse-inertia words runs on [`FpuF32`] (`mul.s`);
 //! the pose-to-matrix VU0 `add`/`mul`/`madd`/`msub` sequence runs on [`VuF32`] lane by lane in the
 //! old instruction order, with the rotation rows' w lanes zeroed by the old `vsub.w` and the raw
 //! position quad stored as the fourth row. Not reproduced on purpose: cycle charges, guest stack
-//! frames and saved registers (apart from the pose scratch buffer), the old VU0/FPU register
+//! frames and saved registers (apart from the lent buffers), the old VU0/FPU register
 //! leftovers, stale argument registers for callees that ignore them, and incidental void `v0`
 //! leftovers. Kernel services: none.
 
@@ -40,6 +40,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -180,17 +181,18 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when the body unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
+/// `RollerModifier_GetPose` into a lent `tPose` and the transform matrix built from it at
+/// `self + ROLLER_TRANSFORM`.
+fn pose_to_transform(c: &mut Cpu, this_full: u64, this: u32) -> R<()> {
+    lend(c, 0x20, |c, pose| {
+        call_full(
+            c,
+            ROLLER_MODIFIER_GET_POSE,
+            [sx(pose), this_full, 0, 0, 0, 0, 0, 0],
+        )?;
+        roller_pose_matrix(c, pose, this.wrapping_add(ROLLER_TRANSFORM));
+        Ok(())
+    })
 }
 
 /// The VU0 `QuatToMtx` sequence of `RollerModifier_ctor_2`: rows 0..2 are the rotation of the
@@ -339,81 +341,73 @@ pub fn roller_modifier_ctor_2(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u
         ],
     )?;
 
-    with_frame(c, 0x80, |c, frame| -> R<()> {
-        let info = c.lw(this.wrapping_add(ROLLER_TREE_INFO)) as u32;
+    let info = c.lw(this.wrapping_add(ROLLER_TREE_INFO)) as u32;
 
-        // COM offset quad: (info+0x2c, info+0x30, info+0x34, 0.0f).
-        let com_x = rd32(c, info.wrapping_add(INFO_COM));
-        let com_y = rd32(c, info.wrapping_add(INFO_COM + 4));
-        let com_z = rd32(c, info.wrapping_add(INFO_COM + 8));
-        wrq(
-            c,
-            this.wrapping_add(ROLLER_COM_OFFSET),
-            [VuF32(com_x), VuF32(com_y), VuF32(com_z), VuF32::ZERO],
-        );
+    // COM offset quad: (info+0x2c, info+0x30, info+0x34, 0.0f).
+    let com_x = rd32(c, info.wrapping_add(INFO_COM));
+    let com_y = rd32(c, info.wrapping_add(INFO_COM + 4));
+    let com_z = rd32(c, info.wrapping_add(INFO_COM + 8));
+    wrq(
+        c,
+        this.wrapping_add(ROLLER_COM_OFFSET),
+        [VuF32(com_x), VuF32(com_y), VuF32(com_z), VuF32::ZERO],
+    );
 
-        // 36-byte inverse-inertia record at info+0x5c, copied through four unaligned doubleword
-        // loads and then one word, all loads before the stores as in the old body.
-        let src = info.wrapping_add(INFO_INV_MOI);
-        let w0 = Addr(src).read_u64_unaligned(c);
-        let w1 = Addr(src.wrapping_add(8)).read_u64_unaligned(c);
-        let w2 = Addr(src.wrapping_add(16)).read_u64_unaligned(c);
-        let w3 = Addr(src.wrapping_add(24)).read_u64_unaligned(c);
-        let last = rd32(c, src.wrapping_add(32));
-        let dst = this.wrapping_add(ROLLER_INV_MOI);
-        Addr(dst).write_u64_unaligned(c, w0);
-        Addr(dst.wrapping_add(8)).write_u64_unaligned(c, w1);
-        Addr(dst.wrapping_add(16)).write_u64_unaligned(c, w2);
-        Addr(dst.wrapping_add(24)).write_u64_unaligned(c, w3);
-        c.bus.write32(dst.wrapping_add(32), last);
+    // 36-byte inverse-inertia record at info+0x5c, copied through four unaligned doubleword
+    // loads and then one word, all loads before the stores as in the old body.
+    let src = info.wrapping_add(INFO_INV_MOI);
+    let w0 = Addr(src).read_u64_unaligned(c);
+    let w1 = Addr(src.wrapping_add(8)).read_u64_unaligned(c);
+    let w2 = Addr(src.wrapping_add(16)).read_u64_unaligned(c);
+    let w3 = Addr(src.wrapping_add(24)).read_u64_unaligned(c);
+    let last = rd32(c, src.wrapping_add(32));
+    let dst = this.wrapping_add(ROLLER_INV_MOI);
+    Addr(dst).write_u64_unaligned(c, w0);
+    Addr(dst.wrapping_add(8)).write_u64_unaligned(c, w1);
+    Addr(dst.wrapping_add(16)).write_u64_unaligned(c, w2);
+    Addr(dst.wrapping_add(24)).write_u64_unaligned(c, w3);
+    c.bus.write32(dst.wrapping_add(32), last);
 
-        // Halve the nine inverse-inertia floats (mul.s by 0.5).
-        let half = FpuF32(0x3f00_0000);
-        let mut scaled = [FpuF32::ZERO; INFO_INV_MOI_WORDS as usize];
-        for i in 0..INFO_INV_MOI_WORDS {
-            scaled[i as usize] = rdf(c, dst.wrapping_add(4 * i)) * half;
-        }
-        for i in 0..INFO_INV_MOI_WORDS {
-            c.bus.write32(dst.wrapping_add(4 * i), scaled[i as usize].0);
-        }
+    // Halve the nine inverse-inertia floats (mul.s by 0.5).
+    let half = FpuF32(0x3f00_0000);
+    let mut scaled = [FpuF32::ZERO; INFO_INV_MOI_WORDS as usize];
+    for i in 0..INFO_INV_MOI_WORDS {
+        scaled[i as usize] = rdf(c, dst.wrapping_add(4 * i)) * half;
+    }
+    for i in 0..INFO_INV_MOI_WORDS {
+        c.bus.write32(dst.wrapping_add(4 * i), scaled[i as usize].0);
+    }
 
-        // RollerModifier_GetPose(out = frame+0x10, self).
-        call_full(
-            c,
-            ROLLER_MODIFIER_GET_POSE,
-            [sx(frame.wrapping_add(0x10)), this_full, 0, 0, 0, 0, 0, 0],
-        )?;
-        let transform = this.wrapping_add(ROLLER_TRANSFORM);
-        roller_pose_matrix(c, frame.wrapping_add(0x10), transform);
+    // RollerModifier_GetPose(out = lent pose, self) and the transform matrix from it.
+    pose_to_transform(c, this_full, this)?;
+    let transform = this.wrapping_add(ROLLER_TRANSFORM);
 
-        // SphereTree_SetTransform(&self->SphTree, &self->Transform, 1.0f).
-        c.f[12] = 0x3f80_0000;
-        call_full(
-            c,
-            SPHERE_TREE_SET_TRANSFORM,
-            [
-                sx(this.wrapping_add(ROLLER_TREE)),
-                sx(transform),
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        call_full(
-            c,
-            ROLLER_MODIFIER_UPDATE_INERTIA,
-            [this_full, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        call_full(
-            c,
-            ROLLER_MODIFIER_UPDATE_MOMENTUM,
-            [sx(this.wrapping_add(ROLLER_BODY)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        Ok(())
-    })?;
+    // SphereTree_SetTransform(&self->SphTree, &self->Transform, 1.0f).
+    c.f[12] = 0x3f80_0000;
+    call_full(
+        c,
+        SPHERE_TREE_SET_TRANSFORM,
+        [
+            sx(this.wrapping_add(ROLLER_TREE)),
+            sx(transform),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    call_full(
+        c,
+        ROLLER_MODIFIER_UPDATE_INERTIA,
+        [this_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    call_full(
+        c,
+        ROLLER_MODIFIER_UPDATE_MOMENTUM,
+        [sx(this.wrapping_add(ROLLER_BODY)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
     Ok(this_full)
 }
 
@@ -555,11 +549,9 @@ pub fn roller_modifier_ctor(
         c.bus.write32(dst.wrapping_add(4 * i), scaled[i as usize].0);
     }
 
-    // Two lent `tPose` buffers: `Mat4_ToPosQuat`'s output and `RollerModifier_GetPose`'s.
-    with_frame(c, 0x40, |c, frame| -> R<()> {
-        let sample = frame;
-        let body_pose = frame.wrapping_add(0x20);
-        let instance = c.lw(this.wrapping_add(ROLLER_INSTANCE)) as u32;
+    // `Mat4_ToPosQuat` fills a lent `tPose` (read back at once); `RollerModifier_GetPose` another.
+    let instance = c.lw(this.wrapping_add(ROLLER_INSTANCE)) as u32;
+    let (pos, quat) = lend(c, 0x20, |c, sample| {
         call_full(
             c,
             MAT4_TO_POS_QUAT,
@@ -574,38 +566,34 @@ pub fn roller_modifier_ctor(
                 0,
             ],
         )?;
-        let pos = rdq(c, sample.wrapping_add(POSE_POS));
-        let quat = rdq(c, sample.wrapping_add(POSE_QUAT));
-        let com = rdq(c, this.wrapping_add(ROLLER_COM_OFFSET));
-        let rotated = quat_rotate(quat, com);
-        let shift = quat_rotate(quat, rotated);
-        let moved = [
-            pos[0] + shift[0],
-            pos[1] + shift[1],
-            pos[2] + shift[2],
-            pos[3] + shift[3],
-        ];
-        wrq(c, this.wrapping_add(ROLLER_BODY_POS), moved);
-        wrq(c, this.wrapping_add(ROLLER_BODY_QUAT), quat);
-
-        call_full(
-            c,
-            ROLLER_MODIFIER_GET_POSE,
-            [sx(body_pose), this_full, 0, 0, 0, 0, 0, 0],
-        )?;
-        roller_pose_matrix(c, body_pose, this.wrapping_add(ROLLER_TRANSFORM));
-        call_full(
-            c,
-            ROLLER_MODIFIER_UPDATE_INERTIA,
-            [this_full, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        call_full(
-            c,
-            ROLLER_MODIFIER_UPDATE_MOMENTUM,
-            [sx(this.wrapping_add(ROLLER_BODY)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        Ok(())
+        Ok((
+            rdq(c, sample.wrapping_add(POSE_POS)),
+            rdq(c, sample.wrapping_add(POSE_QUAT)),
+        ))
     })?;
+    let com = rdq(c, this.wrapping_add(ROLLER_COM_OFFSET));
+    let rotated = quat_rotate(quat, com);
+    let shift = quat_rotate(quat, rotated);
+    let moved = [
+        pos[0] + shift[0],
+        pos[1] + shift[1],
+        pos[2] + shift[2],
+        pos[3] + shift[3],
+    ];
+    wrq(c, this.wrapping_add(ROLLER_BODY_POS), moved);
+    wrq(c, this.wrapping_add(ROLLER_BODY_QUAT), quat);
+
+    pose_to_transform(c, this_full, this)?;
+    call_full(
+        c,
+        ROLLER_MODIFIER_UPDATE_INERTIA,
+        [this_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    call_full(
+        c,
+        ROLLER_MODIFIER_UPDATE_MOMENTUM,
+        [sx(this.wrapping_add(ROLLER_BODY)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
 
     // Default contact constants and the instance flags.
     let gp = c.g[GP][0] as u32;
@@ -639,7 +627,7 @@ pub fn roller_modifier_ctor(
 // --- RollerModifier_CollideWorld (0x0035edc8). -------------------------------------------------
 
 /// `void cRollerModifier::collide(void)` (0x35edc8): one collision step against the world. A
-/// temporary `CollSphereTree` over the roller's sphere tree (lent stack buffer, built and
+/// temporary `CollSphereTree` over the roller's sphere tree (lent guest memory, built and
 /// destroyed by the legacy ctor/dtor) is tested with `Nash_FindClosestContact` (hit record in a
 /// second lent buffer); when the penetration (`depth - half leaf radius`) is positive the roller
 /// is pushed out along the contact normal by `depth + 2`, its momenta are damped by 0.975, the
@@ -649,11 +637,10 @@ pub fn roller_modifier_ctor(
 /// timer saturates to 10 above 5.
 pub fn roller_modifier_collide(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    // Hit record at `frame+0..0x80`, tree at `frame+0x80..0xec`, push vector at `frame+0xf0`.
-    with_frame(c, 0x100, |c, frame| -> R<()> {
+    // Lent for the whole step: the hit record at `+0..0x80`, the tree at `+0x80..0xec`.
+    lend(c, 0xf0, |c, frame| -> R<()> {
         let hit = frame;
         let tree = frame.wrapping_add(0x80);
-        let push_buf = frame.wrapping_add(0xf0);
         let sph = this.wrapping_add(ROLLER_TREE);
         call_full(
             c,
@@ -683,7 +670,7 @@ pub fn roller_modifier_collide(c: &mut Cpu, this_full: u64) -> R<()> {
         )?;
         let depth = found - FpuF32(c.f[0]);
         if FpuF32::ZERO.lt(depth) {
-            collide_contact(c, this, this_full, hit, push_buf, depth)?;
+            collide_contact(c, this, this_full, hit, depth)?;
         }
         call_full(c, COLL_SPHERE_TREE_DTOR, [sx(tree), 2, 0, 0, 0, 0, 0, 0])?;
         Ok(())
@@ -691,24 +678,20 @@ pub fn roller_modifier_collide(c: &mut Cpu, this_full: u64) -> R<()> {
 }
 
 /// The penetrating-contact part of the collision step.
-fn collide_contact(
-    c: &mut Cpu,
-    this: u32,
-    this_full: u64,
-    hit: u32,
-    push_buf: u32,
-    depth: FpuF32,
-) -> R<()> {
+fn collide_contact(c: &mut Cpu, this: u32, this_full: u64, hit: u32, depth: FpuF32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     // Push the roller out along the contact normal by `depth + 2`.
     let reach = depth + FpuF32(0x4000_0000);
     let nrm = rdq(c, hit.wrapping_add(HIT_NRM));
-    wrq(c, push_buf, vu_scale(nrm, VuF32(reach.0)));
-    call_full(
-        c,
-        ROLLER_MODIFIER_TRANSLATE,
-        [this_full, sx(push_buf), 0, 0, 0, 0, 0, 0],
-    )?;
+    let push = vu_scale(nrm, VuF32(reach.0));
+    lend(c, 0x10, |c, push_buf| {
+        wrq(c, push_buf, push);
+        call_full(
+            c,
+            ROLLER_MODIFIER_TRANSLATE,
+            [this_full, sx(push_buf), 0, 0, 0, 0, 0, 0],
+        )
+    })?;
 
     // Damp the angular momentum, then rebuild the angular velocity from the world inverse
     // inertia (scalar FPU products summed x-first).

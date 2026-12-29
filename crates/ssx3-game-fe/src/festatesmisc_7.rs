@@ -29,11 +29,12 @@
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -149,19 +150,6 @@ fn vcall_t(
 /// A virtual call on a UI widget (the vtable pointer sits at `+8`).
 fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
     vcall(c, widget, VTABLE, slot, args)
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's read-only argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// `StrHash(name)` then `UIScreen_FindObject(*(owner + SCREEN), hash)`: the screen is read after
@@ -902,7 +890,7 @@ pub fn bragging_rights_update_row_colors(c: &mut Cpu, row: u64) -> R<u64> {
                     }
                 };
                 let cell = rd(c, cell_slot, 0);
-                with_stack(c, 0x10, |c, buffer| {
+                lend(c, 0x10, |c, buffer| {
                     for (i, word) in color.iter().enumerate() {
                         c.sw(buffer + 4 * i as u32, *word as u64);
                     }
@@ -2507,7 +2495,7 @@ fn with_wide<T>(
     f: impl FnOnce(&mut Cpu, u32) -> R<T>,
 ) -> R<T> {
     let bytes = bytes.max(2 * (units.len() as u32 + 1));
-    with_stack(c, bytes, |c, buffer| {
+    lend(c, bytes, |c, buffer| {
         write_wide(c, buffer, units);
         f(c, buffer)
     })

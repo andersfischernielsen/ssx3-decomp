@@ -7,8 +7,10 @@
 //! parameter records, the world-cache section/tag tables, the active instance records, the danger
 //! manager chain, the `gp`-relative init flags/type tables and the static template records stay in
 //! guest RAM at their real addresses and layouts, reached through the named offsets below. Each
-//! script function copies its template into a stack scratch block of the old frame's size and fills
-//! the parameter block in place; the buffer is handed to the danger/emitter calls. Calls into code
+//! script function copies its template into lent guest memory (`scratch::lend`, the record's size)
+//! and fills the parameter block in place, then reads the words it uses into Rust; the emitter
+//! hands the lent record to `Avalanche_SetNodeEmitter`, and the danger element calls get the RID
+//! in a lent word. Calls into code
 //! that is still register-level stay `call_full` calls by address with whole 64-bit argument lanes,
 //! and the gate result and Luno identity are kept in all 64 bits.
 //!
@@ -29,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::read_wscript_man;
 
@@ -157,19 +160,6 @@ const F32_THOUSAND: u32 = 0x447a_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -270,7 +260,7 @@ fn init_avalanche_emitter(c: &mut Cpu, gp: u32) {
 // --- WScriptFn_SetAvalancheNodeEmitter (0x305f40). ---------------------------------------------
 
 /// `Result* WScriptFn_SetAvalancheNodeEmitter(Result* out, int n, Arg* params)` (0x305f40):
-/// initialise the default emitter record once (`gp+0x278c`), copy it (0xe0 bytes) into the stack
+/// initialise the default emitter record once (`gp+0x278c`), copy it (0xe0 bytes) into the lent
 /// block, fill the parameter slots (type table `0x4467a0`), and when the record's instance id is
 /// not -1 resolve it through the world-cache tables and call `Avalanche_SetNodeEmitter(obj,
 /// record)`; finally copy `luno_gLunoNil` to `out` and return the whole incoming `out`.
@@ -282,13 +272,11 @@ pub fn wscript_set_avalanche_node_emitter(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x140, |c, frame| {
-        let flag = gp.wrapping_add(AVALANCHE_EMITTER_INIT_FLAG);
-        if c.lw(flag) == 0 {
-            init_avalanche_emitter(c, gp);
-        }
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf.wrapping_add(AE_INST_ID), u64::MAX);
+    let flag = gp.wrapping_add(AVALANCHE_EMITTER_INIT_FLAG);
+    if c.lw(flag) == 0 {
+        init_avalanche_emitter(c, gp);
+    }
+    lend(c, AE_RECORD_SIZE, |c, buf| -> R<()> {
         call_full(
             c,
             MEM_COPY,
@@ -313,30 +301,30 @@ pub fn wscript_set_avalanche_node_emitter(
                 [sx(obj), sx(buf), 0, 0, 0, 0, 0, 0],
             )?;
         }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+        Ok(())
+    })?;
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_CareerAction (0x306300). --------------------------------------------------------
 
 /// `Result* WScriptFn_CareerAction(Result* out, int n, Arg* params)` (0x306300): initialise the
-/// message-center defaults once (`gp+0x279c`), copy them (0xc bytes) into the stack block, fill
+/// message-center defaults once (`gp+0x279c`), copy them (0xc bytes) into the lent block, fill
 /// the slots (type table `gp+0xcc0`), call `BELibrary_GetInterface(SSXApp->BE, 7)`, and when no
 /// network game runs call `requestMessageCenter(x, y)`; finally copy `luno_gLunoNil` to `out` and
 /// return the whole incoming `out`.
 pub fn wscript_fn_career_action(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let base = MESSAGE_CENTER_DEFAULTS;
-        let flag = gp.wrapping_add(CAREER_ACTION_INIT_FLAG);
-        if c.lw(flag) == 0 {
-            c.sw(base.wrapping_add(MC_TITLE_ID), 0);
-            c.sw(base.wrapping_add(MC_MSG_ID), 0);
-            c.sw(flag, 1);
-        }
-        let buf = frame.wrapping_add(0x10);
+    let base = MESSAGE_CENTER_DEFAULTS;
+    let flag = gp.wrapping_add(CAREER_ACTION_INIT_FLAG);
+    if c.lw(flag) == 0 {
+        c.sw(base.wrapping_add(MC_TITLE_ID), 0);
+        c.sw(base.wrapping_add(MC_MSG_ID), 0);
+        c.sw(flag, 1);
+    }
+    let (x, y) = lend(c, MC_SIZE, |c, buf| -> R<(u64, u64)> {
         call_full(
             c,
             MEM_COPY,
@@ -350,88 +338,89 @@ pub fn wscript_fn_career_action(c: &mut Cpu, out_full: u64, count: u64, params: 
             params,
             0x0030_6378,
         );
-        let x = c.lw(buf);
-        let y = c.lw(buf.wrapping_add(0x04));
-        let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
-        let be = c.lw((app as u32).wrapping_add(SSXAPP_BE));
-        call_full(c, BE_GET_INTERFACE, [be, 7, 0, 0, 0, 0, 0, 0])?;
-        if c.lw(IS_NETWORK_GAME) == 0 {
-            call_full(c, REQUEST_MESSAGE_CENTER, [x, y, 0, 0, 0, 0, 0, 0])?;
-        }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+        Ok((c.lw(buf), c.lw(buf.wrapping_add(0x04))))
+    })?;
+    let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
+    let be = c.lw((app as u32).wrapping_add(SSXAPP_BE));
+    call_full(c, BE_GET_INTERFACE, [be, 7, 0, 0, 0, 0, 0, 0])?;
+    if c.lw(IS_NETWORK_GAME) == 0 {
+        call_full(c, REQUEST_MESSAGE_CENTER, [x, y, 0, 0, 0, 0, 0, 0])?;
+    }
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_AddDanger (0x306438). -----------------------------------------------------------
 
 /// `Result* WScriptFn_AddDanger(Result* out, int n, Arg* params)` (0x306438): initialise the
-/// 16-byte danger-start defaults once (`gp+0x27a0`), copy them into the stack block, fill the
+/// 16-byte danger-start defaults once (`gp+0x27a0`), copy them into the lent block, fill the
 /// slots (type table `0x446880`), resolve the zone tag for the instance id, and when an instance
 /// is tagged call `DangerMan->AddDangerElem(ridBuf, radius, delay)` with the raw radius/delay
 /// words in `f12`/`f13`; finally copy `luno_gLunoNil` to `out` and return whole `out`.
 pub fn wscript_fn_add_danger(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x80, |c, frame| {
-        let base = DANGER_START_DEFAULTS;
-        let flag = gp.wrapping_add(DANGER_START_INIT_FLAG);
-        if c.lw(flag) == 0 {
-            c.sw(base.wrapping_add(DANGER_START_INST_ID), u64::MAX);
-            c.sw(base.wrapping_add(DANGER_START_RADIUS), F32_THOUSAND as u64);
-            c.sw(base.wrapping_add(DANGER_START_DELAY), F32_ZERO as u64);
-            c.sw(flag, 1);
-        }
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, u64::MAX);
+    let base = DANGER_START_DEFAULTS;
+    let flag = gp.wrapping_add(DANGER_START_INIT_FLAG);
+    if c.lw(flag) == 0 {
+        c.sw(base.wrapping_add(DANGER_START_INST_ID), u64::MAX);
+        c.sw(base.wrapping_add(DANGER_START_RADIUS), F32_THOUSAND as u64);
+        c.sw(base.wrapping_add(DANGER_START_DELAY), F32_ZERO as u64);
+        c.sw(flag, 1);
+    }
+    let (id, radius, delay) = lend(c, DANGER_START_SIZE, |c, buf| -> R<(u64, u64, u64)> {
         call_full(
             c,
             MEM_COPY,
             [sx(buf), sx(base), DANGER_START_SIZE as u64, 0, 0, 0, 0, 0],
         )?;
         fill_args(c, DANGER_START_TYPES, buf, count, params, 0x0030_64d8);
-        let id = c.lw(buf);
-        let obj = zone_lookup(c, gp, id);
-        if obj != 0 {
-            let rid = c.lw(obj.wrapping_add(INSTANCE_RID));
-            let scratch = frame.wrapping_add(0x20);
-            c.sw(scratch, rid);
-            c.f[12] = c.lw(buf.wrapping_add(DANGER_START_RADIUS)) as u32;
-            c.f[13] = c.lw(buf.wrapping_add(DANGER_START_DELAY)) as u32;
-            let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
-            let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
-            let ai = game_ai(c, game as u32);
-            let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
+        Ok((
+            c.lw(buf),
+            c.lw(buf.wrapping_add(DANGER_START_RADIUS)),
+            c.lw(buf.wrapping_add(DANGER_START_DELAY)),
+        ))
+    })?;
+    let obj = zone_lookup(c, gp, id);
+    if obj != 0 {
+        let rid = c.lw(obj.wrapping_add(INSTANCE_RID));
+        c.f[12] = radius as u32;
+        c.f[13] = delay as u32;
+        let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
+        let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
+        let ai = game_ai(c, game as u32);
+        let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
+        // `AddDangerElem` takes the RID by pointer.
+        lend(c, 4, |c, rid_at| {
+            c.sw(rid_at, rid);
             call_full(
                 c,
                 DANGER_MAN_ADD_ELEM,
-                [danger, sx(scratch), 0, 0, 0, 0, 0, 0],
-            )?;
-        }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+                [danger, sx(rid_at), 0, 0, 0, 0, 0, 0],
+            )
+        })?;
+    }
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_RemoveDanger (0x3065e8). --------------------------------------------------------
 
 /// `Result* WScriptFn_RemoveDanger(Result* out, int n, Arg* params)` (0x3065e8): initialise the
 /// 8-byte danger-end defaults once (`gp+0x27b0`, trailing bytes preserved), copy them into the
-/// stack block, fill the slots (type table `gp+0xcc8`), resolve the zone tag, and when tagged
+/// lent block, fill the slots (type table `gp+0xcc8`), resolve the zone tag, and when tagged
 /// call `DangerMan->RemoveDangerElem(ridBuf)`; finally copy `luno_gLunoNil` to `out` and return
 /// whole `out`.
 pub fn wscript_fn_remove_danger(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x80, |c, frame| {
-        let base = gp.wrapping_add(REMOVE_DANGER_DEFAULTS_OFFSET);
-        let flag = gp.wrapping_add(REMOVE_DANGER_INIT_FLAG);
-        if c.lw(flag) == 0 {
-            c.sw(base.wrapping_add(DANGER_END_INST_ID), u64::MAX);
-            c.sw(flag, 1);
-        }
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, u64::MAX);
+    let base = gp.wrapping_add(REMOVE_DANGER_DEFAULTS_OFFSET);
+    let flag = gp.wrapping_add(REMOVE_DANGER_INIT_FLAG);
+    if c.lw(flag) == 0 {
+        c.sw(base.wrapping_add(DANGER_END_INST_ID), u64::MAX);
+        c.sw(flag, 1);
+    }
+    let id = lend(c, DANGER_END_SIZE, |c, buf| -> R<u64> {
         call_full(
             c,
             MEM_COPY,
@@ -445,31 +434,33 @@ pub fn wscript_fn_remove_danger(c: &mut Cpu, out_full: u64, count: u64, params: 
             params,
             0x0030_6668,
         );
-        let id = c.lw(buf);
-        let obj = zone_lookup(c, gp, id);
-        if obj != 0 {
-            let rid = c.lw(obj.wrapping_add(INSTANCE_RID));
-            let scratch = frame.wrapping_add(0x20);
-            c.sw(scratch, rid);
-            let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
-            let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
-            let ai = game_ai(c, game as u32);
-            let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
+        Ok(c.lw(buf))
+    })?;
+    let obj = zone_lookup(c, gp, id);
+    if obj != 0 {
+        let rid = c.lw(obj.wrapping_add(INSTANCE_RID));
+        let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
+        let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
+        let ai = game_ai(c, game as u32);
+        let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
+        // `RemoveDangerElem` takes the RID by pointer.
+        lend(c, 4, |c, rid_at| {
+            c.sw(rid_at, rid);
             call_full(
                 c,
                 DANGER_MAN_REMOVE_ELEM,
-                [danger, sx(scratch), 0, 0, 0, 0, 0, 0],
-            )?;
-        }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+                [danger, sx(rid_at), 0, 0, 0, 0, 0, 0],
+            )
+        })?;
+    }
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_AcquireDangerZone (0x306770). ---------------------------------------------------
 
 /// `Result* WScriptFn_AcquireDangerZone(Result* out, int n, Arg* params)` (0x306770):
-/// initialise the 12-byte danger-zone defaults once (`gp+0x27b4`), copy them into the stack
+/// initialise the 12-byte danger-zone defaults once (`gp+0x27b4`), copy them into the lent
 /// block, fill the slots (type table `gp+0xcd0`), resolve the zone tag (with the -1 manager
 /// instance path), and when tagged call `DangerMan->AcquireZone(ridPtr, level)`; finally copy
 /// `luno_gLunoNil` to `out` and return whole `out`.
@@ -481,16 +472,14 @@ pub fn wscript_fn_acquire_danger_zone(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let base = DANGER_ZONE_DEFAULTS;
-        let flag = gp.wrapping_add(ACQUIRE_DANGER_ZONE_INIT_FLAG);
-        if c.lw(flag) == 0 {
-            c.sw(base.wrapping_add(DANGER_ZONE_INST_ID), u64::MAX);
-            c.sw(base.wrapping_add(DANGER_ZONE_LEVEL), 0);
-            c.sw(flag, 1);
-        }
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, u64::MAX);
+    let base = DANGER_ZONE_DEFAULTS;
+    let flag = gp.wrapping_add(ACQUIRE_DANGER_ZONE_INIT_FLAG);
+    if c.lw(flag) == 0 {
+        c.sw(base.wrapping_add(DANGER_ZONE_INST_ID), u64::MAX);
+        c.sw(base.wrapping_add(DANGER_ZONE_LEVEL), 0);
+        c.sw(flag, 1);
+    }
+    let (id, level) = lend(c, DANGER_ZONE_SIZE, |c, buf| -> R<(u64, u64)> {
         call_full(
             c,
             MEM_COPY,
@@ -504,31 +493,30 @@ pub fn wscript_fn_acquire_danger_zone(
             params,
             0x0030_6800,
         );
-        let id = c.lw(buf);
-        let tagged = zone_lookup(c, gp, id);
-        if tagged != 0 {
-            let level = c.lw(buf.wrapping_add(DANGER_ZONE_LEVEL));
-            let arg1 = sx(tagged.wrapping_add(INSTANCE_RID));
-            let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
-            let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
-            let ai = game_ai(c, game as u32);
-            let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
-            call_full(
-                c,
-                DANGER_MAN_ACQUIRE_ZONE,
-                [danger, arg1, level, 0, 0, 0, 0, 0],
-            )?;
-        }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+        Ok((c.lw(buf), c.lw(buf.wrapping_add(DANGER_ZONE_LEVEL))))
+    })?;
+    let tagged = zone_lookup(c, gp, id);
+    if tagged != 0 {
+        let arg1 = sx(tagged.wrapping_add(INSTANCE_RID));
+        let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
+        let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
+        let ai = game_ai(c, game as u32);
+        let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
+        call_full(
+            c,
+            DANGER_MAN_ACQUIRE_ZONE,
+            [danger, arg1, level, 0, 0, 0, 0, 0],
+        )?;
+    }
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_ReleaseDangerZone (0x306908). ---------------------------------------------------
 
 /// `Result* WScriptFn_ReleaseDangerZone(Result* out, int n, Arg* params)` (0x306908):
 /// initialise the 8-byte danger-zone-end defaults once (`gp+0x27c0`, trailing bytes preserved),
-/// copy them into the stack block, fill the slots (type table `gp+0xcd8`), resolve the zone tag
+/// copy them into the lent block, fill the slots (type table `gp+0xcd8`), resolve the zone tag
 /// (with the -1 manager instance path), and when tagged call `DangerMan->ReleaseZone(ridPtr)`;
 /// finally copy `luno_gLunoNil` to `out` and return whole `out`.
 pub fn wscript_fn_release_danger_zone(
@@ -539,15 +527,13 @@ pub fn wscript_fn_release_danger_zone(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let base = gp.wrapping_add(RELEASE_DANGER_ZONE_DEFAULTS_OFFSET);
-        let flag = gp.wrapping_add(RELEASE_DANGER_ZONE_INIT_FLAG);
-        if c.lw(flag) == 0 {
-            c.sw(base.wrapping_add(DANGER_END_INST_ID), u64::MAX);
-            c.sw(flag, 1);
-        }
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, u64::MAX);
+    let base = gp.wrapping_add(RELEASE_DANGER_ZONE_DEFAULTS_OFFSET);
+    let flag = gp.wrapping_add(RELEASE_DANGER_ZONE_INIT_FLAG);
+    if c.lw(flag) == 0 {
+        c.sw(base.wrapping_add(DANGER_END_INST_ID), u64::MAX);
+        c.sw(flag, 1);
+    }
+    let id = lend(c, DANGER_ZONE_END_SIZE, |c, buf| -> R<u64> {
         call_full(
             c,
             MEM_COPY,
@@ -570,25 +556,25 @@ pub fn wscript_fn_release_danger_zone(
             params,
             0x0030_6988,
         );
-        let id = c.lw(buf);
-        let tagged = zone_lookup(c, gp, id);
-        if tagged != 0 {
-            let arg1 = sx(tagged.wrapping_add(INSTANCE_RID));
-            let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
-            let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
-            let ai = game_ai(c, game as u32);
-            let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
-            call_full(c, DANGER_MAN_RELEASE_ZONE, [danger, arg1, 0, 0, 0, 0, 0, 0])?;
-        }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+        Ok(c.lw(buf))
+    })?;
+    let tagged = zone_lookup(c, gp, id);
+    if tagged != 0 {
+        let arg1 = sx(tagged.wrapping_add(INSTANCE_RID));
+        let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
+        let game = c.lw((app as u32).wrapping_add(SSXAPP_GAME));
+        let ai = game_ai(c, game as u32);
+        let danger = sx(c.read_object::<Ai, _>(ai, |a| a.danger_man));
+        call_full(c, DANGER_MAN_RELEASE_ZONE, [danger, arg1, 0, 0, 0, 0, 0, 0])?;
+    }
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_CheckRiderGate (0x306e68). ------------------------------------------------------
 
 /// `Result* WScriptFn_CheckRiderGate(Result* out, int n, Arg* params)` (0x306e68): initialise
-/// the 16-byte gate defaults once (`gp+0x27cc`), copy them into the stack block, fill the slots
+/// the 16-byte gate defaults once (`gp+0x27cc`), copy them into the lent block, fill the slots
 /// (type table `0x446980`), ask `WScriptMan_CheckRiderGate(manager, InstId1, InstId2, InstId3)`,
 /// and when the 64-bit result is 1 look up `InstId2` through the world-cache tables and, when it
 /// resolves, play world sound 92 via `SSXAudio`; write the integer type word at `out+8`, store
@@ -596,47 +582,44 @@ pub fn wscript_fn_release_danger_zone(
 pub fn wscript_fn_check_rider_gate(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let base = CHECK_RIDER_GATE_DEFAULTS;
-        let flag = gp.wrapping_add(CHECK_RIDER_GATE_INIT_FLAG);
-        if c.lw(flag) == 0 {
-            c.sw(base.wrapping_add(CHECK_GATE_INST_ID1), u64::MAX);
-            c.sw(base.wrapping_add(CHECK_GATE_INST_ID2), u64::MAX);
-            c.sw(base.wrapping_add(CHECK_GATE_INST_ID3), u64::MAX);
-            c.sw(flag, 1);
-        }
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, u64::MAX);
-        c.sw(buf.wrapping_add(0x04), u64::MAX);
-        c.sw(buf.wrapping_add(0x08), u64::MAX);
+    let base = CHECK_RIDER_GATE_DEFAULTS;
+    let flag = gp.wrapping_add(CHECK_RIDER_GATE_INIT_FLAG);
+    if c.lw(flag) == 0 {
+        c.sw(base.wrapping_add(CHECK_GATE_INST_ID1), u64::MAX);
+        c.sw(base.wrapping_add(CHECK_GATE_INST_ID2), u64::MAX);
+        c.sw(base.wrapping_add(CHECK_GATE_INST_ID3), u64::MAX);
+        c.sw(flag, 1);
+    }
+    let (id1, id2, id3) = lend(c, CHECK_GATE_SIZE, |c, buf| -> R<(u64, u64, u64)> {
         call_full(
             c,
             MEM_COPY,
             [sx(buf), sx(base), CHECK_GATE_SIZE as u64, 0, 0, 0, 0, 0],
         )?;
         fill_args(c, CHECK_RIDER_GATE_TYPES, buf, count, params, 0x0030_6f08);
-        let id1 = c.lw(buf.wrapping_add(CHECK_GATE_INST_ID1));
-        let id2 = c.lw(buf.wrapping_add(CHECK_GATE_INST_ID2));
-        let id3 = c.lw(buf.wrapping_add(CHECK_GATE_INST_ID3));
-        let manager = c.lw(gp.wrapping_add(GP_MANAGER));
-        let gate_result = call_full(
-            c,
-            WSCRIPT_MAN_CHECK_RIDER_GATE,
-            [manager, id1, id2, id3, 0, 0, 0, 0],
-        )?;
-        if gate_result == 1 {
-            let lookup_id = c.lw(buf.wrapping_add(CHECK_GATE_INST_ID2));
-            let obj = find_instance(c, lookup_id as u32);
-            if obj != 0 {
-                let audio = call_full(c, AUDIO_GET_INSTANCE, [0; 8])?;
-                call_full(c, WORLD_SOUND_PLAY, [audio, sx(obj), 0x5c, 0, 0, 0, 0, 0])?;
-            }
+        Ok((
+            c.lw(buf.wrapping_add(CHECK_GATE_INST_ID1)),
+            c.lw(buf.wrapping_add(CHECK_GATE_INST_ID2)),
+            c.lw(buf.wrapping_add(CHECK_GATE_INST_ID3)),
+        ))
+    })?;
+    let manager = c.lw(gp.wrapping_add(GP_MANAGER));
+    let gate_result = call_full(
+        c,
+        WSCRIPT_MAN_CHECK_RIDER_GATE,
+        [manager, id1, id2, id3, 0, 0, 0, 0],
+    )?;
+    if gate_result == 1 {
+        let obj = find_instance(c, id2 as u32);
+        if obj != 0 {
+            let audio = call_full(c, AUDIO_GET_INSTANCE, [0; 8])?;
+            call_full(c, WORLD_SOUND_PLAY, [audio, sx(obj), 0x5c, 0, 0, 0, 0, 0])?;
         }
-        c.sw(out.wrapping_add(0x08), 1);
-        let ptr = call_full(c, LUNO_VAR_CAST, [out_full, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(ptr as u32, gate_result);
-        Ok(out_full)
-    })
+    }
+    c.sw(out.wrapping_add(0x08), 1);
+    let ptr = call_full(c, LUNO_VAR_CAST, [out_full, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(ptr as u32, gate_result);
+    Ok(out_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

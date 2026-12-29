@@ -7,7 +7,7 @@
 //! blend history stay in guest RAM at their real layouts, reached through the named offsets below.
 //! Calls into code that is still register-level stay `call_full`/`gcall` calls by address with
 //! whole 64-bit argument lanes where the old bodies forward whole lanes (`Renderer_SetDisplayMode`
-//! also receives its four caller stack words in a scratch frame the size of the old `0x50` frame;
+//! also receives its four caller stack words in guest stack lent for the call (`scratch::lend`);
 //! `PS2GraphicsMan_LockTexture` forwards whole incoming `a1`..`a3`; `mEmitter_AllocData` forwards
 //! its whole incoming `self` to `DynamicEmitter_AllocData` and returns the allocator's whole `v0`).
 //!
@@ -15,7 +15,7 @@
 //! runs on [`FpuF32`] in the old `mul.s`/`cvt.w.s` order; every other value is moved as raw bits.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the `Renderer_SetDisplayMode` stack-argument scratch frame), stale argument registers for
+//! the `Renderer_SetDisplayMode` stack arguments), stale argument registers for
 //! callees that ignore them, event back-edge delivery timing (native code charges no cycles, so
 //! the 60 Hz boundary fixtures never make an event due), the dead `a0 = -1` / `v1 = count - 1`
 //! leftovers of `mEmitter_AllocData`, and incidental `v0` leftovers of void bodies whose callers
@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{read_dyn_emitter, with_colour_emitter};
 use ssx3_game_base::emitter_rings::adopt_colour_ring;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -144,19 +145,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; released on normal completion and
-/// left lowered on unwind, like the old prologue/epilogue.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- PS2GraphicsMan_FindDisplayMode (0x003762f8). ----------------------------------------------
 
 /// `int PS2GraphicsMan_FindDisplayMode(gfx, width, height, bpp, clutBpp, fmt, id)`
@@ -237,32 +225,32 @@ pub fn ps2_graphics_man_select_display_mode(c: &mut Cpu, this_full: u64, index: 
     if current == index {
         return Ok(1);
     }
-    with_frame(c, 0x50, |c, frame| -> R<u64> {
-        let table = c.lw(this.wrapping_add(GM_MODE_TABLE)) as u32;
-        let entry = table.wrapping_add((index as u32).wrapping_mul(MODE_STRIDE));
-        let flag = c.lw(entry.wrapping_add(MODE_FLAG));
-        c.sw(frame, 0);
-        let v1 = if flag == 0 { 0u64 } else { 1u64 };
-        c.sw(frame.wrapping_add(0x08), v1);
-        let v2 = if flag != 0 { 0u64 } else { 1u64 };
-        c.sw(frame.wrapping_add(0x10), v2);
-        let id = c.lw(entry.wrapping_add(MODE_ID));
-        c.sw(frame.wrapping_add(0x18), id);
-        let a1 = c.lw(entry.wrapping_add(MODE_A1));
-        let a2 = c.lw(entry.wrapping_add(MODE_A2));
-        let a3 = c.lw(entry.wrapping_add(MODE_WIDTH));
-        let t0 = c.lw(entry.wrapping_add(MODE_HEIGHT));
-        let t1 = c.lw(entry.wrapping_add(MODE_PSM));
-        let t2 = c.lw(entry.wrapping_add(MODE_CLUT_PSM));
-        let t3 = c.lw(entry.wrapping_add(MODE_FMT));
+    let table = c.lw(this.wrapping_add(GM_MODE_TABLE)) as u32;
+    let entry = table.wrapping_add((index as u32).wrapping_mul(MODE_STRIDE));
+    let flag = c.lw(entry.wrapping_add(MODE_FLAG));
+    let id = c.lw(entry.wrapping_add(MODE_ID));
+    let a1 = c.lw(entry.wrapping_add(MODE_A1));
+    let a2 = c.lw(entry.wrapping_add(MODE_A2));
+    let a3 = c.lw(entry.wrapping_add(MODE_WIDTH));
+    let t0 = c.lw(entry.wrapping_add(MODE_HEIGHT));
+    let t1 = c.lw(entry.wrapping_add(MODE_PSM));
+    let t2 = c.lw(entry.wrapping_add(MODE_CLUT_PSM));
+    let t3 = c.lw(entry.wrapping_add(MODE_FMT));
+    // The callee reads its four stack arguments at `sp + 0x00..0x18`.
+    lend(c, 0x20, |c, args| -> R<()> {
+        c.sw(args, 0);
+        c.sw(args.wrapping_add(0x08), u64::from(flag != 0));
+        c.sw(args.wrapping_add(0x10), u64::from(flag == 0));
+        c.sw(args.wrapping_add(0x18), id);
         call_full(
             c,
             RENDERER_SET_DISPLAY_MODE,
             [this_full, a1, a2, a3, t0, t1, t2, t3],
         )?;
-        c.sw(this.wrapping_add(GM_MODE_CURRENT), index);
-        Ok(1)
-    })
+        Ok(())
+    })?;
+    c.sw(this.wrapping_add(GM_MODE_CURRENT), index);
+    Ok(1)
 }
 
 // --- PS2GraphicsMan_SetDitherMatrix (0x0037c198). ----------------------------------------------

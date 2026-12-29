@@ -12,16 +12,15 @@
 //! interface) are `gcall`s by address, so the call logs match the old bodies'; the float
 //! arguments `f12`/`f13` are set where the old body set them and left alone elsewhere. The
 //! records a register-level callee fills or reads (the hit record, the hull query, the vectors
-//! handed on by pointer, the sine and cosine words) live in a frame of the old size at the old
-//! offsets.
+//! handed on by pointer, the sine and cosine words) are lent guest memory (`scratch::lend`); a
+//! vector or an out pair of one call is lent for that call alone and read back right after it.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order, the VU0 macro code
 //! (vector add, subtract, scale by a register, the four-lane dot product, the square root)
 //! through [`VuF32`] lane by lane in the old instruction order. The vector scratch of the old
 //! bodies (the stack copies between two VU0 operations) is a Rust value.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery, stack frames (except the ones above)
-//! and saved registers, VU0 register and accumulator leftovers, FCC leftovers, the stale argument
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames and saved registers, VU0 register and accumulator leftovers, FCC leftovers, the stale argument
 //! registers of the old bodies that the callees ignore, and the scratch values left in registers.
 
 use crate::abi::arg;
@@ -29,10 +28,10 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{GameModule, read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -203,17 +202,6 @@ pub fn vdot(a: V4, b: V4) -> VuF32 {
     let acc = p[0] + p[1];
     let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
     VuF32::madd(acc, VuF32::ONE, p[3])
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the records a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-pub fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Finish a function that made calls: the caller's return address back (nothing if a callee
@@ -429,24 +417,20 @@ fn a_save_state(c: &mut Cpu) {
 /// the velocity scaled by the timer rate and a constant and the velocity and angular velocity
 /// become the zero vector. The hull is destroyed at the end.
 ///
-/// The 0x470-byte frame holds, at the old offsets: the hit record (`+0x0`, its normal at `+0x10`,
-/// its instance at `+0x50`), the hull query (`+0x80`, box corners at `+0xa0`, `+0xb0`), the push
-/// vector (`+0x3c0`), the force vectors handed to the owner (`+0x3d0`, `+0x3e0`) and the sine and
-/// cosine words (`+0x410..+0x420`).
+/// Lent guest memory holds the hit record (`+0x0`, its normal at `+0x10`, its instance at
+/// `+0x50`) and the hull query (`+0x80`, box corners at `+0xa0`, `+0xb0`); the push vector, the
+/// force handed to the owner and each sine/cosine pair are lent for their call alone.
 pub fn post_update_root_pose(c: &mut Cpu, state: u32) -> R<()> {
     let rider = vbase(c, state + WS_RIDER);
     if read_rider(c, rider, |r| r.use_root_pose_override) == 0 {
         return Ok(());
     }
-    framed(c, 0x470, |c, buf| thrown_board(c, state, buf))
+    lend(c, TB_LENT, |c, buf| thrown_board(c, state, buf))
 }
 
 const TB_HIT: u32 = 0x0;
 const TB_QUERY: u32 = 0x80;
-const TB_PUSH: u32 = 0x3c0;
-const TB_FORCE_A: u32 = 0x3d0;
-const TB_FORCE_B: u32 = 0x3e0;
-const TB_SIN_COS: u32 = 0x410;
+const TB_LENT: u32 = 0x3c0;
 
 fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let hit = buf + TB_HIT;
@@ -471,14 +455,17 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let k = lit(c, LIT_PUSH);
     let normal = rdq(c, hit + HIT_INORM);
     let push = vscale(vscale(normal, vu(k)), vu(depth));
-    wrq(c, buf + TB_PUSH, push);
     let rider = vbase(c, state + WS_RIDER);
     with_rider(c, rider, |r| {
         r.root_pose_override_pos = floats(vadd(lanes(r.root_pose_override_pos), push));
     });
     let tree = rd32(c, state + WS_TREE);
-    gcall(c, TREE_TRANSLATE, [tree, buf + TB_PUSH])?;
-    let push = rdq(c, buf + TB_PUSH);
+    // The translation reads the push through a pointer; the box corners take it as it is after.
+    let push = lend(c, 0x10, |c, at| {
+        wrq(c, at, push);
+        gcall(c, TREE_TRANSLATE, [tree, at])?;
+        Ok::<_, Unwound>(rdq(c, at))
+    })?;
     for at in [WS_BOX_A, WS_BOX_B] {
         let corner = rdq(c, state + at);
         wrq(c, state + at, vadd(corner, push));
@@ -497,13 +484,13 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     };
 
     if bounce {
-        bounce_board(c, state, buf, v)?;
+        bounce_board(c, state, hit, v)?;
     } else {
         // Come to rest: the owner feels the velocity, both velocities become zero.
         let inst = rd32(c, hit + HIT_INST);
         if inst != 0 {
             let vel = read_wipeout_motion(c, state, |s| lanes(s.board_velocity));
-            tell_owner(c, hit, inst, vel, LIT_REST_FORCE, buf + TB_FORCE_A)?;
+            tell_owner(c, hit, inst, vel, LIT_REST_FORCE)?;
         }
         let zero = rdq(c, T4VECT_ZERO);
         with_wipeout_motion(c, state, |s| {
@@ -516,10 +503,9 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
 }
 
 /// `hit.instance->owner->force(hit, src * (timer rate * k))`: the vtable slot at `+0x158` (the
-/// `this` delta) and `+0x15c` (the method), the vector written to `dst` (a frame word) and handed
-/// on by pointer, the owner's vtable left in `a3`. Nothing happens when the instance has no
-/// owner.
-fn tell_owner(c: &mut Cpu, hit: u32, inst: u32, src: V4, k_off: u32, dst: u32) -> R<()> {
+/// `this` delta) and `+0x15c` (the method), the vector lent and handed on by pointer, the owner's
+/// vtable left in `a3`. Nothing happens when the instance has no owner.
+fn tell_owner(c: &mut Cpu, hit: u32, inst: u32, src: V4, k_off: u32) -> R<()> {
     let owner = rd32(c, inst + 0xc);
     if owner == 0 {
         return Ok(());
@@ -531,15 +517,16 @@ fn tell_owner(c: &mut Cpu, hit: u32, inst: u32, src: V4, k_off: u32, dst: u32) -
     let k = lit(c, k_off);
     let delta = c.lh(vt.wrapping_add(0x158)) as u32;
     let scale = hz * k;
-    wrq(c, dst, vscale(src, vu(scale)));
     let f = rd32(c, vt.wrapping_add(0x15c));
-    gcall(c, f, [owner.wrapping_add(delta), hit, dst, vt])?;
+    lend(c, 0x10, |c, dst| {
+        wrq(c, dst, vscale(src, vu(scale)));
+        gcall(c, f, [owner.wrapping_add(delta), hit, dst, vt])
+    })?;
     Ok(())
 }
 
-/// The bounce (`v` is the speed into the surface).
-fn bounce_board(c: &mut Cpu, state: u32, buf: u32, v: FpuF32) -> R<()> {
-    let hit = buf + TB_HIT;
+/// The bounce (`v` is the speed into the surface, `hit` the lent hit record).
+fn bounce_board(c: &mut Cpu, state: u32, hit: u32, v: FpuF32) -> R<()> {
     // `vel += normal * (v + max(v / 2, k))`.
     let mut k = v * FpuF32(0x3f00_0000);
     let floor = lit(c, LIT_MIN_BOUNCE);
@@ -554,7 +541,7 @@ fn bounce_board(c: &mut Cpu, state: u32, buf: u32, v: FpuF32) -> R<()> {
     });
     let inst = rd32(c, hit + HIT_INST);
     if inst != 0 {
-        tell_owner(c, hit, inst, impulse, LIT_BOUNCE_FORCE, buf + TB_FORCE_B)?;
+        tell_owner(c, hit, inst, impulse, LIT_BOUNCE_FORCE)?;
     }
 
     // The spin is damped, and re-randomised when it is slower than the limit.
@@ -576,19 +563,19 @@ fn bounce_board(c: &mut Cpu, state: u32, buf: u32, v: FpuF32) -> R<()> {
     c.f[12] = lit(c, LIT_YAW_LO).0;
     gcall(c, RAND_RANGE, [0u32; 0])?;
     let yaw = FpuF32(c.f[0]);
-    let sc = buf + TB_SIN_COS;
-    c.f[12] = pitch.0;
-    gcall(c, SIN_COS, [sc, sc + 4])?;
-    c.f[12] = yaw.0;
-    gcall(c, SIN_COS, [sc + 8, sc + 12])?;
+    let sin_cos = |c: &mut Cpu, angle: FpuF32| -> R<(FpuF32, FpuF32)> {
+        c.f[12] = angle.0;
+        lend(c, 0x10, |c, sc| {
+            gcall(c, SIN_COS, [sc, sc + 4])?;
+            Ok((rdf(c, sc), rdf(c, sc + 4)))
+        })
+    };
+    let (sin_pitch, cos_pitch) = sin_cos(c, pitch)?;
+    let (sin_yaw, cos_yaw) = sin_cos(c, yaw)?;
     c.f[12] = 0x4234_0000;
     c.f[13] = 0x4334_0000;
     gcall(c, RAND_RANGE, [0u32; 0])?;
     let deg = FpuF32(c.f[0]);
-    let sin_pitch = rdf(c, sc);
-    let cos_pitch = rdf(c, sc + 4);
-    let sin_yaw = rdf(c, sc + 8);
-    let cos_yaw = rdf(c, sc + 12);
     let x = cos_pitch * sin_yaw;
     let y = cos_pitch * cos_yaw;
     let radians = deg * lit(c, LIT_DEG_TO_RAD);
@@ -624,6 +611,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
 
     /// The wipeout part's words the fixtures write raw.
@@ -794,6 +782,17 @@ mod tests {
         c.g[r][0] as u32
     }
 
+    /// A pointer into the stack window as one token: the two sides lay their stack buffers out
+    /// differently.
+    fn tok(p: u32) -> u32 {
+        let sp = crate::difftest::SP;
+        if (sp - 0x4000..sp).contains(&p) {
+            0x5ac
+        } else {
+            p
+        }
+    }
+
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
             $(
@@ -858,7 +857,7 @@ mod tests {
         };
         fake_hull_ctor s11 OVERRIDE_0032F650 f_0032f650__generated |c| {
             let (query, tree, flag) = (reg(c, A0), reg(c, A1), reg(c, A2));
-            sink(c, &[query, tree, flag]);
+            sink(c, &[tok(query), tree, flag]);
             for i in 0..8u32 {
                 let w = c.bus.read32(BOX_SRC + 4 * i);
                 c.bus.write32(query + Q_BOX_A + 4 * i, w);
@@ -867,12 +866,12 @@ mod tests {
         };
         fake_hull_dtor s11 OVERRIDE_0032F708 f_0032f708__generated |c| {
             let (query, flags) = (reg(c, A0), reg(c, A1));
-            sink(c, &[query, flags]);
+            sink(c, &[tok(query), flags]);
             answer(c, 0)
         };
         fake_nash s11 OVERRIDE_00336850 f_00336850__generated |c| {
             let regs = [reg(c, A0), reg(c, A1), reg(c, A2), reg(c, A3)];
-            sink(c, &regs);
+            sink(c, &regs.map(tok));
             let hit = regs[2];
             for i in 0..0x20u32 {
                 let w = c.bus.read32(HIT_SRC + 4 * i);
@@ -884,7 +883,7 @@ mod tests {
         fake_translate s10 OVERRIDE_00329B40 f_00329b40__generated |c| {
             let (tree, off) = (reg(c, A0), reg(c, A1));
             let v = quad(c, off);
-            sink(c, &[tree, off, v[0], v[1], v[2], v[3]]);
+            sink(c, &[tree, tok(off), v[0], v[1], v[2], v[3]]);
             answer(c, 0)
         };
         fake_rand s10 OVERRIDE_00317830 f_00317830__generated |c| {
@@ -896,7 +895,7 @@ mod tests {
         fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
             let (ps, pc) = (reg(c, A0), reg(c, A1));
             let angle = c.f[12];
-            sink(c, &[ps, pc, angle]);
+            sink(c, &[tok(ps), tok(pc), angle]);
             let a = f32::from_bits(angle);
             c.bus.write32(ps, a.psin().to_bits());
             c.bus.write32(pc, a.pcos().to_bits());
@@ -905,7 +904,8 @@ mod tests {
         fake_slot_force s01 OVERRIDE_0015D050 f_0015d050__generated |c| {
             let regs = [reg(c, A0), reg(c, A1), reg(c, A2), reg(c, A3)];
             let v = quad(c, regs[2]);
-            sink(c, &[regs[0], regs[1], regs[2], regs[3], v[0], v[1], v[2], v[3]]);
+            let r = regs.map(tok);
+            sink(c, &[r[0], r[1], r[2], r[3], v[0], v[1], v[2], v[3]]);
             answer(c, 0)
         };
         fake_slot_save s01 OVERRIDE_00162458 f_00162458__generated |c| {

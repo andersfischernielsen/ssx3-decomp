@@ -38,7 +38,7 @@
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! saved registers (apart from the two small buffers the old bodies hand to register-level
 //! callees: the queue entry `ScriptList_Add` pushes and the offset / size pair of
-//! `DataInstanceMan_AddBigEntries`, which live in a scratch frame below `sp`), and the scratch
+//! `DataInstanceMan_AddBigEntries`, which are lent guest memory, `scratch::lend`), and the scratch
 //! values the old bodies left in registers (`v0` of the void functions, `v1`, `s*`).
 
 use crate::abi::{arg, ret, set_ret};
@@ -49,6 +49,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::inseq_state::read_script_player;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{
     BANK_SLOT_COUNT, DataManager, adopt_data_manager, adopt_script_engine, adopt_slots,
     bank_slot_at, read_data_manager, read_script_engine, read_vid_engine, with_bank_slot,
@@ -301,17 +302,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// reads or fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// One update of a countdown that counts 60 Hz frames: at 60 it goes down by 1 when not 0;
 /// above 60 only on a 60 Hz frame of its own (`tick::frame60_due`, keyed by the field's
 /// address). Returns the value after (`None` when it was 0, nothing stored).
@@ -416,7 +406,9 @@ pub fn data_instance_man_remove_all(c: &mut Cpu, this: u32) -> R<()> {
 /// member's size (the C++ notes the same). `a2` of `BIG_sizeofheader` and of `AllocInfo` is
 /// still the index of the last locate call, `a3` the buffer.
 pub fn data_instance_man_add_big_entries(c: &mut Cpu, this: u32, big: u32, prev: u32) -> R<u32> {
-    framed(c, 0x10, |c, buf| {
+    // The offset / size pair `BIG_locateentryz` fills (and the stale `a3` of the calls after
+    // it): guest memory.
+    lend(c, 0x10, |c, buf| -> R<u32> {
         let mut prev = prev;
         wr32(c, buf, 0);
         wr32(c, buf + 4, 0);
@@ -517,7 +509,8 @@ pub fn script_list_add(c: &mut Cpu, this: u32, category: u32, control: u32) -> R
     if gcall(c, QUEUE_IS_FULL, [queue, category, control])? != 0 {
         return Ok(0);
     }
-    framed(c, 0x20, |c, buf| {
+    // The entry `Queue_Push` copies (and the stale `a1` after it): guest memory.
+    lend(c, 0x20, |c, buf| -> R<u32> {
         wr32(c, buf, category);
         wr32(c, buf + 0x4, 0xffff_ffff);
         wr32(c, buf + ENTRY_CONTROL, control);
@@ -1224,7 +1217,8 @@ pub fn script_list_pop_entries(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32)
         for (i, w) in words.iter_mut().enumerate() {
             *w = rd(c, entry, 4 * i as u32);
         }
-        a2 = framed(c, 0x20, |c, buf| {
+        // The entry's copy the movie calls read: guest memory.
+        a2 = lend(c, 0x20, |c, buf| -> R<u32> {
             for (i, w) in words.iter().enumerate() {
                 wr(c, buf, 4 * i as u32, *w);
             }
@@ -1342,7 +1336,8 @@ pub fn script_list_add_choice(
     if gcall(c, QUEUE_IS_FULL, [queue, category, control, lookup])? != 0 {
         return Ok(0);
     }
-    framed(c, 0x20, |c, buf| {
+    // The entry `Queue_Push` copies (and the stale `a1` after it): guest memory.
+    lend(c, 0x20, |c, buf| -> R<u32> {
         wr(c, buf, 0x8, control);
         wr(c, buf, ENTRY_HANDLE, 0xffff_ffff);
         wr(c, buf, 0x0, category);
@@ -1982,7 +1977,8 @@ pub fn script_list_add_movie(
     if gcall(c, QUEUE_IS_FULL, [queue, a1, a2, a3])? != 0 {
         return Ok(0);
     }
-    framed(c, 0x20, |c, buf| {
+    // The entry `Queue_Push` copies (and the stale `a1` after it): guest memory.
+    lend(c, 0x20, |c, buf| -> R<u32> {
         wr32(c, buf, 0x1c);
         wr32(c, buf + 0x4, a1);
         wr32(c, buf + ENTRY_CONTROL, a2);
@@ -2042,7 +2038,8 @@ pub fn script_list_take_from(c: &mut Cpu, this: u32, from: u32, a2: u32, a3: u32
     if gcall(c, QUEUE_COUNT, [from_queue, from, a2, a3])? == 0 {
         return Ok(1);
     }
-    framed(c, 0x20, |c, buf| {
+    // The entry `Queue_Pop` fills and `Queue_Push` copies: guest memory.
+    lend(c, 0x20, |c, buf| -> R<u32> {
         while gcall(c, QUEUE_POP, [from_queue, buf, a2, a3])? != 0 {
             gcall(c, QUEUE_PUSH, [queue, buf, a2, a3])?;
         }

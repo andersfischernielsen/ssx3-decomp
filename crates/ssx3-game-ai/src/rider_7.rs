@@ -4,9 +4,10 @@
 //! The rider's fields go through the typed `Rider`; its model (bone tables) and the bones stay in
 //! guest RAM at their layout, through the named offsets below. The transform the pose is built from (position and rotation), the
 //! four-quadword pose handed to `RiderModel_ApplyPose`, the leg target handed to
-//! `Rider_SolveLegIK` and the sine/cosine outputs live in a scratch frame below `sp` of the size
-//! the old body's frame gave them (`0x1b0`), because register-level callees fill or read them.
-//! Every other temporary of the old body (the stack round trips of the VU0 code) is a Rust value.
+//! `Rider_SolveLegIK` and the sine/cosine outputs are lent guest memory (`scratch::lend`, one lend
+//! per call), because register-level callees fill or read them; what a callee fills is read into
+//! Rust right after it. Every other temporary of the old body (the stack round trips of the VU0
+//! code) is a Rust value.
 //!
 //! Floats: the VU0 macro code (vector scale, add, subtract, cross product, the four-lane dot
 //! product, `sqrt` and `div` into Q, the quaternion product and rotation, the rotation rows of
@@ -23,13 +24,13 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{
     BoneRecord, local_pose_entry, set_local_pose_entry, set_skel_bone, skel_bone,
 };
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -89,17 +90,9 @@ const LIT_ANGLE_AHEAD: u32 = 0x797c;
 /// 0.5.
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 
-/// The scratch frame (the old frame's locals reached `0x1b0`): the root transform (`sp+0`
-/// position, `sp+0x10` rotation), the pose (`sp+0x20`: position, rotation, position, rotation),
-/// the leg target (`sp+0x60`; the old body also left copies at `+0x80..+0xaf`) and the sine and
-/// cosine outputs of the two spine cases.
-const FRAME: u32 = 0x1b0;
-const FR_POS: u32 = 0x00;
-const FR_ROT: u32 = 0x10;
-const FR_POSE: u32 = 0x20;
-const FR_LEG: u32 = 0x60;
-const FR_SIN_COS_BEHIND: u32 = 0x130;
-const FR_SIN_COS_AHEAD: u32 = 0x138;
+/// The root transform the spin and the lean change (lent: position at `+0`, rotation at `+0x10`).
+const XF_POS: u32 = 0x00;
+const XF_ROT: u32 = 0x10;
 
 const UPDATE_SKELETON: u32 = 0x0011_eb98;
 
@@ -302,17 +295,6 @@ fn quat_rows(q: V4) -> [V4; 3] {
     ]
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Finish a function that made calls: put the caller's return address back (nothing if a callee
 /// unwound).
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -325,7 +307,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 // --- Rider_UpdateSkeleton. ---------------------------------------------------------------------
 
 /// `void Rider_UpdateSkeleton(Rider* r)` (0x11eb98, `cRider_updateSkeleton`): the per-frame pose.
-/// The root transform (`+0x110` position, `+0x120` rotation) is copied to the frame, spun
+/// The root transform (`+0x110` position, `+0x120` rotation) is copied to lent memory, spun
 /// (`RiderSpinSub_ApplyPoseRotation`, sub-state 5) and leaned (`Rider_UpdateBoardLean`); the pose
 /// root is that transform, its position offset along the Y axis by the spin input (`+0x2c8`,
 /// rotated by the root; not in sub-state 13); the root bones are reset when `+0x150` is set;
@@ -335,29 +317,26 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// (`+0x8a4`) re-hung from the spine, both legs solved (`+0x318`, not in sub-state 13), and the
 /// world matrix (`+0x160`) built from the root transform before `Rider_UpdateSphereTree`.
 pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
-    framed(c, FRAME, |c, buf| update_skeleton(c, r, buf))
-}
-
-fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
-    // The root transform, spun and leaned by the register-level helpers through the frame.
+    // The root transform, spun and leaned by the register-level helpers through lent memory.
     let (rot, pos) = read_rider(c, r, |x| (lanes(x.rotation), lanes(x.position)));
-    wrq(c, buf + FR_ROT, rot);
-    wrq(c, buf + FR_POS, pos);
-    let sub = gcall(c, GET_SUB_STATE, [r])?;
-    if sub == SUB_STATE_SPIN {
-        let spin_sub = read_rider(c, r, |x| x.rider_handler);
-        gcall(
-            c,
-            SPIN_SUB_APPLY_POSE_ROTATION,
-            [spin_sub.wrapping_add(SPIN_SUB_POSE), buf],
-        )?;
-    }
-    gcall(c, UPDATE_BOARD_LEAN, [r, buf])?;
+    let (pos, rot) = lend(c, 0x20, |c, xf| {
+        wrq(c, xf + XF_ROT, rot);
+        wrq(c, xf + XF_POS, pos);
+        let sub = gcall(c, GET_SUB_STATE, [r])?;
+        if sub == SUB_STATE_SPIN {
+            let spin_sub = read_rider(c, r, |x| x.rider_handler);
+            gcall(
+                c,
+                SPIN_SUB_APPLY_POSE_ROTATION,
+                [spin_sub.wrapping_add(SPIN_SUB_POSE), xf],
+            )?;
+        }
+        gcall(c, UPDATE_BOARD_LEAN, [r, xf])?;
+        Ok::<_, Unwound>((rdq(c, xf + XF_POS), rdq(c, xf + XF_ROT)))
+    })?;
 
     // The pose root: the transform twice (position, rotation, position, rotation), the first
     // position offset along the Y axis by the spin.
-    let pos = rdq(c, buf + FR_POS);
-    let rot = rdq(c, buf + FR_ROT);
     let mut pose_pos = pos;
     let sub = gcall(c, GET_SUB_STATE, [r])?;
     if sub != SUB_STATE_NO_LEGS {
@@ -369,30 +348,31 @@ fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
             pose_pos = vadd(pos, offset);
         }
     }
-    wrq(c, buf + FR_POSE, pose_pos);
-    wrq(c, buf + FR_POSE + 0x10, rot);
-    wrq(c, buf + FR_POSE + 0x20, pos);
-    wrq(c, buf + FR_POSE + 0x30, rot);
+    let (mut root_pos, mut root_rot) = (pos, rot);
     if read_rider(c, r, |x| x.use_root_pose_override) != 0 {
         reset_root_bones(c, r);
-        let (root_pos, root_rot) = read_rider(c, r, |x| {
+        (root_pos, root_rot) = read_rider(c, r, |x| {
             (
                 lanes(x.root_pose_override_pos),
                 lanes(x.root_pose_override_rot),
             )
         });
-        wrq(c, buf + FR_POSE + 0x20, root_pos);
-        wrq(c, buf + FR_POSE + 0x30, root_rot);
     }
 
     // Forward kinematics.
     let model = read_rider(c, r, |x| x.anim_model);
-    gcall(c, MODEL_APPLY_POSE, [model, buf + FR_POSE])?;
+    lend(c, 0x40, |c, pose| {
+        wrq(c, pose, pose_pos);
+        wrq(c, pose + 0x10, rot);
+        wrq(c, pose + 0x20, root_pos);
+        wrq(c, pose + 0x30, root_rot);
+        gcall(c, MODEL_APPLY_POSE, [model, pose])
+    })?;
 
     // The spine: twist, tilt, and the pelvis hung from it.
     let twist = FpuF32::from_f32(read_rider(c, r, |x| x.slewed[TWIST_CHANNEL].cur));
     if !twist.eq_s(FpuF32::ZERO) {
-        let bone = spine_twist(c, r, buf)?;
+        let bone = spine_twist(c, r)?;
         let spine_model = read_rider(c, r, |x| x.anim_model);
         let tilt = FpuF32::from_f32(read_rider(c, r, |x| x.chatter_mag));
         if FpuF32::ZERO.lt(tilt) {
@@ -417,14 +397,12 @@ fn update_skeleton(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
         if !weight.eq_s(FpuF32::ZERO) {
             let model = read_rider(c, r, |x| x.anim_model);
             let index = read_rider(c, r, |x| x.bone_board_child as u32);
-            leg(c, r, buf, model, index, R_LEG_A)?;
-            leg(c, r, buf, model, index, R_LEG_B)?;
+            leg(c, r, model, index, R_LEG_A)?;
+            leg(c, r, model, index, R_LEG_B)?;
         }
     }
 
     // The world matrix from the root transform (quaternion to rows), then the sphere tree.
-    let rot = rdq(c, buf + FR_ROT);
-    let pos = rdq(c, buf + FR_POS);
     let rows = quat_rows(rot);
     with_rider(c, r, |x| {
         x.rider_root = [
@@ -459,7 +437,7 @@ fn reset_root_bones(c: &mut Cpu, r: u32) {
 /// The spine twist: the bone `+0x8a0` turns about `+0x390 x its x axis` by `+0x2bc` times the
 /// angle between them (`asin` of the axis length, mirrored when the dot product is negative);
 /// nothing happens when the axis is too short. Returns the bone (its index).
-fn spine_twist(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
+fn spine_twist(c: &mut Cpu, r: u32) -> R<u32> {
     let model = read_rider(c, r, |x| x.anim_model);
     let index = read_rider(c, r, |x| x.bone_board_root as u32);
     let bone = index;
@@ -509,21 +487,22 @@ fn spine_twist(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     c.f[12] = reach.0;
     gcall(c, MATH_ASIN, [0u32; 0])?;
     let asin = FpuF32(c.f[0]);
-    let (angle, at) = if behind {
+    let angle = if behind {
         let offset = lit(c, LIT_ANGLE_BEHIND);
         let twist = FpuF32::from_f32(read_rider(c, r, |x| x.slewed[TWIST_CHANNEL].cur));
         let t = (asin - offset) * twist;
-        (t * HALF, buf + FR_SIN_COS_BEHIND)
+        t * HALF
     } else {
         let offset = lit(c, LIT_ANGLE_AHEAD);
         let twist = FpuF32::from_f32(read_rider(c, r, |x| x.slewed[TWIST_CHANNEL].cur));
         let t = (offset - asin) * twist;
-        (t * HALF, buf + FR_SIN_COS_AHEAD)
+        t * HALF
     };
     c.f[12] = angle.0;
-    gcall(c, MATH_SIN_COS, [at, at + 4])?;
-    let sin = rdf(c, at);
-    let cos = rdf(c, at + 4);
+    let (sin, cos) = lend(c, 0x10, |c, at| {
+        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        Ok::<_, Unwound>((rdf(c, at), rdf(c, at + 4)))
+    })?;
 
     // The twist quaternion `(sin * unit, cos)` times the bone's rotation.
     let twist_q: V4 = [
@@ -567,10 +546,10 @@ fn rehang_pelvis(c: &mut Cpu, r: u32, model: u32, bone: u32) {
     set_bone_rec(c, model, index, dst);
 }
 
-/// One leg: the hip target `pelvis (x) {offset (desc+0x10), rot (desc+0x20)}` in the frame
-/// (`sp+0x60`: position, rotation, and the copies the old body left at `+0x80`, `+0x90`,
-/// `+0xa0`), then `Rider_SolveLegIK(r, desc, &target)` with the leg weight in `f12`.
-fn leg(c: &mut Cpu, r: u32, buf: u32, model: u32, pelvis_bone: u32, desc: u32) -> R<()> {
+/// One leg: the hip target `pelvis (x) {offset (desc+0x10), rot (desc+0x20)}` in lent memory
+/// (position, rotation, and the copies the old body left after them: position, rotation,
+/// position), then `Rider_SolveLegIK(r, desc, &target)` with the leg weight in `f12`.
+fn leg(c: &mut Cpu, r: u32, model: u32, pelvis_bone: u32, desc: u32) -> R<()> {
     let right = desc == R_LEG_A;
     let pelvis = bone_rec(c, model, pelvis_bone);
     let pelvis_rot = rec_rot(&pelvis);
@@ -587,14 +566,15 @@ fn leg(c: &mut Cpu, r: u32, buf: u32, model: u32, pelvis_bone: u32, desc: u32) -
     let turned = rotate_by_quat(pelvis_rot, rel);
     let pelvis_pos = rec_pos(&pelvis);
     let pos = vadd(turned, pelvis_pos);
-    let target = buf + FR_LEG;
-    wrq(c, target, pos);
-    wrq(c, target + 0x10, rot);
-    wrq(c, target + 0x20, pos);
-    wrq(c, target + 0x30, rot);
-    wrq(c, target + 0x40, pos);
     c.f[12] = read_rider(c, r, |x| x.leg_ik.to_bits());
-    gcall(c, SOLVE_LEG_IK, [r, r.wrapping_add(desc), target])?;
+    lend(c, 0x50, |c, target| {
+        wrq(c, target, pos);
+        wrq(c, target + 0x10, rot);
+        wrq(c, target + 0x20, pos);
+        wrq(c, target + 0x30, rot);
+        wrq(c, target + 0x40, pos);
+        gcall(c, SOLVE_LEG_IK, [r, r.wrapping_add(desc), target])
+    })?;
     Ok(())
 }
 
@@ -611,6 +591,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
 
     const BONE_ROT: u32 = 0x10;
     const M_SCALE: u32 = 0x140;
@@ -702,6 +683,16 @@ mod tests {
         c.g[r][0] as u32
     }
 
+    /// A pointer into the stack window as one token: the two sides lay their stack buffers out
+    /// differently.
+    fn tok(p: u32) -> u32 {
+        if (SP - 0x4000..SP).contains(&p) {
+            0x5ac
+        } else {
+            p
+        }
+    }
+
     /// A float that depends only on `x` (finite, sign kept).
     fn float_of(x: u32) -> u32 {
         (x & 0x8000_0000) | 0x3f00_0000 | ((x >> 9) & 0x007f_ffff)
@@ -742,7 +733,7 @@ mod tests {
         // (when the fixture says so) rewrites the transform.
         fake_spin s01 OVERRIDE_00134DD0 f_00134dd0__generated |c| {
             let (a0, a1) = (reg32(c, A0), reg32(c, A1));
-            rec_words(c, &[2, a0, a1]);
+            rec_words(c, &[2, a0, tok(a1)]);
             rec_mem(c, a1, 0x20);
             if c.bus.read32(FX_SPIN_ON) != 0 {
                 copy_mem(c, FX_SPIN_XF, a1, 0x20);
@@ -752,7 +743,7 @@ mod tests {
         // Rider_UpdateBoardLean: the same.
         fake_lean s00 OVERRIDE_0011FA10 f_0011fa10__generated |c| {
             let (a0, a1) = (reg32(c, A0), reg32(c, A1));
-            rec_words(c, &[3, a0, a1]);
+            rec_words(c, &[3, a0, tok(a1)]);
             rec_mem(c, a1, 0x20);
             if c.bus.read32(FX_LEAN_ON) != 0 {
                 copy_mem(c, FX_LEAN_XF, a1, 0x20);
@@ -762,7 +753,7 @@ mod tests {
         // RiderModel_ApplyPose: records the model and the four pose quadwords.
         fake_apply_pose s10 OVERRIDE_00310200 f_00310200__generated |c| {
             let (a0, a1) = (reg32(c, A0), reg32(c, A1));
-            rec_words(c, &[4, a0, a1]);
+            rec_words(c, &[4, a0, tok(a1)]);
             rec_mem(c, a1, 0x40);
             0
         }
@@ -776,7 +767,7 @@ mod tests {
         // Math_SinCos: a sine and a cosine that depend on the angle, written through a0 and a1.
         fake_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
             let (sin_at, cos_at, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
-            rec_words(c, &[6, f12, sin_at, cos_at]);
+            rec_words(c, &[6, f12, tok(sin_at), tok(cos_at)]);
             c.bus.write32(sin_at, 0x3e00_0000 | (f12 & 0xffff));
             c.bus.write32(cos_at, 0x3f40_0000 | ((f12 >> 3) & 0xffff));
             0
@@ -784,7 +775,7 @@ mod tests {
         // Rider_SolveLegIK: records the arguments, the weight and the whole target frame.
         fake_leg_ik s00 OVERRIDE_0011F3D8 f_0011f3d8__generated |c| {
             let (a0, a1, a2, f12) = (reg32(c, A0), reg32(c, A1), reg32(c, A2), c.f[12]);
-            rec_words(c, &[7, a0, a1, a2, f12]);
+            rec_words(c, &[7, a0, a1, tok(a2), f12]);
             rec_mem(c, a2, 0x50);
             0
         }

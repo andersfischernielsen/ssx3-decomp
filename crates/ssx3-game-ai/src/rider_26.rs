@@ -4,8 +4,8 @@
 //! The rider, the world, the stage and the entry list stay in guest RAM at their layout (other
 //! areas still read them), through the named offsets below. The two vectors the old body built
 //! in its frame (the matrix's translation row and the view-space product of the constant vector)
-//! live in a scratch frame of the old frame's size (`0x60`, below `sp`): `Rider_Place` takes
-//! pointers to them.
+//! are Rust values, lent to guest memory ([`ssx3_game_base::scratch::lend`]) only around
+//! `Rider_Place`, which takes pointers to them.
 //!
 //! Floats: the VU0 macro code (`mula`/`madda`/`madda`/`madd`: constant vector times the four
 //! matrix rows, lane by lane) goes through [`VuF32`] in the old order. `f12` is untouched until
@@ -21,10 +21,10 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{GATE_CONTROL, with_gate_control};
 use ssx3_game_base::race::{GameCamera, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
@@ -70,9 +70,9 @@ const CONST_VECTOR: u32 = 0x004f_f140;
 /// The matrix's translation row.
 const M_ROW3: u32 = 0x30;
 
-/// The scratch frame (the old frame's size): the translation row (`+0x00`) and the product
-/// (`+0x10`) `Rider_Place` reads through its pointers.
-const FRAME: u32 = 0x60;
+/// The lent block `Rider_Place` reads through its pointers: the translation row (`+0x00`) and
+/// the product (`+0x10`).
+const PLACE_BLOCK: u32 = 0x20;
 const F_POS: u32 = 0x00;
 const F_DIR: u32 = 0x10;
 
@@ -112,17 +112,6 @@ fn stage(c: &mut Cpu) -> u32 {
     rd32(c, world.wrapping_add(WORLD_STAGE))
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Rider_PlaceAtMatrix. ----------------------------------------------------------------------
 
 /// `void Rider_PlaceAtMatrix(cRider* self, const Matrix* m)` (0x1234d0): tell the replay about
@@ -133,57 +122,57 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// and the emitter and, when the index at `+0x870` is below 2, call slot 4 of the physics base
 /// of the stage's entry `index + 1` (`this` = base + delta, `a1` = the base).
 pub fn rider_place_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
-    framed(c, FRAME, |c, buf| {
-        let st = stage(c);
-        let key = read_rider(c, r, |x| x.ai_index) as u32;
-        let replay = c.read_object::<GameModule, _>(st, |g| g.replay);
-        gcall(c, REPLAY_ON_RIDER_RESET, [replay, key])?;
+    let st = stage(c);
+    let key = read_rider(c, r, |x| x.ai_index) as u32;
+    let replay = c.read_object::<GameModule, _>(st, |g| g.replay);
+    gcall(c, REPLAY_ON_RIDER_RESET, [replay, key])?;
 
-        // Position: the translation row as it is; direction: the constant vector times the rows.
-        let row3 = rdq(c, m.wrapping_add(M_ROW3));
+    // Position: the translation row as it is; direction: the constant vector times the rows.
+    let row3 = rdq(c, m.wrapping_add(M_ROW3));
+    let k = rdq(c, CONST_VECTOR);
+    let rows = [
+        rdq(c, m),
+        rdq(c, m.wrapping_add(0x10)),
+        rdq(c, m.wrapping_add(0x20)),
+        row3,
+    ];
+    let mut dir = [VuF32::ZERO; 4];
+    for (i, lane) in dir.iter_mut().enumerate() {
+        let acc = rows[0][i] * k[0];
+        let acc = VuF32::madd(acc, rows[1][i], k[1]);
+        let acc = VuF32::madd(acc, rows[2][i], k[2]);
+        *lane = VuF32::madd(acc, rows[3][i], k[3]);
+    }
+
+    let metrix = read_rider(c, r, |x| x.metrix);
+    gcall(c, METRIX_ON_RIDER_RESET, [metrix, 1])?;
+    gcall(c, RIDER_SET_MAIN_STATE, [r, MAIN_STATE])?;
+    gcall(c, RIDER_SET_SUB_STATE, [r, SUB_STATE_PLACE])?;
+    c.f[12] = 0;
+    lend(c, PLACE_BLOCK, |c, buf| {
         wrq(c, buf + F_POS, row3);
-        let k = rdq(c, CONST_VECTOR);
-        let rows = [
-            rdq(c, m),
-            rdq(c, m.wrapping_add(0x10)),
-            rdq(c, m.wrapping_add(0x20)),
-            row3,
-        ];
-        let mut dir = [VuF32::ZERO; 4];
-        for (i, lane) in dir.iter_mut().enumerate() {
-            let acc = rows[0][i] * k[0];
-            let acc = VuF32::madd(acc, rows[1][i], k[1]);
-            let acc = VuF32::madd(acc, rows[2][i], k[2]);
-            *lane = VuF32::madd(acc, rows[3][i], k[3]);
-        }
         wrq(c, buf + F_DIR, dir);
+        gcall(c, RIDER_PLACE, [r, buf + F_POS, buf + F_DIR, PLACE_MODE])
+    })?;
 
-        let metrix = read_rider(c, r, |x| x.metrix);
-        gcall(c, METRIX_ON_RIDER_RESET, [metrix, 1])?;
-        gcall(c, RIDER_SET_MAIN_STATE, [r, MAIN_STATE])?;
-        gcall(c, RIDER_SET_SUB_STATE, [r, SUB_STATE_PLACE])?;
-        c.f[12] = 0;
-        gcall(c, RIDER_PLACE, [r, buf + F_POS, buf + F_DIR, PLACE_MODE])?;
+    let fx = read_rider(c, r, |x| x.rider_handler);
+    with_gate_control(c, fx.wrapping_add(GATE_CONTROL), |g| g.gate_state = 2);
+    gcall(c, RIDER_SET_SUB_STATE, [r, SUB_STATE_DONE])?;
+    gcall(c, RIDER_STOP_TRANSITION, [r])?;
+    let fx = read_rider(c, r, |x| x.rider_handler);
+    gcall(c, RIDER_BASE_RESET_FX, [fx])?;
+    let emitter = read_rider(c, r, |x| x.attached_emitter_fx);
+    gcall(c, EMITTER_FX_RESET, [emitter])?;
 
-        let fx = read_rider(c, r, |x| x.rider_handler);
-        with_gate_control(c, fx.wrapping_add(GATE_CONTROL), |g| g.gate_state = 2);
-        gcall(c, RIDER_SET_SUB_STATE, [r, SUB_STATE_DONE])?;
-        gcall(c, RIDER_STOP_TRANSITION, [r])?;
-        let fx = read_rider(c, r, |x| x.rider_handler);
-        gcall(c, RIDER_BASE_RESET_FX, [fx])?;
-        let emitter = read_rider(c, r, |x| x.attached_emitter_fx);
-        gcall(c, EMITTER_FX_RESET, [emitter])?;
-
-        let index = read_rider(c, r, |x| x.view_index) as u32;
-        if index < 2 {
-            let st = stage(c);
-            let list = c.read_object::<GameModule, _>(st, |g| g.view_man);
-            let entry = view_camera(c, list, index);
-            let base = c.read_object::<GameCamera, _>(entry, |g| g.chase_controller);
-            gvcall(c, base, BASE_VTABLE, BASE_SLOT, &[base])?;
-        }
-        Ok(())
-    })
+    let index = read_rider(c, r, |x| x.view_index) as u32;
+    if index < 2 {
+        let st = stage(c);
+        let list = c.read_object::<GameModule, _>(st, |g| g.view_man);
+        let entry = view_camera(c, list, index);
+        let base = c.read_object::<GameCamera, _>(entry, |g| g.chase_controller);
+        gvcall(c, base, BASE_VTABLE, BASE_SLOT, &[base])?;
+    }
+    Ok(())
 }
 
 fn a_rider_place_at_matrix(c: &mut Cpu) {
@@ -205,6 +194,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::{Rider, rider_handler::GateControl, with_rider};
 
     // The offsets of typed fields, to fill the block.
@@ -265,6 +255,15 @@ mod tests {
         c.g[r][0] as u32
     }
 
+    /// A stack pointer (the two sides lay their buffers out differently) as one marker.
+    fn np(v: u32) -> u32 {
+        if (crate::difftest::SP.wrapping_sub(0x4000)..crate::difftest::SP).contains(&v) {
+            0x5757_0000
+        } else {
+            v
+        }
+    }
+
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:block)*) => {
             $(
@@ -311,7 +310,7 @@ mod tests {
             let (a0, a1, a2, a3, f12) =
                 (reg32(c, A0), reg32(c, A1), reg32(c, A2), reg32(c, A3), c.f[12]);
             // The vectors the pointers lead to are part of the argument.
-            let mut w = vec![5, a0, a1, a2, a3, f12];
+            let mut w = vec![5, a0, np(a1), np(a2), a3, f12];
             for i in 0..4 {
                 w.push(c.bus.read32(a1 + 4 * i));
             }

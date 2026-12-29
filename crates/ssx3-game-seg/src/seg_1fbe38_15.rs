@@ -6,20 +6,20 @@
 //! `intersect_info`). The static parameter templates, their guarded init flags and `.lit4` words,
 //! the gp-relative kind tables, the world-cache tag tables, the instance records, the active nodes
 //! and their v-tables, and `luno_gLunoNil` stay in guest RAM at their real addresses and layouts,
-//! reached through the named offsets below. Each factory copies its template into a stack scratch
-//! buffer of the old frame's size and fills the parameter block in place (the old argument loop
-//! writes the same guest stack buffer), and hands that buffer to the attach check, constructor or
-//! node-add call that reads it. Calls into code that is still register-level stay `call_full` calls
-//! by address with whole 64-bit argument lanes (same-unit calls included), and the node v-table
-//! queries use the slot's signed halfword `this` adjustment.
+//! reached through the named offsets below. Each factory copies its template into lent guest memory
+//! (`scratch::lend`, the parameter block's size) and fills the block in place, and hands that
+//! buffer to the attach check, constructor or node-add call that reads it; the career check reads
+//! its two words into Rust right after the fill. Calls into code that is still register-level stay
+//! `call_full` calls by address with whole 64-bit argument lanes (same-unit calls included), and
+//! the node v-table queries use the slot's signed halfword `this` adjustment.
 //!
 //! Floats: the argument loop's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`); all
 //! template constants are stored as their raw bit patterns and the `.lit4` words are read from
 //! guest memory. Not reproduced on purpose: cycle charges, guest stack frames and saved registers,
 //! stale argument registers for callees that ignore them, FPU scratch leftovers, and event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
-//! make an event due). A script argument index outside the stack block halts with a diagnostic
-//! instead of writing past the old buffer (unreached by fixtures and real script data). Kernel
+//! make an event due). A script argument index outside the block halts with a diagnostic
+//! instead of writing past it (unreached by fixtures and real script data). Kernel
 //! services: none. No function is held out of `TYPED`.
 
 use crate::abi::arg64;
@@ -30,6 +30,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::read_wscript_man;
 
@@ -118,19 +119,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -162,7 +150,7 @@ fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
 
 /// The factory parameter loop: each `(index, raw, kind)` record at `params` (16 bytes) stores
 /// its value into `block[index]` in guest RAM, converting with `cvt.s.w` when the type table
-/// expects a float and the record's kind differs. The old stack block is filled in place.
+/// expects a float and the record's kind differs. The lent block is filled in place.
 fn fill_args(c: &mut Cpu, table: u32, buf: u32, words: u32, count: u64, params: u64, head: u32) {
     if (count as i64) <= 0 {
         return;
@@ -209,22 +197,21 @@ fn move_node_query(c: &mut Cpu, node: u32) -> R<u64> {
 
 /// `Luno* WScriptFn_CareerCheck(out, n, params)` (0x307020, `ShowMessageIconFunc`): initialises the
 /// 12-byte message-icon defaults once (`gp+0x27d0` sets TitleId/MsgId to 0; the trailing byte is
-/// preserved), copies them into the stack block, applies the script arguments (type table at
+/// preserved), copies them into the lent block, applies the script arguments (type table at
 /// `gp+0xce0`), calls `canOpenMessageCenter(title, msg)`, stores `1` as the result type word at
 /// `out + 8`, registers `out` as an int Luno value (`LUNO_REGISTER_AS_INT`), writes `1` when the
 /// answer is non-zero else `0` at the registered slot, and returns the whole incoming `out`.
 pub fn wscript_fn_career_check(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        if rd32(c, gp.wrapping_add(CAREER_FLAG)) == 0 {
-            let byte = c.lbu(CAREER_TEMPLATE.wrapping_add(0x08));
-            c.sw(CAREER_TEMPLATE, 0);
-            c.sw(CAREER_TEMPLATE.wrapping_add(0x04), 0);
-            c.sb(CAREER_TEMPLATE.wrapping_add(0x08), byte);
-            c.sw(gp.wrapping_add(CAREER_FLAG), 1);
-        }
-        let buf = frame.wrapping_add(0x10);
+    if rd32(c, gp.wrapping_add(CAREER_FLAG)) == 0 {
+        let byte = c.lbu(CAREER_TEMPLATE.wrapping_add(0x08));
+        c.sw(CAREER_TEMPLATE, 0);
+        c.sw(CAREER_TEMPLATE.wrapping_add(0x04), 0);
+        c.sb(CAREER_TEMPLATE.wrapping_add(0x08), byte);
+        c.sw(gp.wrapping_add(CAREER_FLAG), 1);
+    }
+    let (title, msg) = lend(c, CAREER_BLOCK_WORDS * 4, |c, buf| -> R<(u32, u32)> {
         call_full(
             c,
             MEM_COPY,
@@ -248,26 +235,25 @@ pub fn wscript_fn_career_check(c: &mut Cpu, out_full: u64, count: u64, params: u
             params,
             CAREER_FILL_HEAD,
         );
-        let title = rd32(c, buf);
-        let msg = rd32(c, buf.wrapping_add(0x04));
-        let shown = call_full(
-            c,
-            CAN_OPEN_MESSAGE_CENTER,
-            [sx(title), sx(msg), 0, 0, 0, 0, 0, 0],
-        )?;
-        let answer = (shown != 0) as u32;
-        c.sw(out.wrapping_add(LUNO_TYPE_WORD), LUNO_TYPE_INT as u64);
-        let ptr = call_full(c, LUNO_REGISTER_AS_INT, [out_full, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(ptr as u32, answer as u64);
-        Ok(out_full)
-    })
+        Ok((rd32(c, buf), rd32(c, buf.wrapping_add(0x04))))
+    })?;
+    let shown = call_full(
+        c,
+        CAN_OPEN_MESSAGE_CENTER,
+        [sx(title), sx(msg), 0, 0, 0, 0, 0, 0],
+    )?;
+    let answer = (shown != 0) as u32;
+    c.sw(out.wrapping_add(LUNO_TYPE_WORD), LUNO_TYPE_INT as u64);
+    let ptr = call_full(c, LUNO_REGISTER_AS_INT, [out_full, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(ptr as u32, answer as u64);
+    Ok(out_full)
 }
 
 // --- WorldObjFactory_DeadFade (0x002fc5d8). ----------------------------------------------------
 
 /// `Luno* WorldObjFactory_DeadFade(out, n, params)` (0x2fc5d8, `MakeDeadFadeFunc`): initialises the
 /// 20-byte dead-fade template once (`gp+0x24f8`: InstId -1, Type 0, FadeTime 2.0f, ZVel 25.0f,
-/// trailing byte preserved), copies it into the stack block, applies the script arguments (type
+/// trailing byte preserved), copies it into the lent block, applies the script arguments (type
 /// table `0x00445fa0`), resolves the instance named by word 0 (`-1` the manager's current
 /// instance), checks an active node with `checkActiveNode(node, 0x16, block)`, and otherwise
 /// allocates a 0x3c-byte node (`0x004896d8`) and builds it with the constructor (fifth argument
@@ -275,18 +261,16 @@ pub fn wscript_fn_career_check(c: &mut Cpu, out_full: u64, count: u64, params: u
 pub fn world_obj_factory_dead_fade(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x90, |c, frame| {
-        if rd32(c, gp.wrapping_add(DEAD_FADE_FLAG)) == 0 {
-            let byte = c.lbu(DEAD_FADE_TEMPLATE.wrapping_add(0x10));
-            c.sw(DEAD_FADE_TEMPLATE, 0xffff_ffff);
-            c.sw(DEAD_FADE_TEMPLATE.wrapping_add(0x04), 0);
-            c.sw(DEAD_FADE_TEMPLATE.wrapping_add(0x08), 0x4000_0000);
-            c.sw(DEAD_FADE_TEMPLATE.wrapping_add(0x0c), 0x41c8_0000);
-            c.sb(DEAD_FADE_TEMPLATE.wrapping_add(0x10), byte);
-            c.sw(gp.wrapping_add(DEAD_FADE_FLAG), 1);
-        }
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, 0xffff_ffff);
+    if rd32(c, gp.wrapping_add(DEAD_FADE_FLAG)) == 0 {
+        let byte = c.lbu(DEAD_FADE_TEMPLATE.wrapping_add(0x10));
+        c.sw(DEAD_FADE_TEMPLATE, 0xffff_ffff);
+        c.sw(DEAD_FADE_TEMPLATE.wrapping_add(0x04), 0);
+        c.sw(DEAD_FADE_TEMPLATE.wrapping_add(0x08), 0x4000_0000);
+        c.sw(DEAD_FADE_TEMPLATE.wrapping_add(0x0c), 0x41c8_0000);
+        c.sb(DEAD_FADE_TEMPLATE.wrapping_add(0x10), byte);
+        c.sw(gp.wrapping_add(DEAD_FADE_FLAG), 1);
+    }
+    lend(c, DEAD_FADE_COPY_LEN, |c, buf| -> R<()> {
         call_full(
             c,
             MEM_COPY,
@@ -332,16 +316,17 @@ pub fn world_obj_factory_dead_fade(c: &mut Cpu, out_full: u64, count: u64, param
                 call_full(c, DEAD_FADE_CTOR, [mem, 1, sx(obj), sx(buf), 0, 0, 0, 0])?;
             }
         }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+        Ok(())
+    })?;
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WorldObjFactory_FlexBridge (0x002fcdc8). --------------------------------------------------
 
 /// `Luno* WorldObjFactory_FlexBridge(out, n, params)` (0x2fcdc8, `MakeFlexBridgeFunc`): initialises
 /// the 0x28-byte flex-bridge template once (`gp+0x2508`; the two 0.1f damp words come from the
-/// `.lit4` word at `gp-0x3390`, the trailing byte is preserved), copies it into the stack block,
+/// `.lit4` word at `gp-0x3390`, the trailing byte is preserved), copies it into the lent block,
 /// applies the script arguments (type table `0x00446038`), resolves the instance named by word 8
 /// (`-1` the manager's current instance), checks an active node with `checkActiveNode(node, 5,
 /// block)`, and otherwise allocates a 0xb0-byte node (`0x004896f8`) and builds it with the
@@ -354,24 +339,22 @@ pub fn world_obj_factory_flex_bridge(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0xa0, |c, frame| {
-        if rd32(c, gp.wrapping_add(FLEX_BRIDGE_FLAG)) == 0 {
-            let byte = c.lbu(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x24));
-            let damp = rd32(c, gp.wrapping_sub(FLEX_BRIDGE_LIT_DAMP));
-            c.sw(FLEX_BRIDGE_TEMPLATE, 0x43fa_0000);
-            c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x04), 0x3f80_0000);
-            c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x08), 0x4516_0000);
-            c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x0c), damp as u64);
-            c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x10), damp as u64);
-            c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x14), 0x4120_0000);
-            c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x18), 0);
-            c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x1c), 0x10);
-            c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x20), 0xffff_ffff);
-            c.sb(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x24), byte);
-            c.sw(gp.wrapping_add(FLEX_BRIDGE_FLAG), 1);
-        }
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf.wrapping_add(FLEX_BRIDGE_ID_OFFSET), 0xffff_ffff);
+    if rd32(c, gp.wrapping_add(FLEX_BRIDGE_FLAG)) == 0 {
+        let byte = c.lbu(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x24));
+        let damp = rd32(c, gp.wrapping_sub(FLEX_BRIDGE_LIT_DAMP));
+        c.sw(FLEX_BRIDGE_TEMPLATE, 0x43fa_0000);
+        c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x04), 0x3f80_0000);
+        c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x08), 0x4516_0000);
+        c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x0c), damp as u64);
+        c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x10), damp as u64);
+        c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x14), 0x4120_0000);
+        c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x18), 0);
+        c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x1c), 0x10);
+        c.sw(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x20), 0xffff_ffff);
+        c.sb(FLEX_BRIDGE_TEMPLATE.wrapping_add(0x24), byte);
+        c.sw(gp.wrapping_add(FLEX_BRIDGE_FLAG), 1);
+    }
+    lend(c, FLEX_BRIDGE_COPY_LEN, |c, buf| -> R<()> {
         call_full(
             c,
             MEM_COPY,
@@ -426,16 +409,17 @@ pub fn world_obj_factory_flex_bridge(
                 call_full(c, FLEX_BRIDGE_CTOR, [mem, 1, sx(obj), sx(buf), 0, 0, 0, 0])?;
             }
         }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+        Ok(())
+    })?;
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_AddRollerModifier (0x002fd250). ------------------------------------------------
 
 /// `Luno* WScriptFn_AddRollerModifier(out, n, params)` (0x2fd250, `AddRollerFunc`): initialises
 /// the 20-byte roller template once (`gp+0x2510`: InstId -1, Mass 1.0f, Elast from the `.lit4`
-/// word at `gp-0x3388`, Friction 0.5f, trailing byte preserved), copies it into the stack block,
+/// word at `gp-0x3388`, Friction 0.5f, trailing byte preserved), copies it into the lent block,
 /// applies the script arguments (type table `0x004460a0`), resolves the instance named by word 0
 /// (`-1` the manager's current instance), and when that instance's active node answers
 /// `isMoveNode()` non-zero calls `cMoveNode_addRoller(node, block, *(manager+0x298),
@@ -448,19 +432,17 @@ pub fn wscript_fn_add_roller_modifier(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x80, |c, frame| {
-        if rd32(c, gp.wrapping_add(ROLLER_FLAG)) == 0 {
-            let byte = c.lbu(ROLLER_TEMPLATE.wrapping_add(0x10));
-            let elast = rd32(c, gp.wrapping_sub(ROLLER_LIT_ELAST));
-            c.sw(ROLLER_TEMPLATE, 0xffff_ffff);
-            c.sw(ROLLER_TEMPLATE.wrapping_add(0x04), 0x3f80_0000);
-            c.sw(ROLLER_TEMPLATE.wrapping_add(0x08), elast as u64);
-            c.sw(ROLLER_TEMPLATE.wrapping_add(0x0c), 0x3f00_0000);
-            c.sb(ROLLER_TEMPLATE.wrapping_add(0x10), byte);
-            c.sw(gp.wrapping_add(ROLLER_FLAG), 1);
-        }
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, 0xffff_ffff);
+    if rd32(c, gp.wrapping_add(ROLLER_FLAG)) == 0 {
+        let byte = c.lbu(ROLLER_TEMPLATE.wrapping_add(0x10));
+        let elast = rd32(c, gp.wrapping_sub(ROLLER_LIT_ELAST));
+        c.sw(ROLLER_TEMPLATE, 0xffff_ffff);
+        c.sw(ROLLER_TEMPLATE.wrapping_add(0x04), 0x3f80_0000);
+        c.sw(ROLLER_TEMPLATE.wrapping_add(0x08), elast as u64);
+        c.sw(ROLLER_TEMPLATE.wrapping_add(0x0c), 0x3f00_0000);
+        c.sb(ROLLER_TEMPLATE.wrapping_add(0x10), byte);
+        c.sw(gp.wrapping_add(ROLLER_FLAG), 1);
+    }
+    lend(c, ROLLER_COPY_LEN, |c, buf| -> R<()> {
         call_full(
             c,
             MEM_COPY,
@@ -500,9 +482,10 @@ pub fn wscript_fn_add_roller_modifier(
                 )?;
             }
         }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+        Ok(())
+    })?;
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_AddMultiSplineModifier (0x002fe0c0). --------------------------------------------
@@ -510,7 +493,7 @@ pub fn wscript_fn_add_roller_modifier(
 /// `Luno* WScriptFn_AddMultiSplineModifier(out, n, params)` (0x2fe0c0, `AddMultiSplineFunc`):
 /// initialises the 0x34-byte multi-spline template once (`gp+0x2528`: InstId/SplineId -1,
 /// Orient 3, Speed 20.0f, Heading/StartDistance 0, ColourA 1.0f, ColourR/G/B 0, DrawSpline 1,
-/// NumModels 2, trailing byte preserved), copies it into the stack block, applies the script
+/// NumModels 2, trailing byte preserved), copies it into the lent block, applies the script
 /// arguments (type table `0x00446208`), resolves the instance named by word 0 (`-1` the
 /// manager's current instance), and when word 1 is not `-1` and the active node answers
 /// `isMoveNode()` non-zero calls `cMoveNode_addSpline(node, block)`. Copies `luno_gLunoNil` to
@@ -523,27 +506,24 @@ pub fn wscript_add_multi_spline_modifier(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0xa0, |c, frame| {
-        if rd32(c, gp.wrapping_add(MULTI_FLAG)) == 0 {
-            let byte = c.lbu(MULTI_TEMPLATE.wrapping_add(0x30));
-            c.sw(MULTI_TEMPLATE, 0xffff_ffff);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x04), 0xffff_ffff);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x08), 3);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x0c), 0x41a0_0000);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x10), 0);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x14), 0);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x18), 0x3f80_0000);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x1c), 0);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x20), 0);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x24), 0);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x28), 1);
-            c.sw(MULTI_TEMPLATE.wrapping_add(0x2c), 2);
-            c.sb(MULTI_TEMPLATE.wrapping_add(0x30), byte);
-            c.sw(gp.wrapping_add(MULTI_FLAG), 1);
-        }
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, 0xffff_ffff);
-        c.sw(buf.wrapping_add(0x04), 0xffff_ffff);
+    if rd32(c, gp.wrapping_add(MULTI_FLAG)) == 0 {
+        let byte = c.lbu(MULTI_TEMPLATE.wrapping_add(0x30));
+        c.sw(MULTI_TEMPLATE, 0xffff_ffff);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x04), 0xffff_ffff);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x08), 3);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x0c), 0x41a0_0000);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x10), 0);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x14), 0);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x18), 0x3f80_0000);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x1c), 0);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x20), 0);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x24), 0);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x28), 1);
+        c.sw(MULTI_TEMPLATE.wrapping_add(0x2c), 2);
+        c.sb(MULTI_TEMPLATE.wrapping_add(0x30), byte);
+        c.sw(gp.wrapping_add(MULTI_FLAG), 1);
+    }
+    lend(c, MULTI_COPY_LEN, |c, buf| -> R<()> {
         call_full(
             c,
             MEM_COPY,
@@ -579,9 +559,10 @@ pub fn wscript_add_multi_spline_modifier(
                 }
             }
         }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+        Ok(())
+    })?;
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

@@ -36,7 +36,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_LOCAL_POS, MODEL_LOCAL_ROT, set_local_pose_entry};
@@ -46,6 +46,7 @@ use ssx3_game_animation::animsequencer::{
 use ssx3_game_base::anim::{read_database, with_anim, with_database};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::profile_bolts::bolt_slot;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::wscript_state::{
     WScriptMan, process_list_head, process_next, read_mission_part, with_wscript_man,
 };
@@ -143,21 +144,6 @@ fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -
 /// `StrHash` of a constant string at `address`.
 fn hash_of(c: &mut Cpu, address: u32) -> R<u64> {
     call(c, STR_HASH, &[address as u64])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's buffer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-/// Keep the sum of all scratch of one function under `0xe00` bytes (the boundary oracle
-/// compares RAM below that window).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
@@ -494,7 +480,7 @@ pub fn rider_preview_setup_model(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, ANIM_EVALUATE_POSE, &[anim_now, 0])?;
     let model = rd(c, this, P_MODEL);
     let a2 = c.ld(POSE_IDENTITY_B);
-    with_stack(c, 0x40, |c, buffer| {
+    lend(c, 0x40, |c, buffer| {
         let first = c.bus.read128(POSE_IDENTITY_A);
         let second = c.bus.read128(POSE_IDENTITY_B);
         c.bus.write128(buffer, first);
@@ -522,7 +508,7 @@ pub fn rider_preview_apply_transform(c: &mut Cpu, this: u64) -> R<u64> {
         let first = c.bus.read128(at(this, P_POSE));
         let second = c.bus.read128(at(this, P_POSE + 0x10));
         let model = rd(c, this, P_MODEL);
-        with_stack(c, 0x40, |c, buffer| {
+        lend(c, 0x40, |c, buffer| {
             c.bus.write128(buffer, first);
             c.bus.write128(buffer + 0x10, second);
             c.bus.write128(buffer + 0x20, first);
@@ -568,7 +554,7 @@ pub fn rider_preview_apply_transform(c: &mut Cpu, this: u64) -> R<u64> {
         let model_now = rd(c, this, P_MODEL);
         let table_b = sx(read_model(c, model_now as u32, |m| m.local_rot));
         let model = rd(c, this, P_MODEL);
-        with_stack(c, 0x40, |c, buffer| {
+        lend(c, 0x40, |c, buffer| {
             for (i, quad) in quads.into_iter().enumerate() {
                 c.bus.write128(buffer + 0x10 * i as u32, quad);
             }
@@ -1136,7 +1122,7 @@ fn bolt_texture_name_value(
 /// Lends `text` (a file name with its NUL) in a 0x100-byte buffer for one call: the old frame's
 /// buffer size.
 fn with_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    with_stack(c, 0x100, |c, buffer| {
+    lend(c, 0x100, |c, buffer| {
         for (i, &byte) in text.iter().enumerate() {
             c.sb(buffer.wrapping_add(i as u32), byte as u64);
         }
@@ -1306,7 +1292,7 @@ pub fn rider_preview_load_shape_textures(
         let tag = c.lw(at(pkg, PKG_ENTRY_TAG + 8 * index)) as u32;
         let mut name = [0u8; 8];
         name[..4].copy_from_slice(&tag.to_le_bytes());
-        with_stack(c, 8, |c, buffer| {
+        lend(c, 8, |c, buffer| -> R<()> {
             for (i, &byte) in name.iter().enumerate() {
                 c.sb(buffer.wrapping_add(i as u32), byte as u64);
             }
@@ -1420,7 +1406,7 @@ fn poll_model_slot(
     model_slot: u64,
 ) -> R<()> {
     // The reader: buffer, header, model records, second section (`MdfFile`, 16 bytes).
-    with_stack(c, 0x10, |c, reader| {
+    lend(c, 0x10, |c, reader| {
         mdf_file_ctor(c, reader);
         let character = rd(c, this, P_CHAR);
         let data = call(c, BOLT_FILE_GET_DATA, &[owner, character, model_slot])?;
@@ -1625,7 +1611,7 @@ pub fn rider_preview_render(c: &mut Cpu, this: u64) -> R<u64> {
     // `GrMan->SetLights(&lights, 1)`: the set is lent to the virtual call.
     let gfx = gpw(c, GP_GFX);
     let (receiver, target) = vslot(c, gfx, GFX_VTABLE, GFX_SLOT_SET_LIGHTS);
-    with_stack(c, IRRADIANCE_SIZE, |c, buffer| {
+    lend(c, IRRADIANCE_SIZE, |c, buffer| {
         write_irradiance(c, buffer, &lights);
         call(c, target, &[receiver, buffer as u64, 1, gfx])
     })?;
@@ -2001,7 +1987,7 @@ pub fn fe_module_enter(c: &mut Cpu, this: u64) -> R<u64> {
         c.sw(address, 0);
     }
     let gfx = gpw(c, GP_GFX);
-    with_stack(c, 0x10, |c, vector| {
+    lend(c, 0x10, |c, vector| {
         for word in 0..3 {
             c.sw(vector + 4 * word, 0);
         }
@@ -3014,7 +3000,7 @@ fn top_times_animations(c: &mut Cpu, this: u64, number: i32) -> R<u64> {
     let mut v0 = 0;
     for prefix in ["", "name", "with", "time"] {
         let text = format!("{prefix}0{number}");
-        v0 = with_stack(c, 0x20, |c, buffer| {
+        v0 = lend(c, 0x20, |c, buffer| {
             for (i, &byte) in text.as_bytes().iter().enumerate() {
                 c.sb(buffer + i as u32, byte as u64);
             }
@@ -3040,7 +3026,7 @@ pub fn load_hint_transition_in(c: &mut Cpu, this: u64) -> R<u64> {
     if widget != 0 {
         let percent = FpuF32(c.lw(at(progress, 0x38)) as u32).to_i32();
         let text = format!("{percent:>3}%");
-        with_stack(c, 0x20, |c, buffer| {
+        lend(c, 0x20, |c, buffer| {
             for (i, unit) in text.encode_utf16().chain([0]).enumerate() {
                 c.sh(buffer + 2 * i as u32, unit as u64);
             }
@@ -3070,7 +3056,7 @@ pub fn rewards_room_set_count_text(c: &mut Cpu, this: u64, kind: u64, widget: u6
         &[interface, player, rewards, kind],
     )?;
     let text = format!("{} / {}", unlocked as u32 as i32, total as u32 as i32);
-    with_stack(c, 0x40, |c, buffer| {
+    lend(c, 0x40, |c, buffer| {
         for (i, byte) in text.bytes().chain([0]).enumerate() {
             c.sb(buffer + i as u32, byte as u64);
         }

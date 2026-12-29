@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{read_air_predictor, read_rider};
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -163,18 +164,6 @@ fn call_words(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `size` bytes below `sp`; restore `sp` on success.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// `mCurTrickPower[index]` as float bits: the guest word at the same address past the array.
@@ -643,50 +632,49 @@ pub fn ssx_audio_system_calc_edge_loop_group2(
     edge_loop_group2(c, this64 as u32, rider64 as u32, &mut out)
 }
 
-/// The stack frame of the original, which it opens before anything else.
-const EDGE_LOOP_FRAME: u32 = 0x90;
+/// The curve lent to `Audio_EvalCurve5` (0x28 bytes).
+const EDGE_CURVE_BYTES: u32 = 0x30;
 
-/// The body of [`ssx_audio_system_calc_edge_loop_group2`] over either kind of output,
-/// in its own stack frame.
+/// The body of [`ssx_audio_system_calc_edge_loop_group2`] over either kind of output.
 pub(crate) fn edge_loop_group2(
     c: &mut Cpu,
     this: u32,
     rider: u32,
     out: &mut LoopOutput<'_>,
 ) -> R<()> {
-    with_stack(c, EDGE_LOOP_FRAME, |c, frame| {
-        let base = rider.wrapping_add(RIDER_CONTROLLER);
-        let (speed, f754, f750) = read_rider(c, rider, |x| {
-            (
-                FpuF32::from_f32(x.audio_pressure),
-                FpuF32::from_f32(x.audio_edging),
-                FpuF32::from_f32(x.audio_braking),
-            )
-        });
-        let vt = rd32(c, base);
-        let delta = c.lh(vt.wrapping_add(CONTROLLER_AI_INDEX_SLOT)) as u32;
-        let target = rd32(c, vt.wrapping_add(CONTROLLER_AI_INDEX_SLOT + 4));
-        let level_sum = f754 + f750;
-        let adj = base.wrapping_add(delta);
-        let [volume64, pitch64] = out.pointers();
-        let index64 = call_words(c, target, &[sx(adj), sx(base), volume64, pitch64])?;
-        let index = index64 as u32;
-        let gp = gp32(c);
-        let threshold = FpuF32(c.bus.read32(gp.wrapping_sub(EDGE_DEADZONE_GP)));
-        let prev = FpuF32(carve_edging_bits(c, this, index));
-        let diff = prev - level_sum;
-        let abs_diff = diff.abs();
-        let mut level = level_sum;
-        if threshold.lt(abs_diff) {
-            if level.lt(prev) {
-                level = prev - diff * F_HALF;
-            } else if prev.lt(level) {
-                level = prev + (level - prev) * F_EIGHTH;
-            }
+    let base = rider.wrapping_add(RIDER_CONTROLLER);
+    let (speed, f754, f750) = read_rider(c, rider, |x| {
+        (
+            FpuF32::from_f32(x.audio_pressure),
+            FpuF32::from_f32(x.audio_edging),
+            FpuF32::from_f32(x.audio_braking),
+        )
+    });
+    let vt = rd32(c, base);
+    let delta = c.lh(vt.wrapping_add(CONTROLLER_AI_INDEX_SLOT)) as u32;
+    let target = rd32(c, vt.wrapping_add(CONTROLLER_AI_INDEX_SLOT + 4));
+    let level_sum = f754 + f750;
+    let adj = base.wrapping_add(delta);
+    let [volume64, pitch64] = out.pointers();
+    let index64 = call_words(c, target, &[sx(adj), sx(base), volume64, pitch64])?;
+    let index = index64 as u32;
+    let gp = gp32(c);
+    let threshold = FpuF32(c.bus.read32(gp.wrapping_sub(EDGE_DEADZONE_GP)));
+    let prev = FpuF32(carve_edging_bits(c, this, index));
+    let diff = prev - level_sum;
+    let abs_diff = diff.abs();
+    let mut level = level_sum;
+    if threshold.lt(abs_diff) {
+        if level.lt(prev) {
+            level = prev - diff * F_HALF;
+        } else if prev.lt(level) {
+            level = prev + (level - prev) * F_EIGHTH;
         }
-        set_carve_edging_bits(c, this, index, level.0);
-        c.f[12] = speed.0;
-        out.set_volume(c, 0x7f);
+    }
+    set_carve_edging_bits(c, this, index, level.0);
+    c.f[12] = speed.0;
+    out.set_volume(c, 0x7f);
+    scratch::lend(c, EDGE_CURVE_BYTES, |c, frame| -> R<()> {
         // The old unaligned ldl/ldr then sdl/sdr copies of the 40-byte curve table.
         for i in 0..5u32 {
             let off = i.wrapping_mul(8);
@@ -698,20 +686,21 @@ pub(crate) fn edge_loop_group2(
             );
         }
         call_words(c, AUDIO_EVAL_CURVE5, &[sx(frame)])?;
-        let curve = FpuF32(c.f[0]);
-        let gp = gp32(c);
-        let speed_threshold = FpuF32(c.bus.read32(gp.wrapping_sub(EDGE_SPEED_GP)));
-        let scaled = curve * F_4096;
-        out.set_pitch(c, scaled.to_i32() as u32);
-        let speed_low = read_rider(c, rider, |x| FpuF32::from_f32(x.audio_speed));
-        if speed_low.lt(speed_threshold) {
-            let vol_bits = out.volume(c);
-            let vol_f = FpuF32::from_i32(vol_bits as i32);
-            let result = (vol_f * speed_low) * F_TEN;
-            out.set_volume(c, result.to_i32() as u32);
-        }
         Ok(())
-    })
+    })?;
+    let curve = FpuF32(c.f[0]);
+    let gp = gp32(c);
+    let speed_threshold = FpuF32(c.bus.read32(gp.wrapping_sub(EDGE_SPEED_GP)));
+    let scaled = curve * F_4096;
+    out.set_pitch(c, scaled.to_i32() as u32);
+    let speed_low = read_rider(c, rider, |x| FpuF32::from_f32(x.audio_speed));
+    if speed_low.lt(speed_threshold) {
+        let vol_bits = out.volume(c);
+        let vol_f = FpuF32::from_i32(vol_bits as i32);
+        let result = (vol_f * speed_low) * F_TEN;
+        out.set_volume(c, result.to_i32() as u32);
+    }
+    Ok(())
 }
 
 // --- SSXAudioSystem_ClearRiderAirFlags. --------------------------------------------------------

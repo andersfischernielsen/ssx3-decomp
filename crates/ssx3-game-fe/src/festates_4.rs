@@ -23,6 +23,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::read_texture_element;
 
 type R<T> = Result<T, Unwound>;
@@ -109,19 +110,6 @@ fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -
     full[0] = receiver;
     full[1..=args.len()].copy_from_slice(args);
     call(c, target, &full[..=args.len()])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's buffer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// A float word at `base + field` (`lwc1`).
@@ -1512,7 +1500,7 @@ pub fn reward_gallery_posters_v26(c: &mut Cpu, this: u64, index: u64) -> R<u64> 
     let slot = addi(this, ((index as u32) << 2) as i32);
     let item = rd(c, slot, 0xa28);
     let source = rd(c, item, 8);
-    with_stack(c, 0x10, |c, name| {
+    lend(c, 0x10, |c, name| -> R<_> {
         call(c, STRNCPY, &[name as u64, source, 4])?;
         c.sb(name.wrapping_add(4), 0);
         call(c, GALLERY_FIND_TEXTURE_BY_NAME, &[this, name as u64])
@@ -1709,7 +1697,7 @@ pub fn ov_screen_race_pre_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, 
     let interface = call(c, BE_GET_INTERFACE, &[library, 1])?;
     let library = call(c, BE_GET_INSTANCE, &[])?;
     call(c, BE_GET_INTERFACE, &[library, 0])?;
-    with_stack(c, 0x20, |c, text| {
+    lend(c, 0x20, |c, text| -> R<_> {
         let rank = call(c, RACE_INTERFACE_RANK_NAME, &[interface, 0])?;
         call(
             c,
@@ -1901,7 +1889,7 @@ pub fn hud_layout_icon_text(c: &mut Cpu, this: u64) -> R<u64> {
     let mut cursor = addi(this, 0x4c);
     // A segment's text is measured through the font into a rect the caller never reads.
     let measure = |c: &mut Cpu, font: u64, text: u64, flag: u64| -> R<(FpuF32, u64)> {
-        with_stack(c, 0x10, |c, rect| {
+        lend(c, 0x10, |c, rect| -> R<_> {
             let [x, y] = font_scale_of(c, font);
             c.f[12] = x.0;
             c.f[13] = y.0;
@@ -1936,7 +1924,7 @@ pub fn hud_layout_icon_text(c: &mut Cpu, this: u64) -> R<u64> {
                 }
                 name.push(0);
                 let after = addi(cursor, 2);
-                let hash = with_stack(c, name.len() as u32, |c, buffer| {
+                let hash = lend(c, name.len() as u32, |c, buffer| -> R<_> {
                     for (k, byte) in name.iter().enumerate() {
                         c.sb(buffer.wrapping_add(k as u32), *byte as u64);
                     }
@@ -2033,7 +2021,7 @@ pub fn hud_draw_rect(c: &mut Cpu, _a0: u64, pos: u64, size: u64, scale: u64, col
     let y0 = fl(c, pos, 4);
     let x2 = x0 + width;
     let y2 = y0 + height;
-    with_stack(c, 4 * HUD_VERTEX_SIZE, |c, vertices| {
+    lend(c, 4 * HUD_VERTEX_SIZE, |c, vertices| -> R<_> {
         let corners = [(x0, y0), (x2, y0), (x0, y2), (x2, y2)];
         for (index, (x, y)) in corners.into_iter().enumerate() {
             let base = vertices.wrapping_add(HUD_VERTEX_SIZE * index as u32);
@@ -2135,30 +2123,34 @@ pub fn hud_draw_panel_segment(
     let words = [scaled(c, 0), scaled(c, 4), scaled(c, 8), scaled(c, 0xc)];
     let origin = (fl(c, pos, 0), fl(c, pos, 4));
     let vertices = panel_segment_vertices(words, origin, size, texture);
-    with_stack(c, vertices.len() as u32 * HUD_VERTEX_SIZE, |c, buffer| {
-        for (index, vertex) in vertices.iter().enumerate() {
-            let base = buffer.wrapping_add(HUD_VERTEX_SIZE * index as u32);
-            fw_at(c, base, vertex.u);
-            fw_at(c, base.wrapping_add(4), vertex.v);
-            fw_at(c, base.wrapping_add(8), FpuF32::ONE);
-            c.sw(base.wrapping_add(0x1c), vertex.colour[0]);
-            c.sw(base.wrapping_add(0x10), vertex.colour[1]);
-            c.sw(base.wrapping_add(0x14), vertex.colour[2]);
-            c.sw(base.wrapping_add(0x18), vertex.colour[3]);
-            fw_at(c, base.wrapping_add(0x20), vertex.x);
-            fw_at(c, base.wrapping_add(0x24), vertex.y);
-            c.sw(base.wrapping_add(0x28), 0);
-            fw_at(c, base.wrapping_add(0x2c), FpuF32::ONE);
-        }
-        let owner = gpw(c, GP_TEXTURE_OWNER);
-        vcall(
-            c,
-            owner,
-            0x10d8,
-            GRAPHICS_DRAW_SLOT,
-            &[vertices.len() as u64, buffer as u64, 0],
-        )
-    })
+    lend(
+        c,
+        vertices.len() as u32 * HUD_VERTEX_SIZE,
+        |c, buffer| -> R<_> {
+            for (index, vertex) in vertices.iter().enumerate() {
+                let base = buffer.wrapping_add(HUD_VERTEX_SIZE * index as u32);
+                fw_at(c, base, vertex.u);
+                fw_at(c, base.wrapping_add(4), vertex.v);
+                fw_at(c, base.wrapping_add(8), FpuF32::ONE);
+                c.sw(base.wrapping_add(0x1c), vertex.colour[0]);
+                c.sw(base.wrapping_add(0x10), vertex.colour[1]);
+                c.sw(base.wrapping_add(0x14), vertex.colour[2]);
+                c.sw(base.wrapping_add(0x18), vertex.colour[3]);
+                fw_at(c, base.wrapping_add(0x20), vertex.x);
+                fw_at(c, base.wrapping_add(0x24), vertex.y);
+                c.sw(base.wrapping_add(0x28), 0);
+                fw_at(c, base.wrapping_add(0x2c), FpuF32::ONE);
+            }
+            let owner = gpw(c, GP_TEXTURE_OWNER);
+            vcall(
+                c,
+                owner,
+                0x10d8,
+                GRAPHICS_DRAW_SLOT,
+                &[vertices.len() as u64, buffer as u64, 0],
+            )
+        },
+    )
 }
 
 /// The register-level entry: `a1` the colour, `a2` the position, `f12..f17` the size and the
@@ -2527,7 +2519,7 @@ pub mod hud_draw {
     /// Draw `text` (lent in scratch for the call) with the HUD font at `at_xy`.
     fn draw_text_line(c: &mut Cpu, hud: u64, at_xy: [FpuF32; 2], text: &[u8]) -> R<()> {
         let bytes = (text.len() as u32 + 16) & !15;
-        with_stack(c, bytes, |c, buffer| {
+        lend(c, bytes, |c, buffer| -> R<_> {
             for (i, byte) in text.iter().enumerate() {
                 c.sb(buffer.wrapping_add(i as u32), *byte as u64);
             }
@@ -2767,7 +2759,7 @@ pub mod hud_draw {
         scale: [FpuF32; 2],
         colour: [FpuF32; 4],
     ) -> R<()> {
-        with_stack(c, 0x40, |c, buffer| {
+        lend(c, 0x40, |c, buffer| -> R<_> {
             put_floats(c, buffer, &position);
             put_floats(c, buffer + 0x10, &size);
             put_floats(c, buffer + 0x20, &scale);
@@ -2889,7 +2881,7 @@ pub mod hud_draw {
     fn draw_strip(c: &mut Cpu, texture_rect: [FpuF32; 4], corners: [FpuF32; 4]) -> R<()> {
         let [u0, v0, u1, v1] = texture_rect;
         let [x0, y0, x1, y1] = corners;
-        with_stack(c, 0xc0, |c, buffer| {
+        lend(c, 0xc0, |c, buffer| -> R<_> {
             let vertices = [
                 (u0, v0, x0, y0),
                 (u1, v0, x1, y0),
@@ -3101,7 +3093,7 @@ pub mod hud_draw {
         set_draw_layer(c, layer);
         let align_x = c.lb(at(data, 0xaf4));
         let align_y = c.lb(at(data, 0xaf5));
-        with_stack(c, 0x40, |c, buffer| {
+        lend(c, 0x40, |c, buffer| -> R<_> {
             put_floats(c, buffer, &position);
             put_floats(c, buffer + 0x10, &scale);
             put_floats(c, buffer + 0x20, &colour);

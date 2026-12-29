@@ -34,6 +34,7 @@ use crate::waits::{At, MAX_WAIT, pass};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Time};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -238,16 +239,8 @@ pub fn libmpeg_get_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<u32> {
 
 // --- 2. libmpeg_GetHeader (0x00407520). --------------------------------------------------------
 
-/// Run `f` with `bytes` of scratch below `sp` at `base`; restore `sp` on success (an unwinding
-/// callee leaves the frame open, as the old bodies' early `return` does).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
-}
+/// The stamp event block lent to the callback chain: `{op, pad, l1, l2}`.
+const STAMP_EVENT_BYTES: u32 = 0x18;
 
 /// `int libmpeg_GetHeader(MpegDec* d)` (0x407520): scan start codes and parse each header: the
 /// sequence header (0x1b3), the group of pictures (0x1b8) and, on 0x100, the picture header
@@ -269,23 +262,17 @@ pub fn libmpeg_get_header(c: &mut Cpu, dec_full: u64) -> R<u64> {
             }
             0x100 => {
                 let _ = call_full(c, LIBMPEG_PICTURE_HEADER, [dec_full, 0, 0, 0, 0, 0, 0, 0])?;
-                with_stack(c, 0xa0, |c, ev| {
-                    let ev_full = c.g[SP][0];
-                    let cb = c.lw(dec.wrapping_add(MPEG_HANDLE));
+                let cb = c.lw(dec.wrapping_add(MPEG_HANDLE));
+                let (l2, l1) = lend(c, STAMP_EVENT_BYTES, |c, ev| -> R<(u64, u64)> {
                     c.sw(ev, STAMP_EVENT_OP);
                     c.sd(ev.wrapping_add(0x10), u64::MAX);
                     c.sd(ev.wrapping_add(8), u64::MAX);
-                    let _ = call_full(
-                        c,
-                        LIBMPEG_DISPATCH_CALLBACK,
-                        [cb, ev_full, 0, 0, 0, 0, 0, 0],
-                    )?;
-                    let l2 = c.ld(ev.wrapping_add(0x10));
-                    let l1 = c.ld(ev.wrapping_add(8));
-                    c.sd(dec.wrapping_add(MPEG_STAMP_L2), l2);
-                    c.sd(dec.wrapping_add(MPEG_STAMP_L1), l1);
-                    Ok(())
+                    let _ =
+                        call_full(c, LIBMPEG_DISPATCH_CALLBACK, [cb, sx(ev), 0, 0, 0, 0, 0, 0])?;
+                    Ok((c.ld(ev.wrapping_add(0x10)), c.ld(ev.wrapping_add(8))))
                 })?;
+                c.sd(dec.wrapping_add(MPEG_STAMP_L2), l2);
+                c.sd(dec.wrapping_add(MPEG_STAMP_L1), l1);
                 return Ok(c.lw(dec.wrapping_add(MPEG_PICTURE_CODING_TYPE)));
             }
             0x1b7 => return Ok(0),

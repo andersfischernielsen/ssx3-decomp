@@ -157,7 +157,7 @@ fn render(c: &mut Cpu, engine: u64) -> Flow {
 
 fn a_render(c: &mut Cpu) {
     let engine = arg64(c, 0);
-    enter(c, 0x20, |c| render(c, engine));
+    enter(c, |c| render(c, engine));
 }
 
 #[cfg(test)]

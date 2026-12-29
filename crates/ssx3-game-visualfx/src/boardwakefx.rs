@@ -7,8 +7,8 @@
 //! layouts, reached through the named offsets below. Calls into code that is still register-level
 //! go through `call_full` by address with whole 64-bit argument lanes, so the call logs match the
 //! generated bodies'. The wake update's four internal scratch vectors (`up`, `chosen cross`,
-//! `quad` and `pos`) are Rust values; the old frame-sized `with_stack` buffer holds only the two
-//! vectors that the `AdvanceRing`/`BuildTrail` calls receive by pointer (same offsets). The wake
+//! `quad` and `pos`) are Rust values; only the two vectors that the `AdvanceRing`/`BuildTrail`
+//! calls receive by pointer are lent (`scratch::lend`) for each call. The wake
 //! lines are typed (`fx_buffers::WakeLines`: age, width, direction, points); the strip rows
 //! are the typed `WakeVerts` vertices, reached through `with_wake_vertex`.
 //!
@@ -33,6 +33,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::rider_handler::{read_board_wake_fx, with_board_wake_fx};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::wake::with_wake_vertex;
 
@@ -102,9 +103,10 @@ const RACE_SCALE: u32 = 0x4c;
 #[cfg(test)]
 const RACE_HAS_GRIND: u32 = 0x84;
 
-const FRAME_QUAD: u32 = 0x20;
-const FRAME_POS: u32 = 0x50;
-const FRAME_SIZE: u32 = 0x170;
+/// The two vectors lent to `BuildTrail`: position and direction.
+const LENT_POS: u32 = 0x00;
+const LENT_QUAD: u32 = 0x10;
+const LENT_VECTORS: u32 = 0x20;
 
 const K_ONE: u32 = 0x3f80_0000;
 const K_NEG_ONE: u32 = 0xbf80_0000;
@@ -220,19 +222,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// A scratch frame the size of the old one (`0x170`); restored only on success so an unwound
-/// callee leaves the frame open as the register-level body did.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0] as u32;
-    let base = old.wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = sx(base.wrapping_add(bytes));
-    }
-    result
 }
 
 /// The old per-tick keep factor `k^(60/rate)` (unchanged at 60 Hz).
@@ -352,250 +341,250 @@ fn clear_wake(c: &mut Cpu, wake: u32) -> u32 {
 /// units. Returns nothing; its calls go through the generated function path by address.
 pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let self_ptr = this_full as u32;
-    with_stack(c, FRAME_SIZE, |c, frame| -> R<()> {
-        let gp = c.g[GP][0] as u32;
-        let world = c.bus.read32(gp_at(gp, GP_WORLD));
-        let rider_word = rider_word_of(c, self_ptr);
-        let game = c.bus.read32(world.wrapping_add(WORLD_GAME));
-        let view_idx = read_rider(c, rider_word as u32, |x| x.surface_type) as u32;
-        let race_base = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
-        let s3 = race_base.wrapping_add(view_idx.wrapping_mul(VIEW_DATA_STRIDE));
-        let surf_row = view_idx as usize;
-        let live = read_board_wake_fx(c, self_ptr, |w| w.num_wake_lines) as i64;
+    let gp = c.g[GP][0] as u32;
+    let world = c.bus.read32(gp_at(gp, GP_WORLD));
+    let rider_word = rider_word_of(c, self_ptr);
+    let game = c.bus.read32(world.wrapping_add(WORLD_GAME));
+    let view_idx = read_rider(c, rider_word as u32, |x| x.surface_type) as u32;
+    let race_base = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
+    let s3 = race_base.wrapping_add(view_idx.wrapping_mul(VIEW_DATA_STRIDE));
+    let surf_row = view_idx as usize;
+    let live = read_board_wake_fx(c, self_ptr, |w| w.num_wake_lines) as i64;
 
-        // --- Age loop: advance every live section, fading its first point and element ring. ---
-        if live > 0 {
-            let dt = rdf(c, gp_at(gp, GP_DT));
-            let age_fade = rdf(c, gp_at(gp, GP_AGE_FADE));
-            let (cursor, max, strips, rows, gravity, life, span) =
-                read_board_wake_fx(c, self_ptr, |w| {
-                    (
-                        w.current_wake_line as u32,
-                        w.wake_max_num_lines as u32,
-                        w.wake_lines,
-                        w.wake_verts,
-                        w.pre_calculated_gravity_multiplier.map(FpuF32::from_f32),
-                        FpuF32::from_f32(w.wake_life),
-                        w.wake_line_segs as i64,
-                    )
-                });
-            // Points past the line's five rows would read the neighbouring words.
-            if span > WAKE_POINTS as i64 {
-                (c.hooks.fatal)(c, 0x002d_d0b8, "cBoardWakeFX_Update: wake_line_segs past 5");
-            }
-            let span = span.clamp(1, WAKE_POINTS as i64) as usize;
-            let mut index: u32 = 0;
-            loop {
-                let slot = slot_of(cursor.wrapping_add(index), max);
-                if slot >= WAKE_LINES {
-                    (c.hooks.fatal)(c, 0x002d_d0b8, "cBoardWakeFX_Update: wake line past 32");
-                    return Ok(());
-                }
-                let aged = with_wake_lines(c, strips, |wl| {
-                    age_line(&mut wl.lines[slot], dt, age_fade, life, &gravity, span)
-                });
-                let Some((delta, adds)) = aged else {
-                    with_board_wake_fx(c, self_ptr, |w| w.num_wake_lines = index as i32);
-                    break;
-                };
-                index = index.wrapping_add(1);
-                let slot_off = (slot as u32).wrapping_mul(ROW_STRIDE);
-                with_wake_vertex(c, rows[0].wrapping_add(slot_off), |v| {
-                    v.p = floats(vadd(lanes(v.p), delta));
-                });
-                for t in 1..span {
-                    with_wake_vertex(c, rows[t].wrapping_add(slot_off), |v| {
-                        v.p = floats(vadd(lanes(v.p), adds[t]));
-                    });
-                }
-                if (index as i32 as i64) >= live {
-                    break;
-                }
-            }
+    // --- Age loop: advance every live section, fading its first point and element ring. ---
+    if live > 0 {
+        let dt = rdf(c, gp_at(gp, GP_DT));
+        let age_fade = rdf(c, gp_at(gp, GP_AGE_FADE));
+        let (cursor, max, strips, rows, gravity, life, span) =
+            read_board_wake_fx(c, self_ptr, |w| {
+                (
+                    w.current_wake_line as u32,
+                    w.wake_max_num_lines as u32,
+                    w.wake_lines,
+                    w.wake_verts,
+                    w.pre_calculated_gravity_multiplier.map(FpuF32::from_f32),
+                    FpuF32::from_f32(w.wake_life),
+                    w.wake_line_segs as i64,
+                )
+            });
+        // Points past the line's five rows would read the neighbouring words.
+        if span > WAKE_POINTS as i64 {
+            (c.hooks.fatal)(c, 0x002d_d0b8, "cBoardWakeFX_Update: wake_line_segs past 5");
         }
-
-        // --- Per-frame rider transform, trail vectors and speed. ---
-        let rider_word = rider_word_of(c, self_ptr);
-        let rider = rider_word as u32;
-        let (up_lanes, f_a, f_b) = read_rider(c, rider, |x| {
-            (
-                x.ground_normal,
-                FpuF32::from_f32(x.slewed[0].cur),
-                FpuF32::from_f32(x.slewed[3].cur),
-            )
-        });
-        let up_vec = lanes(up_lanes);
-        let one = FpuF32(K_ONE);
-        let f2_1 = one - f_b.abs();
-        let (model, bone_idx) = read_rider(c, rider, |x| (x.anim_model, x.bone_board_child as u32));
-        let f21 = -f_a;
-        let f1_a = f21.abs();
-        let mut quad_vec = mat_row(c, model, MODEL_SKEL_SCALED, bone_idx, MATS_QUAD_0);
-        let grind = read_rider(c, rider, |x| x.is_riding_fakie);
-        let f22 = f1_a * f2_1;
-        if grind != 0 {
-            quad_vec = vscale(quad_vec, VuF32(K_NEG_ONE));
-        }
-        let cross = vu_cross(quad_vec, up_vec);
-        let chosen = if !f21.lt(FpuF32::ZERO) {
-            cross
-        } else {
-            vscale(cross, VuF32(K_NEG_ONE))
-        };
-
-        // Velocity magnitude clamped into [0, high threshold].
-        let low = rdf(c, gp_at(gp, GP_SPEED_LOW));
-        let vel = lanes(read_rider(c, rider, |x| x.velocity));
-        let len = FpuF32(vu_length(vel).0);
-
-        let f6: FpuF32 = if low.lt(len) {
-            let high = rdf(c, gp_at(gp, GP_SPEED_HIGH));
-            let vel2 = lanes(read_rider(c, rider, |x| x.velocity));
-            let len2 = FpuF32(vu_length(vel2).0);
-            if high.lt(len2) { high } else { len2 }
-        } else if !FpuF32::ZERO.le(len) {
-            FpuF32::ZERO
-        } else {
-            let high = rdf(c, gp_at(gp, GP_SPEED_HIGH));
-            let vel2 = lanes(read_rider(c, rider, |x| x.velocity));
-            let len2 = FpuF32(vu_length(vel2).0);
-            if high.lt(len2) { high } else { len2 }
-        };
-
-        // Distance and the board's two matrix rows.
-        let distance = FpuF32::from_f32(read_surf_prop(c, race_base, |x| {
-            x.surf_data[surf_row].wake_alpha
-        }));
-        let mut f4 = FpuF32(K_ONE);
-        let (grind_now, model, bone_idx, slew_208) = read_rider(c, rider, |x| {
-            (
-                x.is_riding_fakie,
-                x.anim_model,
-                x.bone_board_child as u32,
-                FpuF32::from_f32(x.slewed[2].cur),
-            )
-        });
-        if grind_now != 0 {
-            f4 = FpuF32(K_NEG_ONE);
-        }
-        let quad1 = mat_row(c, model, MODEL_SKEL, bone_idx, MATS_QUAD_2);
-        let f0_val = slew_208.abs() * FpuF32(K_118) + FpuF32(K_NEG_40);
-        let f1_15 = FpuF32(K_15);
-        let (model2, bone_idx2) = (model, bone_idx);
-        let quad0 = mat_row(c, model2, MODEL_SKEL, bone_idx2, MATS_QUAD_0);
-        let f21_lt_f5 = f21.lt(FpuF32::ZERO);
-        let q0_scaled = vscale(quad0, VuF32(f0_val.0));
-        let q0_signed = vscale(q0_scaled, VuF32(f4.0));
-        let res60 = vadd(quad1, q0_signed);
-        let quad2 = mat_row(c, model2, MODEL_SKEL, bone_idx2, MATS_QUAD_1);
-        let q2_15 = vscale(quad2, VuF32(f1_15.0));
-        let f2 = if f21_lt_f5 {
-            FpuF32(K_NEG_ONE)
-        } else {
-            FpuF32(K_ONE)
-        };
-
-        // Combine the two matrix rows, the velocity direction and the board vector.
-        let f3_const = rdf(c, gp_at(gp, GP_DOT_FACTOR));
-        let f7_base = FpuF32::ZERO;
-        let f1_mix = f22 * FpuF32(K_HALF);
-        let q2_s = vscale(q2_15, VuF32(f2.0));
-        let q2_s2 = vscale(q2_s, VuF32(f4.0));
-        let f2_one = FpuF32(K_ONE);
-        let pos_vec = vadd(res60, q2_s2);
-        let f4_quarter = FpuF32(K_QUARTER);
-
-        let (vel3, r3_lanes) = read_rider(c, rider, |x| (x.velocity, x.ground_side));
-        let vel3 = lanes(vel3);
-        let norm_vel = vu_normalize(vel3);
-        let r3 = lanes(r3_lanes);
-        let dot = vu_dot(r3, norm_vel);
-        let f0d = FpuF32(dot.0).abs() * f3_const;
-        let f3 = (f0d + f1_mix).min(f2_one);
-        let f0dd = f3 + f3;
-        let f7 = if FpuF32::ZERO.le(f0dd) {
-            f0dd.min(f4_quarter)
-        } else {
-            f7_base
-        };
-
-        // Fade the speed/intensity candidate.
-        let mut f5 = FpuF32::ZERO;
-        let race_84 = if rdf(c, gp_at(gp, GP_SPEED_GATE)).lt(f6) {
-            let f1c = (f3 - f4_quarter) * rdf(c, gp_at(gp, GP_FADE_SLOPE));
-            let f2c = rdf(c, gp_at(gp, GP_FADE_CLAMP));
-            if f5.le(f1c) {
-                f5 = f1c.min(f2c);
+        let span = span.clamp(1, WAKE_POINTS as i64) as usize;
+        let mut index: u32 = 0;
+        loop {
+            let slot = slot_of(cursor.wrapping_add(index), max);
+            if slot >= WAKE_LINES {
+                (c.hooks.fatal)(c, 0x002d_d0b8, "cBoardWakeFX_Update: wake line past 32");
+                return Ok(());
             }
-            read_surf_prop(c, race_base, |x| {
-                x.surf_data[surf_row].has_very_tight_turn_wake
-            }) as i64
-        } else {
-            read_surf_prop(c, race_base, |x| {
-                x.surf_data[surf_row].has_very_tight_turn_wake
-            }) as i64
-        };
-
-        let mut f20 = FpuF32::ZERO;
-        let f0_after;
-        if race_84 == 0 {
-            f0_after = f7 + f5;
-        } else if !rdf(c, gp_at(gp, GP_EXTRA_SPEED_GATE)).lt(f6) {
-            f0_after = f7 + f5;
-        } else {
-            let extra = (f3 - rdf(c, gp_at(gp, GP_EXTRA_BASE))) * FpuF32(K_35);
-            let extra_max = FpuF32(K_4_5);
-            let clamped = if f20.le(extra) {
-                extra.min(extra_max)
-            } else {
-                f20
+            let aged = with_wake_lines(c, strips, |wl| {
+                age_line(&mut wl.lines[slot], dt, age_fade, life, &gravity, span)
+            });
+            let Some((delta, adds)) = aged else {
+                with_board_wake_fx(c, self_ptr, |w| w.num_wake_lines = index as i32);
+                break;
             };
-            f20 = clamped;
-            f0_after = f7 + f5;
+            index = index.wrapping_add(1);
+            let slot_off = (slot as u32).wrapping_mul(ROW_STRIDE);
+            with_wake_vertex(c, rows[0].wrapping_add(slot_off), |v| {
+                v.p = floats(vadd(lanes(v.p), delta));
+            });
+            for t in 1..span {
+                with_wake_vertex(c, rows[t].wrapping_add(slot_off), |v| {
+                    v.p = floats(vadd(lanes(v.p), adds[t]));
+                });
+            }
+            if (index as i32 as i64) >= live {
+                break;
+            }
         }
+    }
 
-        // Width/intensity candidate, then the alive gates.
-        let mut width = (f6 * f0_after)
-            * FpuF32::from_f32(read_surf_prop(c, race_base, |x| {
-                x.surf_data[surf_row].wake_speed
-            }));
-        let mut alive = true;
-        let reg_a0 = rider_word_of(c, self_ptr);
-        let ans0 = call_full(c, RIDER_GET_MAIN_STATE, [reg_a0, 0, 0, 0, 0, 0, 0, 0])?;
-        let built_flag;
-        if ans0 != 0 {
+    // --- Per-frame rider transform, trail vectors and speed. ---
+    let rider_word = rider_word_of(c, self_ptr);
+    let rider = rider_word as u32;
+    let (up_lanes, f_a, f_b) = read_rider(c, rider, |x| {
+        (
+            x.ground_normal,
+            FpuF32::from_f32(x.slewed[0].cur),
+            FpuF32::from_f32(x.slewed[3].cur),
+        )
+    });
+    let up_vec = lanes(up_lanes);
+    let one = FpuF32(K_ONE);
+    let f2_1 = one - f_b.abs();
+    let (model, bone_idx) = read_rider(c, rider, |x| (x.anim_model, x.bone_board_child as u32));
+    let f21 = -f_a;
+    let f1_a = f21.abs();
+    let mut quad_vec = mat_row(c, model, MODEL_SKEL_SCALED, bone_idx, MATS_QUAD_0);
+    let grind = read_rider(c, rider, |x| x.is_riding_fakie);
+    let f22 = f1_a * f2_1;
+    if grind != 0 {
+        quad_vec = vscale(quad_vec, VuF32(K_NEG_ONE));
+    }
+    let cross = vu_cross(quad_vec, up_vec);
+    let chosen = if !f21.lt(FpuF32::ZERO) {
+        cross
+    } else {
+        vscale(cross, VuF32(K_NEG_ONE))
+    };
+
+    // Velocity magnitude clamped into [0, high threshold].
+    let low = rdf(c, gp_at(gp, GP_SPEED_LOW));
+    let vel = lanes(read_rider(c, rider, |x| x.velocity));
+    let len = FpuF32(vu_length(vel).0);
+
+    let f6: FpuF32 = if low.lt(len) {
+        let high = rdf(c, gp_at(gp, GP_SPEED_HIGH));
+        let vel2 = lanes(read_rider(c, rider, |x| x.velocity));
+        let len2 = FpuF32(vu_length(vel2).0);
+        if high.lt(len2) { high } else { len2 }
+    } else if !FpuF32::ZERO.le(len) {
+        FpuF32::ZERO
+    } else {
+        let high = rdf(c, gp_at(gp, GP_SPEED_HIGH));
+        let vel2 = lanes(read_rider(c, rider, |x| x.velocity));
+        let len2 = FpuF32(vu_length(vel2).0);
+        if high.lt(len2) { high } else { len2 }
+    };
+
+    // Distance and the board's two matrix rows.
+    let distance = FpuF32::from_f32(read_surf_prop(c, race_base, |x| {
+        x.surf_data[surf_row].wake_alpha
+    }));
+    let mut f4 = FpuF32(K_ONE);
+    let (grind_now, model, bone_idx, slew_208) = read_rider(c, rider, |x| {
+        (
+            x.is_riding_fakie,
+            x.anim_model,
+            x.bone_board_child as u32,
+            FpuF32::from_f32(x.slewed[2].cur),
+        )
+    });
+    if grind_now != 0 {
+        f4 = FpuF32(K_NEG_ONE);
+    }
+    let quad1 = mat_row(c, model, MODEL_SKEL, bone_idx, MATS_QUAD_2);
+    let f0_val = slew_208.abs() * FpuF32(K_118) + FpuF32(K_NEG_40);
+    let f1_15 = FpuF32(K_15);
+    let (model2, bone_idx2) = (model, bone_idx);
+    let quad0 = mat_row(c, model2, MODEL_SKEL, bone_idx2, MATS_QUAD_0);
+    let f21_lt_f5 = f21.lt(FpuF32::ZERO);
+    let q0_scaled = vscale(quad0, VuF32(f0_val.0));
+    let q0_signed = vscale(q0_scaled, VuF32(f4.0));
+    let res60 = vadd(quad1, q0_signed);
+    let quad2 = mat_row(c, model2, MODEL_SKEL, bone_idx2, MATS_QUAD_1);
+    let q2_15 = vscale(quad2, VuF32(f1_15.0));
+    let f2 = if f21_lt_f5 {
+        FpuF32(K_NEG_ONE)
+    } else {
+        FpuF32(K_ONE)
+    };
+
+    // Combine the two matrix rows, the velocity direction and the board vector.
+    let f3_const = rdf(c, gp_at(gp, GP_DOT_FACTOR));
+    let f7_base = FpuF32::ZERO;
+    let f1_mix = f22 * FpuF32(K_HALF);
+    let q2_s = vscale(q2_15, VuF32(f2.0));
+    let q2_s2 = vscale(q2_s, VuF32(f4.0));
+    let f2_one = FpuF32(K_ONE);
+    let pos_vec = vadd(res60, q2_s2);
+    let f4_quarter = FpuF32(K_QUARTER);
+
+    let (vel3, r3_lanes) = read_rider(c, rider, |x| (x.velocity, x.ground_side));
+    let vel3 = lanes(vel3);
+    let norm_vel = vu_normalize(vel3);
+    let r3 = lanes(r3_lanes);
+    let dot = vu_dot(r3, norm_vel);
+    let f0d = FpuF32(dot.0).abs() * f3_const;
+    let f3 = (f0d + f1_mix).min(f2_one);
+    let f0dd = f3 + f3;
+    let f7 = if FpuF32::ZERO.le(f0dd) {
+        f0dd.min(f4_quarter)
+    } else {
+        f7_base
+    };
+
+    // Fade the speed/intensity candidate.
+    let mut f5 = FpuF32::ZERO;
+    let race_84 = if rdf(c, gp_at(gp, GP_SPEED_GATE)).lt(f6) {
+        let f1c = (f3 - f4_quarter) * rdf(c, gp_at(gp, GP_FADE_SLOPE));
+        let f2c = rdf(c, gp_at(gp, GP_FADE_CLAMP));
+        if f5.le(f1c) {
+            f5 = f1c.min(f2c);
+        }
+        read_surf_prop(c, race_base, |x| {
+            x.surf_data[surf_row].has_very_tight_turn_wake
+        }) as i64
+    } else {
+        read_surf_prop(c, race_base, |x| {
+            x.surf_data[surf_row].has_very_tight_turn_wake
+        }) as i64
+    };
+
+    let mut f20 = FpuF32::ZERO;
+    let f0_after;
+    if race_84 == 0 {
+        f0_after = f7 + f5;
+    } else if !rdf(c, gp_at(gp, GP_EXTRA_SPEED_GATE)).lt(f6) {
+        f0_after = f7 + f5;
+    } else {
+        let extra = (f3 - rdf(c, gp_at(gp, GP_EXTRA_BASE))) * FpuF32(K_35);
+        let extra_max = FpuF32(K_4_5);
+        let clamped = if f20.le(extra) {
+            extra.min(extra_max)
+        } else {
+            f20
+        };
+        f20 = clamped;
+        f0_after = f7 + f5;
+    }
+
+    // Width/intensity candidate, then the alive gates.
+    let mut width = (f6 * f0_after)
+        * FpuF32::from_f32(read_surf_prop(c, race_base, |x| {
+            x.surf_data[surf_row].wake_speed
+        }));
+    let mut alive = true;
+    let reg_a0 = rider_word_of(c, self_ptr);
+    let ans0 = call_full(c, RIDER_GET_MAIN_STATE, [reg_a0, 0, 0, 0, 0, 0, 0, 0])?;
+    let built_flag;
+    if ans0 != 0 {
+        width = FpuF32::ZERO;
+        alive = false;
+        built_flag = built_flag_of(c, self_ptr);
+    } else {
+        let rider_now = rider_word_of(c, self_ptr) as u32;
+        let airborne_limit = rdf(c, gp_at(gp, GP_AIRBORNE_LIMIT));
+        if airborne_limit.lt(FpuF32::from_f32(read_rider(c, rider_now, |x| x.slewed[11].cur)).abs())
+        {
+            width = FpuF32::ZERO;
+            alive = false;
+            built_flag = built_flag_of(c, self_ptr);
+        } else if width.lt(rdf(c, gp_at(gp, GP_WIDTH_LIMIT))) {
+            width = FpuF32::ZERO;
+            alive = false;
+            built_flag = built_flag_of(c, self_ptr);
+        } else if f22.lt(airborne_limit) {
+            width = FpuF32::ZERO;
+            alive = false;
+            built_flag = built_flag_of(c, self_ptr);
+        } else if distance.lt(rdf(c, gp_at(gp, GP_DISTANCE_LIMIT))) {
             width = FpuF32::ZERO;
             alive = false;
             built_flag = built_flag_of(c, self_ptr);
         } else {
-            let rider_now = rider_word_of(c, self_ptr) as u32;
-            let airborne_limit = rdf(c, gp_at(gp, GP_AIRBORNE_LIMIT));
-            if airborne_limit
-                .lt(FpuF32::from_f32(read_rider(c, rider_now, |x| x.slewed[11].cur)).abs())
-            {
-                width = FpuF32::ZERO;
-                alive = false;
-                built_flag = built_flag_of(c, self_ptr);
-            } else if width.lt(rdf(c, gp_at(gp, GP_WIDTH_LIMIT))) {
-                width = FpuF32::ZERO;
-                alive = false;
-                built_flag = built_flag_of(c, self_ptr);
-            } else if f22.lt(airborne_limit) {
-                width = FpuF32::ZERO;
-                alive = false;
-                built_flag = built_flag_of(c, self_ptr);
-            } else if distance.lt(rdf(c, gp_at(gp, GP_DISTANCE_LIMIT))) {
-                width = FpuF32::ZERO;
-                alive = false;
-                built_flag = built_flag_of(c, self_ptr);
-            } else {
-                built_flag = built_flag_of(c, self_ptr);
-            }
+            built_flag = built_flag_of(c, self_ptr);
         }
+    }
 
-        let build_trail = |c: &mut Cpu, width_bits: u32| -> R<()> {
-            wrq(c, frame.wrapping_add(FRAME_QUAD), quad_vec);
-            wrq(c, frame.wrapping_add(FRAME_POS), pos_vec);
+    // `BuildTrail` reads the position and direction through pointers: they are lent to it.
+    let build_trail = |c: &mut Cpu, width_bits: u32| -> R<()> {
+        lend(c, LENT_VECTORS, |c, vecs| -> R<()> {
+            wrq(c, vecs.wrapping_add(LENT_QUAD), quad_vec);
+            wrq(c, vecs.wrapping_add(LENT_POS), pos_vec);
             c.f[12] = width_bits;
             c.lend_span(self_ptr, WAKE_FX_SIZE, |c| {
                 call_full(
@@ -603,8 +592,8 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
                     BUILD_TRAIL,
                     [
                         this_full,
-                        sx(frame.wrapping_add(FRAME_POS)),
-                        sx(frame.wrapping_add(FRAME_QUAD)),
+                        sx(vecs.wrapping_add(LENT_POS)),
+                        sx(vecs.wrapping_add(LENT_QUAD)),
                         0,
                         0,
                         0,
@@ -614,149 +603,139 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 )
             })?;
             Ok(())
-        };
-        let advance_ring = |c: &mut Cpu| -> R<()> {
+        })
+    };
+    // `AdvanceRing` gets the position's address too (the old body's frame slot).
+    let advance_ring = |c: &mut Cpu| -> R<()> {
+        lend(c, 0x10, |c, pos| -> R<()> {
+            wrq(c, pos, pos_vec);
             c.lend_span(self_ptr, WAKE_FX_SIZE, |c| {
-                call_full(
-                    c,
-                    ADVANCE_RING,
-                    [
-                        this_full,
-                        sx(s3),
-                        sx(frame.wrapping_add(FRAME_POS)),
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
-                )
+                call_full(c, ADVANCE_RING, [this_full, sx(s3), sx(pos), 0, 0, 0, 0, 0])
             })?;
             Ok(())
-        };
+        })
+    };
 
-        if built_flag == 0 {
-            if !alive {
-                return Ok(());
-            }
-            // Nothing built yet: seed the stored vectors and advance/build twice.
-            let f20_low = FpuF32::ZERO;
-            let wide = f20_low.lt(f21);
-            let has_prev = if wide { 1 } else { 0 };
-            with_board_wake_fx(c, self_ptr, |w| {
-                w.wake_params.speed = 0.0;
-                w.wake_params.forward = floats(quad_vec);
-                w.wake_params.side = floats(chosen);
-                w.wake_params.up = floats(up_vec);
-                w.last_wake_pos = floats(pos_vec);
-                w.wake_length = 0;
-                w.lean_positive = has_prev;
-                w.wake_params.alpha = f20_low.to_f32();
-            });
-            advance_ring(c)?;
-            build_trail(c, f20_low.0)?;
-            with_board_wake_fx(c, self_ptr, |w| w.wake_params.alpha = distance.to_f32());
-            advance_ring(c)?;
-            build_trail(c, f20_low.0)?;
-            with_board_wake_fx(c, self_ptr, |w| w.was_spraying = 1);
+    if built_flag == 0 {
+        if !alive {
             return Ok(());
         }
+        // Nothing built yet: seed the stored vectors and advance/build twice.
+        let f20_low = FpuF32::ZERO;
+        let wide = f20_low.lt(f21);
+        let has_prev = if wide { 1 } else { 0 };
+        with_board_wake_fx(c, self_ptr, |w| {
+            w.wake_params.speed = 0.0;
+            w.wake_params.forward = floats(quad_vec);
+            w.wake_params.side = floats(chosen);
+            w.wake_params.up = floats(up_vec);
+            w.last_wake_pos = floats(pos_vec);
+            w.wake_length = 0;
+            w.lean_positive = has_prev;
+            w.wake_params.alpha = f20_low.to_f32();
+        });
+        advance_ring(c)?;
+        build_trail(c, f20_low.0)?;
+        with_board_wake_fx(c, self_ptr, |w| w.wake_params.alpha = distance.to_f32());
+        advance_ring(c)?;
+        build_trail(c, f20_low.0)?;
+        with_board_wake_fx(c, self_ptr, |w| w.was_spraying = 1);
+        return Ok(());
+    }
 
-        // Already built: apply the has-prev gates, re-check the rider state, then blend.
-        let has_prev = read_board_wake_fx(c, self_ptr, |w| w.lean_positive);
-        if has_prev != 0 {
-            if f21.lt(FpuF32::ZERO) {
-                width = FpuF32::ZERO;
-                with_board_wake_fx(c, self_ptr, |w| w.wake_params.speed = 0.0);
-            }
-        } else if FpuF32::ZERO.lt(f21) {
+    // Already built: apply the has-prev gates, re-check the rider state, then blend.
+    let has_prev = read_board_wake_fx(c, self_ptr, |w| w.lean_positive);
+    if has_prev != 0 {
+        if f21.lt(FpuF32::ZERO) {
             width = FpuF32::ZERO;
             with_board_wake_fx(c, self_ptr, |w| w.wake_params.speed = 0.0);
         }
-        let reg_a0 = rider_word_of(c, self_ptr);
-        let ans1 = call_full(c, RIDER_GET_MAIN_STATE, [reg_a0, 0, 0, 0, 0, 0, 0, 0])?;
-        if ans1 != 0 {
-            let width_bits = clear_wake(c, self_ptr);
-            build_trail(c, width_bits)?;
-            return Ok(());
-        }
+    } else if FpuF32::ZERO.lt(f21) {
+        width = FpuF32::ZERO;
+        with_board_wake_fx(c, self_ptr, |w| w.wake_params.speed = 0.0);
+    }
+    let reg_a0 = rider_word_of(c, self_ptr);
+    let ans1 = call_full(c, RIDER_GET_MAIN_STATE, [reg_a0, 0, 0, 0, 0, 0, 0, 0])?;
+    if ans1 != 0 {
+        let width_bits = clear_wake(c, self_ptr);
+        build_trail(c, width_bits)?;
+        return Ok(());
+    }
 
-        // Blend the three vectors, smoothed speed and intensity.
-        let rate = ssx3_game_base::tick::rate(c);
-        let one = FpuF32(K_ONE);
-        let keep_08 = per_tick_factor(rdf(c, gp_at(gp, GP_KEEP_08)), rate);
-        let new_02 = if rate != 60 {
-            one - keep_08
-        } else {
-            rdf(c, gp_at(gp, GP_NEW_02))
-        };
-        let keep_07 = per_tick_factor(rdf(c, gp_at(gp, GP_KEEP_07)), rate);
-        let new_03 = if rate != 60 {
-            one - keep_07
-        } else {
-            rdf(c, gp_at(gp, GP_NEW_03))
-        };
-        let intensity_min = rdf(c, gp_at(gp, GP_INTENSITY_MIN));
+    // Blend the three vectors, smoothed speed and intensity.
+    let rate = ssx3_game_base::tick::rate(c);
+    let one = FpuF32(K_ONE);
+    let keep_08 = per_tick_factor(rdf(c, gp_at(gp, GP_KEEP_08)), rate);
+    let new_02 = if rate != 60 {
+        one - keep_08
+    } else {
+        rdf(c, gp_at(gp, GP_NEW_02))
+    };
+    let keep_07 = per_tick_factor(rdf(c, gp_at(gp, GP_KEEP_07)), rate);
+    let new_03 = if rate != 60 {
+        one - keep_07
+    } else {
+        rdf(c, gp_at(gp, GP_NEW_03))
+    };
+    let intensity_min = rdf(c, gp_at(gp, GP_INTENSITY_MIN));
 
-        let (old60, old70, old80, old_intensity, old_speed) =
-            read_board_wake_fx(c, self_ptr, |w| {
-                (
-                    lanes(w.wake_params.up),
-                    lanes(w.wake_params.side),
-                    lanes(w.wake_params.forward),
-                    FpuF32::from_f32(w.wake_params.alpha),
-                    FpuF32::from_f32(w.wake_params.speed),
-                )
-            });
-        let new60 = vadd(
-            vscale(old60, VuF32(keep_08.0)),
-            vscale(up_vec, VuF32(new_02.0)),
-        );
-        let new70 = vadd(
-            vscale(old70, VuF32(keep_08.0)),
-            vscale(chosen, VuF32(new_02.0)),
-        );
-        let new80 = vadd(
-            vscale(old80, VuF32(keep_08.0)),
-            vscale(quad_vec, VuF32(new_02.0)),
-        );
+    let (old60, old70, old80, old_intensity, old_speed) = read_board_wake_fx(c, self_ptr, |w| {
+        (
+            lanes(w.wake_params.up),
+            lanes(w.wake_params.side),
+            lanes(w.wake_params.forward),
+            FpuF32::from_f32(w.wake_params.alpha),
+            FpuF32::from_f32(w.wake_params.speed),
+        )
+    });
+    let new60 = vadd(
+        vscale(old60, VuF32(keep_08.0)),
+        vscale(up_vec, VuF32(new_02.0)),
+    );
+    let new70 = vadd(
+        vscale(old70, VuF32(keep_08.0)),
+        vscale(chosen, VuF32(new_02.0)),
+    );
+    let new80 = vadd(
+        vscale(old80, VuF32(keep_08.0)),
+        vscale(quad_vec, VuF32(new_02.0)),
+    );
 
-        let new_intensity = (old_intensity * keep_07) + (distance * new_03);
-        let new_speed = (old_speed * keep_08) + (width * new_02);
-        let small = !intensity_min.lt(new_intensity);
-        with_board_wake_fx(c, self_ptr, |w| {
-            w.wake_params.up = floats(new60);
-            w.wake_params.side = floats(new70);
-            w.wake_params.forward = floats(new80);
-            w.wake_params.alpha = new_intensity.to_f32();
-            w.wake_params.speed = new_speed.to_f32();
-        });
+    let new_intensity = (old_intensity * keep_07) + (distance * new_03);
+    let new_speed = (old_speed * keep_08) + (width * new_02);
+    let small = !intensity_min.lt(new_intensity);
+    with_board_wake_fx(c, self_ptr, |w| {
+        w.wake_params.up = floats(new60);
+        w.wake_params.side = floats(new70);
+        w.wake_params.forward = floats(new80);
+        w.wake_params.alpha = new_intensity.to_f32();
+        w.wake_params.speed = new_speed.to_f32();
+    });
 
-        if small {
-            let width_bits = clear_wake(c, self_ptr);
-            build_trail(c, width_bits)?;
-            return Ok(());
-        }
-        if !rdf(c, gp_at(gp, GP_SPEED_MIN)).lt(new_speed) {
-            let width_bits = clear_wake(c, self_ptr);
-            build_trail(c, width_bits)?;
-            return Ok(());
-        }
+    if small {
+        let width_bits = clear_wake(c, self_ptr);
+        build_trail(c, width_bits)?;
+        return Ok(());
+    }
+    if !rdf(c, gp_at(gp, GP_SPEED_MIN)).lt(new_speed) {
+        let width_bits = clear_wake(c, self_ptr);
+        build_trail(c, width_bits)?;
+        return Ok(());
+    }
 
-        // The new segment moved far enough: advance the ring and build.
-        let stored_pos = lanes(read_board_wake_fx(c, self_ptr, |w| w.last_wake_pos));
-        let delta_pos = vsub(pos_vec, stored_pos);
-        let seg_len = FpuF32(vu_length(delta_pos).0);
-        let short = !FpuF32(K_50).lt(seg_len);
-        if short {
-            build_trail(c, f20.0)?;
-            return Ok(());
-        }
-        advance_ring(c)?;
-        with_board_wake_fx(c, self_ptr, |w| w.last_wake_pos = floats(pos_vec));
+    // The new segment moved far enough: advance the ring and build.
+    let stored_pos = lanes(read_board_wake_fx(c, self_ptr, |w| w.last_wake_pos));
+    let delta_pos = vsub(pos_vec, stored_pos);
+    let seg_len = FpuF32(vu_length(delta_pos).0);
+    let short = !FpuF32(K_50).lt(seg_len);
+    if short {
         build_trail(c, f20.0)?;
-        Ok(())
-    })
+        return Ok(());
+    }
+    advance_ring(c)?;
+    with_board_wake_fx(c, self_ptr, |w| w.last_wake_pos = floats(pos_vec));
+    build_trail(c, f20.0)?;
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

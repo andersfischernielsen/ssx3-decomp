@@ -13,19 +13,19 @@
 //! re-read of `*self` across the `UIFontSet_AddFont` calls.
 //!
 //! `UIEngine_LoadTextures` (0x0039_8138) formats the pack name with the owned `sprintf`
-//! (`ssx3_game_sys::printf`) into a `with_stack` frame of the old size (`0xe0` bytes, the name
-//! at `frame+0`, `0x70` bytes) that is lent to `FILE_loadpack`; every other value (the pack
+//! (`ssx3_game_sys::printf`) into a `0x70`-byte buffer lent to `FILE_loadpack`
+//! ([`ssx3_game_base::scratch::lend`]); every other value (the pack
 //! pointer, the counts, the element records) is a Rust value or read through the bank.
 //!
 //! `UIListBox_Render` (0x0039_9f00) measures the selected string with the owned
 //! `uitext::font_measure_value` core and aligns with `uitext::align_value`; the measured
 //! rectangle, the aligned text position, the outline corner and the 5/4 outline vertices are Rust
 //! values. Real boundaries: the vertex buffer lent to the renderer's draw slots (`+0x248` for the
-//! line strip, `+0x238` for the filled quad) is a `with_stack` frame, and `Font_DrawTextW` and
+//! line strip, `+0x238` for the filled quad) is lent guest memory, and `Font_DrawTextW` and
 //! `UIListBox_GetModeEntry` stay calls by address. No function is held out.
 //!
 //! Floats: the element records are initialised and copied as raw words. Not reproduced on purpose: cycle charges, guest stack frames and saved
-//! registers, stale argument registers for callees that ignore them, and event back-edge delivery
+//! registers (only the two lent buffers above stay on the guest stack), stale argument registers for callees that ignore them, and event back-edge delivery
 //! timing in the fixed loops (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due). Kernel services: none.
 
@@ -40,6 +40,7 @@ use crate::uitext::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::{TextureElement, with_texture_element};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -69,7 +70,6 @@ const GP_UI_ENGINE: u32 = 0x854;
 const ENGINE_VTABLE: u32 = 0x10d8;
 const VT_LOAD_SHAPE: u32 = 0x170;
 /// The old frame (`0xe0` bytes) with the `0x70`-byte pack name at its base.
-const LOAD_TEXTURES_FRAME: u32 = 0xe0;
 const PACK_NAME_BYTES: usize = 0x70;
 /// `UITextureBank`: source data at `+0`, shape id array at `+4` (count at `+8`), element records
 /// (`0x20` bytes) at `+0xc` (count at `+0x10`).
@@ -296,19 +296,6 @@ fn a_ui_icon_swap_words(c: &mut Cpu) {
 
 // --- UIEngine_LoadTextures (0x398138). ---------------------------------------------------------
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// `void UIEngine_LoadTextures(UITextureBank* bank, int id, UITexData* data)` (0x398138,
 /// `cUITextureBank_setData`): load the screen's pack (`FILE_loadpack(sprintf(fmt, id),
 /// 0x3000100)`), allocate the bank's shape id array (`bank+4`, count at `bank+8` from the pack)
@@ -324,7 +311,7 @@ pub fn ui_engine_load_textures(c: &mut Cpu, bank_full: u64, id_full: u64, data_f
 
     // sprintf(name, fmt, id); FILE_loadpack(name, 0x3000100). The name buffer is lent to the call.
     let name_text = sprintf_guest_format(c, TEXTURE_NAME_FORMAT, &[Arg::Int(id_full)]);
-    let pack = with_stack(c, LOAD_TEXTURES_FRAME, |c, name| {
+    let pack = lend(c, PACK_NAME_BYTES as u32, |c, name| {
         if name_text.len() + 1 > PACK_NAME_BYTES {
             let pc = c.pc;
             c.fatal(
@@ -464,8 +451,6 @@ const GP_RENDERER: u32 = 0x854;
 const RENDERER_VTABLE: u32 = 0x10d8;
 const VT_DRAW_STRIP: u32 = 0x248;
 const VT_DRAW_QUAD: u32 = 0x238;
-const RENDER_FRAME: u32 = 0x1d0;
-const RENDER_VERTS: u32 = 0x50;
 const VERT_STRIDE: u32 = 0x30;
 const ONE_WORD: u32 = 0x3f80_0000;
 
@@ -589,9 +574,8 @@ pub fn ui_list_box_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> 
         pos[2][1] = pos[2][1] + h;
         pos[3][1] = pos[3][1] + h;
     }
-    with_stack(c, RENDER_FRAME, |c, sp0| {
+    lend(c, n * VERT_STRIDE, |c, verts| {
         // Real boundary: the renderer's draw slot reads this vertex buffer.
-        let verts = sp0.wrapping_add(RENDER_VERTS);
         for (i, p) in pos.iter().enumerate().take(n as usize) {
             let v = verts.wrapping_add(VERT_STRIDE * i as u32);
             c.sw(v, 0);

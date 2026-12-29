@@ -10,17 +10,17 @@
 //! the named offsets below. Calls into code that is still register-level stay `call_full`/`gcall`
 //! calls by address with whole 64-bit argument lanes, and virtual slots use the slot's signed
 //! halfword `this` adjustment. Each template is read from its static source into a Rust record and
-//! filled there; records are written into the old stack scratch only when a legacy callee receives
-//! their pointer (the `SetPendingRiderConfig` packed word and the `cMoveNode_addFade` /
-//! `cMoveNode_addDebounce` records). The `GetRiderHeightAboveObject` height difference uses
-//! [`FpuF32::sub`] (FPU `sub.s`) and the parameter int-to-float conversion uses
-//! [`FpuF32::from_i32`] (`cvt.s.w`), matching the old bits.
+//! filled there; records are written into lent guest memory (`scratch::lend`) only when a legacy
+//! callee receives their pointer (the `SetPendingRiderConfig` packed word and the
+//! `cMoveNode_addFade` / `cMoveNode_addDebounce` records). The `GetRiderHeightAboveObject`
+//! height difference uses [`FpuF32::sub`] (FPU `sub.s`) and the parameter int-to-float conversion
+//! uses [`FpuF32::from_i32`] (`cvt.s.w`), matching the old bits.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, FPU leftovers, and event back-edge delivery
 //! timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 //! A script parameter index outside its record halts with a diagnostic instead of writing past the
-//! old stack buffer (unreached by fixtures and real script data). Kernel services: none. No
+//! record (unreached by fixtures and real script data). Kernel services: none. No
 //! function is held out of `TYPED`.
 
 use crate::abi::{arg64, ret};
@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameModule, ai_table_word};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::read_wscript_man;
 
@@ -80,7 +81,6 @@ const RIDER_CONFIG_KINDS: u32 = 0x0044_6650;
 const RIDER_CONFIG_COPY_LEN: u32 = 0x44;
 const RIDER_CONFIG_WORDS: usize = 17;
 const RIDER_CONFIG_FILL_HEAD: u32 = 0x0030_4678;
-const RIDER_CONFIG_PACKED_OFFSET: u32 = 0x60;
 const RIDER_CONFIG_FIELDS: [(u32, u32, u32); 16] = [
     (0x00, 0x7, 0),
     (0x04, 0xf, 3),
@@ -147,19 +147,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -199,7 +186,7 @@ fn read_words(c: &mut Cpu, addr: u32, words: usize) -> Vec<u32> {
     rec
 }
 
-/// Store a Rust record into the guest stack scratch a legacy callee reads through its pointer.
+/// Store a Rust record into the lent guest memory a legacy callee reads through its pointer.
 fn write_record(c: &mut Cpu, dst: u32, rec: &[u32]) {
     for (i, &w) in rec.iter().enumerate() {
         c.sw(dst.wrapping_add((i as u32) * 4), w as u64);
@@ -266,9 +253,10 @@ fn pack_rider_config(rec: &[u32]) -> u64 {
 // --- WScriptFn_SetRiderConfigBits (0x003045b8). -----------------------------------------------
 
 /// `void WScriptFn_SetRiderConfigBits(sret, int count, Param* params)` (0x3045b8,
-/// `UpdateDisplayTrickFunc`): initialise the 16-word static config template once, copy it into the
-/// old stack scratch, overlay the script parameters (kind table `0x446650`), pack the 16 fields into
-/// one 59-bit word, pass its stack pointer to `WScriptMan_SetPendingRiderConfig(manager, &word)`,
+/// `UpdateDisplayTrickFunc`): initialise the 16-word static config template once, copy it into
+/// lent guest memory, overlay the script parameters (kind table `0x446650`), pack the 16 fields
+/// into one 59-bit word, pass a lent pointer to it to `WScriptMan_SetPendingRiderConfig(manager,
+/// &word)`,
 /// copy the nil result to `sret` and return the whole incoming `sret`.
 pub fn wscript_fn_set_rider_config_bits(
     c: &mut Cpu,
@@ -278,36 +266,37 @@ pub fn wscript_fn_set_rider_config_bits(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0xe0, |c, base| {
-        if rd32(c, gp.wrapping_add(RIDER_CONFIG_INIT_FLAG)) == 0 {
-            for off in (0..=0x3c).step_by(4) {
-                c.sw(RIDER_CONFIG_TEMPLATE.wrapping_add(off), 0);
-            }
-            c.sw(gp.wrapping_add(RIDER_CONFIG_INIT_FLAG), 1);
+    if rd32(c, gp.wrapping_add(RIDER_CONFIG_INIT_FLAG)) == 0 {
+        for off in (0..=0x3c).step_by(4) {
+            c.sw(RIDER_CONFIG_TEMPLATE.wrapping_add(off), 0);
         }
-        let src = RIDER_CONFIG_TEMPLATE;
-        let mut rec = read_words(c, src, RIDER_CONFIG_WORDS);
-        let buf = base.wrapping_add(0x10);
-        gcall(c, MEM_COPY, &[buf, src, RIDER_CONFIG_COPY_LEN][..])?;
-        fill_record(
-            c,
-            &mut rec,
-            count,
-            params,
-            RIDER_CONFIG_KINDS,
-            RIDER_CONFIG_FILL_HEAD,
-        );
-        let packed_ptr = base.wrapping_add(RIDER_CONFIG_PACKED_OFFSET);
-        c.sd(packed_ptr, pack_rider_config(&rec));
-        let manager = c.lw(gp.wrapping_add(GP_MANAGER));
+        c.sw(gp.wrapping_add(RIDER_CONFIG_INIT_FLAG), 1);
+    }
+    let src = RIDER_CONFIG_TEMPLATE;
+    let mut rec = read_words(c, src, RIDER_CONFIG_WORDS);
+    lend(c, RIDER_CONFIG_COPY_LEN, |c, buf| {
+        gcall(c, MEM_COPY, &[buf, src, RIDER_CONFIG_COPY_LEN][..])
+    })?;
+    fill_record(
+        c,
+        &mut rec,
+        count,
+        params,
+        RIDER_CONFIG_KINDS,
+        RIDER_CONFIG_FILL_HEAD,
+    );
+    let packed = pack_rider_config(&rec);
+    let manager = c.lw(gp.wrapping_add(GP_MANAGER));
+    lend(c, 8, |c, packed_ptr| {
+        c.sd(packed_ptr, packed);
         call_full(
             c,
             WSCRIPT_MAN_SET_PENDING_RIDER_CONFIG,
             [manager, sx(packed_ptr), 0, 0, 0, 0, 0, 0],
-        )?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+        )
+    })?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_SetObjectField24 (0x00304980). -------------------------------------------------
@@ -325,37 +314,37 @@ pub fn wscript_fn_set_object_field24(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x80, |c, base| {
-        if rd32(c, gp.wrapping_add(OBJECT_FIELD_INIT_FLAG)) == 0 {
-            c.sw(OBJECT_FIELD_TEMPLATE, 0xffff_ffff);
-            c.sw(OBJECT_FIELD_TEMPLATE.wrapping_add(4), 0x3f80_0000);
-            c.sw(gp.wrapping_add(OBJECT_FIELD_INIT_FLAG), 1);
-        }
-        let src = OBJECT_FIELD_TEMPLATE;
-        let mut rec = read_words(c, src, OBJECT_FIELD_WORDS);
-        let buf = base.wrapping_add(0x10);
-        c.sw(buf, 0xffff_ffff);
-        gcall(c, MEM_COPY, &[buf, src, OBJECT_FIELD_COPY_LEN][..])?;
-        fill_record(
-            c,
-            &mut rec,
-            count,
-            params,
-            gp.wrapping_add(OBJECT_FIELD_KINDS_GP),
-            OBJECT_FIELD_FILL_HEAD,
-        );
-        let instance = resolve_instance(c, gp, rec[0]);
-        let node = c.lw(instance.wrapping_add(INSTANCE_ACTIVE_NODE));
-        if node != 0 {
-            let node_low = node as u32;
-            if call_is_move_node(c, node_low)? != 0 {
+    if rd32(c, gp.wrapping_add(OBJECT_FIELD_INIT_FLAG)) == 0 {
+        c.sw(OBJECT_FIELD_TEMPLATE, 0xffff_ffff);
+        c.sw(OBJECT_FIELD_TEMPLATE.wrapping_add(4), 0x3f80_0000);
+        c.sw(gp.wrapping_add(OBJECT_FIELD_INIT_FLAG), 1);
+    }
+    let src = OBJECT_FIELD_TEMPLATE;
+    let mut rec = read_words(c, src, OBJECT_FIELD_WORDS);
+    lend(c, OBJECT_FIELD_COPY_LEN, |c, buf| {
+        gcall(c, MEM_COPY, &[buf, src, OBJECT_FIELD_COPY_LEN][..])
+    })?;
+    fill_record(
+        c,
+        &mut rec,
+        count,
+        params,
+        gp.wrapping_add(OBJECT_FIELD_KINDS_GP),
+        OBJECT_FIELD_FILL_HEAD,
+    );
+    let instance = resolve_instance(c, gp, rec[0]);
+    let node = c.lw(instance.wrapping_add(INSTANCE_ACTIVE_NODE));
+    if node != 0 {
+        let node_low = node as u32;
+        if call_is_move_node(c, node_low)? != 0 {
+            lend(c, OBJECT_FIELD_COPY_LEN, |c, buf| {
                 write_record(c, buf, &rec);
-                call_full(c, MOVE_NODE_ADD_FADE, [node, sx(buf), 0, 0, 0, 0, 0, 0])?;
-            }
+                call_full(c, MOVE_NODE_ADD_FADE, [node, sx(buf), 0, 0, 0, 0, 0, 0])
+            })?;
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_ReplayHighlight (0x00304b38). --------------------------------------------------
@@ -367,36 +356,35 @@ pub fn wscript_fn_set_object_field24(
 pub fn wscript_fn_replay_highlight(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, base| {
-        let template = gp.wrapping_add(REPLAY_DEFAULTS_GP);
-        if rd32(c, gp.wrapping_add(REPLAY_INIT_FLAG_GP)) == 0 {
-            c.sw(template, 0xffff_ffff);
-            c.sw(gp.wrapping_add(REPLAY_INIT_FLAG_GP), 1);
-        }
-        let mut rec = read_words(c, template, REPLAY_WORDS);
-        let buf = base.wrapping_add(0x10);
-        gcall(c, MEM_COPY, &[buf, template, REPLAY_COPY_LEN][..])?;
-        fill_record(
-            c,
-            &mut rec,
-            count,
-            params,
-            gp.wrapping_add(REPLAY_KINDS_GP),
-            REPLAY_FILL_HEAD,
-        );
-        let app = c.lw(gp.wrapping_sub(GP_APP_SUB));
-        let manager = c.lw(gp.wrapping_add(GP_MANAGER));
-        let game = c.lw((app as u32).wrapping_add(0x84));
-        let being = sx(read_wscript_man(c, manager as u32, |m| m.being) as u32);
-        let replay = sx(c.read_object::<GameModule, _>(game as u32, |g| g.replay));
-        call_full(
-            c,
-            REPLAY_EVENT_WSCRIPT,
-            [replay, being, sx(rec[0]), 0, 0, 0, 0, 0],
-        )?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    let template = gp.wrapping_add(REPLAY_DEFAULTS_GP);
+    if rd32(c, gp.wrapping_add(REPLAY_INIT_FLAG_GP)) == 0 {
+        c.sw(template, 0xffff_ffff);
+        c.sw(gp.wrapping_add(REPLAY_INIT_FLAG_GP), 1);
+    }
+    let mut rec = read_words(c, template, REPLAY_WORDS);
+    lend(c, REPLAY_COPY_LEN, |c, buf| {
+        gcall(c, MEM_COPY, &[buf, template, REPLAY_COPY_LEN][..])
+    })?;
+    fill_record(
+        c,
+        &mut rec,
+        count,
+        params,
+        gp.wrapping_add(REPLAY_KINDS_GP),
+        REPLAY_FILL_HEAD,
+    );
+    let app = c.lw(gp.wrapping_sub(GP_APP_SUB));
+    let manager = c.lw(gp.wrapping_add(GP_MANAGER));
+    let game = c.lw((app as u32).wrapping_add(0x84));
+    let being = sx(read_wscript_man(c, manager as u32, |m| m.being) as u32);
+    let replay = sx(c.read_object::<GameModule, _>(game as u32, |g| g.replay));
+    call_full(
+        c,
+        REPLAY_EVENT_WSCRIPT,
+        [replay, being, sx(rec[0]), 0, 0, 0, 0, 0],
+    )?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_GetRiderHeightAboveObject (0x00304c50). ----------------------------------------
@@ -414,64 +402,62 @@ pub fn wscript_get_rider_height_above_object(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x90, |c, base| {
-        let template = gp.wrapping_add(RIDER_HEIGHT_DEFAULTS_GP);
-        if rd32(c, gp.wrapping_add(RIDER_HEIGHT_INIT_FLAG_GP)) == 0 {
-            c.sw(template, 0xffff_ffff);
-            c.sw(gp.wrapping_add(RIDER_HEIGHT_INIT_FLAG_GP), 1);
+    let template = gp.wrapping_add(RIDER_HEIGHT_DEFAULTS_GP);
+    if rd32(c, gp.wrapping_add(RIDER_HEIGHT_INIT_FLAG_GP)) == 0 {
+        c.sw(template, 0xffff_ffff);
+        c.sw(gp.wrapping_add(RIDER_HEIGHT_INIT_FLAG_GP), 1);
+    }
+    let mut rec = read_words(c, template, RIDER_HEIGHT_WORDS);
+    lend(c, RIDER_HEIGHT_COPY_LEN, |c, buf| {
+        gcall(c, MEM_COPY, &[buf, template, RIDER_HEIGHT_COPY_LEN][..])
+    })?;
+    fill_record(
+        c,
+        &mut rec,
+        count,
+        params,
+        gp.wrapping_add(RIDER_HEIGHT_KINDS_GP),
+        RIDER_HEIGHT_FILL_HEAD,
+    );
+    let manager = c.lw(gp.wrapping_add(GP_MANAGER));
+    let being = read_wscript_man(c, manager as u32, |m| m.being) as u32;
+    let instance = resolve_instance(c, gp, rec[0]);
+    if instance == 0 {
+        c.sw(out.wrapping_add(LUNO_TYPE), LUNO_TYPE_FLOAT as u64);
+        let ptr = call_full(c, LUNO_REGISTER_AS_FLOAT, [out_full, 0, 0, 0, 0, 0, 0, 0])? as u32;
+        c.sw(ptr, 0);
+    } else {
+        let app = c.lw(gp.wrapping_sub(GP_APP_SUB));
+        let game = c.lw((app as u32).wrapping_add(0x84));
+        let ai = c.read_object::<GameModule, _>(game as u32, |g| g.ai);
+        let rider = sx(ai_table_word(c, ai, being));
+        let plus = sx((rider as u32).wrapping_add(RIDER_SUBOBJECT));
+        let mut v1 = plus;
+        if rider == 0 {
+            v1 = 0;
         }
-        let mut rec = read_words(c, template, RIDER_HEIGHT_WORDS);
-        let buf = base.wrapping_add(0x10);
-        c.sw(buf, 0xffff_ffff);
-        gcall(c, MEM_COPY, &[buf, template, RIDER_HEIGHT_COPY_LEN][..])?;
-        fill_record(
-            c,
-            &mut rec,
-            count,
-            params,
-            gp.wrapping_add(RIDER_HEIGHT_KINDS_GP),
-            RIDER_HEIGHT_FILL_HEAD,
-        );
-        let manager = c.lw(gp.wrapping_add(GP_MANAGER));
-        let being = read_wscript_man(c, manager as u32, |m| m.being) as u32;
-        let instance = resolve_instance(c, gp, rec[0]);
-        if instance == 0 {
-            c.sw(out.wrapping_add(LUNO_TYPE), LUNO_TYPE_FLOAT as u64);
-            let ptr = call_full(c, LUNO_REGISTER_AS_FLOAT, [out_full, 0, 0, 0, 0, 0, 0, 0])? as u32;
-            c.sw(ptr, 0);
+        let v0 = sx((v1 as u32).wrapping_sub(RIDER_SUBOBJECT));
+        let rider_ptr = if v1 != 0 { v0 } else { 0 };
+        let height = if rider_ptr != 0 {
+            let rider_low = rider_ptr as u32;
+            let vtable = c.lw(rider_low.wrapping_add(RIDER_SUBOBJECT));
+            let this = sx(rider_low.wrapping_add(RIDER_SUBOBJECT));
+            let delta = c.lh((vtable as u32).wrapping_add(VT_GET_POSITION_DELTA)) as u32;
+            let func = c.lw((vtable as u32).wrapping_add(VT_GET_POSITION_FN)) as u32;
+            let this_adj = sx((this as u32).wrapping_add(delta));
+            let pos = call_full(c, func, [this_adj, 0, 0, 0, 0, 0, 0, 0])? as u32;
+            let rider_z = c.peek_at(&[pos], |c| c.bus.read32(pos.wrapping_add(POSITION_Z)));
+            let quad = c.bus.read128(instance.wrapping_add(INSTANCE_POSITION));
+            let obj_z = (quad >> 64) as u32;
+            (FpuF32(rider_z) - FpuF32(obj_z)).0
         } else {
-            let app = c.lw(gp.wrapping_sub(GP_APP_SUB));
-            let game = c.lw((app as u32).wrapping_add(0x84));
-            let ai = c.read_object::<GameModule, _>(game as u32, |g| g.ai);
-            let rider = sx(ai_table_word(c, ai, being));
-            let plus = sx((rider as u32).wrapping_add(RIDER_SUBOBJECT));
-            let mut v1 = plus;
-            if rider == 0 {
-                v1 = 0;
-            }
-            let v0 = sx((v1 as u32).wrapping_sub(RIDER_SUBOBJECT));
-            let rider_ptr = if v1 != 0 { v0 } else { 0 };
-            let height = if rider_ptr != 0 {
-                let rider_low = rider_ptr as u32;
-                let vtable = c.lw(rider_low.wrapping_add(RIDER_SUBOBJECT));
-                let this = sx(rider_low.wrapping_add(RIDER_SUBOBJECT));
-                let delta = c.lh((vtable as u32).wrapping_add(VT_GET_POSITION_DELTA)) as u32;
-                let func = c.lw((vtable as u32).wrapping_add(VT_GET_POSITION_FN)) as u32;
-                let this_adj = sx((this as u32).wrapping_add(delta));
-                let pos = call_full(c, func, [this_adj, 0, 0, 0, 0, 0, 0, 0])? as u32;
-                let rider_z = c.peek_at(&[pos], |c| c.bus.read32(pos.wrapping_add(POSITION_Z)));
-                let quad = c.bus.read128(instance.wrapping_add(INSTANCE_POSITION));
-                let obj_z = (quad >> 64) as u32;
-                (FpuF32(rider_z) - FpuF32(obj_z)).0
-            } else {
-                0
-            };
-            c.sw(out.wrapping_add(LUNO_TYPE), LUNO_TYPE_FLOAT as u64);
-            let ptr = call_full(c, LUNO_REGISTER_AS_FLOAT, [out_full, 0, 0, 0, 0, 0, 0, 0])? as u32;
-            c.sw(ptr, height as u64);
-        }
-        Ok(out_full)
-    })
+            0
+        };
+        c.sw(out.wrapping_add(LUNO_TYPE), LUNO_TYPE_FLOAT as u64);
+        let ptr = call_full(c, LUNO_REGISTER_AS_FLOAT, [out_full, 0, 0, 0, 0, 0, 0, 0])? as u32;
+        c.sw(ptr, height as u64);
+    }
+    Ok(out_full)
 }
 
 // --- WScriptFn_CallObjectSlot41 (0x00304e38). -------------------------------------------------
@@ -484,37 +470,37 @@ pub fn wscript_get_rider_height_above_object(
 pub fn wscript_call_object_slot41(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x80, |c, base| {
-        if rd32(c, gp.wrapping_add(CALL_SLOT_INIT_FLAG_GP)) == 0 {
-            c.sw(CALL_SLOT_TEMPLATE, 0xffff_ffff);
-            c.sw(CALL_SLOT_TEMPLATE.wrapping_add(4), 0x3f80_0000);
-            c.sw(gp.wrapping_add(CALL_SLOT_INIT_FLAG_GP), 1);
-        }
-        let src = CALL_SLOT_TEMPLATE;
-        let mut rec = read_words(c, src, CALL_SLOT_WORDS);
-        let buf = base.wrapping_add(0x10);
-        c.sw(buf, 0xffff_ffff);
-        gcall(c, MEM_COPY, &[buf, src, CALL_SLOT_COPY_LEN][..])?;
-        fill_record(
-            c,
-            &mut rec,
-            count,
-            params,
-            gp.wrapping_add(CALL_SLOT_KINDS_GP),
-            CALL_SLOT_FILL_HEAD,
-        );
-        let instance = resolve_instance(c, gp, rec[0]);
-        let node = c.lw(instance.wrapping_add(INSTANCE_ACTIVE_NODE));
-        if node != 0 {
-            let node_low = node as u32;
-            if call_is_move_node(c, node_low)? != 0 {
+    if rd32(c, gp.wrapping_add(CALL_SLOT_INIT_FLAG_GP)) == 0 {
+        c.sw(CALL_SLOT_TEMPLATE, 0xffff_ffff);
+        c.sw(CALL_SLOT_TEMPLATE.wrapping_add(4), 0x3f80_0000);
+        c.sw(gp.wrapping_add(CALL_SLOT_INIT_FLAG_GP), 1);
+    }
+    let src = CALL_SLOT_TEMPLATE;
+    let mut rec = read_words(c, src, CALL_SLOT_WORDS);
+    lend(c, CALL_SLOT_COPY_LEN, |c, buf| {
+        gcall(c, MEM_COPY, &[buf, src, CALL_SLOT_COPY_LEN][..])
+    })?;
+    fill_record(
+        c,
+        &mut rec,
+        count,
+        params,
+        gp.wrapping_add(CALL_SLOT_KINDS_GP),
+        CALL_SLOT_FILL_HEAD,
+    );
+    let instance = resolve_instance(c, gp, rec[0]);
+    let node = c.lw(instance.wrapping_add(INSTANCE_ACTIVE_NODE));
+    if node != 0 {
+        let node_low = node as u32;
+        if call_is_move_node(c, node_low)? != 0 {
+            lend(c, CALL_SLOT_COPY_LEN, |c, buf| {
                 write_record(c, buf, &rec);
-                call_full(c, MOVE_NODE_ADD_DEBOUNCE, [node, sx(buf), 0, 0, 0, 0, 0, 0])?;
-            }
+                call_full(c, MOVE_NODE_ADD_DEBOUNCE, [node, sx(buf), 0, 0, 0, 0, 0, 0])
+            })?;
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_Nop_4ff0 (0x00304ff0). ---------------------------------------------------------
@@ -525,27 +511,26 @@ pub fn wscript_call_object_slot41(c: &mut Cpu, out_full: u64, count: u64, params
 pub fn wscript_fn_nop_4ff0(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, base| {
-        if rd32(c, gp.wrapping_add(NOP_INIT_FLAG_GP)) == 0 {
-            c.sw(NOP_TEMPLATE, 0);
-            c.sw(NOP_TEMPLATE.wrapping_add(4), 0);
-            c.sw(gp.wrapping_add(NOP_INIT_FLAG_GP), 1);
-        }
-        let src = NOP_TEMPLATE;
-        let mut rec = read_words(c, src, NOP_WORDS);
-        let buf = base.wrapping_add(0x10);
-        gcall(c, MEM_COPY, &[buf, src, NOP_COPY_LEN][..])?;
-        fill_record(
-            c,
-            &mut rec,
-            count,
-            params,
-            gp.wrapping_add(NOP_KINDS_GP),
-            NOP_FILL_HEAD,
-        );
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    if rd32(c, gp.wrapping_add(NOP_INIT_FLAG_GP)) == 0 {
+        c.sw(NOP_TEMPLATE, 0);
+        c.sw(NOP_TEMPLATE.wrapping_add(4), 0);
+        c.sw(gp.wrapping_add(NOP_INIT_FLAG_GP), 1);
+    }
+    let src = NOP_TEMPLATE;
+    let mut rec = read_words(c, src, NOP_WORDS);
+    lend(c, NOP_COPY_LEN, |c, buf| {
+        gcall(c, MEM_COPY, &[buf, src, NOP_COPY_LEN][..])
+    })?;
+    fill_record(
+        c,
+        &mut rec,
+        count,
+        params,
+        gp.wrapping_add(NOP_KINDS_GP),
+        NOP_FILL_HEAD,
+    );
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

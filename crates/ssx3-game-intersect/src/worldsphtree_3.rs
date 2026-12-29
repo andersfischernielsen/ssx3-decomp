@@ -22,9 +22,9 @@
 //! 0x361570: one, `this + 0x90`), `cFloatingNode` (0x361770, 0x361778) and `cMoveNode` (0x3569d0,
 //! 0x356a00; both through `tModifierBlock_getBoundBox`, 0x352b88, and one more `this`-only virtual
 //! of the block): read from the generated twins, each takes `a0` only.
-//! The four buffers `IsPatchInt` fills (position and normal quadwords, the uv pair and the
-//! depth) are a scratch frame of the old size below `sp`, laid out as the old frame was: they
-//! are the only memory below `sp`.
+//! The buffers the cache lookup and `IsPatchInt` fill (position and normal quadwords, the uv
+//! pair, the node and the depth) are guest memory lent below `sp` (`scratch::lend`), at the old
+//! frame's offsets: they are the only memory below `sp`.
 //!
 //! The 64-bit audit (the old bodies forward and test whole registers): the entry register of
 //! both functions is handed on whole (`IsPatchInt`, `Collide_VolumeObject`), the patch's owner
@@ -57,6 +57,7 @@ use crate::worldsphtree::box_corners;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -127,9 +128,10 @@ const HIT_KIND: u32 = 2;
 /// The two quadwords copied into a fresh record's rows (the identity rows in the image).
 const IDENTITY_ROWS: u32 = 0x004f_f120;
 
-/// The frame of `Cell_CollideInstance`: position and normal quadwords, the uv pair, the node the
-/// forward-difference cache hands out and the depth `IsPatchInt` computes.
-const FRAME: u32 = 0x70;
+/// The guest memory `Cell_CollideInstance` lends its callees, at the old frame's offsets:
+/// position and normal quadwords, the uv pair, the node the forward-difference cache hands out
+/// and the depth `IsPatchInt` computes.
+const LENT: u32 = 0x40;
 const FR_POS: u32 = 0x00;
 const FR_NORMAL: u32 = 0x10;
 const FR_UV: u32 = 0x20;
@@ -172,17 +174,6 @@ fn rdq(c: &mut Cpu, a: u32) -> u128 {
 /// `sq`.
 fn wrq(c: &mut Cpu, a: u32, v: u128) {
     c.bus.write128(a, v)
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the buffers the
-/// register-level callees fill and read); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Call the guest function at `f` with whole 64-bit registers `a0`..`a3`, `t0`..`t3` (the ones
@@ -263,7 +254,7 @@ fn cell_collide_instance(c: &mut Cpu, q: u32, patch_reg: u64) -> R<()> {
     if !overlaps(c, vol, at(patch, PATCH_BOX_MIN), at(patch, PATCH_BOX_MAX)) {
         return Ok(());
     }
-    framed(c, FRAME, |c, buf| {
+    lend(c, LENT, |c, buf| {
         let cache = rd32(c, at(q, Q_CACHE));
         call_args(
             c,
@@ -524,8 +515,8 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    /// A register for the log: a low word inside the callee's frame is logged as its offset (the
-    /// buffers the bodies pass sit at the same place in both, so a wrong buffer shows), the
+    /// A register for the log: a low word just above the callee's `sp` is logged as its offset
+    /// (the buffers the bodies pass sit at the same offsets in both, so a wrong buffer shows), the
     /// upper half is kept.
     fn reg64(c: &Cpu, reg: usize) -> u64 {
         let (v, sp) = (c.g[reg][0], c.g[SP][0] as u32);

@@ -5,8 +5,9 @@
 //! `Rect`, the `Colour` and the draw state's texture word stay in guest RAM at their real
 //! addresses and layouts through the named offsets below. The two quad drawers are still
 //! register-level and are called by address with whole 64-bit argument lanes, so the call logs
-//! match the generated body's. The `0x200`-byte scratch frame keeps the old layout for the vertex
-//! template (`+0x20..+0xdf`), the rect (`+0xe0`) and the UVs (`+0xf0`) handed to the drawers.
+//! match the generated body's. The vertex template (`+0..+0xbf`), the rect (`+0xc0`) and the UVs
+//! (`+0xd0`) handed to the drawers are one lent guest buffer ([`ssx3_game_base::scratch::lend`]);
+//! everything else is a Rust value.
 //!
 //! Floats: tile sizes (`div.s`), row/column clipping (`sub.s`, `mul.s`, `add.s`), the loop
 //! comparisons and the four vertex colour conversions (`mul.s`, `cvt.w.s`) all use [`FpuF32`] in
@@ -24,6 +25,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,9 +63,8 @@ const COLOUR_R: u32 = 0x04;
 const COLOUR_G: u32 = 0x08;
 const COLOUR_B: u32 = 0x0c;
 
-/// Scratch frame layout (same base and offsets as the old `0x200`-byte frame).
-const FRAME_SIZE: u32 = 0x200;
-const VERTEX_BASE: u32 = 0x20;
+/// The buffer lent to the drawers: the vertex template, then the rect and the UVs.
+const LENT_BYTES: u32 = 0xe0;
 const VERTEX_STRIDE: u32 = 0x30;
 const VERTEX_COUNT: u32 = 4;
 const VERTEX_Q: u32 = 0x08;
@@ -71,8 +72,8 @@ const VERTEX_R: u32 = 0x10;
 const VERTEX_G: u32 = 0x14;
 const VERTEX_B: u32 = 0x18;
 const VERTEX_A: u32 = 0x1c;
-const RECT_BASE: u32 = 0xe0;
-const UV_BASE: u32 = 0xf0;
+const RECT_BASE: u32 = 0xc0;
+const UV_BASE: u32 = 0xd0;
 const UV_U0: u32 = 0x00;
 const UV_V0: u32 = 0x04;
 const UV_DU: u32 = 0x08;
@@ -96,19 +97,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` below `sp`; `sp` is restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn write_quad(
@@ -199,8 +187,7 @@ pub fn render2d_draw_tiled_sprite(
     let ih = ty.to_i32();
     let fiw = FpuF32::from_i32(iw);
     let fih = FpuF32::from_i32(ih);
-    with_frame(c, FRAME_SIZE, |c, frame| -> R<u64> {
-        let verts = frame.wrapping_add(VERTEX_BASE);
+    lend(c, LENT_BYTES, |c, verts| -> R<u64> {
         for i in 0..VERTEX_COUNT {
             let p = verts.wrapping_add(i * VERTEX_STRIDE);
             let a = (colour.0 * F_128).to_i32() as u32;
@@ -213,8 +200,8 @@ pub fn render2d_draw_tiled_sprite(
             c.sw(p.wrapping_add(VERTEX_B), b as u64);
             c.sw(p.wrapping_add(VERTEX_A), a as u64);
         }
-        let rect_ptr = frame.wrapping_add(RECT_BASE);
-        let uv_ptr = frame.wrapping_add(UV_BASE);
+        let rect_ptr = verts.wrapping_add(RECT_BASE);
+        let uv_ptr = verts.wrapping_add(UV_BASE);
         let mut y = y0;
         if ih > 0 {
             for _ in 0..ih {

@@ -12,28 +12,29 @@
 //!
 //! Floats: the transition start-out/start-in arithmetic uses [`FpuF32`] in the old FPU operation
 //! order (division/subtraction/multiplication and the PS2 total-order compare of speed against
-//! zero in the trail update). The power-up trail vectors run the machine's VU0 instructions in
-//! the old `lqc2`/`qmtc2`/`vmulx`/`vadd`/`vsub`/`sqc2` order over the old 0xc0-byte stack
-//! scratch (the glow call's three-float size and four-float colour records are written there and
-//! handed to the glow helper), and the trail history keeps the 60 Hz frame gate
+//! zero in the trail update). The power-up trail vectors are Rust values computed with the VU0
+//! `vmulx`/`vadd`/`vsub` operations ([`VuF32`]) in the old order; only the glow call's three-float
+//! size and four-float colour records are lent (`scratch::lend`) to the glow helper, which reads
+//! them through pointers. The trail history keeps the 60 Hz frame gate
 //! (`frame60_due`/`frame60_ran`; a no-op at 60 Hz, identical to the generated twin there).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers of callees that ignore them, caller-saved FPU leftovers (`f0`..`f2` of the
 //! vector scales and glow constants), the divider LO/HI leftovers of the cursor modulo, and the
-//! incidental final `v0` of the void trail update. Kernel services: none.
+//! incidental final `v0` of the void trail update, the VU0 `vf3`..`vf5` and `g[2]` leftovers of
+//! the trail vectors, and the dead stack copies of the vector scratch. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, VuF32, add4, floats, sub4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, X};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::lighting::HANDLER_PLAYER_LIGHTS;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_trick_boost_fx, with_trick_boost_fx};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -119,83 +120,13 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Open a scratch frame of `bytes` below `sp`; restored when the body completes normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
+/// A VU0 quadword as four lanes.
+type Quad = [VuF32; 4];
 
-/// `mfc1` of a scale into `g[2]`, then `qmtc2 vf3`, VU multiply by `vf3.x`, store to `out`,
-/// copy the quad through `g[2]` to `store` (the old inline scale helper).
+/// `vmulx`: every lane of `v` times the scale (the old `qmtc2`/`vmul.xyzw ..., vf3x`).
 #[inline]
-fn scale_store(c: &mut Cpu, scale_bits: u32, v: u32, out: u32, store: u32) {
-    c.g[2][0] = sx(scale_bits);
-    c.lqc2(4, v);
-    c.qmtc2(2, 3);
-    c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-    c.sqc2(5, out);
-    c.lq(2, out);
-    c.sq(2, store);
-}
-
-/// `g[2]` as the four floats it holds (exact bits).
-#[inline]
-fn g2_quad(c: &Cpu) -> [f32; 4] {
-    let [lo, hi] = c.g[2];
-    [
-        f32::from_bits(lo as u32),
-        f32::from_bits((lo >> 32) as u32),
-        f32::from_bits(hi as u32),
-        f32::from_bits((hi >> 32) as u32),
-    ]
-}
-
-/// Like [`add_store`], but leaves the sum in `g[2]` and writes no final store.
-#[inline]
-fn add_g2(c: &mut Cpu, a: u32, b: u32, out: u32) {
-    c.lqc2(3, a);
-    c.lqc2(4, b);
-    c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-    c.sqc2(5, out);
-    c.lq(2, out);
-}
-
-/// Like [`sub_store`], but leaves the difference in `g[2]` and writes no final store.
-#[inline]
-fn sub_g2(c: &mut Cpu, a: u32, b: u32, out: u32) {
-    c.lqc2(3, a);
-    c.lqc2(4, b);
-    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-    c.sqc2(5, out);
-    c.lq(2, out);
-}
-
-/// `lqc2 vf3, a; lqc2 vf4, b; vadd vf5, vf3, vf4; sqc2 out; lq g2, out; sq g2, store`.
-#[inline]
-fn add_store(c: &mut Cpu, a: u32, b: u32, out: u32, store: u32) {
-    c.lqc2(3, a);
-    c.lqc2(4, b);
-    c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-    c.sqc2(5, out);
-    c.lq(2, out);
-    c.sq(2, store);
-}
-
-/// `lqc2 vf3, a; lqc2 vf4, b; vsub vf5, vf3, vf4; sqc2 out; lq g2, out; sq g2, store`.
-#[inline]
-fn sub_store(c: &mut Cpu, a: u32, b: u32, out: u32, store: u32) {
-    c.lqc2(3, a);
-    c.lqc2(4, b);
-    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-    c.sqc2(5, out);
-    c.lq(2, out);
-    c.sq(2, store);
+fn scale4(v: Quad, scale_bits: u32) -> Quad {
+    v.map(|lane| lane * VuF32(scale_bits))
 }
 
 // --- cCutSceneTransitionMan_ctor (0x2ea670). ---------------------------------------------------
@@ -358,257 +289,128 @@ pub fn rider_base_reset_power_up_trail(c: &mut Cpu, this: u32) {
 /// is set) update the glow helper and, in main state 1, rebuild the cross-section edges and the
 /// three-slot history (at 60 Hz); otherwise clear the trail count.
 pub fn rider_base_update_power_up_trail(c: &mut Cpu, this: u32, a3_full: u64) -> R<()> {
-    with_frame(c, 0xc0, |c, base| {
-        let gp = c.g[GP][0] as u32;
-        let override_on = rd32(c, gp.wrapping_add(GP_TRAIL_OVERRIDE)) != 0;
-        // The part's `_vb$6cRider` word: nothing below rewrites it, so it is read once.
-        let rider = vbase(c, this);
-        let speed = if override_on {
-            FpuF32::from_f32(10.0)
-        } else {
-            FpuF32(read_rider(c, rider, |r| r.power_up_trick_timer.to_bits()))
-        };
-        let has_speed = FpuF32::ZERO.lt(speed);
-        if has_speed {
-            // The handler's `cPlayerLights` (its methods are still called by address).
-            let handler = read_rider(c, rider, |r| r.rider_handler);
-            let lights = sx(handler.wrapping_add(HANDLER_PLAYER_LIGHTS));
-            call_full(c, FX_TRAIL_SET_FLAG, [lights, 1, 0, 0, 0, 0, 0, 0])?;
+    let gp = c.g[GP][0] as u32;
+    let override_on = rd32(c, gp.wrapping_add(GP_TRAIL_OVERRIDE)) != 0;
+    // The part's `_vb$6cRider` word: nothing below rewrites it, so it is read once.
+    let rider = vbase(c, this);
+    let speed = if override_on {
+        FpuF32::from_f32(10.0)
+    } else {
+        FpuF32(read_rider(c, rider, |r| r.power_up_trick_timer.to_bits()))
+    };
+    let has_speed = FpuF32::ZERO.lt(speed);
+    if has_speed {
+        // The handler's `cPlayerLights` (its methods are still called by address).
+        let handler = read_rider(c, rider, |r| r.rider_handler);
+        let lights = sx(handler.wrapping_add(HANDLER_PLAYER_LIGHTS));
+        call_full(c, FX_TRAIL_SET_FLAG, [lights, 1, 0, 0, 0, 0, 0, 0])?;
 
-            // The glow call's size (three floats) and colour (four words) records.
-            wr32(c, base, GLOW_SIZE);
-            wr32(c, base.wrapping_add(4), GLOW_SIZE);
-            wr32(c, base.wrapping_add(8), GLOW_SIZE);
-            wr32(c, base.wrapping_add(0x10), 0);
-            wr32(c, base.wrapping_add(0x14), 0);
-            wr32(c, base.wrapping_add(0x18), ONE_BITS);
-            wr32(c, base.wrapping_add(0x1c), 0);
+        // The glow call reads its size (three floats, `+0`) and colour (four words, `+0x10`)
+        // records through pointers: they are lent to it.
+        lend(c, 0x20, |c, glow| -> R<()> {
+            wr32(c, glow, GLOW_SIZE);
+            wr32(c, glow.wrapping_add(4), GLOW_SIZE);
+            wr32(c, glow.wrapping_add(8), GLOW_SIZE);
+            wr32(c, glow.wrapping_add(0x10), 0);
+            wr32(c, glow.wrapping_add(0x14), 0);
+            wr32(c, glow.wrapping_add(0x18), ONE_BITS);
+            wr32(c, glow.wrapping_add(0x1c), 0);
             let handler = read_rider(c, rider, |r| r.rider_handler);
             let lights = sx(handler.wrapping_add(HANDLER_PLAYER_LIGHTS));
-            let color = sx(base.wrapping_add(0x10));
-            let size = sx(base);
+            let color = sx(glow.wrapping_add(0x10));
+            let size = sx(glow);
             call_full(c, FX_TRAIL_ADD, [lights, color, size, a3_full, 0, 0, 0, 0])?;
-        }
-        if !has_speed {
-            with_trick_boost_fx(c, this, |t| t.num_active_blur_buffers = 0);
-            return Ok(());
-        }
-        let state = call_full(c, RIDER_GET_MAIN_STATE, [sx(rider), 0, 0, 0, 0, 0, 0, 0])?;
-        if state != 1 {
-            with_trick_boost_fx(c, this, |t| t.num_active_blur_buffers = 0);
-            return Ok(());
-        }
+            Ok(())
+        })?;
+    }
+    if !has_speed {
+        with_trick_boost_fx(c, this, |t| t.num_active_blur_buffers = 0);
+        return Ok(());
+    }
+    let state = call_full(c, RIDER_GET_MAIN_STATE, [sx(rider), 0, 0, 0, 0, 0, 0, 0])?;
+    if state != 1 {
+        with_trick_boost_fx(c, this, |t| t.num_active_blur_buffers = 0);
+        return Ok(());
+    }
 
-        let key = this.wrapping_add(TRAIL_COUNT);
-        let (count, cursor) = read_trick_boost_fx(c, this, |t| {
-            (
-                t.num_active_blur_buffers as u32,
-                t.current_blur_buffer as u32,
-            )
+    let key = this.wrapping_add(TRAIL_COUNT);
+    let (count, cursor) = read_trick_boost_fx(c, this, |t| {
+        (
+            t.num_active_blur_buffers as u32,
+            t.current_blur_buffer as u32,
+        )
+    });
+    let history_due = ssx3_game_base::tick::frame60_due(c, key, count);
+    let new_cursor = ((cursor.wrapping_add(2) as i32) % 3) as u32;
+    let next_count = count.wrapping_add(1) as i32;
+    let new_count = if (next_count as i64) < 4 {
+        next_count as u32
+    } else {
+        3
+    };
+    if history_due {
+        with_trick_boost_fx(c, this, |t| {
+            t.num_active_blur_buffers = new_count as i32;
+            t.current_blur_buffer = new_cursor as i32;
         });
-        let history_due = ssx3_game_base::tick::frame60_due(c, key, count);
-        let new_cursor = ((cursor.wrapping_add(2) as i32) % 3) as u32;
-        let next_count = count.wrapping_add(1) as i32;
-        let new_count = if (next_count as i64) < 4 {
-            next_count as u32
-        } else {
-            3
-        };
-        if history_due {
+        ssx3_game_base::tick::frame60_ran(c, key, new_count);
+    }
+
+    // A row of the rider's bone matrix (`cAnimModel::SkelMatrices`).
+    let load_row = |c: &mut Cpu, at: usize| -> Quad {
+        let (skel, bone) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_child as u32));
+        let m = skel_matrix(c, skel, MODEL_SKEL, bone).unwrap_or_else(|| {
+            (c.hooks.fatal)(
+                c,
+                0x002e_add0,
+                "RiderBase_UpdatePowerUpTrail: skeleton array missing or bone past its block",
+            );
+            [0; 16]
+        });
+        std::array::from_fn(|i| VuF32(m[at + i]))
+    };
+    let pos = load_row(c, 12);
+    let fwd = load_row(c, 0);
+    let side = load_row(c, 8);
+
+    // edge0 = pos - side * 12, edge1 = pos + side * 12.
+    let edge = sub4(pos, scale4(side, SCALE_12));
+    with_trick_boost_fx(c, this, |t| t.connect_vert_left = floats(edge));
+    let edge = add4(pos, scale4(side, SCALE_12));
+    with_trick_boost_fx(c, this, |t| t.connect_vert_right = floats(edge));
+    if !history_due {
+        return Ok(());
+    }
+    // Store `q` as vertex `v` of the history slot at the cursor.
+    let put_slot = |c: &mut Cpu, v: usize, q: Quad| {
+        let cursor = read_trick_boost_fx(c, this, |t| t.current_blur_buffer as u32);
+        if cursor < 3 {
             with_trick_boost_fx(c, this, |t| {
-                t.num_active_blur_buffers = new_count as i32;
-                t.current_blur_buffer = new_cursor as i32;
+                t.position_buffer[cursor as usize][v] = floats(q)
             });
-            ssx3_game_base::tick::frame60_ran(c, key, new_count);
-        }
-
-        // Load vf2 (`lq`) with a row of the rider's bone matrix (`cAnimModel::SkelMatrices`).
-        let load_row = |c: &mut Cpu, at: usize| {
-            let (skel, bone) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_child as u32));
-            let m = skel_matrix(c, skel, MODEL_SKEL, bone).unwrap_or_else(|| {
-                (c.hooks.fatal)(
-                    c,
-                    0x002e_add0,
-                    "RiderBase_UpdatePowerUpTrail: skeleton array missing or bone past its block",
-                );
-                [0; 16]
-            });
-            let w = |i: usize| m[at + i] as u64;
-            c.g[2] = [w(0) | (w(1) << 32), w(2) | (w(3) << 32)];
-        };
-        load_row(c, 12);
-        c.sq(2, base);
-        load_row(c, 0);
-        c.sq(2, base.wrapping_add(0x20));
-        load_row(c, 8);
-        c.sq(2, base.wrapping_add(0x30));
-
-        // edge0 = pos - side * 12
-        scale_store(
-            c,
-            SCALE_12,
-            base.wrapping_add(0x30),
-            base.wrapping_add(0x60),
-            base.wrapping_add(0x50),
-        );
-        sub_g2(c, base, base.wrapping_add(0x50), base.wrapping_add(0x60));
-        let edge = g2_quad(c);
-        with_trick_boost_fx(c, this, |t| t.connect_vert_left = edge);
-        c.sq(2, base.wrapping_add(0x40));
-        // edge1 = pos + side * 12
-        scale_store(
-            c,
-            SCALE_12,
-            base.wrapping_add(0x30),
-            base.wrapping_add(0x60),
-            base.wrapping_add(0x50),
-        );
-        add_g2(c, base, base.wrapping_add(0x50), base.wrapping_add(0x60));
-        let edge = g2_quad(c);
-        with_trick_boost_fx(c, this, |t| t.connect_vert_right = edge);
-        c.sq(2, base.wrapping_add(0x40));
-        if !history_due {
-            return Ok(());
-        }
-        // Store `g[2]` as vertex `v` of the history slot at the cursor.
-        let put_slot = |c: &mut Cpu, v: usize| {
-            let q = g2_quad(c);
-            let cursor = read_trick_boost_fx(c, this, |t| t.current_blur_buffer as u32);
-            if cursor < 3 {
-                with_trick_boost_fx(c, this, |t| t.position_buffer[cursor as usize][v] = q);
-            } else {
-                let s = this
-                    .wrapping_add(cursor.wrapping_shl(NODE_SHIFT))
-                    .wrapping_add(TRAIL_SLOTS + 0x10 * v as u32);
-                c.sq(2, s);
+        } else {
+            let s = this
+                .wrapping_add(cursor.wrapping_shl(NODE_SHIFT))
+                .wrapping_add(TRAIL_SLOTS + 0x10 * v as u32);
+            for (i, lane) in q.iter().enumerate() {
+                wr32(c, s.wrapping_add(4 * i as u32), lane.0);
             }
-        };
+        }
+    };
 
-        // slot v0 = pos + fwd * 70 - side * 18
-        scale_store(
-            c,
-            SCALE_70,
-            base.wrapping_add(0x20),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x60),
-        );
-        add_store(
-            c,
-            base,
-            base.wrapping_add(0x60),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x50),
-        );
-        scale_store(
-            c,
-            SCALE_18,
-            base.wrapping_add(0x30),
-            base.wrapping_add(0x80),
-            base.wrapping_add(0x70),
-        );
-        sub_store(
-            c,
-            base.wrapping_add(0x50),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x80),
-            base.wrapping_add(0x40),
-        );
-        put_slot(c, 0);
-
-        // slot v1 = pos + fwd * 70 + side * 18
-        scale_store(
-            c,
-            SCALE_70,
-            base.wrapping_add(0x20),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x60),
-        );
-        add_store(
-            c,
-            base,
-            base.wrapping_add(0x60),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x50),
-        );
-        scale_store(
-            c,
-            SCALE_18,
-            base.wrapping_add(0x30),
-            base.wrapping_add(0x80),
-            base.wrapping_add(0x70),
-        );
-        add_store(
-            c,
-            base.wrapping_add(0x50),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x80),
-            base.wrapping_add(0x40),
-        );
-        put_slot(c, 1);
-
-        // slot v2 = pos - fwd * 70 + side * 18
-        scale_store(
-            c,
-            SCALE_70,
-            base.wrapping_add(0x20),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x60),
-        );
-        sub_store(
-            c,
-            base,
-            base.wrapping_add(0x60),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x50),
-        );
-        scale_store(
-            c,
-            SCALE_18,
-            base.wrapping_add(0x30),
-            base.wrapping_add(0x80),
-            base.wrapping_add(0x70),
-        );
-        add_store(
-            c,
-            base.wrapping_add(0x50),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x80),
-            base.wrapping_add(0x40),
-        );
-        put_slot(c, 2);
-
-        // slot v3 = pos - fwd * 70 - side * 18
-        scale_store(
-            c,
-            SCALE_70,
-            base.wrapping_add(0x20),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x60),
-        );
-        sub_store(
-            c,
-            base,
-            base.wrapping_add(0x60),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x50),
-        );
-        scale_store(
-            c,
-            SCALE_18,
-            base.wrapping_add(0x30),
-            base.wrapping_add(0x80),
-            base.wrapping_add(0x70),
-        );
-        sub_store(
-            c,
-            base.wrapping_add(0x50),
-            base.wrapping_add(0x70),
-            base.wrapping_add(0x80),
-            base.wrapping_add(0x40),
-        );
-        put_slot(c, 3);
-        Ok(())
-    })
+    // slot v0 = pos + fwd * 70 - side * 18
+    let ahead = add4(pos, scale4(fwd, SCALE_70));
+    put_slot(c, 0, sub4(ahead, scale4(side, SCALE_18)));
+    // slot v1 = pos + fwd * 70 + side * 18
+    let ahead = add4(pos, scale4(fwd, SCALE_70));
+    put_slot(c, 1, add4(ahead, scale4(side, SCALE_18)));
+    // slot v2 = pos - fwd * 70 + side * 18
+    let behind = sub4(pos, scale4(fwd, SCALE_70));
+    put_slot(c, 2, add4(behind, scale4(side, SCALE_18)));
+    // slot v3 = pos - fwd * 70 - side * 18
+    let behind = sub4(pos, scale4(fwd, SCALE_70));
+    put_slot(c, 3, sub4(behind, scale4(side, SCALE_18)));
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

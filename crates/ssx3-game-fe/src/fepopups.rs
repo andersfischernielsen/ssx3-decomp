@@ -20,10 +20,11 @@ use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -123,19 +124,6 @@ fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -
 /// A virtual call on a UI widget (the vtable pointer sits at `+8`).
 fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
     vcall(c, widget, pf::VTABLE, slot, args)
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
@@ -422,7 +410,7 @@ pub fn popup_confirm_transition_in(c: &mut Cpu, this: u64, first: u64) -> R<u64>
         let start = gpf(c, -0x5908);
         wr(c, this, pf::FIRST_DONE, 1);
         call(c, APPLY_CONFIG, &[this, sub(this, pf::CONFIG)])?;
-        with_stack(c, 0x10, |c, vec| {
+        lend(c, 0x10, |c, vec| {
             c.sw(vec, u64::from(start.0));
             c.sw(vec + 4, u64::from(start.0));
             c.sw(vec + 8, u64::from(FpuF32::ONE.0));
@@ -463,7 +451,7 @@ pub fn popup_confirm_transition_in(c: &mut Cpu, this: u64, first: u64) -> R<u64>
         // The vec3 lent to the one callee (an accepted bridge). The old frame leaves its z as a
         // stale stack word (`sColour` has no third component set in the C++); the native code
         // gives the unit scale, which the first step's vector also carries.
-        with_stack(c, 0x10, |c, vec| {
+        lend(c, 0x10, |c, vec| {
             c.sw(vec, u64::from(x.0));
             c.sw(vec + 4, u64::from(y.0));
             c.sw(vec + 8, u64::from(FpuF32::ONE.0));
@@ -482,7 +470,7 @@ pub fn popup_confirm_transition_in(c: &mut Cpu, this: u64, first: u64) -> R<u64>
             return Ok(0);
         }
     } else {
-        with_stack(c, 0x10, |c, vec| {
+        lend(c, 0x10, |c, vec| {
             copy_words(c, at(this, pf::SCALE), vec, 3);
             call(c, APPLY_BACKGROUND_SCALE, &[this, sx(vec)])
         })?;
@@ -542,7 +530,7 @@ const NAME_FADE_C: u32 = 0x004a_15e0;
 /// One widget's colour with its first word replaced by the fade: `widget + 0x1c` (four words)
 /// copied to scratch, passed to the widget's colour slot (the widget stays in `a2`).
 fn set_widget_fade(c: &mut Cpu, widget: u64, fade: FpuF32) -> Flow {
-    with_stack(c, 0x10, |c, colour| {
+    lend(c, 0x10, |c, colour| {
         copy_words(c, at(widget, 0x1c), colour, 4);
         c.sw(colour, u64::from(fade.0));
         wcall(c, widget, SLOT_SET_COLOUR, &[sx(colour), widget])
@@ -930,7 +918,7 @@ pub fn popup_confirm_resize_text_widgets(c: &mut Cpu, this: u64, size: u64) -> F
         if widget == 0 {
             continue;
         }
-        with_stack(c, 0x10, |c, current| {
+        lend(c, 0x10, |c, current| -> R<u64> {
             let current = sx(current);
             wcall(c, widget, SLOT_GET_SIZE, &[current])?;
             for axis in [0, 4] {
@@ -980,7 +968,7 @@ pub fn popup_confirm_layout_body_text(c: &mut Cpu, this: u64, config: u64) -> Fl
             let current = rdf(c, this, 0x260);
             if current.lt(measured) {
                 // The record is filled by this code and lent to the one callee (a bridge).
-                with_stack(c, 0x10, |c, buffer| {
+                lend(c, 0x10, |c, buffer| {
                     for (i, word) in line.iter().enumerate() {
                         c.sw(buffer + 4 * i as u32, u64::from(*word));
                     }
@@ -1324,12 +1312,12 @@ pub fn popup_confirm_layout_frame(c: &mut Cpu, this: u64) -> Flow {
     let offset_x = rdf(c, this, 0x26c);
     let y = rdf(c, this, 0x270);
     let x = centered + offset_x;
-    with_stack(c, 0x10, |c, size| {
+    lend(c, 0x10, |c, size| {
         copy_words(c, at(this, 0x260), size, 3);
         call(c, COMPUTE_BACKGROUND_SCALE, &[this, sx(size)])
     })?;
     c.f[12] = rdf(c, this, 0x26c).0;
-    with_stack(c, 0x10, |c, size| {
+    lend(c, 0x10, |c, size| {
         copy_words(c, at(this, 0x260), size, 3);
         c.f[13] = y.0;
         call(c, POSITION_BACKGROUND, &[this, sx(size)])
@@ -1378,34 +1366,36 @@ pub fn popup_confirm_layout_text_entry_box(c: &mut Cpu, this: u64) -> Flow {
     let entry_z = c.lwu(at(entry, 0x4c));
     let frame_y = rdf(c, frame, 0x48);
     let label_x = rdf(c, label, 0x44);
-    with_stack(c, 0x10, |c, size| {
+    // The entry's own size is read into a lent buffer, its x replaced and set back; the x the
+    // setter got is read once after the call.
+    let size_x = lend(c, 0x10, |c, size| -> R<FpuF32> {
         let size_ptr = sx(size);
-        // The entry's own size is read into the scratch; only its x is replaced.
         wcall(c, entry, SLOT_GET_SIZE, &[size_ptr, entry])?;
         let width = rdf(c, this, 0x260);
         wrf(c, size_ptr, 0, width - (entry_x - label_x) - TEN);
         let entry = rd(c, this, 0x80);
         wcall(c, entry, SLOT_SET_SIZE, &[size_ptr, entry])?;
-        let six = FpuF32(0x40c0_0000);
-        let widened = rdf(c, size_ptr, 0) + six;
-        let divisor = rdf(c, this, 0x20c);
+        Ok(rdf(c, size_ptr, 0))
+    })?;
+    let six = FpuF32(0x40c0_0000);
+    let widened = size_x + six;
+    let divisor = rdf(c, this, 0x20c);
+    let marker = rd(c, this, 0x8c);
+    let scale_x = widened.div(divisor);
+    if marker != 0 {
+        let half = FpuF32(0x3f00_0000);
+        let height = rdf(c, this, 0x210) * half;
+        let y = entry_y + height + frame_y - FpuF32(0x4040_0000);
+        let x = entry_x + (size_x + six) * half;
+        wrf(c, marker, 0x44, x);
+        wrf(c, marker, 0x48, y);
+        c.sw(at(marker, 0x4c), entry_z);
         let marker = rd(c, this, 0x8c);
-        let scale_x = widened.div(divisor);
-        if marker != 0 {
-            let half = FpuF32(0x3f00_0000);
-            let height = rdf(c, this, 0x210) * half;
-            let y = entry_y + height + frame_y - FpuF32(0x4040_0000);
-            let x = entry_x + (rdf(c, size_ptr, 0) + six) * half;
-            wrf(c, marker, 0x44, x);
-            wrf(c, marker, 0x48, y);
-            c.sw(at(marker, 0x4c), entry_z);
-            let marker = rd(c, this, 0x8c);
-            wrf(c, marker, 0x50, scale_x);
-            wrf(c, marker, 0x54, FpuF32::ONE);
-            wrf(c, marker, 0x58, FpuF32::ONE);
-        }
-        Ok(())
-    })
+        wrf(c, marker, 0x50, scale_x);
+        wrf(c, marker, 0x54, FpuF32::ONE);
+        wrf(c, marker, 0x58, FpuF32::ONE);
+    }
+    Ok(())
 }
 flow_adapter!(
     popup_confirm_layout_text_entry_box_a,
@@ -1455,7 +1445,7 @@ fn with_missing_string_text<T>(
     let mut text = sprintf_guest_format(c, FORMAT_STRING_ID, &[Arg::Int(u64::from(id as u32))]);
     text.push(0);
     let size = (text.len() as u32).max(0x40);
-    with_stack(c, size, |c, buffer| {
+    lend(c, size, |c, buffer| {
         for (i, byte) in text.iter().enumerate() {
             c.sb(buffer.wrapping_add(i as u32), u64::from(*byte));
         }
@@ -1598,7 +1588,7 @@ pub fn popup_confirm_get_widget_size(c: &mut Cpu, widget: u64, out: u64) -> Flow
 /// The slot is a real boundary (a virtual method of whatever widget class sits there): the
 /// two floats come back through a 0x10-byte buffer lent to it, read back as an ABI view.
 fn widget_size_value(c: &mut Cpu, widget: u64) -> R<(FpuF32, FpuF32)> {
-    with_stack(c, 0x10, |c, size| {
+    lend(c, 0x10, |c, size| -> R<(FpuF32, FpuF32)> {
         wcall(c, widget, SLOT_GET_SIZE, &[sx(size)])?;
         Ok((rdf(c, sx(size), 0), rdf(c, sx(size), 4)))
     })
@@ -1994,10 +1984,7 @@ pub fn popup_confirm_set_widget_align(
     if u64::from((flags >> ALIGN_SHIFT) & 0x3f) == state {
         return Ok(());
     }
-    let width_half = with_stack(c, 0x10, |c, size| {
-        wcall(c, widget, SLOT_GET_SIZE, &[sx(size)])?;
-        Ok(rdf(c, sx(size), 0) * FpuF32(0x3f00_0000))
-    })?;
+    let width_half = widget_size_value(c, widget)?.0 * FpuF32(0x3f00_0000);
     let flags = rd(c, widget, 0x14) as u32;
     let flags = (flags & !ALIGN_MASK) | (((state as u32) & 0x3f) << ALIGN_SHIFT);
     let (x, y) = (rdf(c, widget, 0x44), rdf(c, widget, 0x48));
@@ -2358,41 +2345,38 @@ fn message_line_wrap_width_w_value(c: &mut Cpu, text: u64, string: u64) -> R<Opt
     call(c, WIDE_COPY, &[buffer, string])?;
     let mut width = FpuF32::ZERO;
     let mut result = None;
-    with_stack(c, 0x10, |c, size| {
-        let size = sx(size);
-        wcall(c, text, SLOT_GET_SIZE, &[size])?;
-        let scale_x = rdf(c, text, 0x50);
-        if (length as i64) > 0 {
-            let mut cursor = buffer as u32;
-            let mut consumed = 0u64;
-            loop {
+    // The widget's own size comes back through a lent buffer, read once.
+    let (size_x, _) = widget_size_value(c, text)?;
+    let scale_x = rdf(c, text, 0x50);
+    if (length as i64) > 0 {
+        let mut cursor = buffer as u32;
+        let mut consumed = 0u64;
+        loop {
+            let ch = c.lhu(cursor);
+            let separator_at = gp_address(c, BREAK_GP);
+            let separator = c.lb(separator_at);
+            let next = c.lhu(cursor.wrapping_add(2));
+            if ch == separator && next == ch {
+                width = FpuF32::ZERO;
+                cursor = cursor.wrapping_add(4);
+                consumed = sx((consumed as u32).wrapping_add(2));
+            } else {
                 let ch = c.lhu(cursor);
-                let separator_at = gp_address(c, BREAK_GP);
-                let separator = c.lb(separator_at);
-                let next = c.lhu(cursor.wrapping_add(2));
-                if ch == separator && next == ch {
-                    width = FpuF32::ZERO;
-                    cursor = cursor.wrapping_add(4);
-                    consumed = sx((consumed as u32).wrapping_add(2));
-                } else {
-                    let ch = c.lhu(cursor);
-                    call(c, GLYPH_WIDTH_W, &[font, ch])?;
-                    let advance = FpuF32(c.f[0]) * scale_x;
-                    width = width + advance;
-                    if rdf(c, size, 0).lt(width) {
-                        result = Some(width - advance);
-                        break;
-                    }
-                    cursor = cursor.wrapping_add(2);
-                    consumed = sx((consumed as u32).wrapping_add(1));
-                }
-                if (consumed as i64) >= (length as i64) {
+                call(c, GLYPH_WIDTH_W, &[font, ch])?;
+                let advance = FpuF32(c.f[0]) * scale_x;
+                width = width + advance;
+                if size_x.lt(width) {
+                    result = Some(width - advance);
                     break;
                 }
+                cursor = cursor.wrapping_add(2);
+                consumed = sx((consumed as u32).wrapping_add(1));
+            }
+            if (consumed as i64) >= (length as i64) {
+                break;
             }
         }
-        Ok(())
-    })?;
+    }
     if buffer != 0 {
         call(c, FREE_BLOCK, &[buffer])?;
     }
@@ -2440,34 +2424,31 @@ fn message_line_wrap_width_value(c: &mut Cpu, text: u64, string: u64) -> R<Optio
     call(c, STR_COPY, &[buffer, string])?;
     let mut width = FpuF32::ZERO;
     let mut result = None;
-    with_stack(c, 0x10, |c, size| {
-        let size = sx(size);
-        wcall(c, text, SLOT_GET_SIZE, &[size])?;
-        let scale_x = rdf(c, text, 0x50);
-        let mut cursor = buffer as u32;
-        while c.lb(cursor) != 0 {
+    // The widget's own size comes back through a lent buffer, read once.
+    let (size_x, _) = widget_size_value(c, text)?;
+    let scale_x = rdf(c, text, 0x50);
+    let mut cursor = buffer as u32;
+    while c.lb(cursor) != 0 {
+        let ch = c.lb(cursor);
+        let next = c.lb(cursor.wrapping_add(1));
+        if ch == 0x5c && next == ch {
+            width = FpuF32::ZERO;
+            cursor = cursor.wrapping_add(2);
+        } else if ch == 0xd {
+            width = FpuF32::ZERO;
+            cursor = cursor.wrapping_add(1);
+        } else {
             let ch = c.lb(cursor);
-            let next = c.lb(cursor.wrapping_add(1));
-            if ch == 0x5c && next == ch {
-                width = FpuF32::ZERO;
-                cursor = cursor.wrapping_add(2);
-            } else if ch == 0xd {
-                width = FpuF32::ZERO;
-                cursor = cursor.wrapping_add(1);
-            } else {
-                let ch = c.lb(cursor);
-                call(c, GLYPH_WIDTH, &[font, ch])?;
-                let advance = FpuF32(c.f[0]) * scale_x;
-                width = width + advance;
-                if rdf(c, size, 0).lt(width) {
-                    result = Some(width - advance);
-                    break;
-                }
-                cursor = cursor.wrapping_add(1);
+            call(c, GLYPH_WIDTH, &[font, ch])?;
+            let advance = FpuF32(c.f[0]) * scale_x;
+            width = width + advance;
+            if size_x.lt(width) {
+                result = Some(width - advance);
+                break;
             }
+            cursor = cursor.wrapping_add(1);
         }
-        Ok(())
-    })?;
+    }
     if buffer != 0 {
         call(c, FREE_BLOCK, &[buffer])?;
     }
@@ -2587,53 +2568,50 @@ pub fn popup_confirm_word_wrap_w(c: &mut Cpu, this: u64, text: u64, string: u64,
     let bytes = (length as u32).wrapping_add(1).wrapping_shl(1);
     let buffer = call(c, NEW_ARRAY, &[sx(bytes), sx(ALLOC_NAME_WRAP_W), 0x100, 0])?;
     call(c, WIDE_COPY, &[buffer, string])?;
-    with_stack(c, 0x10, |c, size| {
-        let size = sx(size);
-        wcall(c, text, SLOT_GET_SIZE, &[size])?;
-        let scale_x = rdf(c, text, 0x50);
-        let mut width = FpuF32::ZERO;
-        let mut last = u64::MAX;
-        let mut index = 0u64;
-        if (length as i64) > 0 {
-            loop {
-                let at_index = (buffer as u32).wrapping_add((index as u32) << 1);
-                let ch = c.lhu(at_index);
-                let separator_at = gp_address(c, BREAK_GP);
-                let separator = c.lb(separator_at);
-                let next = c.lhu(at_index.wrapping_add(2));
-                if ch == separator && next == ch {
-                    last = u64::MAX;
+    // The widget's own size comes back through a lent buffer, read once.
+    let (size_x, _) = widget_size_value(c, text)?;
+    let scale_x = rdf(c, text, 0x50);
+    let mut width = FpuF32::ZERO;
+    let mut last = u64::MAX;
+    let mut index = 0u64;
+    if (length as i64) > 0 {
+        loop {
+            let at_index = (buffer as u32).wrapping_add((index as u32) << 1);
+            let ch = c.lhu(at_index);
+            let separator_at = gp_address(c, BREAK_GP);
+            let separator = c.lb(separator_at);
+            let next = c.lhu(at_index.wrapping_add(2));
+            if ch == separator && next == ch {
+                last = u64::MAX;
+                width = FpuF32::ZERO;
+                index = sx((index as u32).wrapping_add(2));
+            } else {
+                if ch == 0xd {
                     width = FpuF32::ZERO;
-                    index = sx((index as u32).wrapping_add(2));
+                    last = u64::MAX;
                 } else {
-                    if ch == 0xd {
+                    call(c, GLYPH_WIDTH_W, &[font, ch])?;
+                    let advance = FpuF32(c.f[0]) * scale_x;
+                    let again = c.lhu(at_index);
+                    width = width + advance;
+                    let overflow = size_x.lt(width);
+                    if again ^ 0x20 == 0 {
+                        last = index;
+                    }
+                    if overflow && (last as i64) >= 0 {
+                        index = last;
+                        c.sh((buffer as u32).wrapping_add((last as u32) << 1), 0xd);
                         width = FpuF32::ZERO;
                         last = u64::MAX;
-                    } else {
-                        call(c, GLYPH_WIDTH_W, &[font, ch])?;
-                        let advance = FpuF32(c.f[0]) * scale_x;
-                        let again = c.lhu(at_index);
-                        width = width + advance;
-                        let overflow = rdf(c, size, 0).lt(width);
-                        if again ^ 0x20 == 0 {
-                            last = index;
-                        }
-                        if overflow && (last as i64) >= 0 {
-                            index = last;
-                            c.sh((buffer as u32).wrapping_add((last as u32) << 1), 0xd);
-                            width = FpuF32::ZERO;
-                            last = u64::MAX;
-                        }
                     }
-                    index = sx((index as u32).wrapping_add(1));
                 }
-                if (index as i64) >= (length as i64) {
-                    break;
-                }
+                index = sx((index as u32).wrapping_add(1));
+            }
+            if (index as i64) >= (length as i64) {
+                break;
             }
         }
-        Ok(())
-    })?;
+    }
     // The old body spills `this` with `sw` and reloads it with `lw`: a clean sign-extended
     // 32-bit pointer, not the incoming whole register.
     let this = sx(this as u32);
@@ -3225,7 +3203,7 @@ pub fn popup_confirm_reset_layout(c: &mut Cpu, this: u64) -> Flow {
             call(c, SET_WIDGET_ALIGN, &[this, widget, 0xa])?;
         }
     }
-    with_stack(c, 0x10, |c, size| {
+    lend(c, 0x10, |c, size| {
         copy_words(c, VEC_4FF0D8, size, 3);
         c.sw(size, 0x43ec_0000);
         call(c, RESIZE_TEXT_WIDGETS, &[this, sx(size)])

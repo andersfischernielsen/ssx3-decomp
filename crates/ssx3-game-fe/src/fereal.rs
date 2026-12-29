@@ -3,11 +3,12 @@
 use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_database, with_database};
 use ssx3_game_base::input::read_input;
+use ssx3_game_base::scratch::lend;
 
 mod module {
     pub const VTABLE: u32 = 0;
@@ -512,19 +513,16 @@ fn set_clear_color(c: &mut Cpu, graphics: u64, rgb: [u32; 3]) -> Flow {
     let table = c.lw(at(graphics, GRAPHICS_VTABLE)) as u32;
     let delta = c.lh(table.wrapping_add(SET_CLEAR_COLOR_SLOT)) as u32;
     let target = c.lw(table.wrapping_add(SET_CLEAR_COLOR_SLOT + 4)) as u32;
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(16);
-    c.g[SP][0] = sx(buffer);
-    for (i, value) in rgb.into_iter().enumerate() {
-        c.sw(buffer.wrapping_add(i as u32 * 4), value as u64);
-    }
-    let result = call(
-        c,
-        target,
-        &[sx((graphics as u32).wrapping_add(delta)), sx(buffer)],
-    );
-    c.g[SP][0] = stack;
-    result?;
+    lend(c, 16, |c, buffer| {
+        for (i, value) in rgb.into_iter().enumerate() {
+            c.sw(buffer.wrapping_add(i as u32 * 4), value as u64);
+        }
+        call(
+            c,
+            target,
+            &[sx((graphics as u32).wrapping_add(delta)), sx(buffer)],
+        )
+    })?;
     Ok(())
 }
 

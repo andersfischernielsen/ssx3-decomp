@@ -3,11 +3,9 @@
 //! (`Nash_FindClosestContact`) and the teeter animation's spring step (`AnimTeeter_v15`).
 //!
 //! `Nash_FindClosestContact` asks the volume collision (`Nash_CollideVolume`) for up to 64 hits
-//! in a scratch frame below `sp` (the old frame's hit array, at the same address: the callee
-//! fills it), takes the query's reference parameter from its virtual slot 3 and keeps the hit
+//! in guest memory lent below `sp` (`scratch::lend`: the callee fills it), takes the query's reference parameter from its virtual slot 3 and keeps the hit
 //! whose parameter is closest to it; on a tie an object hit beats an instance hit and the lower
-//! id wins. The winning 0x80-byte hit goes to `out` as quadword pairs, in the old order (`out`
-//! may overlap the frame), and its parameter at `+0x40` is the answer. The query, the hits, the
+//! id wins. The winning 0x80-byte hit goes to `out` as quadword pairs, in the old order, and its parameter at `+0x40` is the answer. The query, the hits, the
 //! objects, the instances and the query's vtable stay in guest RAM, read through the named
 //! offsets below, every one at the point the old body read it (after the volume collision and
 //! the virtual call, which may change them). The tie-break reads are the old body's reads in the
@@ -41,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{node_flags, read_anim_node, set_node_flags, with_anim_node};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -57,8 +56,6 @@ const FIRE_END_SCRIPT: u32 = 0x0034_eba0;
 
 // --- Guest data. -----------------------------------------------------------------------------
 
-/// The old frame: the hit array at its bottom (`sp`), then the saved registers.
-const FRAME: u32 = 0x2050;
 /// The most hits `Nash_CollideVolume` is asked for.
 const HIT_CAPACITY: u32 = 0x40;
 /// One hit: the parameter at `+0x40` (float), the object at `+0x50` and the instance at `+0x54`
@@ -145,17 +142,6 @@ fn gcall64(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills, at the address the old body had it); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Stop the machine with a diagnostic at `pc`; the caller returns the `Unwound` this gives.
 fn halt(c: &mut Cpu, pc: u32, msg: &str) -> Unwound {
     c.fatal(pc, msg);
@@ -191,7 +177,7 @@ fn wins_tie(c: &mut Cpu, hit: u32, best: u32) -> bool {
 /// `float Nash_FindClosestContact(grid, query, out, hint)`: the hit nearest the query's
 /// reference parameter is copied to `out` and its parameter answered; -1.0 when there is no hit.
 fn nash_find_closest_contact(c: &mut Cpu, grid: u64, query: u64, out: u32, hint: u64) -> R<FpuF32> {
-    framed(c, FRAME, |c, hits| {
+    lend(c, HIT_CAPACITY * HIT_SIZE, |c, hits| {
         c.g[T0][0] = hint;
         let count = gcall64(
             c,
@@ -230,7 +216,7 @@ fn nash_find_closest_contact(c: &mut Cpu, grid: u64, query: u64, out: u32, hint:
             }
         }
 
-        // Two quadwords at a time, as the old copy did (`out` may overlap the source).
+        // Two quadwords at a time, as the old copy did.
         let from = hits.wrapping_add(HIT_SIZE * best);
         for k in 0..4 {
             let at = 0x20 * k;
@@ -413,8 +399,6 @@ mod tests {
     const VT_A: u32 = DATA + 0x2_c000;
     const VT_B: u32 = DATA + 0x2_c100;
     const QUERY: u32 = DATA + 0x3_0000;
-    /// The hit array of both bodies (the old frame's bottom).
-    const BUF: u32 = STACK - FRAME;
 
     /// The real slot-3 implementations the query's vtables point at: `CollSegment_GetDiameter`
     /// (`f0 = *(a0 + 0xa0)`) and `CollSphere_GetDiameter` (-1.0 when `*a0` is zero, else twice
@@ -473,6 +457,12 @@ mod tests {
     // first `a` of `a0..a3`, the first `t` of `t0..t3`, whole 64 bits; the others are not
     // recorded: a stale register the callee never reads may differ) and the words the fake
     // looked at; the call's number. The two sides must write the same record.
+    /// A register value, or one token for a pointer into the frames below the fixture's `sp`
+    /// (the two sides lay them out differently), as [`fakes::boundary`] counts them.
+    fn token(v: u64) -> u64 {
+        crate::difftest::vectors::value_or_stack(v, &(STACK - 0x4000..STACK))
+    }
+
     fn journal(c: &mut Cpu, id: u64, a: usize, t: usize, seen: &[u32]) -> u32 {
         let n = c.bus.read32(COUNTER);
         put32(c, COUNTER, n.wrapping_add(1));
@@ -484,7 +474,7 @@ mod tests {
             } else {
                 (T0 + i - 4, i - 4 < t)
             };
-            let v = if read { c.g[reg][0] } else { 0 };
+            let v = if read { token(c.g[reg][0]) } else { 0 };
             put64(c, at + 8 + 8 * i as u32, v);
         }
         for i in 0..14 {
@@ -525,7 +515,7 @@ mod tests {
     }
 
     // What the query's reference implementations may change (they see the hit buffer at `sp`:
-    // both bodies keep it there): the first hit's parameter and the first object's id.
+    // both bodies lend it there): the first hit's parameter and the first object's id.
     fn change_hits(c: &mut Cpu) {
         let m = c.bus.read32(MUTATE);
         if m & MUT_DIST != 0 {
@@ -679,7 +669,9 @@ mod tests {
                 fix(c, &mut r, seed);
             },
             fakes::kernel_map,
-            &[],
+            // The whole stack window: the hit array lent below `sp` (0x2000 bytes) reaches past
+            // the 0x1000 bytes the harness skips, at another address than the old frame's.
+            &[STACK - 0x4000..STACK],
         );
     }
 
@@ -728,8 +720,8 @@ mod tests {
     // the query's vtable (the line or the sphere implementation, `this` adjustments positive and
     // negative, the sphere active or not), the effects (the volume fake swaps the vtable, the
     // reference fake changes the first hit's parameter and the first object's id: the old body
-    // reads them after the calls), `out` (aligned, unaligned, overlapping the hit array so the
-    // order of the quadword copies shows), `a0`..`a3` with high words (`a3` whole reaches `t0`).
+    // reads them after the calls), `out` (aligned, unaligned, at quadword offsets;
+    // it cannot overlap the lent hit array), `a0`..`a3` with high words (`a3` whole reaches `t0`).
     // One seed in seven unwinds the volume call or the reference call.
     #[test]
     fn nash_find_closest_contact_boundary() {
@@ -834,7 +826,7 @@ mod tests {
                 0 | 1 => OUT,
                 2 => OUT + 4,
                 3 => OUT + 0xc,
-                4 => BUF + 0x10 * (1 + r.next_u32() % 8),
+                4 => OUT + 0x10 * (1 + r.next_u32() % 8),
                 _ => OUT + 0x30,
             };
             let junk = word64(r);

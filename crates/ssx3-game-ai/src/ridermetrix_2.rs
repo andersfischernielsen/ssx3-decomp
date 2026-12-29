@@ -26,8 +26,8 @@
 //! Argument registers the old body left stale
 //! for callees that take fewer arguments are not passed.
 //!
-//! The two out-words the board methods fill (`noHeading` at `sp+0`, `noPitch` at `sp+4`) live in
-//! a 0x10-byte stack buffer (the old frame's lowest register save is at `sp+0x10`).
+//! The two out-words the board methods fill (`noHeading`, `noPitch`) are lent guest memory
+//! (`scratch::lend`, zeroed first as the old body did), read into Rust right after each call.
 //! Not reproduced on purpose: the stack frame and callee-saved register saves, cycle charges,
 //! the FPU scratch registers and the condition bit.
 //! Kernel services: none.
@@ -36,10 +36,11 @@ use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{SPIN_CONTROL, WIPEOUT_CONTROL, read_wipeout_control};
 use ssx3_game_base::race::{HudFx, read_hud_fx, read_metrix, read_rider, with_hud_fx, with_metrix};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -351,17 +352,6 @@ fn audio_with_rider(c: &mut Cpu, m: u32, f: u32) -> R<()> {
     Ok(())
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Return from a void function that made calls: they clobbered `ra`; a callee that unwound
 /// (`pc` elsewhere) is left as it is.
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -534,8 +524,8 @@ fn grade_of(
 }
 
 /// The messages `0x10..=0x17`, the banner (`0xc`, `0xd`), the arrows, the grade (`0xe`, `0xf`)
-/// and the style power. `buf` is the 0x10-byte scratch buffer (`+0` no-heading, `+4` no-pitch).
-fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
+/// and the style power.
+fn trick_messages(c: &mut Cpu, m: u32) -> R<()> {
     for id in 0x10..=0x17 {
         remove(c, m, id)?;
     }
@@ -549,21 +539,25 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
             return clear_grade(c, m);
         }
     }
-    wr32(c, buf, 0);
-    let st = sub_state(c, m)?;
-    let rider = rider_of(c, m);
-    let owner = rider_owner(c, rider);
-    if st == 2 {
-        c.peek_at(&[owner + 0x1f0], |c| {
-            gcall(c, GET_HUD_ANGLE, [owner + 0x1f0, buf])
-        })?;
-    } else {
-        c.peek_at(&[owner + SPIN_CONTROL], |c| {
-            gcall(c, BOARD_HUD_ANGLE, [owner + SPIN_CONTROL, buf])
-        })?;
-    }
+    // `noHeading`: the out-word the angle method fills, zero unless it sets it.
+    let no_heading = lend(c, 0x10, |c, out| {
+        wr32(c, out, 0);
+        let st = sub_state(c, m)?;
+        let rider = rider_of(c, m);
+        let owner = rider_owner(c, rider);
+        if st == 2 {
+            c.peek_at(&[owner + 0x1f0], |c| {
+                gcall(c, GET_HUD_ANGLE, [owner + 0x1f0, out])
+            })?;
+        } else {
+            c.peek_at(&[owner + SPIN_CONTROL], |c| {
+                gcall(c, BOARD_HUD_ANGLE, [owner + SPIN_CONTROL, out])
+            })?;
+        }
+        Ok::<_, Unwound>(rd32(c, out) != 0)
+    })?;
     let heading = FpuF32(c.f[0]);
-    if rd32(c, buf) != 0 {
+    if no_heading {
         remove(c, m, 0xd)?;
     } else {
         banner(c, m, heading)?;
@@ -571,7 +565,7 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     // Sub-state 2: message 0xc follows the angle; sub-state 5: the pitch drives the rest.
     let st = sub_state(c, m)?;
     if st == 2 {
-        if rd32(c, buf) != 0 {
+        if no_heading {
             remove(c, m, 0xc)?;
         } else {
             set_f12(c, NEG_ONE);
@@ -579,14 +573,18 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
         }
         return Ok(());
     }
-    wr32(c, buf | 4, 0);
-    let rider = rider_of(c, m);
-    let owner = rider_owner(c, rider);
-    c.peek_at(&[owner + SPIN_CONTROL], |c| {
-        gcall(c, BOARD_HUD_PITCH, [owner + SPIN_CONTROL, buf | 4])
+    // `noPitch`, the same way.
+    let no_pitch = lend(c, 0x10, |c, out| {
+        wr32(c, out, 0);
+        let rider = rider_of(c, m);
+        let owner = rider_owner(c, rider);
+        c.peek_at(&[owner + SPIN_CONTROL], |c| {
+            gcall(c, BOARD_HUD_PITCH, [owner + SPIN_CONTROL, out])
+        })?;
+        Ok::<_, Unwound>(rd32(c, out) != 0)
     })?;
     let pitch = FpuF32(c.f[0]);
-    if rd32(c, buf | 4) != 0 {
+    if no_pitch {
         remove(c, m, 0xc)?;
         remove(c, m, 0xd)?;
         return clear_grade(c, m);
@@ -627,7 +625,7 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     } else {
         read_hud_fx(c, s14, |f| f.data as u32)
     };
-    if rd32(c, buf) != 0 {
+    if no_heading {
         return Ok(());
     }
     let (kind, grade) = grade_of(c, m, heading, pitch, abs_pitch, blend_a, blend_b)?;
@@ -690,8 +688,8 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         remove(c, m, 0xb)?;
     }
 
-    // The trick messages (their out-words in a stack buffer of the old frame's size).
-    framed(c, 0x10, |c, buf| trick_messages(c, m, buf))?;
+    // The trick messages.
+    trick_messages(c, m)?;
 
     // The boost bars 5 and 6: the strength (plus the trick boost outside mode 3) steps toward the
     // slot's own progress.
@@ -920,6 +918,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
 
     /// The fixture's slot offsets: `MaxDecay`, `CurDecay`, `Data`, `AdditionalData`, `DisplayInt`.
     const SLOT_ELAPSED: u32 = 4;

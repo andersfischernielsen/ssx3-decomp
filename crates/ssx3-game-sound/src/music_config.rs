@@ -7,18 +7,20 @@
 //! A text that is too long for its field is cut to it.
 //!
 //! The music player and the settings of the songs stay in guest memory, and calls to other game
-//! functions go by address. The function keeps the game's stack depth around its calls and its
-//! event checks at loop heads. Floats: only the beats per minute, as the parser gives them.
+//! functions go by address. The function keeps the game's event checks at loop heads, and lends
+//! the game's frame for the copies of method tables whose addresses objects keep. Floats: only
+//! the beats per minute, as the parser gives them.
 
 use crate::abi::arg64;
 use crate::call::Unwound;
-use crate::guest_call::{call_words, gp_word, loop_head, put_bytes, return_to, with_stack};
+use crate::guest_call::{call_words, gp_word, loop_head, put_bytes, return_to};
 use crate::ini_parser::{IniParser, cut};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -221,10 +223,12 @@ fn music_player_ctor(
     streams: u64,
     heap: u64,
 ) -> R<()> {
+    // The game's frame, for the copies of method tables whose addresses the shared objects keep
+    // (at its offsets).
     const FRAME: u32 = 0x940;
     const PATH_BUFFER_SIZE: u64 = 0x6400;
     let this = Player(player as u32);
-    with_stack(c, FRAME, |c| {
+    lend(c, FRAME, |c, frame| {
         if complete {
             // The virtual-base words of a complete player (before any adoption).
             let shared = this.field(BANKS);
@@ -252,7 +256,7 @@ fn music_player_ctor(
             BANKS_METHOD_TABLE.into(),
         );
         if !complete {
-            use_own_method_tables(c, this);
+            use_own_method_tables(c, this, frame);
         }
 
         this.with(c, |a| {
@@ -279,11 +283,11 @@ fn music_player_ctor(
 
 /// When the player is a part of a larger object, that one's constructor has made the shared
 /// objects, and they are somewhere else in it. Until it sets their methods, they get copies of the
-/// tables on this function's stack, with the right distance to the player.
-fn use_own_method_tables(c: &mut Cpu, this: Player) {
+/// tables in this function's lent `frame`, with the right distance to the player.
+fn use_own_method_tables(c: &mut Cpu, this: Player, frame: u32) {
     const SOUND_TABLE: (u32, u32) = (0x0, 0x20);
     const BANKS_TABLE: (u32, u32) = (0x20, 0x38);
-    let stack = c.g[SP][0] as u32;
+    let stack = frame;
     let copy = |c: &mut Cpu, table: u32, (offset, size): (u32, u32)| {
         let to = stack.wrapping_add(offset);
         for at in (0..size).step_by(8) {

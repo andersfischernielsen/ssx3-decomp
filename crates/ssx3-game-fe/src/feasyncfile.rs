@@ -15,9 +15,10 @@ use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring::{bx_string_ctor_copy_value, bx_string_dtor_value};
 
 type R<T> = Result<T, Unwound>;
@@ -456,22 +457,15 @@ pub fn net_messenger_on_widget_notify(c: &mut Cpu, this: u64, kind: u64, value: 
 // ---------------------------------------------------------------------------------------------
 // Widget actions, find-user popups and child events.
 
-/// The temporary a legacy callee reads through a pointer: a few words below `sp`, for the
-/// duration of one call only (the pointer is the callee's ABI, the values are Rust's).
-fn with_words<T, const N: usize>(
-    c: &mut Cpu,
-    words: [u32; N],
-    call: impl FnOnce(&mut Cpu, u32) -> R<T>,
-) -> R<T> {
-    let sp = c.g[SP][0];
-    let buffer = (sp as u32).wrapping_sub(0x20) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    for (i, word) in words.into_iter().enumerate() {
-        c.sw(buffer.wrapping_add(4 * i as u32), u64::from(word));
+/// The guest memory lent (`scratch::lend`) for the few words a legacy callee reads or fills
+/// through a pointer, for one call only (the pointer is the callee's ABI, the values are Rust's).
+const WORDS_LENT: u32 = 0x20;
+
+/// Write `words` at `at`, for a callee that reads them through a pointer.
+fn put_words(c: &mut Cpu, at: u32, words: &[u32]) {
+    for (i, &word) in words.iter().enumerate() {
+        c.sw(at.wrapping_add(4 * i as u32), u64::from(word));
     }
-    let result = call(c, buffer);
-    c.g[SP][0] = sp;
-    result
 }
 
 /// The hash a `sprintf` template produces for a persona widget (the old body hashed its private
@@ -565,7 +559,8 @@ pub fn net_messenger_on_widget_action(c: &mut Cpu, this: u64, widget: u64, messa
                     if object != 0 {
                         vcall(c, object, W_SET_VISIBLE, &[0])?;
                     }
-                    with_words(c, [0x3f80_0000, 0, 0, 0], |c, colour| {
+                    lend(c, WORDS_LENT, |c, colour| {
+                        put_words(c, colour, &[0x3f80_0000, 0, 0, 0]);
                         vcall(c, widget, 0x58, &[sx(colour)])
                     })?;
                     bridge(c, SET_ROW_COLOUR, &[this, u64::from(row), 0])?;
@@ -931,7 +926,8 @@ fn push_name(c: &mut Cpu, this: u64, name: u64) -> Flow {
     let capacity = rd(c, this, M_LIST_CAP);
     let vector = address(this, 0x6e4);
     if end == capacity {
-        with_words(c, [name as u32], |c, value| {
+        lend(c, WORDS_LENT, |c, value| {
+            put_words(c, value, &[name as u32]);
             bridge(c, VECTOR_INSERT, &[vector, end, sx(value)])
         })?;
     } else {
@@ -1113,7 +1109,8 @@ fn row_object(c: &mut Cpu, this: u64, prefix: &str, row: u32) -> R<u64> {
 }
 
 fn set_colour(c: &mut Cpu, object: u64, colour: [u32; 4]) -> Flow {
-    with_words(c, colour, |c, pointer| {
+    lend(c, WORDS_LENT, |c, pointer| {
+        put_words(c, pointer, &colour);
         vcall(c, object, W_SET_COLOUR, &[sx(pointer)])
     })?;
     Ok(())
@@ -1446,7 +1443,8 @@ pub fn net_messenger_update_scroll_bar(c: &mut Cpu, this: u64, position: u64, co
     }
     // `getSize` writes the track's size through the pointer it is lent (a real boundary: a
     // virtual slot); only the height is read back.
-    let height = with_words(c, [0u32; 3], |c, size| {
+    let height = lend(c, WORDS_LENT, |c, size| -> R<FpuF32> {
+        put_words(c, size, &[0; 3]);
         vcall(c, track, W_GET_SIZE, &[sx(size)])?;
         Ok(FpuF32(c.lw(size + 4) as u32))
     })?;
@@ -1882,7 +1880,8 @@ pub fn net_messenger_find_next_pending(c: &mut Cpu, this: u64) -> Flow {
     let source = c.lw(name as u32) as u32;
     let text = bx_string_ctor_copy_value(c, source)?;
     // `FindNameStr` reads the text pointer through the cell it is lent (a legacy-style call).
-    let found = with_words(c, [text], |c, cell| {
+    let found = lend(c, WORDS_LENT, |c, cell| {
+        put_words(c, cell, &[text]);
         bridge(c, FIND_NAME_STR, &[this, sx(cell)])
     })?;
     wr(c, this, M_LIST_SELECTED, found);
@@ -2019,26 +2018,17 @@ const TAG_STRING_1: u32 = 0x004a_1a38;
 const TAG_DEFAULT: u32 = 0x004a_1408;
 const PRESENCE_VIEW_FIND: i64 = 0x20;
 
-/// A scratch buffer of `bytes` bytes below `sp` for one call that reads or fills it (the pointer
-/// is the callee's ABI; the values are Rust's). `sp` is restored afterwards.
-fn with_stack_bytes<T>(c: &mut Cpu, bytes: u32, call: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let sp = c.g[SP][0];
-    let buffer = (sp as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = call(c, buffer);
-    c.g[SP][0] = sp;
-    result
+/// The guest memory lent (`scratch::lend`) for `units` and their terminator.
+fn units_lent(units: &[u16]) -> u32 {
+    2 * (units.len() as u32 + 1) + 0x10
 }
 
-/// Lend `units` (with a terminator) to one register-level call that reads them.
-fn lend_units<T>(c: &mut Cpu, units: &[u16], call: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    with_stack_bytes(c, 2 * (units.len() as u32 + 1) + 0x10, |c, buffer| {
-        for (i, unit) in units.iter().enumerate() {
-            c.sh(buffer.wrapping_add(2 * i as u32), u64::from(*unit));
-        }
-        c.sh(buffer.wrapping_add(2 * units.len() as u32), 0);
-        call(c, buffer)
-    })
+/// Write `units` and a terminator at `at`, for a register-level call that reads them.
+fn put_units(c: &mut Cpu, at: u32, units: &[u16]) {
+    for (i, unit) in units.iter().enumerate() {
+        c.sh(at.wrapping_add(2 * i as u32), u64::from(*unit));
+    }
+    c.sh(at.wrapping_add(2 * units.len() as u32), 0);
 }
 
 /// The UTF-16 units of the guest string at `at`, up to its NUL.
@@ -2069,7 +2059,8 @@ fn locale_text(c: &mut Cpu, literal: u32) -> R<u64> {
 
 /// `cUIText::setUnicodeString(widget, text)`: the text is lent to the call.
 fn set_unicode(c: &mut Cpu, widget: u64, units: &[u16]) -> R<()> {
-    lend_units(c, units, |c, buffer| {
+    lend(c, units_lent(units), |c, buffer| -> R<()> {
+        put_units(c, buffer, units);
         bridge(c, SET_UNICODE_STRING, &[widget, sx(buffer)])?;
         Ok(())
     })
@@ -2215,15 +2206,17 @@ pub fn net_messenger_show_buddy_presence(c: &mut Cpu, this: u64, name: u64, mode
         let delta = c.lh(table.wrapping_add(0xa0)) as u32;
         let target = c.lw(table.wrapping_add(0xa4)) as u32;
         let receiver = address(name_widget, delta);
-        let width_bits = with_words(c, [0; 4], |c, cell| {
+        let width_bits = lend(c, WORDS_LENT, |c, cell| -> R<u32> {
+            put_words(c, cell, &[0; 4]);
             bridge(c, target, &[receiver, sx(cell)])?;
             Ok(c.lw(cell) as u32)
         })?;
         let scale_bits = rd(c, name_widget, 0x50) as u32;
         let font = bridge(c, TEXT_GET_FONT, &[name_widget])?;
         // The wrapped line and the rest are lent to the setters (and the source to the wrapper).
-        return lend_units(c, &wide, |c, source| {
-            with_stack_bytes(c, 0x60 * 2 + 0x10, |c, wrapped| {
+        return lend(c, units_lent(&wide), |c, source| {
+            put_units(c, source, &wide);
+            lend(c, 0x60 * 2 + 0x10, |c, wrapped| -> R<()> {
                 let rest = ssx3_game_render::font_5::font_find_line_break_w(
                     c,
                     font as u32,

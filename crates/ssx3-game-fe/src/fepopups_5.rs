@@ -9,7 +9,7 @@
 //! temporary is a Rust local. Calls into code that is not typed here stay address bridges that
 //! prepare exactly the registers the old body prepared (whole 64-bit values where the old body
 //! forwarded a register unchanged). Scratch text buffers handed to legacy callees live below the
-//! caller's stack pointer for the length of the call (`with_stack`). Nothing here charges
+//! caller's stack pointer for the length of the call (`scratch::lend`). Nothing here charges
 //! cycles, opens guest stack frames or services kernel objects.
 //!
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
@@ -19,9 +19,10 @@ use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 // ---------------------------------------------------------------------------------------------
@@ -90,23 +91,6 @@ pub fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64
     full[0] = receiver;
     full[1..=args.len()].copy_from_slice(args);
     call(c, target, &full[..=args.len()])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-pub fn with_stack<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
@@ -579,7 +563,7 @@ pub fn buy_popup_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> Ret {
             return Ok(hash);
         }
         // `sprintf(buf, "%d", credit)` into a 16-byte scratch buffer of the old frame.
-        return with_stack(c, 0x50, |c, buffer| {
+        return lend(c, 0x50, |c, buffer| -> Ret {
             call(c, SPRINTF, &[sx(buffer), FMT_INT, credit])?;
             call(c, TEXT_SET_STRING, &[widget, sx(buffer)])
         });
@@ -2190,9 +2174,9 @@ pub fn message_center_update_count_text(c: &mut Cpu, this: u64) -> Ret {
     let total = rd(c, this, mc::TOTAL_LABEL);
     let owner = gword(c, GP_STRINGS);
     if total != 0 {
-        with_stack(c, 0xb0, |c, buffer| {
-            let format = message_center_localised(c, owner, STR_TOTAL_MSG)?;
-            let count = call(c, MC_GET_MESSAGE_COUNT, &[])?;
+        let format = message_center_localised(c, owner, STR_TOTAL_MSG)?;
+        let count = call(c, MC_GET_MESSAGE_COUNT, &[])?;
+        lend(c, 0xb0, |c, buffer| -> Ret {
             call(c, WIDE_SPRINTF, &[sx(buffer), format, count])?;
             let label = rd(c, this, mc::TOTAL_LABEL);
             call(c, TEXT_SET_WIDE, &[label, sx(buffer)])
@@ -2203,9 +2187,9 @@ pub fn message_center_update_count_text(c: &mut Cpu, this: u64) -> Ret {
     if unread == 0 {
         return Ok(owner);
     }
-    with_stack(c, 0xb0, |c, buffer| {
-        let format = message_center_localised(c, owner, STR_UNREAD_MSG)?;
-        let count = call(c, MC_GET_UNREAD_COUNT, &[])?;
+    let format = message_center_localised(c, owner, STR_UNREAD_MSG)?;
+    let count = call(c, MC_GET_UNREAD_COUNT, &[])?;
+    lend(c, 0xb0, |c, buffer| -> Ret {
         call(c, WIDE_SPRINTF, &[sx(buffer), format, count])?;
         let label = rd(c, this, mc::UNREAD_LABEL);
         call(c, TEXT_SET_WIDE, &[label, sx(buffer)])
@@ -2370,7 +2354,7 @@ fn message_center_row_number_text(
     cell: u64,
 ) -> Ret {
     // The old frame's 0x30-byte text buffer is the scratch below the caller's stack pointer.
-    with_stack(c, 0xb0, |c, buffer| {
+    lend(c, 0xb0, |c, buffer| -> Ret {
         let enabled = rd(c, entry, 0x10);
         if enabled == 0 {
             let scroll = rd(c, this, mc::SCROLL);
@@ -2795,7 +2779,7 @@ pub fn peak_results_init(c: &mut Cpu, this: u64) -> Ret {
         peak_text_id(c, first, 0x0046_e950)?;
         peak_text_id(c, third, 0x0046_e970)?;
         // The old frame's 32-byte text buffer: scratch below the caller's stack pointer.
-        with_stack(c, 0xe0, |c, buffer| {
+        lend(c, 0xe0, |c, buffer| -> Result<(), Unwound> {
             let count = rd(c, record, 0x7c);
             call(c, SPRINTF, &[sx(buffer), FMT_INT_2, count])?;
             call(c, TEXT_SET_STRING, &[second, sx(buffer)])?;

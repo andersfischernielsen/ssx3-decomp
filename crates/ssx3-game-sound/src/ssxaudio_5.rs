@@ -7,8 +7,8 @@
 //! base constructor has returned (no register-level constructor writes one behind a typed word).
 //! The constructor's not-in-charge vtable copies are compatibility writes: g++ 2.95 stores
 //! pointers to the copied and rebased tables in the object's vptr fields, so they live at the old
-//! frame's offsets below `sp` (the typed body opens a frame of the old size, 0x130), with the
-//! same content and rebased deltas as the old body.
+//! frame's offsets below `sp` (the typed body lends a frame of the old size, 0x130, with
+//! `scratch::lend`), with the same content and rebased deltas as the old body.
 //!
 //! Calls into every other function stay `call_ptr` calls by address with all eight argument
 //! registers set explicitly (several arguments are whole 64-bit registers the old body forwards
@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::with_audio;
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::{adopt_vbases, audio_vbase_offsets, set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -119,19 +120,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Open a scratch frame of `size` bytes below `sp`, at the old body's frame base, and restore
-/// `sp` on success (a callee that unwinds leaves the frame lowered, as the old body does).
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Copy `count` qwords from guest `src` to guest `dst` (the old bodies' `ld`/`sd` pairs).
 fn copy_qwords(c: &mut Cpu, src: u32, dst: u32, count: u32) {
     for i in 0..count {
@@ -179,7 +167,9 @@ pub fn ssx_audio_system_ctor(
     heap: u64,
 ) -> R<u64> {
     let t = self_ as u32;
-    with_stack(c, CTOR_FRAME, |c, frame| -> R<u64> {
+    // The not-in-charge vtable copies live in this frame and their addresses stay in the
+    // object's vptrs: the whole old frame is lent, at its old size and offsets.
+    scratch::lend(c, CTOR_FRAME, |c, frame| -> R<u64> {
         if in_charge != 0 {
             let stream = t.wrapping_add(A_STREAM_SYS_AT);
             let bank = t.wrapping_add(A_BANK_MGR_AT);

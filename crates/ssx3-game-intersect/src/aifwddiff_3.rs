@@ -26,8 +26,8 @@
 //! The float work is the old bodies': the leaf radius is `scale * unit` on the FPU (`FpuF32`), the
 //! child origin `pos + dir * step` of the level walk is a VU0 `vmul` by a broadcast and a `vadd`
 //! (`VuF32`). The vector the leaf hands to the draw method, the child origin handed to the
-//! recursion and the two table lengths `ParseHeader` reads back live in a scratch frame of the
-//! old body's size, so the addresses handed out are the old body's.
+//! recursion and the two table lengths `ParseHeader` reads back are lent guest memory
+//! (`scratch::lend`, one quadword each) for the calls that take their addresses.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! saved registers (except the buffers above), the stale argument registers the old bodies leave
@@ -49,6 +49,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::{NashCell, NashHash, read_hash, with_cell, with_hash};
 use ssx3_game_base::race::{FwdDiff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache};
+use ssx3_game_base::scratch::lend;
 
 use crate::aifwddiff::{Key, root_holds};
 use crate::aifwddiff_2::{push_item, spatial_hash_insert_at_key_key};
@@ -242,17 +243,6 @@ fn call_raw(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the buffers the
-/// register-level callees fill and read); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- SpatialHash_Insert. ----------------------------------------------------------------------
 
 /// A new node's block, adopted as a typed cell (the list heads and the children are cleared by
@@ -359,48 +349,44 @@ fn chunk_resolve_parse_header(c: &mut Cpu, this_reg: u64, buf_reg: u64, ctx: u32
     wr32(c, embedded.wrapping_add(BLK_CTX_AUX), 0);
     wr32(c, this.wrapping_add(TREE_BLOCK), embedded);
     wr32(c, embedded.wrapping_add(BLK_LOADED), 1);
-    framed(c, 0x50, |c, f| {
-        call_raw(c, EA_MEM_COPY, [sx(f.wrapping_add(0x10)), buf_reg, 4, 0])?;
+    // The two size words are lent to the copies (they fill them) and read once after them.
+    let (len0, len1) = lend(c, 0x10, |c, at| -> R<_> {
+        call_raw(c, EA_MEM_COPY, [sx(at), buf_reg, 4, 0])?;
+        gcall(c, EA_MEM_COPY, [at.wrapping_add(4), buf.wrapping_add(4), 4])?;
+        Ok((rd32(c, at), rd32(c, at.wrapping_add(4))))
+    })?;
+    for (dst, src, len) in HEADER_COPIES {
+        let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
         gcall(
             c,
             EA_MEM_COPY,
-            [f.wrapping_add(0x14), buf.wrapping_add(4), 4],
+            [blk.wrapping_add(dst), buf.wrapping_add(src), len],
         )?;
-        for (dst, src, len) in HEADER_COPIES {
-            let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
-            gcall(
-                c,
-                EA_MEM_COPY,
-                [blk.wrapping_add(dst), buf.wrapping_add(src), len],
-            )?;
-        }
-        let levels = buf.wrapping_add(0x70);
-        let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
-        wr32(c, blk.wrapping_add(BLK_LEVELS), levels);
-        let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
-        let count = rd32(c, blk.wrapping_add(BLK_COUNT));
-        let next = levels.wrapping_add(count.wrapping_add(1).wrapping_mul(LEVEL_SIZE));
-        wr32(c, blk.wrapping_add(BLK_NEXT), next);
-        let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
-        let len1 = rd32(c, f.wrapping_add(0x14));
-        let len0 = rd32(c, f.wrapping_add(0x10));
-        let end = next.wrapping_add(len1).wrapping_add(len0);
-        if rd32(c, blk.wrapping_add(BLK_FLAG)) == 0 {
-            let v = rd32(c, blk.wrapping_add(BLK_NEXT));
-            wr32(c, blk.wrapping_add(BLK_MASKS), v);
-        } else {
-            wr32(c, blk.wrapping_add(BLK_MASKS), 0);
-        }
-        let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
-        let origin = [
-            rd32(c, blk.wrapping_add(BLK_ORIGIN)),
-            rd32(c, blk.wrapping_add(BLK_ORIGIN + 4)),
-            rd32(c, blk.wrapping_add(BLK_ORIGIN + 8)),
-            VuF32::ONE.0,
-        ];
-        wrq(c, this.wrapping_add(TREE_ORIGIN), origin.map(VuF32));
-        Ok(end.wrapping_sub(buf))
-    })
+    }
+    let levels = buf.wrapping_add(0x70);
+    let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
+    wr32(c, blk.wrapping_add(BLK_LEVELS), levels);
+    let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
+    let count = rd32(c, blk.wrapping_add(BLK_COUNT));
+    let next = levels.wrapping_add(count.wrapping_add(1).wrapping_mul(LEVEL_SIZE));
+    wr32(c, blk.wrapping_add(BLK_NEXT), next);
+    let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
+    let end = next.wrapping_add(len1).wrapping_add(len0);
+    if rd32(c, blk.wrapping_add(BLK_FLAG)) == 0 {
+        let v = rd32(c, blk.wrapping_add(BLK_NEXT));
+        wr32(c, blk.wrapping_add(BLK_MASKS), v);
+    } else {
+        wr32(c, blk.wrapping_add(BLK_MASKS), 0);
+    }
+    let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
+    let origin = [
+        rd32(c, blk.wrapping_add(BLK_ORIGIN)),
+        rd32(c, blk.wrapping_add(BLK_ORIGIN + 4)),
+        rd32(c, blk.wrapping_add(BLK_ORIGIN + 8)),
+        VuF32::ONE.0,
+    ];
+    wrq(c, this.wrapping_add(TREE_ORIGIN), origin.map(VuF32));
+    Ok(end.wrapping_sub(buf))
 }
 
 // --- AIFwdDiffCache_Init. -------------------------------------------------------------------
@@ -589,25 +575,27 @@ fn sphere_tree_walk_levels_recursive(
     off: u32,
 ) -> R<()> {
     let (this, pos, level) = (this_reg as u32, pos_reg as u32, level_reg as u32);
-    framed(c, 0xc0, |c, buf| {
-        let lv = level.wrapping_mul(LEVEL_SIZE);
-        if (level_reg as i64) < (end_reg as i64) {
+    let lv = level.wrapping_mul(LEVEL_SIZE);
+    if (level_reg as i64) < (end_reg as i64) {
+        let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
+        let levels = rd32(c, blk.wrapping_add(BLK_LEVELS));
+        let step = VuF32(rd32(
+            c,
+            levels.wrapping_add(lv).wrapping_add(LEVEL_CHILD_STEP),
+        ));
+        for i in 0..8u32 {
             let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
-            let levels = rd32(c, blk.wrapping_add(BLK_LEVELS));
-            let step = VuF32(rd32(
-                c,
-                levels.wrapping_add(lv).wrapping_add(LEVEL_CHILD_STEP),
-            ));
-            for i in 0..8u32 {
-                let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
-                let masks = rd32(c, blk.wrapping_add(BLK_MASKS));
-                let byte = c.lbu(masks.wrapping_add(off)) as u32;
-                if (byte >> i) & 1 == 0 {
-                    continue;
-                }
-                let dir = rdq(c, this.wrapping_add(TREE_DIRS + 16 * i));
-                let at = rdq(c, pos);
-                wrq(c, buf, std::array::from_fn(|k| at[k] + dir[k] * step));
+            let masks = rd32(c, blk.wrapping_add(BLK_MASKS));
+            let byte = c.lbu(masks.wrapping_add(off)) as u32;
+            if (byte >> i) & 1 == 0 {
+                continue;
+            }
+            let dir = rdq(c, this.wrapping_add(TREE_DIRS + 16 * i));
+            let at = rdq(c, pos);
+            let child: V4 = std::array::from_fn(|k| at[k] + dir[k] * step);
+            // The child origin is lent to the recursion (it reads it through `pos`).
+            lend(c, 0x10, |c, buf| {
+                wrq(c, buf, child);
                 let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
                 let levels = rd32(c, blk.wrapping_add(BLK_LEVELS));
                 let stride = rd32(c, levels.wrapping_add(lv).wrapping_add(LEVEL_STRIDE));
@@ -616,16 +604,19 @@ fn sphere_tree_walk_levels_recursive(
                     c,
                     WALK_LEVELS_RECURSIVE,
                     [this_reg, end_reg, sx(buf), sx(level.wrapping_add(1))],
-                )?;
-            }
-            return Ok(());
+                )
+            })?;
         }
-        let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
-        let world = rd32(c, LEAF_OBJECT_PTR);
-        let levels = rd32(c, blk.wrapping_add(BLK_LEVELS));
-        let unit = FpuF32(rd32(c, this.wrapping_add(TREE_UNIT)));
-        let scale = FpuF32(rd32(c, levels.wrapping_add(lv).wrapping_add(LEVEL_SCALE)));
-        let radius = scale * unit;
+        return Ok(());
+    }
+    let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
+    let world = rd32(c, LEAF_OBJECT_PTR);
+    let levels = rd32(c, blk.wrapping_add(BLK_LEVELS));
+    let unit = FpuF32(rd32(c, this.wrapping_add(TREE_UNIT)));
+    let scale = FpuF32(rd32(c, levels.wrapping_add(lv).wrapping_add(LEVEL_SCALE)));
+    let radius = scale * unit;
+    // The vector `(1, 0, 1, 0)` is lent to the draw method.
+    lend(c, 0x10, |c, buf| {
         wr32(c, buf, VuF32::ONE.0);
         wr32(c, buf.wrapping_add(4), 0);
         wr32(c, buf.wrapping_add(8), VuF32::ONE.0);
@@ -640,9 +631,9 @@ fn sphere_tree_walk_levels_recursive(
             c,
             method,
             [sx(world.wrapping_add(delta)), pos_reg, sx(buf), 4],
-        )?;
-        Ok(())
-    })
+        )
+    })?;
+    Ok(())
 }
 
 // --- Adapters. -------------------------------------------------------------------------------
@@ -1317,7 +1308,7 @@ mod tests {
     // `(i + 1) * stride + off`) at the levels 0, 1; the leaf (the level equal to or above the
     // end, or the end negative) at the levels 0 to 2: the draw method called through the world
     // object's slot 87 (delta 0, 0x10, -16, 0x20) with `scale * unit` in `f12`, the origin and
-    // the vector `(1, 0, 1, 0)` of the frame, `t0` the world object.
+    // the lent vector `(1, 0, 1, 0)`, `t0` the world object.
     //
     // The old body compares `level < end` as signed doublewords. The (level, end) pairs
     // include noncanonical ones whose low words give the other answer than the whole:

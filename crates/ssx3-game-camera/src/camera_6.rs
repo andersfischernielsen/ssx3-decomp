@@ -8,20 +8,22 @@
 //! (the chase passes, the maths library, the input reader, the rig's virtual methods) stay
 //! `gcall`s by address, so the call logs match the old bodies'. The float arguments the chase
 //! passes read (`f12`..`f19`) are set where the old bodies set them and left alone where they did
-//! not. Buffers a register-level callee fills (the gathered rider state `info`, the vectors the
-//! rig's methods write, the sine / cosine pair) live in a scratch frame at the old offsets and
-//! sizes.
+//! not. Buffers a register-level callee reads or fills through a pointer (the gathered rider state
+//! `info`, the vectors the rig's methods write, the sine / cosine pair, the matrix of
+//! `Mat4_ToPosQuat`) are lent guest memory (`scratch::lend`), read back at once; everything else
+//! is a Rust value.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order; the VU0 macro code
 //! (vector add / subtract / scale by a register, the four-lane dot product built from `adda` /
 //! `madda` / `madd` with `vf6.x = 1`, the cross products from `opmula` / `opmsub`, the matrix
 //! product) through [`VuF32`] lane by lane in the old instruction order.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery, stack frames (except the buffers
-//! above), VU0 register and accumulator leftovers, FCC leftovers and the scratch values the old
-//! bodies left in registers (`f13` at the free camera's `fSinCos` / `Mat4_ToPosQuat` calls, which
-//! the callees do not read). The `ResetForRider`s compare and pass the subject id as the 64-bit
-//! value the old bodies used (`int64_t id` in the C++).
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames (only the lent buffers
+//! above; the eye the `ResetForRider`s stored in their frames, which nothing read), VU0 register
+//! and accumulator leftovers, FCC leftovers and the scratch values the old bodies left in registers
+//! (`f13` at the free camera's `fSinCos` / `Mat4_ToPosQuat` calls, which the callees do not read).
+//! The `ResetForRider`s compare and pass the subject id as the 64-bit value the old bodies used
+//! (`int64_t id` in the C++).
 
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
@@ -35,6 +37,7 @@ use ssx3_game_base::race::{
     GameCamera, GameModule, read_air_predictor, read_chase, read_rider, with_chase,
 };
 use ssx3_game_base::replay::read_replay;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
@@ -43,6 +46,9 @@ const NO_ARGS: [u32; 0] = [];
 
 /// Four VU lanes (x, y, z, w).
 type V4 = [VuF32; 4];
+
+/// The lent bytes of the gathered rider state (`cChaseSetup`, 0x68 bytes).
+const SETUP_BYTES: u32 = 0x70;
 
 /// Load the float registers a register-level callee reads (`f12`..`f19`): the values are all
 /// computed before the first register is written.
@@ -247,15 +253,22 @@ fn vecmat(rows: &[V4; 4], v: V4) -> V4 {
     out
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// `fSinCos(x, &sin, &cos)` (`x` in `f12`): the two words it writes, lent and read back.
+fn sin_cos(c: &mut Cpu, x: FpuF32) -> R<(FpuF32, FpuF32)> {
+    c.f[12] = x.0;
+    lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, SIN_COS, [at, at + 4])?;
+        Ok((rdf(c, at), rdf(c, at + 4)))
+    })
+}
+
+/// `GatherRiderState(this, info)`: the gathered state, lent for the call; `read` takes what the
+/// caller needs from it.
+fn gather<T>(c: &mut Cpu, this: u32, read: impl FnOnce(&mut Cpu, u32) -> T) -> R<T> {
+    lend(c, SETUP_BYTES, |c, info| -> R<T> {
+        gcall(c, GATHER_RIDER_STATE, [this, info])?;
+        Ok(read(c, info))
+    })
 }
 
 /// `Math_Cos` / `Math_Sin` of `x`.
@@ -281,11 +294,14 @@ fn vslot(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32) -> (u32, u32) {
     (f, obj.wrapping_add(delta))
 }
 
-/// A virtual method of the rig that returns a vector through a hidden pointer: `f(out, this)`.
-fn rig_vector(c: &mut Cpu, rig: u32, slot: u32, out: u32) -> R<V4> {
+/// A virtual method of the rig that returns a vector through a hidden pointer: `f(out, this)`
+/// (`out` a lent quadword).
+fn rig_vector(c: &mut Cpu, rig: u32, slot: u32) -> R<V4> {
     let (f, this) = vslot(c, rig, 0, slot);
-    gcall(c, f, [out, this])?;
-    Ok(rdq(c, out))
+    lend(c, 0x10, |c, out| -> R<V4> {
+        gcall(c, f, [out, this])?;
+        Ok(rdq(c, out))
+    })
 }
 
 /// Whether the camera target's rider (virtual method 7 of the object at `+0x6c0` of the target's
@@ -370,43 +386,38 @@ pub fn rider_camera_target_get_slope_term(c: &mut Cpu, target: u32) -> FpuF32 {
 /// `(sin(ang / 2) * up, cos(ang / 2))` (`v + 2 w (q x v) + 2 q x (q x v)`) and subtracted from
 /// the target. The look-at verify runs after it either way.
 pub fn chase_camera_apply_fixed_direction(c: &mut Cpu, this: u32, ang: FpuF32) -> R<()> {
-    framed(c, 0xb0, |c, buf| {
-        let (target, eye) = read_chase(c, this, |a| (vq(a.target_pos), vq(a.position)));
-        let off = vsub(target, eye);
-        let axis = rdq(c, WORLD_SIDE);
-        let flat = [off[0], off[1], VuF32::ZERO, off[3]];
-        let len = vlength(flat);
-        if FpuF32::ZERO.lt(fp(len)) {
-            // The axis scaled by the length, with the offset's z (raw bits) in place of its z.
-            let q1 = [axis[0] * len, axis[1] * len, off[2], axis[3] * len];
-            let half = ang * fc(0.5);
-            c.f[12] = half.0;
-            gcall(c, SIN_COS, [buf + 0x60, buf + 0x64])?;
-            let sin = rdf(c, buf + 0x60);
-            let cos = rdf(c, buf + 0x64);
-            let rx = rdf(c, WORLD_UP);
-            let ry = rdf(c, WORLD_UP + 4);
-            let rz = rdf(c, WORLD_UP + 8);
-            let q = [vu(sin * rx), vu(sin * ry), vu(sin * rz), vu(cos)];
-            let c1 = cross3(&q, &q1);
-            let c2 = cross3(&q, &[c1[0], c1[1], c1[2], VuF32::ZERO]);
-            let one = VuF32::ONE;
-            let r: V4 = std::array::from_fn(|i| {
-                if i == 3 {
-                    return VuF32::ZERO;
-                }
-                let acc = q1[i] * one;
-                let acc = VuF32::madd(acc, c1[i], q[3]);
-                let acc = VuF32::madd(acc, c1[i], q[3]);
-                let acc = VuF32::madd(acc, c2[i], one);
-                VuF32::madd(acc, c2[i], one)
-            });
-            let eye = uq(vsub(target, r));
-            with_chase(c, this, |a| a.position = eye);
-        }
-        gcall(c, CHECK_DISTANCE, [this])?;
-        Ok(())
-    })
+    let (target, eye) = read_chase(c, this, |a| (vq(a.target_pos), vq(a.position)));
+    let off = vsub(target, eye);
+    let axis = rdq(c, WORLD_SIDE);
+    let flat = [off[0], off[1], VuF32::ZERO, off[3]];
+    let len = vlength(flat);
+    if FpuF32::ZERO.lt(fp(len)) {
+        // The axis scaled by the length, with the offset's z (raw bits) in place of its z.
+        let q1 = [axis[0] * len, axis[1] * len, off[2], axis[3] * len];
+        let half = ang * fc(0.5);
+        let (sin, cos) = sin_cos(c, half)?;
+        let rx = rdf(c, WORLD_UP);
+        let ry = rdf(c, WORLD_UP + 4);
+        let rz = rdf(c, WORLD_UP + 8);
+        let q = [vu(sin * rx), vu(sin * ry), vu(sin * rz), vu(cos)];
+        let c1 = cross3(&q, &q1);
+        let c2 = cross3(&q, &[c1[0], c1[1], c1[2], VuF32::ZERO]);
+        let one = VuF32::ONE;
+        let r: V4 = std::array::from_fn(|i| {
+            if i == 3 {
+                return VuF32::ZERO;
+            }
+            let acc = q1[i] * one;
+            let acc = VuF32::madd(acc, c1[i], q[3]);
+            let acc = VuF32::madd(acc, c1[i], q[3]);
+            let acc = VuF32::madd(acc, c2[i], one);
+            VuF32::madd(acc, c2[i], one)
+        });
+        let eye = uq(vsub(target, r));
+        with_chase(c, this, |a| a.position = eye);
+    }
+    gcall(c, CHECK_DISTANCE, [this])?;
+    Ok(())
 }
 
 /// The axis-angle rotation matrix the free camera builds from `fSinCos`: row 0 is
@@ -456,42 +467,38 @@ fn rotate_matrix(m: &[V4; 4], rot: &[V4; 4]) -> [V4; 4] {
 /// rotated by `-src->Pitch` (+0x30) about the axis at `0x4ff150` and by `src->Heading` (+0x34)
 /// about the axis at `0x4ff160`, and converted to `out` with `Mat4_ToPosQuat`. Returns `out`.
 pub fn manual_cam_algo_base_get_view(c: &mut Cpu, out: u32, src: u32) -> R<u32> {
-    framed(c, 0x110, |c, buf| {
-        let mut m = [
-            rdq(c, IDENTITY),
-            rdq(c, IDENTITY + 0x10),
-            rdq(c, IDENTITY + 0x20),
-            rdq(c, IDENTITY + 0x30),
-        ];
-        let pos = rdq(c, src + MC_POS);
-        let moved = vecmat(&m, pos);
-        m[3] = moved;
-        // The rotation about the pitch axis by `-pitch`.
-        let pitch = rdf(c, src + MC_PITCH);
-        c.f[12] = (-pitch).0;
-        gcall(c, SIN_COS, [buf + 0x80, buf + 0x84])?;
-        let sin = rdf(c, buf + 0x80);
-        let cos = rdf(c, buf + 0x84);
-        let ax = rdf(c, PITCH_AXIS);
-        let ay = rdf(c, PITCH_AXIS + 4);
-        let az = rdf(c, PITCH_AXIS + 8);
-        m = rotate_matrix(&m, &rotation_matrix(sin, cos, ax, ay, az));
-        // The rotation about world up by the heading.
-        let heading = rdf(c, src + MC_HEADING);
-        c.f[12] = heading.0;
-        gcall(c, SIN_COS, [buf + 0x88, buf + 0x8c])?;
-        let sin = rdf(c, buf + 0x88);
-        let cos = rdf(c, buf + 0x8c);
-        let ax = rdf(c, WORLD_UP);
-        let ay = rdf(c, WORLD_UP + 4);
-        let az = rdf(c, WORLD_UP + 8);
-        m = rotate_matrix(&m, &rotation_matrix(sin, cos, ax, ay, az));
+    let mut m = [
+        rdq(c, IDENTITY),
+        rdq(c, IDENTITY + 0x10),
+        rdq(c, IDENTITY + 0x20),
+        rdq(c, IDENTITY + 0x30),
+    ];
+    let pos = rdq(c, src + MC_POS);
+    let moved = vecmat(&m, pos);
+    m[3] = moved;
+    // The rotation about the pitch axis by `-pitch`.
+    let pitch = rdf(c, src + MC_PITCH);
+    let (sin, cos) = sin_cos(c, -pitch)?;
+    let ax = rdf(c, PITCH_AXIS);
+    let ay = rdf(c, PITCH_AXIS + 4);
+    let az = rdf(c, PITCH_AXIS + 8);
+    m = rotate_matrix(&m, &rotation_matrix(sin, cos, ax, ay, az));
+    // The rotation about world up by the heading.
+    let heading = rdf(c, src + MC_HEADING);
+    let (sin, cos) = sin_cos(c, heading)?;
+    let ax = rdf(c, WORLD_UP);
+    let ay = rdf(c, WORLD_UP + 4);
+    let az = rdf(c, WORLD_UP + 8);
+    m = rotate_matrix(&m, &rotation_matrix(sin, cos, ax, ay, az));
+    // The matrix goes to the conversion by address: lent guest memory.
+    lend(c, 0x40, |c, buf| -> R<()> {
         for (i, row) in m.iter().enumerate() {
             wrq(c, buf + 0x10 * i as u32, *row);
         }
         gcall(c, MAT4_TO_POS_QUAT, [out, buf])?;
-        Ok(out)
-    })
+        Ok(())
+    })?;
+    Ok(out)
 }
 
 /// `void ManualCamAlgo_Update(ManualCamAlgo* this)` (0x15fd50): the free-fly debug camera. Reads
@@ -565,99 +572,96 @@ pub fn manual_cam_algo_update(c: &mut Cpu, this: u32) -> R<()> {
 /// and heading at +0x54 / +0x50, the target (the gathered position) at +0x20 and the eye at +0x40
 /// (target minus the unit look direction times the distance).
 pub fn manual_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0x100, |c, buf| {
-        setf!(
-            c,
-            [
-                (12, lit(c, 0x6c18)),
-                (13, lit(c, 0x6c14)),
-                (14, lit(c, 0x6c10)),
-                (15, lit(c, 0x6c0c)),
-                (16, lit(c, 0x6c08)),
-                (17, lit(c, 0x6c04)),
-                (18, lit(c, 0x6c00)),
-                (19, lit(c, 0x6bfc)),
-            ],
-        );
-        gcall(c, GATHER_RIDER_STATE, [this, buf])?;
-        let app = rd32(c, SSX_APP);
-        let game = rd32(c, app + APP_GAME);
-        let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
-        let index = read_replay(c, replay, |r| r.pad_num);
-        let input = rd32(c, app.wrapping_add(index << 2).wrapping_add(APP_PADS));
-        let turn_x = input_value(c, input, 0xbe)?;
-        let tilt = input_value(c, input, 0xbf)?;
-        let zoom = input_value(c, input, 0xc0)?;
-        // Squared (sign kept) inputs.
-        let turn_x = turn_x * turn_x.abs();
-        let k_turn = lit(c, 0x6bf8);
-        let zoom = -zoom;
-        let tilt = tilt * tilt.abs();
-        let zoom = zoom * zoom.abs();
-        let turn_x = turn_x * k_turn;
-        let full = lit(c, 0x6bf4);
-        let heading = rdf(c, G_HEADING) + turn_x;
-        wrf(c, G_HEADING, heading);
-        if full.lt(heading) {
-            wrf(c, G_HEADING, heading - full);
-        } else if heading.lt(FpuF32::ZERO) {
-            wrf(c, G_HEADING, heading + full);
-        }
-        // Pitch.
-        let k_tilt = lit(c, 0x6bf0);
-        let max_pitch = lit(c, 0x6bec);
-        let pitch = rdf(c, G_PITCH) + tilt * k_tilt;
-        wrf(c, G_PITCH, pitch);
-        let pitch = if FpuF32::ZERO.le(pitch) {
-            pitch.min(max_pitch)
-        } else {
-            FpuF32::ZERO
-        };
-        let heading = rdf(c, G_HEADING);
-        wrf(c, G_PITCH, pitch);
-        with_chase(c, this, |a| {
-            a.pitch = pitch.0;
-            a.heading = heading.0;
-        });
-        gcall(c, ROTATE_BY_PITCH, [this, buf + 0x70])?;
-        // The unit look direction, and the distance.
-        let growth = zoom * k_tilt;
-        let dir = rdq(c, buf + 0x70);
-        let q = VuF32::div(VuF32::ONE, vlength(dir));
-        let dir = vscale(dir, q);
-        let max_distance = lit(c, 0x6be8);
-        let growth = growth + FpuF32::ONE;
-        let distance = rdf(c, G_DISTANCE) * growth;
-        let min_distance = FpuF32(0x4316_0000);
-        let distance = if min_distance.le(distance) {
-            distance.min(max_distance)
-        } else {
-            min_distance
-        };
-        let target = rdq(c, buf + 0x10);
-        with_chase(c, this, |a| a.target_pos = uq(target));
-        wrf(c, G_DISTANCE, distance);
-        let back = vscale(dir, vu(distance));
-        let eye = uq(vsub(target, back));
-        with_chase(c, this, |a| a.position = eye);
-        Ok(())
-    })
+    setf!(
+        c,
+        [
+            (12, lit(c, 0x6c18)),
+            (13, lit(c, 0x6c14)),
+            (14, lit(c, 0x6c10)),
+            (15, lit(c, 0x6c0c)),
+            (16, lit(c, 0x6c08)),
+            (17, lit(c, 0x6c04)),
+            (18, lit(c, 0x6c00)),
+            (19, lit(c, 0x6bfc)),
+        ],
+    );
+    let target = gather(c, this, |c, info| rdq(c, info + 0x10))?;
+    let app = rd32(c, SSX_APP);
+    let game = rd32(c, app + APP_GAME);
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
+    let index = read_replay(c, replay, |r| r.pad_num);
+    let input = rd32(c, app.wrapping_add(index << 2).wrapping_add(APP_PADS));
+    let turn_x = input_value(c, input, 0xbe)?;
+    let tilt = input_value(c, input, 0xbf)?;
+    let zoom = input_value(c, input, 0xc0)?;
+    // Squared (sign kept) inputs.
+    let turn_x = turn_x * turn_x.abs();
+    let k_turn = lit(c, 0x6bf8);
+    let zoom = -zoom;
+    let tilt = tilt * tilt.abs();
+    let zoom = zoom * zoom.abs();
+    let turn_x = turn_x * k_turn;
+    let full = lit(c, 0x6bf4);
+    let heading = rdf(c, G_HEADING) + turn_x;
+    wrf(c, G_HEADING, heading);
+    if full.lt(heading) {
+        wrf(c, G_HEADING, heading - full);
+    } else if heading.lt(FpuF32::ZERO) {
+        wrf(c, G_HEADING, heading + full);
+    }
+    // Pitch.
+    let k_tilt = lit(c, 0x6bf0);
+    let max_pitch = lit(c, 0x6bec);
+    let pitch = rdf(c, G_PITCH) + tilt * k_tilt;
+    wrf(c, G_PITCH, pitch);
+    let pitch = if FpuF32::ZERO.le(pitch) {
+        pitch.min(max_pitch)
+    } else {
+        FpuF32::ZERO
+    };
+    let heading = rdf(c, G_HEADING);
+    wrf(c, G_PITCH, pitch);
+    with_chase(c, this, |a| {
+        a.pitch = pitch.0;
+        a.heading = heading.0;
+    });
+    let dir = lend(c, 0x10, |c, out| -> R<V4> {
+        gcall(c, ROTATE_BY_PITCH, [this, out])?;
+        Ok(rdq(c, out))
+    })?;
+    // The unit look direction, and the distance.
+    let growth = zoom * k_tilt;
+    let q = VuF32::div(VuF32::ONE, vlength(dir));
+    let dir = vscale(dir, q);
+    let max_distance = lit(c, 0x6be8);
+    let growth = growth + FpuF32::ONE;
+    let distance = rdf(c, G_DISTANCE) * growth;
+    let min_distance = FpuF32(0x4316_0000);
+    let distance = if min_distance.le(distance) {
+        distance.min(max_distance)
+    } else {
+        min_distance
+    };
+    with_chase(c, this, |a| a.target_pos = uq(target));
+    wrf(c, G_DISTANCE, distance);
+    let back = vscale(dir, vu(distance));
+    let eye = uq(vsub(target, back));
+    with_chase(c, this, |a| a.position = eye);
+    Ok(())
 }
 
 /// `void ManualChaseCameraAlgorithm_ResetForRider(this, int64 id)` (0x1606d8): when the camera's
 /// rider is `id`, reset the chase algorithm for it, initialise it with 100.0 / 100.0 (`f12`,
 /// `f13`) and notify the algorithm (virtual method 5 of its own vtable).
 pub fn manual_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
-    framed(c, 0x30, |c, _| {
-        if rider_is(c, this, id)? {
-            algorithm_reset_for_rider(c, this, id)?;
-            c.f[12] = 0x42c8_0000;
-            c.f[13] = 0x42c8_0000;
-            gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
-            gvcall(c, this, CA_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
-        }
-        Ok(())
-    })
+    if rider_is(c, this, id)? {
+        algorithm_reset_for_rider(c, this, id)?;
+        c.f[12] = 0x42c8_0000;
+        c.f[13] = 0x42c8_0000;
+        gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
+        gvcall(c, this, CA_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
+    }
+    Ok(())
 }
 
 // --- The idle and lazy chase cameras. ----------------------------------------------------------
@@ -667,41 +671,39 @@ pub fn manual_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id:
 /// when the eye (+0x40) is not on it, sets the field of view (+0x0) to `min(k / distance, 1) *
 /// k2`.
 pub fn idle_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xd0, |c, buf| {
-        setf!(
-            c,
-            [
-                (12, lit(c, 0x6b5c)),
-                (13, lit(c, 0x6b58)),
-                (14, lit(c, 0x6b54)),
-                (15, lit(c, 0x6b50)),
-                (16, lit(c, 0x6b4c)),
-                (17, lit(c, 0x6b48)),
-                (18, lit(c, 0x6b44)),
-                (19, lit(c, 0x6b40)),
-            ],
-        );
-        gcall(c, GATHER_RIDER_STATE, [this, buf])?;
-        let rig = read_chase(c, this, |a| a.target);
-        let pos = rig_vector(c, rig, SLOT_POSITION, buf + 0x80)?;
-        let lift = lit(c, 0x6b3c);
-        let up = rdq(c, WORLD_UP);
-        let target = vadd(pos, vscale(up, vu(lift)));
-        let eye = with_chase(c, this, |a| {
-            a.target_pos = uq(target);
-            vq(a.position)
-        });
-        let len = fp(vlength(vsub(target, eye)));
-        if FpuF32::ZERO.lt(len) {
-            let k = lit(c, 0x6b38);
-            let ratio = k.div(len);
-            let ratio = ratio.min(FpuF32::ONE);
-            let k2 = lit(c, 0x6b34);
-            let fov = ratio * k2;
-            with_chase(c, this, |a| a.fov = fov.0);
-        }
-        Ok(())
-    })
+    setf!(
+        c,
+        [
+            (12, lit(c, 0x6b5c)),
+            (13, lit(c, 0x6b58)),
+            (14, lit(c, 0x6b54)),
+            (15, lit(c, 0x6b50)),
+            (16, lit(c, 0x6b4c)),
+            (17, lit(c, 0x6b48)),
+            (18, lit(c, 0x6b44)),
+            (19, lit(c, 0x6b40)),
+        ],
+    );
+    gather(c, this, |_, _| ())?;
+    let rig = read_chase(c, this, |a| a.target);
+    let pos = rig_vector(c, rig, SLOT_POSITION)?;
+    let lift = lit(c, 0x6b3c);
+    let up = rdq(c, WORLD_UP);
+    let target = vadd(pos, vscale(up, vu(lift)));
+    let eye = with_chase(c, this, |a| {
+        a.target_pos = uq(target);
+        vq(a.position)
+    });
+    let len = fp(vlength(vsub(target, eye)));
+    if FpuF32::ZERO.lt(len) {
+        let k = lit(c, 0x6b38);
+        let ratio = k.div(len);
+        let ratio = ratio.min(FpuF32::ONE);
+        let k2 = lit(c, 0x6b34);
+        let fov = ratio * k2;
+        with_chase(c, this, |a| a.fov = fov.0);
+    }
+    Ok(())
 }
 
 /// `void IdleChaseCameraAlgorithm_ResetForRider(this, int64 id)` (0x161848): if `id` is the AI
@@ -710,25 +712,22 @@ pub fn idle_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
 /// `ChaseCameraAlgorithm_ResetForRider`, then `ChaseCameraAlgorithm_InitFromRider(this, 559.74,
 /// 300)` and the algorithm's method 5.
 pub fn idle_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
-    framed(c, 0x80, |c, buf| {
-        if rider_is(c, this, id)? {
-            let rig = read_chase(c, this, |a| a.target);
-            let pos = rig_vector(c, rig, SLOT_POSITION, buf + 0x20)?;
-            let lift = lit(c, 0x6b30);
-            let up = rdq(c, WORLD_UP);
-            let raised = vadd(pos, vscale(up, vu(lift)));
-            let side = rdq(c, WORLD_SIDE);
-            let eye = vadd(raised, side);
-            with_chase(c, this, |a| a.position = uq(eye));
-            wrq(c, buf, eye);
-            algorithm_reset_for_rider(c, this, id)?;
-            c.f[12] = lit(c, 0x6b2c).0;
-            c.f[13] = 0x4396_0000;
-            gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
-            gvcall(c, this, CA_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
-        }
-        Ok(())
-    })
+    if rider_is(c, this, id)? {
+        let rig = read_chase(c, this, |a| a.target);
+        let pos = rig_vector(c, rig, SLOT_POSITION)?;
+        let lift = lit(c, 0x6b30);
+        let up = rdq(c, WORLD_UP);
+        let raised = vadd(pos, vscale(up, vu(lift)));
+        let side = rdq(c, WORLD_SIDE);
+        let eye = vadd(raised, side);
+        with_chase(c, this, |a| a.position = uq(eye));
+        algorithm_reset_for_rider(c, this, id)?;
+        c.f[12] = lit(c, 0x6b2c).0;
+        c.f[13] = 0x4396_0000;
+        gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
+        gvcall(c, this, CA_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
+    }
+    Ok(())
 }
 
 /// `void LazyChaseCameraAlgorithm_Update(this)` (0x168338): gathers the rider state, puts the
@@ -737,59 +736,56 @@ pub fn idle_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u
 /// 180.19 / len`, `blend` ramps 0 to 1 over len 188.07..775.46, and the eye becomes `eye * k +
 /// wanted * (1 - k)` with `k = (1 - blend) * 0.9917 + blend * 0.8601`.
 pub fn lazy_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xf0, |c, buf| {
-        setf!(
-            c,
-            [
-                (12, lit(c, 0x6774)),
-                (13, lit(c, 0x6770)),
-                (14, lit(c, 0x676c)),
-                (15, lit(c, 0x6768)),
-                (16, lit(c, 0x6764)),
-                (17, lit(c, 0x6760)),
-                (18, lit(c, 0x675c)),
-                (19, lit(c, 0x6758)),
-            ],
-        );
-        gcall(c, GATHER_RIDER_STATE, [this, buf])?;
-        let lift = lit(c, 0x6754);
-        let up = rdq(c, WORLD_UP);
-        let gathered = rdq(c, buf + 0x10);
-        let target = vadd(gathered, vscale(up, vu(lift)));
-        let eye = with_chase(c, this, |a| {
-            a.target_pos = uq(target);
-            vq(a.position)
-        });
-        let offset = vsub(target, eye);
-        let len = fp(vlength(offset));
-        if FpuF32::ZERO.lt(len) {
-            let near = lit(c, 0x6750);
-            let min_len = lit(c, 0x674c);
-            let ratio = near.div(len);
-            let offset = vscale(offset, vu(ratio));
-            let wanted = vsub(target, offset);
-            let blend = if !min_len.le(len) {
-                FpuF32::ZERO
+    setf!(
+        c,
+        [
+            (12, lit(c, 0x6774)),
+            (13, lit(c, 0x6770)),
+            (14, lit(c, 0x676c)),
+            (15, lit(c, 0x6768)),
+            (16, lit(c, 0x6764)),
+            (17, lit(c, 0x6760)),
+            (18, lit(c, 0x675c)),
+            (19, lit(c, 0x6758)),
+        ],
+    );
+    let gathered = gather(c, this, |c, info| rdq(c, info + 0x10))?;
+    let lift = lit(c, 0x6754);
+    let up = rdq(c, WORLD_UP);
+    let target = vadd(gathered, vscale(up, vu(lift)));
+    let eye = with_chase(c, this, |a| {
+        a.target_pos = uq(target);
+        vq(a.position)
+    });
+    let offset = vsub(target, eye);
+    let len = fp(vlength(offset));
+    if FpuF32::ZERO.lt(len) {
+        let near = lit(c, 0x6750);
+        let min_len = lit(c, 0x674c);
+        let ratio = near.div(len);
+        let offset = vscale(offset, vu(ratio));
+        let wanted = vsub(target, offset);
+        let blend = if !min_len.le(len) {
+            FpuF32::ZERO
+        } else {
+            let max_len = lit(c, 0x6748);
+            if !len.le(max_len) {
+                FpuF32::ONE
             } else {
-                let max_len = lit(c, 0x6748);
-                if !len.le(max_len) {
-                    FpuF32::ONE
-                } else {
-                    let span = len - min_len;
-                    span.div(lit(c, 0x6744))
-                }
-            };
-            let k_near = lit(c, 0x6740);
-            let k_far = lit(c, 0x673c);
-            let k = (FpuF32::ONE - blend) * k_near + blend * k_far;
-            let kept = vscale(eye, vu(k));
-            let rest = FpuF32::ONE - k;
-            let moved = vscale(wanted, vu(rest));
-            let eye = uq(vadd(kept, moved));
-            with_chase(c, this, |a| a.position = eye);
-        }
-        Ok(())
-    })
+                let span = len - min_len;
+                span.div(lit(c, 0x6744))
+            }
+        };
+        let k_near = lit(c, 0x6740);
+        let k_far = lit(c, 0x673c);
+        let k = (FpuF32::ONE - blend) * k_near + blend * k_far;
+        let kept = vscale(eye, vu(k));
+        let rest = FpuF32::ONE - k;
+        let moved = vscale(wanted, vu(rest));
+        let eye = uq(vadd(kept, moved));
+        with_chase(c, this, |a| a.position = eye);
+    }
+    Ok(())
 }
 
 /// `void LazyChaseCameraAlgorithm_ResetForRider(this, int64 id)` (0x168508): if `id` is the AI
@@ -798,27 +794,24 @@ pub fn lazy_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
 /// `ChaseCameraAlgorithm_ResetForRider`, then `ChaseCameraAlgorithm_InitFromRider(this, 100,
 /// 100)` and the algorithm's method 5.
 pub fn lazy_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
-    framed(c, 0xb0, |c, buf| {
-        if rider_is(c, this, id)? {
-            let hundred = FpuF32(0x42c8_0000);
-            let rig = read_chase(c, this, |a| a.target);
-            let pos = rig_vector(c, rig, SLOT_POSITION, buf + 0x20)?;
-            let up = rdq(c, WORLD_UP);
-            let raised = vadd(pos, vscale(up, vu(hundred)));
-            let rig = read_chase(c, this, |a| a.target);
-            let front = rig_vector(c, rig, SLOT_FRONT, buf + 0x50)?;
-            let back = vscale(front, vu(FpuF32(0x4348_0000)));
-            let eye = vsub(raised, back);
-            with_chase(c, this, |a| a.position = uq(eye));
-            wrq(c, buf, eye);
-            algorithm_reset_for_rider(c, this, id)?;
-            c.f[12] = hundred.0;
-            c.f[13] = hundred.0;
-            gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
-            gvcall(c, this, CA_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
-        }
-        Ok(())
-    })
+    if rider_is(c, this, id)? {
+        let hundred = FpuF32(0x42c8_0000);
+        let rig = read_chase(c, this, |a| a.target);
+        let pos = rig_vector(c, rig, SLOT_POSITION)?;
+        let up = rdq(c, WORLD_UP);
+        let raised = vadd(pos, vscale(up, vu(hundred)));
+        let rig = read_chase(c, this, |a| a.target);
+        let front = rig_vector(c, rig, SLOT_FRONT)?;
+        let back = vscale(front, vu(FpuF32(0x4348_0000)));
+        let eye = vsub(raised, back);
+        with_chase(c, this, |a| a.position = uq(eye));
+        algorithm_reset_for_rider(c, this, id)?;
+        c.f[12] = hundred.0;
+        c.f[13] = hundred.0;
+        gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
+        gvcall(c, this, CA_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
+    }
+    Ok(())
 }
 
 // --- The look-back and mid chase cameras. ------------------------------------------------------
@@ -829,7 +822,7 @@ pub fn lazy_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u
 /// pushes the eye (+0x40) back along the eye-to-target line by `gp - 0x66d8` and slides the
 /// target (+0x20) to the point of that line closest to the owner's position (rig method 1).
 pub fn look_back_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0x100, |c, info| {
+    lend(c, SETUP_BYTES, |c, info| -> R<()> {
         let zero = FpuF32::ZERO;
         setf!(
             c,
@@ -913,7 +906,7 @@ pub fn look_back_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         let line = vscale(line, vu(ratio));
         let new_eye = vadd(eye, line);
         let rig = read_chase(c, this, |a| a.target);
-        let pos = rig_vector(c, rig, SLOT_POSITION, info + 0xa0)?;
+        let pos = rig_vector(c, rig, SLOT_POSITION)?;
         let to_owner = vsub(pos, new_eye);
         // The target: the point of the line closest to the owner.
         let along = fp(vdot(line, line));
@@ -933,7 +926,7 @@ pub fn look_back_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
 /// with speed, fov with speed, handplant, late target, air cam, half-pipe cam, rail cam, view
 /// cam, slow-speed hold, lateral shift) with this camera's tuning constants.
 pub fn mid_right_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xa0, |c, info| {
+    lend(c, SETUP_BYTES, |c, info| -> R<()> {
         let zero = FpuF32::ZERO;
         setf!(
             c,
@@ -1054,7 +1047,7 @@ pub fn mid_right_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
 /// `void MidLeftChaseCameraAlgorithm_Update(this)` (0x168d80): the same chase passes as the
 /// right one, with the left camera's constants.
 pub fn mid_left_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xa0, |c, info| {
+    lend(c, SETUP_BYTES, |c, info| -> R<()> {
         let zero = FpuF32::ZERO;
         setf!(
             c,

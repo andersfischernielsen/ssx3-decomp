@@ -18,7 +18,6 @@
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::festates_2::with_stack;
 use crate::ps2f::FpuF32;
 use crate::text_support::{
     set_string, set_string_bytes, state_hide_object_bytes, state_show_object_bytes,
@@ -30,6 +29,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::read_font;
 use ssx3_game_base::hud::{Hud1P, HudRadar, read_hud, with_hud};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_seg::seg_14b10::trick_build_name_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -1072,7 +1072,7 @@ value_adapter!(
 // The highlights and race pages (n47). Same shape as the freestyle page: every widget name and
 // text built with `sprintf` is an owned `Vec<u8>`. The trick-name producers are owned cores
 // (`trick_build_name_value`, and `bonus_trick_name_value` below); the 8-byte trick id is a Rust
-// value lent to the name core in a `with_stack` cell (an accepted bridge: the core reads the id
+// value lent to the name core in a lent cell (an accepted bridge: the core reads the id
 // fields from guest memory).
 
 const GET_RECORD_LEVEL: u32 = 0x0015_52b0;
@@ -1112,7 +1112,7 @@ const RACE_PEAKS: u32 = la(0x0048_0000, -0x7f10);
 
 /// The name of the trick id `id` (the 8-byte word), through the owned `Trick_BuildName` core.
 fn trick_name_of(c: &mut Cpu, id: u64) -> R<Vec<u8>> {
-    with_stack(c, 8, |c, cell| {
+    lend(c, 8, |c, cell| {
         c.sd(cell, id);
         Ok(trick_build_name_value(c, cell).bytes)
     })

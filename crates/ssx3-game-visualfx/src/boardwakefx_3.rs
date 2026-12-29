@@ -13,8 +13,8 @@
 //! `SplashManager_AddAllViews` (register-level callees) stay inside `peek_at` windows. Calls into code that is still register-level stay
 //! whole-64-bit `call_full` calls by address (same-unit calls included), so the call logs match
 //! the generated bodies'. `cDynamicSprayFX_UpdateEmitter4` and
-//! `cDynamicSprayFX_UpdateEmitter5` fill their spawn quads in a `with_stack` buffer the size of
-//! the old frames and lend them to `DynamicEmitter_SpawnAt`; `LensFXBase_PushRenderState` copies
+//! `cDynamicSprayFX_UpdateEmitter5` build their spawn vectors in Rust (VU0 does the arithmetic in
+//! the old order) and lend only the vectors `DynamicEmitter_SpawnAt` reads (`scratch::lend`); `LensFXBase_PushRenderState` copies
 //! the two 20-byte render-state records with the old unaligned `ldl`/`ldr`/`sdl`/`sdr` pairs.
 //! Floats use [`FpuF32`] in the old operation order where they reach guest memory or a compare;
 //! the per-tick rise/step/alpha-lag follow the old rate adaptation (exact at 60 Hz). The VU0
@@ -38,6 +38,7 @@ use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::lens::set_lens_vptr;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_dynamic_spray_fx, with_dynamic_spray_fx};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -119,10 +120,6 @@ const GP_E5_SPEED_CUT: u32 = 0x3a9c;
 const GP_E5_DECAY_MISSING: u32 = 0x3a98;
 const GP_E5_DT_OFF: u32 = 0x3a94;
 
-/// Old frame sizes for the one-call stack bridges.
-const EMITTER4_FRAME: u32 = 0x130;
-const EMITTER5_FRAME: u32 = 0xc0;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
@@ -138,11 +135,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 #[inline]
 fn rd_f32(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
-}
-
-#[inline]
-fn wr_f32(c: &mut Cpu, a: u32, v: FpuF32) {
-    c.bus.write32(a, v.0);
 }
 
 /// `gp + off` (a 32-bit guest address).
@@ -175,13 +167,6 @@ fn store_u64_unaligned(c: &mut Cpu, a: u32, v: u64) {
     }
 }
 
-/// Copy a 16-byte quadword (`lq`/`sq` or two old unaligned pairs).
-#[inline]
-fn copy_quad(c: &mut Cpu, src: u32, dst: u32) {
-    let q = c.bus.read128(src);
-    c.bus.write128(dst, q);
-}
-
 /// Copy a 20-byte render-state record with the old unaligned 8 + 8 + 4 grouping.
 #[inline]
 fn copy_render_state20(c: &mut Cpu, src: u32, dst: u32) {
@@ -204,16 +189,75 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// A one-call stack buffer bridge: `bytes` below `sp` (16-byte aligned), restored afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
+/// `DynamicEmitter_SpawnAt(emitter, &q[0], &q[1], &q[2], 1)` (or `(emitter, &q[0])` for one
+/// vector) with `dt` in `f12`. The callee reads the vectors through the pointers, so they are lent
+/// guest memory for the call.
+fn spawn_at(c: &mut Cpu, emitter: u64, dt: FpuF32, q: &[[u32; 4]]) -> R<u64> {
+    lend(c, 0x10 * q.len() as u32, |c, at| {
+        let mut ptrs = [0u64; 3];
+        for (i, v) in q.iter().enumerate() {
+            let p = at + 0x10 * i as u32;
+            c.bus.write128(p, pack(*v));
+            ptrs[i] = sx(p);
+        }
+        c.f[12] = dt.0;
+        let regs = if q.len() == 1 {
+            [emitter, ptrs[0], 0, 0, 0, 0, 0, 0]
+        } else {
+            [emitter, ptrs[0], ptrs[1], ptrs[2], 1, 0, 0, 0]
+        };
+        call_full(c, DYNAMIC_EMITTER_SPAWN_AT, regs)
+    })
+}
+
+/// Four words as one quadword (word 0 lowest).
+#[inline]
+fn pack(v: [u32; 4]) -> u128 {
+    v.iter()
+        .enumerate()
+        .fold(0, |q, (i, &w)| q | ((w as u128) << (32 * i)))
+}
+
+/// A quadword as four words (word 0 lowest).
+#[inline]
+fn unpack(q: u128) -> [u32; 4] {
+    [
+        q as u32,
+        (q >> 32) as u32,
+        (q >> 64) as u32,
+        (q >> 96) as u32,
+    ]
+}
+
+/// `vf12 = rows * v` on VU0 in the old order (`v` in VF8, the rows in VF4..VF7).
+fn transform_point(c: &mut Cpu, rows: &[[u32; 4]; 4], v: [u32; 4]) -> [u32; 4] {
+    c.vu0().set_vf(8, v);
+    for (i, row) in rows.iter().enumerate() {
+        c.vu0().set_vf(4 + i, *row);
     }
-    result
+    c.vu0().mula(0b1111, 4, Src::Bc(8, X));
+    c.vu0().madda(0b1111, 5, Src::Bc(8, Y));
+    c.vu0().madda(0b1111, 6, Src::Bc(8, Z));
+    c.vu0().madd(0b1111, 12, 7, Src::Bc(8, W));
+    c.vu0().vf(12)
+}
+
+/// `vf5 = a op b` on VU0 (`a` in VF3, `b` in VF4), as the old `lqc2`/`vadd`/`vsub` triples.
+fn vu_add(c: &mut Cpu, a: [u32; 4], b: [u32; 4], sub: bool) -> [u32; 4] {
+    c.vu0().set_vf(3, a);
+    c.vu0().set_vf(4, b);
+    if sub {
+        c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
+    } else {
+        c.vu0().add(0b1111, 5, 3, Src::Vec(4));
+    }
+    c.vu0().vf(5)
+}
+
+/// `vf5 = vf4 * vf3.x`, the old scale step after `set_vf3_scalar` and a load of VF4.
+fn vu_scale(c: &mut Cpu) -> [u32; 4] {
+    c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
+    c.vu0().vf(5)
 }
 
 /// `lqc2 vf<reg>, rider.ground_normal`: the rider's up vector into a VU0 register.
@@ -256,25 +300,15 @@ fn per_tick_factor(c: &mut Cpu, x: FpuF32) -> FpuF32 {
 
 // --- cDynamicSprayFX_UpdateEmitter4 (0x2e1120). -----------------------------------------------
 
-fn emitter4_spawn_mid(c: &mut Cpu, emitter_at: u64, frame: u32, gp: u32) -> R<u64> {
+fn emitter4_spawn_mid(c: &mut Cpu, emitter_at: u64, pos: [u32; 4], gp: u32) -> R<u64> {
     let f12 = rd_f32(c, gp_minus(gp, GP_E4_DT_MID));
-    c.f[12] = f12.0;
-    call_full(
-        c,
-        DYNAMIC_EMITTER_SPAWN_AT,
-        [emitter_at, sx(frame.wrapping_add(0x40)), 0, 0, 0, 0, 0, 0],
-    )
+    spawn_at(c, emitter_at, f12, &[pos])
 }
 
-fn emitter4_spawn_late(c: &mut Cpu, fx: u32, emitter_at: u64, frame: u32, gp: u32) -> R<u64> {
+fn emitter4_spawn_late(c: &mut Cpu, fx: u32, emitter_at: u64, pos: [u32; 4], gp: u32) -> R<u64> {
     with_dynamic_spray_fx(c, fx, |s| s.head_puff_accum = 0.0);
     let f12 = rd_f32(c, gp_minus(gp, GP_E4_DT_LATE));
-    c.f[12] = f12.0;
-    call_full(
-        c,
-        DYNAMIC_EMITTER_SPAWN_AT,
-        [emitter_at, sx(frame.wrapping_add(0x40)), 0, 0, 0, 0, 0, 0],
-    )
+    spawn_at(c, emitter_at, f12, &[pos])
 }
 
 /// `void cDynamicSprayFX_UpdateEmitter4(cDynamicSprayFX* fx)` (0x2e1120): copy the rider's
@@ -282,252 +316,181 @@ fn emitter4_spawn_late(c: &mut Cpu, fx: u32, emitter_at: u64, frame: u32, gp: u3
 /// either spawn with the derived volume/scale or with the default spawn descriptor.
 pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_stack(c, EMITTER4_FRAME, |c, frame| -> R<u64> {
-        let owner = vbase(c, fx);
-        let emitter_field = read_dynamic_spray_fx(c, fx, |s| s.emitters);
-        let emitter_at = sx(emitter_field.wrapping_add(EMITTER4_BASE_840));
-        let (ctrl, view_index) = read_rider(c, owner, |r| (r.anim_model, r.bone_head as u32));
-        let m = skel_matrix(c, ctrl, MODEL_SKEL, view_index).unwrap_or_else(|| {
-            (c.hooks.fatal)(
-                c,
-                0x002e_1120,
-                "DynamicSprayFX_UpdateEmitter4: skeleton array missing or bone past its block",
-            );
-            [0; 16]
-        });
-        for row in 0..4usize {
-            let w = &m[4 * row..4 * row + 4];
-            c.vu0().set_vf(row + 1, [w[0], w[1], w[2], w[3]]);
-        }
-        c.sqc2(1, frame);
-        c.sqc2(2, frame.wrapping_add(0x10));
-        c.sqc2(3, frame.wrapping_add(0x20));
-        c.sqc2(4, frame.wrapping_add(0x30));
-
-        // Placement transform vector (-3, 0, 4, 1).
-        wr_f32(c, frame.wrapping_add(0x50), FpuF32(0xc040_0000));
-        wr_f32(c, frame.wrapping_add(0x54), FpuF32::ZERO);
-        wr_f32(c, frame.wrapping_add(0x58), FpuF32(0x4080_0000));
-        wr_f32(c, frame.wrapping_add(0x5c), FpuF32::ONE);
-        c.lqc2(8, frame.wrapping_add(0x50));
-        c.lqc2(4, frame);
-        c.lqc2(5, frame.wrapping_add(0x10));
-        c.lqc2(6, frame.wrapping_add(0x20));
-        c.lqc2(7, frame.wrapping_add(0x30));
-        c.vu0().mula(0b1111, 4, Src::Bc(8, X));
-        c.vu0().madda(0b1111, 5, Src::Bc(8, Y));
-        c.vu0().madda(0b1111, 6, Src::Bc(8, Z));
-        c.vu0().madd(0b1111, 12, 7, Src::Bc(8, W));
-        c.sqc2(12, frame.wrapping_add(0x60));
-
-        let threshold = rd_f32(c, gp_minus(gp, GP_E4_MAX_DISTANCE));
-        let speed = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.abs_speed));
-        let transformed = c.bus.read128(frame.wrapping_add(0x60));
-        let too_far = threshold.lt(speed);
-        c.bus.write128(frame.wrapping_add(0x40), transformed);
-        if too_far {
-            with_dynamic_spray_fx(c, fx, |s| s.head_puff_accum = 0.0);
-            return emitter4_spawn_mid(c, emitter_at, frame, gp);
-        }
-
-        // Layer-2 animation state: 0x1e keeps the scale at 1.0.
-        let owner_now = vbase(c, fx);
-        let anim_model = sx(read_rider(c, owner_now, |r| r.rider_anim));
-        let anim_ret = call_full(c, GET_LAYER_ANIM_ENTRY, [anim_model, 2, 0, 0, 0, 0, 0, 0])?;
-        let anim_target = if anim_ret == 0x1e {
-            FpuF32::ONE
-        } else {
-            FpuF32::ZERO
-        };
-        let anim_cur = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_glow));
-        if anim_target.lt(anim_cur) {
-            let raw_step = rd_f32(c, gp_minus(gp, GP_E4_BLEND_STEP));
-            let step = per_tick_step(c, raw_step);
-            with_dynamic_spray_fx(c, fx, |s| s.head_puff_glow = (anim_cur - step).to_f32());
-        } else {
-            with_dynamic_spray_fx(c, fx, |s| s.head_puff_glow = anim_target.to_f32());
-        }
-
-        // Wobble timer.
-        let timer = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_timer));
-        let inc = rd_f32(c, gp_minus(gp, GP_E4_WOBBLE_INC));
-        let period = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_period));
-        let new_timer = timer + inc;
-        let expired = period.le(new_timer);
-        with_dynamic_spray_fx(c, fx, |s| s.head_puff_timer = new_timer.to_f32());
-        let mut wobble = false;
-        if expired {
-            let dir = read_dynamic_spray_fx(c, fx, |s| s.head_puff_blink as u32);
-            with_dynamic_spray_fx(c, fx, |s| s.head_puff_timer = 0.0);
-            let new_dir = dir ^ 1;
-            with_dynamic_spray_fx(c, fx, |s| s.head_puff_blink = new_dir as i32);
-            if new_dir == 0 {
-                wobble = true;
-            } else {
-                let hold = rd_f32(c, gp_minus(gp, GP_E4_WOBBLE_PERIOD));
-                with_dynamic_spray_fx(c, fx, |s| s.head_puff_period = hold.to_f32());
-            }
-        }
-        if wobble {
-            let anim = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_glow));
-            let a = rd_f32(c, gp_minus(gp, GP_E4_WOBBLE_A));
-            let b = rd_f32(c, gp_minus(gp, GP_E4_WOBBLE_B));
-            let v = ((FpuF32::ONE - anim) * a) + b;
-            with_dynamic_spray_fx(c, fx, |s| s.head_puff_period = v.to_f32());
-        }
-
-        // Weather-driven scale.
-        let owner_w = vbase(c, fx);
-        let table_base = owner_w.wrapping_add(RIDER_TABLE_6C0);
-        let table = rd32(c, table_base);
-        let delta = c.bus.read16(table.wrapping_add(0x38)) as i16 as i32 as u32;
-        let fnptr = rd32(c, table.wrapping_add(0x3c));
-        let sel = call_full(
+    let owner = vbase(c, fx);
+    let emitter_field = read_dynamic_spray_fx(c, fx, |s| s.emitters);
+    let emitter_at = sx(emitter_field.wrapping_add(EMITTER4_BASE_840));
+    let (ctrl, view_index) = read_rider(c, owner, |r| (r.anim_model, r.bone_head as u32));
+    let m = skel_matrix(c, ctrl, MODEL_SKEL, view_index).unwrap_or_else(|| {
+        (c.hooks.fatal)(
             c,
-            fnptr,
-            [sx(table_base.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let _ = call_full(c, WORLD_PAINTER_GET_WEATHER, [sel, 0, 0, 0, 0, 0, 0, 0])?;
-        let weather = FpuF32(c.f[0]);
-        let five = FpuF32(0x40a0_0000);
-        let curve = rd_f32(c, gp_minus(gp, GP_E4_SCALE));
-        let anim_now = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_glow));
-        let half = FpuF32(0x3f00_0000);
-        let two = FpuF32(0x4000_0000);
-        let w = (weather + five) * curve;
-        let a = anim_now + half;
-        let b = FpuF32::ONE - w;
-        let weight = a * b;
-        let scale = if FpuF32::ZERO.le(weight) {
-            weight.min(two)
+            0x002e_1120,
+            "DynamicSprayFX_UpdateEmitter4: skeleton array missing or bone past its block",
+        );
+        [0; 16]
+    });
+    let mut rows = [[0u32; 4]; 4];
+    for (row, r) in rows.iter_mut().enumerate() {
+        let w = &m[4 * row..4 * row + 4];
+        *r = [w[0], w[1], w[2], w[3]];
+        c.vu0().set_vf(row + 1, *r);
+    }
+
+    // Placement transform vector (-3, 0, 4, 1).
+    let pos = transform_point(c, &rows, [0xc040_0000, 0, 0x4080_0000, FpuF32::ONE.0]);
+
+    let threshold = rd_f32(c, gp_minus(gp, GP_E4_MAX_DISTANCE));
+    let speed = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.abs_speed));
+    let too_far = threshold.lt(speed);
+    if too_far {
+        with_dynamic_spray_fx(c, fx, |s| s.head_puff_accum = 0.0);
+        return emitter4_spawn_mid(c, emitter_at, pos, gp);
+    }
+
+    // Layer-2 animation state: 0x1e keeps the scale at 1.0.
+    let owner_now = vbase(c, fx);
+    let anim_model = sx(read_rider(c, owner_now, |r| r.rider_anim));
+    let anim_ret = call_full(c, GET_LAYER_ANIM_ENTRY, [anim_model, 2, 0, 0, 0, 0, 0, 0])?;
+    let anim_target = if anim_ret == 0x1e {
+        FpuF32::ONE
+    } else {
+        FpuF32::ZERO
+    };
+    let anim_cur = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_glow));
+    if anim_target.lt(anim_cur) {
+        let raw_step = rd_f32(c, gp_minus(gp, GP_E4_BLEND_STEP));
+        let step = per_tick_step(c, raw_step);
+        with_dynamic_spray_fx(c, fx, |s| s.head_puff_glow = (anim_cur - step).to_f32());
+    } else {
+        with_dynamic_spray_fx(c, fx, |s| s.head_puff_glow = anim_target.to_f32());
+    }
+
+    // Wobble timer.
+    let timer = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_timer));
+    let inc = rd_f32(c, gp_minus(gp, GP_E4_WOBBLE_INC));
+    let period = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_period));
+    let new_timer = timer + inc;
+    let expired = period.le(new_timer);
+    with_dynamic_spray_fx(c, fx, |s| s.head_puff_timer = new_timer.to_f32());
+    let mut wobble = false;
+    if expired {
+        let dir = read_dynamic_spray_fx(c, fx, |s| s.head_puff_blink as u32);
+        with_dynamic_spray_fx(c, fx, |s| s.head_puff_timer = 0.0);
+        let new_dir = dir ^ 1;
+        with_dynamic_spray_fx(c, fx, |s| s.head_puff_blink = new_dir as i32);
+        if new_dir == 0 {
+            wobble = true;
         } else {
-            FpuF32::ZERO
-        };
-
-        // Spawn rate gate.
-        let scale_ptr = frame.wrapping_add(0x50);
-        wr_f32(c, frame.wrapping_add(0x50), FpuF32::ONE);
-        wr_f32(c, frame.wrapping_add(0x54), FpuF32::ONE);
-        wr_f32(c, frame.wrapping_add(0x58), FpuF32::ONE);
-        let dir_now = read_dynamic_spray_fx(c, fx, |s| s.head_puff_blink as u32);
-        wr_f32(c, frame.wrapping_add(0x5c), scale);
-        if dir_now == 0 {
-            return emitter4_spawn_late(c, fx, emitter_at, frame, gp);
+            let hold = rd_f32(c, gp_minus(gp, GP_E4_WOBBLE_PERIOD));
+            with_dynamic_spray_fx(c, fx, |s| s.head_puff_period = hold.to_f32());
         }
-        let gate = rd_f32(c, gp_minus(gp, GP_E4_SCALE_GATE));
-        let random_state = rd32(c, gp_plus(gp, RANDOM_GP));
-        if !gate.lt(scale) {
-            return emitter4_spawn_late(c, fx, emitter_at, frame, gp);
-        }
+    }
+    if wobble {
+        let anim = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_glow));
+        let a = rd_f32(c, gp_minus(gp, GP_E4_WOBBLE_A));
+        let b = rd_f32(c, gp_minus(gp, GP_E4_WOBBLE_B));
+        let v = ((FpuF32::ONE - anim) * a) + b;
+        with_dynamic_spray_fx(c, fx, |s| s.head_puff_period = v.to_f32());
+    }
 
-        // Spawn with the derived volume and scale.
-        let interval_in = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_accum));
-        let prod = random_state.wrapping_mul(0x0001_8fcd);
-        let seed = (prod.wrapping_add(0x00e9_507c) & 0x007f_ffff) | 0x3f80_0000;
-        let f2 = FpuF32(0x40c0_0000);
-        let f3 = FpuF32(0x4190_0000);
-        let dt_full = rd_f32(c, gp_minus(gp, GP_E4_DT_FULL));
-        wr32(c, gp_plus(gp, RANDOM_GP), seed);
-        let r0 = rd_f32(c, gp_plus(gp, RANDOM_GP)) - FpuF32::ONE;
-        let interval = interval_in + ((r0 * f2 + f3) * dt_full);
-        let small = interval.le(FpuF32::ONE);
-        with_dynamic_spray_fx(c, fx, |s| s.head_puff_accum = interval.to_f32());
-        if small {
-            return emitter4_spawn_mid(c, emitter_at, frame, gp);
-        }
+    // Weather-driven scale.
+    let owner_w = vbase(c, fx);
+    let table_base = owner_w.wrapping_add(RIDER_TABLE_6C0);
+    let table = rd32(c, table_base);
+    let delta = c.bus.read16(table.wrapping_add(0x38)) as i16 as i32 as u32;
+    let fnptr = rd32(c, table.wrapping_add(0x3c));
+    let sel = call_full(
+        c,
+        fnptr,
+        [sx(table_base.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let _ = call_full(c, WORLD_PAINTER_GET_WEATHER, [sel, 0, 0, 0, 0, 0, 0, 0])?;
+    let weather = FpuF32(c.f[0]);
+    let five = FpuF32(0x40a0_0000);
+    let curve = rd_f32(c, gp_minus(gp, GP_E4_SCALE));
+    let anim_now = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_glow));
+    let half = FpuF32(0x3f00_0000);
+    let two = FpuF32(0x4000_0000);
+    let w = (weather + five) * curve;
+    let a = anim_now + half;
+    let b = FpuF32::ONE - w;
+    let weight = a * b;
+    let scale = if FpuF32::ZERO.le(weight) {
+        weight.min(two)
+    } else {
+        FpuF32::ZERO
+    };
 
-        let leftover = interval - FpuF32::ONE;
-        let owner2 = vbase(c, fx);
-        with_dynamic_spray_fx(c, fx, |s| s.head_puff_accum = leftover.to_f32());
-        copy_quad(c, SPAWN_DEFAULT_QUAD, frame.wrapping_add(0x30));
-        let base2 = owner2.wrapping_add(RIDER_TABLE_6C0);
-        let table2 = rd32(c, base2);
-        let delta2 = c.bus.read16(table2.wrapping_add(0x10)) as i16 as i32 as u32;
-        let fn2 = rd32(c, table2.wrapping_add(0x14));
-        let matrix_ret = call_full(
-            c,
-            fn2,
-            [sx(base2.wrapping_add(delta2)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
+    // Spawn rate gate.
+    let one = FpuF32::ONE.0;
+    let scale_quad = [one, one, one, scale.0];
+    let dir_now = read_dynamic_spray_fx(c, fx, |s| s.head_puff_blink as u32);
+    if dir_now == 0 {
+        return emitter4_spawn_late(c, fx, emitter_at, pos, gp);
+    }
+    let gate = rd_f32(c, gp_minus(gp, GP_E4_SCALE_GATE));
+    let random_state = rd32(c, gp_plus(gp, RANDOM_GP));
+    if !gate.lt(scale) {
+        return emitter4_spawn_late(c, fx, emitter_at, pos, gp);
+    }
 
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let f1_150 = FpuF32(0x4316_0000);
-        c.f[12] = dt_full.0;
-        let curve_scale = rd_f32(c, curves.wrapping_add(0x478));
-        set_vf3_scalar(c, curve_scale.0);
-        c.peek_at(&[matrix_ret as u32], |c| c.lqc2(4, matrix_ret as u32));
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        c.sqc2(5, frame.wrapping_add(0x90));
-        copy_quad(c, frame.wrapping_add(0x90), frame.wrapping_add(0x80));
-        let curves2 = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let curve_scale2 = rd_f32(c, curves2.wrapping_add(0x47c));
-        let owner3 = vbase(c, fx);
-        set_vf3_scalar(c, curve_scale2.0);
-        load_rider_up(c, 4, owner3);
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        c.sqc2(5, frame.wrapping_add(0xa0));
-        copy_quad(c, frame.wrapping_add(0xa0), frame.wrapping_add(0x90));
-        c.lqc2(3, frame.wrapping_add(0x80));
-        c.lqc2(4, frame.wrapping_add(0x90));
-        c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, frame.wrapping_add(0xa0));
-        copy_quad(c, frame.wrapping_add(0xa0), frame.wrapping_add(0x70));
-        let curves3 = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let curve_scale3 = rd_f32(c, curves3.wrapping_add(0x480));
-        let owner4 = vbase(c, fx);
-        set_vf3_scalar(c, curve_scale3.0);
-        load_rider_up(c, 4, owner4);
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        c.sqc2(5, frame.wrapping_add(0xc0));
-        let q_c0 = c.bus.read128(frame.wrapping_add(0xc0));
-        let speed_scale = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.abs_speed));
-        c.bus.write128(frame.wrapping_add(0xb0), q_c0);
-        set_vf3_scalar(c, speed_scale.0);
-        c.lqc2(4, frame.wrapping_add(0xb0));
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        c.sqc2(5, frame.wrapping_add(0xc0));
-        copy_quad(c, frame.wrapping_add(0xc0), frame.wrapping_add(0xa0));
-        c.lqc2(3, frame.wrapping_add(0x70));
-        c.lqc2(4, frame.wrapping_add(0xa0));
-        c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, frame.wrapping_add(0xc0));
-        let q_c0b = c.bus.read128(frame.wrapping_add(0xc0));
-        wr_f32(c, frame.wrapping_add(0x84), FpuF32::ZERO);
-        c.bus.write128(frame.wrapping_add(0x60), q_c0b);
-        wr_f32(c, frame.wrapping_add(0x88), f1_150);
-        wr_f32(c, frame.wrapping_add(0x8c), FpuF32::ONE);
-        wr_f32(c, frame.wrapping_add(0x80), FpuF32::ZERO);
-        c.lqc2(8, frame.wrapping_add(0x80));
-        c.lqc2(4, frame);
-        c.lqc2(5, frame.wrapping_add(0x10));
-        c.lqc2(6, frame.wrapping_add(0x20));
-        c.lqc2(7, frame.wrapping_add(0x30));
-        c.vu0().mula(0b1111, 4, Src::Bc(8, X));
-        c.vu0().madda(0b1111, 5, Src::Bc(8, Y));
-        c.vu0().madda(0b1111, 6, Src::Bc(8, Z));
-        c.vu0().madd(0b1111, 12, 7, Src::Bc(8, W));
-        c.sqc2(12, frame.wrapping_add(0x90));
-        copy_quad(c, frame.wrapping_add(0x90), frame.wrapping_add(0x70));
-        c.lqc2(3, frame.wrapping_add(0x60));
-        c.lqc2(4, frame.wrapping_add(0x70));
-        c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, frame.wrapping_add(0x60));
-        c.f[12] = dt_full.0;
-        call_full(
-            c,
-            DYNAMIC_EMITTER_SPAWN_AT,
-            [
-                emitter_at,
-                sx(frame.wrapping_add(0x40)),
-                sx(frame.wrapping_add(0x60)),
-                sx(scale_ptr),
-                1,
-                0,
-                0,
-                0,
-            ],
-        )
-    })
+    // Spawn with the derived volume and scale.
+    let interval_in = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.head_puff_accum));
+    let prod = random_state.wrapping_mul(0x0001_8fcd);
+    let seed = (prod.wrapping_add(0x00e9_507c) & 0x007f_ffff) | 0x3f80_0000;
+    let f2 = FpuF32(0x40c0_0000);
+    let f3 = FpuF32(0x4190_0000);
+    let dt_full = rd_f32(c, gp_minus(gp, GP_E4_DT_FULL));
+    wr32(c, gp_plus(gp, RANDOM_GP), seed);
+    let r0 = rd_f32(c, gp_plus(gp, RANDOM_GP)) - FpuF32::ONE;
+    let interval = interval_in + ((r0 * f2 + f3) * dt_full);
+    let small = interval.le(FpuF32::ONE);
+    with_dynamic_spray_fx(c, fx, |s| s.head_puff_accum = interval.to_f32());
+    if small {
+        return emitter4_spawn_mid(c, emitter_at, pos, gp);
+    }
+
+    let leftover = interval - FpuF32::ONE;
+    let owner2 = vbase(c, fx);
+    with_dynamic_spray_fx(c, fx, |s| s.head_puff_accum = leftover.to_f32());
+    rows[3] = unpack(c.bus.read128(SPAWN_DEFAULT_QUAD));
+    let base2 = owner2.wrapping_add(RIDER_TABLE_6C0);
+    let table2 = rd32(c, base2);
+    let delta2 = c.bus.read16(table2.wrapping_add(0x10)) as i16 as i32 as u32;
+    let fn2 = rd32(c, table2.wrapping_add(0x14));
+    let matrix_ret = call_full(
+        c,
+        fn2,
+        [sx(base2.wrapping_add(delta2)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let f1_150 = FpuF32(0x4316_0000);
+    c.f[12] = dt_full.0;
+    let curve_scale = rd_f32(c, curves.wrapping_add(0x478));
+    set_vf3_scalar(c, curve_scale.0);
+    c.peek_at(&[matrix_ret as u32], |c| c.lqc2(4, matrix_ret as u32));
+    let forward = vu_scale(c);
+    let curves2 = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let curve_scale2 = rd_f32(c, curves2.wrapping_add(0x47c));
+    let owner3 = vbase(c, fx);
+    set_vf3_scalar(c, curve_scale2.0);
+    load_rider_up(c, 4, owner3);
+    let lift = vu_scale(c);
+    let base_vel = vu_add(c, forward, lift, false);
+    let curves3 = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let curve_scale3 = rd_f32(c, curves3.wrapping_add(0x480));
+    let owner4 = vbase(c, fx);
+    set_vf3_scalar(c, curve_scale3.0);
+    load_rider_up(c, 4, owner4);
+    let up = vu_scale(c);
+    let speed_scale = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.abs_speed));
+    set_vf3_scalar(c, speed_scale.0);
+    c.vu0().set_vf(4, up);
+    let speed_up = vu_scale(c);
+    let vel = vu_add(c, base_vel, speed_up, false);
+    let offset = transform_point(c, &rows, [0, 0, f1_150.0, FpuF32::ONE.0]);
+    let vel = vu_add(c, vel, offset, false);
+    spawn_at(c, emitter_at, dt_full, &[pos, vel, scale_quad])
 }
 
 // --- cDynamicSprayFX_UpdateEmitter5 (0x2e1598). -----------------------------------------------
@@ -590,299 +553,251 @@ pub fn dynamic_spray_fx_update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
 
 fn update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_stack(c, EMITTER5_FRAME, |c, frame| -> R<u64> {
-        let speed_in = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_strength));
-        let slow = !rd_f32(c, gp_minus(gp, GP_E5_SPEED_THRESHOLD)).lt(speed_in);
-        let cfg = read_dynamic_spray_fx(c, fx, |s| s.mp_surf_data);
-        let mut active = false;
-        let mut slot_a = 6u32;
-        let mut slot_b = 5u32;
-        if !slow {
-            let enabled = rd32(c, cfg.wrapping_add(SPRAY_CFG_ENABLED));
-            if enabled != 0 {
-                active = true;
-                let flag = rd32(c, cfg.wrapping_add(SPRAY_CFG_FLAG));
-                if flag != 0 {
-                    let under = !rd_f32(c, gp_minus(gp, GP_E5_LONG_RANGE)).lt(speed_in);
-                    if !under {
-                        slot_a = 5;
-                        slot_b = 6;
-                    }
+    let speed_in = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_strength));
+    let slow = !rd_f32(c, gp_minus(gp, GP_E5_SPEED_THRESHOLD)).lt(speed_in);
+    let cfg = read_dynamic_spray_fx(c, fx, |s| s.mp_surf_data);
+    let mut active = false;
+    let mut slot_a = 6u32;
+    let mut slot_b = 5u32;
+    if !slow {
+        let enabled = rd32(c, cfg.wrapping_add(SPRAY_CFG_ENABLED));
+        if enabled != 0 {
+            active = true;
+            let flag = rd32(c, cfg.wrapping_add(SPRAY_CFG_FLAG));
+            if flag != 0 {
+                let under = !rd_f32(c, gp_minus(gp, GP_E5_LONG_RANGE)).lt(speed_in);
+                if !under {
+                    slot_a = 5;
+                    slot_b = 6;
                 }
             }
         }
-        if !active {
-            return emitter5_off(c, fx, gp);
-        }
+    }
+    if !active {
+        return emitter5_off(c, fx, gp);
+    }
 
-        // v = fx->frame_pos; if slot a == 5, splash it first.
-        let frame_pos_addr = sx(fx.wrapping_add(FX_FRAME_POS));
-        let frame_pos_u32 = fx.wrapping_add(FX_FRAME_POS);
-        if slot_a == 5 {
-            let owner = vbase(c, fx);
-            let carve = read_rider(c, owner, |r| r.is_in_nis) as u32;
-            if carve == 0 {
-                let speed_bits =
-                    FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_strength)).0;
-                c.f[12] = speed_bits;
-                // The splash manager reads the burst position through the pointer.
-                let _ = c.peek_at(&[frame_pos_u32], |c| {
-                    call_full(
-                        c,
-                        SPLASH_MANAGER_ADD_ALL_VIEWS,
-                        [frame_pos_addr, 0, 0, 0, 0, 0, 0, 0],
-                    )
-                })?;
-            }
-        }
-        let v_quad = Vec4::from_f32s(read_dynamic_spray_fx(c, fx, |s| s.burst_pos)).to_bits();
-        c.bus.write128(frame, v_quad);
-
-        // The old body's `not_long` branch (slot a != 6) takes throw * 45 with k = 1; slot a == 6
-        // takes throw * 20 with k = 0.5.
-        let k;
-        if slot_a != 6 {
-            let forty_five = FpuF32(0x4234_0000);
-            set_vf3_scalar(c, forty_five.0);
-            let throw = read_dynamic_spray_fx(c, fx, |s| s.burst_dir);
-            c.vu0().set_vf(4, throw.map(f32::to_bits));
-            c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-            c.sqc2(5, frame.wrapping_add(0x20));
-            k = FpuF32::ONE;
-            let q = c.bus.read128(frame.wrapping_add(0x20));
-            c.bus.write128(frame.wrapping_add(0x10), q);
-        } else {
-            let twenty = FpuF32(0x41a0_0000);
-            set_vf3_scalar(c, twenty.0);
-            let throw = read_dynamic_spray_fx(c, fx, |s| s.burst_dir);
-            c.vu0().set_vf(4, throw.map(f32::to_bits));
-            c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-            c.sqc2(5, frame.wrapping_add(0x20));
-            k = FpuF32(0x3f00_0000);
-            let q = c.bus.read128(frame.wrapping_add(0x20));
-            c.bus.write128(frame.wrapping_add(0x10), q);
-        }
-
-        c.lqc2(3, frame);
-        c.lqc2(4, frame.wrapping_add(0x10));
-        c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, frame);
-
-        let denom = rd_f32(c, gp_minus(gp, GP_E5_DENOM));
-        let speed_now = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_strength));
-        let ratio = speed_now.div(denom);
-        let r_clamp = if FpuF32::ZERO.le(ratio) {
-            ratio.min(FpuF32::ONE)
-        } else {
-            FpuF32::ZERO
-        };
-
-        let level = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.shed_amount));
-        let enter_update = level.lt(FpuF32::ONE) || slot_a == 5;
-        if enter_update {
-            let id4 = read_dynamic_spray_fx(c, fx, |s| s.motion_state as u32);
-            if id4 == 2 {
-                let two = FpuF32(0x4000_0000);
-                if level.lt(two) {
-                    let rise = per_tick_step(c, (r_clamp + r_clamp) * k);
-                    let candidate = level + rise;
-                    let next = if candidate.le(two) { candidate } else { two };
-                    with_dynamic_spray_fx(c, fx, |s| s.shed_amount = next.to_f32());
-                }
-            } else {
-                let i114 = read_dynamic_spray_fx(c, fx, |s| s.mb_burst_is_slowdown as u32);
-                let threshold = if i114 != 0 {
-                    FpuF32::ONE
-                } else {
-                    FpuF32(0x3fc0_0000)
-                };
-                if level.lt(threshold) {
-                    let rise = if i114 != 0 {
-                        per_tick_step(c, r_clamp * k)
-                    } else {
-                        let one_five = FpuF32(0x3fc0_0000);
-                        per_tick_step(c, r_clamp * (k * one_five))
-                    };
-                    let two = FpuF32(0x4000_0000);
-                    let candidate = level + rise;
-                    with_dynamic_spray_fx(c, fx, |s| s.shed_amount = candidate.min(two).to_f32());
-                }
-            }
-        }
-        let flag_word = rd32(c, cfg.wrapping_add(SPRAY_CFG_FLAG));
-
-        // Jitter amplitude: 60 in long-range mode with i124 set, else 25.
-        let jitter = if flag_word != 0 && read_dynamic_spray_fx(c, fx, |s| s.is_player as u32) != 0
-        {
-            FpuF32(0x4270_0000)
-        } else {
-            FpuF32(0x41c8_0000)
-        };
-        let random_state = rd32(c, gp_plus(gp, RANDOM_GP));
-        let v0 = (random_state
-            .wrapping_mul(0x0001_8fcd)
-            .wrapping_add(0x00e9_507c)
-            & 0x007f_ffff)
-            | 0x3f80_0000;
-        let a3 = v0.wrapping_mul(0x0001_8fcd);
-        let v1 = (a3.wrapping_add(0x00e9_507c) & 0x007f_ffff) | 0x3f80_0000;
-        wr32(c, frame.wrapping_add(0x18), 0);
-        wr32(c, frame.wrapping_add(0x1c), 0);
-        let neg_j = -jitter;
-        let two_j = jitter - neg_j;
-        let one = FpuF32::ONE;
-        wr32(c, gp_plus(gp, RANDOM_GP), v0);
-        let r0 = rd_f32(c, gp_plus(gp, RANDOM_GP)) - one;
-        let f1a = two_j * r0;
-        wr32(c, gp_plus(gp, RANDOM_GP), v1);
-        let f1b = neg_j + f1a;
-        let r1 = rd_f32(c, gp_plus(gp, RANDOM_GP)) - one;
-        let f2b = two_j * r1;
-        let f3b = neg_j + f2b;
-        wr_f32(c, frame.wrapping_add(0x10), f1b);
-        wr_f32(c, frame.wrapping_add(0x14), f3b);
-        c.lqc2(3, frame);
-        c.lqc2(4, frame.wrapping_add(0x10));
-        c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, frame);
-
-        // The trail point twice through the rider's vtable table at rider+0x6c0.
-        let owner1 = vbase(c, fx);
-        let base1 = owner1.wrapping_add(RIDER_TABLE_6C0);
-        let table1 = rd32(c, base1);
-        let d1 = c.bus.read16(table1.wrapping_add(0x10)) as i16 as i32 as u32;
-        let f1 = rd32(c, table1.wrapping_add(0x14));
-        let trail1 = call_full(c, f1, [sx(base1.wrapping_add(d1)), 0, 0, 0, 0, 0, 0, 0])?;
-        let owner2 = vbase(c, fx);
-        let base2 = owner2.wrapping_add(RIDER_TABLE_6C0);
-        let table2 = rd32(c, base2);
-        let d2 = c.bus.read16(table2.wrapping_add(0x10)) as i16 as i32 as u32;
-        let f2 = rd32(c, table2.wrapping_add(0x14));
-        let trail2 = call_full(c, f2, [sx(base2.wrapping_add(d2)), 0, 0, 0, 0, 0, 0, 0])?;
-
-        let owner3 = vbase(c, fx);
-        let f1_075 = FpuF32(0x3f40_0000);
-        c.peek_at(&[trail2 as u32], |c| c.lqc2(3, trail2 as u32));
-        load_rider_up(c, 5, owner3);
-        c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-        c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
-        c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-        c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-        c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-        let vf4 = c.vu0().vf(4);
-        let dot = FpuF32(vf4[0]);
-        let mut f2_val = rd_f32(c, gp_minus(gp, GP_E5_DOT_FACTOR));
-        let scale_bits = (dot * f1_075).0;
-        set_vf3_scalar(c, scale_bits);
-        load_rider_up(c, 4, owner3);
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        c.sqc2(5, frame.wrapping_add(0x30));
-        copy_quad(c, frame.wrapping_add(0x30), frame.wrapping_add(0x20));
-        c.peek_at(&[trail1 as u32], |c| c.lqc2(3, trail1 as u32));
-        c.lqc2(4, frame.wrapping_add(0x20));
-        c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, frame.wrapping_add(0x30));
-        let q2 = c.bus.read128(frame.wrapping_add(0x30));
-        let has114_b = read_dynamic_spray_fx(c, fx, |s| s.mb_burst_is_slowdown as u32) != 0;
-        c.bus.write128(frame.wrapping_add(0x10), q2);
-        if !has114_b {
-            f2_val = rd_f32(c, gp_minus(gp, GP_E5_VEL_SCALE_MISSING));
-        }
-        set_vf3_scalar(c, f2_val.0);
-        c.lqc2(4, frame.wrapping_add(0x10));
-        c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-        c.sqc2(5, frame.wrapping_add(0x30));
-        let mut f3_val = FpuF32(0x3f00_0000);
-        let q3 = c.bus.read128(frame.wrapping_add(0x30));
-        let has114_c = read_dynamic_spray_fx(c, fx, |s| s.mb_burst_is_slowdown as u32) != 0;
-        c.bus.write128(frame.wrapping_add(0x20), q3);
-        if !has114_c {
-            f3_val = one;
-        }
-
-        // Alpha: snap up, else blend with the 0.8/0.2 (rate-adjusted) lag.
-        let alpha_cur = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_alpha));
-        if alpha_cur.lt(f3_val) {
-            with_dynamic_spray_fx(c, fx, |s| s.burst_alpha = f3_val.to_f32());
-        } else {
-            let hz = ssx3_game_base::tick::rate(c);
-            let (keep, weight) = if hz != 60 {
-                let keep = 0.8f32.powf(60.0 / hz as f32);
-                (FpuF32::from_f32(keep), FpuF32::from_f32(1.0 - keep))
-            } else {
-                (
-                    rd_f32(c, gp_minus(gp, GP_E5_ALPHA_KEEP)),
-                    rd_f32(c, gp_minus(gp, GP_E5_ALPHA_WEIGHT)),
+    // v = fx->frame_pos; if slot a == 5, splash it first.
+    let frame_pos_addr = sx(fx.wrapping_add(FX_FRAME_POS));
+    let frame_pos_u32 = fx.wrapping_add(FX_FRAME_POS);
+    if slot_a == 5 {
+        let owner = vbase(c, fx);
+        let carve = read_rider(c, owner, |r| r.is_in_nis) as u32;
+        if carve == 0 {
+            let speed_bits = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_strength)).0;
+            c.f[12] = speed_bits;
+            // The splash manager reads the burst position through the pointer.
+            let _ = c.peek_at(&[frame_pos_u32], |c| {
+                call_full(
+                    c,
+                    SPLASH_MANAGER_ADD_ALL_VIEWS,
+                    [frame_pos_addr, 0, 0, 0, 0, 0, 0, 0],
                 )
-            };
-            let a = alpha_cur * keep;
-            let b = f3_val * weight;
-            with_dynamic_spray_fx(c, fx, |s| s.burst_alpha = (a + b).to_f32());
+            })?;
         }
+    }
+    let v = unpack(Vec4::from_f32s(read_dynamic_spray_fx(c, fx, |s| s.burst_pos)).to_bits());
 
-        // Spawn in slot a with the jittered velocity, then in slot b at frame_pos.
-        let color_q = Vec4::from_f32s(read_dynamic_spray_fx(c, fx, |s| s.colour)).to_bits();
-        let slot_a_off = slot_a.wrapping_mul(EMITTER_SLOT_STRIDE);
-        let alpha_store = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_alpha));
-        let em = read_dynamic_spray_fx(c, fx, |s| s.emitters);
-        let dt_active = rd_f32(c, gp_minus(gp, GP_E5_DT_ACTIVE));
-        c.bus.write128(frame.wrapping_add(0x30), color_q);
-        wr_f32(c, frame.wrapping_add(0x3c), alpha_store);
-        c.f[12] = dt_active.0;
-        let _spawn1 = call_full(
+    // The old body's `not_long` branch (slot a != 6) takes throw * 45 with k = 1; slot a == 6
+    // takes throw * 20 with k = 0.5.
+    let (throw_scale, k) = if slot_a != 6 {
+        (FpuF32(0x4234_0000), FpuF32::ONE)
+    } else {
+        (FpuF32(0x41a0_0000), FpuF32(0x3f00_0000))
+    };
+    set_vf3_scalar(c, throw_scale.0);
+    let throw = read_dynamic_spray_fx(c, fx, |s| s.burst_dir);
+    c.vu0().set_vf(4, throw.map(f32::to_bits));
+    let thrown = vu_scale(c);
+    let v = vu_add(c, v, thrown, false);
+
+    let denom = rd_f32(c, gp_minus(gp, GP_E5_DENOM));
+    let speed_now = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_strength));
+    let ratio = speed_now.div(denom);
+    let r_clamp = if FpuF32::ZERO.le(ratio) {
+        ratio.min(FpuF32::ONE)
+    } else {
+        FpuF32::ZERO
+    };
+
+    let level = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.shed_amount));
+    let enter_update = level.lt(FpuF32::ONE) || slot_a == 5;
+    if enter_update {
+        let id4 = read_dynamic_spray_fx(c, fx, |s| s.motion_state as u32);
+        if id4 == 2 {
+            let two = FpuF32(0x4000_0000);
+            if level.lt(two) {
+                let rise = per_tick_step(c, (r_clamp + r_clamp) * k);
+                let candidate = level + rise;
+                let next = if candidate.le(two) { candidate } else { two };
+                with_dynamic_spray_fx(c, fx, |s| s.shed_amount = next.to_f32());
+            }
+        } else {
+            let i114 = read_dynamic_spray_fx(c, fx, |s| s.mb_burst_is_slowdown as u32);
+            let threshold = if i114 != 0 {
+                FpuF32::ONE
+            } else {
+                FpuF32(0x3fc0_0000)
+            };
+            if level.lt(threshold) {
+                let rise = if i114 != 0 {
+                    per_tick_step(c, r_clamp * k)
+                } else {
+                    let one_five = FpuF32(0x3fc0_0000);
+                    per_tick_step(c, r_clamp * (k * one_five))
+                };
+                let two = FpuF32(0x4000_0000);
+                let candidate = level + rise;
+                with_dynamic_spray_fx(c, fx, |s| s.shed_amount = candidate.min(two).to_f32());
+            }
+        }
+    }
+    let flag_word = rd32(c, cfg.wrapping_add(SPRAY_CFG_FLAG));
+
+    // Jitter amplitude: 60 in long-range mode with i124 set, else 25.
+    let jitter = if flag_word != 0 && read_dynamic_spray_fx(c, fx, |s| s.is_player as u32) != 0 {
+        FpuF32(0x4270_0000)
+    } else {
+        FpuF32(0x41c8_0000)
+    };
+    let random_state = rd32(c, gp_plus(gp, RANDOM_GP));
+    let v0 = (random_state
+        .wrapping_mul(0x0001_8fcd)
+        .wrapping_add(0x00e9_507c)
+        & 0x007f_ffff)
+        | 0x3f80_0000;
+    let a3 = v0.wrapping_mul(0x0001_8fcd);
+    let v1 = (a3.wrapping_add(0x00e9_507c) & 0x007f_ffff) | 0x3f80_0000;
+    let neg_j = -jitter;
+    let two_j = jitter - neg_j;
+    let one = FpuF32::ONE;
+    wr32(c, gp_plus(gp, RANDOM_GP), v0);
+    let r0 = rd_f32(c, gp_plus(gp, RANDOM_GP)) - one;
+    let f1a = two_j * r0;
+    wr32(c, gp_plus(gp, RANDOM_GP), v1);
+    let f1b = neg_j + f1a;
+    let r1 = rd_f32(c, gp_plus(gp, RANDOM_GP)) - one;
+    let f2b = two_j * r1;
+    let f3b = neg_j + f2b;
+    let pos = vu_add(c, v, [f1b.0, f3b.0, 0, 0], false);
+
+    // The trail point twice through the rider's vtable table at rider+0x6c0.
+    let owner1 = vbase(c, fx);
+    let base1 = owner1.wrapping_add(RIDER_TABLE_6C0);
+    let table1 = rd32(c, base1);
+    let d1 = c.bus.read16(table1.wrapping_add(0x10)) as i16 as i32 as u32;
+    let f1 = rd32(c, table1.wrapping_add(0x14));
+    let trail1 = call_full(c, f1, [sx(base1.wrapping_add(d1)), 0, 0, 0, 0, 0, 0, 0])?;
+    let owner2 = vbase(c, fx);
+    let base2 = owner2.wrapping_add(RIDER_TABLE_6C0);
+    let table2 = rd32(c, base2);
+    let d2 = c.bus.read16(table2.wrapping_add(0x10)) as i16 as i32 as u32;
+    let f2 = rd32(c, table2.wrapping_add(0x14));
+    let trail2 = call_full(c, f2, [sx(base2.wrapping_add(d2)), 0, 0, 0, 0, 0, 0, 0])?;
+
+    let owner3 = vbase(c, fx);
+    let f1_075 = FpuF32(0x3f40_0000);
+    c.peek_at(&[trail2 as u32], |c| c.lqc2(3, trail2 as u32));
+    load_rider_up(c, 5, owner3);
+    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+    c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
+    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+    let vf4 = c.vu0().vf(4);
+    let dot = FpuF32(vf4[0]);
+    let mut f2_val = rd_f32(c, gp_minus(gp, GP_E5_DOT_FACTOR));
+    let scale_bits = (dot * f1_075).0;
+    set_vf3_scalar(c, scale_bits);
+    load_rider_up(c, 4, owner3);
+    let lift = vu_scale(c);
+    let trail = c.peek_at(&[trail1 as u32], |c| unpack(c.bus.read128(trail1 as u32)));
+    let along = vu_add(c, trail, lift, true);
+    let has114_b = read_dynamic_spray_fx(c, fx, |s| s.mb_burst_is_slowdown as u32) != 0;
+    if !has114_b {
+        f2_val = rd_f32(c, gp_minus(gp, GP_E5_VEL_SCALE_MISSING));
+    }
+    set_vf3_scalar(c, f2_val.0);
+    c.vu0().set_vf(4, along);
+    let vel = vu_scale(c);
+    let mut f3_val = FpuF32(0x3f00_0000);
+    let has114_c = read_dynamic_spray_fx(c, fx, |s| s.mb_burst_is_slowdown as u32) != 0;
+    if !has114_c {
+        f3_val = one;
+    }
+
+    // Alpha: snap up, else blend with the 0.8/0.2 (rate-adjusted) lag.
+    let alpha_cur = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_alpha));
+    if alpha_cur.lt(f3_val) {
+        with_dynamic_spray_fx(c, fx, |s| s.burst_alpha = f3_val.to_f32());
+    } else {
+        let hz = ssx3_game_base::tick::rate(c);
+        let (keep, weight) = if hz != 60 {
+            let keep = 0.8f32.powf(60.0 / hz as f32);
+            (FpuF32::from_f32(keep), FpuF32::from_f32(1.0 - keep))
+        } else {
+            (
+                rd_f32(c, gp_minus(gp, GP_E5_ALPHA_KEEP)),
+                rd_f32(c, gp_minus(gp, GP_E5_ALPHA_WEIGHT)),
+            )
+        };
+        let a = alpha_cur * keep;
+        let b = f3_val * weight;
+        with_dynamic_spray_fx(c, fx, |s| s.burst_alpha = (a + b).to_f32());
+    }
+
+    // Spawn in slot a with the jittered velocity, then in slot b at frame_pos.
+    let mut colour = unpack(Vec4::from_f32s(read_dynamic_spray_fx(c, fx, |s| s.colour)).to_bits());
+    let slot_a_off = slot_a.wrapping_mul(EMITTER_SLOT_STRIDE);
+    let alpha_store = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_alpha));
+    let em = read_dynamic_spray_fx(c, fx, |s| s.emitters);
+    let dt_active = rd_f32(c, gp_minus(gp, GP_E5_DT_ACTIVE));
+    colour[3] = alpha_store.0;
+    let _spawn1 = spawn_at(
+        c,
+        sx(em.wrapping_add(slot_a_off)),
+        dt_active,
+        &[pos, vel, colour],
+    )?;
+    let slot_b_off = slot_b.wrapping_mul(EMITTER_SLOT_STRIDE);
+    let em2 = read_dynamic_spray_fx(c, fx, |s| s.emitters);
+    c.f[12] = dt_active.0;
+    let spawn2 = c.peek_at(&[frame_pos_u32], |c| {
+        call_full(
             c,
             DYNAMIC_EMITTER_SPAWN_AT,
             [
-                sx(em.wrapping_add(slot_a_off)),
-                sx(frame),
-                sx(frame.wrapping_add(0x20)),
-                sx(frame.wrapping_add(0x30)),
-                1,
+                sx(em2.wrapping_add(slot_b_off)),
+                frame_pos_addr,
+                0,
+                0,
+                0,
                 0,
                 0,
                 0,
             ],
-        )?;
-        let slot_b_off = slot_b.wrapping_mul(EMITTER_SLOT_STRIDE);
-        let em2 = read_dynamic_spray_fx(c, fx, |s| s.emitters);
-        c.f[12] = dt_active.0;
-        let spawn2 = c.peek_at(&[frame_pos_u32], |c| {
-            call_full(
-                c,
-                DYNAMIC_EMITTER_SPAWN_AT,
-                [
-                    sx(em2.wrapping_add(slot_b_off)),
-                    frame_pos_addr,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )
-        })?;
+        )
+    })?;
 
-        // Decay the strength.
-        let speed_cur = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_strength));
-        let speed_cut = rd_f32(c, gp_minus(gp, GP_E5_SPEED_CUT));
-        if speed_cur.lt(speed_cut) {
-            with_dynamic_spray_fx(c, fx, |s| s.burst_strength = 0.0);
-            return Ok(spawn2);
-        }
-        let i124_ret = sx(read_dynamic_spray_fx(c, fx, |s| s.is_player) as u32);
-        let has124 = i124_ret != 0;
-        let decay = rd_f32(c, cfg.wrapping_add(SPRAY_CFG_DECAY));
-        let factor = if !has124 {
-            decay * rd_f32(c, gp_minus(gp, GP_E5_DECAY_MISSING))
-        } else {
-            decay
-        };
-        let factor = per_tick_factor(c, factor);
-        let new_speed = speed_cur * factor;
-        with_dynamic_spray_fx(c, fx, |s| s.burst_strength = new_speed.to_f32());
-        Ok(i124_ret)
-    })
+    // Decay the strength.
+    let speed_cur = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_strength));
+    let speed_cut = rd_f32(c, gp_minus(gp, GP_E5_SPEED_CUT));
+    if speed_cur.lt(speed_cut) {
+        with_dynamic_spray_fx(c, fx, |s| s.burst_strength = 0.0);
+        return Ok(spawn2);
+    }
+    let i124_ret = sx(read_dynamic_spray_fx(c, fx, |s| s.is_player) as u32);
+    let has124 = i124_ret != 0;
+    let decay = rd_f32(c, cfg.wrapping_add(SPRAY_CFG_DECAY));
+    let factor = if !has124 {
+        decay * rd_f32(c, gp_minus(gp, GP_E5_DECAY_MISSING))
+    } else {
+        decay
+    };
+    let factor = per_tick_factor(c, factor);
+    let new_speed = speed_cur * factor;
+    with_dynamic_spray_fx(c, fx, |s| s.burst_strength = new_speed.to_f32());
+    Ok(i124_ret)
 }
 
 // --- LensFX_GetFlareSizeForRes (0x2e27e8). -----------------------------------------------------

@@ -8,12 +8,12 @@
 //! Every call to another game function goes by address. Handles and ring positions that the game
 //! compares as whole 64-bit registers are `u64` here.
 //!
-//! Left out on purpose: cycle charges, saved registers and the temporary registers the compiled
-//! leaves leave behind.
+//! Left out on purpose: cycle charges, the stack frames and their saved registers (no callee
+//! reads the caller's frame) and the temporary registers the compiled leaves leave behind.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::guest_call::{call_words, with_stack};
+use crate::guest_call::call_words;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -141,17 +141,15 @@ fn a_from_handle(c: &mut Cpu) {
 /// operation is still running, -1 when no request has this handle. Looks under the async file
 /// mutex; the whole 64-bit handle goes to the lookup.
 pub fn async_file_is_done(c: &mut Cpu, handle: u64) -> R<i32> {
-    with_stack(c, 0x30, |c| {
-        gcall(c, EA_MUTEX_LOCK, [ASYNC_MUTEX])?;
-        let slot = call_words(c, ASYNC_FILE_FROM_HANDLE, &[handle])?;
-        let done = if slot == 0 {
-            -1
-        } else {
-            (rd32(c, (slot as u32).wrapping_add(ASYNC_OP)) == 0) as i32
-        };
-        gcall(c, EA_MUTEX_UNLOCK, [ASYNC_MUTEX])?;
-        Ok(done)
-    })
+    gcall(c, EA_MUTEX_LOCK, [ASYNC_MUTEX])?;
+    let slot = call_words(c, ASYNC_FILE_FROM_HANDLE, &[handle])?;
+    let done = if slot == 0 {
+        -1
+    } else {
+        (rd32(c, (slot as u32).wrapping_add(ASYNC_OP)) == 0) as i32
+    };
+    gcall(c, EA_MUTEX_UNLOCK, [ASYNC_MUTEX])?;
+    Ok(done)
 }
 
 fn a_is_done(c: &mut Cpu) {
@@ -235,46 +233,44 @@ pub fn async_file_get_result_value(c: &mut Cpu, handle: u64) -> R<AsyncFileResul
 }
 
 fn get_result(c: &mut Cpu, handle: u64, out: &mut ReadOutput<'_>) -> R<i32> {
-    with_stack(c, 0x60, |c| {
-        gcall(c, EA_MUTEX_LOCK, [ASYNC_MUTEX])?;
-        // The whole answer is tested and handed on, as the game does.
-        let found = call_words(c, ASYNC_FILE_FROM_HANDLE, &[handle])?;
-        let request = found as u32;
-        let mut cancelled = false;
-        if found != 0 {
-            cancelled = rd32(c, request.wrapping_add(ASYNC_CANCELLED)) != 0;
-            if !cancelled {
-                wr32(c, request.wrapping_add(ASYNC_WAITED), 1);
-            }
+    gcall(c, EA_MUTEX_LOCK, [ASYNC_MUTEX])?;
+    // The whole answer is tested and handed on, as the game does.
+    let found = call_words(c, ASYNC_FILE_FROM_HANDLE, &[handle])?;
+    let request = found as u32;
+    let mut cancelled = false;
+    if found != 0 {
+        cancelled = rd32(c, request.wrapping_add(ASYNC_CANCELLED)) != 0;
+        if !cancelled {
+            wr32(c, request.wrapping_add(ASYNC_WAITED), 1);
         }
-        gcall(c, EA_MUTEX_UNLOCK, [ASYNC_MUTEX])?;
-        if found == 0 || cancelled {
-            return Ok(-1);
+    }
+    gcall(c, EA_MUTEX_UNLOCK, [ASYNC_MUTEX])?;
+    if found == 0 || cancelled {
+        return Ok(-1);
+    }
+    loop {
+        let op = rd32(c, request.wrapping_add(ASYNC_OP));
+        if op == 0 {
+            break;
         }
-        loop {
-            let op = rd32(c, request.wrapping_add(ASYNC_OP));
-            if op == 0 {
-                break;
-            }
-            gcall(c, EA_FILE_WAIT_REQUEST, [op])?;
-        }
-        let code = if rd32(c, request.wrapping_add(ASYNC_CANCELLED)) != 0 {
-            out.write(c, |_| 0, |_| 0);
-            -1
-        } else {
-            out.write(
-                c,
-                |c| {
-                    let end = rd32(c, request.wrapping_add(ASYNC_CURSOR));
-                    end.wrapping_sub(rd32(c, request.wrapping_add(ASYNC_BYTES)))
-                },
-                |c| rd32(c, request.wrapping_add(ASYNC_BYTES)),
-            );
-            1
-        };
-        call_words(c, ASYNC_FILE_FREE, &[found])?;
-        Ok(code)
-    })
+        gcall(c, EA_FILE_WAIT_REQUEST, [op])?;
+    }
+    let code = if rd32(c, request.wrapping_add(ASYNC_CANCELLED)) != 0 {
+        out.write(c, |_| 0, |_| 0);
+        -1
+    } else {
+        out.write(
+            c,
+            |c| {
+                let end = rd32(c, request.wrapping_add(ASYNC_CURSOR));
+                end.wrapping_sub(rd32(c, request.wrapping_add(ASYNC_BYTES)))
+            },
+            |c| rd32(c, request.wrapping_add(ASYNC_BYTES)),
+        );
+        1
+    };
+    call_words(c, ASYNC_FILE_FREE, &[found])?;
+    Ok(code)
 }
 
 fn a_get_result(c: &mut Cpu) {
@@ -355,16 +351,14 @@ fn a_ring_in_range(c: &mut Cpu) {
 /// to the read as a whole register; the result is what the last call left in `v0`.
 pub fn stream_file_on_open(c: &mut Cpu, stream: u64) -> R<u64> {
     let at = stream as u32;
-    with_stack(c, 0x20, |c| {
-        let request = c.lw(at.wrapping_add(STREAM_REQUEST));
-        let file = call_words(c, EA_FILE_RELEASE_REQUEST, &[request])?;
-        wr32(c, at.wrapping_add(STREAM_FILE), file as u32);
-        if file == 0 {
-            return Ok(file);
-        }
-        let priority = c.lw(at.wrapping_add(STREAM_PRIORITY));
-        call_words(c, STREAM_FILE_ISSUE_READ, &[stream, priority])
-    })
+    let request = c.lw(at.wrapping_add(STREAM_REQUEST));
+    let file = call_words(c, EA_FILE_RELEASE_REQUEST, &[request])?;
+    wr32(c, at.wrapping_add(STREAM_FILE), file as u32);
+    if file == 0 {
+        return Ok(file);
+    }
+    let priority = c.lw(at.wrapping_add(STREAM_PRIORITY));
+    call_words(c, STREAM_FILE_ISSUE_READ, &[stream, priority])
 }
 
 fn a_on_open(c: &mut Cpu) {
@@ -427,13 +421,11 @@ pub fn ea_file_platform_read(
 ) -> R<u64> {
     let number = file & FILE_MASK;
     if (file as i32) >> DEVICE_SHIFT == DEVICE_CD {
-        return with_stack(c, 0x10, |c| {
-            call_words(
-                c,
-                EA_FILE_CD_READ,
-                &[number as u64, buffer, offset, size, 1],
-            )
-        });
+        return call_words(
+            c,
+            EA_FILE_CD_READ,
+            &[number as u64, buffer, offset, size, 1],
+        );
     }
     wr32(c, HOST_READ_PENDING, 1);
     wr32(c, HOST_READ_FILE, number);
@@ -532,7 +524,8 @@ mod tests {
     // --- Fakes. --------------------------------------------------------------------------------
 
     /// A gated fake: counts its call; journals the argument registers its real callee reads
-    /// (whole, or the low word where the callee only uses that), `sp` and the target; adds
+    /// (whole, or the low word where the callee only uses that) and the target (not `sp`: the old
+    /// bodies called with their frames below it, the typed ones have none); adds
     /// `depth` to the mutex's depth word behind `a0`, as the real lock does; stores the fixture's
     /// change at the chosen call; clobbers the caller-saved registers; answers `ANSWERS[n]`; and
     /// returns, or unwinds at the chosen call. With the gate off it runs what the slot held.
@@ -555,8 +548,6 @@ mod tests {
             let v = if all { v } else { v as u32 as u64 };
             c.bus.write64(at + 8 * i as u32, v);
         }
-        let sp = c.g[SP][0];
-        c.bus.write64(at + 0x30, sp);
         c.bus.write32(at + 0x38, c.pc);
         if depth != 0 {
             let word = (c.g[A0][0] as u32).wrapping_add(8);
@@ -684,10 +675,10 @@ mod tests {
     fn observed(c: &mut Cpu, f: fn(&mut Cpu)) {
         let ra = c.g[RA][0];
         f(c);
-        let (v0, sp) = (c.g[V0][0], c.g[SP][0]);
+        // Not `sp`: the old bodies left their frames open on an unwind.
+        let v0 = c.g[V0][0];
         c.bus.write64(RESULT, v0);
         c.bus.write32(RESULT + 8, c.pc);
-        c.bus.write64(RESULT + 0x10, sp);
         if c.pc == ra as u32 {
             let ra = c.g[RA][0];
             c.bus.write64(RESULT + 0x18, ra);
@@ -738,7 +729,7 @@ mod tests {
     /// Forced unwinds: for every call index below `calls`, the fake at that index unwinds. Where
     /// a run reaches that call it stops there on both sides: no later call, `pc` the unwind
     /// address, and the same RAM outside the stack, which holds the journal, the stores made
-    /// before the call and the final `v0` and `sp`. Every index must be reached.
+    /// before the call and the final `v0`. Every index must be reached.
     fn unwinds(
         entry: u32,
         old: fn(&mut Cpu),

@@ -5,10 +5,11 @@ use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 
 pub type UiVec3 = [f32; 3];
 pub type UiColor = [f32; 4];
@@ -275,30 +276,16 @@ pub fn ui_object_set_vec3_at60_ptr(c: &mut Cpu, object: u32, source: u32) {
     ui_object_set_vec3_at60(c, object, vector);
 }
 
-// Only an unknown legacy virtual implementation needs a guest-pointer buffer.
-// The synchronous Vec3 ABI uses 12 bytes, the Color ABI 16; neither pointer
-// escapes the call. A nonlocal unwind owns its SP and must not be overwritten.
-fn legacy_value_buffer<R>(
-    c: &mut Cpu,
-    body: impl FnOnce(&mut Cpu, u32) -> Result<R, Unwound>,
-) -> Result<R, Unwound> {
-    let old_sp = c.g[SP][0];
-    let buffer = (old_sp as u32).wrapping_sub(0x10);
-    c.g[SP][0] = sx(buffer);
-    let result = body(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = old_sp;
-    }
-    result
-}
-
+// Only an unknown legacy virtual implementation needs a guest-pointer buffer, lent
+// to that one call. The synchronous Vec3 ABI uses 12 bytes, the Color ABI 16;
+// neither pointer escapes the call.
 fn legacy_get_vec3_bridge(
     c: &mut Cpu,
     object: u64,
     target: u32,
     initial: UiVec3,
 ) -> Result<UiVec3, Unwound> {
-    legacy_value_buffer(c, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         write_vec3(c, buffer, initial);
         call(c, target, &[object, sx(buffer)])?;
         Ok(read_vec3(c, buffer))
@@ -306,7 +293,7 @@ fn legacy_get_vec3_bridge(
 }
 
 fn legacy_set_vec3(c: &mut Cpu, object: u64, target: u32, vector: UiVec3) -> Flow {
-    legacy_value_buffer(c, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         write_vec3(c, buffer, vector);
         call(c, target, &[object, sx(buffer)])?;
         Ok(())
@@ -314,7 +301,7 @@ fn legacy_set_vec3(c: &mut Cpu, object: u64, target: u32, vector: UiVec3) -> Flo
 }
 
 fn legacy_set_color(c: &mut Cpu, object: u64, target: u32, color: UiColor) -> Flow {
-    legacy_value_buffer(c, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         write_color(c, buffer, color);
         call(c, target, &[object, sx(buffer)])?;
         Ok(())
@@ -695,7 +682,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, fill};
-    use ssx3_ee_rt::cpu::reg::T3;
+    use ssx3_ee_rt::cpu::reg::{SP, T3};
 
     const GATE: u32 = DATA + 0x3f058;
     const MAGIC: u32 = 0x6e12_000b;
@@ -1807,12 +1794,12 @@ mod tests {
 
     fn finish_value(c: &mut Cpu, outcome: Flow, ra: u64, old_sp: u64) {
         c.bus.write32(VALUE_STATUS, outcome.is_ok() as u32);
+        // After an unwind `sp` is not compared: the old body left its frame
+        // open, `lend` puts it back.
         if outcome.is_ok() {
             c.g[SP][0] = old_sp;
             c.g[RA][0] = ra;
             abi::ret(c);
-        } else {
-            assert_eq!(c.g[SP][0], sx(VALUE_UNWOUND_SP));
         }
     }
 

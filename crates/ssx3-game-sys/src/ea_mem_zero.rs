@@ -1,27 +1,23 @@
 //! `EA_MemZero` (0x3e6220), native: clear a block through `EA_MemSet`.
 //!
 //! The size goes on as a whole 64-bit register, and `a3`, `t0`..`t3` and `v0` as they came in.
-//! Left out on purpose: cycle charges and the saved `ra`.
+//! Left out on purpose: cycle charges, the stack frame and the saved `ra` (`EA_MemSet` reads
+//! nothing of the caller's frame).
 
 use crate::call::{Flow, JOB_RA, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 
 /// `void EA_MemSet(void* block, int value, unsigned size)`.
 const EA_MEM_SET: u32 = 0x003e_6448;
-const FRAME: u32 = 0x10;
 
 /// `void EA_MemZero(void* block, unsigned size)` (0x3e6220). `a0` must still hold the block,
-/// which goes on in it. An unwind leaves the stack lowered.
+/// which goes on in it.
 fn mem_zero(c: &mut Cpu, size: u64) -> Flow {
-    let stack = c.g[SP][0];
-    c.g[SP][0] = sx((stack as u32).wrapping_sub(FRAME));
     c.g[A1][0] = 0;
     c.g[A2][0] = size;
-    call_ptr(c, EA_MEM_SET, JOB_RA)?;
-    c.g[SP][0] = stack;
-    Ok(())
+    call_ptr(c, EA_MEM_SET, JOB_RA)
 }
 
 fn a_mem_zero(c: &mut Cpu) {
@@ -64,21 +60,23 @@ mod tests {
         0x0102_0304_a5b6_c7d8,
     ];
 
-    /// Keep the whole `v0`, `sp` and `pc` a function ends with, returned or unwound.
+    /// Keep the whole `v0` and `pc` a function ends with, returned or unwound (not `sp`: the old
+    /// body left its frame open on an unwind, the typed one has none).
     fn keep(c: &mut Cpu, f: GuestFn) {
         f(c);
-        let ends = [c.g[V0][0], c.g[SP][0], c.pc as u64];
+        let ends = [c.g[V0][0], c.pc as u64];
         for (i, v) in ends.into_iter().enumerate() {
             c.bus.write64(RESULT + 8 * i as u32, v);
         }
     }
 
-    /// Journal the call: its entry `pc` and every whole register a callee may read. Then clobber
+    /// Journal the call: its entry `pc` and every whole argument register a callee may read (not
+    /// `sp`: the old body called with its frame below it, the typed one has none). Then clobber
     /// the caller-saved registers, answer from the script, and return or unwind.
     fn answer(c: &mut Cpu, target: u32) {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
-        let registers = [V0, A0, A1, A2, A3, T0, T1, T2, T3, SP].map(|r| c.g[r][0]);
+        let registers = [V0, A0, A1, A2, A3, T0, T1, T2, T3].map(|r| c.g[r][0]);
         let entry = [target as u64, c.pc as u64];
         for (i, v) in entry.into_iter().chain(registers).enumerate() {
             c.bus.write64(JOURNAL + 0x80 * n + 8 * i as u32, v);

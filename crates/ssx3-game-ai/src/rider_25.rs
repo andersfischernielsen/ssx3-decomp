@@ -8,8 +8,9 @@
 //! player's `_vb$` words (`P_BASE_PTRS`) through `vbase`/`set_vbase`; the rest of the player,
 //! the graphics manager and the rider's vtable/script-object words (`+0x6c0..0x6e8`) stay in guest
 //! RAM at their layout, through the named offsets below. Locals are Rust values. Buffers a register-level callee fills or reads
-//! (`ScriptAnim_GetEvents`' info record, `Irradiance_BuildSH`'s coefficients) live in a scratch
-//! frame below `sp` of the size the old frame gave them (below its lowest register save).
+//! (`ScriptAnim_GetEvents`' info record, `Irradiance_BuildSH`'s coefficients) are lent guest
+//! memory ([`ssx3_game_base::scratch::lend`]) of the size the old frame gave them (below its
+//! lowest register save).
 //! `Player_ctor` keeps its quirk: a player built as a base (`in_charge == 0`) stores pointers to
 //! two vtable copies on its own stack frame into the rider (the compiler's virtual-base fix-up);
 //! the copies are laid out in a frame of the old size (`0x140`) so the pointers are the same.
@@ -30,7 +31,7 @@ use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase};
 use ssx3_game_base::font::with_font;
@@ -38,6 +39,7 @@ use ssx3_game_base::inseq_state::{EventEntry, read_event_entry, read_script_play
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, PlayerFields, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -202,17 +204,6 @@ fn gp(c: &Cpu) -> u32 {
     c.g[GP][0] as u32
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills; callees' own frames lie below it); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -346,7 +337,7 @@ pub fn rider_on_script_sound_event(c: &mut Cpu, rider: u32, handle: u32, flags: 
     }
     // The event record the callee fills: `count` at `+0x10`, the events at `+0x14` (the old
     // frame's locals end at its first register save, `sp + 0x30`).
-    framed(c, 0x30, |c, info| {
+    lend(c, 0x30, |c, info| {
         gcall(c, GET_EVENTS, [handle, info])?;
         let count = rd32(c, info.wrapping_add(0x10)) as i32;
         if count <= 0 {
@@ -440,8 +431,10 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
     wr32(c, rider.wrapping_add(R_VTBL_6E8), VT_RIDER_458360);
     wr32(c, rider.wrapping_add(R_SCRIPT_OBJ), VT_RIDER_459B90);
     wr32(c, rider.wrapping_add(R_VTBL_6C0), VT_RIDER_4583A8);
-    framed(c, FRAME_PLAYER_CTOR, |c, frame| {
-        if in_charge == 0 {
+    if in_charge == 0 {
+        // The copies go into lent memory of the old frame's size, so the links the rider keeps
+        // into it have their old values.
+        lend(c, FRAME_PLAYER_CTOR, |c, frame| {
             copy_dwords(c, VT_RIDER_458360, frame, COPY_A);
             let rider = vbase(c, this.wrapping_add(P_RIDER));
             wr32(c, rider.wrapping_add(R_VTBL_6E8), frame);
@@ -457,26 +450,27 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
                 let half = c.lhu(VT_RIDER_4583A8.wrapping_add(from)) as u32;
                 c.sh(frame.wrapping_add(to), half.wrapping_add(delta) as u64);
             }
-        }
-        wr32(c, this.wrapping_add(P_VTBL), VT_PLAYER);
-        // The pad and the two vibration levels are cleared.
-        with_player_fields(c, this.wrapping_add(OWN_FIELDS), |p| {
-            p.pad = 0;
-            p.vibration_bump = 0.0;
-            p.vibration_rumble = 0.0;
-        });
-        let rider = vbase(c, this.wrapping_add(P_RIDER));
-        with_rider(c, rider, |x| x.is_human = 1);
-        let g = gp(c);
-        let game = rd32(c, g.wrapping_sub(GP_GAME));
-        let a = rd32(c, game.wrapping_add(0x84));
-        let settings = c.read_object::<GameModule, _>(a, |g| g.replay);
-        let replay = gcall(c, INPUT_CREATE, [settings])?;
-        with_player_fields(c, this.wrapping_add(OWN_FIELDS), |p| {
-            p.replay_cache = replay
-        });
-        Ok(this)
-    })
+            Ok(())
+        })?;
+    }
+    wr32(c, this.wrapping_add(P_VTBL), VT_PLAYER);
+    // The pad and the two vibration levels are cleared.
+    with_player_fields(c, this.wrapping_add(OWN_FIELDS), |p| {
+        p.pad = 0;
+        p.vibration_bump = 0.0;
+        p.vibration_rumble = 0.0;
+    });
+    let rider = vbase(c, this.wrapping_add(P_RIDER));
+    with_rider(c, rider, |x| x.is_human = 1);
+    let g = gp(c);
+    let game = rd32(c, g.wrapping_sub(GP_GAME));
+    let a = rd32(c, game.wrapping_add(0x84));
+    let settings = c.read_object::<GameModule, _>(a, |g| g.replay);
+    let replay = gcall(c, INPUT_CREATE, [settings])?;
+    with_player_fields(c, this.wrapping_add(OWN_FIELDS), |p| {
+        p.replay_cache = replay
+    });
+    Ok(this)
 }
 
 fn a_player_ctor(c: &mut Cpu) {
@@ -663,7 +657,7 @@ fn a_rider_render_fx(c: &mut Cpu) {
 /// `void Rider_ApplyDefaultIrradiance(void)` (0x122048): build the default spherical-harmonics
 /// record (a `0xa0`-byte scratch buffer) and hand it to the graphics manager.
 pub fn rider_apply_default_irradiance(c: &mut Cpu) -> R<()> {
-    framed(c, 0xa0, |c, sh| {
+    lend(c, 0xa0, |c, sh| {
         gcall(c, BUILD_SH, [sh, 0])?;
         gm_call(c, VT_SET_IRRADIANCE, &[sh, 0])?;
         Ok(())
@@ -807,6 +801,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
 
     const R_SOUND_IDS: u32 = 0xb08;
 

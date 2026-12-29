@@ -8,11 +8,12 @@
 //! through named offsets below. All guest callees remain calls by address through the function
 //! table so the call log and arguments match the generated bodies; vtable methods are read from
 //! guest memory (`{i16 delta; i16; u32 fn}`) and called with the adjusted `this`. The constructor
-//! reproduces g++ 2.95's not-in-charge stack copy of the `cBankManager` vtable at the old frame
-//! base (`sp - 0x90`) because the old body stores that stack address into the sub-object's vptr.
+//! reproduces g++ 2.95's not-in-charge stack copy of the `cBankManager` vtable at the base of a
+//! lent 0x90-byte block (the old frame) because the old body stores that stack address into the
+//! sub-object's vptr.
 //!
 //! Not reproduced on purpose: cycle charges, the old stack frames and register saves (except the
-//! constructor's vtable-copy frame address), scratch registers/leftovers, and stale argument
+//! constructor's lent vtable-copy frame), scratch registers/leftovers, and stale argument
 //! registers the old bodies leave for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
@@ -24,6 +25,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio, with_audio_base,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_base::world_painter::{WpMusicTrigger, read_kind};
 
@@ -177,17 +179,6 @@ fn call_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u32> {
     }
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0] as u32)
-}
-
-/// Open a scratch stack frame of `size` bytes below `sp` (the old frame size), run `f` with the
-/// frame base, and restore `sp`.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> T) -> T {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- SSXAudioSystem_HandleMusicTrigger (0x28d988). -------------------------------------------
@@ -435,13 +426,18 @@ pub fn snd_bank_get_buffer(c: &mut Cpu, bank: u32, size: u32, flags: u32) -> R<u
 
 // --- SndBankMan_ctor (0x28b9b8). --------------------------------------------------------------
 
+/// The old frame of `SndBankMan_ctor`, whose base holds the stack copy of the vtable.
+const CTOR_FRAME: u32 = 0x90;
+
 /// `cBankManager* SndBankMan_ctor(cBankManager* this, int embedded, int count, heap)`
 /// (0x28b9b8): optionally constructs the shared `cSoundSys` virtual base at +0xad0, runs the
 /// load queue and bank monitor ctors, fixes the vtables (including g++ 2.95's stack copy when
 /// not embedded), stores `count`, allocates and constructs the `count` 0x60-byte bank
 /// instances, publishes `this` at `gp+0x524`, and returns `this`.
 pub fn snd_bank_man_ctor(c: &mut Cpu, this_: u32, embedded: u32, count: u32, heap: u32) -> R<u32> {
-    framed(c, 0x90, |c, base| -> R<u32> {
+    // The old 0x90-byte frame is lent whole: the vtable copy at its base stays in the
+    // sub-object's vptr (g++ 2.95's not-in-charge stack copy).
+    lend(c, CTOR_FRAME, |c, base| -> R<u32> {
         if embedded != 0 {
             let sub = this_.wrapping_add(SOUND_SYS_OFFSET);
             set_vbase(c, this_.wrapping_add(MAN_SOUND_SYS), sub);

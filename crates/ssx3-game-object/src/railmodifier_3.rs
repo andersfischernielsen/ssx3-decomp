@@ -16,8 +16,7 @@
 //! boundary log with a unit map, while `c.ei()` (the interrupt-enable restore) stays.
 //!
 //! `DeferMan_EmitDefaultState` (0x0036_4360) keeps its `sRmPkt` writer (`count` at `+0`, `cur` at
-//! `+4`, `base` at `+8`) in a lent frame buffer (`with_frame`, sized and laid out as the old
-//! `0x90` frame: writer at `frame+0x20`), the accepted bridge for the by-address packet helpers
+//! `+4`, `base` at `+8`) in lent guest memory (`scratch::lend`) for the by-address packet helpers
 //! `GsPkt_AddClamp`/`AddZbuf`/`AddTest`; `GsPkt_AddAlpha` and `GsPkt_Finish` are typed and called
 //! directly. The GS state record is a Rust value (the old frame copy at `frame+0` is dead), and
 //! the DMA cursor `*pp` is a Rust `u32` handed through [`lend_cursor`] to the register-level
@@ -37,6 +36,7 @@ use crate::railmodifier_12::gs_pkt_add_alpha;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -87,8 +87,8 @@ const GS_PKT_ADD_CLAMP: u32 = 0x0036_25c0;
 const GS_PKT_ADD_ZBUF: u32 = 0x0036_2660;
 const GS_PKT_ADD_TEST: u32 = 0x0036_26d8;
 /// The old `DeferMan_EmitDefaultState` frame: size and the `sRmPkt` writer's offset in it.
-const DEFAULT_STATE_FRAME: u32 = 0x90;
-const DEFAULT_STATE_WRITER: u32 = 0x20;
+/// The `sRmPkt` writer lent to the packet helpers (`count`, `cur`, `base`).
+const GS_PKT_BYTES: u32 = 0x0c;
 
 /// The static packet header buffer `gsPacket_headerBuffer`.
 const GS_HEADER_BUFFER: u32 = 0x0050_5a80;
@@ -335,25 +335,7 @@ pub fn gs_pkt_finish(c: &mut Cpu, w: u32, pp: u32, mode: u64) {
     }
 }
 
-// --- Lent frames and cursor cells. -------------------------------------------------------------
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` (the old prologue's frame, so a buffer
-/// lent to a callee sits at the same address as the old stack slot); `sp` is restored when `f`
-/// completes normally and left lowered when it unwinds.
-pub(crate) fn with_frame<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
-) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
+// --- Cursor cells. -----------------------------------------------------------------------------
 
 /// Lend the DMA cursor to a register-level callee: store `pkt` in the word at `cell`, run `f`
 /// (the call, which receives `cell` as its `ulong** pp`), and read the updated cursor back.
@@ -384,39 +366,39 @@ pub fn defer_man_emit_default_state(
     pkt: &mut u32,
     cell_full: u64,
 ) -> R<()> {
-    with_frame(c, DEFAULT_STATE_FRAME, |c, frame| {
-        let cell = cell_full as u32;
-        let gp = c.g[GP][0] as u32;
-        let gs = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
-        let w0 = c.lw(GS_STATE_DEFAULT) as u32;
-        let w1 = c.lw(GS_STATE_DEFAULT.wrapping_add(4)) as u32;
-        let w3 = c.lw(GS_STATE_DEFAULT.wrapping_add(0xc)) as u32;
+    let cell = cell_full as u32;
+    let gp = c.g[GP][0] as u32;
+    let gs = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
+    let w0 = c.lw(GS_STATE_DEFAULT) as u32;
+    let w1 = c.lw(GS_STATE_DEFAULT.wrapping_add(4)) as u32;
+    let w3 = c.lw(GS_STATE_DEFAULT.wrapping_add(0xc)) as u32;
 
-        let at = *pkt;
-        c.sd(at, GS_TAG_CNT_DIRECT as u64 | 1);
-        c.sd(at.wrapping_add(0x8), 0);
-        c.sd(at.wrapping_add(0x10), 0);
-        c.sd(at.wrapping_add(0x18), GS_FLAG_ONE);
-        *pkt = at.wrapping_add(0x20);
+    let at = *pkt;
+    c.sd(at, GS_TAG_CNT_DIRECT as u64 | 1);
+    c.sd(at.wrapping_add(0x8), 0);
+    c.sd(at.wrapping_add(0x10), 0);
+    c.sd(at.wrapping_add(0x18), GS_FLAG_ONE);
+    *pkt = at.wrapping_add(0x20);
 
-        *pkt = lend_cursor(c, cell, *pkt, |c| {
-            call_full(
-                c,
-                EMIT_MATERIAL_SETUP,
-                [
-                    self_full,
-                    ((w0 & 0x3c0) >> 6) as u64,
-                    0,
-                    (w3 & 0x3fff_ffff) as u64,
-                    cell_full,
-                    0,
-                    0,
-                    0,
-                ],
-            )
-        })?;
+    *pkt = lend_cursor(c, cell, *pkt, |c| {
+        call_full(
+            c,
+            EMIT_MATERIAL_SETUP,
+            [
+                self_full,
+                ((w0 & 0x3c0) >> 6) as u64,
+                0,
+                (w3 & 0x3fff_ffff) as u64,
+                cell_full,
+                0,
+                0,
+                0,
+            ],
+        )
+    })?;
 
-        let w = frame.wrapping_add(DEFAULT_STATE_WRITER);
+    // The `sRmPkt` writer, lent to the packet helpers.
+    lend(c, GS_PKT_BYTES, |c, w| {
         let wf = sx(w);
         c.sw(w.wrapping_add(GS_PKT_COUNT), 0);
         c.sw(w.wrapping_add(GS_PKT_CUR), sx((*pkt).wrapping_add(0x30)));
@@ -1333,8 +1315,8 @@ mod tests {
     // --- DeferMan_EmitDefaultState. ------------------------------------------------------------
     // Guest calls: the `memset` of the dead state scratch (0x416210, dropped by the map), the
     // material setup (fake, lanes `self`, material index, 0, key, `pp`), and the clamp, zbuffer and
-    // test helpers for both contexts (fakes, writer pointer at `sp+0x20` of the old frame, which
-    // `with_frame(0x90)` reproduces). `GsPkt_AddAlpha` and `GsPkt_Finish` are folded real
+    // test helpers for both contexts (fakes, writer pointer in the stack window, lent on the typed
+    // side). `GsPkt_AddAlpha` and `GsPkt_Finish` are folded real
     // producers (the typed body calls them directly), so the packet data written through the
     // cursor and the cursor read back are compared in RAM. The fixture picks every alpha index
     // of both contexts (table entries, the no-op entries and `>= 0x16`), random state words,

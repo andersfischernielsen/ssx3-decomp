@@ -15,16 +15,14 @@
 //! [`FpuF32`] `mul_s` operation order and embed the real `.lit4` `3000.0f`, `15000.0f`, `0.2f`
 //! and `1/7` constants.
 //!
-//! `PS2BezierMan_TestPatchBounds` builds its two 16-byte corner boxes in a private `0x30`-byte
-//! stack frame (`frame+0`, `frame+0x10`) and lends both pointers to its single cull call, with
-//! the old frame size kept so the stack pointers stay inside that scratch lifetime; the boxes are
-//! written before the call and never read back by the body (accepted Rule 4 bridge).
+//! `PS2BezierMan_TestPatchBounds` writes its two 16-byte corner points into lent guest memory
+//! (`scratch::lend`, `+0` and `+0x10`) for its single cull call and never reads them back.
 //! `PS2BezierMan_RenderPatchFX` copies the graphics manager's live `0x14`-byte draw-state record
 //! bytewise because the record stride is not 8-byte aligned (the old body used
 //! `ldl`/`ldr`/`sdl`/`sdr` pairs).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the box buffer frame), the old packet/register temporaries and LO/HI leftovers, the incidental
+//! the lent corner points), the old packet/register temporaries and LO/HI leftovers, the incidental
 //! `v0` of void paths, and event back-edge delivery timing (native code charges no cycles; the
 //! 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
@@ -35,6 +33,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -103,7 +102,8 @@ const PATCH_BOUNDS_MIN: u32 = 0x158;
 const PATCH_BOUNDS_MAX: u32 = 0x164;
 const BOX_W_OFF: u32 = 0x0c;
 const ONE_F32: u32 = 0x3f80_0000;
-const BOX_FRAME_BYTES: u32 = 0x30;
+/// The two corner points lent to the cull call.
+const BOX_BYTES: u32 = 0x20;
 
 /// `PS2BezierMan_CallV17` virtual slot 17 at `+0x88`.
 const VTABLE_SLOT17: u32 = 0x88;
@@ -184,19 +184,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when `f` unwinds.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// `update_top`: read the graphics manager's current draw state, modify word `off` with
@@ -378,19 +365,18 @@ pub fn ps2bezier_man_v21(
 // --- PS2BezierMan_TestPatchBounds (0x38ca08). --------------------------------------------------
 
 /// `u32 PS2BezierMan_TestPatchBounds(PS2BezierMan* self, Patch* patch)` (0x38ca08): build the
-/// patch's two corner points (`+0x158`, `+0x164`, w = 1.0) in the old `0x30`-byte frame and hand
-/// them to the graphics manager's light cull. Returns the cull's whole `v0`.
+/// patch's two corner points (`+0x158`, `+0x164`, w = 1.0) in lent memory and hand them to the
+/// graphics manager's light cull. Returns the cull's whole `v0`.
 pub fn ps2_bezier_man_test_patch_bounds(c: &mut Cpu, patch: u32) -> R<u64> {
-    with_frame(c, BOX_FRAME_BYTES, |c, frame| -> R<u64> {
-        let bz = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MAX).wrapping_add(8));
-        let ax = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MIN));
-        let ay = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MIN + 4));
-        let az = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MIN + 8));
-        let bx = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MAX));
-        let by = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MAX + 4));
-        let gp = c.g[GP][0] as u32;
-        let gfx = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN));
-        let sp_full = c.g[SP][0];
+    let bz = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MAX).wrapping_add(8));
+    let ax = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MIN));
+    let ay = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MIN + 4));
+    let az = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MIN + 8));
+    let bx = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MAX));
+    let by = rd32(c, patch.wrapping_add(PATCH_BOUNDS_MAX + 4));
+    let gp = c.g[GP][0] as u32;
+    let gfx = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN));
+    lend(c, BOX_BYTES, |c, frame| -> R<u64> {
         c.sw(frame, ax as u64);
         c.sw(frame.wrapping_add(4), ay as u64);
         c.sw(frame.wrapping_add(8), az as u64);
@@ -400,7 +386,11 @@ pub fn ps2_bezier_man_test_patch_bounds(c: &mut Cpu, patch: u32) -> R<u64> {
         c.sw(frame.wrapping_add(BOX_W_OFF + 0x10), ONE_F32 as u64);
         c.sw(frame.wrapping_add(BOX_W_OFF), ONE_F32 as u64);
         let other = sx(frame.wrapping_add(0x10));
-        call_full(c, CULL_AGAINST_LIGHTS, [gfx, sp_full, other, 0, 0, 0, 0, 0])
+        call_full(
+            c,
+            CULL_AGAINST_LIGHTS,
+            [gfx, sx(frame), other, 0, 0, 0, 0, 0],
+        )
     })
 }
 
@@ -1006,10 +996,17 @@ mod tests {
             let a2 = c.g[A2][0];
             let q1 = c.bus.read128(a1 as u32);
             let q2 = c.bus.read128(a2 as u32);
+            // The two corner pointers are lent stack memory: hashed as one token, as the
+            // boundary test records them (the two sides lend at different offsets).
+            let stack = crate::difftest::SP - 0x4000..crate::difftest::SP;
+            let (t1, t2) = (
+                crate::difftest::vectors::value_or_stack(a1, &stack),
+                crate::difftest::vectors::value_or_stack(a2, &stack),
+            );
             let h = fakes::mix(
                 c.g[A0][0]
-                    ^ a1.rotate_left(17)
-                    ^ a2.rotate_left(31)
+                    ^ t1.rotate_left(17)
+                    ^ t2.rotate_left(31)
                     ^ (q1 as u64).rotate_left(7)
                     ^ ((q1 >> 64) as u64).rotate_left(29)
                     ^ (q2 as u64).rotate_left(41)

@@ -16,8 +16,8 @@
 //! add/subtract/scale, the transform's `mula`/`madda`/`madd`) goes through `VuF32` lane by lane
 //! in the old instruction order; the FPU arithmetic that reaches RAM or a branch (the sphere
 //! constructor's bounds, the transform's scaled radius, the plane distance sum and the compares)
-//! goes through `FpuF32`. The vertex copies and the closest point of the triangle edge test live
-//! in a scratch frame below `sp` at the old offsets, because a register-level callee reads and
+//! goes through `FpuF32`. The vertex copies and the closest point of the triangle edge test are
+//! guest memory lent below `sp` (`scratch::lend`), because a register-level callee reads and
 //! fills them.
 //!
 //! Whole registers: the tree tests forward `other` and `hit` to their callee as the registers
@@ -46,6 +46,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -154,17 +155,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     let acc = p[0] + p[1];
     let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
     VuF32::madd(acc, VuF32::ONE, p[3])
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// `gcall` with whole 64-bit argument registers (the tree tests hand `other` and `hit` on as
@@ -328,14 +318,13 @@ pub fn coll_sphere_collide_aabb(c: &mut Cpu, this: u32, a: u64, b: u64, boxp: u6
 }
 
 /// `CollSphere_HitsTriangleEdges(this, a*, b*, c*)` (0x330250): the three vertices are copied
-/// into a scratch frame (at `+0x10`, `+0x20`, `+0x30`); for each edge (0-1, 1-2, 2-0) the closest
-/// point of the edge to the sphere centre is found (the callee fills `+0x40`) and the sphere
+/// into guest memory lent to the callee (`+0x00`, `+0x10`, `+0x20`); for each edge (0-1, 1-2,
+/// 2-0) the closest point of the edge to the sphere centre is found (the callee fills `+0x30`) and the sphere
 /// hits if the distance from it to the centre (the four-lane `sqrt`) is below the radius, which
 /// is read after the call. No edge close enough: no hit.
 pub fn coll_sphere_hits_triangle_edges(c: &mut Cpu, this: u32, a: u32, b: u32, v: u32) -> R<bool> {
-    framed(c, 0xc0, |c, buf| {
-        let verts = buf.wrapping_add(0x10);
-        let out = buf.wrapping_add(0x40);
+    lend(c, 0x40, |c, verts| {
+        let out = verts.wrapping_add(0x30);
         for (i, p) in [a, b, v].into_iter().enumerate() {
             let q = rdq(c, p);
             wrq(c, verts.wrapping_add(16 * i as u32), q);
@@ -569,9 +558,9 @@ mod tests {
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
 
-    /// A whole register for the log. The frame of `HitsTriangleEdges` sits at a stack address
-    /// the old and the typed body both compute the same way, but a low word in the stack window
-    /// is logged as 1 (the upper half is kept) so the check never depends on it.
+    /// A whole register for the log. The buffers of `HitsTriangleEdges` sit at different stack
+    /// addresses in the old and the typed body: a low word in the stack window is logged as 1
+    /// (the upper half is kept).
     fn reg64(c: &mut Cpu, reg: usize) -> u64 {
         let v = c.g[reg][0];
         let sp = crate::difftest::SP;

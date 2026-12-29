@@ -14,16 +14,15 @@
 //! the `vf0` ones and `sqrt`/`rsqrt`, the cross product's `opmula`/`opmsub`/`vsub.w`, and the
 //! final `pos + norm(vel + vel x acc) * len(vel)` propagation.
 //!
-//! Accepted Rule 4 bridge: `FloatRail_ResetPosFromInstance` builds the old `0x70`-byte frame and
-//! lends its `0x40`-byte matrix area to `Instance_GetNodeMatrix` (0x0034_fed8), whose installed
-//! typed owner (`instancenode`) always writes all `0x40` bytes on every path; the body reads the
-//! translation row at `frame+0x30..frame+0x3f` and stores it to `node+0x20`/`node+0x30`.
+//! `FloatRail_ResetPosFromInstance` lends (`scratch::lend`) a `0x40`-byte matrix to
+//! `Instance_GetNodeMatrix` (0x0034_fed8), whose installed typed owner (`instancenode`) always
+//! writes all `0x40` bytes on every path; the body reads the translation row (`+0x30..+0x3f`)
+//! back once and stores it to `node+0x20`/`node+0x30`.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the accepted reset matrix frame), the old VU0/FPU register and condition-bit leftovers, event
-//! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
-//! make an event due), and stale argument registers for callees that ignore them. Kernel
-//! services: none.
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the old
+//! VU0/FPU register and condition-bit leftovers, event back-edge delivery timing (native code
+//! charges no cycles, so the 60 Hz boundary fixtures never make an event due), and stale argument
+//! registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -32,6 +31,7 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::nash::{self, List};
 
@@ -202,19 +202,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 // --- SpringRail_v47. ---------------------------------------------------------------------------
@@ -607,28 +594,28 @@ pub fn flex_rail_unregister_space_node(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- FloatRail_ResetPosFromInstance. ----------------------------------------------------------
 
-/// `void FloatRail_ResetPosFromInstance(FloatRail* self, Node* node)` (0x349220): look the
-/// node's instance id (`node + 0x40`) up through the world's two-level table, fetch its bone
-/// matrix (`node + 0x44`) into the old frame's matrix area through `Instance_GetNodeMatrix`
-/// (accepted Rule 4 bridge: the installed typed owner writes all 0x40 bytes), and store the
-/// translation row to both `node + 0x20` and `node + 0x30`.
+/// `void FloatRail_ResetPosFromInstance(FloatRail* self, Node* node)` (0x349220): look the node's
+/// instance id (`node + 0x40`) up through the world's two-level table, fetch its bone matrix (`node
+/// + 0x44`) into a lent matrix through `Instance_GetNodeMatrix` (the installed typed owner writes
+/// all 0x40 bytes), and store the translation row to both `node + 0x20` and `node + 0x30`.
 pub fn float_rail_reset_pos_from_instance_2(c: &mut Cpu, _this_full: u64, node_full: u64) -> R<()> {
     let node = node_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
-        let inst_id = c.lw(node.wrapping_add(NODE_LINK_ID)) as u32;
-        let model = sx(world_resource(c, world, Resource::Instance, inst_id));
-        let bone = c.lw(node.wrapping_add(NODE_BONE));
+    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+    let inst_id = c.lw(node.wrapping_add(NODE_LINK_ID)) as u32;
+    let model = sx(world_resource(c, world, Resource::Instance, inst_id));
+    let bone = c.lw(node.wrapping_add(NODE_BONE));
+    // The matrix is lent to `Instance_GetNodeMatrix`; its translation row is read back once.
+    let row3 = lend(c, 0x40, |c, m| -> R<V4> {
         call_full(
             c,
             INSTANCE_GET_NODE_MATRIX,
-            [model, bone, sx(frame), 0, 0, 0, 0, 0],
+            [model, bone, sx(m), 0, 0, 0, 0, 0],
         )?;
-        let row3 = rdq(c, frame.wrapping_add(0x30));
-        wrq(c, node.wrapping_add(NODE_POS_A), row3);
-        wrq(c, node.wrapping_add(NODE_POS_B), row3);
-        Ok(())
-    })
+        Ok(rdq(c, m.wrapping_add(0x30)))
+    })?;
+    wrq(c, node.wrapping_add(NODE_POS_A), row3);
+    wrq(c, node.wrapping_add(NODE_POS_B), row3);
+    Ok(())
 }
 
 // --- SpringRail_ctor. --------------------------------------------------------------------------

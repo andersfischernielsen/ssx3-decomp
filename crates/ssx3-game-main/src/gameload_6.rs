@@ -15,10 +15,10 @@
 //! reset, and the `stream` argument of `GameModule_LoadState` to its virtual and state loads).
 //!
 //! Floats: none in the typed bodies (the splash quad's `1.0f` and `0x80` words are written as raw
-//! bit patterns into the one-call stack scratch buffer, as the old body built them).
+//! bit patterns into the vertex buffer lent to the draw, `scratch::lend`, as the old body built them).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the
-//! splash buffer's untouched padding word, stale argument registers for callees that ignore
+//! splash's stack temporary quad (nothing reads it), stale argument registers for callees that ignore
 //! them, the old bodies' volatile FPU/scratch register leftovers, and the per-iteration event
 //! checks in `cLoadScreen_drawSplash`'s fixed four-vertex loops (native code charges no cycles;
 //! there is no resumable loop state to deliver). `GameModule_LoadState` keeps its dispatcher
@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -167,12 +168,10 @@ const STATE_LOAD_CALLS: [(u32, u32); 15] = [
     (GAME_STATE_WARP_TO_EVENT, 0x1dc),
 ];
 
-/// `cLoadScreen_drawSplash`'s old `0xe0`-byte stack frame: four `0x30`-byte vertices at
-/// `frame+0`, then the 16-byte temporary quad at `frame+0xc0`; the saved `ra` was at `+0xd0`.
-const SPLASH_FRAME_SIZE: u32 = 0xe0;
+/// `cLoadScreen_drawSplash`'s vertex buffer, lent to the draw: four `0x30`-byte vertices.
 const SPLASH_VTX_STRIDE: u32 = 0x30;
 const SPLASH_VTX_COUNT: u32 = 4;
-const SPLASH_TEMP: u32 = 0xc0;
+const SPLASH_VTX_BYTES: u32 = SPLASH_VTX_COUNT * SPLASH_VTX_STRIDE;
 const VTX_S: u32 = 0x00;
 const VTX_T: u32 = 0x04;
 const VTX_Q: u32 = 0x08;
@@ -209,19 +208,6 @@ fn gcall_full(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` returns normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Virtual call through `obj`'s v-table at `+vtoff`, slot `slot`, with the `this` pointer in
 /// `a0` and a whole 64-bit `a1` (the other lanes zero).
 fn vcall_full_a1(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, a1: u64) -> R<u64> {
@@ -240,16 +226,21 @@ fn vcall_full_a1(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, a1: u64) -> R<u64
 /// 0)`.
 pub fn load_screen_draw_splash(c: &mut Cpu, fb: u16) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, SPLASH_FRAME_SIZE, |c, frame| {
-        const POSITIONS: [[u32; 4]; 4] = [
-            [0, 0, 0, F_ONE],
-            [F_ONE, 0, 0, F_ONE],
-            [0, F_ONE, 0, F_ONE],
-            [F_ONE, F_ONE, 0, F_ONE],
-        ];
-        const ST: [[u32; 2]; 4] = [[0, 0], [F_ONE, 0], [0, F_ONE], [F_ONE, F_ONE]];
+    let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
+    let state = rd32(c, gfx.wrapping_add(GFX_CUR_STATE));
+    c.sh(state.wrapping_add(STATE_TEXID), fb as u64);
+
+    // The draw reads the four vertices through their address.
+    const POSITIONS: [[u32; 4]; 4] = [
+        [0, 0, 0, F_ONE],
+        [F_ONE, 0, 0, F_ONE],
+        [0, F_ONE, 0, F_ONE],
+        [F_ONE, F_ONE, 0, F_ONE],
+    ];
+    const ST: [[u32; 2]; 4] = [[0, 0], [F_ONE, 0], [0, F_ONE], [F_ONE, F_ONE]];
+    lend(c, SPLASH_VTX_BYTES, |c, vtx| -> R<()> {
         for i in 0..SPLASH_VTX_COUNT {
-            let v = frame.wrapping_add(i * SPLASH_VTX_STRIDE);
+            let v = vtx.wrapping_add(i * SPLASH_VTX_STRIDE);
             wr32(c, v.wrapping_add(VTX_S), ST[i as usize][0]);
             wr32(c, v.wrapping_add(VTX_T), ST[i as usize][1]);
             wr32(c, v.wrapping_add(VTX_Q), F_ONE);
@@ -260,17 +251,8 @@ pub fn load_screen_draw_splash(c: &mut Cpu, fb: u16) -> R<()> {
                 wr32(c, v.wrapping_add(VTX_POS + 4 * j as u32), w);
             }
         }
-        let tmp = frame.wrapping_add(SPLASH_TEMP);
-        for (j, w) in [F_ONE, F_ONE, 0, F_ONE].into_iter().enumerate() {
-            wr32(c, tmp.wrapping_add(4 * j as u32), w);
-        }
-
         let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        let state = rd32(c, gfx.wrapping_add(GFX_CUR_STATE));
-        c.sh(state.wrapping_add(STATE_TEXID), fb as u64);
-
-        let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        gvcall(c, gfx, GFX_VTABLE, GFX_DRAW_SLOT, &[4, frame, 0])?;
+        gvcall(c, gfx, GFX_VTABLE, GFX_DRAW_SLOT, &[4, vtx, 0])?;
         Ok(())
     })
 }

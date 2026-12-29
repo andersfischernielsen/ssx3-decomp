@@ -9,11 +9,12 @@
 //!
 //! Every function is `fn(&mut Cpu, ..) -> R<u32>` (the result of `Deci2Call`); the `*_a`
 //! functions are the thin register adapters of [`TYPED`]. Not reproduced on purpose: cycle
-//! charges, the frame bookkeeping, register garbage the old body left.
+//! charges, the old frame (only the buffer words are lent), register garbage the old body left.
 
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 use crate::abi;
 use crate::call::{Unwound, gcall};
@@ -37,20 +38,15 @@ const OP_KPUTS: u32 = 0x10;
 /// The option word `sceDeci2Open` passes: a game address with the uncached bit.
 const OPEN_OPTIONS: u32 = (0x0053_0000u32 - 0xcd8) | 0x2000_0000;
 
-/// Size of the buffer frame the old body used.
-const FRAME: u32 = 0x20;
-
-/// Call `Deci2Call(op, buffer)` with `words` stored at the buffer (in a frame below `sp`).
+/// Call `Deci2Call(op, buffer)` with `words` (at most four) stored in a lent guest buffer: the
+/// kernel call reads them from guest memory.
 fn deci2_call(c: &mut Cpu, op: u32, words: &[u32]) -> R<u32> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(FRAME);
-    c.g[SP][0] = sx(buf);
-    for (i, w) in words.iter().enumerate() {
-        c.bus.write32(buf.wrapping_add(4 * i as u32), *w);
-    }
-    let r = gcall(c, DECI2_CALL, [op, buf]);
-    c.g[SP][0] = old;
-    r
+    lend(c, 0x10, |c, buf| {
+        for (i, w) in words.iter().enumerate() {
+            c.bus.write32(buf.wrapping_add(4 * i as u32), *w);
+        }
+        gcall(c, DECI2_CALL, [op, buf])
+    })
 }
 
 /// `sceDeci2Open` (0x42c8a0): open channel `channel & 0xffff` (protocol), passing the handler

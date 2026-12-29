@@ -8,10 +8,10 @@
 //! their real addresses and layouts, reached through the named offsets below. Calls into code
 //! that is still register-level stay whole-64-bit `call_full` calls by address (same-unit calls
 //! included), so the call logs match the generated bodies'. `LensFX_DrawFlareSet` fills its
-//! position/size/UV/colour buffers on a one-call `with_stack` bridge and lends them to the
+//! position/size/UV/colour buffers in a `scratch::lend` buffer and lends them to the
 //! renderer's `PS2GraphicsMan_DrawSprite3D` slot; the board-wake colour reads/writes use the
 //! old unaligned 64-bit pairs. `cDynamicSprayFX_UpdateEmitter9` fills the colour/position/
-//! velocity vectors on a one-call `with_stack` bridge for `DynamicEmitter_SpawnAt` and uses the
+//! velocity vectors in a `scratch::lend` buffer for `DynamicEmitter_SpawnAt` and uses the
 //! machine's VU0 for the velocity scale. `cDynamicSprayFX_QueueBurst` runs the old VU0
 //! `sub/mul/adda/madda/madd/sqrt/waitq` length sequence on the machine's VU0. Floats go through
 //! [`FpuF32`] in the old operation order wherever a comparison or guest value is produced; the
@@ -29,7 +29,7 @@
 //! `LensFX_DrawFlares`). Kernel services: none.
 //!
 //! `LensFX_PrepareView` (0x002e3338) is native: the camera interface's `GetViewRect` slot
-//! (camera vtable `+0xe0`) writes its 16-byte view rect into a lent `with_stack` buffer (a real
+//! (camera vtable `+0xe0`) writes its 16-byte view rect into a lent buffer (`scratch::lend`, a real
 //! virtual boundary) that is copied into `fx+0x00..0x10`; the view-matrix slot's matrix
 //! pointer is used directly. The FOV slot (`+0xf0`) is the graphics manager's
 //! `PS2GraphicsMan_GetNearFarAspect` in the game: its value core
@@ -58,6 +58,7 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_board_wake_fx, with_dynamic_spray_fx,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::wake::with_wake_vertex;
 use ssx3_game_render::particle_3::near_far_aspect;
@@ -202,18 +203,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// A one-call stack buffer bridge: `bytes` below `sp`, 16-byte aligned, restored on success.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// The old `(float)(unsigned int)` conversion the compiler emitted: direct when the whole
@@ -374,7 +363,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
         };
         let vf3 = [scale.0, sign_ext, 0, 0];
         let vel_bits = velocity.map(f32::to_bits);
-        let res = with_stack(c, 0x30, |c, base| -> R<u64> {
+        let res = lend(c, 0x30, |c, base| -> R<u64> {
             let col_ptr = base;
             let pos_ptr = base.wrapping_add(0x10);
             let vel_ptr = base.wrapping_add(0x20);
@@ -415,7 +404,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
         let (model, bone_index) = read_rider(c, obj, |x| (x.anim_model, x.bone_hips as u32));
         let pos_quad = bone_position(c, model, bone_index);
         let dt = rd_f32(c, gp_at(gp, GP_SPRAY_DT_IDLE));
-        with_stack(c, 0x10, |c, base| -> R<u64> {
+        lend(c, 0x10, |c, base| -> R<u64> {
             c.bus.write128(base, pos_quad);
             c.f[12] = dt.0;
             call_full(
@@ -431,7 +420,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
 
 /// `void LensFX_PrepareView(LensFX* fx, int view)` (0x2e3338): per view, before the flares are
 /// drawn: copy the camera's view rect (the camera's `GetViewRect` slot fills a lent 16-byte
-/// `with_stack` buffer, a real virtual boundary), its view matrix (four quadwords) and its FOV
+/// buffer, a real virtual boundary), its view matrix (four quadwords) and its FOV
 /// values (written by the slot through `fx+0x50/0x54/0x58`) into the lens FX, update the sun
 /// position of this view (`fx+0x6070 + 0x210 * view`), then project every flare source of the
 /// view (`count` re-read at `fx+0x60+4*view` after each, 0x30-byte flares from
@@ -443,7 +432,7 @@ pub fn lens_fx_prepare_view(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<()> 
     let cam = c.lw(gp.wrapping_add(GP_CAMERA)) as u32;
 
     // The view rect (boundary: the slot writes the lent buffer), copied unaligned into fx+0.
-    with_stack(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         let vt = c.lw(cam.wrapping_add(CAMERA_VTABLE)) as u32;
         let (delta, func) = read_slot(c, vt, CAMERA_SLOT_VIEW_RECT);
         call_full(
@@ -618,7 +607,7 @@ pub fn lens_fx_draw_flare_set(c: &mut Cpu, fx: u32) -> R<u64> {
     let mut final_v0 = blend;
 
     if (count as i64) > 0 {
-        final_v0 = with_stack(c, 0x40, |c, base| -> R<u64> {
+        final_v0 = lend(c, 0x40, |c, base| -> R<u64> {
             let pos_ptr = base;
             let size_ptr = base.wrapping_add(0x10);
             let uv0_ptr = base.wrapping_add(0x18);

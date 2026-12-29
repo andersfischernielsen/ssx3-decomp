@@ -5,11 +5,12 @@
 //! `MultiSplineModifier_ctor_2` (0x0035a118), `MultiSplineModifier_RemoveNodeInstances`
 //! (0x0035a780) and `RailModifier_ctor_2` (0x0035ba88) are native since n47:
 //!
-//! - `MultiSplineModifier_ctor_2`'s per-model instance id (`frame+0`, written by the stream's
-//!   virtual read slot `vt+0x10/+0x14` with `a1 = frame`, `a2 = 4`, read back as `a1` of
-//!   `InstancesMan_AllocByHandle`) lives in a four-byte frame cell lent to that virtual call
-//!   (accepted bridge: a virtual stream slot is register-level and has no owned core). The cell
-//!   is initialised to `-1` once before the loop, as the old frame word was.
+//! - `MultiSplineModifier_ctor_2`'s per-model instance id (written by the stream's virtual read
+//!   slot `vt+0x10/+0x14` with `a2 = 4`, read back as `a1` of `InstancesMan_AllocByHandle`) is a
+//!   Rust value written into a four-byte cell lent to each such call (`scratch::lend`) and read
+//!   back right after it (a virtual stream slot is register-level and has no owned core). It is
+//!   `-1` before the first read, as the old frame word was, and a read that writes nothing keeps
+//!   the previous id.
 //!
 //! Installed body: `MultiSplineModifier_v22` (`updateIntersectInfo`, 0x0035b200) is a leaf with
 //! no guest calls. The instance matrices and intersect-info record are passed by address.
@@ -27,8 +28,8 @@
 //! reads the node's path vectors (`MultiNodePath`) typed. The node boxes, the instances and the
 //! intersect-info record stay guest.
 //!
-//! Not reproduced on purpose: cycle charges, the old `0x60`-byte guest stack frame and saved
-//! registers, the VU0 VF/ACC/Q leftovers and the FPU scratch registers, the search loop's event
+//! Not reproduced on purpose: cycle charges, the old `0x60`-byte guest stack frame (apart from
+//! the lent id cell) and saved registers, the VU0 VF/ACC/Q leftovers and the FPU scratch registers, the search loop's event
 //! back-edge (native code charges no cycles, so no event becomes due inside it), and incidental
 //! `v0` leftovers on this void path. Kernel services: none.
 
@@ -37,12 +38,13 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::splinemodifier_3::{
     RAIL_MODIFIER_VTABLE, STREAM_SLOT_INSTANCE, STREAM_SLOT_READ, call_full, guest_box,
-    rail_insert_entry, rail_remove_segments, stream_call, with_frame,
+    rail_insert_entry, rail_remove_segments, stream_call,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{adopt_mod_link, with_mod_link};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world_tables::{adopt_words, set_table_word, table_word};
 use ssx3_game_intersect::nash::{self, List};
 use ssx3_game_intersect::transform_modifiers::{
@@ -324,26 +326,27 @@ pub fn multi_spline_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u6
     )?;
     if (c.read_object(this, |m: &MultiSplineModifier| m.count) as i64) > 0 {
         // The instance id the stream's read slot writes (`-1` until it does).
-        with_frame(c, 0x10, |c, id_cell| {
-            c.sw(id_cell, 0xffff_ffff);
-            let mut done: i32 = 0;
-            loop {
+        let mut id: u64 = 0xffff_ffff;
+        let mut done: i32 = 0;
+        loop {
+            id = lend(c, 4, |c, id_cell| {
+                c.sw(id_cell, id);
                 stream_call(c, stream, STREAM_SLOT_READ, sx(id_cell), 4)?;
-                let man = call_full(c, WORLD_GET_INSTANCE_MAN, [0; 8])?;
-                let id = c.lw(id_cell);
-                let inst = call_full(
-                    c,
-                    INSTANCES_MAN_ALLOC_BY_HANDLE,
-                    [man, id, 0, 0, 0, 0, 0, 0],
-                )?;
-                let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
-                set_table_word(c, insts.wrapping_add((done as u32) << 2), inst as u32);
-                done = done.wrapping_add(1);
-                if done >= c.read_object(this, |m: &MultiSplineModifier| m.count) {
-                    return Ok(());
-                }
+                Ok(c.lw(id_cell))
+            })?;
+            let man = call_full(c, WORLD_GET_INSTANCE_MAN, [0; 8])?;
+            let inst = call_full(
+                c,
+                INSTANCES_MAN_ALLOC_BY_HANDLE,
+                [man, id, 0, 0, 0, 0, 0, 0],
+            )?;
+            let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
+            set_table_word(c, insts.wrapping_add((done as u32) << 2), inst as u32);
+            done = done.wrapping_add(1);
+            if done >= c.read_object(this, |m: &MultiSplineModifier| m.count) {
+                break;
             }
-        })?;
+        }
         // The array is complete: from here on it is a typed array.
         let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
         if insts != 0 {

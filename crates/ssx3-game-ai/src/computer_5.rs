@@ -14,9 +14,9 @@
 //! path data, the sub-state savers, the stream's `Write`) is still register-level and stays a
 //! `gcall` / `gvcall` by address, so the call logs match the old bodies' (the float arguments the
 //! old bodies leave in `f12`, and nothing in `f13`, are set where they set them and left alone
-//! elsewhere). The buffers the callees fill (the sort arrays, the path and point records, the
-//! stream's id words) live in a scratch frame of the old frame's size below `sp`, at the old
-//! offsets.
+//! elsewhere). The buffers the callees fill or read (the sort arrays, the path and point
+//! records, the stream's id words) are lent guest memory (`scratch::lend`); the other
+//! temporaries are Rust values.
 //!
 //! Floats: FPU arithmetic through [`FpuF32`] in the old operation order; the VU0 macro code (the
 //! position difference, the squared lengths, the scaled velocity) through [`VuF32`] lane by lane
@@ -47,6 +47,7 @@ use ssx3_game_base::race::rider_handler::{
 use ssx3_game_base::race::{
     Ai, read_hint, read_metrix, read_rider, read_track_path, with_path_info, with_rider,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -220,17 +221,6 @@ fn fp(v: VuF32) -> FpuF32 {
     FpuF32(v.0)
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- AI_UpdateRiderRelations. --------------------------------------------------------------------
 
 /// The rider at `index` of the AI's rider table (a halt when the index is past it).
@@ -395,9 +385,9 @@ pub fn ai_update_race_positions(c: &mut Cpu, ai: u32) -> R<()> {
     if gcall(c, ARE_ALL_RIDERS_LOADED, [ai])? == 0 {
         return Ok(());
     }
-    // The old frame: the rider indices at `sp` and the sort keys at `sp + 0x20` (eight each), its
-    // first register save at `sp + 0x40`.
-    framed(c, 0x40, |c, buf| {
+    // The lent buffer the sort reorders: the rider indices at `+0` and the sort keys at `+0x20`
+    // (eight each).
+    lend(c, 0x40, |c, buf| {
         let (idx, keys) = (buf, buf + 0x20);
         for k in 0..8 {
             wr32(c, keys + 4 * k, 0);
@@ -502,9 +492,9 @@ fn target_id(c: &mut Cpu, this: u32, field: fn(&Rider) -> u32) -> u32 {
 /// (-1 for none) with their 16-byte records, the main and sub-state words, every embedded
 /// sub-state, the two 32-byte blocks and the track and AI path indices.
 pub fn rider_base_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
-    // The old frame's buffers: the path indices at `sp` / `sp + 4`, the target ids at `sp + 0x10`
-    // and `sp + 0x14` (its first register save is at `sp + 0x20`).
-    framed(c, 0x20, |c, buf| {
+    // The lent words the stream writes: the path indices at `+0` / `+4`, the target ids at `+8`
+    // and `+0xc`.
+    lend(c, 0x10, |c, buf| {
         let rider = vbase(c, this + RB_RIDER);
         stream_write(c, stream, rider, 0x6c0)?;
 
@@ -522,7 +512,7 @@ pub fn rider_base_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 
         // The targets: their ids, then the 16-byte records.
         let targets: [(fn(&Rider) -> u32, u32); 2] =
-            [(|r| r.line_hint, 0x10), (|r| r.wall_hint, 0x14)];
+            [(|r| r.line_hint, 0x8), (|r| r.wall_hint, 0xc)];
         for (field, slot) in targets {
             let id = target_id(c, this, field);
             wr32(c, buf + slot, id);
@@ -573,11 +563,10 @@ pub fn rider_base_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 /// the current path's distance disagrees with the rider's by more than 1592, the AI state's
 /// `+0x14` is reset to -1. The choice goes to `track_path`.
 pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<()> {
-    // The old frame's buffers (its first register save is at `sp + 0x70`): the near paths at
-    // `sp`, the closest point at `+0x10`, the probe at `+0x20`, the offset from the point ahead
-    // at `+0x30`, the point ahead / the offset from the closest point at `+0x40` and the closest
-    // point's out word at `+0x60`.
-    framed(c, 0x70, |c, s| {
+    // The lent buffers the path queries read and fill: the near paths at `+0`, the closest point
+    // at `+0x10`, the probe at `+0x20`, the point ahead at `+0x30` and the closest point's out
+    // word at `+0x40`. The offsets between them are Rust values.
+    lend(c, 0x50, |c, s| {
         let zero = FpuF32::ZERO;
         let vel = lanes(read_rider(c, this, |r| r.velocity));
         let speed = fp(VuF32::sqrt(vdot(vel, vel)));
@@ -598,12 +587,9 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
                 vel[2] * scale,
                 vel[3] * scale,
             ];
-            wrq(c, s + 0x40, step);
             let pos = lanes(read_rider(c, this, |r| r.position));
-            let step = rdq(c, s + 0x40);
             let at = vadd(pos, step);
             wrq(c, probe, at);
-            wrq(c, s + 0x30, at);
         }
 
         // Up to three track paths near the probe.
@@ -617,7 +603,7 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
             } else {
                 // The closest point (at +0x10) and its distance along the path (in `f0`).
                 c.g[T0][0] = 1;
-                gcall(c, PATH_CLOSEST_POINT, [slot, probe, s + 0x10, s + 0x60])?;
+                gcall(c, PATH_CLOSEST_POINT, [slot, probe, s + 0x10, s + 0x40])?;
                 let along = FpuF32(c.f[0]);
                 c.f[12] = along.0;
                 let path = rd32(c, cursor);
@@ -636,14 +622,12 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
 
                 // dist = |pos - closest|^2 + |probe - ahead|^2
                 let path = rd32(c, cursor);
-                gcall(c, PATH_POINT_AT, [s + 0x40, path, 0])?;
-                let (probe_q, ahead_q) = (rdq(c, probe), rdq(c, s + 0x40));
+                gcall(c, PATH_POINT_AT, [s + 0x30, path, 0])?;
+                let (probe_q, ahead_q) = (rdq(c, probe), rdq(c, s + 0x30));
                 let to_ahead = vsub(probe_q, ahead_q);
-                wrq(c, s + 0x30, to_ahead);
                 let pos = lanes(read_rider(c, this, |r| r.position));
                 let closest = rdq(c, s + 0x10);
                 let to_closest = vsub(pos, closest);
-                wrq(c, s + 0x40, to_closest);
                 let near = fp(vdot(to_closest, to_closest));
                 let far = fp(vdot(to_ahead, to_ahead));
                 let total = near + far;

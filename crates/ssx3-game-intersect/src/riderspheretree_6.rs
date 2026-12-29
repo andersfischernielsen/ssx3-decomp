@@ -7,8 +7,8 @@
 //! quad, radius at `+0x10`), through the named offsets below. The two collision tests call
 //! `Collide_SphereVsBoxEdges` and `VU0_TriangleIntersect` by address with the registers the old
 //! bodies set; the callees' buffers (the box test's hit point, normal and distance, the triangle
-//! test's contact point) are in a frame of the old size, so the callees see the same stack
-//! pointer and the same addresses.
+//! test's contact point) are guest memory lent below `sp` (`scratch::lend`), only the buffers the
+//! callees fill or read.
 //!
 //! Register widths follow the old bodies: pointers used as addresses are their low words; the
 //! values the old bodies pass on or test as whole registers keep all 64 bits (the box's `min` and
@@ -17,7 +17,7 @@
 //! Memory is read and written in the old bodies' order, because the children, the mask and the
 //! count live in the RAM the outputs are stored to: the child count and the mask are read again
 //! after each iteration's stores; the box test's hit point, normal and distance are read from the
-//! frame after each callee and the best distance is read back from the frame after the output
+//! lent buffers after each callee and the best distance is read back from them after the output
 //! stores; the triangle test's centre, vertices and the child's position are read again after the
 //! callee (the sphere-vs-triangle fallback), its root radius, normal and root centre before it
 //! are not (the old body kept them in registers).
@@ -40,6 +40,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::ps2f::{floats, lanes};
 use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -66,17 +67,12 @@ const KID_CENTER: u32 = 0x00;
 const KID_RADIUS: u32 = 0x10;
 const KID_STRIDE: u32 = 0x20;
 
-/// The frame of `RiderSphereTree_CollideBox` and the callee's buffers in it: the hit point and
-/// the normal (quads), the distance (word).
-const BOX_FRAME: u32 = 0x100;
+/// The buffers `RiderSphereTree_CollideBox` lends its callee: the hit point and the normal
+/// (quads), the distance (word).
+const BOX_LENT: u32 = 0x30;
 const BOX_HIT: u32 = 0x00;
 const BOX_NORMAL: u32 = 0x10;
-const BOX_DIST: u32 = 0x40;
-
-/// The frame of `RiderSphereTree_CollideTriangle2` and the contact point buffer in it (the
-/// triangle test's `a3`).
-const TRI_FRAME: u32 = 0x150;
-const TRI_CONTACT: u32 = 0x10;
+const BOX_DIST: u32 = 0x20;
 
 /// `.lit4` floats of `CollideTriangle2` (at `gp - offset`): the triangle test's epsilon for the
 /// root and for a child, the distance the best child starts at (about 1e10), and the value the
@@ -220,17 +216,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the callees see
-/// the same stack pointer and the buffers have the old addresses); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- RiderSphereTree_Scale. --------------------------------------------------------------------
 
 /// A point through the matrix (rows at `mat`, `+0x10`, `+0x20`, `+0x30`, read at every call: the
@@ -288,7 +273,7 @@ fn rider_sphere_tree_scale(c: &mut Cpu, tree: u32, mat: u32, scale: FpuF32) {
 // --- RiderSphereTree_CollideBox. ---------------------------------------------------------------
 
 /// The `Collide_SphereVsBoxEdges` query of `CollideBox`: the box (`min`, `max` registers) against
-/// the node's sphere, the callee's answers in the frame at `buf`.
+/// the node's sphere, the callee's answers in the buffers lent at `buf`.
 struct BoxQuery {
     tree: u32,
     min: u64,
@@ -313,12 +298,12 @@ impl BoxQuery {
         Ok(c.g[V0][0] != 0)
     }
 
-    /// The hit's distance (from the frame).
+    /// The hit's distance (from the lent buffer).
     fn dist(&self, c: &mut Cpu) -> FpuF32 {
         rdf(c, self.buf.wrapping_add(BOX_DIST))
     }
 
-    /// The hit's push (the normal scaled by `t`) and its point, from the frame, to the outputs;
+    /// The hit's push (the normal scaled by `t`) and its point, from the lent buffers, to the outputs;
     /// both are read before the first store.
     fn publish(&self, c: &mut Cpu, t: FpuF32, out_push: u32, out_point: u32) {
         let normal = rdq(c, self.buf.wrapping_add(BOX_NORMAL));
@@ -341,7 +326,7 @@ fn rider_sphere_tree_collide_box(
     out_push: u32,
     out_point: u32,
 ) -> R<bool> {
-    framed(c, BOX_FRAME, |c, buf| {
+    lend(c, BOX_LENT, |c, buf| {
         let q = BoxQuery {
             tree,
             min,
@@ -406,7 +391,7 @@ struct Probe {
     p: [u64; 3],
     /// The normal, flipped to face the sphere.
     n: V4,
-    /// The contact point buffer in the frame (the triangle test's `a3`).
+    /// The contact point buffer lent to the triangle test (its `a3`).
     contact_at: u32,
     out_push: u32,
     out_point: u32,
@@ -486,7 +471,7 @@ fn rider_sphere_tree_collide_triangle2(
     out_push: u32,
     out_point: u32,
 ) -> R<bool> {
-    framed(c, TRI_FRAME, |c, buf| {
+    lend(c, 0x10, |c, contact_at| {
         let n = rdq(c, normal);
         let root = Sphere(tree, None);
         let centre = root.centre(c);
@@ -504,7 +489,7 @@ fn rider_sphere_tree_collide_triangle2(
         let probe = Probe {
             p,
             n,
-            contact_at: buf.wrapping_add(TRI_CONTACT),
+            contact_at,
             out_push,
             out_point,
         };
@@ -675,6 +660,13 @@ mod tests {
     // are not recorded: a stale register the callee never reads may differ), and `f12` (the
     // triangle test's `f12` is not read by the real callee: it pins the literals). The two sides
     // must write the same record.
+    /// A register value, or one token for a pointer into the frames below the fixture's `sp`
+    /// (the two sides lay them out differently), as [`fakes::boundary`] counts them.
+    fn token(v: u64) -> u64 {
+        let top = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(top - 0x4000..top))
+    }
+
     fn journal(c: &mut Cpu, id: u64, a: usize, t: usize) {
         let n = c.bus.read32(CNT);
         c.bus.write32(CNT, n.wrapping_add(1));
@@ -686,7 +678,7 @@ mod tests {
             } else {
                 (T0 + i - 4, i - 4 < t)
             };
-            let v = if read { c.g[reg][0] } else { 0 };
+            let v = if read { token(c.g[reg][0]) } else { 0 };
             c.bus.write64(at + 8 + 8 * i as u32, v);
         }
         let f12 = c.f[12] as u64;
@@ -887,15 +879,12 @@ mod tests {
 
     // --- RiderSphereTree_CollideBox. ---------------------------------------------------------
 
-    // Alias fixtures (one seed in five): 1 the two outputs are the same quad, 2 the push is the
-    // callee's distance word in the frame (the best distance is read back after the stores), 3
-    // the outputs are the callee's normal and hit buffers, 4 the point is the tree's radius, mask
+    // Alias fixtures (one seed in five): 1 the two outputs are the same quad, 2 and 3 none (the
+    // callee's buffers are lent below `sp`, where no caller's output can point), 4 the point is the tree's radius, mask
     // and count quad (the store ends the loop: its w is 0), 5 the push is that quad. The other
     // seeds have the box's registers with random upper halves.
     fn box_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
         let alias = if seed % 5 == 0 { 1 + (seed / 5) % 5 } else { 0 };
-        let sp = c.g[SP][0] as u32;
-        let frame = sp - BOX_FRAME;
         let centre = [rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), 0.0];
         put_v(c, TREE + NODE_CENTER, centre);
         put_f(c, TREE + NODE_RADIUS, rnd(r, 0.5, 3.0));
@@ -914,8 +903,6 @@ mod tests {
         script(c, r, EDGE_ANS, alias != 0, alias >= 4, 0x0b);
         let (out_push, out_point) = match alias {
             1 => (OUT_PUSH, OUT_PUSH),
-            2 => (frame + BOX_DIST, OUT_POINT),
-            3 => (frame + BOX_NORMAL, frame + BOX_HIT),
             4 => (OUT_PUSH, TREE + NODE_RADIUS),
             5 => (TREE + NODE_RADIUS, OUT_POINT),
             _ => (OUT_PUSH, OUT_POINT),

@@ -12,7 +12,7 @@
 //! other) stay `gcall`s by address, so the call logs match the old bodies'. Buffers a
 //! register-level callee fills (the channel cursor of `SND_NextHandleChannel`, the settings
 //! copy of `SND_GetConfig`, the tag parser of `SND_ParseNextTag`, the block pair of
-//! `SND_SpuMemClampBlock`) live in a small frame below `sp` for the duration of the call.
+//! `SND_SpuMemClampBlock`) are lent below `sp` (`scratch::lend`) for the duration of the call.
 //!
 //! Audio arithmetic: the pan angles go through [`FpuF32`] (PS2 rounding, the results reach guest
 //! memory), everything else is integer arithmetic exactly as the old bodies did (including the
@@ -34,8 +34,8 @@ use crate::ps2f::FpuF32;
 use crate::snd_state::{voices_iop, voices_spu};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -207,17 +207,6 @@ fn seq_addr(seq: u32) -> u32 {
     SEQS.wrapping_add(seq.wrapping_mul(0x70))
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The channels a handle plays on: `SND_NextHandleChannel(channel, &cursor)` until it answers
 /// 0, `f` called with each channel index; `f` answers whether to go on.
 fn walk_handle_channels(
@@ -225,7 +214,7 @@ fn walk_handle_channels(
     channel: u32,
     f: &mut dyn FnMut(&mut Cpu, u32) -> R<bool>,
 ) -> R<()> {
-    framed(c, 0x10, |c, cursor| {
+    lend(c, 0x10, |c, cursor| {
         wr32(c, cursor, 0xffff_ffff);
         loop {
             let more = gcall(c, NEXT_HANDLE_CHANNEL, [channel, cursor])?;
@@ -393,7 +382,7 @@ pub fn channel_remove_dsp(c: &mut Cpu, ch: u32, dsp: u32) -> R<u32> {
 /// largest kept. `*out` gets its start; both `*out` and the result end up shifted left by 6
 /// (`*out` is read first even when no gap stored a start).
 pub fn spu_mem_get_free(c: &mut Cpu, out: u32) -> R<u32> {
-    framed(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         let size = buf.wrapping_add(4);
         let mut best: i32 = 0;
         let store: Option<u32>;
@@ -643,7 +632,7 @@ pub fn parse_pt_header(c: &mut Cpu, src: u32, hdr: u32, out: u32, extra: u32) ->
     gcall(c, MEMSET, [extra, 0, 0x1c])?;
     gcall(c, INIT_PATCH_PARAMS, [out])?;
     // The parser record: { cursor, tag, value 1, value 2, value 3 }.
-    let platform = framed(c, 0x20, |c, rec| {
+    let platform = lend(c, 0x20, |c, rec| -> R<[u32; 46]> {
         wr32(c, rec, src.wrapping_add(8));
         let mut platform = [0u32; 46];
         platform[2] = 1;
@@ -770,10 +759,13 @@ pub fn timer_shutdown_callback(c: &mut Cpu) -> R<()> {
     Ok(())
 }
 
+/// What is lent for a `SND_GetConfig` copy (`SndOptions`, 0xd4 bytes).
+const OPTIONS_BYTES: u32 = 0xd4;
+
 /// The settings read-modify-write of the one-field setters: `SND_GetConfig(&cfg)`, `edit` the
 /// copy, `SND_SetConfig(&cfg)`. Returns 0.
 fn set_config_field(c: &mut Cpu, edit: impl FnOnce(&mut Cpu, u32)) -> R<u32> {
-    framed(c, 0x100, |c, cfg| {
+    lend(c, OPTIONS_BYTES, |c, cfg| {
         gcall(c, GET_CONFIG, [cfg])?;
         edit(c, cfg);
         gcall(c, SET_CONFIG, [cfg])?;
@@ -789,7 +781,7 @@ pub fn set_config28(c: &mut Cpu, v: u32) -> R<u32> {
 /// `int SND_GetConfig28(int* out)` (0x3c5330): `*out` = the settings' halfword at `+0x28`.
 /// Returns 0.
 pub fn get_config28(c: &mut Cpu, out: u32) -> R<u32> {
-    framed(c, 0x100, |c, cfg| {
+    lend(c, OPTIONS_BYTES, |c, cfg| {
         gcall(c, GET_CONFIG, [cfg])?;
         let v = rd16(c, cfg.wrapping_add(0x28));
         wr32(c, out, v);
@@ -991,6 +983,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.

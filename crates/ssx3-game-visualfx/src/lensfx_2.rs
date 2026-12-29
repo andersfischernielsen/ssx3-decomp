@@ -5,9 +5,8 @@
 //! returns the `(scale, ratio)` colour pair as an owned [`SurfaceColours`] (`None` when the painter
 //! is null or its surface/material is not the painted kind, where the old body wrote nothing), and
 //! the adapter stores the pair at the out pointers exactly as before. The sampler's 16-byte result
-//! (virtual slot `+0x1d0` of the interface at `gp-0x854` -> `+0x10d8`) lands in a lent scratch
-//! frame of the old body's size below `sp` (the accepted `with_stack` bridge); everything else is
-//! Rust values. The adapter is in the test-only `CANDIDATES` until the orchestrator installs it.
+//! (virtual slot `+0x1d0` of the interface at `gp-0x854` -> `+0x10d8`) lands in 16 bytes of lent
+//! guest memory per sampler call (`scratch::lend`); everything else is Rust values. The adapter is in the test-only `CANDIDATES` until the orchestrator installs it.
 //!
 //! The view tables (`D_004FA370`, `0xf0`-byte slots), the irradiance table and the gp-relative
 //! literals stay in guest RAM at their real addresses and layouts, reached through the named
@@ -34,6 +33,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, patch_loaded};
 use ssx3_game_base::world_painter::{
     WpSun, WpWeather, name_bytes, query_data, read_kind, read_name_field, set_name_field,
@@ -272,9 +272,8 @@ const SS_WEIGHTS: u32 = 0x004f_ab00;
 /// `1000.0`: added before the quad sample is split into texel and fraction.
 const SS_TEXEL_BIAS: FpuF32 = FpuF32(0x447a_0000);
 const SS_HALF: FpuF32 = FpuF32(0x3f00_0000);
-/// The scratch the sampler writes its 16-byte colour into: the old frame from `frame+0x20` up to
-/// its saved `ra` (`frame+0x50`).
-const SS_SAMPLE_BUFFER: u32 = 0x30;
+/// The 16-byte colour the sampler writes through its out pointer.
+const SS_SAMPLE_COLOUR: u32 = 0x10;
 
 /// The colour pair `WorldPainter_SampleSurfaceColours` produces: `scale = (B - A) * weights *
 /// 2 A.x` and `ratio = scale / B` with the x components of both set to 0.5.
@@ -284,25 +283,33 @@ pub struct SurfaceColours {
     pub ratio: [FpuF32; 4],
 }
 
-/// One sampler call: `out` receives the 16-byte colour, read back as four floats.
-fn sample_colour(c: &mut Cpu, out: u32, x: FpuF32, y: FpuF32, layer_id: Addr) -> R<[FpuF32; 4]> {
+/// One sampler call: the 16-byte colour it writes through its out pointer (lent guest memory),
+/// read back as four floats.
+fn sample_colour(c: &mut Cpu, x: FpuF32, y: FpuF32, layer_id: Addr) -> R<[FpuF32; 4]> {
     c.f[12] = x.0;
     c.f[13] = y.0;
     let sampler = Addr(gp_low(c).wrapping_add(SS_GP_SAMPLER)).lw(c);
     let iface = Addr((sampler as u32).wrapping_add(SS_SAMPLER_IFACE)).lw(c);
     let slot = VSlot::read(c, iface, SS_SAMPLE_SLOT);
     let id = layer_id.lh(c) as u32;
-    gcall(c, slot.func as u32, [out, slot.this(sampler) as u32, id, 1])?;
-    let at = Addr(out);
-    Ok([0, 4, 8, 12].map(|o| at.off(o).read_fpu(c)))
+    lend(c, SS_SAMPLE_COLOUR, |c, out| -> R<[FpuF32; 4]> {
+        gcall(c, slot.func as u32, [out, slot.this(sampler) as u32, id, 1])?;
+        let at = Addr(out);
+        Ok([0, 4, 8, 12].map(|o| at.off(o).read_fpu(c)))
+    })
 }
 
-fn sample_layers(
+/// `WorldPainter_SampleSurfaceColours` as a value: when the painter is non-null and its surface
+/// and material are both of the painted kind, sample colour A from the layer of kind 5 (its
+/// rectangle at the clamped `(u, v)`) and colour B from the layer of kind 1 (its quad at
+/// `(u, v)`); a later layer of the same kind overrides an earlier one and a missing kind leaves
+/// the colour at zero. `None` otherwise (the old body wrote nothing). Each sampler call writes
+/// its colour into 16 bytes of lent guest memory.
+pub fn world_painter_sample_surface_colours_value(
     c: &mut Cpu,
     this: u32,
     u: FpuF32,
     v: FpuF32,
-    out: u32,
 ) -> R<Option<SurfaceColours>> {
     let cache = current_cache(c);
     if this == 0 || !patch_loaded(c, cache, this) {
@@ -332,7 +339,7 @@ fn sample_layers(
             let size_y = rd(c, SS_RECT + 0xc);
             let origin_y = rd(c, SS_RECT + 4);
             let y = origin_y + size_y * cv;
-            a = sample_colour(c, out, x, y, layer_id)?;
+            a = sample_colour(c, x, y, layer_id)?;
         }
         // The sampler can repaint the layer kinds: read them again.
         let kinds = Addr(this.wrapping_add(SS_LAYER_KINDS)).lw(c) as u32;
@@ -348,7 +355,7 @@ fn sample_layers(
             let y = y01 + (y23 - y01) * u + SS_TEXEL_BIAS;
             let fx = x - FpuF32::from_i32(x.to_i32());
             let fy = y - FpuF32::from_i32(y.to_i32());
-            b = sample_colour(c, out, fx, fy, layer_id)?;
+            b = sample_colour(c, fx, fy, layer_id)?;
         }
     }
     let w = [0, 4, 8, 0xc].map(|o| Addr(SS_WEIGHTS.wrapping_add(o)).read_fpu(c));
@@ -359,28 +366,6 @@ fn sample_layers(
     scale[0] = SS_HALF;
     ratio[0] = SS_HALF;
     Ok(Some(SurfaceColours { scale, ratio }))
-}
-
-/// `WorldPainter_SampleSurfaceColours` as a value: when the painter is non-null and its surface
-/// and material are both of the painted kind, sample colour A from the layer of kind 5 (its
-/// rectangle at the clamped `(u, v)`) and colour B from the layer of kind 1 (its quad at
-/// `(u, v)`); a later layer of the same kind overrides an earlier one and a missing kind leaves
-/// the colour at zero. `None` otherwise (the old body wrote nothing). The sampler writes its
-/// result through a lent scratch frame below `sp` (restored on a normal return).
-pub fn world_painter_sample_surface_colours_value(
-    c: &mut Cpu,
-    this: u32,
-    u: FpuF32,
-    v: FpuF32,
-) -> R<Option<SurfaceColours>> {
-    let sp = c.g[SP][0];
-    let out = (sp as u32).wrapping_sub(SS_SAMPLE_BUFFER);
-    c.g[SP][0] = sx(out);
-    let r = sample_layers(c, this, u, v, out);
-    if r.is_ok() {
-        c.g[SP][0] = sp;
-    }
-    r
 }
 
 /// Store a colour with the unaligned doubleword pairs the old copy used.

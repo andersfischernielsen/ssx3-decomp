@@ -59,7 +59,8 @@ use Src::{I, L};
 const CALL_F12: u32 = 0x6f60;
 const CALL_F13: u32 = 0x6f5c;
 
-fn run(c: &mut Cpu, gp: u32, table: &[(Dst, Src)]) {
+/// Make the stores of `table` in order.
+fn store_all(c: &mut Cpu, gp: u32, table: &[(Dst, Src)]) {
     for &(d, s) in table {
         let addr = match d {
             A(a) => a,
@@ -80,13 +81,13 @@ pub fn rider_tuning_static_init(c: &mut Cpu, init: u32, priority: u32) -> R<()> 
         return Ok(());
     }
     let gp = c.g[GP][0] as u32;
-    run(c, gp, PRE);
+    store_all(c, gp, PRE);
     let f12 = c.lw(gp.wrapping_sub(CALL_F12)) as u32;
     let f13 = c.lw(gp.wrapping_sub(CALL_F13)) as u32;
     c.f[12] = f12;
     c.f[13] = f13;
     gcall(c, INIT_TERMINAL_VELOCITY_TABLE, [0xa0a, 0x909, 0xd, 0x707])?;
-    run(c, gp, POST);
+    store_all(c, gp, POST);
     Ok(())
 }
 

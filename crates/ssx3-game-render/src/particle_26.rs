@@ -17,9 +17,8 @@
 //! `TexMan_BuildSpritePacket` (0x00367f18) by address with whole 64-bit argument lanes so the
 //! call log matches the generated twin.
 //!
-//! Rule 4 bridge: `FillRenderTarget` keeps the old 0x50-byte stack frame and hands its first
-//! word (the `u64*` cursor) to `TexMan_BuildSpritePacket`, reading the advanced cursor back; the
-//! rest of the frame is not needed (the stack window is not observable).
+//! `FillRenderTarget` lends `TexMan_BuildSpritePacket` the `u64*` cursor word on the guest stack
+//! (`scratch::lend`) and reads the advanced cursor back right after the call.
 //!
 //! Floats: none (all packet words are integer bit fields). Not reproduced on purpose: cycle
 //! charges, guest stack frames and saved registers, GPR scratch leftovers (including the old
@@ -29,9 +28,10 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -89,9 +89,8 @@ const ENTRY_FLAG: u32 = 0x1e;
 /// Packet cursor mask (`buf & 0x0fffffff`).
 const PACKET_HANDLE_MASK: u32 = 0x0fff_ffff;
 
-/// Old `FillRenderTarget` frame size (`addiu sp, sp, -0x50`); its first word is the cursor
-/// lent to `TexMan_BuildSpritePacket`.
-const FILL_FRAME: u32 = 0x50;
+/// Guest memory `FillRenderTarget` lends `TexMan_BuildSpritePacket`: the cursor word.
+const CURSOR_WORD: u32 = 0x10;
 
 /// Restore packet constants (DMA CNT, VIF DIRECT 5, two GIF tags, register ids and values).
 const PACKET_DMA_CNT: u64 = 0x1000_0006;
@@ -145,19 +144,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 4]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when `f` unwinds (the old generated body returns before its epilogue on an unwind).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// Build the viewport scissor qword from the four halfwords at `gm + 0x5900` as the old body
@@ -264,20 +250,21 @@ fn a_restore_render_target(c: &mut Cpu) {
 /// record when the ring has room, and advance the cursor by 0x10. Returns the new cursor word.
 /// The incoming `id` and `argb` lanes are forwarded whole to the callee.
 pub fn ps2_graphics_man_fill_render_target(c: &mut Cpu, gm: u32, id: u64, argb: u64) -> R<u32> {
-    with_frame(c, FILL_FRAME, |c, frame| {
-        let buf = rd32(c, gm.wrapping_add(GM_VIF_CURSOR));
-        let tex_man = c.lw(gm.wrapping_add(GM_TEX_MAN));
-        let header = buf | RING_UNCACHED;
-        c.sw(frame, header as u64);
+    let buf = rd32(c, gm.wrapping_add(GM_VIF_CURSOR));
+    let tex_man = c.lw(gm.wrapping_add(GM_TEX_MAN));
+    let header = buf | RING_UNCACHED;
+    // `TexMan_BuildSpritePacket` advances the cursor word whose address it is lent.
+    let cursor = lend(c, CURSOR_WORD, |c, word| -> R<u32> {
+        c.sw(word, header as u64);
         call_full(
             c,
             TEX_MAN_BUILD_SPRITE_PACKET,
-            [tex_man, id, argb, sx(frame)],
+            [tex_man, id, argb, sx(word)],
         )?;
-        let cursor = rd32(c, frame);
-        let next = cursor & PACKET_HANDLE_MASK;
-        Ok(queue_record(c, gm, buf, next))
-    })
+        Ok(rd32(c, word))
+    })?;
+    let next = cursor & PACKET_HANDLE_MASK;
+    Ok(queue_record(c, gm, buf, next))
 }
 
 fn a_ps2_graphics_man_fill_render_target(c: &mut Cpu) {

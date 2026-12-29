@@ -7,7 +7,7 @@
 //! Guest objects stay in RAM at their addresses and layout (other areas and register-level code
 //! still read them), through named offsets; calls to other functions stay guest calls by address,
 //! but `SongInstance_ctor` formats its two paths itself. It lends the second one to its callee on
-//! the stack, and keeps the original's stack depth around its calls.
+//! the stack.
 //!
 //! Floats: the song constructor's play-level volume scaling and `MusicPlayer_StartSong`'s base
 //! volume scale/clamp go through [`FpuF32`] (`cvt.s.w`, `mul.s`, `min.s`, `max.s`, `cvt.w.s`)
@@ -21,7 +21,7 @@ use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::guest_call::{self, call_words, put_text};
+use crate::guest_call::{call_words, put_text};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -32,6 +32,7 @@ use ssx3_game_base::audio::{
     read_volume_at, with_audio_base,
 };
 use ssx3_game_base::pathfinder::{read_track, with_track};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::printf::Arg;
 
@@ -393,122 +394,122 @@ pub fn song_instance_ctor(
 ) -> R<u64> {
     let t = this as u32;
     let cfg = config as u32;
-    guest_call::with_stack(c, 0x170, |c| {
-        wr32(c, t.wrapping_add(SONG_BANK_INDEX), bank_index);
-        wr32(c, t.wrapping_add(SONG_VOL_CONTROL), vol_control);
-        c.sb(t.wrapping_add(SONG_BASE_VOLUME), base_vol as u64);
-        wr32(c, t.wrapping_add(SONG_VOLUME_ENABLED), 1);
-        wr32(c, t.wrapping_add(SONG_TAG), u32::MAX);
-        wr32(c, t.wrapping_add(SONG_HANDLE), u32::MAX);
-        wr32(c, t.wrapping_add(SONG_PATHFINDER_STREAM), 0);
-        wr32(c, t.wrapping_add(SONG_PATHFINDER_OVERLAY), 0);
-        wr32(c, t.wrapping_add(SONG_STREAMS_OPEN), 0);
-        wr32(c, t.wrapping_add(SONG_PENDING_EVENT), u32::MAX);
-        wr32(c, t.wrapping_add(SONG_LOOP_BANK_STATE), 0);
-        wr32(c, t.wrapping_add(SONG_FADING_OUT), 0);
-        wr32(c, t.wrapping_add(SONG_OVERLAY_ARMED), 0);
-        wr32(c, t.wrapping_add(SONG_OVERLAY_REQUESTED), 0);
-        wr32(c, t.wrapping_add(SONG_HOLD_EVENTS), 0);
+    wr32(c, t.wrapping_add(SONG_BANK_INDEX), bank_index);
+    wr32(c, t.wrapping_add(SONG_VOL_CONTROL), vol_control);
+    c.sb(t.wrapping_add(SONG_BASE_VOLUME), base_vol as u64);
+    wr32(c, t.wrapping_add(SONG_VOLUME_ENABLED), 1);
+    wr32(c, t.wrapping_add(SONG_TAG), u32::MAX);
+    wr32(c, t.wrapping_add(SONG_HANDLE), u32::MAX);
+    wr32(c, t.wrapping_add(SONG_PATHFINDER_STREAM), 0);
+    wr32(c, t.wrapping_add(SONG_PATHFINDER_OVERLAY), 0);
+    wr32(c, t.wrapping_add(SONG_STREAMS_OPEN), 0);
+    wr32(c, t.wrapping_add(SONG_PENDING_EVENT), u32::MAX);
+    wr32(c, t.wrapping_add(SONG_LOOP_BANK_STATE), 0);
+    wr32(c, t.wrapping_add(SONG_FADING_OUT), 0);
+    wr32(c, t.wrapping_add(SONG_OVERLAY_ARMED), 0);
+    wr32(c, t.wrapping_add(SONG_OVERLAY_REQUESTED), 0);
+    wr32(c, t.wrapping_add(SONG_HOLD_EVENTS), 0);
 
-        let cur = play_opts_word(c, play_opts, OPTIONS_CURSOR);
-        let entries = play_opts_word(c, play_opts, OPTIONS_RECORDS);
-        let entry = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
-        let cutoff = c.lhu(entry.wrapping_add(RECORD_CUTOFF)) as u32;
-        wr32(c, t.wrapping_add(SONG_LOWPASS), cutoff);
+    let cur = play_opts_word(c, play_opts, OPTIONS_CURSOR);
+    let entries = play_opts_word(c, play_opts, OPTIONS_RECORDS);
+    let entry = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
+    let cutoff = c.lhu(entry.wrapping_add(RECORD_CUTOFF)) as u32;
+    wr32(c, t.wrapping_add(SONG_LOWPASS), cutoff);
 
-        let stream = call_words(
-            c,
-            OPERATOR_NEW,
-            &[
-                SPCH_STREAM_BUFFER_SIZE as u64,
-                PATHFINDER_STREAM_TAG as u64,
-                0,
-                0,
-            ],
-        )?;
-        wr32(c, t.wrapping_add(SONG_PATHFINDER_STREAM), stream as u32);
-        let size = call_words(c, PATH_GET_PLAYER_MEM_SIZE, &[1, 0])?;
-        let overlay = call_words(
-            c,
-            OPERATOR_NEW,
-            &[size, PATHFINDER_OVERLAY_TAG as u64, 0, 0],
-        )?;
-        wr32(c, t.wrapping_add(SONG_PATHFINDER_OVERLAY), overlay as u32);
+    let stream = call_words(
+        c,
+        OPERATOR_NEW,
+        &[
+            SPCH_STREAM_BUFFER_SIZE as u64,
+            PATHFINDER_STREAM_TAG as u64,
+            0,
+            0,
+        ],
+    )?;
+    wr32(c, t.wrapping_add(SONG_PATHFINDER_STREAM), stream as u32);
+    let size = call_words(c, PATH_GET_PLAYER_MEM_SIZE, &[1, 0])?;
+    let overlay = call_words(
+        c,
+        OPERATOR_NEW,
+        &[size, PATHFINDER_OVERLAY_TAG as u64, 0, 0],
+    )?;
+    wr32(c, t.wrapping_add(SONG_PATHFINDER_OVERLAY), overlay as u32);
 
-        // Scale mBaseVol[cur] by the song's pathlevel * 0.01f, clamped 0..127.
-        let cur = play_opts_word(c, play_opts, OPTIONS_CURSOR);
-        let vols = play_opts_word(c, play_opts, OPTIONS_VOLUMES);
-        let vol_slot = vols.wrapping_add(cur.wrapping_shl(2));
-        let level = rd32(c, cfg.wrapping_add(SONGCFG_PATHLEVEL));
-        let gain_ptr = gp_addr(c, GP_VOLUME_GAIN);
-        let gain = FpuF32(rd32(c, gain_ptr));
-        let scale = FpuF32::from_i32(level as i32) * gain;
-        let base_word = rd32(c, vol_slot) as i32;
-        let prod = FpuF32::from_i32(base_word) * scale;
-        let clamped: u32 = if prod.lt(FpuF32(0x42fe_0000)) {
-            if FpuF32::ZERO.le(prod) {
-                prod.to_i32() as u32
-            } else {
-                0
-            }
+    // Scale mBaseVol[cur] by the song's pathlevel * 0.01f, clamped 0..127.
+    let cur = play_opts_word(c, play_opts, OPTIONS_CURSOR);
+    let vols = play_opts_word(c, play_opts, OPTIONS_VOLUMES);
+    let vol_slot = vols.wrapping_add(cur.wrapping_shl(2));
+    let level = rd32(c, cfg.wrapping_add(SONGCFG_PATHLEVEL));
+    let gain_ptr = gp_addr(c, GP_VOLUME_GAIN);
+    let gain = FpuF32(rd32(c, gain_ptr));
+    let scale = FpuF32::from_i32(level as i32) * gain;
+    let base_word = rd32(c, vol_slot) as i32;
+    let prod = FpuF32::from_i32(base_word) * scale;
+    let clamped: u32 = if prod.lt(FpuF32(0x42fe_0000)) {
+        if FpuF32::ZERO.le(prod) {
+            prod.to_i32() as u32
         } else {
-            0x7f
-        };
-        wr32(c, vol_slot, clamped);
-
-        // Clamp the scaled int to a byte into the current play option's vol field.
-        let cur = play_opts_word(c, play_opts, OPTIONS_CURSOR);
-        let vols = play_opts_word(c, play_opts, OPTIONS_VOLUMES);
-        let vol_slot = vols.wrapping_add(cur.wrapping_shl(2));
-        let entries = play_opts_word(c, play_opts, OPTIONS_RECORDS);
-        let entry = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
-        let word = c.lw(vol_slot) as i64;
-        let byte = if word >= 127 {
-            0x7f
-        } else if word < 0 {
             0
-        } else {
-            c.lbu(vol_slot) as u32
-        };
-        c.sb(entry, byte as u64);
+        }
+    } else {
+        0x7f
+    };
+    wr32(c, vol_slot, clamped);
 
-        let song_path = t.wrapping_add(SONG_PATH);
-        let big = rd32(c, cfg.wrapping_add(SONGCFG_SONG_BIG));
-        let big_str = if big == 1 {
-            STR_AUDIO_MUSIC_BIG
-        } else {
-            STR_AUDIO_MUSIC2_BIG
-        };
-        let parts = [STR_DATA_SLASH, big_str, base_path];
-        put_text(c, song_path, LOOP_FORMAT, &parts.map(Arg::GuestStr));
+    // Clamp the scaled int to a byte into the current play option's vol field.
+    let cur = play_opts_word(c, play_opts, OPTIONS_CURSOR);
+    let vols = play_opts_word(c, play_opts, OPTIONS_VOLUMES);
+    let vol_slot = vols.wrapping_add(cur.wrapping_shl(2));
+    let entries = play_opts_word(c, play_opts, OPTIONS_RECORDS);
+    let entry = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
+    let word = c.lw(vol_slot) as i64;
+    let byte = if word >= 127 {
+        0x7f
+    } else if word < 0 {
+        0
+    } else {
+        c.lbu(vol_slot) as u32
+    };
+    c.sb(entry, byte as u64);
 
-        wr32(c, t, cfg);
-        let cur = play_opts_word(c, play_opts, OPTIONS_CURSOR);
-        let entries = play_opts_word(c, play_opts, OPTIONS_RECORDS);
-        let src = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
-        let w0 = Addr(src).read_u64_unaligned(c);
-        let w1 = Addr(src.wrapping_add(8)).read_u64_unaligned(c);
-        let w2 = Addr(src.wrapping_add(16)).read_u64_unaligned(c);
-        let dst = t.wrapping_add(SONG_PLAY_OPTS);
-        Addr(dst).write_u64_unaligned(c, w0);
-        Addr(dst.wrapping_add(8)).write_u64_unaligned(c, w1);
-        Addr(dst.wrapping_add(16)).write_u64_unaligned(c, w2);
+    let song_path = t.wrapping_add(SONG_PATH);
+    let big = rd32(c, cfg.wrapping_add(SONGCFG_SONG_BIG));
+    let big_str = if big == 1 {
+        STR_AUDIO_MUSIC_BIG
+    } else {
+        STR_AUDIO_MUSIC2_BIG
+    };
+    let parts = [STR_DATA_SLASH, big_str, base_path];
+    put_text(c, song_path, LOOP_FORMAT, &parts.map(Arg::GuestStr));
 
-        // The name of the song's map file starts its configuration.
-        let map_path = c.g[SP][0];
+    wr32(c, t, cfg);
+    let cur = play_opts_word(c, play_opts, OPTIONS_CURSOR);
+    let entries = play_opts_word(c, play_opts, OPTIONS_RECORDS);
+    let src = entries.wrapping_add(cur.wrapping_mul(OPTS_SIZE));
+    let w0 = Addr(src).read_u64_unaligned(c);
+    let w1 = Addr(src.wrapping_add(8)).read_u64_unaligned(c);
+    let w2 = Addr(src.wrapping_add(16)).read_u64_unaligned(c);
+    let dst = t.wrapping_add(SONG_PLAY_OPTS);
+    Addr(dst).write_u64_unaligned(c, w0);
+    Addr(dst.wrapping_add(8)).write_u64_unaligned(c, w1);
+    Addr(dst.wrapping_add(16)).write_u64_unaligned(c, w2);
+
+    // The name of the song's map file starts its configuration; `MusicPlayer_LoadSongData`
+    // reads it (the old frame's 0x100-byte buffer).
+    lend(c, 0x100, |c, map_path| {
         let parts = [song_path, cfg];
-        put_text(c, map_path as u32, STR_PCT_S_S, &parts.map(Arg::GuestStr));
+        put_text(c, map_path, STR_PCT_S_S, &parts.map(Arg::GuestStr));
         let system = c.lw(gp_addr(c, GP_MUSIC_SYS));
         call_words(
             c,
             MUSIC_PLAYER_LOAD_SONG_DATA,
-            &[system, map_path, sync_load],
-        )?;
-        if sync_load != 0 {
-            call_words(c, SONG_INSTANCE_UPDATE, &[this, 1])?;
-        }
-        Ok(this)
-    })
+            &[system, sx(map_path), sync_load],
+        )
+    })?;
+    if sync_load != 0 {
+        call_words(c, SONG_INSTANCE_UPDATE, &[this, 1])?;
+    }
+    Ok(this)
 }
 
 // --- MusicPlayer_PlaySong (0x2b35a0). ---------------------------------------------------------

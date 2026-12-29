@@ -59,6 +59,7 @@ pub mod ps2f;
 pub mod qsort;
 pub mod race;
 pub mod replay;
+pub mod scratch;
 pub mod script_engine;
 pub mod section_cache;
 pub mod splash;

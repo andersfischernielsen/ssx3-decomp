@@ -99,7 +99,7 @@ fn a_section_count(c: &mut Cpu) {
 
 fn a_update_view(c: &mut Cpu) {
     let (streamer, view) = (arg64(c, 0), arg64(c, 1));
-    enter(c, 0x70, |c| update_view(c, streamer, view));
+    enter(c, |c| update_view(c, streamer, view));
 }
 
 #[cfg(test)]

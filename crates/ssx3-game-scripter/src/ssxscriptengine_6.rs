@@ -15,7 +15,7 @@
 //! logs match the old bodies'. Every argument register the old body hands on is passed on where
 //! the callee may read it; floats a callee takes in `f12` are set before the call.
 //!
-//! Stack buffers handed to callees as out parameters are guest stack (`scratch`): the pose
+//! Buffers handed to callees as out parameters are lent guest memory (`scratch::lend`): the pose
 //! lookups' vector and three angle words, the `Math_SinCos` pair, the ground probe's two vectors,
 //! the choice flags (21 words) `EvalChoiceParams` fills for `v10`. Everything else is Rust.
 //!
@@ -41,6 +41,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::inseq_state::{read_script_player, read_script_player_entity};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{
     BANK_SLOT_COUNT, ScriptEngine, bank_slot_at, read_bank_slot, read_cam_mgr, read_obj_event,
     read_script_engine, read_script_obj_camera, script_engine, with_cam_mgr, with_obj_event,
@@ -271,16 +272,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
-}
-
-/// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
-fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
 }
 
 /// A 4x4 matrix as 16 float words (row-major, rows of four lanes).
@@ -704,7 +695,7 @@ fn drop_to_ground(c: &mut Cpu, pos: u32) -> R<()> {
     let app = rd_gp_minus(c, GP_APP);
     let game = rd32(c, app.wrapping_add(0x84));
     let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
-    scratch(c, 0x20, |c, base| {
+    lend(c, 0x20, |c, base| -> R<()> {
         let hit = base.wrapping_add(0x10);
         let hit_at = gcall(c, GROUND_HEIGHT, [nash, pos, hit, base])?;
         if hit_at != 0 {
@@ -801,7 +792,7 @@ pub fn script_engine_get_target_pose(
                 rd32(c, entry.wrapping_add(8)),
                 0,
             ];
-            scratch(c, 0x10, |c, base| {
+            lend(c, 0x10, |c, base| {
                 wr_vec(c, base, off);
                 locator(c, 0, 0x32, base)
             })?;
@@ -1086,7 +1077,7 @@ fn rotate_zyx(c: &mut Cpu, m: &mut Mat, rot: [u32; 3], sc: u32) -> R<()> {
 /// the rotations), the anchor pose `GetTargetPose(engine, anchor, owner object, ...)` and
 /// `matrix = (translate(pos), rotations of the pose) * local`; the pose's angles are added to the
 /// rotations. `header_obj` is the owner's object word the pose lookup takes. The caller has set the
-/// rotations from the header (`set_rotations`). The pose comes back through guest scratch (the
+/// rotations from the header (`set_rotations`). The pose comes back through lent guest memory (the
 /// callee's out parameters).
 fn base_transform(
     c: &mut Cpu,
@@ -1104,7 +1095,7 @@ fn base_transform(
     let mut local = rd_mat(c, IDENTITY);
     let row = vu_row(&local, offset);
     local[12..16].copy_from_slice(&row);
-    scratch(c, 0x40, |c, sb| {
+    lend(c, 0x40, |c, sb| -> R<()> {
         // The pair for `Math_SinCos`, the pose's position and its three angle words.
         let sc = sb;
         let pos = sb.wrapping_add(0x10);
@@ -1120,11 +1111,11 @@ fn base_transform(
             GET_TARGET_POSE,
             &[engine, anchor, header_obj, pos, px, py, pz],
         )?;
-        let mut mat = base.matrix;
         let pv = rd_vec(c, pos);
+        let pose = [rd32(c, px), rd32(c, py), rd32(c, pz)];
+        let mut mat = base.matrix;
         let row = vu_row(&mat, pv);
         mat[12..16].copy_from_slice(&row);
-        let pose = [rd32(c, px), rd32(c, py), rd32(c, pz)];
         rotate_zyx(c, &mut mat, pose, sc)?;
         base.matrix = mat_mul(&mat, &local);
         for (r, d) in base.rot.iter_mut().zip(pose) {
@@ -1188,7 +1179,7 @@ fn camera_algorithmic(c: &mut Cpu, base: &mut BaseTransform, entity: u32) -> R<(
     for (field, dst) in [0x10, 0xc, 0x8].into_iter().zip(base.rot.iter_mut()) {
         *dst = (fl(c, header.wrapping_add(field)) * d2r).0;
     }
-    scratch(c, 0x10, |c, sc| {
+    lend(c, 0x10, |c, sc| {
         rotate_zyx(c, &mut base.matrix, base.rot, sc)
     })
 }
@@ -1274,17 +1265,17 @@ fn choice_slot(c: &mut Cpu, slot_byte: u32) -> u32 {
 /// `void ScriptEngine_v10(this, Script* script, int idx, int* players)` (0x279a70,
 /// `cSSXScriptEngine::OnStartScript(cScriptPlayerMain*, int, void*)`): choose the variation of
 /// every choice event of a script before it starts. Builds the 21 player flag words
-/// (`EvalChoiceParams` into guest scratch, then kept in Rust), then for each entity of the script
+/// (`EvalChoiceParams` into lent memory, then kept in Rust), then for each entity of the script
 /// (the count in byte 1 of its system header, `mpSystemHeader`): type-5 entities pick randomly
 /// among the options whose slot mask matches the flags (a used slot's flags are consumed), other
 /// entities with at least two variations pick one at random (`BXrand`). Finally counts the script
 /// in the master table (`mpMasterTable`, 12 bytes per script, the count at `+0`).
 pub fn script_engine_v10(c: &mut Cpu, this: u32, script: u32, idx: u32, players: u32) -> R<()> {
     let mut flags = [0u32; 21];
-    scratch(c, 0x60, |c, at| {
-        let p0 = rd32(c, players);
-        let p1 = rd32(c, players.wrapping_add(4));
-        let p2 = rd32(c, players.wrapping_add(8));
+    let p0 = rd32(c, players);
+    let p1 = rd32(c, players.wrapping_add(4));
+    let p2 = rd32(c, players.wrapping_add(8));
+    lend(c, 0x60, |c, at| -> R<()> {
         call(c, EVAL_CHOICE_PARAMS, &[this, at, p0, p1, p2])?;
         for (k, f) in flags.iter_mut().enumerate() {
             *f = rd32(c, at.wrapping_add(4 * k as u32));

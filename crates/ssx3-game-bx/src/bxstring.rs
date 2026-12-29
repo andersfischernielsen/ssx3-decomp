@@ -42,6 +42,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -558,20 +559,6 @@ pub fn bx_string_set_at(c: &mut Cpu, this_full: u64, idx: u32, ch: u8) -> R<()> 
 // `memcpy`, `strlen`, `EA_MemFree`) in the same order, the same buffer header writes, no object
 // cell for a legacy callee to fill and typed code to read back.
 
-/// Run `f` with a one-word `cBXString` cell below `sp` holding `text`: scratch that typed code
-/// fills and lends to one call (the rare `AssignCStr` path), `sp` restored on a normal return.
-fn with_cell<T>(c: &mut Cpu, text: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let sp = c.g[SP][0];
-    let cell = (sp as u32).wrapping_sub(0x10) & !0xf;
-    c.g[SP][0] = sx(cell);
-    c.sw(cell, sx(text));
-    let r = f(c, cell);
-    if r.is_ok() {
-        c.g[SP][0] = sp;
-    }
-    r
-}
-
 /// `cBXString_AllocBuffer` on a value: the text of a new buffer of `size` characters (refcount 1,
 /// length and capacity `size`, terminated), or the shared empty string for a zero (64-bit) size.
 pub fn bx_string_alloc_buffer_value(c: &mut Cpu, size_full: u64) -> R<u32> {
@@ -779,7 +766,9 @@ pub fn bx_string_ctor_copy_value(c: &mut Cpu, text: u32) -> R<u32> {
     let rc = lw(c, text.wrapping_add(REFCOUNT_BACK));
     if (rc as i64) < 0 {
         let empty = lw(c, gp_empty(c)) as u32;
-        with_cell(c, empty, |c, cell| {
+        // A one-word `cBXString` cell holding the empty text, lent to `AssignCStr`, which fills it.
+        lend(c, 0x10, |c, cell| {
+            c.sw(cell, sx(empty));
             call_full(
                 c,
                 BXSTRING_ASSIGN_CSTR,
@@ -948,20 +937,6 @@ pub fn bx_string_op_plus_str_str(c: &mut Cpu, this_full: u64, a_full: u64, b_ful
 
 // --- cBXString_OpPlusStrChar (0x318760) / cBXString_OpPlusCharStr (0x3187c8). ------------------
 
-/// Run `f` with a one-character buffer holding the low byte of `ch_full`: scratch typed code
-/// fills and lends to one `ConcatCopy`'s `memcpy`.
-fn with_char<T>(c: &mut Cpu, ch_full: u64, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let sp = c.g[SP][0];
-    let buf = (sp as u32).wrapping_sub(0x10);
-    c.g[SP][0] = sx(buf);
-    c.sb(buf, ch_full);
-    let r = f(c, buf);
-    if r.is_ok() {
-        c.g[SP][0] = sp;
-    }
-    r
-}
-
 /// `a + ch` on values: the text of the sum (`ch_full`'s low byte is the character).
 pub fn bx_string_op_plus_str_char_value(c: &mut Cpu, a_text: u32, ch_full: u64) -> R<u32> {
     let tmp = op_plus_str_char_temp(c, a_text, ch_full)?;
@@ -970,7 +945,9 @@ pub fn bx_string_op_plus_str_char_value(c: &mut Cpu, a_text: u32, ch_full: u64) 
 
 fn op_plus_str_char_temp(c: &mut Cpu, a_text: u32, ch_full: u64) -> R<u32> {
     let tmp0 = lw(c, gp_empty(c)) as u32;
-    with_char(c, ch_full, |c, buf| {
+    // The character, lent to `ConcatCopy`'s `memcpy`.
+    lend(c, 0x10, |c, buf| {
+        c.sb(buf, ch_full);
         let len1 = lw(c, a_text.wrapping_sub(8));
         bx_string_concat_copy_value(c, tmp0, len1, sx(a_text), 1, sx(buf))
     })
@@ -992,7 +969,9 @@ pub fn bx_string_op_plus_str_char(
 
 fn op_plus_char_str_temp(c: &mut Cpu, ch_full: u64, b_text: u32) -> R<u32> {
     let tmp0 = lw(c, gp_empty(c)) as u32;
-    with_char(c, ch_full, |c, buf| {
+    // The character, lent to `ConcatCopy`'s `memcpy`.
+    lend(c, 0x10, |c, buf| {
+        c.sb(buf, ch_full);
         let len2 = lw(c, b_text.wrapping_sub(8));
         bx_string_concat_copy_value(c, tmp0, 1, sx(buf), len2, sx(b_text))
     })

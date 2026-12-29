@@ -1,15 +1,28 @@
-//! `src/seg/seg_325220.cpp`: hand-written replacements (moved from the
-//! batch modules by `tools/reorg_modules.py`).
+//! `src/seg/seg_325220.cpp`: the RPC packet path of `sceSifBindRpc` (0x426b48) and
+//! `sceSifCallRpc` (0x426d18), as typed Rust. The adapters (`game/lib/sifrpc.rs`) offer each
+//! request to `Hooks::sif_rpc` first; only while the recompiled IOP serves RPCs (the hook
+//! declines) the request goes out here, as a command packet through `sceSifSendCmd`.
+//!
+//! What the kernel services became: the reply semaphore the old bodies created, waited on and
+//! deleted in synchronous mode (mode bit 0 clear) is gone (its ports halt: the kernel has no
+//! semaphores). The client's semaphore word (`client + 8`) holds -1 in both modes, which the
+//! reply handler `sceSifRpc_RequestEnd` reads as "no semaphore". "Wait for the reply" checks
+//! that the reply handler has run (it clears the client's packet word, `client + 0`); a reply
+//! that has not arrived halts with a message, since nothing can deliver it while this function
+//! holds the machine. The old `CreateSema` failure (-3) no longer exists.
+//!
+//! Calls into code that is still register-level stay `gcall` calls by address (the boundary
+//! tests' call logs match the old bodies'). Not reproduced on purpose: cycle charges, the guest
+//! stack frames and saved registers, the semaphore parameter block on the stack.
 
-use crate::call::guest;
-
-use crate::call::Callee;
-
-use ssx3_ee as ee;
+use crate::call::{Unwound, gcall};
+use crate::game::lib::sifrpc::{
+    C_BUFF, C_COMMAND, C_END_FUNC, C_END_PARAM, C_PACKET, C_SEMA, C_SERIAL, C_SERVE, NO_SEMA,
+};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+
+type R<T> = Result<T, Unwound>;
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
@@ -30,547 +43,197 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
     ),
 ];
 
-/// Direct-call targets of this module (address, generated function).
-pub(crate) mod oc698_callee {
-    use super::Callee;
-    use super::ee;
+// --- Guest functions still register-level (called through `gcall`). ---------------------------
 
-    /// `sceSifSendCmd` (`0x004261b0`).
-    pub(crate) const OC698_SCE_SIF_SEND_CMD: Callee = Callee {
-        addr: 0x004261b0,
-        f: ee::s15::f_004261b0,
-    };
+/// `sceSifRpc_GetPacket(state)`: a free packet of the RPC state, or 0.
+pub(crate) const RPC_GET_PACKET: u32 = 0x0042_65d0;
+/// `sceSifRpc_FreePacket(packet)`.
+pub(crate) const RPC_FREE_PACKET: u32 = 0x0042_6678;
+/// `sceSifSendCmd(cid, packet, psize, src, dest, size)`: 0 when the send failed.
+pub(crate) const SEND_CMD: u32 = 0x0042_61b0;
+/// `sceSifWriteBackDCache(addr, size)`.
+pub(crate) const WRITE_BACK_DCACHE: u32 = 0x0042_6358;
 
-    /// `sceSifRpc_FreePacket` (`0x00426678`).
-    pub(crate) const OC698_SCE_SIF_RPC_FREE_PACKET: Callee = Callee {
-        addr: 0x00426678,
-        f: ee::s15::f_00426678,
-    };
+// --- Guest data and named offsets. -------------------------------------------------------------
 
-    /// `sceSifRpc_GetPacket` (`0x004265d0`).
-    pub(crate) const OC698_SCE_SIF_RPC_GET_PACKET: Callee = Callee {
-        addr: 0x004265d0,
-        f: ee::s15::f_004265d0,
-    };
+/// The RPC state `sceSifRpc_GetPacket` takes its packets from.
+const SIF_RPC_STATE: u32 = 0x0052_d680;
 
-    /// `CreateSema` (`0x00423da0`).
-    pub(crate) const OC698_CREATE_SEMA: Callee = Callee {
-        addr: 0x00423da0,
-        f: ee::s15::f_00423da0,
-    };
+/// The bind and call request commands.
+const CMD_BIND: u32 = 0x8000_0009;
+const CMD_CALL: u32 = 0x8000_000a;
+/// The size of a request packet.
+const PACKET_SIZE: u32 = 0x40;
 
-    /// `DeleteSema` (`0x00423db0`).
-    pub(crate) const OC698_DELETE_SEMA: Callee = Callee {
-        addr: 0x00423db0,
-        f: ee::s15::f_00423db0,
-    };
+/// Mode bit 0: do not wait for the reply.
+const MODE_NOWAIT: u32 = 0x1;
+/// Mode bit 1: do not write the data cache back over the buffers.
+const MODE_NOWBDC: u32 = 0x2;
 
-    /// `WaitSema` (`0x00423de0`).
-    pub(crate) const OC698_WAIT_SEMA: Callee = Callee {
-        addr: 0x00423de0,
-        f: ee::s15::f_00423de0,
-    };
+// Request packet words (`SifRpcBindPkt_t` / `SifRpcCallPkt_t`).
+/// `rec_id`: bit 0 set while the packet is in use.
+pub(crate) const P_FLAGS: u32 = 0x10;
+/// `pkt_addr`: the packet's own address.
+const P_SELF: u32 = 0x14;
+/// `rpc_id`: the packet's serial number.
+pub(crate) const P_SERIAL: u32 = 0x18;
+/// `client`.
+pub(crate) const P_CLIENT: u32 = 0x1c;
+/// `sid` of a bind, `rpc_number` of a call.
+const P_RPC: u32 = 0x20;
+/// `send_size`.
+const P_SSIZE: u32 = 0x24;
+/// `receive`.
+const P_RECV: u32 = 0x28;
+/// `rec_size`.
+const P_RSIZE: u32 = 0x2c;
+/// `rmode`: the reply handler runs (1) or the call is fire-and-forget (0).
+const P_RMODE: u32 = 0x30;
+/// `server`.
+const P_SERVER: u32 = 0x34;
 
-    /// `sceSifWriteBackDCache` (`0x00426358`).
-    pub(crate) const OC698_SCE_SIF_WRITE_BACK_DCACHE: Callee = Callee {
-        addr: 0x00426358,
-        f: ee::s15::f_00426358,
-    };
+fn rd32(c: &mut Cpu, a: u32) -> u32 {
+    c.bus.read32(a)
 }
 
-/// `int sceSifBindRpc(client *cd, int sid, int mode)` (0x426b48): bind a client to
-/// a server. Takes a packet from the pool (0x52d680; -1 when none), fills it with
-/// the bind request (cid 0x80000009), and sends it. Synchronous mode (bit 0
-/// clear) makes a completion sema, waits for the reply and deletes the sema
-/// (-3: CreateSema failed, packet freed; -2: send failed). Returns 0 on success.
-pub fn sce_sif_bind_rpc(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_426c6c: {
-            c.cycles += 17;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0x70));
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x30), c.g[S1][0]);
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x50), c.g[S3][0]);
-            c.g[S1][0] = c.g[A0][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x40), c.g[S2][0]);
-            c.g[A0][0] = 0x530000;
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[S0][0]);
-            c.g[S3][0] = c.g[A1][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x60), c.g[RA][0]);
-            c.g[S2][0] = c.g[A2][0];
-            c.sw((c.g[S1][0] as u32).wrapping_add(0x10), 0u64);
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x2980));
-            c.g[RA][0] = sx(0x00426b80);
-            c.sw((c.g[S1][0] as u32).wrapping_add(0x24), 0u64);
-            oc698_callee::OC698_SCE_SIF_RPC_GET_PACKET.call(c, 0x00426b80)?;
-            c.g[S0][0] = c.g[V0][0];
-            let t = c.g[S0][0] == 0u64;
-            c.g[V0][0] = 0xffffffffffffffff;
-            if t {
-                break 'b_426c6c;
+fn wr32(c: &mut Cpu, a: u32, v: u32) {
+    c.bus.write32(a, v)
+}
+
+/// The wait for the reply, as far as it can be: the reply handler (`sceSifRpc_RequestEnd`)
+/// clears the client's packet word when it has run. A reply that has not come cannot come
+/// while this function holds the machine.
+fn reply_arrived(c: &mut Cpu, client: u32, pc: u32, what: &str) {
+    if rd32(c, client.wrapping_add(C_PACKET)) != 0 {
+        (c.hooks.fatal)(c, pc, what);
+    }
+}
+
+/// `int sceSifBindRpc(client *cd, int sid, int mode)` (0x426b48) when the machine does not
+/// answer the bind: clears the client's command and server words, takes a packet from the RPC
+/// state (-1 when none), fills it with the bind request (the server `sid`, the client) and
+/// sends command 0x80000009 (-2 when the send fails: the packet is freed). Synchronous mode
+/// (bit 0 clear) then expects the reply to have arrived. Returns 0.
+pub fn bind_rpc_packets(c: &mut Cpu, client: u32, server: u32, mode: u32) -> R<i32> {
+    wr32(c, client.wrapping_add(C_COMMAND), 0);
+    wr32(c, client.wrapping_add(C_SERVE), 0);
+    let pkt = gcall(c, RPC_GET_PACKET, [SIF_RPC_STATE])?;
+    if pkt == 0 {
+        return Ok(-1);
+    }
+    let serial = rd32(c, pkt.wrapping_add(P_SERIAL));
+    wr32(c, client.wrapping_add(C_PACKET), pkt);
+    wr32(c, client.wrapping_add(C_SERIAL), serial);
+    wr32(c, pkt.wrapping_add(P_RPC), server);
+    wr32(c, pkt.wrapping_add(P_SELF), pkt);
+    wr32(c, pkt.wrapping_add(P_CLIENT), client);
+    wr32(c, client.wrapping_add(C_SEMA), NO_SEMA);
+    if gcall(c, SEND_CMD, [CMD_BIND, pkt, PACKET_SIZE, 0, 0, 0])? == 0 {
+        gcall(c, RPC_FREE_PACKET, [pkt])?;
+        return Ok(-2);
+    }
+    if mode & MODE_NOWAIT == 0 {
+        reply_arrived(
+            c,
+            client,
+            0x0042_6c18,
+            "sceSifBindRpc: no reply to the bind packet (waited on a semaphore)",
+        );
+    }
+    Ok(0)
+}
+
+/// `int sceSifCallRpc(client *cd, int fno, int mode, void *send, int ssize, void *recv,
+/// int rsize, void (*end)(void *), void *end_param)` (0x426d18) when the machine does not run
+/// the call: takes a packet from the RPC state (-1 when none), fills the client (end function
+/// and parameter, the packet and its serial) and the packet (function, sizes, receive buffer,
+/// client, server), writes the data cache back over the send and receive buffers unless mode
+/// bit 1 is set (once, over the larger size, when they are the same buffer), and sends command
+/// 0x8000000a with the send buffer for the server's buffer (-2 when the send fails: the packet
+/// is freed). A fire-and-forget call (mode bit 0) without an end function asks for no reply;
+/// synchronous mode then expects the reply to have arrived. Returns 0.
+#[allow(clippy::too_many_arguments)]
+pub fn call_rpc_packets(
+    c: &mut Cpu,
+    client: u32,
+    fno: u32,
+    mode: u32,
+    send: u32,
+    ssize: u32,
+    recv: u32,
+    rsize: u32,
+    end_function: u32,
+    end_param: u32,
+) -> R<i32> {
+    let pkt = gcall(c, RPC_GET_PACKET, [SIF_RPC_STATE])?;
+    if pkt == 0 {
+        return Ok(-1);
+    }
+    let serial = rd32(c, pkt.wrapping_add(P_SERIAL));
+    wr32(c, client.wrapping_add(C_END_PARAM), end_param);
+    wr32(c, client.wrapping_add(C_PACKET), pkt);
+    wr32(c, client.wrapping_add(C_SERIAL), serial);
+    wr32(c, client.wrapping_add(C_END_FUNC), end_function);
+    wr32(c, pkt.wrapping_add(P_RPC), fno);
+    wr32(c, pkt.wrapping_add(P_SSIZE), ssize);
+    wr32(c, pkt.wrapping_add(P_RECV), recv);
+    wr32(c, pkt.wrapping_add(P_RSIZE), rsize);
+    wr32(c, pkt.wrapping_add(P_SELF), pkt);
+    let server = rd32(c, client.wrapping_add(C_SERVE));
+    wr32(c, pkt.wrapping_add(P_CLIENT), client);
+    wr32(c, pkt.wrapping_add(P_SERVER), server);
+    if mode & MODE_NOWBDC == 0 {
+        if send == recv {
+            let size = if (ssize as i32) < (rsize as i32) {
+                rsize
             } else {
-                'b_426c30: {
-                    c.cycles += 8;
-                    c.g[V0][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x18));
-                    c.g[V1][0] = c.g[S2][0] & 0x1;
-                    c.sw(c.g[S1][0] as u32, c.g[S0][0]);
-                    c.sw((c.g[S1][0] as u32).wrapping_add(0x4), c.g[V0][0]);
-                    c.sw((c.g[S0][0] as u32).wrapping_add(0x20), c.g[S3][0]);
-                    c.sw((c.g[S0][0] as u32).wrapping_add(0x14), c.g[S0][0]);
-                    let t = c.g[V1][0] != 0u64;
-                    c.sw((c.g[S0][0] as u32).wrapping_add(0x1c), c.g[S1][0]);
-                    if t {
-                        break 'b_426c30;
-                    } else {
-                        'b_426bd8: {
-                            c.cycles += 7;
-                            c.g[V0][0] = 0x1;
-                            c.sw((c.g[SP][0] as u32).wrapping_add(0x8), 0u64);
-                            c.sw((c.g[SP][0] as u32).wrapping_add(0x4), c.g[V0][0]);
-                            c.g[RA][0] = sx(0x00426bc0);
-                            c.g[A0][0] = c.g[SP][0];
-                            oc698_callee::OC698_CREATE_SEMA.call(c, 0x00426bc0)?;
-                            let t = (c.g[V0][0] as i64) >= 0;
-                            c.sw((c.g[S1][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-                            if t {
-                                break 'b_426bd8;
-                            } else {
-                                c.cycles += 4;
-                                c.g[RA][0] = sx(0x00426bd0);
-                                c.g[A0][0] = c.g[S0][0];
-                                oc698_callee::OC698_SCE_SIF_RPC_FREE_PACKET.call(c, 0x00426bd0)?;
-                                let t = true;
-                                c.g[V0][0] = 0xfffffffffffffffd;
-                                if t {
-                                    break 'b_426c6c;
-                                } else {
-                                    break 'b_426bd8;
-                                }
-                            }
-                        }
-                        'b_426c18: {
-                            c.cycles += 10;
-                            c.g[A0][0] = 0xffffffff80000000;
-                            c.g[A1][0] = c.g[S0][0];
-                            c.g[A0][0] |= 0x9;
-                            c.g[A2][0] = 0x40;
-                            c.g[A3][0] = 0u64;
-                            c.g[T0][0] = 0u64;
-                            c.g[RA][0] = sx(0x00426bf8);
-                            c.g[T1][0] = 0u64;
-                            oc698_callee::OC698_SCE_SIF_SEND_CMD.call(c, 0x00426bf8)?;
-                            let t = c.g[V0][0] != 0u64;
-                            if t {
-                                break 'b_426c18;
-                            } else {
-                                c.cycles += 6;
-                                c.g[RA][0] = sx(0x00426c08);
-                                c.g[A0][0] = c.g[S0][0];
-                                oc698_callee::OC698_SCE_SIF_RPC_FREE_PACKET.call(c, 0x00426c08)?;
-                                c.g[RA][0] = sx(0x00426c10);
-                                c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
-                                oc698_callee::OC698_DELETE_SEMA.call(c, 0x00426c10)?;
-                                let t = true;
-                                c.g[V0][0] = 0xfffffffffffffffe;
-                                if t {
-                                    break 'b_426c6c;
-                                } else {
-                                    break 'b_426c18;
-                                }
-                            }
-                        }
-                        c.cycles += 6;
-                        c.g[RA][0] = sx(0x00426c20);
-                        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
-                        oc698_callee::OC698_WAIT_SEMA.call(c, 0x00426c20)?;
-                        c.g[RA][0] = sx(0x00426c28);
-                        c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
-                        oc698_callee::OC698_DELETE_SEMA.call(c, 0x00426c28)?;
-                        let t = true;
-                        c.g[V0][0] = 0u64;
-                        if t {
-                            break 'b_426c6c;
-                        } else {
-                            break 'b_426c30;
-                        }
-                    }
-                }
-                c.cycles += 12;
-                c.g[V0][0] = 0xffffffffffffffff;
-                c.g[A0][0] = 0xffffffff80000000;
-                c.sw((c.g[S1][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-                c.g[A0][0] |= 0x9;
-                c.g[A1][0] = c.g[S0][0];
-                c.g[A2][0] = 0x40;
-                c.g[A3][0] = 0u64;
-                c.g[T0][0] = 0u64;
-                c.g[RA][0] = sx(0x00426c58);
-                c.g[T1][0] = 0u64;
-                oc698_callee::OC698_SCE_SIF_SEND_CMD.call(c, 0x00426c58)?;
-                let t = c.g[V0][0] != 0u64;
-                c.g[V0][0] = 0u64;
-                if t {
-                    break 'b_426c6c;
-                } else {
-                    c.cycles += 3;
-                    c.g[RA][0] = sx(0x00426c68);
-                    c.g[A0][0] = c.g[S0][0];
-                    oc698_callee::OC698_SCE_SIF_RPC_FREE_PACKET.call(c, 0x00426c68)?;
-                    c.g[V0][0] = 0xfffffffffffffffe;
-                    break 'b_426c6c;
-                }
-            }
-        }
-        c.cycles += 7;
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x60));
-        c.g[S3][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x50));
-        c.g[S2][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x40));
-        c.g[S1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.g[S0][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0x70));
-        c.pc = t;
-        Ok(())
-    })
-}
-
-/// `int sceSifCallRpc(client *cd, int fno, int mode, void *send, int ssize,
-/// void *recv, int rsize, void (*end)(void *), void *end_param)` (0x426d18): call
-/// a bound RPC server function. Fills a packet (cid 0x8000000a), writes back the
-/// data cache for the send/receive buffers unless mode bit 1 (no write-back), and
-/// sends it. Synchronous mode (bit 0 clear) makes a completion sema, waits and
-/// deletes it. Returns 0, -1 (no packet), -2 (send failed) or -3 (no sema).
-pub fn sce_sif_call_rpc(c: &mut Cpu) {
-    guest(c, |c| {
-        'b_426ed4: {
-            c.cycles += 25;
-            c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_sub(0xc0));
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x30), c.g[S1][0]);
-            c.g[S1][0] = c.g[A0][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0xa0), c.g[FP][0]);
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x90), c.g[S7][0]);
-            c.g[A0][0] = 0x530000;
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x80), c.g[S6][0]);
-            c.g[FP][0] = c.g[A2][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x70), c.g[S5][0]);
-            c.g[S6][0] = c.g[A1][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x60), c.g[S4][0]);
-            c.g[S5][0] = c.g[A3][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x50), c.g[S3][0]);
-            c.g[S4][0] = c.g[T1][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x40), c.g[S2][0]);
-            c.g[S3][0] = c.g[T2][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0x20), c.g[S0][0]);
-            c.g[S2][0] = c.g[T0][0];
-            c.sd((c.g[SP][0] as u32).wrapping_add(0xb0), c.g[RA][0]);
-            c.g[S7][0] = c.g[T3][0];
-            c.g[RA][0] = sx(0x00426d70);
-            c.g[A0][0] = sx((c.g[A0][0] as u32).wrapping_sub(0x2980));
-            oc698_callee::OC698_SCE_SIF_RPC_GET_PACKET.call(c, 0x00426d70)?;
-            c.g[S0][0] = c.g[V0][0];
-            let t = c.g[S0][0] == 0u64;
-            c.g[V0][0] = 0xffffffffffffffff;
-            if t {
-                break 'b_426ed4;
-            } else {
-                'b_426e00: {
-                    'b_426dfc: {
-                        c.cycles += 16;
-                        c.g[V0][0] = c.lw((c.g[SP][0] as u32).wrapping_add(0xc0));
-                        c.g[A0][0] = c.g[FP][0] & 0x2;
-                        c.g[V1][0] = c.lw((c.g[S0][0] as u32).wrapping_add(0x18));
-                        c.sw((c.g[S1][0] as u32).wrapping_add(0x20), c.g[V0][0]);
-                        c.sw(c.g[S1][0] as u32, c.g[S0][0]);
-                        c.sw((c.g[S1][0] as u32).wrapping_add(0x4), c.g[V1][0]);
-                        c.sw((c.g[S1][0] as u32).wrapping_add(0x1c), c.g[S7][0]);
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x20), c.g[S6][0]);
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x24), c.g[S2][0]);
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x28), c.g[S4][0]);
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x2c), c.g[S3][0]);
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x14), c.g[S0][0]);
-                        c.g[V0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x24));
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x1c), c.g[S1][0]);
-                        let t = c.g[A0][0] != 0u64;
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x34), c.g[V0][0]);
-                        if t {
-                            break 'b_426dfc;
-                        } else {
-                            'b_426ddc: {
-                                c.cycles += 2;
-                                let t = c.g[S5][0] != c.g[S4][0];
-                                c.g[V0][0] = ((c.g[S2][0] as i64) < (c.g[S3][0] as i64)) as u64;
-                                if t {
-                                    break 'b_426ddc;
-                                } else {
-                                    c.cycles += 6;
-                                    c.g[A1][0] = c.g[S3][0];
-                                    c.g[A0][0] = c.g[S5][0];
-                                    c.g[RA][0] = sx(0x00426dd4);
-                                    if c.g[V0][0] == 0 {
-                                        c.g[A1][0] = c.g[S2][0];
-                                    }
-                                    oc698_callee::OC698_SCE_SIF_WRITE_BACK_DCACHE
-                                        .call(c, 0x00426dd4)?;
-                                    let t = true;
-                                    c.g[V0][0] = c.g[FP][0] & 0x1;
-                                    if t {
-                                        break 'b_426e00;
-                                    } else {
-                                        break 'b_426ddc;
-                                    }
-                                }
-                            }
-                            'b_426dec: {
-                                c.cycles += 2;
-                                let t = (c.g[S2][0] as i64) <= 0;
-                                c.g[A0][0] = c.g[S5][0];
-                                if t {
-                                    break 'b_426dec;
-                                } else {
-                                    c.cycles += 2;
-                                    c.g[RA][0] = sx(0x00426dec);
-                                    c.g[A1][0] = c.g[S2][0];
-                                    oc698_callee::OC698_SCE_SIF_WRITE_BACK_DCACHE
-                                        .call(c, 0x00426dec)?;
-                                    break 'b_426dec;
-                                }
-                            }
-                            c.cycles += 2;
-                            let t = (c.g[S3][0] as i64) <= 0;
-                            c.g[A0][0] = c.g[S4][0];
-                            if t {
-                                break 'b_426dfc;
-                            } else {
-                                c.cycles += 2;
-                                c.g[RA][0] = sx(0x00426dfc);
-                                c.g[A1][0] = c.g[S3][0];
-                                oc698_callee::OC698_SCE_SIF_WRITE_BACK_DCACHE
-                                    .call(c, 0x00426dfc)?;
-                                break 'b_426dfc;
-                            }
-                        }
-                    }
-                    c.cycles += 1;
-                    c.g[V0][0] = c.g[FP][0] & 0x1;
-                    break 'b_426e00;
-                }
-                'b_426ec0: {
-                    'b_426eb0: {
-                        'b_426e54: {
-                            c.cycles += 2;
-                            if c.g[V0][0] == 0u64 {
-                                c.g[S3][0] = 0x1;
-                                break 'b_426e54;
-                            } else {
-                                'b_426e1c: {
-                                    'b_426e18: {
-                                        c.cycles += 2;
-                                        let t = c.g[S7][0] != 0u64;
-                                        c.g[V0][0] = 0x1;
-                                        if t {
-                                            break 'b_426e18;
-                                        } else {
-                                            c.cycles += 2;
-                                            let t = true;
-                                            c.sw((c.g[S0][0] as u32).wrapping_add(0x30), 0u64);
-                                            if t {
-                                                break 'b_426e1c;
-                                            } else {
-                                                break 'b_426e18;
-                                            }
-                                        }
-                                    }
-                                    c.cycles += 1;
-                                    c.sw((c.g[S0][0] as u32).wrapping_add(0x30), c.g[V0][0]);
-                                    break 'b_426e1c;
-                                }
-                                c.cycles += 12;
-                                c.g[V0][0] = 0xffffffffffffffff;
-                                c.g[A0][0] = 0xffffffff80000000;
-                                c.g[T0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x14));
-                                c.g[A3][0] = c.g[S5][0];
-                                c.sw((c.g[S1][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-                                c.g[T1][0] = c.g[S2][0];
-                                c.g[A0][0] |= 0xa;
-                                c.g[A1][0] = c.g[S0][0];
-                                c.g[RA][0] = sx(0x00426e44);
-                                c.g[A2][0] = 0x40;
-                                oc698_callee::OC698_SCE_SIF_SEND_CMD.call(c, 0x00426e44)?;
-                                let t = c.g[V0][0] != 0u64;
-                                c.g[V0][0] = 0u64;
-                                if t {
-                                    break 'b_426ed4;
-                                } else {
-                                    c.cycles += 2;
-                                    let t = true;
-                                    if t {
-                                        break 'b_426eb0;
-                                    } else {
-                                        break 'b_426e54;
-                                    }
-                                }
-                            }
-                        }
-                        'b_426e7c: {
-                            c.cycles += 6;
-                            c.sw((c.g[SP][0] as u32).wrapping_add(0x8), 0u64);
-                            c.sw((c.g[SP][0] as u32).wrapping_add(0x4), c.g[S3][0]);
-                            c.g[RA][0] = sx(0x00426e64);
-                            c.g[A0][0] = c.g[SP][0];
-                            oc698_callee::OC698_CREATE_SEMA.call(c, 0x00426e64)?;
-                            let t = (c.g[V0][0] as i64) >= 0;
-                            c.sw((c.g[S1][0] as u32).wrapping_add(0x8), c.g[V0][0]);
-                            if t {
-                                break 'b_426e7c;
-                            } else {
-                                c.cycles += 4;
-                                c.g[RA][0] = sx(0x00426e74);
-                                c.g[A0][0] = c.g[S0][0];
-                                oc698_callee::OC698_SCE_SIF_RPC_FREE_PACKET.call(c, 0x00426e74)?;
-                                let t = true;
-                                c.g[V0][0] = 0xfffffffffffffffd;
-                                if t {
-                                    break 'b_426ed4;
-                                } else {
-                                    break 'b_426e7c;
-                                }
-                            }
-                        }
-                        c.cycles += 11;
-                        c.sw((c.g[S0][0] as u32).wrapping_add(0x30), c.g[S3][0]);
-                        c.g[A0][0] = 0xffffffff80000000;
-                        c.g[A3][0] = c.g[S5][0];
-                        c.g[T1][0] = c.g[S2][0];
-                        c.g[T0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x14));
-                        c.g[A0][0] |= 0xa;
-                        c.g[A1][0] = c.g[S0][0];
-                        c.g[RA][0] = sx(0x00426ea0);
-                        c.g[A2][0] = 0x40;
-                        oc698_callee::OC698_SCE_SIF_SEND_CMD.call(c, 0x00426ea0)?;
-                        let t = c.g[V0][0] != 0u64;
-                        if t {
-                            break 'b_426ec0;
-                        } else {
-                            c.cycles += 2;
-                            c.g[RA][0] = sx(0x00426eb0);
-                            c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
-                            oc698_callee::OC698_DELETE_SEMA.call(c, 0x00426eb0)?;
-                            break 'b_426eb0;
-                        }
-                    }
-                    c.cycles += 4;
-                    c.g[RA][0] = sx(0x00426eb8);
-                    c.g[A0][0] = c.g[S0][0];
-                    oc698_callee::OC698_SCE_SIF_RPC_FREE_PACKET.call(c, 0x00426eb8)?;
-                    let t = true;
-                    c.g[V0][0] = 0xfffffffffffffffe;
-                    if t {
-                        break 'b_426ed4;
-                    } else {
-                        break 'b_426ec0;
-                    }
-                }
-                c.cycles += 5;
-                c.g[RA][0] = sx(0x00426ec8);
-                c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
-                oc698_callee::OC698_WAIT_SEMA.call(c, 0x00426ec8)?;
-                c.g[RA][0] = sx(0x00426ed0);
-                c.g[A0][0] = c.lw((c.g[S1][0] as u32).wrapping_add(0x8));
-                oc698_callee::OC698_DELETE_SEMA.call(c, 0x00426ed0)?;
-                c.g[V0][0] = 0u64;
-                break 'b_426ed4;
-            }
-        }
-        c.cycles += 12;
-        c.g[RA][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0xb0));
-        c.g[FP][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0xa0));
-        c.g[S7][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x90));
-        c.g[S6][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x80));
-        c.g[S5][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x70));
-        c.g[S4][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x60));
-        c.g[S3][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x50));
-        c.g[S2][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x40));
-        c.g[S1][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x30));
-        c.g[S0][0] = c.ld((c.g[SP][0] as u32).wrapping_add(0x20));
-        let t = c.g[RA][0] as u32;
-        c.g[SP][0] = sx((c.g[SP][0] as u32).wrapping_add(0xc0));
-        c.pc = t;
-        Ok(())
-    })
-}
-
-/// `int sceSifCheckStatRpc(client *cd)` (0x426f08): 1 when the client's packet is
-/// still ours (sequence number `[cd+4] == [pkt+0x18]`) and in use (`[pkt+0x10] & 1`),
-/// else 0.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn sce_sif_check_stat_rpc(c: &mut Cpu) {
-    'b_426f34: {
-        c.cycles += 3;
-        c.g[A1][0] = c.lw(c.g[A0][0] as u32);
-        let t = c.g[A1][0] == 0u64;
-        if t {
-            break 'b_426f34;
+                ssize
+            };
+            gcall(c, WRITE_BACK_DCACHE, [send, size])?;
         } else {
-            c.cycles += 4;
-            c.g[V1][0] = c.lw((c.g[A0][0] as u32).wrapping_add(0x4));
-            c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x18));
-            let t = c.g[V1][0] != c.g[V0][0];
-            if t {
-                break 'b_426f34;
-            } else {
-                c.cycles += 4;
-                c.g[V0][0] = c.lw((c.g[A1][0] as u32).wrapping_add(0x10));
-                c.g[V0][0] &= 0x1;
-                let t = c.g[V0][0] != 0u64;
-                if t {
-                    c.cycles += 2;
-                    let t = c.g[RA][0] as u32;
-                    c.g[V0][0] = 0x1;
-                    c.pc = t;
-                    return;
-                } else {
-                    break 'b_426f34;
-                }
+            if ssize as i32 > 0 {
+                gcall(c, WRITE_BACK_DCACHE, [send, ssize])?;
+            }
+            if rsize as i32 > 0 {
+                gcall(c, WRITE_BACK_DCACHE, [recv, rsize])?;
             }
         }
     }
-    c.cycles += 2;
-    let t = c.g[RA][0] as u32;
-    c.g[V0][0] = 0u64;
-    c.pc = t;
+    let wait = mode & MODE_NOWAIT == 0;
+    wr32(
+        c,
+        pkt.wrapping_add(P_RMODE),
+        (wait || end_function != 0) as u32,
+    );
+    wr32(c, client.wrapping_add(C_SEMA), NO_SEMA);
+    let dest = rd32(c, client.wrapping_add(C_BUFF));
+    if gcall(c, SEND_CMD, [CMD_CALL, pkt, PACKET_SIZE, send, dest, ssize])? == 0 {
+        gcall(c, RPC_FREE_PACKET, [pkt])?;
+        return Ok(-2);
+    }
+    if wait {
+        reply_arrived(
+            c,
+            client,
+            0x0042_6ec0,
+            "sceSifCallRpc: no reply to the call packet (waited on a semaphore)",
+        );
+    }
+    Ok(0)
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-
     use crate::difftest::events::driven;
 
     use crate::difftest::fakes::machine;
 
-    use crate::difftest::{check, halting_at_services};
-
     use crate::difftest::DATA;
 
-    use crate::difftest::GAME_GP;
-    use crate::difftest::Rng;
-    use crate::difftest::elf_image;
     use crate::difftest::put_words;
-    use crate::difftest::scramble;
 
-    /// The SIF RPC packet pool `sceSifCallRpc` and `sceSifBindRpc` take packets
-    /// from (`sceSifRpc_GetPacket`): a counter, the packet array and its length.
-    pub(crate) const SIF_RPC_POOL: u32 = 0x0052_d680;
-
-    /// [`SIF_RPC_POOL`]'s length (0 in a test machine: the calls fail at once).
-    pub(crate) const SIF_RPC_POOL_COUNT: u32 = 0x0052_d688;
-
-    /// The RPC manager's packet pool (`libmrpc_GetPacket`): a counter, the
-    /// packet array and its length.
-    pub(crate) const MRPC_POOL: u32 = 0x0052_8fc0;
-
-    /// Memory-card RPC client block (all `sceMc*` share it); +0x24 is the
-    /// up word (0: every `sceMc*` returns -100).
-    pub(crate) const LIBMC_CLIENT: u32 = 0x0052_71c0;
+    use ssx3_ee as ee;
+    use ssx3_ee_rt::Cpu;
 
     /// Free SIF RPC packet table at 0x52d680 so BIND_RPC and CALL_RPC can
     /// succeed headless: GetPacket reads the packet count at +8 and the
@@ -590,275 +253,6 @@ pub(crate) mod tests {
         } else {
             c.bus.write32(0x0052_d688, 0);
         }
-    }
-
-    /// Client struct for the SIF manager tests (`sceSifMCallRpc` et al.).
-    pub(crate) const SIF_CLIENT: u32 = DATA + 0x100;
-
-    /// Scratch packet used to back crafted `libmrpc_GetPacket` pools.
-    pub(crate) const SIF_PACKET: u32 = DATA + 0x400;
-
-    /// Write `len` bytes of packet slots at `base` (stride 0x40), with
-    /// the used/free flag of slot `i` from `used(i)`.
-    pub(crate) fn packet_slots(c: &mut Cpu, base: u32, len: u32, used: &dyn Fn(u32) -> bool) {
-        for i in 0..len {
-            for w in 0..16 {
-                c.bus.write32(base + i * 0x40 + w * 4, 0);
-            }
-            if used(i) {
-                c.bus.write32(base + i * 0x40 + 0x10, 1);
-            }
-            c.bus.write32(base + i * 0x40 + 0x18, 0x1000 + i);
-        }
-    }
-
-    /// Common fixture: ELF image (format strings, tables), scrambled
-    /// registers, game-like gp, the SIF RPC pool drained (the real
-    /// `sceSifCallRpc` fails fast with -1), the MC client down, and the
-    /// SIF packet pool zeroed. Each test raises what its seeds need.
-    pub(crate) fn mrpc_setup(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
-        let mut r = Rng(0x0040_b6d0 ^ (seed as u64) << 12 ^ salt);
-        elf_image(c);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        c.bus.write32(SIF_RPC_POOL_COUNT, 0);
-        c.bus.write32(LIBMC_CLIENT + 0x24, 0);
-        c.bus.write32(MRPC_POOL, 0);
-        c.bus.write32(MRPC_POOL + 4, 0);
-        c.bus.write32(MRPC_POOL + 8, 0);
-        r
-    }
-
-    /// Gate words of this module's fakes (in the machine's RAM).
-    pub(crate) const OC698_WAIT_GATE: u32 = DATA + 0x7200;
-
-    pub(crate) const OC698_DMA_GATE: u32 = DATA + 0x7204;
-
-    pub(crate) const OC698_SEMA_FAIL_GATE: u32 = DATA + 0x7208;
-
-    pub(crate) const OC698_SEMA_FAIL_SKIP: u32 = DATA + 0x720c;
-
-    pub(crate) const OC698_GETREG_GATE: u32 = DATA + 0x7210;
-
-    pub(crate) const OC698_GETREG_VALUE: u32 = DATA + 0x7214;
-
-    pub(crate) const OC698_GATE_MAGIC: u32 = 0x4f43_3639;
-
-    /// `WaitSema` with its gate set: the sema is already signalled (the IOP
-    /// answered at once), so the wait returns its id without blocking.
-    pub(crate) fn oc698_fake_wait_sema(c: &mut Cpu) {
-        if c.bus.read32(OC698_WAIT_GATE) != OC698_GATE_MAGIC {
-            return crate::difftest::fakes::fall_back(
-                c,
-                crate::difftest::fakes::prev_cell(oc698_fake_wait_sema),
-                ee::s15::f_00423de0__generated,
-            );
-        }
-        c.g[V0][0] = sx(c.g[A0][0] as u32);
-        c.cycles += 4;
-        crate::abi::ret(c);
-    }
-
-    /// `sceSifSetDma` with its gate set: the DMA queue is full, so it returns
-    /// 0 and nothing is sent.
-    pub(crate) fn oc698_fake_set_dma(c: &mut Cpu) {
-        if c.bus.read32(OC698_DMA_GATE) != OC698_GATE_MAGIC {
-            return crate::difftest::fakes::fall_back(
-                c,
-                crate::difftest::fakes::prev_cell(oc698_fake_set_dma),
-                ee::s15::f_00424160__generated,
-            );
-        }
-        c.g[V0][0] = 0;
-        c.cycles += 4;
-        crate::abi::ret(c);
-    }
-
-    /// Run on the main guest thread (a test machine has none), so the kernel
-    /// calls that reschedule (`DeleteSema`) come back to the caller.
-    pub(crate) fn oc698_on_thread(c: &mut Cpu) {
-        let saved = (c.pc, c.g[A0], c.g[A1], c.g[RA]);
-        ssx3_ps2::kernel::start_main_thread(c, saved.0, 0, 0);
-        (c.pc, c.g[A0], c.g[A1], c.g[RA]) = saved;
-    }
-
-    /// Hook both fakes, open the gate at `gate`, and run on the main guest
-    /// thread.
-    pub(crate) fn oc698_answered_on_thread(c: &mut Cpu, gate: u32) {
-        crate::difftest::fakes::hook(
-            std::ptr::addr_of_mut!(ee::s15::OVERRIDE_00423DE0),
-            oc698_fake_wait_sema,
-            crate::difftest::fakes::prev_cell(oc698_fake_wait_sema),
-        );
-        crate::difftest::fakes::hook(
-            std::ptr::addr_of_mut!(ee::s15::OVERRIDE_00424160),
-            oc698_fake_set_dma,
-            crate::difftest::fakes::prev_cell(oc698_fake_set_dma),
-        );
-        c.bus.write32(gate, OC698_GATE_MAGIC);
-        oc698_on_thread(c);
-    }
-
-    /// The syscall hook with its gates set: after `OC698_SEMA_FAIL_SKIP` more
-    /// `CreateSema` calls (syscall 0x40), one fails with -1; `sceSifGetReg`
-    /// (syscall 0x7a) returns the word at `OC698_GETREG_VALUE`; every other
-    /// syscall goes to the machine's hook.
-    pub(crate) fn oc698_syscall(c: &mut Cpu, at: u32) {
-        if c.bus.read32(OC698_SEMA_FAIL_GATE) == OC698_GATE_MAGIC && c.g[V1][0] as u32 == 0x40 {
-            let skip = c.bus.read32(OC698_SEMA_FAIL_SKIP);
-            c.bus.write32(OC698_SEMA_FAIL_SKIP, skip.wrapping_sub(1));
-            if skip == 0 {
-                c.g[V0][0] = u64::MAX;
-                return;
-            }
-        }
-        if c.bus.read32(OC698_GETREG_GATE) == OC698_GATE_MAGIC && c.g[V1][0] as u32 == 0x7a {
-            c.g[V0][0] = sx(c.bus.read32(OC698_GETREG_VALUE));
-            return;
-        }
-        (ssx3_ps2::platform::HOOKS.syscall)(c, at)
-    }
-
-    /// Make the `CreateSema` after `skip` successful ones fail, on the main
-    /// guest thread.
-    pub(crate) fn oc698_create_sema_fails_after(c: &mut Cpu, skip: u32) {
-        c.hooks.syscall = oc698_syscall;
-        c.bus.write32(OC698_SEMA_FAIL_GATE, OC698_GATE_MAGIC);
-        c.bus.write32(OC698_SEMA_FAIL_SKIP, skip);
-        oc698_on_thread(c);
-    }
-
-    /// One free packet in the SIF RPC pool (`{total, packets, count}`).
-    pub(crate) fn oc698_one_free_packet(c: &mut Cpu, total: u32) {
-        c.bus.write32(SIF_RPC_POOL, total);
-        c.bus.write32(SIF_RPC_POOL + 4, SIF_PACKET);
-        c.bus.write32(SIF_RPC_POOL_COUNT, 1);
-        packet_slots(c, SIF_PACKET, 1, &|_| false);
-    }
-
-    /// Zero the client struct at `SIF_CLIENT`.
-    pub(crate) fn oc698_clear_client(c: &mut Cpu) {
-        for i in 0..16 {
-            c.bus.write32(SIF_CLIENT + i * 4, 0);
-        }
-    }
-
-    driven!(oc698_write_back_gen_driven, ee::s15::f_00426358__generated);
-
-    driven!(oc698_get_packet_gen_driven, ee::s15::f_004265d0__generated);
-
-    /// Bind: no packet (-1); a free packet, in synchronous mode (sema made;
-    /// the wait blocks with no IOP answering, or on the guest thread returns
-    /// at once (the IOP answered: 0), or the send fails (-2)) and in
-    /// asynchronous mode (mode bit 0: no sema, send only); the sema's
-    /// `CreateSema` failing (-3, the packet freed).
-    #[test]
-    fn sce_sif_bind_rpc_matches() {
-        check(
-            |c| halting_at_services(c, ee::s15::f_00426b48__generated),
-            sce_sif_bind_rpc,
-            192,
-            &|c, seed| {
-                mrpc_setup(c, seed, 0x0042_6b48);
-                c.pc = 0x0042_6b48;
-                oc698_clear_client(c);
-                c.g[A0][0] = SIF_CLIENT as u64;
-                c.g[A1][0] = 0x2222;
-                c.g[A2][0] = (seed / 4 % 2) as u64;
-                if seed % 4 != 0 {
-                    oc698_one_free_packet(c, seed % 2);
-                    match seed / 8 % 3 {
-                        1 => oc698_answered_on_thread(c, OC698_WAIT_GATE),
-                        2 => oc698_answered_on_thread(c, OC698_DMA_GATE),
-                        _ => {}
-                    }
-                } else {
-                    oc698_on_thread(c);
-                }
-                if seed >= 120 {
-                    oc698_create_sema_fails_after(c, 0);
-                }
-            },
-        );
-    }
-
-    /// Call: no packet (-1); a free packet with write-back of the send and
-    /// receive buffers (distinct or the same buffer, sizes zero or not) or
-    /// none (mode bit 1); synchronous (sema, wait, delete) and asynchronous
-    /// (mode bit 0, with or without an end callback) sends; the send failing
-    /// (-2) and `CreateSema` failing (-3).
-    #[test]
-    fn sce_sif_call_rpc_matches() {
-        check(
-            |c| halting_at_services(c, ee::s15::f_00426d18__generated),
-            sce_sif_call_rpc,
-            384,
-            &|c, seed| {
-                mrpc_setup(c, seed, 0x0042_6d18);
-                c.pc = 0x0042_6d18;
-                oc698_clear_client(c);
-                c.bus.write32(SIF_CLIENT + 0x14, (DATA + 0x80) as u32);
-                c.g[A0][0] = SIF_CLIENT as u64;
-                c.g[A1][0] = 0x77;
-                c.g[A2][0] = (seed % 4) as u64;
-                // Ninth argument (end_param) on the caller's stack.
-                c.bus.write32(crate::difftest::SP, (DATA + 0x300) as u32);
-                let (send, recv) = [
-                    (DATA + 0x1400, DATA + 0x1500),
-                    (DATA + 0x1440, DATA + 0x1440),
-                    (DATA + 0x1400, DATA + 0x1500),
-                    (DATA + 0x1480, DATA + 0x1480),
-                ][(seed / 4 % 4) as usize];
-                let (ssize, rsize) = [
-                    (0x80u32, 0x40u32),
-                    (0x40, 0x80),
-                    (0, 0),
-                    (0x80, 0),
-                    (0, 0x40),
-                ][(seed / 16 % 5) as usize];
-                c.g[A3][0] = send as u64;
-                c.g[T0][0] = ssize as u64;
-                c.g[T1][0] = recv as u64;
-                c.g[T2][0] = rsize as u64;
-                c.g[T3][0] = (seed / 80 % 2 * 0x0041_2345) as u64;
-                if seed / 2 % 3 != 0 {
-                    oc698_one_free_packet(c, seed / 80 % 2);
-                    match seed / 240 + seed / 8 % 3 {
-                        1 => oc698_answered_on_thread(c, OC698_WAIT_GATE),
-                        2 => oc698_answered_on_thread(c, OC698_DMA_GATE),
-                        3 => oc698_create_sema_fails_after(c, 0),
-                        _ => {}
-                    }
-                }
-            },
-        );
-    }
-
-    /// No packet, another call's packet (sequence mismatch), a matching
-    /// packet not in use, and a matching packet in use.
-    #[test]
-    fn sce_sif_check_stat_rpc_matches() {
-        check(
-            ee::s15::f_00426f08__generated,
-            sce_sif_check_stat_rpc,
-            120,
-            &|c, seed| {
-                let mut r = mrpc_setup(c, seed, 0x0042_6f08);
-                c.pc = 0x0042_6f08;
-                oc698_clear_client(c);
-                let seq = r.next_u32();
-                c.bus
-                    .write32(SIF_CLIENT, if seed % 4 == 0 { 0 } else { SIF_PACKET });
-                c.bus
-                    .write32(SIF_CLIENT + 4, if seed % 4 == 1 { seq ^ 1 } else { seq });
-                c.bus.write32(SIF_PACKET + 0x18, seq);
-                c.bus.write32(
-                    SIF_PACKET + 0x10,
-                    r.next_u32() & !1 | (seed % 4 == 3) as u32,
-                );
-                c.g[A0][0] = SIF_CLIENT as u64;
-            },
-        );
     }
 
     /// fs semaphore word (-1 until `sceFs_SemaInit` creates it).

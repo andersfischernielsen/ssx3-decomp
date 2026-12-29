@@ -14,9 +14,9 @@
 //! The get-up start does its pose maths on the VU0 lane functions in the old operation order:
 //! `vqmul` (the quaternion product), `vrot` (`v + 2 w (q x v) + 2 q x (q x v)`, built from
 //! `vcross`) and the lane adds, subtracts and scales; the sampled pose and the result handed to
-//! `AnimController_TransformRoots` live in a scratch frame of the old body's size (0x1a0 bytes:
-//! the sampler writes `+0`, `RiderModel_SamplePartTransform` writes the pose at `+0x50` and
-//! reads `+0`, the roots call reads the position/rotation pair at `+0xc0`). The FPU parts
+//! `AnimController_TransformRoots` live in lent guest memory (`scratch::lend`, 0x90 bytes: the
+//! sampler writes `+0`, `RiderModel_SamplePartTransform` writes the pose at `+0x50` and reads
+//! `+0`, the roots call reads the position/rotation pair at `+0x70`). The FPU parts
 //! (stick scales, clamps, slew targets) go through `FpuF32`.
 //!
 //! The float arguments the old bodies leave in `f12`/`f13` for their callees are set where the
@@ -38,7 +38,7 @@ use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::anim_model::read_model;
@@ -252,8 +252,6 @@ fn conjugate(q: V4) -> V4 {
     [neg(q[0]), neg(q[1]), neg(q[2]), q[3]]
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the buffers
-/// the register-level callees fill and read); `sp` is put back.
 /// The press state (0 start, 1 press, 2 phase 2, 3 end).
 fn press_state(c: &mut Cpu, this: u32) -> u32 {
     read_board_press_control(c, this, |p| p.state as u32)
@@ -263,14 +261,12 @@ fn set_press_state(c: &mut Cpu, this: u32, state: u32) {
     with_board_press_control(c, this, |p| p.state = state as i32);
 }
 
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
+/// The guest memory `StartGetUp` lends its callees: the sampled pose at 0 (0x50 bytes, as the old
+/// frame gave it), the model part's position and rotation at `GET_UP_PART` (filled by the model)
+/// and the inverse pose for the roots transform at `GET_UP_ROOTS` (read by it).
+const GET_UP_PART: u32 = 0x50;
+const GET_UP_ROOTS: u32 = 0x70;
+const GET_UP_LEND: u32 = 0x90;
 
 // --- RiderWipeoutSub_StartGetUp. ----------------------------------------------------------------
 
@@ -280,7 +276,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// animation's offset, rebuild the world matrix, hand the inverse-anchored pose to the roots
 /// transform and play the animation (`f12 = -1.0`).
 pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0x1a0, |c, buf| {
+    ssx3_game_base::scratch::lend(c, GET_UP_LEND, |c, buf| -> R<()> {
         c.f[12] = 0;
         let rider = vbase(c, this.wrapping_add(WIPEOUT_RIDER));
         let flag = read_rider(c, rider, |x| x.use_root_pose_override as u32);
@@ -294,7 +290,7 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
         gcall(
             c,
             MODEL_SAMPLE_PART,
-            [buf.wrapping_add(0x50), model, buf, 0],
+            [buf.wrapping_add(GET_UP_PART), model, buf, 0],
         )?;
 
         // The sampled pose (position quadword, rotation quadword) against the model's node.
@@ -312,12 +308,12 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
             );
             return Ok(());
         };
-        let pos = rdq(c, buf.wrapping_add(0x50));
+        let pos = rdq(c, buf.wrapping_add(GET_UP_PART));
         let q = [
-            rd32(c, buf.wrapping_add(0x60)),
-            rd32(c, buf.wrapping_add(0x64)),
-            rd32(c, buf.wrapping_add(0x68)),
-            rd32(c, buf.wrapping_add(0x6c)),
+            rd32(c, buf.wrapping_add(GET_UP_PART + 0x10)),
+            rd32(c, buf.wrapping_add(GET_UP_PART + 0x14)),
+            rd32(c, buf.wrapping_add(GET_UP_PART + 0x18)),
+            rd32(c, buf.wrapping_add(GET_UP_PART + 0x1c)),
         ];
         // The node vector scaled by the model's scale quadword (FPU products).
         let model_scale = read_model(c, model, |m| m.scale);
@@ -350,14 +346,14 @@ pub fn rider_wipeout_sub_start_get_up(c: &mut Cpu, this: u32) -> R<()> {
         // The inverse of the anchored pose for the roots transform.
         let n = conjugate(u);
         let pos2 = vadd(vscale(vrot(n, vsub(v, k)), minus_one), k);
-        wrq(c, buf.wrapping_add(0xc0), pos2);
-        wrq(c, buf.wrapping_add(0xd0), n);
+        wrq(c, buf.wrapping_add(GET_UP_ROOTS), pos2);
+        wrq(c, buf.wrapping_add(GET_UP_ROOTS + 0x10), n);
         let rider = vbase(c, this.wrapping_add(WIPEOUT_RIDER));
         let anim = read_rider(c, rider, |x| x.rider_anim);
         gcall(
             c,
             ANIM_TRANSFORM_ROOTS,
-            [anim, buf.wrapping_add(0xc0), rider],
+            [anim, buf.wrapping_add(GET_UP_ROOTS), rider],
         )?;
         let rider = vbase(c, this.wrapping_add(WIPEOUT_RIDER));
         c.f[12] = MINUS_ONE_BITS;
@@ -781,6 +777,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
 
     /// The press state's raw offset (the fixtures write raw).
     const PRESS_STATE: u32 = 0x00;
@@ -826,6 +823,8 @@ mod tests {
     const METRIX: u32 = DATA + 0x22e00;
     /// The stack frame of the get-up (the old body's, 0x1a0 bytes below `sp`).
     const FRAME: u32 = crate::difftest::SP - 0x1a0;
+    /// The guest memory the typed get-up lends (`lend(c, GET_UP_LEND, ..)`).
+    const LENT: u32 = (crate::difftest::SP - GET_UP_LEND) & !0xf;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1117,9 +1116,14 @@ mod tests {
                     vector(c, r, ROOTS + 0x10 * i);
                 }
                 vector(c, r, POSE_ORIGIN);
-                // The sampled pose the model call leaves on the stack.
+                // The sampled pose the model call leaves on the stack: in the old frame and the
+                // same words in the typed side's lent buffer.
                 vector(c, r, FRAME + 0x50);
                 vector(c, r, FRAME + 0x60);
+                for k in 0..8 {
+                    let v = c.bus.read32(FRAME + 0x50 + 4 * k);
+                    put32(c, LENT + GET_UP_PART + 4 * k, v);
+                }
                 let w = r.next_u32();
                 put32(c, GAME_GP + GP_SAMPLE_WORD, w);
                 args(c, &[SELF]);

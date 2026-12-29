@@ -10,8 +10,8 @@
 //! The superpipe chase camera's eye, look-at and update, and the post-race chase camera's
 //! constructor are typed as well. Their hidden-return vec4s are Rust values (`V4`): the target's
 //! virtual `GetPos` slot (`+0x8`) and the rider's direction slots (`+0x18`, `+0x20`) are real
-//! boundaries, so each call lends one 16-byte `with_stack` buffer to the slot and reads it back
-//! (the accepted ABI view). `ComputeDesiredEye` and `ComputeLookAt` have owned `*_value` cores
+//! boundaries, so each call lends one 16-byte buffer (`scratch::lend`) to the slot and reads it
+//! back (the accepted ABI view). `ComputeDesiredEye` and `ComputeLookAt` have owned `*_value` cores
 //! the typed `Update` calls directly; their register adapters store the same bytes at `a0`.
 //! `Update` lends its sCamInfo block only to `ChaseCameraAlgorithm_GatherRiderState` (0x162568),
 //! reached by address with the eight tuning floats in `f12..f19`; it never reads the block back.
@@ -25,13 +25,13 @@
 
 use crate::abi::{arg, arg64, set_reg};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::cameratriggerman_4::with_stack;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{read_chase, with_chase};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -154,13 +154,13 @@ fn vnormalize(a: V4) -> V4 {
 }
 
 /// A hidden-return vec4 virtual method of `obj`: `fn(out, obj + delta)` from the slot at
-/// `vtable + slot`. Real boundary: one 16-byte `with_stack` buffer is lent to the slot and read
-/// back (the accepted ABI view of a virtual call).
+/// `vtable + slot`. Real boundary: one 16-byte buffer is lent to the slot (`scratch::lend`) and
+/// read back (the accepted ABI view of a virtual call).
 fn target_slot_vec(c: &mut Cpu, obj: u32, slot: u32) -> R<V4> {
     let vt = rd32(c, obj);
     let delta = c.lh(vt.wrapping_add(slot)) as u32;
     let f = rd32(c, vt.wrapping_add(slot + 4));
-    with_stack(c, 0x10, |c, out| {
+    lend(c, 0x10, |c, out| -> R<V4> {
         gcall(c, f, [out, obj.wrapping_add(delta)])?;
         Ok(rdq(c, out))
     })
@@ -249,35 +249,35 @@ pub fn superpipe_chase_camera_algorithm_compute_look_at(c: &mut Cpu, out: u32, t
 /// look-at is `1.0f` or more away from the eye but farther than `600.0f`, pull the eye back to
 /// `600.0f` from the look-at along their line.
 pub fn superpipe_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    // `sCamInfo` is 0x68 bytes; the register-level gatherer fills it.
-    with_stack(c, 0x70, |c, info| {
-        for i in 0..8 {
-            let v = lit(c, LIT_TUNING_FIRST - 4 * i);
-            c.f[12 + i as usize] = v.0;
-        }
-        gcall(c, GATHER_RIDER_STATE, [this, info])?;
-        let field = lit(c, LIT_ALGORITHM_FIELD_0);
-        with_chase(c, this, |a| a.fov = field.0);
-        let eye = superpipe_chase_camera_algorithm_compute_desired_eye_value(c, this)?;
-        with_chase(c, this, |a| a.position = eye.map(|v| v.0));
-        let look_at = superpipe_chase_camera_algorithm_compute_look_at_value(c, this)?;
-        with_chase(c, this, |a| a.target_pos = look_at.map(|v| v.0));
+    for i in 0..8 {
+        let v = lit(c, LIT_TUNING_FIRST - 4 * i);
+        c.f[12 + i as usize] = v.0;
+    }
+    // `sCamInfo` is 0x68 bytes; the register-level gatherer fills it (lent guest memory).
+    lend(c, 0x70, |c, info| {
+        gcall(c, GATHER_RIDER_STATE, [this, info])
+    })?;
+    let field = lit(c, LIT_ALGORITHM_FIELD_0);
+    with_chase(c, this, |a| a.fov = field.0);
+    let eye = superpipe_chase_camera_algorithm_compute_desired_eye_value(c, this)?;
+    with_chase(c, this, |a| a.position = eye.map(|v| v.0));
+    let look_at = superpipe_chase_camera_algorithm_compute_look_at_value(c, this)?;
+    with_chase(c, this, |a| a.target_pos = look_at.map(|v| v.0));
 
-        let (look_at, eye) = read_chase(c, this, |a| {
-            (a.target_pos.map(VuF32), a.position.map(VuF32))
-        });
-        let d = vsub(look_at, eye);
-        let len = vlength(d);
-        let max = FpuF32(MAX_LOOK_DISTANCE);
-        // Under `1.0f` nothing is stored (the old body only forms a scratch vector).
-        if !len.lt(FpuF32::ONE) && max.lt(len) {
-            let d = vscale(d, VuF32(max.div(len).0));
-            let look_at = read_chase(c, this, |a| a.target_pos.map(VuF32));
-            let eye = vsub(look_at, d);
-            with_chase(c, this, |a| a.position = eye.map(|v| v.0));
-        }
-        Ok(())
-    })
+    let (look_at, eye) = read_chase(c, this, |a| {
+        (a.target_pos.map(VuF32), a.position.map(VuF32))
+    });
+    let d = vsub(look_at, eye);
+    let len = vlength(d);
+    let max = FpuF32(MAX_LOOK_DISTANCE);
+    // Under `1.0f` nothing is stored (the old body only forms a scratch vector).
+    if !len.lt(FpuF32::ONE) && max.lt(len) {
+        let d = vscale(d, VuF32(max.div(len).0));
+        let look_at = read_chase(c, this, |a| a.target_pos.map(VuF32));
+        let eye = vsub(look_at, d);
+        with_chase(c, this, |a| a.position = eye.map(|v| v.0));
+    }
+    Ok(())
 }
 
 /// `Post_Race_1ChaseCameraAlgorithm* Post_Race_1ChaseCameraAlgorithm_ctor(this, rider)`

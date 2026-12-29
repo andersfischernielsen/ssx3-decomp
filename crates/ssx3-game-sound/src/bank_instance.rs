@@ -10,12 +10,13 @@
 //! reads them there. Calls to other game functions go by address.
 //!
 //! The setters are `void` in the game, but the value they leave in `v0` differs by exit and is
-//! kept: each returns it. Left out on purpose: the saved registers, the other scratch registers,
-//! and the stack records of the stream status query and the 3D pan, which are Rust values here.
+//! kept: each returns it. Left out on purpose: the stack frames and their saved registers, the
+//! other scratch registers, and the stack records of the stream status query and the 3D pan,
+//! which are Rust values here.
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::Unwound;
-use crate::guest_call::{call_words, halt, with_stack};
+use crate::guest_call::{call_words, halt};
 use crate::ps2f::FpuF32;
 use crate::sound_state::BankMonitorInstance;
 use crate::ssxaudio::{Pan3D, ssx_audio_system_compute_3d_pan_value};
@@ -217,26 +218,24 @@ fn within(new: u32, last: u32, step: u32) -> bool {
 /// are tested as whole registers. An instance of any other kind counts as ended. The driver is
 /// asked under the sound lock.
 pub fn bank_monitor_instance_is_done(c: &mut Cpu, this: u32) -> R<bool> {
-    with_stack(c, 0x40, |c| {
-        match c.read_object::<BankMonitorInstance, _>(this, |i| i.kind) {
-            KIND_VOICE => {
-                let (done, _) = call_locked(c, this, SND_IS_HANDLE_DONE, &[])?;
-                Ok(done != 0)
-            }
-            KIND_MIDI => {
-                let (status, _) = call_locked(c, this, SNDMIDI_GET_STATUS, &[])?;
-                Ok(status == MIDI_STATUS_STOPPED || (status as i64) < 0)
-            }
-            KIND_STREAM => {
-                call_words(c, SND_LOCK, &[])?;
-                let handle = c.read_object::<BankMonitorInstance, _>(this, |i| i.handle);
-                let request = locked_request_status(c, handle)?;
-                call_words(c, SND_UNLOCK, &[])?;
-                Ok((request.code as i32) < 0 || request.state == STATE_UNKNOWN)
-            }
-            _ => Ok(true),
+    match c.read_object::<BankMonitorInstance, _>(this, |i| i.kind) {
+        KIND_VOICE => {
+            let (done, _) = call_locked(c, this, SND_IS_HANDLE_DONE, &[])?;
+            Ok(done != 0)
         }
-    })
+        KIND_MIDI => {
+            let (status, _) = call_locked(c, this, SNDMIDI_GET_STATUS, &[])?;
+            Ok(status == MIDI_STATUS_STOPPED || (status as i64) < 0)
+        }
+        KIND_STREAM => {
+            call_words(c, SND_LOCK, &[])?;
+            let handle = c.read_object::<BankMonitorInstance, _>(this, |i| i.handle);
+            let request = locked_request_status(c, handle)?;
+            call_words(c, SND_UNLOCK, &[])?;
+            Ok((request.code as i32) < 0 || request.state == STATE_UNKNOWN)
+        }
+        _ => Ok(true),
+    }
 }
 
 /// `int BankMonitorInstance_PollFree(BankMonitorInstance *self)` (0x002abb80): is the instance
@@ -246,18 +245,16 @@ pub fn bank_monitor_instance_is_done(c: &mut Cpu, this: u32) -> R<bool> {
 /// one.
 pub fn bank_monitor_instance_poll_free(c: &mut Cpu, this: u64) -> R<bool> {
     let inst = this as u32;
-    with_stack(c, 0x20, |c| {
-        if c.read_object::<BankMonitorInstance, _>(inst, |i| i.kind) == 0 {
-            return Ok(true);
-        }
-        if c.read_object::<BankMonitorInstance, _>(inst, |i| i.close_on_end) == 0
-            || call_words(c, INSTANCE_IS_DONE, &[this])? == 0
-        {
-            return Ok(false);
-        }
-        call_words(c, INSTANCE_RESET, &[this])?;
-        Ok(true)
-    })
+    if c.read_object::<BankMonitorInstance, _>(inst, |i| i.kind) == 0 {
+        return Ok(true);
+    }
+    if c.read_object::<BankMonitorInstance, _>(inst, |i| i.close_on_end) == 0
+        || call_words(c, INSTANCE_IS_DONE, &[this])? == 0
+    {
+        return Ok(false);
+    }
+    call_words(c, INSTANCE_RESET, &[this])?;
+    Ok(true)
 }
 
 // --- Volume by distance. -----------------------------------------------------------------------
@@ -291,11 +288,9 @@ pub fn bank_monitor_instance_get_falloff_volume(
     distance: FpuF32,
     radius: FpuF32,
 ) -> R<u64> {
-    with_stack(c, 0x10, |c| {
-        c.f[12] = distance.0;
-        c.f[13] = radius.0;
-        call_words(c, CALC_FALLOFF_VOLUME, &[volume])
-    })
+    c.f[12] = distance.0;
+    c.f[13] = radius.0;
+    call_words(c, CALC_FALLOFF_VOLUME, &[volume])
 }
 
 // --- Changes to a playing sound. ---------------------------------------------------------------
@@ -316,12 +311,12 @@ pub fn bank_monitor_instance_set_pan(c: &mut Cpu, this: u32, pan: u64, spread: u
     c.object::<BankMonitorInstance>(this).sent_pan = pan as u32;
     // The callees may leave `v0` alone; the game has the kind it matched in it.
     c.g[V0][0] = u64::from(kind);
-    with_stack(c, 0x40, |c| match kind {
+    match kind {
         KIND_VOICE => Ok(call_locked(c, this, SND_SET_PAN, &[pan, spread])?.1),
         KIND_MIDI => Ok(call_locked(c, this, SNDMIDI_SET_PAN, &[pan])?.1),
         KIND_STREAM => call_stream(c, this, STREAM_BUFFER_SET_PAN, &[pan, spread]),
         _ => Ok(no_back_end(kind)),
-    })
+    }
 }
 
 /// `void BankMonitorInstance_SetPitch(BankMonitorInstance *self, int pitch)` (0x002abe78): limits
@@ -342,12 +337,12 @@ pub fn bank_monitor_instance_set_pitch(c: &mut Cpu, this: u32, pitch: u64) -> R<
     let pitch = u64::from(pitch);
     // The callees may leave `v0` alone; the game has the kind it matched in it.
     c.g[V0][0] = u64::from(kind);
-    with_stack(c, 0x30, |c| match kind {
+    match kind {
         KIND_VOICE => Ok(call_locked(c, this, SND_SET_PITCH, &[pitch])?.1),
         KIND_MIDI => Ok(call_locked(c, this, SNDMIDI_SET_PITCH, &[pitch])?.1),
         KIND_STREAM => call_stream(c, this, STREAM_BUFFER_SET_PITCH, &[pitch]),
         _ => Ok(no_back_end(kind)),
-    })
+    }
 }
 
 /// `void BankMonitorInstance_SetVolume(BankMonitorInstance *self, int volume)` (0x002abf60):
@@ -384,14 +379,14 @@ pub fn bank_monitor_instance_set_volume(c: &mut Cpu, this: u32, volume: u64) -> 
     // The callees may leave `v0` alone (`StreamBuffer_SetBaseVolume` only stores a byte); the game
     // has the result of its last comparison in it.
     c.g[V0][0] = u64::from(first && scaled >= 0);
-    with_stack(c, 0x50, |c| match (kind, stop) {
+    match (kind, stop) {
         (KIND_VOICE, true) => Ok(call_locked(c, this, SND_STOP, &[])?.1),
         (KIND_VOICE, false) => Ok(call_locked(c, this, SND_SET_VOLUME, &[level])?.1),
         (KIND_MIDI, true) => Ok(call_locked(c, this, SNDMIDI_STOP, &[])?.1),
         (KIND_MIDI, false) => Ok(call_locked(c, this, SNDMIDI_SET_VOLUME, &[level])?.1),
         (_, true) => call_stream(c, this, STREAM_BUFFER_STOP, &[]),
         (_, false) => call_stream(c, this, STREAM_BUFFER_SET_BASE_VOLUME, &[level]),
-    })
+    }
 }
 
 // --- The update of each frame. ------------------------------------------------------------------
@@ -405,53 +400,51 @@ pub fn bank_monitor_instance_set_volume(c: &mut Cpu, this: u32, volume: u64) -> 
 /// `v0` that the game leaves.
 pub fn bank_monitor_instance_update_3d(c: &mut Cpu, this: u64, monitor: u64, dt: FpuF32) -> R<u64> {
     let inst = this as u32;
-    with_stack(c, 0x90, |c| {
-        match c.read_object::<BankMonitorInstance, _>(inst, |i| i.kind) {
-            KIND_FREE => return Ok(c.g[V0][0]),
-            KIND_STREAM => {
-                call_words(c, SND_LOCK, &[])?;
-                let handle = c.read_object::<BankMonitorInstance, _>(inst, |i| i.handle);
-                let request = locked_request_status(c, handle)?;
-                call_words(c, SND_UNLOCK, &[])?;
-                if request.code as i32 <= 0 && request.state != STATE_PLAYING {
-                    return Ok(2);
-                }
+    match c.read_object::<BankMonitorInstance, _>(inst, |i| i.kind) {
+        KIND_FREE => return Ok(c.g[V0][0]),
+        KIND_STREAM => {
+            call_words(c, SND_LOCK, &[])?;
+            let handle = c.read_object::<BankMonitorInstance, _>(inst, |i| i.handle);
+            let request = locked_request_status(c, handle)?;
+            call_words(c, SND_UNLOCK, &[])?;
+            if request.code as i32 <= 0 && request.state != STATE_PLAYING {
+                return Ok(2);
             }
-            _ => {}
         }
-        let is_placed = read_audio_base(c, monitor as u32, BANK_MONITOR, |a| {
-            a.bank_monitor_positional_enable
-        }) != 0
-            && c.read_object::<BankMonitorInstance, _>(inst, |i| i.position) != 0;
-        let volume = if is_placed {
-            place(c, this, monitor, dt)?
-        } else {
-            sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.volume))
-        };
+        _ => {}
+    }
+    let is_placed = read_audio_base(c, monitor as u32, BANK_MONITOR, |a| {
+        a.bank_monitor_positional_enable
+    }) != 0
+        && c.read_object::<BankMonitorInstance, _>(inst, |i| i.position) != 0;
+    let volume = if is_placed {
+        place(c, this, monitor, dt)?
+    } else {
+        sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.volume))
+    };
 
-        let fading = sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.fading));
-        if fading != 0 {
-            c.g[V0][0] = fading;
-            if call_words(c, INSTANCE_IS_DONE, &[this])? != 0 {
-                let obj = c.object::<BankMonitorInstance>(inst);
-                obj.playing = 0;
-                obj.handle = u32::MAX;
-                obj.fading = 0;
-            }
-            return Ok(u64::MAX);
+    let fading = sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.fading));
+    if fading != 0 {
+        c.g[V0][0] = fading;
+        if call_words(c, INSTANCE_IS_DONE, &[this])? != 0 {
+            let obj = c.object::<BankMonitorInstance>(inst);
+            obj.playing = 0;
+            obj.handle = u32::MAX;
+            obj.fading = 0;
         }
-        let gain = sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.gain_ptr));
-        let volume = if gain != 0 {
-            let gain = gain_at(c, gain as u32);
-            let scaled = FpuF32::from_i32(volume as i32) * gain;
-            sx(scaled.to_i32() as u32)
-        } else {
-            volume
-        };
-        // `SetVolume` always answers; the game has the address in `v0` when it calls.
-        c.g[V0][0] = gain;
-        call_words(c, INSTANCE_SET_VOLUME, &[this, volume])
-    })
+        return Ok(u64::MAX);
+    }
+    let gain = sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.gain_ptr));
+    let volume = if gain != 0 {
+        let gain = gain_at(c, gain as u32);
+        let scaled = FpuF32::from_i32(volume as i32) * gain;
+        sx(scaled.to_i32() as u32)
+    } else {
+        volume
+    };
+    // `SetVolume` always answers; the game has the address in `v0` when it calls.
+    c.g[V0][0] = gain;
+    call_words(c, INSTANCE_SET_VOLUME, &[this, volume])
 }
 
 /// The gain at `ptr`, an instance's `gain_ptr`: what `cSSXAudio::GetCurrAppliedVolumePtr` handed
@@ -677,15 +670,13 @@ mod tests {
     const REQUEST: u32 = BASE + 0x2200;
     const OTHER_REQUEST: u32 = BASE + 0x2300;
 
-    /// `SNDSTRM_GetRequestStatus`, whose body the typed `IsDone` runs as Rust, the size of its
-    /// old frame, and the calls it makes.
+    /// `SNDSTRM_GetRequestStatus`, whose body the typed `IsDone` runs as Rust, and the calls it
+    /// makes.
     const GET_REQUEST_STATUS: u32 = 0x003b_7c40;
-    const GET_REQUEST_STATUS_FRAME: u64 = 0x50;
     const GET_STREAM: u32 = 0x003b_6a38;
     const FIND_REQUEST: u32 = 0x003b_7a70;
     const UMUL: u32 = 0x003c_6380;
     const UDIV: u32 = 0x003c_64a8;
-    const STATUS_CALLS: [u32; 4] = [GET_STREAM, FIND_REQUEST, UMUL, UDIV];
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1079,9 +1070,8 @@ mod tests {
     /// Forced unwinds: on each seed, every call the run makes unwinds in turn. Both bodies must
     /// stop there: no later call, nothing stored after it (the fixture range is the snapshot the
     /// unwinding fake took), `pc` the unwind address, `v0` the fake's, and the same fixture range
-    /// and `sp` on both sides. Inside the generated status query the old `sp` is lower by that
-    /// function's own frame, which the installed one does not open. Every call of every path in
-    /// `paths` must have unwound on some seed.
+    /// on both sides (not `sp`: the old body leaves its frame open, the typed side has none).
+    /// Every call of every path in `paths` must have unwound on some seed.
     fn unwinds(
         entry: u32,
         old: fn(&mut Cpu),
@@ -1117,16 +1107,10 @@ mod tests {
                     let now = snapshot(&mut c);
                     assert!(then == now, "{at}: stored after it");
                     let calls = callees(&mut c);
-                    let mut sp = c.g[SP][0];
-                    if side == "old"
-                        && c.bus.read32(INSTALLED_STATUS) == 2
-                        && STATUS_CALLS.contains(calls.last().unwrap())
-                    {
-                        sp += GET_REQUEST_STATUS_FRAME;
-                    }
+                    // Not `sp`: the old body left its frame open where the call unwound, the
+                    // typed side has none.
                     if record && side == "typed" {
                         let mut d = vectors::Digest::default();
-                        d.u64(sp);
                         d.u64(c.g[V0][0]);
                         for &w in &now {
                             d.u64(w.into());
@@ -1134,15 +1118,14 @@ mod tests {
                         vectors::check_outcome(seed * MAX_CALLS + n, &d);
                     }
                     unwound.insert(calls);
-                    ends.push((now, sp, c.g[V0][0]));
+                    ends.push((now, c.g[V0][0]));
                 }
                 match &ends[..] {
                     [] => break,
                     [_] if typed_only => {}
                     [a, b] => {
                         assert!(a.0 == b.0, "seed {seed} unwind at call {n}: memory differs");
-                        assert_eq!(a.1, b.1, "seed {seed} unwind at call {n}: sp");
-                        assert_eq!(a.2, b.2, "seed {seed} unwind at call {n}: v0");
+                        assert_eq!(a.1, b.1, "seed {seed} unwind at call {n}: v0");
                     }
                     _ => panic!("seed {seed} call {n}: one side only unwound"),
                 }

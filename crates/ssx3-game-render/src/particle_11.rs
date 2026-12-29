@@ -13,13 +13,13 @@
 //! `cvt.s.w`/`mul.s`/`div.s` order before the soft-float double chain; `ps2_graphics_man_v46`
 //! reads the old `.rodata` double constant at 0x0049_2db0 at the original point.
 //!
-//! `DynamicEmitter_Setup` builds its direction vector in a private `0x70`-byte stack frame and
-//! lends it to the single `Emitter_InitDescriptor` call (accepted Rule 4 bridge; the old frame
-//! size is kept). `DynamicEmitter_Save` packs its 0x14-byte record in the old `0x30`-byte frame and
-//! lends it to the stream's write method.
+//! Lent guest memory (`scratch::lend`): `DynamicEmitter_Setup` lends its direction vector to the
+//! single `Emitter_InitDescriptor` call, `DynamicEmitter_Save` its 0x14-byte record to the
+//! stream's write method, and `PS2GraphicsMan_v46` the upload call's four stack arguments (at the
+//! callee's `sp + 0`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the direction/record buffers), the stale argument registers for callees that ignore them, the
+//! the lent buffers), the stale argument registers for callees that ignore them, the
 //! incidental `v0` of void paths, and event back-edge delivery timing (native code charges no
 //! cycles; the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
@@ -33,6 +33,7 @@ use ssx3_game_base::emitter::{
     PARTICLE_IN_DYNAMIC, read_dyn_emitter, read_particle_emitter, with_dyn_emitter,
 };
 use ssx3_game_base::emitter_rings::{adopt_quad_ring, write_quad};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -179,19 +180,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered on unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -281,12 +269,12 @@ pub fn ps2_graphics_man_v46(
     let delta = c.lh(renderer.wrapping_add(RENDERER_UPLOAD_DELTA));
     let upload = rd32(c, renderer.wrapping_add(RENDERER_UPLOAD_FN));
     let receiver = sx(this.wrapping_add(delta as u32));
-    with_frame(c, 0x60, |c, frame| -> R<u64> {
-        c.sw(frame, pal as u64);
-        c.sw(frame.wrapping_add(0x08), a3);
-        c.sw(frame.wrapping_add(0x10), t0);
-        c.sw(frame.wrapping_add(0x18), t1);
-        let handle = call_full(
+    let handle = lend(c, 0x20, |c, args| {
+        c.sw(args, pal as u64);
+        c.sw(args.wrapping_add(0x08), a3);
+        c.sw(args.wrapping_add(0x10), t0);
+        c.sw(args.wrapping_add(0x18), t1);
+        call_full(
             c,
             upload,
             [
@@ -299,34 +287,34 @@ pub fn ps2_graphics_man_v46(
                 sx(fmt),
                 sx(cls),
             ],
-        )?;
-        let mips = rd32(c, tex.wrapping_add(TEX_FLAGS)) & TEXTURE_FLAG_MIP_MASK;
-        if mips != 0 {
-            let scale = c.lh(tex.wrapping_add(TEX_LOD_SCALE)) as i16;
-            if scale != 0 {
-                let step = FpuF32::from_i32(scale as i32);
-                let unit = FpuF32(TEXTURE_LOD_INV_SCALE);
-                let distance = FpuF32(TEXTURE_LOD_240);
-                c.f[0] = unit.0;
-                c.f[1] = distance.0;
-                c.f[12] = distance.div(step * unit).0;
-                let d = call_full(c, __EXTENDSFDF2, [0; 8])?;
-                let logv = call_full(c, LOG_D, [d, 0, 0, 0, 0, 0, 0, 0])?;
-                let inv_ln2 = c.ld(LOD_SCALE_CONSTANT);
-                let m = call_full(c, __MULDF3, [logv, inv_ln2, 0, 0, 0, 0, 0, 0])?;
-                let neg = call_full(c, __SUBDF3, [0, m, 0, 0, 0, 0, 0, 0])?;
-                let scaled = call_full(c, __MULDF3, [neg, 0x8060u64 << 47, 0, 0, 0, 0, 0, 0])?;
-                let bias = call_full(c, DTOI, [scaled, 0, 0, 0, 0, 0, 0, 0])? as i64;
-                let k = bias.clamp(-2047, -135);
-                let _ = call_full(
-                    c,
-                    PS2_GRAPHICS_MAN_SET_TEXTURE_FILTER,
-                    [sx(this), handle, 5, 1, 0, k as u64, 0, 0],
-                )?;
-            }
+        )
+    })?;
+    let mips = rd32(c, tex.wrapping_add(TEX_FLAGS)) & TEXTURE_FLAG_MIP_MASK;
+    if mips != 0 {
+        let scale = c.lh(tex.wrapping_add(TEX_LOD_SCALE)) as i16;
+        if scale != 0 {
+            let step = FpuF32::from_i32(scale as i32);
+            let unit = FpuF32(TEXTURE_LOD_INV_SCALE);
+            let distance = FpuF32(TEXTURE_LOD_240);
+            c.f[0] = unit.0;
+            c.f[1] = distance.0;
+            c.f[12] = distance.div(step * unit).0;
+            let d = call_full(c, __EXTENDSFDF2, [0; 8])?;
+            let logv = call_full(c, LOG_D, [d, 0, 0, 0, 0, 0, 0, 0])?;
+            let inv_ln2 = c.ld(LOD_SCALE_CONSTANT);
+            let m = call_full(c, __MULDF3, [logv, inv_ln2, 0, 0, 0, 0, 0, 0])?;
+            let neg = call_full(c, __SUBDF3, [0, m, 0, 0, 0, 0, 0, 0])?;
+            let scaled = call_full(c, __MULDF3, [neg, 0x8060u64 << 47, 0, 0, 0, 0, 0, 0])?;
+            let bias = call_full(c, DTOI, [scaled, 0, 0, 0, 0, 0, 0, 0])? as i64;
+            let k = bias.clamp(-2047, -135);
+            let _ = call_full(
+                c,
+                PS2_GRAPHICS_MAN_SET_TEXTURE_FILTER,
+                [sx(this), handle, 5, 1, 0, k as u64, 0, 0],
+            )?;
         }
-        Ok(handle)
-    })
+    }
+    Ok(handle)
 }
 
 // --- 0x00370dc8 DynamicEmitter_Setup. ----------------------------------------------------------
@@ -346,154 +334,155 @@ fn dynamic_emitter_ceil(frames: FpuF32) -> FpuF32 {
 /// and, when the count changed, reset the emitter through vtable slots +8/+0x28/+0x10; finally
 /// mark the emitter active and install the GS state template.
 pub fn dynamic_emitter_setup(c: &mut Cpu, this: u32, def: u32, time: FpuF32) -> R<u64> {
-    with_frame(c, 0x70, |c, frame| -> R<u64> {
-        let burst = c.lw(def.wrapping_add(DEF_BURST)) as u32 as i32;
-        let spacing = c.lw(def.wrapping_add(DEF_BURST_SPACING)) as u32;
-        with_dyn_emitter(c, this, |d| {
-            d.num_flip_textures = burst;
-            d.flip_texture_rate = f32::from_bits(spacing);
-            if burst < 2 {
-                d.current_flip_texture = 0.0;
-            }
-        });
-        if burst >= 2 {
-            let burst_f = FpuF32::from_i32(burst);
-            let _ = call_full(c, RAND_NEXT_MAIN, [0; 8])?;
-            let bits = ((c.g[V0][0] as u32) & 0x007f_ffff) | 0x3f80_0000;
-            let r = FpuF32(bits);
-            let unit = r - FpuF32::ONE;
-            let delay = burst_f * unit;
-            with_dyn_emitter(c, this, |d| {
-                d.current_flip_texture = f32::from_bits(delay.0)
-            });
+    let burst = c.lw(def.wrapping_add(DEF_BURST)) as u32 as i32;
+    let spacing = c.lw(def.wrapping_add(DEF_BURST_SPACING)) as u32;
+    with_dyn_emitter(c, this, |d| {
+        d.num_flip_textures = burst;
+        d.flip_texture_rate = f32::from_bits(spacing);
+        if burst < 2 {
+            d.current_flip_texture = 0.0;
         }
-        let rate_a = c.lw(def.wrapping_add(DEF_RATE_A)) as u32;
-        let rate_b = c.lw(def.wrapping_add(DEF_RATE_B)) as u32;
-        let start = FpuF32(c.lw(def.wrapping_add(DEF_START)) as u32);
-        let half = FpuF32(0x3f00_0000);
-        let fade_in = FpuF32(c.lw(def.wrapping_add(DEF_FADE_IN)) as u32);
-        let fade = FpuF32(c.lw(def.wrapping_add(DEF_FADE)) as u32);
-        let half_fade = fade * half;
-        let time_val = if start.lt(FpuF32::ZERO) {
-            start
-        } else {
-            (start + fade_in) + half_fade
-        };
-        let span = if FpuF32::ZERO.le(start) {
-            start
-        } else {
-            fade_in + half_fade
-        };
-        let rate = ssx3_game_base::tick::rate(c);
-        let ticks_per_second = if rate == 60 {
-            0x4270_0000
-        } else {
-            (rate as f32).to_bits()
-        };
-        let frames = span * FpuF32(ticks_per_second);
-        let n = dynamic_emitter_ceil(frames).to_i32();
-        let zero = c.bus.read128(ZERO_BOUNDS);
-        let zero = [
-            f32::from_bits(zero as u32),
-            f32::from_bits((zero >> 32) as u32),
-            f32::from_bits((zero >> 64) as u32),
-            f32::from_bits((zero >> 96) as u32),
-        ];
-        let (changed, descriptor_count) = with_dyn_emitter(c, this, |d| {
-            d.texture_id = rate_a as i32;
-            d.blend_mode = rate_b;
-            d.duration = f32::from_bits(time_val.0);
-            let changed = d.num_sub_emitters != n;
-            if changed {
-                d.num_sub_emitters = n;
-            }
-            d.curr_position = zero;
-            d.curr_velocity = zero;
-            d.curr_colour = zero;
-            (changed, d.num_sub_emitters as u32)
+    });
+    if burst >= 2 {
+        let burst_f = FpuF32::from_i32(burst);
+        let _ = call_full(c, RAND_NEXT_MAIN, [0; 8])?;
+        let bits = ((c.g[V0][0] as u32) & 0x007f_ffff) | 0x3f80_0000;
+        let r = FpuF32(bits);
+        let unit = r - FpuF32::ONE;
+        let delay = burst_f * unit;
+        with_dyn_emitter(c, this, |d| {
+            d.current_flip_texture = f32::from_bits(delay.0)
         });
-        c.f[12] = span.0;
+    }
+    let rate_a = c.lw(def.wrapping_add(DEF_RATE_A)) as u32;
+    let rate_b = c.lw(def.wrapping_add(DEF_RATE_B)) as u32;
+    let start = FpuF32(c.lw(def.wrapping_add(DEF_START)) as u32);
+    let half = FpuF32(0x3f00_0000);
+    let fade_in = FpuF32(c.lw(def.wrapping_add(DEF_FADE_IN)) as u32);
+    let fade = FpuF32(c.lw(def.wrapping_add(DEF_FADE)) as u32);
+    let half_fade = fade * half;
+    let time_val = if start.lt(FpuF32::ZERO) {
+        start
+    } else {
+        (start + fade_in) + half_fade
+    };
+    let span = if FpuF32::ZERO.le(start) {
+        start
+    } else {
+        fade_in + half_fade
+    };
+    let rate = ssx3_game_base::tick::rate(c);
+    let ticks_per_second = if rate == 60 {
+        0x4270_0000
+    } else {
+        (rate as f32).to_bits()
+    };
+    let frames = span * FpuF32(ticks_per_second);
+    let n = dynamic_emitter_ceil(frames).to_i32();
+    let zero = c.bus.read128(ZERO_BOUNDS);
+    let zero = [
+        f32::from_bits(zero as u32),
+        f32::from_bits((zero >> 32) as u32),
+        f32::from_bits((zero >> 64) as u32),
+        f32::from_bits((zero >> 96) as u32),
+    ];
+    let (changed, descriptor_count) = with_dyn_emitter(c, this, |d| {
+        d.texture_id = rate_a as i32;
+        d.blend_mode = rate_b;
+        d.duration = f32::from_bits(time_val.0);
+        let changed = d.num_sub_emitters != n;
+        if changed {
+            d.num_sub_emitters = n;
+        }
+        d.curr_position = zero;
+        d.curr_velocity = zero;
+        d.curr_colour = zero;
+        (changed, d.num_sub_emitters as u32)
+    });
+    c.f[12] = span.0;
 
-        let per_emit = rd32(c, def.wrapping_add(DEF_PER_EMIT));
-        let total_word = crate::abi::mult(c, per_emit, descriptor_count);
-        let total = sx(total_word);
-        let system = sx(this.wrapping_add(EMITTER_SYSTEM));
-        let dir_x = c.lw(def.wrapping_add(DEF_DIR));
-        let dir_y = c.lw(def.wrapping_add(DEF_DIR + 4));
-        let dir_z = c.lw(def.wrapping_add(DEF_DIR + 8));
-        c.f[2] = dir_x as u32;
-        c.f[0] = dir_y as u32;
-        c.f[1] = dir_z as u32;
-        c.f[13] = c.lw(def.wrapping_add(DEF_SIZE)) as u32;
-        c.f[14] = c.lw(def.wrapping_add(DEF_LIFE)) as u32;
-        c.sw(frame, dir_x);
-        c.sw(frame.wrapping_add(4), dir_y);
-        c.sw(frame.wrapping_add(8), dir_z);
-        c.sw(frame.wrapping_add(0xc), 0);
-        let kind = c.lw(def.wrapping_add(DEF_KIND));
+    let per_emit = rd32(c, def.wrapping_add(DEF_PER_EMIT));
+    let total_word = crate::abi::mult(c, per_emit, descriptor_count);
+    let total = sx(total_word);
+    let system = sx(this.wrapping_add(EMITTER_SYSTEM));
+    let dir_x = c.lw(def.wrapping_add(DEF_DIR));
+    let dir_y = c.lw(def.wrapping_add(DEF_DIR + 4));
+    let dir_z = c.lw(def.wrapping_add(DEF_DIR + 8));
+    c.f[2] = dir_x as u32;
+    c.f[0] = dir_y as u32;
+    c.f[1] = dir_z as u32;
+    c.f[13] = c.lw(def.wrapping_add(DEF_SIZE)) as u32;
+    c.f[14] = c.lw(def.wrapping_add(DEF_LIFE)) as u32;
+    let kind = c.lw(def.wrapping_add(DEF_KIND));
+    lend(c, 0x10, |c, dir| -> R<()> {
+        c.sw(dir, dir_x);
+        c.sw(dir.wrapping_add(4), dir_y);
+        c.sw(dir.wrapping_add(8), dir_z);
+        c.sw(dir.wrapping_add(0xc), 0);
         let _ = call_full(
             c,
             EMITTER_INIT_DESCRIPTOR,
-            [system, total, kind, sx(frame), 0, 0, 0, 0],
+            [system, total, kind, sx(dir), 0, 0, 0, 0],
         )?;
+        Ok(())
+    })?;
 
-        c.f[12] = time.0;
-        let params = sx(this.wrapping_add(EMITTER_PARAMS));
-        let _ = call_full(
-            c,
-            EMITTER_BUILD_DESCRIPTOR,
-            [system, sx(DESCRIPTOR_TEMPLATE), sx(def), params, 0, 0, 0, 0],
-        )?;
-        if changed {
-            for slot in VTABLE_RESET_SLOTS {
-                let vt = rd32(c, this.wrapping_add(EMITTER_VTABLE));
-                let delta = c.lh(vt.wrapping_add(slot));
-                let method = rd32(c, vt.wrapping_add(slot).wrapping_add(4));
-                let receiver = sx(this.wrapping_add(delta as u32));
-                let _ = call_full(c, method, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
-            }
+    c.f[12] = time.0;
+    let params = sx(this.wrapping_add(EMITTER_PARAMS));
+    let _ = call_full(
+        c,
+        EMITTER_BUILD_DESCRIPTOR,
+        [system, sx(DESCRIPTOR_TEMPLATE), sx(def), params, 0, 0, 0, 0],
+    )?;
+    if changed {
+        for slot in VTABLE_RESET_SLOTS {
+            let vt = rd32(c, this.wrapping_add(EMITTER_VTABLE));
+            let delta = c.lh(vt.wrapping_add(slot));
+            let method = rd32(c, vt.wrapping_add(slot).wrapping_add(4));
+            let receiver = sx(this.wrapping_add(delta as u32));
+            let _ = call_full(c, method, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
         }
+    }
 
-        let template = [
-            rd32(c, GS_TEMPLATE),
-            rd32(c, GS_TEMPLATE + 4),
-            rd32(c, GS_TEMPLATE + 8),
-            rd32(c, GS_TEMPLATE + 0xc),
-            rd32(c, GS_TEMPLATE + 0x10),
-        ];
-        let word1 = with_dyn_emitter(c, this, |d| {
-            d.initialized = 1;
-            d.draw_bits = [template[0], template[1], template[2], template[3]];
-            d.draw_ids = [template[4] as u16, (template[4] >> 16) as u16];
-            d.draw_bits[2] &= 0xe000_03ff;
-            let mut word1 = d.draw_bits[1];
-            word1 = (((word1 & 0xffbf_ffff) | 0x0040_0000) & 0xffcf_ffff) & 0xffff_fffc;
-            word1 |= 2;
-            d.draw_bits[1] = word1;
-            word1
-        });
-        Ok(sx(word1))
-    })
+    let template = [
+        rd32(c, GS_TEMPLATE),
+        rd32(c, GS_TEMPLATE + 4),
+        rd32(c, GS_TEMPLATE + 8),
+        rd32(c, GS_TEMPLATE + 0xc),
+        rd32(c, GS_TEMPLATE + 0x10),
+    ];
+    let word1 = with_dyn_emitter(c, this, |d| {
+        d.initialized = 1;
+        d.draw_bits = [template[0], template[1], template[2], template[3]];
+        d.draw_ids = [template[4] as u16, (template[4] >> 16) as u16];
+        d.draw_bits[2] &= 0xe000_03ff;
+        let mut word1 = d.draw_bits[1];
+        word1 = (((word1 & 0xffbf_ffff) | 0x0040_0000) & 0xffcf_ffff) & 0xffff_fffc;
+        word1 |= 2;
+        d.draw_bits[1] = word1;
+        word1
+    });
+    Ok(sx(word1))
 }
 
 // --- 0x003712b8 DynamicEmitter_Save. -----------------------------------------------------------
 
 /// `void DynamicEmitter_Save(DynamicEmitter* self, Stream* stream)` (0x003712b8): pack
-/// `{time, rate, countB, countA, state}` into a 0x14-byte record in the old frame and pass it to
+/// `{time, rate, countB, countA, state}` into a 0x14-byte record in lent memory and pass it to
 /// the stream's write virtual (`vt+8` delta, `vt+0xc` method).
 pub fn dynamic_emitter_save(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
-    with_frame(c, 0x30, |c, rec| -> R<()> {
-        let (time, count_a, count_b, state) = read_dyn_emitter(c, this, |d| {
-            (
-                d.duration.to_bits(),
-                d.initialized,
-                d.enabled,
-                d.sub_emitter_id as u32,
-            )
-        });
-        let rate = read_particle_emitter(c, this.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
-            p.end_time.to_bits()
-        });
+    let (time, count_a, count_b, state) = read_dyn_emitter(c, this, |d| {
+        (
+            d.duration.to_bits(),
+            d.initialized,
+            d.enabled,
+            d.sub_emitter_id as u32,
+        )
+    });
+    let rate = read_particle_emitter(c, this.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
+        p.end_time.to_bits()
+    });
+    lend(c, 0x20, |c, rec| -> R<()> {
         c.sw(rec, time as u64);
         c.sw(rec.wrapping_add(4), rate as u64);
         c.sw(rec.wrapping_add(8), count_b as u64);
@@ -1386,7 +1375,7 @@ mod tests {
     // sign-extended count); start negative (time = start and span = fade_in + fade/2), zero and
     // positive (time = start + fade_in + fade/2, span = start); count changed and unchanged;
     // bounds clear; real Emitter_InitDescriptor/Emitter_BuildDescriptor with the direction vector
-    // in the frame; changed flag runs vtable slots +8/+0x28/+0x10 (fake reset methods, including
+    // in lent memory; changed flag runs vtable slots +8/+0x28/+0x10 (fake reset methods, including
     // unwind at each slot); GS state copy/masks. Not reached: real callee unwinds and rate != 60
     // (boundary is 60 Hz only; the rate branch is kept from the old hand-written body).
 
@@ -1478,7 +1467,7 @@ mod tests {
 
     // --- 0x003712b8 DynamicEmitter_Save. -----------------------------------------------------
     // Straight line: the five record words (time, rate, countB, countA, state) are copied raw
-    // into the old frame and lent to the stream virtual (gate fake at ReplayStream_Write journals
+    // into lent memory for the stream virtual (gate fake at ReplayStream_Write journals
     // the 0x14 bytes into fixture RAM); signed delta zero/positive/negative, whole self/stream
     // pointers, stream write unwinds on selected seeds, f12/f13 forwarded untouched.
 

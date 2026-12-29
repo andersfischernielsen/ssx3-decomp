@@ -23,8 +23,9 @@
 //! that follows the rate through `tick.rs` (`docs/plans/tick/t1-b.tsv`); it is loaded as it is.
 //!
 //! The wipeout state destructor builds two vtable copies on its own stack frame and points the
-//! rider's `+0x6e8` / `+0x6c0` at them (when `flags == 0`); the typed body keeps that layout, as
-//! the pointers are visible in RAM, and runs its callees below those copies like the old frame.
+//! rider's `+0x6e8` / `+0x6c0` at them (when `flags == 0`); the typed body lends the copies as
+//! guest memory (`scratch::lend`, the old layout), as the pointers are visible in RAM, and runs
+//! its callees while they are lent.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! saved registers (apart from the destructor's table copies), the stale argument registers the
@@ -36,7 +37,7 @@ use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_sequence, with_sequence};
 use ssx3_game_base::race::Ai;
@@ -117,8 +118,10 @@ const DATA_PAGE: u32 = 0x0046_0000;
 const WIPEOUT_TABLE: u32 = DATA_PAGE - 0x6850;
 const WIPEOUT_LINK: u32 = DATA_PAGE - 0x6470;
 const WIPEOUT_VTABLE: u32 = DATA_PAGE - 0x6808;
-/// The stack frame of the old destructor body.
-const DTOR_FRAME: u32 = 0x130;
+/// The table copies of the destructor (the table, 0x48 bytes, at 0, the vtable, 0xb0 bytes, at
+/// `+0x50`), lent as large as the old frame (0x130): the rider keeps their addresses, so they sit
+/// where the old frame put them.
+const DTOR_COPIES: u32 = 0x130;
 /// The jump table of the end animation (`0x460000 - 0x7f20`): ten cases, entry k at
 /// `0x12ded0 + 8k`; each case loads the anim id `399 + k` for the id `373 + k`.
 const END_ANIM_FIRST: u32 = 0x175;
@@ -339,19 +342,20 @@ pub fn rider_wipeout_sub_play_end_anim_b(c: &mut Cpu, this: u32) -> R<()> {
 
 /// `RiderWipeoutState_dtor(this, flags)` (0x136ad0): point the rider's table words at the data
 /// page (`+0x6e8` the table, `+0x6d0` the link, `+0x6c0` the vtable); with `flags == 0` the
-/// destructor works on copies of those tables on its own frame (the table, 0x48 bytes, at the
-/// frame base and the vtable, 0xb0 bytes, at `+0x50`, each with its halfword at `+8` shifted by
-/// the distance between the state and the rider) and the rider points at the copies. Then the
-/// sphere tree is destroyed (flags 3) if there is one, the rider's destructor runs for bit 1 of
-/// `flags` and the state itself is deleted for bit 0.
+/// destructor works on copies of those tables in lent guest memory (the table, 0x48 bytes, at
+/// its base and the vtable, 0xb0 bytes, at `+0x50`, each with its halfword at `+8` shifted by
+/// the distance between the state and the rider) and the rider points at the copies while the
+/// callees run. Then the sphere tree is destroyed (flags 3) if there is one, the rider's
+/// destructor runs for bit 1 of `flags` and the state itself is deleted for bit 0.
 pub fn rider_wipeout_state_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let rider = vbase(c, this + STATE_RIDER);
     wr32(c, rider + RIDER_DTOR_TABLE, WIPEOUT_TABLE);
     wr32(c, rider + RIDER_DTOR_LINK, WIPEOUT_LINK);
     wr32(c, rider + RIDER_AI_INDEX_OBJECT, WIPEOUT_VTABLE);
-    let sp_entry = c.g[SP][0];
-    if flags == 0 {
-        let frame = (sp_entry as u32).wrapping_sub(DTOR_FRAME);
+    if flags != 0 {
+        return wipeout_state_destroy(c, this, rider, flags);
+    }
+    ssx3_game_base::scratch::lend(c, DTOR_COPIES, |c, frame| {
         for k in 0..9u32 {
             let word = c.ld(WIPEOUT_TABLE + 8 * k);
             c.sd(frame + 8 * k, word);
@@ -368,9 +372,12 @@ pub fn rider_wipeout_state_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         wr32(c, rider + RIDER_AI_INDEX_OBJECT, copy);
         let word8 = (c.lhu(WIPEOUT_VTABLE + 8) as u32).wrapping_add(shift);
         c.sh(copy + 8, word8 as u64);
-        // The callees run below the copies, as they did below the old frame.
-        c.g[SP][0] = sx(frame);
-    }
+        wipeout_state_destroy(c, this, rider, flags)
+    })
+}
+
+/// The destructor's calls: the sphere tree, the rider (bit 1 of `flags`), the state (bit 0).
+fn wipeout_state_destroy(c: &mut Cpu, this: u32, rider: u32, flags: u32) -> R<()> {
     let sphere = rd32(c, this + STATE_SPHERE);
     if sphere != 0 {
         gcall(c, RIDER_SPHERE_TREE_DTOR, [sphere, 3])?;
@@ -381,7 +388,6 @@ pub fn rider_wipeout_state_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if flags & 1 != 0 {
         gcall(c, BUILTIN_DELETE, [this])?;
     }
-    c.g[SP][0] = sp_entry;
     Ok(())
 }
 
@@ -825,6 +831,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
 
     const SEEDS: u32 = 150;

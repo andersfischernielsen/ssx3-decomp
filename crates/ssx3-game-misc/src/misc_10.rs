@@ -10,11 +10,11 @@
 //! `gp + 0x24e8`), the parameter-kind table (`0x0044_5f48`), the object directory and the world's
 //! default object. Calls into code that is still register-level are `gcall`s / whole-register
 //! `call_full`s by address, so the call logs match the old bodies'. `WorldObjFactory_AnimObject`
-//! keeps the old `EA_MemCopy` call into a scratch frame of the old size (`0xa0`, block at
-//! `frame+0x10`), but its destination is never read back: the 11-word parameter block comes from
-//! the defaults source in guest RAM and the script arguments, and the block is filled by typed code
-//! into a stack buffer lent to `WorldObjFactory_AttachModifier` / the anim-object constructor (and
-//! the buffer stays live across both calls, as in the old frame).
+//! keeps the old `EA_MemCopy` call into a lent block (`scratch::lend`), but its destination is
+//! never read back: the 11-word parameter block comes from the defaults source in guest RAM and
+//! the script arguments, and the block is filled by typed code into a buffer lent to
+//! `WorldObjFactory_AttachModifier` / the anim-object constructor (and the buffer stays live
+//! across both calls, as in the old frame).
 //!
 //! Floats: the impact dot products and vector arithmetic use [`VuF32`] lane by lane in the old VU0
 //! instruction order; the impact/acceleration arithmetic uses [`FpuF32`] in the old operation
@@ -22,7 +22,7 @@
 //! tick rate check is the same as the old hand-written body.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the typed-owned scratch buffers and the old `0xa0` frame layout handed to the factory callees),
+//! the lent parameter blocks handed to the factory callees),
 //! VU0/FPU register leftovers, stale argument registers for callees that ignore them, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due), and the static-default trailing stack tag byte. Kernel services: none. No
@@ -42,6 +42,7 @@ use ssx3_game_base::race::rider_handler::{
 };
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::wscript_inst;
 use std::ops::Neg;
@@ -194,19 +195,6 @@ fn gp_f32(c: &mut Cpu, neg_off: u32) -> FpuF32 {
 fn gp_f32_pos(c: &mut Cpu, off: u32) -> FpuF32 {
     let gp = c.g[GP][0] as u32;
     FpuF32(rd32(c, gp.wrapping_add(off)))
-}
-
-/// Run `f` with a guest stack frame of `bytes` below `sp`; restored only on success, as the
-/// generated prologue/epilogue does.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// Apply a script argument list to an 11-word parameter block. The old loop has no explicit
@@ -770,13 +758,10 @@ pub fn world_obj_factory_anim_object(
         wr32(c, d.wrapping_add(0x24), 0);
     }
 
-    // The old EA_MemCopy call is kept, into the old frame offset; its destination is not read
-    // back (the block words come from the defaults source in guest RAM).
-    with_stack(c, 0xa0, |c, frame| -> R<()> {
-        let block = frame.wrapping_add(0x10);
-        wr32(c, block, u32::MAX);
-        gcall(c, MEM_COPY, [block, WOFA_DEFAULTS, WOFA_BLOCK_BYTES])?;
-        Ok(())
+    // The old EA_MemCopy call is kept, into a lent block; its destination is not read back (the
+    // block words come from the defaults source in guest RAM).
+    lend(c, WOFA_BLOCK_BYTES, |c, block| {
+        gcall(c, MEM_COPY, [block, WOFA_DEFAULTS, WOFA_BLOCK_BYTES])
     })?;
 
     let mut block = [0u32; WOFA_BLOCK_WORDS];
@@ -794,8 +779,8 @@ pub fn world_obj_factory_anim_object(
     };
 
     if obj != 0 {
-        with_stack(c, 0xa0, |c, frame| -> R<()> {
-            let buf = frame.wrapping_add(0x10);
+        // The modifier check and the constructor read the block through its address.
+        lend(c, WOFA_BLOCK_BYTES, |c, buf| -> R<()> {
             for (i, w) in block.iter().enumerate() {
                 wr32(c, buf.wrapping_add(4 * i as u32), *w);
             }
@@ -1228,6 +1213,13 @@ mod tests {
     const J3_CTOR: u32 = 0x0c0;
     const J3_CTOR_BLOCK: u32 = 0x100;
 
+    /// A pointer into the fixture's stack window as one token (the typed side lends its buffers
+    /// at other offsets than the old frame), anything else as it is.
+    fn stack_token(v: u64) -> u64 {
+        let sp = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(sp.wrapping_sub(0x4000)..sp))
+    }
+
     fn fake_mem_copy(c: &mut Cpu) {
         if !gated(c) {
             return fall_back(
@@ -1239,7 +1231,7 @@ mod tests {
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         let len = c.g[A2][0] as u32;
-        journal64(c, T3_JOURNAL + J3_MEMCPY, c.g[A0][0]);
+        journal64(c, T3_JOURNAL + J3_MEMCPY, stack_token(c.g[A0][0]));
         journal64(c, T3_JOURNAL + J3_MEMCPY + 8, c.g[A1][0]);
         journal64(c, T3_JOURNAL + J3_MEMCPY + 16, c.g[A2][0]);
         for i in 0..len {
@@ -1262,7 +1254,7 @@ mod tests {
         }
         journal64(c, T3_JOURNAL + J3_ATTACH, c.g[A0][0]);
         journal64(c, T3_JOURNAL + J3_ATTACH + 8, c.g[A1][0]);
-        journal64(c, T3_JOURNAL + J3_ATTACH + 16, c.g[A2][0]);
+        journal64(c, T3_JOURNAL + J3_ATTACH + 16, stack_token(c.g[A2][0]));
         let block = c.g[A2][0] as u32;
         if block != 0 {
             for i in 0..WOFA_BLOCK_WORDS as u32 {
@@ -1308,7 +1300,7 @@ mod tests {
         journal64(c, T3_JOURNAL + J3_CTOR + 8, c.g[A1][0]);
         journal64(c, T3_JOURNAL + J3_CTOR + 16, c.g[A2][0]);
         journal64(c, T3_JOURNAL + J3_CTOR + 24, c.g[A3][0]);
-        journal64(c, T3_JOURNAL + J3_CTOR + 32, c.g[T0][0]);
+        journal64(c, T3_JOURNAL + J3_CTOR + 32, stack_token(c.g[T0][0]));
         let block = c.g[T0][0] as u32;
         if block != 0 {
             for i in 0..WOFA_BLOCK_WORDS as u32 {

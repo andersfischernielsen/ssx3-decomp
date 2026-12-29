@@ -21,8 +21,8 @@
 //! - `DIntr`/`EIntr` stay guest calls, as in the other SIF units.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, event checks inside loops,
-//! guest stack frames and saved registers (except the caller's ninth stack argument for
-//! `sceSifCallRpc`), and incidental `v0` leftovers on void paths.
+//! guest stack frames and saved registers (`sceSifAllocIopHeap` lends only the ninth stack
+//! argument of its `sceSifCallRpc` call), and incidental `v0` leftovers on void paths.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
@@ -30,6 +30,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 const NO_ARGS: [u32; 0] = [];
@@ -382,26 +383,24 @@ pub fn sce_sif_alloc_iop_heap(c: &mut Cpu, size: u32) -> R<u32> {
         return Ok(0);
     }
     wr32(c, IOP_HEAP_ARGS, size);
-    let sp = c.g[SP][0];
-    let frame = (sp as u32).wrapping_sub(0x10);
-    c.g[SP][0] = sx(frame);
-    wr32(c, frame, 0);
-    let r = gcall(
-        c,
-        SCE_SIF_CALL_RPC,
-        [
-            IOP_HEAP_CLIENT,
-            1,
-            0,
-            IOP_HEAP_ARGS,
-            4,
-            IOP_HEAP_RESULT,
-            4,
-            0,
-        ],
-    );
-    let status = r?;
-    c.g[SP][0] = sp;
+    // The ninth argument (`0`) is a stack argument: at the callee's `sp + 0`, in lent memory.
+    let status = lend(c, 0x10, |c, args| {
+        wr32(c, args, 0);
+        gcall(
+            c,
+            SCE_SIF_CALL_RPC,
+            [
+                IOP_HEAP_CLIENT,
+                1,
+                0,
+                IOP_HEAP_ARGS,
+                4,
+                IOP_HEAP_RESULT,
+                4,
+                0,
+            ],
+        )
+    })?;
     if (status as i32) < 0 {
         return Ok(0);
     }

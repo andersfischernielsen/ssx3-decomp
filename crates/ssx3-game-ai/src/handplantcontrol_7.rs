@@ -16,14 +16,14 @@
 //! `Rider_LaunchIntoAir`, `Enter` sets `f12` for `AirPredictor_Prime`, `PlayLandAnim2` sets
 //! `f12 = -1` for `AnimController_PlayAnim`) and never touched elsewhere.
 //!
-//! Buffers a register-level callee reads keep the old frame's size and offsets: `PostUpdate`'s
-//! frame is 0x80 bytes (the wipeout record at `sp+0`, five quads, handed over with `t0 = sp`);
-//! `CollideWalls`' frame is 0x490 bytes: the contact record at `sp+0` (0x80 bytes, `+0x10` the
-//! normal, `+0x20` the velocity, `+0x4c` the material, `+0x50` the hit object), the hull at
-//! `sp+0x80` (`+8` a flag word, `+0x10` the sweep direction), the push vector at `sp+0x3a0` and
-//! the impact record at `sp+0x3f0` (position, direction, normal, the into-wall speed at
-//! `+0x30`). The rest of that frame's scratch (the vector temporaries, the saved registers) is
-//! Rust values.
+//! Buffers a register-level callee reads are lent guest memory
+//! ([`ssx3_game_base::scratch::lend`]) for the time of their calls: `PostUpdate`'s wipeout
+//! record (six quads, handed over with `t0`); `CollideWalls`' contact record (0x80 bytes, `+0x10`
+//! the normal, `+0x20` the velocity, `+0x4c` the material, `+0x50` the hit object) with the hull
+//! after it (`+8` a flag word, `+0x10` the sweep direction) for the whole sweep, the push vector
+//! for `Rider_Translate` and the impact record (position, direction, normal, the into-wall speed
+//! at `+0x30`) for `Rider_HandleImpact`. The rest of the old frames' scratch (the vector
+//! temporaries, the saved registers) is Rust values.
 //!
 //! The merge sort answers into the temporary array (`a2`): the old body's recursion sorts the
 //! first half into the upper part of it and the second half into the array itself, then merges
@@ -42,6 +42,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{read_ground_motion, with_air_motion};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -136,10 +137,10 @@ const R_CONTROLLER: u32 = 0x6c0;
 const CTL_CONTACT_DELTA: u32 = 0x40;
 const CTL_CONTACT_FN: u32 = 0x44;
 
-/// `PostUpdate`'s frame (the wipeout record).
-const POST_FRAME: u32 = 0x80;
-/// `CollideWalls`' frame and the buffers in it.
-const WALL_FRAME: u32 = 0x490;
+/// `PostUpdate`'s wipeout record (six quads).
+const WIPEOUT_RECORD: u32 = 0x60;
+/// `CollideWalls`' lent block: the contact record, then the hull (up to `0x3a0`).
+const WALL_BLOCK: u32 = 0x3a0;
 const F_HIT: u32 = 0x00;
 const F_HIT_NORMAL: u32 = 0x10;
 const F_HIT_VELOCITY: u32 = 0x20;
@@ -148,8 +149,8 @@ const F_HIT_OBJECT: u32 = 0x50;
 const F_HULL: u32 = 0x80;
 const HULL_FLAG: u32 = 0x8;
 const HULL_DIR: u32 = 0x10;
-const F_PUSH: u32 = 0x3a0;
-const F_IMPACT: u32 = 0x3f0;
+/// The impact record handed to `Rider_HandleImpact`.
+const IMPACT_RECORD: u32 = 0x40;
 const IMPACT_DIR: u32 = 0x10;
 const IMPACT_NORMAL: u32 = 0x20;
 const IMPACT_INTO: u32 = 0x30;
@@ -248,17 +249,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
 fn vnormalize(a: V4) -> V4 {
     let q = VuF32::rsqrt(VuF32::ONE, vdot(a, a));
     [a[0] * q, a[1] * q, a[2] * q, a[3] * q]
-}
-
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
-/// and fill, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- The four SaveState thunks. ----------------------------------------------------------------
@@ -381,7 +371,7 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
         let module = rd32(c, game.wrapping_add(APP_GAME_MODULE));
         let table = c.read_object::<GameModule, _>(module, |g| g.surf_prop_cache);
         if index == 0x12 {
-            framed(c, POST_FRAME, |c, buf| {
+            lend(c, WIPEOUT_RECORD, |c, buf| {
                 let (pos, vel, up, material) = read_rider(c, rider, |x| {
                     (
                         lanes(x.position),
@@ -507,11 +497,11 @@ pub fn rider_ground_state_collide_walls(c: &mut Cpu, this: u32) -> R<()> {
             return Ok(());
         }
     }
-    framed(c, WALL_FRAME, |c, buf| collide_walls_hit(c, rider, buf))
+    lend(c, WALL_BLOCK, |c, buf| collide_walls_hit(c, rider, buf))
 }
 
-/// The hull sweep and the response (`buf` is the old frame's `sp`) for the ground state's
-/// `rider`.
+/// The hull sweep and the response (`buf` is the lent contact record, the hull after it) for the
+/// ground state's `rider`.
 fn collide_walls_hit(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let hull = buf.wrapping_add(F_HULL);
     let contact = controller_in_contact(c, rider, false)?;
@@ -562,8 +552,10 @@ fn collide_walls_hit(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let out = vscale(normal, vu(push_out));
     let out = vscale(out, vu(depth));
-    wrq(c, buf + F_PUSH, out);
-    gcall(c, RIDER_TRANSLATE, [rider, buf + F_PUSH])?;
+    lend(c, 0x10, |c, push| {
+        wrq(c, push, out);
+        gcall(c, RIDER_TRANSLATE, [rider, push])
+    })?;
 
     // rel = rider->vel - contact.velocity; into = -normal . rel
     let vel = lanes(read_rider(c, rider, |x| x.velocity));
@@ -596,15 +588,16 @@ fn collide_walls_hit(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     gcall(c, RIDER_DEFLECT_ALONG_WALL, [rider, buf])?;
     gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
     // Rider_HandleImpact(rider, &{ contact.pos, dir, contact.normal, into }, contact.material)
-    let impact = buf + F_IMPACT;
     let pos = rdq(c, buf + F_HIT);
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let material = rd32(c, buf + F_HIT_MATERIAL);
-    wrq(c, impact, pos);
-    wrq(c, impact + IMPACT_DIR, dir);
-    wrq(c, impact + IMPACT_NORMAL, normal);
-    wrf(c, impact + IMPACT_INTO, into);
-    gcall(c, RIDER_HANDLE_IMPACT, [rider, impact, material])?;
+    lend(c, IMPACT_RECORD, |c, impact| {
+        wrq(c, impact, pos);
+        wrq(c, impact + IMPACT_DIR, dir);
+        wrq(c, impact + IMPACT_NORMAL, normal);
+        wrf(c, impact + IMPACT_INTO, into);
+        gcall(c, RIDER_HANDLE_IMPACT, [rider, impact, material])
+    })?;
     // SSXAudioSystem_PlayGroundWallHitSound(GetInstance(), rider)
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
     gcall(c, AUDIO_PLAY_WALL_HIT, [audio, rider])?;
@@ -868,8 +861,6 @@ mod tests {
     /// its fixture data in `DATA+0x10000..0x40000`.
     const GATE: u32 = DATA + 0x63c0;
     const MAGIC: u32 = 0x5e07_003c;
-    /// The test machine's stack pointer at entry.
-    const STACK: u32 = crate::difftest::SP;
 
     /// The state (air, ground), the rider, the wall record, the logs the fakes write.
     const THIS: u32 = DATA + 0x1_0000;
@@ -893,6 +884,8 @@ mod tests {
     const OVT: u32 = DATA + 0x1_5300;
     /// The animation controller, the predictor, the audio system the fakes hand out.
     const AUDIO: u32 = DATA + 0x1_5800;
+    /// The contact record the fake overlap query copies (0x54 bytes).
+    const HITREC: u32 = DATA + 0x1_6000;
 
     /// Real functions whose slots stand in for virtual methods: `RiderAirState_Exit` (the
     /// controller's "in contact") and `RiderGroundState_Exit` (the owner's contact method).
@@ -977,7 +970,14 @@ mod tests {
         fake_wipeout s00 OVERRIDE_0010EB30 f_0010eb30__generated 0x0010_eb30 |c| {
             let buf = c.g[T0][0] as u32;
             snap(c, buf, 0x18, 0);
-            c.bus.write32(LOGW + 0x20, (buf == STACK - POST_FRAME) as u32);
+            // Words `+0x34..0x40` are padding after the `+0x30` word that neither side writes
+            // (stale stack, at a different address on each side): not part of the record.
+            for i in 0xd..0x10 {
+                c.bus.write32(SNAP + 4 * i, 0);
+            }
+            // The record is at the caller's stack pointer (the old frame, the typed lend).
+            let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32;
+            c.bus.write32(LOGW + 0x20, (buf == sp) as u32);
             answer(c, 0)
         };
         fake_reset s00 OVERRIDE_00116120 f_00116120__generated 0x0011_6120 |c| answer(c, 0);
@@ -1008,6 +1008,12 @@ mod tests {
         fake_find s11 OVERRIDE_003342D0 f_003342d0__generated 0x0033_42d0 |c| {
             let hull = c.g[A1][0] as u32;
             snap(c, hull, 0x10, 1);
+            // The contact record: copied from the fixture into the caller's buffer.
+            let rec = c.g[A2][0] as u32;
+            for i in 0..0x15 {
+                let w = c.bus.read32(HITREC + 4 * i);
+                c.bus.write32(rec + 4 * i, w);
+            }
             c.f[0] = next(c, K_DEPTH);
             answer(c, 0)
         };
@@ -1449,8 +1455,8 @@ mod tests {
             &mut r,
             &[[0.0f32, 0.0, 0.0], [0.0, 5.0, 0.0], [10.0, 0.0, 0.0]],
         );
-        // The contact record the fake overlap query leaves in the old frame.
-        let rec = STACK - WALL_FRAME;
+        // The contact record the fake overlap query copies into the caller's buffer.
+        let rec = HITREC;
         let pos = rand_vec(&mut r);
         put_vec(c, rec + F_HIT, pos);
         put_vec(c, rec + F_HIT_NORMAL, vec3(normal));

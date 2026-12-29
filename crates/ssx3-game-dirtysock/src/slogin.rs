@@ -9,11 +9,11 @@
 //! 64-bit argument lanes the old bodies set (and leave passing through): the allocator/free
 //! wrappers, `memset`, the store interface wrappers and `SLogin_MapStoreError`. `SLogin_InitStore`
 //! lays out its `0x1a`-byte configuration header copy and its seven-word store configuration in
-//! the old `0x50`-byte frame below `sp` and lends the configuration to `SLoginStore_Init` (typed
-//! code fills the buffer; the callee only reads it). That is the accepted Rule 4 bridge.
+//! guest memory lent for the call (`scratch::lend`, the old `0x50`-byte frame's addresses) and
+//! passes the configuration to `SLoginStore_Init` (the callee only reads it).
 //!
 //! The update functions hold their callbacks' answers in Rust. A callback that takes the address
-//! of a word gets one in the function's frame, for that call only.
+//! of a word gets one lent for that call only, at the address the old frame gave it.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from `SLogin_InitStore`'s configuration frame), event delivery in the copy loops (the
@@ -22,10 +22,11 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::tagsunk_2::{call_through, call_wide, request_frame};
+use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -146,19 +147,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `f` by address with whole 64-bit values in `a0`..`a3`; `t0`..`t3` keep the incoming
 /// values the old bodies left untouched, and the whole `v0` is returned.
 fn call_regs(c: &mut Cpu, f: u32, regs: [u64; 4]) -> R<u64> {
@@ -274,7 +262,9 @@ pub fn slogin_free_state(c: &mut Cpu) -> R<u64> {
 /// `SLoginStore_GetCipherIface`, memory-card functions from the login's `+0x140`), run
 /// `SLoginStore_Init(config)` and return its result through `SLogin_MapStoreError`.
 pub fn slogin_init_store(c: &mut Cpu) -> R<u64> {
-    with_stack(c, 0x50, |c, base| {
+    // Both the configuration and the header copy it points at are read by the callee: lent, at
+    // the old frame's addresses.
+    lend(c, 0x50, |c, base| -> R<u64> {
         let initial_login_full = login_value(c);
         let initial_login = initial_login_full as u32;
         let mut template = [0u8; STORE_CONFIG_STRING_BYTES as usize];
@@ -639,67 +629,76 @@ const FAILED: u64 = 2;
 const REPEAT: u64 = 4;
 const IDLE: u64 = 5;
 
-/// Lend `word` to `target` at `at`, as the last of its arguments; the word it leaves there.
-fn call_with_word(c: &mut Cpu, target: u64, first: u64, at: u32, word: u64) -> R<u64> {
-    c.sw(at, word);
-    call_through(c, target, [first, sx(at)])?;
-    Ok(c.lw(at))
+/// The old frame of `SLogin_StepUpdate`; its words lent to callees keep their old addresses.
+const STEP_FRAME: u32 = 0x30;
+
+/// Lend `word` to `target` as its second argument, at `offset` in the old `frame`-byte frame (the
+/// address the old body gave it); the word it leaves there.
+fn call_with_word(
+    c: &mut Cpu,
+    target: u64,
+    first: u64,
+    frame: u32,
+    offset: u32,
+    word: u64,
+) -> R<u64> {
+    lend(c, frame, |c, sp| -> R<u64> {
+        let at = sp + offset;
+        c.sw(at, word);
+        call_through(c, target, [first, sx(at)])?;
+        Ok(c.lw(at))
+    })
 }
 
 /// `int SLogin_OpUpdate(int* done)` (0x003f6ee0): run the current step, or begin the operation's
 /// first one.
 pub fn slogin_op_update(c: &mut Cpu, done: u64) -> R<u64> {
     const FRAME: u32 = 0x20;
-    request_frame(c, FRAME, |c, sp| {
-        c.sw(done as u32, 0);
-        let login = login_word(c);
-        if c.lw(login.wrapping_add(LOGIN_OPERATION)) >= 4 {
-            return Ok(ERR_NO_OPERATION);
-        }
-        if done == 0 {
-            return Ok(ERR_NULL);
-        }
-        if c.lw(login.wrapping_add(LOGIN_STEP)) < STEP_COUNT {
-            let update = c.lw(login.wrapping_add(LOGIN_STEP_UPDATE));
-            return Ok(sx(call_through(c, update, [done])? as u32));
-        }
-        let begin = c.lw(login.wrapping_add(LOGIN_BEGIN_SEQUENCE));
-        call_with_word(c, begin, done, sp, 0)
-    })
+    c.sw(done as u32, 0);
+    let login = login_word(c);
+    if c.lw(login.wrapping_add(LOGIN_OPERATION)) >= 4 {
+        return Ok(ERR_NO_OPERATION);
+    }
+    if done == 0 {
+        return Ok(ERR_NULL);
+    }
+    if c.lw(login.wrapping_add(LOGIN_STEP)) < STEP_COUNT {
+        let update = c.lw(login.wrapping_add(LOGIN_STEP_UPDATE));
+        return Ok(sx(call_through(c, update, [done])? as u32));
+    }
+    let begin = c.lw(login.wrapping_add(LOGIN_BEGIN_SEQUENCE));
+    call_with_word(c, begin, done, FRAME, 0, 0)
 }
 
 /// `int SLogin_StepUpdate(int* done)` (0x003f6f68): run one phase of the current step, then the
 /// step's callback for an error or for its end. The callback can change the error.
 pub fn slogin_step_update(c: &mut Cpu, done: u64) -> R<u64> {
-    const FRAME: u32 = 0x30;
     const ERROR_AT: u32 = 0xc;
     const STEP_ENDED: u64 = 0xa;
     const ERR_ENDED: u64 = 0xc;
     const ERR_NO_STEP: u64 = 0xd;
-    request_frame(c, FRAME, |c, sp| {
-        c.sw(done as u32, 0);
-        let login = login_word(c);
-        let error = match c.lw(login.wrapping_add(LOGIN_STEP)) {
-            step if step < STEP_COUNT && done == 0 => ERR_NULL,
-            step if step < STEP_COUNT => run_step_phase(c, sp, done as u32)?,
-            STEP_ENDED => ERR_ENDED,
-            _ => ERR_NO_STEP,
-        };
-        let callback = if error != 0 {
-            LOGIN_ON_ERROR
-        } else if c.lw(done as u32) == FINISHED {
-            LOGIN_ON_DONE
-        } else {
-            return Ok(0);
-        };
-        let login = login_word(c);
-        let callback = c.lw(login.wrapping_add(callback));
-        call_with_word(c, callback, done, sp + ERROR_AT, error)
-    })
+    c.sw(done as u32, 0);
+    let login = login_word(c);
+    let error = match c.lw(login.wrapping_add(LOGIN_STEP)) {
+        step if step < STEP_COUNT && done == 0 => ERR_NULL,
+        step if step < STEP_COUNT => run_step_phase(c, done as u32)?,
+        STEP_ENDED => ERR_ENDED,
+        _ => ERR_NO_STEP,
+    };
+    let callback = if error != 0 {
+        LOGIN_ON_ERROR
+    } else if c.lw(done as u32) == FINISHED {
+        LOGIN_ON_DONE
+    } else {
+        return Ok(0);
+    };
+    let login = login_word(c);
+    let callback = c.lw(login.wrapping_add(callback));
+    call_with_word(c, callback, done, STEP_FRAME, ERROR_AT, error)
 }
 
 /// The phase of the step that [`slogin_step_update`] is in: its error.
-fn run_step_phase(c: &mut Cpu, sp: u32, done: u32) -> R<u64> {
+fn run_step_phase(c: &mut Cpu, done: u32) -> R<u64> {
     const ERR_IDLE: u64 = 0x10;
     const ERR_NO_PHASE: u64 = 0x11;
     const DONE_AT: u32 = 4;
@@ -709,7 +708,7 @@ fn run_step_phase(c: &mut Cpu, sp: u32, done: u32) -> R<u64> {
             let step = c.lw(login.wrapping_add(LOGIN_STEP_FUNC));
             let error = call_through(c, step, [])?;
             if error != 0 {
-                return step_failed(c, sp, error);
+                return step_failed(c, 0, error);
             }
             enter_phase(c, POLL);
             c.sw(done, PENDING);
@@ -717,16 +716,20 @@ fn run_step_phase(c: &mut Cpu, sp: u32, done: u32) -> R<u64> {
         }
         POLL => {
             let poll = c.lw(login.wrapping_add(LOGIN_STEP_POLL));
-            let at = sp + DONE_AT;
-            // `SLogin_StepPoll` leaves it alone when a release callback clears its error. The
-            // original then reads what was on the stack; 0 is its own "not finished".
-            c.sw(at, 0);
-            let error = call_through(c, poll, [sx(at)])?;
+            // The poll's status word, read back right after the call. `SLogin_StepPoll` leaves it
+            // alone when a release callback clears its error. The original then reads what was on
+            // the stack; 0 is its own "not finished".
+            let (error, status) = lend(c, STEP_FRAME, |c, sp| -> R<(u64, u64)> {
+                let at = sp + DONE_AT;
+                c.sw(at, 0);
+                let error = call_through(c, poll, [sx(at)])?;
+                Ok((error, c.lw(at)))
+            })?;
             if error != 0 {
-                return step_failed(c, sp + 8, error);
+                return step_failed(c, 8, error);
             }
             c.sw(done, PENDING);
-            if c.lw(at) == FINISHED {
+            if status == FINISHED {
                 c.sw(done, FINISHED);
                 call_wide(c, SLOGIN_CLEAR_STEP_FUNCS, [])?;
             }
@@ -756,13 +759,15 @@ fn enter_phase(c: &mut Cpu, phase: u64) {
     c.sw(login.wrapping_add(LOGIN_PHASE), phase);
 }
 
-/// Run the update once more in its failed phase, with a `done` of its own at `at`, and end the
-/// step. The first error stays.
-fn step_failed(c: &mut Cpu, at: u32, error: u64) -> R<u64> {
+/// Run the update once more in its failed phase, with a `done` of its own (lent, at `offset` in
+/// the old frame), and end the step. The first error stays.
+fn step_failed(c: &mut Cpu, offset: u32, error: u64) -> R<u64> {
     enter_phase(c, FAILED);
     let login = login_word(c);
     let update = c.lw(login.wrapping_add(LOGIN_STEP_UPDATE));
-    call_through(c, update, [sx(at)])?;
+    lend(c, STEP_FRAME, |c, sp| {
+        call_through(c, update, [sx(sp + offset)])
+    })?;
     call_wide(c, SLOGIN_CLEAR_STEP_FUNCS, [])?;
     Ok(sx(error as u32))
 }
@@ -773,33 +778,34 @@ pub fn slogin_step_poll(c: &mut Cpu, done: u64) -> R<u64> {
     const FRAME: u32 = 0x40;
     const ERR_STATUS: u64 = 0x12;
     const ERR_NOT_STARTED: u64 = 0x17;
-    request_frame(c, FRAME, |c, sp| {
-        if done == 0 {
-            return release(c, ERR_NULL);
-        }
-        // The status, preset to 0, and a word that the card driver fills in.
+    if done == 0 {
+        return release(c, ERR_NULL);
+    }
+    // The status, preset to 0, and a word that the card driver fills in; the status is read back
+    // right after the call.
+    let (answer, status) = lend(c, FRAME, |c, sp| -> R<(u64, u64)> {
         c.sw(sp, 0);
         let answer = call_wide(c, SLOGIN_STORE_POLL, [sx(sp), sx(sp + 4)])?;
-        let error = call_wide(c, SLOGIN_MAP_STORE_ERROR, [answer])?;
-        if error != 0 {
-            return release(c, error);
-        }
-        let status = c.lw(sp);
-        c.sw(done as u32, 0);
-        match status {
-            0 => return Ok(ERR_NOT_STARTED),
-            PENDING => {}
-            FINISHED => {
-                let error = run_callback(c, LOGIN_DONE_CALLBACK)?.unwrap_or(0);
-                if error != 0 {
-                    return Ok(error);
-                }
+        Ok((answer, c.lw(sp)))
+    })?;
+    let error = call_wide(c, SLOGIN_MAP_STORE_ERROR, [answer])?;
+    if error != 0 {
+        return release(c, error);
+    }
+    c.sw(done as u32, 0);
+    match status {
+        0 => return Ok(ERR_NOT_STARTED),
+        PENDING => {}
+        FINISHED => {
+            let error = run_callback(c, LOGIN_DONE_CALLBACK)?.unwrap_or(0);
+            if error != 0 {
+                return Ok(error);
             }
-            _ => return Ok(ERR_STATUS),
         }
-        c.sw(done as u32, status);
-        Ok(0)
-    })
+        _ => return Ok(ERR_STATUS),
+    }
+    c.sw(done as u32, status);
+    Ok(0)
 }
 
 /// The answer of the release callback, or `error` without one.

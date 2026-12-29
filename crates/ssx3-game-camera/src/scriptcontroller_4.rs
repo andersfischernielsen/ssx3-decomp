@@ -31,13 +31,14 @@
 //! left alone elsewhere; `f13` is never written.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery, stack frames
-//! (except the sine/cosine buffer), VU0 register / accumulator / FPU register
+//! (the sine/cosine words are lent guest memory, `scratch::lend`), VU0 register / accumulator / FPU register
 //! leftovers, FCC leftovers and the stale argument registers the old bodies
 //! leave for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
+use crate::scriptcontroller::sin_cos;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -78,8 +79,6 @@ const CAMERA_TRACKS: u32 = 0x0027_c6f8;
 const CAMERA_SUBJECT_FRAME: u32 = 0x0027_c510;
 /// `cSSXScriptEngine_GetSubjectRider(engine, subject, context)`.
 const SCRIPT_ENGINE_RIDER: u32 = 0x0027_9f18;
-/// `Math_SinCos(float* sin, float* cos, float angle)` (angle in `f12`).
-const MATH_SIN_COS: u32 = 0x0031_be50;
 /// `Math_Atan(x in f12)` (result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `CameraWobble_UpdateTarget(wobble, amount)` / `_UpdateRoll(wobble, amount)`.
@@ -272,17 +271,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The non-zero `x` path of the inlined `atan2(y, x)` around `Math_Atan` (0x31c228): divide, call,
 /// then on a negative `x` add `pi` when `y > 0` or subtract it otherwise. Leaves `f12` at the
 /// result, as the old body's `mov.s f12, f0` and corrections do.
@@ -376,10 +364,6 @@ pub fn script_cam_controller_start_script_camera(c: &mut Cpu, this: u32, cam: u3
 /// toward the offset position with the header max-step clamp, derives yaw and x48 from
 /// `pos - target` and updates the two wobble jitterers.
 pub fn algorithmic_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0x130, |c, buf| algo_update(c, this, buf))
-}
-
-fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let script = rd32(c, this.wrapping_add(SC_SCRIPT_OBJ));
     let holder = read_script_obj_camera(c, script, |o| o.camera_entity);
     let cam = rd32(c, holder.wrapping_add(HOLDER_CAMERA));
@@ -491,21 +475,9 @@ fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     wrq(c, this.wrapping_add(SC_POS), target_total);
 
     c.f[12] = pit.0;
-    gcall(
-        c,
-        MATH_SIN_COS,
-        [buf.wrapping_add(0xa0), buf.wrapping_add(0xa4)],
-    )?;
+    let (s0, c0) = sin_cos(c)?;
     c.f[12] = yaw.0;
-    gcall(
-        c,
-        MATH_SIN_COS,
-        [buf.wrapping_add(0xa8), buf.wrapping_add(0xac)],
-    )?;
-    let s0 = rdf(c, buf.wrapping_add(0xa0));
-    let c0 = rdf(c, buf.wrapping_add(0xa4));
-    let s1 = rdf(c, buf.wrapping_add(0xa8));
-    let c1 = rdf(c, buf.wrapping_add(0xac));
+    let (s1, c1) = sin_cos(c)?;
     let dx = c1 * c0;
     let dy = c1 * s0;
     let dz = -s1;

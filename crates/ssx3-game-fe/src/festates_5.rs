@@ -25,10 +25,11 @@ use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::profile_bolts::bolt_slot;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg as PrintfArg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{
     WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked, ustr_sprintf_guest_args,
@@ -92,20 +93,6 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer, for a callee that is handed a
-/// pointer to values the typed body built (read by that one call only), and restores the stack
-/// pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// The `{ i16 delta; i16; u32 fn }` slot at byte offset `slot` of the table at
@@ -2422,7 +2409,7 @@ pub fn char_equip_set_equip_row(c: &mut Cpu, this: u64, row: u64) -> R<()> {
         let char_id = rd(c, this, ce::CHAR_ID);
         let user = c.lb(at(this, ce::USER_NUM));
         // The saved table is lent to the one call that reads it back.
-        with_stack(c, 0x840, |c, buffer| {
+        lend(c, 0x840, |c, buffer| -> R<_> {
             for (k, word) in saved.iter().enumerate() {
                 c.sw(buffer + 4 * k as u32, *word as u64);
             }
@@ -3458,7 +3445,7 @@ fn with_wide<T>(
     bytes: u32,
     f: impl FnOnce(&mut Cpu, u32) -> R<T>,
 ) -> R<T> {
-    with_stack(c, bytes, |c, buffer| {
+    lend(c, bytes, |c, buffer| -> R<_> {
         let room = (bytes / 2 - 1) as usize;
         write_units(c, buffer, &text[..text.len().min(room)]);
         f(c, buffer)
@@ -3492,7 +3479,7 @@ pub fn trading_cards_get_icon_id(c: &mut Cpu, this: u64, slot: u64) -> R<u64> {
         }
         *character = byte;
     }
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| -> R<_> {
         for (i, &byte) in text.iter().enumerate() {
             c.sb(buffer + i as u32, u64::from(byte));
         }
@@ -4192,7 +4179,7 @@ pub fn mf_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
         let result = find_named(c, this, MFI_RESULT_WIDGET)?;
         // `sprintf(num, "%d", value)`: an owned text, lent to the one setter.
         let number = sprintf_guest_format(c, MFI_FORMAT_NUMBER, &[PrintfArg::Int(value)]);
-        with_stack(c, MFI_NUMBER_BYTES, |c, buffer| {
+        lend(c, MFI_NUMBER_BYTES, |c, buffer| -> R<_> {
             let room = (MFI_NUMBER_BYTES - 1) as usize;
             let number = &number[..number.len().min(room)];
             for (i, &byte) in number.iter().enumerate() {

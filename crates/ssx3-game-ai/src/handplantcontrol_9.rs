@@ -12,17 +12,18 @@
 //! in-charge flag the rider base is constructed in place (`this + rider_at`, linked at
 //! `this + rider_ptr`); then the rider's three vtable words are pointed at the class' own. As a
 //! base subobject (flag zero) the script-object vtable (0x48 bytes) and the rider vtable (0xb0
-//! bytes) are copied into the constructor's frame (`sp+0` and `sp+0x50`), their `this` deltas
-//! (the halfword at `+8` of each) adjusted by the subobject offset, and the rider's vtable words
-//! (`+0x6e8`, `+0x6c0`) pointed at the copies. The rider keeps pointers into that frame after the
-//! constructor returned, so the frame has the old size (0x130) and the same offsets.
+//! bytes) are copied into lent guest memory ([`ssx3_game_base::scratch::lend`], `+0` and
+//! `+0x50`), their `this` deltas (the halfword at `+8` of each) adjusted by the subobject offset,
+//! and the rider's vtable words (`+0x6e8`, `+0x6c0`) pointed at the copies. The rider keeps
+//! pointers into that memory after the constructor returned (their values are observable guest
+//! state), so the lent block has the old frame's size (0x130) and the copies its offsets.
 //!
-//! `Setup` (frame 0xe0): the rider's pose and the spline end points are copied into the state, the
+//! `Setup`: the rider's pose and the spline end points are copied into the state, the
 //! approach direction, tangent speed and rail flag are computed, the toeside side comes from the
 //! forward vector of the ideal orientation and the flattened spline normal, and the snap rotation
 //! (axis, angle and rate over the duration) from the rider's orientation to the ideal one. The
-//! buffers `Math_SinCos` writes keep the old frame's offsets (`sp+0x90/0x94` and `sp+0x98/0x9c`);
-//! the rest of the frame's scratch is Rust values.
+//! two words `Math_SinCos` writes are lent for each call and read back at once; the rest of the
+//! old frame's scratch is Rust values.
 //!
 //! Floats: FPU arithmetic and compares go through [`FpuF32`], the VU0 macro code (the subtract,
 //! the four-lane dot, `vsqrt`, `vrsqrt` normalise, the outer product, the quaternion product, the
@@ -39,11 +40,11 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::rider_handler::{read_handplant_motion, with_handplant_motion};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -101,8 +102,9 @@ const SCRIPT_RIDER_VT: u32 = 0x6470;
 const R_SCRIPT_OBJ_VT: u32 = 0x6e8;
 const R_SCRIPT_RIDER_VT: u32 = 0x6d0;
 const R_VT: u32 = 0x6c0;
-/// The constructor's frame, and what is copied into it: the script-object vtable (0x48 bytes) at
-/// `sp+0`, the rider vtable (0xb0 bytes) at `sp+0x50`; the `this` delta is the halfword at `+8`.
+/// The constructor's lent block (the old frame's size, so the dangling links keep their values),
+/// and what is copied into it: the script-object vtable (0x48 bytes) at `+0`, the rider vtable
+/// (0xb0 bytes) at `+0x50`; the `this` delta is the halfword at `+8`.
 const CTOR_FRAME: u32 = 0x130;
 const SCRIPT_VT_SIZE: u32 = 0x48;
 const RIDER_VT_COPY: u32 = 0x50;
@@ -111,26 +113,26 @@ const VT_DELTA: u32 = 0x8;
 
 /// `T* T_ctor(T* this, bool inChrg)`: the rider base and its vtables; returns `this`.
 fn rider_ctor(c: &mut Cpu, this: u32, in_chrg: u32, l: &CtorLayout) -> R<u32> {
-    framed(c, CTOR_FRAME, |c, buf| {
-        if in_chrg != 0 {
-            let rider = this.wrapping_add(l.rider_at);
-            set_vbase(c, this.wrapping_add(l.rider_ptr), rider);
-            gcall(c, RIDER_CTOR, [rider, in_chrg])?;
-        }
-        let rider = vbase(c, this.wrapping_add(l.rider_ptr));
-        let script_vt = VT_BASE.wrapping_sub(l.script_vt);
-        let rider_vt = VT_BASE.wrapping_sub(l.rider_vt);
-        wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), script_vt);
-        wr32(
-            c,
-            rider.wrapping_add(R_SCRIPT_RIDER_VT),
-            VT_BASE.wrapping_sub(SCRIPT_RIDER_VT),
-        );
-        wr32(c, rider.wrapping_add(R_VT), rider_vt);
-        if in_chrg == 0 {
-            // A base subobject: where the whole object starts, from the rider's address.
-            let delta = this.wrapping_sub(rider.wrapping_sub(l.rider_at));
-            // The script-object vtable to sp, its delta adjusted; the rider points at the copy.
+    if in_chrg != 0 {
+        let rider = this.wrapping_add(l.rider_at);
+        set_vbase(c, this.wrapping_add(l.rider_ptr), rider);
+        gcall(c, RIDER_CTOR, [rider, in_chrg])?;
+    }
+    let rider = vbase(c, this.wrapping_add(l.rider_ptr));
+    let script_vt = VT_BASE.wrapping_sub(l.script_vt);
+    let rider_vt = VT_BASE.wrapping_sub(l.rider_vt);
+    wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), script_vt);
+    wr32(
+        c,
+        rider.wrapping_add(R_SCRIPT_RIDER_VT),
+        VT_BASE.wrapping_sub(SCRIPT_RIDER_VT),
+    );
+    wr32(c, rider.wrapping_add(R_VT), rider_vt);
+    if in_chrg == 0 {
+        // A base subobject: where the whole object starts, from the rider's address.
+        let delta = this.wrapping_sub(rider.wrapping_sub(l.rider_at));
+        lend(c, CTOR_FRAME, |c, buf| {
+            // The script-object vtable to `buf`, its delta adjusted; the rider points at the copy.
             for i in 0..SCRIPT_VT_SIZE / 4 {
                 let w = rd32(c, script_vt.wrapping_add(4 * i));
                 wr32(c, buf.wrapping_add(4 * i), w);
@@ -138,7 +140,7 @@ fn rider_ctor(c: &mut Cpu, this: u32, in_chrg: u32, l: &CtorLayout) -> R<u32> {
             wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), buf);
             let d = c.lhu(script_vt.wrapping_add(VT_DELTA)) as u32;
             c.sh(buf.wrapping_add(VT_DELTA), d.wrapping_add(delta) as u64);
-            // The rider vtable to sp+0x50, likewise.
+            // The rider vtable to `buf + 0x50`, likewise.
             let copy = buf.wrapping_add(RIDER_VT_COPY);
             for i in 0..RIDER_VT_SIZE / 4 {
                 let w = rd32(c, rider_vt.wrapping_add(4 * i));
@@ -147,9 +149,9 @@ fn rider_ctor(c: &mut Cpu, this: u32, in_chrg: u32, l: &CtorLayout) -> R<u32> {
             wr32(c, rider.wrapping_add(R_VT), copy);
             let d = c.lhu(rider_vt.wrapping_add(VT_DELTA)) as u32;
             c.sh(copy.wrapping_add(VT_DELTA), d.wrapping_add(delta) as u64);
-        }
-        Ok(this)
-    })
+        });
+    }
+    Ok(this)
 }
 
 /// `RiderWipeoutSub* RiderWipeoutSub_ctor(this, bool inChrg)` (0x142388,
@@ -213,28 +215,23 @@ const LIT_ANGLE_EPS: u32 = 0x7210;
 const LIT_HALF_PI_NEG: u32 = 0x720c;
 const LIT_ANGLE_EPS_NEG: u32 = 0x7208;
 
-/// The setup's frame; `Math_SinCos` writes (sin, cos) at `sp+0x90` for the first rotation and at
-/// `sp+0x98` for the second.
-const SETUP_FRAME: u32 = 0xe0;
-const F_SIN_COS_1: u32 = 0x90;
-const F_SIN_COS_2: u32 = 0x98;
-
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 const NEG_HALF: FpuF32 = FpuF32(0xbf00_0000);
 const MINUS_ONE: FpuF32 = FpuF32(0xbf80_0000);
 
 /// One rotation step: `ideal = (sin(a) * axis, cos(a)) * ideal` with `a = asin(min(len, 1)) / 2`
-/// and `axis = raw / len` (through `Q = 1 / len`).
-fn snap_step(c: &mut Cpu, raw: V4, len: FpuF32, ideal: V4, sin_cos_at: u32) -> R<V4> {
+/// and `axis = raw / len` (through `Q = 1 / len`); `Math_SinCos` fills two lent words.
+fn snap_step(c: &mut Cpu, raw: V4, len: FpuF32, ideal: V4) -> R<V4> {
     let q = VuF32::div(VuF32::ONE, vu(len));
     let axis = [raw[0] * q, raw[1] * q, raw[2] * q];
     c.f[12] = len.min(FpuF32::ONE).0;
     gcall(c, MATH_ASIN, NO_ARGS)?;
     let asin = FpuF32(c.f[0]);
     c.f[12] = (asin * HALF).0;
-    gcall(c, MATH_SIN_COS, [sin_cos_at, sin_cos_at.wrapping_add(4)])?;
-    let sin = rdf(c, sin_cos_at);
-    let cos = rdf(c, sin_cos_at.wrapping_add(4));
+    let (sin, cos) = lend(c, 0x10, |c, at| {
+        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
+    })?;
     let rot: V4 = [
         vu(sin * fp(axis[0])),
         vu(sin * fp(axis[1])),
@@ -250,156 +247,154 @@ fn snap_step(c: &mut Cpu, raw: V4, len: FpuF32, ideal: V4, sin_cos_at: u32) -> R
 /// forward vector and the spline normal, and the snap rotation (axis, angle and rate over the
 /// duration) from the rider's orientation to the ideal one.
 pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: FpuF32) -> R<()> {
-    framed(c, SETUP_FRAME, |c, buf| {
-        // The spline's copies.
-        let rider = vbase(c, this.wrapping_add(S_RIDER));
-        let init_pos = read_rider(c, rider, |x| x.position);
-        let exit_vel = rdq(c, EXIT_VEL_CONST);
-        let spline_dir = rdq(c, hit.wrapping_add(HIT_NORMAL));
-        let spline_pos = rdq(c, hit.wrapping_add(HIT_POS));
-        with_handplant_motion(c, this, |m| {
-            m.init_pos = init_pos;
-            m.exit_vel = floats(exit_vel);
-            m.spline_dir = floats(spline_dir);
-            m.spline_pos = floats(spline_pos);
-        });
+    // The spline's copies.
+    let rider = vbase(c, this.wrapping_add(S_RIDER));
+    let init_pos = read_rider(c, rider, |x| x.position);
+    let exit_vel = rdq(c, EXIT_VEL_CONST);
+    let spline_dir = rdq(c, hit.wrapping_add(HIT_NORMAL));
+    let spline_pos = rdq(c, hit.wrapping_add(HIT_POS));
+    with_handplant_motion(c, this, |m| {
+        m.init_pos = init_pos;
+        m.exit_vel = floats(exit_vel);
+        m.spline_dir = floats(spline_dir);
+        m.spline_pos = floats(spline_pos);
+    });
 
-        // ApproachDir = Normalize(SplinePos - bone), bone = pose bones[index].
-        let (pose, index) = read_rider(c, rider, |x| (x.anim_model, x.bone_head as u32));
-        let Some(bone) = skel_bone(c, pose, index) else {
-            (c.hooks.fatal)(
-                c,
-                0x0013_8ba0,
-                "RiderHandplantState_Setup: skeleton array missing or bone past its block",
-            );
-            return Ok(());
-        };
-        let bone_pos = [
-            VuF32(bone[0]),
-            VuF32(bone[1]),
-            VuF32(bone[2]),
-            VuF32(bone[3]),
+    // ApproachDir = Normalize(SplinePos - bone), bone = pose bones[index].
+    let (pose, index) = read_rider(c, rider, |x| (x.anim_model, x.bone_head as u32));
+    let Some(bone) = skel_bone(c, pose, index) else {
+        (c.hooks.fatal)(
+            c,
+            0x0013_8ba0,
+            "RiderHandplantState_Setup: skeleton array missing or bone past its block",
+        );
+        return Ok(());
+    };
+    let bone_pos = [
+        VuF32(bone[0]),
+        VuF32(bone[1]),
+        VuF32(bone[2]),
+        VuF32(bone[3]),
+    ];
+    let approach = vnormalize(vsub(spline_pos, bone_pos));
+    with_handplant_motion(c, this, |m| {
+        m.enter_sec = duration.to_f32();
+        m.approach_dir = floats(approach);
+        m.elapsed_sec = 0.0;
+    });
+
+    // InitTangentSpeed = Dot(rider velocity, SplineDir).
+    let velocity = lanes(read_rider(c, rider, |x| x.velocity));
+    let tangent_speed = f32::from_bits(vdot(velocity, spline_dir).0);
+    with_handplant_motion(c, this, |m| m.init_tangent_speed = tangent_speed);
+
+    // IsRailSpline = hit->obj ? hit->obj->flags & 1 : 0.
+    let obj = rd32(c, hit.wrapping_add(HIT_OBJ));
+    let rail = if obj == 0 {
+        0
+    } else {
+        rd32(c, obj.wrapping_add(OBJ_FLAGS)) & 1
+    };
+    with_handplant_motion(c, this, |m| m.is_rail_spline = rail as i32);
+
+    // The ideal orientation starts as the rider's; the first rotation turns it about
+    // Cross(up, cross operand) when that axis is longer than 0.001.
+    let len_eps = lit(c, LIT_LEN_EPS);
+    let (orient, up) = read_rider(c, rider, |x| (x.rotation, x.matrix[2]));
+    let mut ideal = lanes(orient);
+    let up = lanes(up);
+    let cross_operand = rdq(c, CROSS_AXIS_CONST);
+    let cross = vcross(up, cross_operand);
+    let len = fp(VuF32::sqrt(vdot(cross, cross)));
+    if len_eps.lt(len) {
+        ideal = snap_step(c, cross, len, ideal)?;
+    }
+
+    // fwd from the ideal orientation, the flat spline normal n, and
+    // IsToeside = Dot(n, fwd) < 0.
+    let (ix, iy, iz, iw) = (fp(ideal[0]), fp(ideal[1]), fp(ideal[2]), fp(ideal[3]));
+    let yy_zz = iy * iy + iz * iz;
+    let fwd_x = FpuF32::ONE - (yy_zz + yy_zz);
+    let xz_wy = ix * iz - iw * iy;
+    let fwd_z = xz_wy + xz_wy;
+    let xy_wz = ix * iy + iw * iz;
+    let fwd_y = xy_wz + xy_wz;
+    let fwd: V4 = [vu(fwd_x), vu(fwd_y), vu(fwd_z), VuF32::ZERO];
+    let dir = spline_dir;
+    let flat = [dir[0], dir[1], VuF32::ZERO, dir[3]];
+    let mut normal = vnormalize(flat);
+    let toeside = fp(vdot(normal, fwd)).lt(FpuF32::ZERO);
+    with_handplant_motion(c, this, |m| m.is_toeside = toeside as i32);
+    if toeside {
+        let flip = vu(MINUS_ONE);
+        normal = [
+            normal[0] * flip,
+            normal[1] * flip,
+            normal[2] * flip,
+            normal[3] * flip,
         ];
-        let approach = vnormalize(vsub(spline_pos, bone_pos));
-        with_handplant_motion(c, this, |m| {
-            m.enter_sec = duration.to_f32();
-            m.approach_dir = floats(approach);
-            m.elapsed_sec = 0.0;
-        });
+    }
+    // The rider's flag flips the toeside side.
+    if read_rider(c, rider, |x| x.is_riding_fakie) != 0 {
+        with_handplant_motion(c, this, |m| m.is_toeside ^= 1);
+    }
 
-        // InitTangentSpeed = Dot(rider velocity, SplineDir).
-        let velocity = lanes(read_rider(c, rider, |x| x.velocity));
-        let tangent_speed = f32::from_bits(vdot(velocity, spline_dir).0);
-        with_handplant_motion(c, this, |m| m.init_tangent_speed = tangent_speed);
+    // axis = Cross(fwd, n); the second rotation turns fwd onto n when that axis is longer
+    // than 0.001.
+    let cross2 = vcross(fwd, normal);
+    let len2 = fp(VuF32::sqrt(vdot(cross2, cross2)));
+    if len_eps.lt(len2) {
+        ideal = snap_step(c, cross2, len2, ideal)?;
+    }
 
-        // IsRailSpline = hit->obj ? hit->obj->flags & 1 : 0.
-        let obj = rd32(c, hit.wrapping_add(HIT_OBJ));
-        let rail = if obj == 0 {
-            0
-        } else {
-            rd32(c, obj.wrapping_add(OBJ_FLAGS)) & 1
-        };
-        with_handplant_motion(c, this, |m| m.is_rail_spline = rail as i32);
+    // Snap rotation: delta = ideal * Conj(rider orientation); its angle from w.
+    let o = lanes(read_rider(c, rider, |x| x.rotation));
+    let conj: V4 = [vu(-fp(o[0])), vu(-fp(o[1])), vu(-fp(o[2])), o[3]];
+    let delta = qmul(ideal, conj);
+    let w = fp(delta[3]);
+    let (angle, to_axis, factor) = if FpuF32::ZERO.lt(w) {
+        // w > 0: ang = (pi/2 - Asin(min(w, 1))) * 2.
+        c.f[12] = w.min(FpuF32::ONE).0;
+        gcall(c, MATH_ASIN, NO_ARGS)?;
+        let asin = FpuF32(c.f[0]);
+        let half_pi = lit(c, LIT_HALF_PI);
+        let eps = lit(c, LIT_ANGLE_EPS);
+        let d = half_pi - asin;
+        let angle = d + d;
+        (angle, eps.le(angle), HALF)
+    } else {
+        // w <= 0: ang = (pi/2 - Asin(-max(w, -1))) * 2.
+        c.f[12] = (-w.max(MINUS_ONE)).0;
+        gcall(c, MATH_ASIN, NO_ARGS)?;
+        let asin = FpuF32(c.f[0]);
+        let half_pi = lit(c, LIT_HALF_PI_NEG);
+        let eps = lit(c, LIT_ANGLE_EPS_NEG);
+        let d = half_pi - asin;
+        let angle = d + d;
+        (angle, eps.le(angle), NEG_HALF)
+    };
+    with_handplant_motion(c, this, |m| m.snap_rotation_rate = angle.to_f32());
+    if to_axis {
+        // SnapRotationAxis = deltaRot.xyz / Sin(ang * +-0.5).
+        c.f[12] = (angle * factor).0;
+        gcall(c, MATH_SIN, NO_ARGS)?;
+        let sin = FpuF32(c.f[0]);
+        let q = VuF32::div(VuF32::ONE, vu(sin));
+        let axis: V4 = [delta[0] * q, delta[1] * q, delta[2] * q, VuF32::ZERO * q];
+        with_handplant_motion(c, this, |m| m.snap_rotation_axis = floats(axis));
+    } else {
+        // SnapRotationAxis = t4vect_XAxis.
+        let x_axis = rdq(c, X_AXIS_CONST);
+        with_handplant_motion(c, this, |m| m.snap_rotation_axis = floats(x_axis));
+    }
 
-        // The ideal orientation starts as the rider's; the first rotation turns it about
-        // Cross(up, cross operand) when that axis is longer than 0.001.
-        let len_eps = lit(c, LIT_LEN_EPS);
-        let (orient, up) = read_rider(c, rider, |x| (x.rotation, x.matrix[2]));
-        let mut ideal = lanes(orient);
-        let up = lanes(up);
-        let cross_operand = rdq(c, CROSS_AXIS_CONST);
-        let cross = vcross(up, cross_operand);
-        let len = fp(VuF32::sqrt(vdot(cross, cross)));
-        if len_eps.lt(len) {
-            ideal = snap_step(c, cross, len, ideal, buf.wrapping_add(F_SIN_COS_1))?;
-        }
-
-        // fwd from the ideal orientation, the flat spline normal n, and
-        // IsToeside = Dot(n, fwd) < 0.
-        let (ix, iy, iz, iw) = (fp(ideal[0]), fp(ideal[1]), fp(ideal[2]), fp(ideal[3]));
-        let yy_zz = iy * iy + iz * iz;
-        let fwd_x = FpuF32::ONE - (yy_zz + yy_zz);
-        let xz_wy = ix * iz - iw * iy;
-        let fwd_z = xz_wy + xz_wy;
-        let xy_wz = ix * iy + iw * iz;
-        let fwd_y = xy_wz + xy_wz;
-        let fwd: V4 = [vu(fwd_x), vu(fwd_y), vu(fwd_z), VuF32::ZERO];
-        let dir = spline_dir;
-        let flat = [dir[0], dir[1], VuF32::ZERO, dir[3]];
-        let mut normal = vnormalize(flat);
-        let toeside = fp(vdot(normal, fwd)).lt(FpuF32::ZERO);
-        with_handplant_motion(c, this, |m| m.is_toeside = toeside as i32);
-        if toeside {
-            let flip = vu(MINUS_ONE);
-            normal = [
-                normal[0] * flip,
-                normal[1] * flip,
-                normal[2] * flip,
-                normal[3] * flip,
-            ];
-        }
-        // The rider's flag flips the toeside side.
-        if read_rider(c, rider, |x| x.is_riding_fakie) != 0 {
-            with_handplant_motion(c, this, |m| m.is_toeside ^= 1);
-        }
-
-        // axis = Cross(fwd, n); the second rotation turns fwd onto n when that axis is longer
-        // than 0.001.
-        let cross2 = vcross(fwd, normal);
-        let len2 = fp(VuF32::sqrt(vdot(cross2, cross2)));
-        if len_eps.lt(len2) {
-            ideal = snap_step(c, cross2, len2, ideal, buf.wrapping_add(F_SIN_COS_2))?;
-        }
-
-        // Snap rotation: delta = ideal * Conj(rider orientation); its angle from w.
-        let o = lanes(read_rider(c, rider, |x| x.rotation));
-        let conj: V4 = [vu(-fp(o[0])), vu(-fp(o[1])), vu(-fp(o[2])), o[3]];
-        let delta = qmul(ideal, conj);
-        let w = fp(delta[3]);
-        let (angle, to_axis, factor) = if FpuF32::ZERO.lt(w) {
-            // w > 0: ang = (pi/2 - Asin(min(w, 1))) * 2.
-            c.f[12] = w.min(FpuF32::ONE).0;
-            gcall(c, MATH_ASIN, NO_ARGS)?;
-            let asin = FpuF32(c.f[0]);
-            let half_pi = lit(c, LIT_HALF_PI);
-            let eps = lit(c, LIT_ANGLE_EPS);
-            let d = half_pi - asin;
-            let angle = d + d;
-            (angle, eps.le(angle), HALF)
-        } else {
-            // w <= 0: ang = (pi/2 - Asin(-max(w, -1))) * 2.
-            c.f[12] = (-w.max(MINUS_ONE)).0;
-            gcall(c, MATH_ASIN, NO_ARGS)?;
-            let asin = FpuF32(c.f[0]);
-            let half_pi = lit(c, LIT_HALF_PI_NEG);
-            let eps = lit(c, LIT_ANGLE_EPS_NEG);
-            let d = half_pi - asin;
-            let angle = d + d;
-            (angle, eps.le(angle), NEG_HALF)
-        };
-        with_handplant_motion(c, this, |m| m.snap_rotation_rate = angle.to_f32());
-        if to_axis {
-            // SnapRotationAxis = deltaRot.xyz / Sin(ang * +-0.5).
-            c.f[12] = (angle * factor).0;
-            gcall(c, MATH_SIN, NO_ARGS)?;
-            let sin = FpuF32(c.f[0]);
-            let q = VuF32::div(VuF32::ONE, vu(sin));
-            let axis: V4 = [delta[0] * q, delta[1] * q, delta[2] * q, VuF32::ZERO * q];
-            with_handplant_motion(c, this, |m| m.snap_rotation_axis = floats(axis));
-        } else {
-            // SnapRotationAxis = t4vect_XAxis.
-            let x_axis = rdq(c, X_AXIS_CONST);
-            with_handplant_motion(c, this, |m| m.snap_rotation_axis = floats(x_axis));
-        }
-
-        // SnapRotationRate /= EnterSec.
-        with_handplant_motion(c, this, |m| {
-            let rate = FpuF32::from_f32(m.snap_rotation_rate);
-            let enter = FpuF32::from_f32(m.enter_sec);
-            m.snap_rotation_rate = rate.div(enter).to_f32();
-        });
-        Ok(())
-    })
+    // SnapRotationRate /= EnterSec.
+    with_handplant_motion(c, this, |m| {
+        let rate = FpuF32::from_f32(m.snap_rotation_rate);
+        let enter = FpuF32::from_f32(m.enter_sec);
+        m.snap_rotation_rate = rate.div(enter).to_f32();
+    });
+    Ok(())
 }
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -491,17 +486,6 @@ fn qmul(a: V4, b: V4) -> V4 {
     out
 }
 
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
-/// and fill, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Register adapters. ------------------------------------------------------------------------
 
 /// Finish a function that made calls: put the caller's return address back (nothing if a callee
@@ -583,6 +567,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, adopt_stale, elf_image, put_vec};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::vbase::VbPtr;
     use std::cell::RefCell;

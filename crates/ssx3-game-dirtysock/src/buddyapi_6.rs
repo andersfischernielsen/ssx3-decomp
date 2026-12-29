@@ -6,13 +6,12 @@
 //! other function stay `gcall`s/`gcall_full`s by address, including same-unit functions, so the
 //! call logs match the old bodies'.
 //!
-//! The discarded out-record of `sceSifStopModule` (`sp` passed as `a3`) and the discarded
-//! result buffers given to `sceUsbKbSync` (`a1 = sp`) are lent to one call each (the default
-//! connect callback gives its two possible sync calls distinct slots) and are never read back
-//! nor passed on.
+//! The discarded out-record of `sceSifStopModule` (`a3`), the discarded result words given to
+//! `sceUsbKbSync` (`a1`) and the module paths given to `sceSifLoadModule` (`a0`) are lent
+//! (`scratch::lend`) to one call each and are never read back nor passed on.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
-//! (apart from the scratch frames lent to the driver calls), stale argument registers for
+//! (apart from the buffers lent to the driver calls), stale argument registers for
 //! callees that do not read them, and event back-edge delivery in native code (the structured
 //! loop checks remain). Kernel services: none (the USB/SIF driver calls remain guest calls by
 //! address).
@@ -22,10 +21,11 @@ use crate::buddyapi::guest_text;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::write_text;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -184,16 +184,15 @@ fn gcall_full(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` when it finishes.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
+/// `sceUsbKbSync(mode, &result)`: the result word is lent for the call and discarded.
+fn kb_sync(c: &mut Cpu, mode: u64) -> R<u64> {
+    lend(c, 0x10, |c, result| {
+        gcall_full(
+            c,
+            SCE_USB_KB_SYNC,
+            [mode, sx(result) as u64, 0, 0, 0, 0, 0, 0],
+        )
+    })
 }
 
 // --- Modules. ----------------------------------------------------------------------------------
@@ -201,7 +200,8 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// `int UsbKb_LoadModules(const char *dir, const char *kb_args)` (0x003f_5da8): load the USB and
 /// keyboard drivers from `dir`, whose number each goes into the state; -1 when one does not load.
 pub fn usb_kb_load_modules(c: &mut Cpu, dir: u64, kb_args: u64) -> R<u32> {
-    const FRAME: u32 = 0x140;
+    /// The path buffer `sceSifLoadModule` reads (the longest path and its NUL).
+    const PATH: u32 = 0x100;
     if dir == 0 {
         c.sw(USB_KB_STATE + USB_KB_USBD_ID, u64::MAX);
         c.sw(USB_KB_STATE + USB_KB_USBKB_ID, u64::MAX);
@@ -210,19 +210,21 @@ pub fn usb_kb_load_modules(c: &mut Cpu, dir: u64, kb_args: u64) -> R<u32> {
     if kb_args == 0 {
         return Ok(u32::MAX);
     }
-    request_frame(c, FRAME, |c, sp| {
-        lend_module_path(c, sp, dir as u32, USB_KB_USBD_IRX);
-        let usbd = call_wide(c, SCE_SIF_LOAD_MODULE, [sx(sp), 0, 0])?;
-        c.sw(USB_KB_STATE + USB_KB_USBD_ID, usbd);
-        if (usbd as i64) < 0 {
-            return Ok(u32::MAX);
-        }
-        lend_module_path(c, sp, dir as u32, USB_KB_USBKB_IRX);
-        let size = guest_text(c, kb_args as u32).len() as u64 + 1;
-        let usbkb = call_wide(c, SCE_SIF_LOAD_MODULE, [sx(sp), size, kb_args])?;
-        c.sw(USB_KB_STATE + USB_KB_USBKB_ID, usbkb);
-        Ok(if (usbkb as i64) < 0 { u32::MAX } else { 0 })
-    })
+    let usbd = lend(c, PATH, |c, path| {
+        lend_module_path(c, path, dir as u32, USB_KB_USBD_IRX);
+        call_wide(c, SCE_SIF_LOAD_MODULE, [sx(path), 0, 0])
+    })?;
+    c.sw(USB_KB_STATE + USB_KB_USBD_ID, usbd);
+    if (usbd as i64) < 0 {
+        return Ok(u32::MAX);
+    }
+    let size = guest_text(c, kb_args as u32).len() as u64 + 1;
+    let usbkb = lend(c, PATH, |c, path| {
+        lend_module_path(c, path, dir as u32, USB_KB_USBKB_IRX);
+        call_wide(c, SCE_SIF_LOAD_MODULE, [sx(path), size, kb_args])
+    })?;
+    c.sw(USB_KB_STATE + USB_KB_USBKB_ID, usbkb);
+    Ok(if (usbkb as i64) < 0 { u32::MAX } else { 0 })
 }
 
 /// Write the path of the file named at `name` in the directory `dir`. The original has no limit; a
@@ -241,22 +243,23 @@ pub fn usb_kb_unload_module(c: &mut Cpu, id: u64, err: u64) -> R<u64> {
     if (id as i64) < 0 {
         return Ok(0);
     }
-    with_stack(c, 0x60, |c, local| {
-        let stop = gcall_full(
+    // The module's discarded result word.
+    let stop = lend(c, 0x10, |c, out| {
+        gcall_full(
             c,
             SCE_SIF_STOP_MODULE,
-            [id, 0, 0, sx(local) as u64, 0, 0, 0, 0],
-        )?;
-        let mut result: u64 = 0;
-        if !((-1i64) < (stop as i64)) {
-            result = err;
-        }
-        let unload = gcall_full(c, SCE_SIF_UNLOAD_MODULE, [id, 0, 0, 0, 0, 0, 0, 0])?;
-        if !((-1i64) < (unload as i64)) {
-            result = err;
-        }
-        Ok(result)
-    })
+            [id, 0, 0, sx(out) as u64, 0, 0, 0, 0],
+        )
+    })?;
+    let mut result: u64 = 0;
+    if !((-1i64) < (stop as i64)) {
+        result = err;
+    }
+    let unload = gcall_full(c, SCE_SIF_UNLOAD_MODULE, [id, 0, 0, 0, 0, 0, 0, 0])?;
+    if !((-1i64) < (unload as i64)) {
+        result = err;
+    }
+    Ok(result)
 }
 
 // --- Requests to the driver. -------------------------------------------------------------------
@@ -301,38 +304,36 @@ pub fn usb_kb_request_info(c: &mut Cpu) -> R<u64> {
 /// the sync said; once done call the connect callback for every changed keyboard, clear the
 /// request and return 0.
 pub fn usb_kb_sync_info(c: &mut Cpu) -> R<u64> {
-    with_stack(c, 0x70, |c, local| {
-        let res = gcall_full(c, SCE_USB_KB_SYNC, [1, sx(local) as u64, 0, 0, 0, 0, 0, 0])?;
-        if res != 0 {
-            return Ok(res);
-        }
-        let max = c.lw(USB_KB_STATE + USB_KB_MAX) as i64;
-        if (res as i64) < max {
-            let mut i: u32 = 0;
-            let mut off: u32 = 0;
-            loop {
-                let seen = c.lbu(USB_KB_STATE + USB_KB_SEEN + off) as u32;
-                let status = c.lbu(USB_KB_STATE + USB_KB_CONNECTED + off) as u32;
-                if seen != status {
-                    let cb = rd32(c, USB_KB_STATE + USB_KB_CONNECT_CB);
-                    gcall(c, cb, [i, status])?;
-                }
-                let max_now = c.lw(USB_KB_STATE + USB_KB_MAX) as i64;
-                i = i.wrapping_add(1);
-                let more = (sx(i) as i64) < max_now;
-                off = off.wrapping_add(1);
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x003f_5fe0);
-                }
+    let res = kb_sync(c, 1)?;
+    if res != 0 {
+        return Ok(res);
+    }
+    let max = c.lw(USB_KB_STATE + USB_KB_MAX) as i64;
+    if (res as i64) < max {
+        let mut i: u32 = 0;
+        let mut off: u32 = 0;
+        loop {
+            let seen = c.lbu(USB_KB_STATE + USB_KB_SEEN + off) as u32;
+            let status = c.lbu(USB_KB_STATE + USB_KB_CONNECTED + off) as u32;
+            if seen != status {
+                let cb = rd32(c, USB_KB_STATE + USB_KB_CONNECT_CB);
+                gcall(c, cb, [i, status])?;
+            }
+            let max_now = c.lw(USB_KB_STATE + USB_KB_MAX) as i64;
+            i = i.wrapping_add(1);
+            let more = (sx(i) as i64) < max_now;
+            off = off.wrapping_add(1);
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x003f_5fe0);
             }
         }
-        c.sw(USB_KB_STATE + USB_KB_REQUEST, 0);
-        c.sb(USB_KB_STATE + USB_KB_BUSY, 0);
-        Ok(res)
-    })
+    }
+    c.sw(USB_KB_STATE + USB_KB_REQUEST, 0);
+    c.sb(USB_KB_STATE + USB_KB_BUSY, 0);
+    Ok(res)
 }
 
 /// `int UsbKb_FindNextReady(int first)` (0x003f_6040): first keyboard from `first` on (wrapping
@@ -403,34 +404,32 @@ pub fn usb_kb_request_read(c: &mut Cpu) -> R<u64> {
 /// its result, else mark the read keyboard's data fresh when it brought keys or its modifier
 /// or LED word changed, clear the request and return 0.
 pub fn usb_kb_sync_read(c: &mut Cpu) -> R<u64> {
-    with_stack(c, 0x20, |c, local| {
-        let res = gcall_full(c, SCE_USB_KB_SYNC, [0, sx(local) as u64, 0, 0, 0, 0, 0, 0])?;
-        if res != 0 {
-            return Ok(res);
-        }
-        let port = rd32(c, USB_KB_STATE + USB_KB_READ_PORT);
-        let data_ptr = rd32(c, USB_KB_STATE + USB_KB_DATA);
-        let offset = port.wrapping_mul(USB_KB_DATA_SIZE);
-        let data_addr = sx(data_ptr.wrapping_add(offset));
-        let len = c.lw((data_addr as u32).wrapping_add(USB_KB_DATA_LEN)) as i64;
-        let mut fresh = len > 0;
+    let res = kb_sync(c, 0)?;
+    if res != 0 {
+        return Ok(res);
+    }
+    let port = rd32(c, USB_KB_STATE + USB_KB_READ_PORT);
+    let data_ptr = rd32(c, USB_KB_STATE + USB_KB_DATA);
+    let offset = port.wrapping_mul(USB_KB_DATA_SIZE);
+    let data_addr = sx(data_ptr.wrapping_add(offset));
+    let len = c.lw((data_addr as u32).wrapping_add(USB_KB_DATA_LEN)) as i64;
+    let mut fresh = len > 0;
+    if !fresh {
+        let mkey = c.lw((data_addr as u32).wrapping_add(USB_KB_DATA_MKEY));
+        let prev_mkey = c.lw(USB_KB_STATE + USB_KB_PREV_MKEY);
+        fresh = mkey != prev_mkey;
         if !fresh {
-            let mkey = c.lw((data_addr as u32).wrapping_add(USB_KB_DATA_MKEY));
-            let prev_mkey = c.lw(USB_KB_STATE + USB_KB_PREV_MKEY);
-            fresh = mkey != prev_mkey;
-            if !fresh {
-                let prev_led = c.lw(USB_KB_STATE + USB_KB_PREV_LED);
-                let led = c.lw((data_addr as u32).wrapping_add(USB_KB_DATA_LED));
-                fresh = led != prev_led;
-            }
+            let prev_led = c.lw(USB_KB_STATE + USB_KB_PREV_LED);
+            let led = c.lw((data_addr as u32).wrapping_add(USB_KB_DATA_LED));
+            fresh = led != prev_led;
         }
-        if fresh {
-            c.sb((data_addr as u32).wrapping_add(USB_KB_DATA_FRESH), 1);
-        }
-        c.sw(USB_KB_STATE + USB_KB_REQUEST, 0);
-        c.sb(USB_KB_STATE + USB_KB_BUSY, 0);
-        Ok(res)
-    })
+    }
+    if fresh {
+        c.sb((data_addr as u32).wrapping_add(USB_KB_DATA_FRESH), 1);
+    }
+    c.sw(USB_KB_STATE + USB_KB_REQUEST, 0);
+    c.sb(USB_KB_STATE + USB_KB_BUSY, 0);
+    Ok(res)
 }
 
 // --- Start-up and shut-down. -------------------------------------------------------------------
@@ -560,28 +559,22 @@ pub fn usb_kb_default_connect_cb(c: &mut Cpu, keyboard: u64, status: u64) -> R<O
     if status == 0 {
         return Ok(None);
     }
-    with_stack(c, 0x30, |c, local| {
-        let r1 = gcall_full(
-            c,
-            SCE_USB_KB_SET_LED_STATUS,
-            [keyboard, 1, 0, 0, 0, 0, 0, 0],
-        )?;
-        if r1 == 0 {
-            gcall_full(c, SCE_USB_KB_SYNC, [0, sx(local) as u64, 0, 0, 0, 0, 0, 0])?;
-        }
-        let r2 = gcall_full(c, SCE_USB_KB_SET_LED_MODE, [keyboard, 1, 0, 0, 0, 0, 0, 0])?;
-        if r2 == 0 {
-            gcall_full(
-                c,
-                SCE_USB_KB_SYNC,
-                [0, sx(local.wrapping_add(4)) as u64, 0, 0, 0, 0, 0, 0],
-            )?;
-        }
-        gcall_full(c, SCE_USB_KB_CLEAR_RBUF, [keyboard, 0, 0, 0, 0, 0, 0, 0])?;
-        gcall_full(c, SCE_USB_KB_SET_REPEAT, [keyboard, 0x1e, 2, 0, 0, 0, 0, 0])?;
-        let last = gcall_full(c, SCE_USB_KB_SET_CODE_TYPE, [keyboard, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(Some(last))
-    })
+    let r1 = gcall_full(
+        c,
+        SCE_USB_KB_SET_LED_STATUS,
+        [keyboard, 1, 0, 0, 0, 0, 0, 0],
+    )?;
+    if r1 == 0 {
+        kb_sync(c, 0)?;
+    }
+    let r2 = gcall_full(c, SCE_USB_KB_SET_LED_MODE, [keyboard, 1, 0, 0, 0, 0, 0, 0])?;
+    if r2 == 0 {
+        kb_sync(c, 0)?;
+    }
+    gcall_full(c, SCE_USB_KB_CLEAR_RBUF, [keyboard, 0, 0, 0, 0, 0, 0, 0])?;
+    gcall_full(c, SCE_USB_KB_SET_REPEAT, [keyboard, 0x1e, 2, 0, 0, 0, 0, 0])?;
+    let last = gcall_full(c, SCE_USB_KB_SET_CODE_TYPE, [keyboard, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(Some(last))
 }
 
 // --- Polling. ----------------------------------------------------------------------------------
@@ -831,8 +824,6 @@ fn led_key(led: u64, key: u64) -> Option<u64> {
 /// whether `key` is held: by its bit for a modifier or a lock, else as the key number `index` of
 /// the data.
 pub fn usb_kb_is_key_down(c: &mut Cpu, data: u32, layout: u64, index: u32, key: u64) -> R<u64> {
-    const FRAME: u32 = 0x80;
-    const LOOKUP_FRAME: u32 = 0x20;
     let modifiers = c.lw(data.wrapping_add(USB_KB_DATA_MKEY));
     if let Some(held) = modifier_key(modifiers, key) {
         return Ok(held);
@@ -843,10 +834,7 @@ pub fn usb_kb_is_key_down(c: &mut Cpu, data: u32, layout: u64, index: u32, key: 
     }
     let usage = data.wrapping_add(index.wrapping_shl(1));
     let usage = c.lhu(usage.wrapping_add(USB_KB_DATA_KEYS)) as u32;
-    // The key table is asked at the original's depth.
-    let char = request_frame(c, FRAME + LOOKUP_FRAME, |c, _| {
-        key_char(c, data, layout, usage)
-    })?;
+    let char = key_char(c, data, layout, usage)?;
     Ok((char as u64 == key) as u64)
 }
 

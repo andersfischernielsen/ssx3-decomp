@@ -22,12 +22,13 @@ use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{GameModule, ai_table_word, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
 
@@ -85,30 +86,13 @@ fn call_keep(c: &mut Cpu, target: u32, args: &[u64]) -> Result<u64, Unwound> {
     Ok(c.g[V0][0])
 }
 
-/// Runs `f` with `bytes` of scratch below the stack pointer (a legacy callee's pointer argument
-/// needs guest memory; nothing of the state lives there) and restores the stack pointer after.
-fn with_stack<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !15;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 /// Lends `units` (NUL-terminated) in scratch below the stack pointer to one register-level callee.
 fn lend_wide<T>(
     c: &mut Cpu,
     units: &[u16],
     f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
 ) -> Result<T, Unwound> {
-    with_stack(c, (units.len() as u32 + 1) * 2 + 16, |c, buffer| {
+    lend(c, (units.len() as u32 + 1) * 2 + 16, |c, buffer| {
         for (i, unit) in units.iter().enumerate() {
             c.sh(buffer + 2 * i as u32, u64::from(*unit));
         }
@@ -124,7 +108,7 @@ fn lend_narrow<T>(
     text: &[u8],
     f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
 ) -> Result<T, Unwound> {
-    with_stack(c, text.len() as u32 + 1 + 16, |c, buffer| {
+    lend(c, text.len() as u32 + 1 + 16, |c, buffer| {
         for (i, byte) in text.iter().enumerate() {
             c.sb(buffer + i as u32, u64::from(*byte));
         }
@@ -711,7 +695,7 @@ pub fn debug_menu_start_multiplayer(c: &mut Cpu) -> Result<Option<u64>, Unwound>
     let port = c.lhu(MULTIPLAYER_CONFIG + MULTIPLAYER_PORT);
     let comm = c.lw(global(c, COMM_GP));
     // The 12-byte peer address is lent to the one channel-constructor call.
-    let channel = with_stack(c, 0x30, |c, peer| {
+    let channel = lend(c, 0x30, |c, peer| {
         c.sd(peer, head);
         c.sw(peer + 8, tail);
         call(

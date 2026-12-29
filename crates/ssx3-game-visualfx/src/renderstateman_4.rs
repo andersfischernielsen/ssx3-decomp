@@ -8,7 +8,8 @@
 //! `+0x00..+0x40`), the world-painter key table (`gp + 0x21f0..0x2260`: the `sPair_AFB0`
 //! header and fourteen `sKey_AFB0` records of eight bytes, each with an untouched pad word), the
 //! world -> player -> rider chain, the graphics manager's v-table word at `+0x10d8`, and the
-//! debug renderer's `0xe0`-byte frame whose five vectors are handed to recursive children.
+//! debug renderer's five split vectors, lent guest memory (`scratch::lend`, 0x50 bytes per inner
+//! node) handed to recursive children.
 //! Calls into code that is still register-level go through [`call_full`] by address with whole
 //! 64-bit argument lanes and a whole 64-bit `v0` (same-unit calls included, so the call logs
 //! match the generated bodies); virtual slots are read as `{ short delta; short; u32 fn }`.
@@ -18,8 +19,7 @@
 //! through `lwc1`/`swc1` (no arithmetic). The leaf's five output vectors are written in the old
 //! load/store order so aliasing inputs still see the same sequence.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames and saved registers (apart from the
-//! debug renderer's `0xe0`-byte scratch/child-vector frame), the static initializer's intermediate
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers, the static initializer's intermediate
 //! byte stores and byte read-backs (only the final word values are observable), stale argument
 //! registers for callees that ignore them, and VU0/FPU register leftovers (the debug renderer's
 //! only installed caller, `cWorldPainterMan_DebugDrawCurrent`, reads no VU0 state after it
@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,9 +94,9 @@ const DRAW_LINE_STRIP_COUNT: u64 = 5;
 /// `ctx` (the quadtree): the child-node pointer array.
 const CTX_CHILDREN: u32 = 0x20;
 
-/// The debug renderer's old `0xe0`-byte frame: the scratch/child vectors at `+0x00..+0x4f`
-/// (the half-centre vector and the four split corners) and the old save area above them.
-const DEBUG_FRAME: u32 = 0xe0;
+/// The vectors an inner node lends its children: the half-centre vector and the four split
+/// corners, at the old frame offsets.
+const DEBUG_VECTORS: u32 = 0x50;
 const DEBUG_HALF: u32 = 0x00;
 const DEBUG_CORNER_A: u32 = 0x10;
 const DEBUG_CORNER_B: u32 = 0x20;
@@ -134,19 +135,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on a normal return
-/// and left lowered on an unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// `sq` of four 32-bit words (`write128` aligns the address down to 16 like the guest store).
@@ -290,7 +278,7 @@ fn debug_child(c: &mut Cpu, ctx: u32, node: u32, off: u32) -> u64 {
 }
 
 /// An inner node: split the two parent vectors `vec0`/`vec1` into the half-centre `(v0 + v1) *
-/// 0.5` and four corner vectors on the old frame, then recurse into the four children in the
+/// 0.5` and four corner vectors in the lent `frame`, then recurse into the four children in the
 /// old pointer pairings. Returns the fourth recursive call's whole `v0`.
 fn debug_draw_inner(
     c: &mut Cpu,
@@ -312,10 +300,6 @@ fn debug_draw_inner(
         z: q0.z + q1.z,
         w: q0.w + q1.w,
     };
-    c.bus
-        .write128(frame.wrapping_add(DEBUG_CORNER_B), sum.to_bits());
-    let sum_read = c.bus.read128(frame.wrapping_add(DEBUG_CORNER_B));
-    c.bus.write128(frame.wrapping_add(DEBUG_CORNER_A), sum_read);
     // `div Q, vf0.w, vf3.x` with `vf3.x = 2.0f`: the broadcast half factor.
     let half_q = VuF32::div(VuF32::ONE, VuF32(F32_TWO));
     let half = Vec4 {
@@ -324,16 +308,14 @@ fn debug_draw_inner(
         z: sum.z * half_q,
         w: sum.w * half_q,
     };
-    c.bus
-        .write128(frame.wrapping_add(DEBUG_CORNER_B), half.to_bits());
-    let half_read = c.bus.read128(frame.wrapping_add(DEBUG_CORNER_B));
+    let half_bits = half.to_bits();
+    c.bus.write128(frame.wrapping_add(DEBUG_HALF), half_bits);
     let v0x = rd32(c, vec0);
-    c.bus.write128(frame.wrapping_add(DEBUG_HALF), half_read);
     let v1x = rd32(c, vec1);
     let v0y = rd32(c, vec0.wrapping_add(4));
     let v1y = rd32(c, vec1.wrapping_add(4));
-    let hcy = rd32(c, frame.wrapping_add(4));
-    let hcx = rd32(c, frame);
+    let hcx = half_bits as u32;
+    let hcy = (half_bits >> 32) as u32;
 
     let a = frame.wrapping_add(DEBUG_CORNER_A);
     wr32(c, a, v0x);
@@ -413,8 +395,8 @@ fn debug_draw_inner(
 
 /// `WorldPainter_DebugDrawNode(man, tree, node, quad, min, max)` (0x2bb928,
 /// `cWorldPainterMan_render1`): recursive debug draw of a bounding-box quadtree node. A node
-/// whose first halfword has bit 0 set is an inner node: split `min`/`max` on the old `0xe0`
-/// frame and recurse into its four children; otherwise draw the leaf box into the five output
+/// whose first halfword has bit 0 set is an inner node: split `min`/`max` into lent guest
+/// memory and recurse into its four children; otherwise draw the leaf box into the five output
 /// vertex records and submit it through the graphics manager. Returns the last guest call's
 /// whole `v0`.
 pub fn world_painter_debug_draw_node(
@@ -426,13 +408,14 @@ pub fn world_painter_debug_draw_node(
     vec0: u64,
     vec1: u64,
 ) -> R<u64> {
-    with_frame(c, DEBUG_FRAME, |c, frame| {
-        if c.lhu(node as u32) & 1 != 0 {
+    if c.lhu(node as u32) & 1 != 0 {
+        // The children read the split vectors through their pointers: lent guest memory.
+        lend(c, DEBUG_VECTORS, |c, frame| {
             debug_draw_inner(c, painter, ctx, node, out, vec0, vec1, frame)
-        } else {
-            debug_draw_leaf(c, out, vec0, vec1)
-        }
-    })
+        })
+    } else {
+        debug_draw_leaf(c, out, vec0, vec1)
+    }
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

@@ -16,7 +16,7 @@
 //! keep the 64-bit callee-saved register values where the old bodies did not overwrite them.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames
-//! (except the `get_view` scratch frame), VU0 register and accumulator leftovers, FCC leftovers
+//! (the buffers `get_view`'s callees fill or read are lent guest memory, `scratch::lend`), VU0 register and accumulator leftovers, FCC leftovers
 //! and the scratch values the old bodies left in registers.
 
 use crate::abi::{arg, set_ret};
@@ -24,9 +24,9 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::read_script_obj_camera;
 use ssx3_game_base::view_man::view_camera;
 
@@ -277,15 +277,33 @@ fn axis_rotation(
     )
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// `fSinCos(&sin, &cos)` with the angle already in `f12`: the results come back through two
+/// lent guest words, read once. Returns (sin, cos).
+pub(crate) fn sin_cos(c: &mut Cpu) -> R<(FpuF32, FpuF32)> {
+    lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, SIN_COS, [at, at + 4])?;
+        Ok((rdf(c, at), rdf(c, at + 4)))
+    })
+}
+
+/// `CameraWobble_GetOffset(&offset, wobble)` (angles in `f12`, `f13`): the quad it fills, lent
+/// and read once.
+pub(crate) fn wobble_offset(c: &mut Cpu, wobble: u32) -> R<V4> {
+    lend(c, 0x10, |c, at| -> R<V4> {
+        gcall(c, WOBBLE_GET_OFFSET, [at, wobble])?;
+        Ok(rdq(c, at))
+    })
+}
+
+/// `Mat4_ToPosQuat(out, &m)`: the matrix is read through a pointer, so it is lent guest memory.
+pub(crate) fn mat4_to_pos_quat(c: &mut Cpu, out: u32, m: &[V4; 4]) -> R<()> {
+    lend(c, 0x40, |c, at| -> R<()> {
+        for (i, row) in m.iter().enumerate() {
+            wrq(c, at + 0x10 * i as u32, *row);
+        }
+        gcall(c, MAT4_TO_POS_QUAT, [out, at])?;
+        Ok(())
+    })
 }
 
 /// The inline `atan2(y, x)` of the manual update: zero/division branches, the `0x31c228` call
@@ -563,62 +581,49 @@ pub fn manual_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
 /// camera position plus the wobble offset, rotated about the X/Z/Y world axes, converted to the
 /// pose at `out` by `Mat4_ToPosQuat`. Returns `out`.
 pub fn manual_script_camera_get_view(c: &mut Cpu, out: u32, cam: u32) -> R<u32> {
-    framed(c, 0x150, |c, buf| {
-        let wobble = cam.wrapping_add(ALGO_WOBBLE);
-        let mut m = rdq4(c, IDENTITY_MAT);
-        c.f[13] = rdf(c, cam + CAMERA_ANGLE_Z).0;
-        c.f[12] = rdf(c, cam + CAMERA_ANGLE_Y).0;
-        gcall(c, WOBBLE_GET_OFFSET, [buf + 0x50, wobble])?;
-        let offset = rdq(c, buf + 0x50);
-        let pos = vadd(rdq(c, cam + CAMERA_POSITION), offset);
-        wrq(c, buf + 0x40, pos);
-        let moved = vecmat(&m, rdq(c, buf + 0x40));
-        m[3] = moved;
+    let wobble = cam.wrapping_add(ALGO_WOBBLE);
+    let mut m = rdq4(c, IDENTITY_MAT);
+    c.f[13] = rdf(c, cam + CAMERA_ANGLE_Z).0;
+    c.f[12] = rdf(c, cam + CAMERA_ANGLE_Y).0;
+    let offset = wobble_offset(c, wobble)?;
+    let pos = vadd(rdq(c, cam + CAMERA_POSITION), offset);
+    let moved = vecmat(&m, pos);
+    m[3] = moved;
 
-        gcall(c, WOBBLE_PHASE, [wobble])?;
-        let phase = FpuF32(c.f[0]);
-        let pitch = rdf(c, cam + CAMERA_ANGLE_X) + phase;
-        c.f[12] = pitch.0;
-        gcall(c, SIN_COS, [buf + 0xb0, buf + 0xb4])?;
-        let sin = rdf(c, buf + 0xb0);
-        let cos = rdf(c, buf + 0xb4);
-        let ax = rdf(c, AXIS_X);
-        let ay = rdf(c, AXIS_X + 4);
-        let az = rdf(c, AXIS_X + 8);
-        let (r1, _, f13_1) = axis_rotation(sin, cos, ax, ay, az);
-        m = rotate_matrix(&m, &r1);
+    gcall(c, WOBBLE_PHASE, [wobble])?;
+    let phase = FpuF32(c.f[0]);
+    let pitch = rdf(c, cam + CAMERA_ANGLE_X) + phase;
+    c.f[12] = pitch.0;
+    let (sin, cos) = sin_cos(c)?;
+    let ax = rdf(c, AXIS_X);
+    let ay = rdf(c, AXIS_X + 4);
+    let az = rdf(c, AXIS_X + 8);
+    let (r1, _, f13_1) = axis_rotation(sin, cos, ax, ay, az);
+    m = rotate_matrix(&m, &r1);
 
-        let roll = rdf(c, cam + CAMERA_ANGLE_Z);
-        c.f[12] = (-roll).0;
-        c.f[13] = f13_1.0;
-        gcall(c, SIN_COS, [buf + 0xb8, buf + 0xbc])?;
-        let sin = rdf(c, buf + 0xb8);
-        let cos = rdf(c, buf + 0xbc);
-        let ax = rdf(c, AXIS_Z);
-        let ay = rdf(c, AXIS_Z + 4);
-        let az = rdf(c, AXIS_Z + 8);
-        let (r2, _, f13_2) = axis_rotation(sin, cos, ax, ay, az);
-        m = rotate_matrix(&m, &r2);
+    let roll = rdf(c, cam + CAMERA_ANGLE_Z);
+    c.f[12] = (-roll).0;
+    c.f[13] = f13_1.0;
+    let (sin, cos) = sin_cos(c)?;
+    let ax = rdf(c, AXIS_Z);
+    let ay = rdf(c, AXIS_Z + 4);
+    let az = rdf(c, AXIS_Z + 8);
+    let (r2, _, f13_2) = axis_rotation(sin, cos, ax, ay, az);
+    m = rotate_matrix(&m, &r2);
 
-        let yaw = rdf(c, cam + CAMERA_ANGLE_Y);
-        c.f[12] = yaw.0;
-        c.f[13] = f13_2.0;
-        gcall(c, SIN_COS, [buf + 0xc0, buf + 0xc4])?;
-        let sin = rdf(c, buf + 0xc0);
-        let cos = rdf(c, buf + 0xc4);
-        let ax = rdf(c, AXIS_Y);
-        let ay = rdf(c, AXIS_Y + 4);
-        let az = rdf(c, AXIS_Y + 8);
-        let (r3, f12_3, f13_3) = axis_rotation(sin, cos, ax, ay, az);
-        m = rotate_matrix(&m, &r3);
-        for (i, row) in m.iter().enumerate() {
-            wrq(c, buf + 0x10 * i as u32, *row);
-        }
-        c.f[12] = f12_3.0;
-        c.f[13] = f13_3.0;
-        gcall(c, MAT4_TO_POS_QUAT, [out, buf])?;
-        Ok(out)
-    })
+    let yaw = rdf(c, cam + CAMERA_ANGLE_Y);
+    c.f[12] = yaw.0;
+    c.f[13] = f13_2.0;
+    let (sin, cos) = sin_cos(c)?;
+    let ax = rdf(c, AXIS_Y);
+    let ay = rdf(c, AXIS_Y + 4);
+    let az = rdf(c, AXIS_Y + 8);
+    let (r3, f12_3, f13_3) = axis_rotation(sin, cos, ax, ay, az);
+    m = rotate_matrix(&m, &r3);
+    c.f[12] = f12_3.0;
+    c.f[13] = f13_3.0;
+    mat4_to_pos_quat(c, out, &m)?;
+    Ok(out)
 }
 
 /// `TargetScriptCameraAlgo* TargetScriptCameraAlgo_ctor(this)` (0x169cf8): base algorithm
@@ -813,6 +818,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::script_engine::ScriptObjCamera;
 
     /// The script camera's (`cScriptObjCamera`) camera entity, base transform and X rotation,

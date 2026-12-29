@@ -14,12 +14,11 @@
 //! frame-time word from `gp - 0x5b20` and stores its bits through `lwc1`/`swc1` as the old body
 //! does.
 //!
-//! Scratch bridge under Rule 4: `DebugMenu_DrawBackground` keeps its old `0x160`-byte frame as
-//! the vertex scratch buffer (`base+0`, four `0x30`-byte vertices) lent to the render-strip
-//! call; `sp` is the same lowered value as in the old body.
+//! Lent guest memory (`scratch::lend`): `DebugMenu_DrawBackground` lends the four `0x30`-byte
+//! vertices to the render-strip call.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the accepted `0x160`-byte scratch frame above), stale argument registers for callees that
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees that
 //! ignore them (the old bodies pass the graphics-manager or vtable pointer in unused lanes),
 //! incidental `v0` leftovers of the void draw path, and event delivery at the old loop back
 //! edges (the 60 Hz boundary fixtures never make an event due). Kernel services: none.
@@ -30,6 +29,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -219,19 +219,6 @@ fn vslot(c: &mut Cpu, obj: u32, vtable_field: u32, slot: u32) -> (u64, u32) {
     (sx(obj.wrapping_add(delta)), func)
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- DebugMenu_DrawBackground (0x17ae00). ------------------------------------------------------
 
 const VERTEX_SIZE: u32 = 0x30;
@@ -254,61 +241,76 @@ const VERTEX_COUNT: u32 = 4;
 /// vertices through the render-strip slot, then pops the draw state, view and viewport.
 pub fn debug_menu_draw_background(c: &mut Cpu, self_full: u64) -> R<()> {
     let this = self_full as u32;
-    with_stack(c, 0x160, |c, base| {
-        let cur = c.lw(this.wrapping_add(BGM_ACTIVE)) as i64;
-        if cur < 0 {
-            return Ok(());
-        }
-        let count = c.lw(this.wrapping_add(BGM_COUNT)) as i64;
-        if cur >= count {
-            return Ok(());
-        }
+    let cur = c.lw(this.wrapping_add(BGM_ACTIVE)) as i64;
+    if cur < 0 {
+        return Ok(());
+    }
+    let count = c.lw(this.wrapping_add(BGM_COUNT)) as i64;
+    if cur >= count {
+        return Ok(());
+    }
 
-        // PushViewport (slot 21).
-        let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
-        let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_PUSH_VIEWPORT);
-        call_full(c, func, [this_v, 0, 0, 0, 0, 0, 0, 0])?;
+    // PushViewport (slot 21).
+    let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
+    let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_PUSH_VIEWPORT);
+    call_full(c, func, [this_v, 0, 0, 0, 0, 0, 0, 0])?;
 
-        // PushView (slot 31).
-        let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
-        let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_PUSH_VIEW);
-        call_full(c, func, [this_v, 0, 0, 0, 0, 0, 0, 0])?;
+    // PushView (slot 31).
+    let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
+    let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_PUSH_VIEW);
+    call_full(c, func, [this_v, 0, 0, 0, 0, 0, 0, 0])?;
 
-        // Copy the current draw-state record to the next stack slot and advance the top.
-        let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
-        let top = c.lw(gm.wrapping_add(GMAN_DRAW_STATE)) as u32;
-        let next_top = top.wrapping_add(DRAW_STATE_SIZE);
-        let q0 = Addr(top).read_u64_unaligned(c);
-        let q1 = Addr(top.wrapping_add(8)).read_u64_unaligned(c);
-        let w = c.bus.read32(top.wrapping_add(0x10));
-        Addr(next_top).write_u64_unaligned(c, q0);
-        Addr(next_top.wrapping_add(8)).write_u64_unaligned(c, q1);
-        c.sw(next_top.wrapping_add(0x10), w as u64);
-        c.sw(gm.wrapping_add(GMAN_DRAW_STATE), next_top as u64);
+    // Copy the current draw-state record to the next stack slot and advance the top.
+    let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
+    let top = c.lw(gm.wrapping_add(GMAN_DRAW_STATE)) as u32;
+    let next_top = top.wrapping_add(DRAW_STATE_SIZE);
+    let q0 = Addr(top).read_u64_unaligned(c);
+    let q1 = Addr(top.wrapping_add(8)).read_u64_unaligned(c);
+    let w = c.bus.read32(top.wrapping_add(0x10));
+    Addr(next_top).write_u64_unaligned(c, q0);
+    Addr(next_top.wrapping_add(8)).write_u64_unaligned(c, q1);
+    c.sw(next_top.wrapping_add(0x10), w as u64);
+    c.sw(gm.wrapping_add(GMAN_DRAW_STATE), next_top as u64);
 
-        set_render_state(c, next_top);
+    set_render_state(c, next_top);
 
-        // SetViewportOrthographic(0.0, 0.0, 640.0, 480.0, 0.0, 1.0, 0, 0), slot 26.
-        c.f[12] = F32_ZERO;
-        c.f[13] = F32_ZERO;
-        c.f[14] = F32_W640;
-        c.f[15] = F32_H480;
-        c.f[16] = F32_ZERO;
-        c.f[17] = F32_ONE;
-        let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
-        let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_VIEWPORT_ORTHO);
-        call_full(c, func, [this_v, 0, 0, 0, 0, 0, 0, 0])?;
+    // SetViewportOrthographic(0.0, 0.0, 640.0, 480.0, 0.0, 1.0, 0, 0), slot 26.
+    c.f[12] = F32_ZERO;
+    c.f[13] = F32_ZERO;
+    c.f[14] = F32_W640;
+    c.f[15] = F32_H480;
+    c.f[16] = F32_ZERO;
+    c.f[17] = F32_ONE;
+    let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
+    let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_VIEWPORT_ORTHO);
+    call_full(c, func, [this_v, 0, 0, 0, 0, 0, 0, 0])?;
 
-        // SetView1(t4mat_Identity), slot 34.
-        let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
-        let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_SET_VIEW1);
-        call_full(c, func, [this_v, sx(IDENTITY_MATRIX), 0, 0, 0, 0, 0, 0])?;
+    // SetView1(t4mat_Identity), slot 34.
+    let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
+    let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_SET_VIEW1);
+    call_full(c, func, [this_v, sx(IDENTITY_MATRIX), 0, 0, 0, 0, 0, 0])?;
 
-        // Second state update on the current draw state.
-        let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
-        let top = c.lw(gm.wrapping_add(GMAN_DRAW_STATE)) as u32;
-        set_render_state(c, top);
+    // Second state update on the current draw state.
+    let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
+    let top = c.lw(gm.wrapping_add(GMAN_DRAW_STATE)) as u32;
+    set_render_state(c, top);
 
+    // Select the active image's texture id as the short at state + 0x10.
+    let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
+    let top = c.lw(gm.wrapping_add(GMAN_DRAW_STATE)) as u32;
+    let alpha = c.lw(top.wrapping_add(RS_ALPHA)) as u32;
+    let alpha = (alpha & !RS_ALPHA_MASK) | RS_ALPHA_24;
+    c.sw(top.wrapping_add(RS_ALPHA), alpha as u64);
+    let cur = c.lw(this.wrapping_add(BGM_ACTIVE)) as u32;
+    let images = c.lw(this.wrapping_add(BGM_IMAGES)) as u32;
+    let slot = cur.wrapping_shl(2);
+    let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
+    let top = c.lw(gm.wrapping_add(GMAN_DRAW_STATE)) as u32;
+    let image_id = c.lw(images.wrapping_add(slot)) as u32;
+    c.sh(top.wrapping_add(RS_TEXTURE), image_id as u64);
+
+    // The four vertices go to the draw by address, in lent guest memory.
+    lend(c, VERTEX_COUNT * VERTEX_SIZE, |c, base| {
         // Four grey vertices covering (0,0)-(640,480) with the quad's UV corners.
         for i in 0..VERTEX_COUNT {
             let v = base.wrapping_add(i * VERTEX_SIZE);
@@ -342,20 +344,6 @@ pub fn debug_menu_draw_background(c: &mut Cpu, self_full: u64) -> R<()> {
             c.sw(v.wrapping_add(VERTEX_V), vv as u64);
         }
 
-        // Select the active image's texture id as the short at state + 0x10.
-        let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
-        let top = c.lw(gm.wrapping_add(GMAN_DRAW_STATE)) as u32;
-        let alpha = c.lw(top.wrapping_add(RS_ALPHA)) as u32;
-        let alpha = (alpha & !RS_ALPHA_MASK) | RS_ALPHA_24;
-        c.sw(top.wrapping_add(RS_ALPHA), alpha as u64);
-        let cur = c.lw(this.wrapping_add(BGM_ACTIVE)) as u32;
-        let images = c.lw(this.wrapping_add(BGM_IMAGES)) as u32;
-        let slot = cur.wrapping_shl(2);
-        let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
-        let top = c.lw(gm.wrapping_add(GMAN_DRAW_STATE)) as u32;
-        let image_id = c.lw(images.wrapping_add(slot)) as u32;
-        c.sh(top.wrapping_add(RS_TEXTURE), image_id as u64);
-
         // RenderTriStrip(4, verts, 0), slot 71.
         let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
         let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_RENDER_STRIP);
@@ -363,26 +351,26 @@ pub fn debug_menu_draw_background(c: &mut Cpu, self_full: u64) -> R<()> {
             c,
             func,
             [this_v, VERTEX_COUNT as u64, base as u64, 0, 0, 0, 0, 0],
-        )?;
+        )
+    })?;
 
-        // Pop the draw state and the view, then the viewport.
-        let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
-        let vt = c.lw(gm.wrapping_add(GMAN_VTABLE)) as u32;
-        let top = c.lw(gm.wrapping_add(GMAN_DRAW_STATE)) as u32;
-        c.sw(
-            gm.wrapping_add(GMAN_DRAW_STATE),
-            top.wrapping_sub(DRAW_STATE_SIZE) as u64,
-        );
-        let at = vt.wrapping_add(SLOT_POP_VIEW);
-        let delta = c.lh(at) as u32;
-        let func = c.lw(at.wrapping_add(4)) as u32;
-        call_full(c, func, [sx(gm.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
+    // Pop the draw state and the view, then the viewport.
+    let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
+    let vt = c.lw(gm.wrapping_add(GMAN_VTABLE)) as u32;
+    let top = c.lw(gm.wrapping_add(GMAN_DRAW_STATE)) as u32;
+    c.sw(
+        gm.wrapping_add(GMAN_DRAW_STATE),
+        top.wrapping_sub(DRAW_STATE_SIZE) as u64,
+    );
+    let at = vt.wrapping_add(SLOT_POP_VIEW);
+    let delta = c.lh(at) as u32;
+    let func = c.lw(at.wrapping_add(4)) as u32;
+    call_full(c, func, [sx(gm.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
 
-        let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
-        let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_POP_VIEWPORT);
-        call_full(c, func, [this_v, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+    let gm = c.lw(gp_at(c, GP_GRAPHICS_MAN)) as u32;
+    let (this_v, func) = vslot(c, gm, GMAN_VTABLE, SLOT_POP_VIEWPORT);
+    call_full(c, func, [this_v, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(())
 }
 
 /// Set the render-state bits on `top`: alpha 9 (at `+8`), blend 1, test 3, func 0xD and mode 5

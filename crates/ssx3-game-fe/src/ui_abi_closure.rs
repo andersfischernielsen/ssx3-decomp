@@ -5,9 +5,10 @@ use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use crate::ui_runtime_support::ui_text_set_wide_string_internal;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 const OBJECT_FLAGS: u32 = 0x14;
 const GROUP_CHILDREN: u32 = 0x74;
@@ -52,76 +53,197 @@ fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwou
     Ok(c.g[V0][0])
 }
 
-struct LegacyInputVisitor {
-    pointer: u32,
-    caller_stack: u64,
-}
-
-struct InputContext {
+/// The operator a Group's unproved virtual edge receives: the pointer-ABI input visitor. Until
+/// an edge needs its address, its two words are the Rust values `INPUT_VISITOR_VTABLE` and the
+/// input; once exposed (`Some(at)`, lent for the rest of the Group) its words stay authoritative
+/// until the Group returns, as unknown implementations may consume, retain or mutate them.
+#[derive(Clone, Copy)]
+struct InputOperator {
     input: u32,
-    legacy: Option<LegacyInputVisitor>,
+    visitor: Option<u32>,
 }
 
-impl InputContext {
-    fn new(input: u32) -> Self {
-        Self {
-            input,
-            legacy: None,
-        }
+impl InputOperator {
+    fn table(self, c: &mut Cpu) -> u32 {
+        self.visitor
+            .map_or(INPUT_VISITOR_VTABLE, |at| c.lw(at) as u32)
     }
 
-    // Unknown virtual implementations may consume or retain the real operator
-    // pointer. Once exposed, its two words stay authoritative until this Group
-    // returns; later callbacks may mutate them through a retained pointer.
-    fn legacy_pointer(&mut self, c: &mut Cpu) -> u64 {
-        if self.legacy.is_none() {
-            let caller_stack = c.g[SP][0];
-            let pointer = (caller_stack as u32).wrapping_sub(0x10);
-            c.g[SP][0] = sx(pointer);
-            c.sw(pointer.wrapping_add(VISITOR_CONTEXT), u64::from(self.input));
-            c.sw(pointer, u64::from(INPUT_VISITOR_VTABLE));
-            self.legacy = Some(LegacyInputVisitor {
-                pointer,
-                caller_stack,
-            });
-        }
-        sx(self.legacy.as_ref().unwrap().pointer)
-    }
-
-    fn table(&self, c: &mut Cpu) -> u32 {
-        self.legacy
-            .as_ref()
-            .map_or(INPUT_VISITOR_VTABLE, |legacy| c.lw(legacy.pointer) as u32)
-    }
-
-    fn input(&self, c: &mut Cpu) -> u32 {
-        self.legacy.as_ref().map_or(self.input, |legacy| {
-            c.lw(legacy.pointer.wrapping_add(VISITOR_CONTEXT)) as u32
+    fn input(self, c: &mut Cpu) -> u32 {
+        self.visitor.map_or(self.input, |at| {
+            c.lw(at.wrapping_add(VISITOR_CONTEXT)) as u32
         })
     }
+}
 
-    fn finish(self, c: &mut Cpu) {
-        if let Some(legacy) = self.legacy {
-            c.sw(legacy.pointer, u64::from(BASE_VISITOR_VTABLE));
-            c.g[SP][0] = legacy.caller_stack;
-        }
+/// A call of a child node that needs the visitor's address.
+#[derive(Clone, Copy)]
+enum Exposing {
+    /// An unknown `traverseFlat(object, visitor, node)`.
+    Flat { target: u32, object: u64, node: u64 },
+    /// A replaced operator slot `+0x10` (`visitor + delta`, object, visitor).
+    Operator {
+        target: u32,
+        delta: u32,
+        object: u64,
+    },
+    /// An unproved `onInput(this, input, visitor)`; accepted only for a non-null object.
+    Input {
+        target: u32,
+        this: u64,
+        input: u32,
+        object: u64,
+    },
+}
+
+impl Exposing {
+    fn call(self, c: &mut Cpu, visitor: u32) -> Result<bool, Unwound> {
+        let pointer = sx(visitor);
+        Ok(match self {
+            Self::Flat {
+                target,
+                object,
+                node,
+            } => legacy_call(c, target, &[object, pointer, node])? != 0,
+            Self::Operator {
+                target,
+                delta,
+                object,
+            } => {
+                let this = sx(visitor.wrapping_add(delta));
+                legacy_call(c, target, &[this, object, pointer])? != 0
+            }
+            Self::Input {
+                target,
+                this,
+                input,
+                object,
+            } => legacy_call(c, target, &[this, sx(input), pointer])? != 0 && object != 0,
+        })
     }
 }
 
-struct InputCursor {
-    next: u64,
-    context: InputContext,
-    return_object: u64,
+/// What one child node did: accepted the input or not, or it needs the visitor's address.
+enum Step {
+    Done(bool),
+    Exposing(Exposing),
 }
 
-impl InputCursor {
-    fn new(c: &mut Cpu, group: u64, input: u32, return_object: u64) -> Self {
-        Self {
-            next: c.lw((group as u32).wrapping_add(GROUP_CHILDREN + NODE_NEXT)),
-            context: InputContext::new(input),
-            return_object,
-        }
+/// One child node of a Group: its `traverseFlat`, then (for the three known flat bodies) the
+/// operator's slot `+0x10`, then (for the input visitor) the object's `onInput`. A nested Group
+/// runs here as a nested call.
+fn child_input(c: &mut Cpu, node: u64, operator: InputOperator) -> Result<Step, Unwound> {
+    let table = c.lw((node as u32).wrapping_add(OBJECT_VTABLE)) as u32;
+    let delta = c.lh(table.wrapping_add(TRAVERSE_FLAT_SLOT));
+    let target = c.lw(table.wrapping_add(TRAVERSE_FLAT_SLOT + 4)) as u32;
+    let object = sx((node as u32).wrapping_add(delta as u32));
+    if !matches!(target, NODE_FLAT | GROUP_FLAT | PAIR_FLAT) {
+        return Ok(Step::Exposing(Exposing::Flat {
+            target,
+            object,
+            node,
+        }));
     }
+    // All three concrete traverseFlat bodies dispatch directly to operator slot +0x10;
+    // Group/Pair do not flatten children.
+    let operator_table = operator.table(c);
+    let operator_delta = c.lh(operator_table.wrapping_add(TRAVERSE_FLAT_SLOT));
+    let operator_target = c.lw(operator_table.wrapping_add(TRAVERSE_FLAT_SLOT + 4)) as u32;
+    if operator_target != INPUT_VISIT || operator_delta != 0 {
+        return Ok(Step::Exposing(Exposing::Operator {
+            target: operator_target,
+            delta: operator_delta as u32,
+            object,
+        }));
+    }
+    // The input visitor loads this table BEFORE its live input word. Its returned object is
+    // not the adjusted input this.
+    let table = c.lw((object as u32).wrapping_add(OBJECT_VTABLE)) as u32;
+    let input = operator.input(c);
+    let delta = c.lh(table.wrapping_add(INPUT_SLOT));
+    let target = c.lw(table.wrapping_add(INPUT_SLOT + 4)) as u32;
+    let object_this = sx((object as u32).wrapping_add(delta as u32));
+    if target == GROUP_INPUT {
+        if c.lw((object_this as u32).wrapping_add(OBJECT_FLAGS)) & PASSIVE_DISPLAY != 0 {
+            return Ok(Step::Done(false));
+        }
+        // A nested Group's canonical true makes this input visitor return the original full
+        // object and short-circuit.
+        let accepted = group_children_input(c, object_this, input)?;
+        return Ok(Step::Done(accepted && object != 0));
+    }
+    if INPUT_METHODS.contains(&target) {
+        // All seven concrete methods ignore entry a2. Other opaque CURRENT lanes remain at
+        // this ABI boundary, including Menu's still-legacy routes.
+        let result = legacy_call(c, target, &[object_this, sx(input)])?;
+        return Ok(Step::Done(result != 0 && object != 0));
+    }
+    // An unproved input implementation can consume the forwarded visitor in a2, so do not
+    // fabricate it.
+    Ok(Step::Exposing(Exposing::Input {
+        target,
+        this: object_this,
+        input,
+        object,
+    }))
+}
+
+/// A Group's children with Rust-owned input and cursor values: the first child that accepts
+/// ends the walk.
+fn group_children_input(c: &mut Cpu, group: u64, input: u32) -> Result<bool, Unwound> {
+    let first = c.lw((group as u32).wrapping_add(GROUP_CHILDREN + NODE_NEXT));
+    children_input(
+        c,
+        first,
+        InputOperator {
+            input,
+            visitor: None,
+        },
+    )
+}
+
+/// The children from `node` on. The first edge that needs the visitor's address lends it (two
+/// words, the input visitor's table and the input) for the rest of the Group, which ends with
+/// the base visitor table written back.
+fn children_input(c: &mut Cpu, mut node: u64, operator: InputOperator) -> Result<bool, Unwound> {
+    loop {
+        if c.lw((node as u32).wrapping_add(NODE_NEXT)) == node {
+            return Ok(false);
+        }
+        // Cache only this node's next link. Future tables/links remain live, including while
+        // a nested Group runs.
+        let next = c.lw((node as u32).wrapping_add(NODE_NEXT));
+        let accepted = match child_input(c, node, operator)? {
+            Step::Done(accepted) => accepted,
+            Step::Exposing(edge) => match operator.visitor {
+                Some(visitor) => edge.call(c, visitor)?,
+                None => return expose(c, operator.input, edge, next),
+            },
+        };
+        if accepted {
+            return Ok(true);
+        }
+        node = next;
+    }
+}
+
+/// Lend the visitor for `edge` and the children after it (from `next`).
+fn expose(c: &mut Cpu, input: u32, edge: Exposing, next: u64) -> Result<bool, Unwound> {
+    lend(c, 0x10, |c, visitor| {
+        c.sw(visitor.wrapping_add(VISITOR_CONTEXT), u64::from(input));
+        c.sw(visitor, u64::from(INPUT_VISITOR_VTABLE));
+        let accepted = edge.call(c, visitor)?
+            || children_input(
+                c,
+                next,
+                InputOperator {
+                    input,
+                    visitor: Some(visitor),
+                },
+            )?;
+        c.sw(visitor, u64::from(BASE_VISITOR_VTABLE));
+        Ok(accepted)
+    })
 }
 
 /// Known flat nodes and plain nested Groups use Rust-owned input/cursor values.
@@ -130,91 +252,7 @@ pub fn ui_group_handle_input(c: &mut Cpu, group: u64, input: u64) -> Result<bool
     if c.lw((group as u32).wrapping_add(OBJECT_FLAGS)) & PASSIVE_DISPLAY != 0 {
         return Ok(false);
     }
-    let mut cursors = vec![InputCursor::new(c, group, input as u32, 0)];
-    loop {
-        let cursor = cursors.last_mut().unwrap();
-        let node = cursor.next;
-        let mut accepted = false;
-        if c.lw((node as u32).wrapping_add(NODE_NEXT)) != node {
-            let table = c.lw((node as u32).wrapping_add(OBJECT_VTABLE)) as u32;
-            // Cache only this node's next link. Future tables/links remain
-            // live, including while a nested Group runs.
-            cursor.next = c.lw((node as u32).wrapping_add(NODE_NEXT));
-            let delta = c.lh(table.wrapping_add(TRAVERSE_FLAT_SLOT));
-            let target = c.lw(table.wrapping_add(TRAVERSE_FLAT_SLOT + 4)) as u32;
-            let object = sx((node as u32).wrapping_add(delta as u32));
-            if !matches!(target, NODE_FLAT | GROUP_FLAT | PAIR_FLAT) {
-                let visitor = cursor.context.legacy_pointer(c);
-                accepted = legacy_call(c, target, &[object, visitor, node])? != 0;
-            } else {
-                // All three concrete traverseFlat bodies dispatch directly
-                // to operator slot +0x10; Group/Pair do not flatten children.
-                let operator_table = cursor.context.table(c);
-                let operator_delta = c.lh(operator_table.wrapping_add(TRAVERSE_FLAT_SLOT));
-                let operator_target =
-                    c.lw(operator_table.wrapping_add(TRAVERSE_FLAT_SLOT + 4)) as u32;
-                if operator_target != INPUT_VISIT || operator_delta != 0 {
-                    let visitor = cursor.context.legacy_pointer(c);
-                    accepted = legacy_call(
-                        c,
-                        operator_target,
-                        &[
-                            sx((visitor as u32).wrapping_add(operator_delta as u32)),
-                            object,
-                            visitor,
-                        ],
-                    )? != 0;
-                } else {
-                    // The input visitor loads this table BEFORE its live input
-                    // word. Its returned object is not the adjusted input this.
-                    let table = c.lw((object as u32).wrapping_add(OBJECT_VTABLE)) as u32;
-                    let input = cursor.context.input(c);
-                    let delta = c.lh(table.wrapping_add(INPUT_SLOT));
-                    let target = c.lw(table.wrapping_add(INPUT_SLOT + 4)) as u32;
-                    let object_this = sx((object as u32).wrapping_add(delta as u32));
-                    if target == GROUP_INPUT {
-                        if c.lw((object_this as u32).wrapping_add(OBJECT_FLAGS)) & PASSIVE_DISPLAY
-                            == 0
-                        {
-                            let child = InputCursor::new(c, object_this, input, object);
-                            cursors.push(child);
-                            continue;
-                        }
-                    } else {
-                        let result = if INPUT_METHODS.contains(&target) {
-                            // All seven concrete methods ignore entry a2.
-                            // Other opaque CURRENT lanes remain at this ABI
-                            // boundary, including Menu's still-legacy routes.
-                            legacy_call(c, target, &[object_this, sx(input)])?
-                        } else {
-                            // An unproved input implementation can consume the
-                            // forwarded visitor in a2, so do not fabricate it.
-                            let visitor = cursor.context.legacy_pointer(c);
-                            legacy_call(c, target, &[object_this, sx(input), visitor])?
-                        };
-                        accepted = result != 0 && object != 0;
-                    }
-                }
-            }
-            if !accepted {
-                continue;
-            }
-        }
-
-        loop {
-            let finished = cursors.pop().unwrap();
-            let return_object = finished.return_object;
-            finished.context.finish(c);
-            if cursors.is_empty() {
-                return Ok(accepted);
-            }
-            if !accepted || return_object == 0 {
-                break;
-            }
-            // A nested Group's canonical true makes its parent's input
-            // visitor return the original full object and short-circuit.
-        }
-    }
+    group_children_input(c, group, input as u32)
 }
 
 fn wrapped_wide_at(c: &mut Cpu, text: u64, source: u64, delimiter: u32) -> Flow {
@@ -319,7 +357,7 @@ mod tests {
     use crate::difftest::{self, DATA, fakes};
     use fakes::{Map, fall_back, hook, prev_cell};
     use ssx3_ee as ee;
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T3};
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T3};
 
     const GATE: u32 = DATA + 0x3f078;
     const MAGIC: u32 = 0x6e12_0013;

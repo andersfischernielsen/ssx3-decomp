@@ -22,12 +22,12 @@
 //! `GameStateRestartRace_Update`'s 120-frame minimum are converted with
 //! `ssx3_game_base::tick::ticks_from_frames60` (at 60 Hz identical to the generated literal).
 //!
-//! Scratch bridge under Rule 4: `GameStateRestartRace_Update` keeps the old `0x70`-byte frame
-//! as the vector/distance scratch buffer (`frame+0`, `frame+0x10`) lent to its streamer
-//! calls; the buffer is filled/read by those callees between the same calls.
+//! Lent guest memory (`scratch::lend`): `GameStateRestartRace_Update` lends `0x20` bytes for
+//! the position vector and the clearance distance (`+0`, `+0x10`) to its rider/streamer calls,
+//! which fill and read them; the distance is read back right after the call.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart
-//! from the accepted `0x70`-byte scratch frame above), stale argument registers for callees
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees
 //! that ignore them, the old `mult`/`div` LO/HI leftovers, the incidental `v0` of void paths
 //! (the adapters leave the last callee result untouched), and the guest FPU scratch registers
 //! other than the call-argument `f12` lane. Kernel services: none. No function is held out of
@@ -42,6 +42,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::{RIDERS, read_game_mode_man};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::replay::replay_state;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::{set_view_in_use, streamer};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::view_camera;
@@ -208,17 +209,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` and put `sp` back; the buffer is
-/// lent to register-level callees as the old body's frame was.
-fn framed<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// `ScriptEngine_ListAddChoice(engine, 1, choice, 3, 0, -1, -1, -1)`.
@@ -718,7 +708,11 @@ pub fn gamestatereset_load_state(c: &mut Cpu, self_full: u64, data_full: u64) ->
 
 // --- GameStateRestartRace_Update (0x0023_5cc8). ------------------------------------------------
 
-fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> {
+/// `void GameStateRestartRace_Update(GameStateRestartRace* self)` (0x0023_5cc8): rebuild
+/// the computer riders, load the riders and arm the start, wait for the restart to settle
+/// and skip the finish script, then move to the next state. The start position and the
+/// streamer's clearance output go to their callees by address, in lent guest memory.
+pub fn game_state_restart_race_update(c: &mut Cpu, self_full: u64) -> R<()> {
     let this = self_full as u32;
     let ticks = rd32(c, this.wrapping_add(GS_FLAG14)).wrapping_add(1);
     c.sw(this.wrapping_add(GS_FLAG14), ticks as u64);
@@ -755,15 +749,18 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
         let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
         let player0 = c.read_object::<Ai, _>(race as u32, |a| sx(a.players[0]));
         let rider = sx(vbase(c, (player0 as u32).wrapping_add(PLAYER_RIDER)));
-        call_full(c, RIDER_START_POS, [sx(frame), rider, 0, 0, 0, 0, 0, 0])?;
-        let cache = world_cache(c, world as u32);
-        let view_distance = c.bus.read32(gp_at(c, GP_STREAM_VIEW_DISTANCE));
-        c.f[12] = view_distance;
-        call_full(
-            c,
-            STREAMER_SET_VIEW,
-            [sx(streamer(cache)), view_idx, sx(frame), 0, 0, 0, 0, 0],
-        )?;
+        // The rider fills the start position; the streamer reads it.
+        lend(c, 0x20, |c, frame| {
+            call_full(c, RIDER_START_POS, [sx(frame), rider, 0, 0, 0, 0, 0, 0])?;
+            let cache = world_cache(c, world as u32);
+            let view_distance = c.bus.read32(gp_at(c, GP_STREAM_VIEW_DISTANCE));
+            c.f[12] = view_distance;
+            call_full(
+                c,
+                STREAMER_SET_VIEW,
+                [sx(streamer(cache)), view_idx, sx(frame), 0, 0, 0, 0, 0],
+            )
+        })?;
         c.sw(this.wrapping_add(GS_STEP), 2);
         return Ok(());
     }
@@ -800,22 +797,26 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
     if step == 2 {
         let flag = c.lw(this.wrapping_add(GS_COUNT18));
         if flag != 0 {
+            // The streamer reads the position (never filled here: the old frame's stale
+            // words) and fills the clearance distance.
             let cache = world_cache(c, world as u32);
-            call_full(
-                c,
-                STREAMER_CLEARANCE,
-                [
-                    sx(streamer(cache)),
-                    view_idx,
-                    sx(frame),
-                    sx(frame.wrapping_add(0x10)),
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            let dist = c.bus.read32(frame.wrapping_add(0x10));
+            let dist = lend(c, 0x20, |c, frame| -> R<u32> {
+                call_full(
+                    c,
+                    STREAMER_CLEARANCE,
+                    [
+                        sx(streamer(cache)),
+                        view_idx,
+                        sx(frame),
+                        sx(frame.wrapping_add(0x10)),
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                )?;
+                Ok(c.bus.read32(frame.wrapping_add(0x10)))
+            })?;
             let limit = c.bus.read32(gp_at(c, GP_STREAM_CLEARANCE_LIMIT));
             if FpuF32(dist).lt(FpuF32(limit)) {
                 return Ok(());
@@ -863,15 +864,6 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
         call_full(c, GOTO_NEXT, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
     }
     Ok(())
-}
-
-/// `void GameStateRestartRace_Update(GameStateRestartRace* self)` (0x0023_5cc8): rebuild
-/// the computer riders, load the riders and arm the start, wait for the restart to settle
-/// and skip the finish script, then move to the next state.
-pub fn game_state_restart_race_update(c: &mut Cpu, self_full: u64) -> R<()> {
-    framed(c, 0x70, |c, frame| {
-        restart_race_update_framed(c, self_full, frame)
-    })
 }
 
 /// `void GameStateRestartRace_Exit(GameStateRestartRace* self)` (0x0023_5f20): clear the

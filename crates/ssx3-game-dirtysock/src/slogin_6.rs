@@ -23,7 +23,7 @@ use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_3::card::*;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -318,8 +318,8 @@ pub fn slogin_mc_create_step(c: &mut Cpu, result: u64, out: u64, detail: u64) ->
     }
     let at = out as u32;
     c.sw(at, WAITING);
-    request_frame(c, FRAME, |c, sp| match (phase(c), result) {
-        (PHASE_INFO, 0) => find_dir(c, sp),
+    match (phase(c), result) {
+        (PHASE_INFO, 0) => find_dir(c, FRAME),
         (PHASE_INFO, NO_CARD) if mode(c) == CREATE_ANY => match next_device(c)? {
             Some(device) => start_device(c, device),
             None => over_with_recorded(c, at),
@@ -410,7 +410,7 @@ pub fn slogin_mc_create_step(c: &mut Cpu, result: u64, out: u64, detail: u64) ->
         }
         (PHASE_FIND_DIR..=PHASE_OPEN_DATA | PHASE_CLOSE_DATA, _) => fail(c, out, result),
         _ => over(c, at, BAD_STATE),
-    })
+    }
 }
 
 /// Create the file named at `name` in the save's directory.
@@ -449,11 +449,11 @@ pub fn slogin_mc_delete_step(c: &mut Cpu, result: u64, out: u64, detail: u64) ->
     }
     let at = out as u32;
     c.sw(at, WAITING);
-    request_frame(c, FRAME, |c, sp| match phase(c) {
+    match phase(c) {
         PHASE_INFO => {
             set_error(c, 0)?;
             match result {
-                0 => find_dir(c, sp),
+                0 => find_dir(c, FRAME),
                 NO_CARD if mode(c) == DELETE_ANY => match next_device(c)? {
                     Some(device) => start_device(c, device),
                     None => over_with_recorded(c, at),
@@ -518,7 +518,7 @@ pub fn slogin_mc_delete_step(c: &mut Cpu, result: u64, out: u64, detail: u64) ->
             over_with_recorded(c, at)
         }
         _ => over(c, at, BAD_STATE),
-    })
+    }
 }
 
 /// Delete the file named at `name` in the save's directory.

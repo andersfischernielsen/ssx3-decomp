@@ -11,8 +11,8 @@
 //! direct Rust call. The other callees (`PS2GraphicsMan_EmitBlurDownsample`,
 //! `PS2GraphicsMan_EmitBlendedFill`, `PS2GraphicsMan_EmitBloomComposite`,
 //! `TexMan_EmitPath3Window`) and the view-table getters (slots 10/11 at `vt+0x50`/`vt+0x58`) stay
-//! calls by address with whole 64-bit argument lanes and the old stack-argument frame
-//! (`0x120` bytes, arguments at `sp+0..sp+0x20`).
+//! calls by address with whole 64-bit argument lanes; their stack arguments (the ninth and
+//! later, at the callee's `sp+0..sp+0x20`) are lent guest memory (`scratch::lend`) per call.
 //!
 //! Floats: the scalar FPU scaling (`*127.5`, `*16.0`) and `cvt.w.s` conversions run on
 //! [`FpuF32`] in the old operation order. The old body writes `f12` at the first blur call and
@@ -20,8 +20,8 @@
 //! points for the call records. The callee-saved `f20`/`f21` are not touched (the typed body
 //! keeps the scale as a Rust constant, preserving the caller's values).
 //!
-//! Not reproduced on purpose: cycle charges, guest saved registers (apart from the stack frame
-//! holding outgoing stack arguments), the old `ldl`/`ldr` levels copy (the four levels stay Rust
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
+//! the lent outgoing stack arguments), the old `ldl`/`ldr` levels copy (the four levels stay Rust
 //! locals), FPU scratch leftovers (`f0`..`f3`, `f20`, `f21`), stale argument lanes for callees
 //! that do not read them (view getters take only the receiver; `TexMan_EmitPath3Window` is
 //! passed its two arguments), and event back-edge timing (native code charges no cycles; the
@@ -35,6 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,8 +81,9 @@ const VIEW_SLOT_WIDTH: u32 = 0x50;
 const VIEW_SLOT_HEIGHT: u32 = 0x58;
 const VIEW_SLOT_FN: u32 = 4;
 
-/// The old caller frame (`sp -= 0x120`) and the loop back-edge event head.
-const FRAME_BYTES: u32 = 0x120;
+/// The outgoing stack arguments (at most five words, `sp+0..sp+0x20`) and the loop back-edge
+/// event head.
+const STACK_ARGS_BYTES: u32 = 0x30;
 const LOOP_HEAD: u32 = 0x0036_c9c8;
 
 const SCALE_127_5: FpuF32 = FpuF32(0x42ff_0000);
@@ -114,17 +116,15 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
+/// [`call_full`] with the stack arguments `stack` (one 32-bit word per 8-byte slot, `sw` as the
+/// old body stored them) in lent guest memory at the callee's `sp + 0`.
+fn call_stacked(c: &mut Cpu, target: u32, regs: [u64; 8], stack: &[u64]) -> R<u64> {
+    lend(c, STACK_ARGS_BYTES, |c, at| {
+        for (i, &v) in stack.iter().enumerate() {
+            c.sw(at.wrapping_add(8 * i as u32), v);
+        }
+        call_full(c, target, regs)
+    })
 }
 
 // --- PS2GraphicsMan_RenderBloom (0x36c790). ----------------------------------------------------
@@ -141,161 +141,92 @@ pub fn ps2gfx_render_bloom(
     pkt2: u32,
     handle_full: u64,
 ) -> R<u64> {
-    with_frame(c, FRAME_BYTES, |c, frame| -> R<u64> {
-        let gp = c.g[GP][0] as u32;
-        if rd32(c, gp.wrapping_add(GP_BLOOM_ENABLE)) == 0 {
-            return Ok(0);
-        }
-        let this = this_full as u32;
-        if rd32(c, gp.wrapping_add(GP_BLOOM_RESET)) != 0 {
-            ps2_graphics_man_reset_bloom_params(c, this, idx);
-        }
+    let gp = c.g[GP][0] as u32;
+    if rd32(c, gp.wrapping_add(GP_BLOOM_ENABLE)) == 0 {
+        return Ok(0);
+    }
+    let this = this_full as u32;
+    if rd32(c, gp.wrapping_add(GP_BLOOM_RESET)) != 0 {
+        ps2_graphics_man_reset_bloom_params(c, this, idx);
+    }
 
-        let glow = this
-            .wrapping_add(idx.wrapping_mul(GLOW_STRIDE))
-            .wrapping_add(GM_GLOWS);
-        let level0 = (rd_f32(c, gp.wrapping_add(GP_BLOOM_LEVEL0)) * SCALE_127_5).to_i32();
-        let level1 = (rd_f32(c, gp.wrapping_add(GP_BLOOM_LEVEL1)) * SCALE_127_5).to_i32();
-        let level2 = (rd_f32(c, glow.wrapping_add(GLOW_V5)) * SCALE_127_5).to_i32();
-        let level3 = (rd_f32(c, glow.wrapping_add(GLOW_V6)) * SCALE_127_5).to_i32();
-        let levels = [level0, level1, level2, level3];
-        if levels == [0; 4] {
-            return Ok(0);
-        }
+    let glow = this
+        .wrapping_add(idx.wrapping_mul(GLOW_STRIDE))
+        .wrapping_add(GM_GLOWS);
+    let level0 = (rd_f32(c, gp.wrapping_add(GP_BLOOM_LEVEL0)) * SCALE_127_5).to_i32();
+    let level1 = (rd_f32(c, gp.wrapping_add(GP_BLOOM_LEVEL1)) * SCALE_127_5).to_i32();
+    let level2 = (rd_f32(c, glow.wrapping_add(GLOW_V5)) * SCALE_127_5).to_i32();
+    let level3 = (rd_f32(c, glow.wrapping_add(GLOW_V6)) * SCALE_127_5).to_i32();
+    let levels = [level0, level1, level2, level3];
+    if levels == [0; 4] {
+        return Ok(0);
+    }
 
-        let zbp = rd32(c, this.wrapping_add(GM_ZBUF_PAGE));
-        let blur_word = (rd_f32(c, gp.wrapping_add(GP_BLOOM_BLUR)) * SCALE_16).to_i32() as u32;
-        let vt = rd32(c, this.wrapping_add(GM_VIEW_TABLE));
-        let shift = rd32(c, gp.wrapping_add(GP_BLOOM_SHIFT));
-        let w0 = 1u32 << (shift & 31);
-        let cols = this.wrapping_add(idx.wrapping_shl(3)).wrapping_add(GM_COLS);
-        let c0 = rd16u(c, cols);
-        let c1 = rd16u(c, cols.wrapping_add(2));
-        let c2 = rd16u(c, cols.wrapping_add(4));
-        let tbp = rd32(c, this.wrapping_add(GM_TBP));
-        let c3 = rd16u(c, cols.wrapping_add(6));
-        let delta10 = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i16 as i32;
-        let target10 = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
+    let zbp = rd32(c, this.wrapping_add(GM_ZBUF_PAGE));
+    let blur_word = (rd_f32(c, gp.wrapping_add(GP_BLOOM_BLUR)) * SCALE_16).to_i32() as u32;
+    let vt = rd32(c, this.wrapping_add(GM_VIEW_TABLE));
+    let shift = rd32(c, gp.wrapping_add(GP_BLOOM_SHIFT));
+    let w0 = 1u32 << (shift & 31);
+    let cols = this.wrapping_add(idx.wrapping_shl(3)).wrapping_add(GM_COLS);
+    let c0 = rd16u(c, cols);
+    let c1 = rd16u(c, cols.wrapping_add(2));
+    let c2 = rd16u(c, cols.wrapping_add(4));
+    let tbp = rd32(c, this.wrapping_add(GM_TBP));
+    let c3 = rd16u(c, cols.wrapping_add(6));
+    let delta10 = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i16 as i32;
+    let target10 = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
 
-        let fb0_word = zbp.wrapping_shl(5);
-        let fb_words = [fb0_word, fb0_word.wrapping_add(0x400)];
-        let fb0_lane = sx(fb_words[0]);
-        let tb_lane = sx(tbp.wrapping_shl(5));
-        let w0_signed = w0 as i32;
+    let fb0_word = zbp.wrapping_shl(5);
+    let fb_words = [fb0_word, fb0_word.wrapping_add(0x400)];
+    let fb0_lane = sx(fb_words[0]);
+    let tb_lane = sx(tbp.wrapping_shl(5));
+    let w0_signed = w0 as i32;
 
-        let receiver10 = sx(this.wrapping_add(delta10 as u32));
-        let n_full = call_full(c, target10, [receiver10, 0, 0, 0, 0, 0, 0, 0])?;
+    let receiver10 = sx(this.wrapping_add(delta10 as u32));
+    let n_full = call_full(c, target10, [receiver10, 0, 0, 0, 0, 0, 0, 0])?;
 
-        c.f[12] = (rd_f32(c, glow.wrapping_add(GLOW_V3)) * SCALE_127_5).0;
-        c.sw(frame.wrapping_add(0x18), 1);
-        c.sw(frame, w0 as u64);
-        c.sw(frame.wrapping_add(0x08), w0 as u64);
-        c.sw(frame.wrapping_add(0x10), 0);
-        c.sw(frame.wrapping_add(0x20), handle_full);
-        let _ = call_full(
-            c,
-            PS2GFX_EMIT_BLUR_DOWNSAMPLE,
-            [
-                this_full,
-                tb_lane,
-                n_full,
-                sx(c0 as u32),
-                sx(c1 as u32),
-                sx(c2 as u32),
-                sx(c3 as u32),
-                fb0_lane,
-            ],
-        )?;
+    c.f[12] = (rd_f32(c, glow.wrapping_add(GLOW_V3)) * SCALE_127_5).0;
+    let _ = call_stacked(
+        c,
+        PS2GFX_EMIT_BLUR_DOWNSAMPLE,
+        [
+            this_full,
+            tb_lane,
+            n_full,
+            sx(c0 as u32),
+            sx(c1 as u32),
+            sx(c2 as u32),
+            sx(c3 as u32),
+            fb0_lane,
+        ],
+        &[w0 as u64, w0 as u64, 0, 1, handle_full],
+    )?;
 
-        let gray = (rd_f32(c, glow.wrapping_add(GLOW_V0)) * SCALE_127_5).to_i32();
-        let alpha = (rd_f32(c, gp.wrapping_add(GP_BLOOM_ALPHA)) * SCALE_127_5).to_i32();
-        let _ = call_full(
-            c,
-            PS2GFX_EMIT_BLENDED_FILL,
-            [
-                this_full,
-                fb0_lane,
-                sx(w0),
-                sx(w0),
-                sx(gray as u32),
-                sx(alpha as u32),
-                handle_full,
-                0,
-            ],
-        )?;
+    let gray = (rd_f32(c, glow.wrapping_add(GLOW_V0)) * SCALE_127_5).to_i32();
+    let alpha = (rd_f32(c, gp.wrapping_add(GP_BLOOM_ALPHA)) * SCALE_127_5).to_i32();
+    let _ = call_full(
+        c,
+        PS2GFX_EMIT_BLENDED_FILL,
+        [
+            this_full,
+            fb0_lane,
+            sx(w0),
+            sx(w0),
+            sx(gray as u32),
+            sx(alpha as u32),
+            handle_full,
+            0,
+        ],
+    )?;
 
-        let mut w = w0_signed;
-        let mut h = w0_signed;
-        let mut src = 0usize;
-        let mut i: u32 = 0;
-        loop {
-            if levels[i as usize] != 0 {
-                let amount = (rd_f32(c, glow.wrapping_add(GLOW_V4)) * SCALE_127_5).to_i32();
-                c.sw(frame, c3 as u64);
-                c.sw(frame.wrapping_add(0x08), levels[i as usize] as u32 as u64);
-                c.sw(frame.wrapping_add(0x10), amount as u32 as u64);
-                c.sw(frame.wrapping_add(0x18), handle_full);
-                let _ = call_full(
-                    c,
-                    PS2GFX_EMIT_BLOOM_COMPOSITE,
-                    [
-                        this_full,
-                        sx(fb_words[src]),
-                        sx(h as u32),
-                        sx(w as u32),
-                        tb_lane,
-                        sx(c0 as u32),
-                        sx(c1 as u32),
-                        sx(c2 as u32),
-                    ],
-                )?;
-            }
-
-            let next_i = i.wrapping_add(1);
-            let next_src = (next_i as usize) & 1;
-            let prev_src = src;
-            let prev_h = h;
-            let prev_w = w;
-            c.f[12] = (rd_f32(c, glow.wrapping_add(GLOW_V2)) * SCALE_127_5).0;
-            h >>= 1;
-            w >>= 1;
-            c.sw(frame.wrapping_add(0x10), blur_word as u64);
-            c.sw(frame, h as u32 as u64);
-            c.sw(frame.wrapping_add(0x18), 4);
-            c.sw(frame.wrapping_add(0x08), w as u32 as u64);
-            c.sw(frame.wrapping_add(0x20), handle_full);
-            let _ = call_full(
-                c,
-                PS2GFX_EMIT_BLUR_DOWNSAMPLE,
-                [
-                    this_full,
-                    sx(fb_words[prev_src]),
-                    sx(prev_h as u32),
-                    0,
-                    0,
-                    sx(prev_h as u32),
-                    sx(prev_w as u32),
-                    sx(fb_words[next_src]),
-                ],
-            )?;
-            src = next_src;
-            i = next_i;
-            if (i as i64) < 3 {
-                if event_due(c) {
-                    deliver_event_here(c, LOOP_HEAD);
-                }
-                continue;
-            }
-            break;
-        }
-
-        if levels[3] != 0 {
+    let mut w = w0_signed;
+    let mut h = w0_signed;
+    let mut src = 0usize;
+    let mut i: u32 = 0;
+    loop {
+        if levels[i as usize] != 0 {
             let amount = (rd_f32(c, glow.wrapping_add(GLOW_V4)) * SCALE_127_5).to_i32();
-            c.sw(frame, c3 as u64);
-            c.sw(frame.wrapping_add(0x08), levels[3] as u32 as u64);
-            c.sw(frame.wrapping_add(0x10), amount as u32 as u64);
-            c.sw(frame.wrapping_add(0x18), handle_full);
-            let _ = call_full(
+            let _ = call_stacked(
                 c,
                 PS2GFX_EMIT_BLOOM_COMPOSITE,
                 [
@@ -308,62 +239,131 @@ pub fn ps2gfx_render_bloom(
                     sx(c1 as u32),
                     sx(c2 as u32),
                 ],
+                &[
+                    c3 as u64,
+                    levels[i as usize] as u32 as u64,
+                    amount as u32 as u64,
+                    handle_full,
+                ],
             )?;
         }
 
-        let p_word = rd32(c, handle_full as u32) | 0x3000_0000;
-        let vt = rd32(c, this.wrapping_add(GM_VIEW_TABLE));
-        let delta_w = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i16 as i32;
-        let fn_w = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
-        let width1 = call_full(
+        let next_i = i.wrapping_add(1);
+        let next_src = (next_i as usize) & 1;
+        let prev_src = src;
+        let prev_h = h;
+        let prev_w = w;
+        c.f[12] = (rd_f32(c, glow.wrapping_add(GLOW_V2)) * SCALE_127_5).0;
+        h >>= 1;
+        w >>= 1;
+        let _ = call_stacked(
             c,
-            fn_w,
-            [sx(this.wrapping_add(delta_w as u32)), 0, 0, 0, 0, 0, 0, 0],
+            PS2GFX_EMIT_BLUR_DOWNSAMPLE,
+            [
+                this_full,
+                sx(fb_words[prev_src]),
+                sx(prev_h as u32),
+                0,
+                0,
+                sx(prev_h as u32),
+                sx(prev_w as u32),
+                sx(fb_words[next_src]),
+            ],
+            &[
+                h as u32 as u64,
+                w as u32 as u64,
+                blur_word as u64,
+                4,
+                handle_full,
+            ],
         )?;
-        let off_x_word = (0x1000u32.wrapping_sub(width1 as u32) >> 1).wrapping_shl(4);
+        src = next_src;
+        i = next_i;
+        if (i as i64) < 3 {
+            if event_due(c) {
+                deliver_event_here(c, LOOP_HEAD);
+            }
+            continue;
+        }
+        break;
+    }
 
-        let vt = rd32(c, this.wrapping_add(GM_VIEW_TABLE));
-        let delta_h = c.lh(vt.wrapping_add(VIEW_SLOT_HEIGHT)) as i16 as i32;
-        let fn_h = rd32(c, vt.wrapping_add(VIEW_SLOT_HEIGHT + VIEW_SLOT_FN));
-        let height = call_full(
+    if levels[3] != 0 {
+        let amount = (rd_f32(c, glow.wrapping_add(GLOW_V4)) * SCALE_127_5).to_i32();
+        let _ = call_stacked(
             c,
-            fn_h,
-            [sx(this.wrapping_add(delta_h as u32)), 0, 0, 0, 0, 0, 0, 0],
+            PS2GFX_EMIT_BLOOM_COMPOSITE,
+            [
+                this_full,
+                sx(fb_words[src]),
+                sx(h as u32),
+                sx(w as u32),
+                tb_lane,
+                sx(c0 as u32),
+                sx(c1 as u32),
+                sx(c2 as u32),
+            ],
+            &[
+                c3 as u64,
+                levels[3] as u32 as u64,
+                amount as u32 as u64,
+                handle_full,
+            ],
         )?;
+    }
 
-        c.sd(p_word.wrapping_add(0x18), 0x0e);
-        c.sd(p_word, 0x1000_0003);
-        let off_y_diff = 0x1000u32.wrapping_sub(height as u32);
-        c.sd(p_word.wrapping_add(0x10), 0x1000_0000_0000_8002);
-        let off_y_half = off_y_diff >> 1;
-        c.sd(p_word.wrapping_add(0x08), 0);
-        let off_y_word = off_y_half.wrapping_shl(4);
+    let p_word = rd32(c, handle_full as u32) | 0x3000_0000;
+    let vt = rd32(c, this.wrapping_add(GM_VIEW_TABLE));
+    let delta_w = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i16 as i32;
+    let fn_w = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
+    let width1 = call_full(
+        c,
+        fn_w,
+        [sx(this.wrapping_add(delta_w as u32)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let off_x_word = (0x1000u32.wrapping_sub(width1 as u32) >> 1).wrapping_shl(4);
 
-        let vt = rd32(c, this.wrapping_add(GM_VIEW_TABLE));
-        let delta_w2 = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i16 as i32;
-        let fn_w2 = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
-        let width2 = call_full(
-            c,
-            fn_w2,
-            [sx(this.wrapping_add(delta_w2 as u32)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
+    let vt = rd32(c, this.wrapping_add(GM_VIEW_TABLE));
+    let delta_h = c.lh(vt.wrapping_add(VIEW_SLOT_HEIGHT)) as i16 as i32;
+    let fn_h = rd32(c, vt.wrapping_add(VIEW_SLOT_HEIGHT + VIEW_SLOT_FN));
+    let height = call_full(
+        c,
+        fn_h,
+        [sx(this.wrapping_add(delta_h as u32)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
 
-        let p4 = sx(tbp) | ((((width2 as u32) >> 6) as u64) << 16);
-        let p6 = sx(off_x_word) | ((off_y_word as u64) << 32);
-        c.sd(p_word.wrapping_add(0x20), p4);
-        c.sd(p_word.wrapping_add(0x28), 0x4c);
-        c.sd(p_word.wrapping_add(0x30), p6);
-        c.sd(p_word.wrapping_add(0x38), 0x18);
-        let new_handle = p_word.wrapping_add(0x40) & 0x0fff_ffff;
-        c.sw(handle_full as u32, new_handle as u64);
+    c.sd(p_word.wrapping_add(0x18), 0x0e);
+    c.sd(p_word, 0x1000_0003);
+    let off_y_diff = 0x1000u32.wrapping_sub(height as u32);
+    c.sd(p_word.wrapping_add(0x10), 0x1000_0000_0000_8002);
+    let off_y_half = off_y_diff >> 1;
+    c.sd(p_word.wrapping_add(0x08), 0);
+    let off_y_word = off_y_half.wrapping_shl(4);
 
-        let tex_man = sx(rd32(c, this.wrapping_add(GM_TEX_MAN)));
-        call_full(
-            c,
-            TEX_MAN_EMIT_PATH3_WINDOW,
-            [tex_man, sx(pkt2), 0, 0, 0, 0, 0, 0],
-        )
-    })
+    let vt = rd32(c, this.wrapping_add(GM_VIEW_TABLE));
+    let delta_w2 = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i16 as i32;
+    let fn_w2 = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
+    let width2 = call_full(
+        c,
+        fn_w2,
+        [sx(this.wrapping_add(delta_w2 as u32)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+
+    let p4 = sx(tbp) | ((((width2 as u32) >> 6) as u64) << 16);
+    let p6 = sx(off_x_word) | ((off_y_word as u64) << 32);
+    c.sd(p_word.wrapping_add(0x20), p4);
+    c.sd(p_word.wrapping_add(0x28), 0x4c);
+    c.sd(p_word.wrapping_add(0x30), p6);
+    c.sd(p_word.wrapping_add(0x38), 0x18);
+    let new_handle = p_word.wrapping_add(0x40) & 0x0fff_ffff;
+    c.sw(handle_full as u32, new_handle as u64);
+
+    let tex_man = sx(rd32(c, this.wrapping_add(GM_TEX_MAN)));
+    call_full(
+        c,
+        TEX_MAN_EMIT_PATH3_WINDOW,
+        [tex_man, sx(pkt2), 0, 0, 0, 0, 0, 0],
+    )
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

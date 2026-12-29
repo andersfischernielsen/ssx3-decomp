@@ -6,15 +6,15 @@
 //! real layouts, reached through the named offsets below. Calls to every other function stay
 //! whole-lane `call_full` calls by address (same-unit functions included) so the call logs match
 //! the generated bodies'. `libmpeg_SequenceHeader` falls into the frame-buffer setup of its
-//! decoder context (`dec[0x858]->[0x40]` in the original) with the same `0xf0`-byte scratch frame
-//! for the six stack arguments to `libmpeg_SetupFrameBuffers`; its final `libmpeg_SetPictureSize`
+//! decoder context (`dec[0x858]->[0x40]` in the original), lending the six stack arguments of
+//! `libmpeg_SetupFrameBuffers` (`scratch::lend`, `0x30` bytes); its final `libmpeg_SetPictureSize`
 //! is a tail call. `libmpeg_SetupMacroblock` forwards all eight incoming argument lanes (t1..t3
 //! are the `PMV`/`mvfs`/`dmv` arguments of `libmpeg_FormPredictions`) and records its per-buffer
 //! entry after re-reading `dec[0x810]` at the same points. The channel-9 DMA poll advances time at
 //! most one scanline per round and halts instead of spinning.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved registers
-//! (apart from the `0xf0` frame lent to `libmpeg_SetupFrameBuffers`), stale argument registers
+//! (only the stack arguments of `libmpeg_SetupFrameBuffers` are lent), stale argument registers
 //! for callees that ignore them, and event back-edge delivery timing in the 60 Hz fixtures
 //! (except the channel-9 busy poll, which delivers its event through the wait bound). Kernel
 //! services: none; no function is held out of `TYPED`.
@@ -26,6 +26,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -130,16 +131,8 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restore `sp` on normal return and
-/// leave it lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let frame = (saved as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame)?;
-    c.g[SP][0] = saved;
-    Ok(r)
-}
+/// The stack-argument block of `libmpeg_SetupFrameBuffers`: six words at `sp + 0..0x28`.
+const SETUP_FRAME_BUFFERS_STACK_ARGS: u32 = 0x30;
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
@@ -265,112 +258,108 @@ pub fn lib_mpeg_sequence_header(c: &mut Cpu, dec_full: u64) -> R<()> {
 
     let ctx_full = c.lw(dec.wrapping_add(DEC_F858));
     let ctx = ctx_full as u32;
-    let tail = with_frame(c, 0xf0, |c, frame| -> R<Option<(u32, u64, u64)>> {
-        let dec_ptr_full = c.lw(ctx.wrapping_add(MPEG_CTX_DEC));
-        let dec_ptr = dec_ptr_full as u32;
-        let mpeg1 = c.lw(dec_ptr.wrapping_add(DEC_F848));
-        if mpeg1 == 0 {
-            c.sw(dec_ptr.wrapping_add(DEC_F174), 3);
-            c.sw(dec_ptr.wrapping_add(DEC_F17C), 1);
-            c.sw(dec_ptr.wrapping_add(DEC_F144), 5);
-            c.sw(dec_ptr.wrapping_add(DEC_F13C), 1);
-            c.sw(dec_ptr.wrapping_add(DEC_F140), 1);
-            c.sw(dec_ptr.wrapping_add(DEC_F188), 1);
-        }
-        let width_low = c.lw(dec_ptr.wrapping_add(DEC_F124)) as u32;
-        let mb_w = ((width_low.wrapping_add(0xf) as i32) >> 4) as u32;
-        c.sw(dec_ptr.wrapping_add(DEC_F12C), mb_w as u64);
+    let dec_ptr_full = c.lw(ctx.wrapping_add(MPEG_CTX_DEC));
+    let dec_ptr = dec_ptr_full as u32;
+    let mpeg1 = c.lw(dec_ptr.wrapping_add(DEC_F848));
+    if mpeg1 == 0 {
+        c.sw(dec_ptr.wrapping_add(DEC_F174), 3);
+        c.sw(dec_ptr.wrapping_add(DEC_F17C), 1);
+        c.sw(dec_ptr.wrapping_add(DEC_F144), 5);
+        c.sw(dec_ptr.wrapping_add(DEC_F13C), 1);
+        c.sw(dec_ptr.wrapping_add(DEC_F140), 1);
+        c.sw(dec_ptr.wrapping_add(DEC_F188), 1);
+    }
+    let width_low = c.lw(dec_ptr.wrapping_add(DEC_F124)) as u32;
+    let mb_w = ((width_low.wrapping_add(0xf) as i32) >> 4) as u32;
+    c.sw(dec_ptr.wrapping_add(DEC_F12C), mb_w as u64);
 
-        let mb_h = if mpeg1 == 0 {
-            let height_low = c.lw(dec_ptr.wrapping_add(DEC_F128)) as u32;
+    let mb_h = if mpeg1 == 0 {
+        let height_low = c.lw(dec_ptr.wrapping_add(DEC_F128)) as u32;
+        ((height_low.wrapping_add(0xf) as i32) >> 4) as u32
+    } else {
+        let f13c = c.lw(dec_ptr.wrapping_add(DEC_F13C));
+        let height_low = c.lw(dec_ptr.wrapping_add(DEC_F128)) as u32;
+        if f13c != 0 {
             ((height_low.wrapping_add(0xf) as i32) >> 4) as u32
         } else {
-            let f13c = c.lw(dec_ptr.wrapping_add(DEC_F13C));
-            let height_low = c.lw(dec_ptr.wrapping_add(DEC_F128)) as u32;
-            if f13c != 0 {
-                ((height_low.wrapping_add(0xf) as i32) >> 4) as u32
-            } else {
-                let v = (height_low.wrapping_add(0x1f) as i32) >> 5;
-                (v as u32) << 1
-            }
-        };
-        c.sw(dec_ptr.wrapping_add(DEC_F130), mb_h as u64);
-        let s6 = sx(mb_h << 4);
-        let width_mb = c.lw(dec_ptr.wrapping_add(DEC_F12C)) as u32;
-        let old_w = c.lw(ctx);
-        let s7 = sx(width_mb << 4);
-        if s7 == old_w {
-            let old_h = c.lw(ctx.wrapping_add(4));
-            if s6 == old_h {
-                c.g[V0][0] = sx(dec_ptr.wrapping_add(DEC_F_SHARED));
-                return Ok(None);
-            }
+            let v = (height_low.wrapping_add(0x1f) as i32) >> 5;
+            (v as u32) << 1
         }
-        c.sw(ctx.wrapping_add(4), s6);
-        c.sw(ctx, s7);
-        let frame_bytes = sx((s6 as u32).wrapping_mul(0x180).wrapping_mul(s7 as u32) >> 8);
-        let pool = sx(dec_ptr.wrapping_add(DEC_F_POOL_IN));
-        let pool0 = sx(dec_ptr.wrapping_add(DEC_F_POOL0));
-        let pool1 = sx(dec_ptr.wrapping_add(DEC_F_POOL1));
-        let pool2 = sx(dec_ptr.wrapping_add(DEC_F_POOL2));
-        let pic0 = sx(dec_ptr.wrapping_add(DEC_F_PIC0));
-        let pic1 = sx(dec_ptr.wrapping_add(DEC_F_PIC1));
-        let pic2 = sx(dec_ptr.wrapping_add(DEC_F_PIC2));
-        let pic3 = sx(dec_ptr.wrapping_add(DEC_F_PIC3));
-        let pic4 = sx(dec_ptr.wrapping_add(DEC_F_PIC4));
-        let shared = sx(dec_ptr.wrapping_add(DEC_F_SHARED));
-        let s2 = sx(((s6 as u32 as i32) >> 1) as u32);
+    };
+    c.sw(dec_ptr.wrapping_add(DEC_F130), mb_h as u64);
+    let s6 = sx(mb_h << 4);
+    let width_mb = c.lw(dec_ptr.wrapping_add(DEC_F12C)) as u32;
+    let old_w = c.lw(ctx);
+    let s7 = sx(width_mb << 4);
+    if s7 == old_w {
+        let old_h = c.lw(ctx.wrapping_add(4));
+        if s6 == old_h {
+            c.g[V0][0] = sx(dec_ptr.wrapping_add(DEC_F_SHARED));
+            return Ok(());
+        }
+    }
+    c.sw(ctx.wrapping_add(4), s6);
+    c.sw(ctx, s7);
+    let frame_bytes = sx((s6 as u32).wrapping_mul(0x180).wrapping_mul(s7 as u32) >> 8);
+    let pool = sx(dec_ptr.wrapping_add(DEC_F_POOL_IN));
+    let pool0 = sx(dec_ptr.wrapping_add(DEC_F_POOL0));
+    let pool1 = sx(dec_ptr.wrapping_add(DEC_F_POOL1));
+    let pool2 = sx(dec_ptr.wrapping_add(DEC_F_POOL2));
+    let pic0 = sx(dec_ptr.wrapping_add(DEC_F_PIC0));
+    let pic1 = sx(dec_ptr.wrapping_add(DEC_F_PIC1));
+    let pic2 = sx(dec_ptr.wrapping_add(DEC_F_PIC2));
+    let pic3 = sx(dec_ptr.wrapping_add(DEC_F_PIC3));
+    let pic4 = sx(dec_ptr.wrapping_add(DEC_F_PIC4));
+    let shared = sx(dec_ptr.wrapping_add(DEC_F_SHARED));
+    let s2 = sx(((s6 as u32 as i32) >> 1) as u32);
 
-        call_full(c, LIBMPEG_WORK_AREA_RESTORE, [pool, 0, 0, 0, 0, 0, 0, 0])?;
-        let b0 = call_full(
-            c,
-            LIBMPEG_WORK_AREA_ALLOC,
-            [dec_ptr_full, pool, frame_bytes, 0x40, 0, 0, 0, 0],
-        )?;
-        c.sw(dec_ptr.wrapping_add(DEC_F_BUF0), b0);
-        let b1 = call_full(
-            c,
-            LIBMPEG_WORK_AREA_ALLOC,
-            [dec_ptr_full, pool, frame_bytes, 0x40, 0, 0, 0, 0],
-        )?;
-        c.sw(dec_ptr.wrapping_add(DEC_F_BUF1), b1);
-        let b2 = call_full(
-            c,
-            LIBMPEG_WORK_AREA_ALLOC,
-            [dec_ptr_full, pool, frame_bytes, 0x40, 0, 0, 0, 0],
-        )?;
-        c.sw(dec_ptr.wrapping_add(DEC_F_BUF2), b2);
+    call_full(c, LIBMPEG_WORK_AREA_RESTORE, [pool, 0, 0, 0, 0, 0, 0, 0])?;
+    let b0 = call_full(
+        c,
+        LIBMPEG_WORK_AREA_ALLOC,
+        [dec_ptr_full, pool, frame_bytes, 0x40, 0, 0, 0, 0],
+    )?;
+    c.sw(dec_ptr.wrapping_add(DEC_F_BUF0), b0);
+    let b1 = call_full(
+        c,
+        LIBMPEG_WORK_AREA_ALLOC,
+        [dec_ptr_full, pool, frame_bytes, 0x40, 0, 0, 0, 0],
+    )?;
+    c.sw(dec_ptr.wrapping_add(DEC_F_BUF1), b1);
+    let b2 = call_full(
+        c,
+        LIBMPEG_WORK_AREA_ALLOC,
+        [dec_ptr_full, pool, frame_bytes, 0x40, 0, 0, 0, 0],
+    )?;
+    c.sw(dec_ptr.wrapping_add(DEC_F_BUF2), b2);
 
-        c.sw(frame, shared);
-        let r0 = c.lw(dec_ptr.wrapping_add(DEC_F_BUF0));
-        let r1 = c.lw(dec_ptr.wrapping_add(DEC_F_BUF1));
-        let r2 = c.lw(dec_ptr.wrapping_add(DEC_F_BUF2));
-        c.sw(frame.wrapping_add(8), r0);
-        c.sw(frame.wrapping_add(0x10), r1);
-        c.sw(frame.wrapping_add(0x18), r2);
-        c.sw(frame.wrapping_add(0x20), s7);
-        c.sw(frame.wrapping_add(0x28), s6);
+    // The six stack arguments of `libmpeg_SetupFrameBuffers` at the callee's `sp + 0..0x28`.
+    let r0 = c.lw(dec_ptr.wrapping_add(DEC_F_BUF0));
+    let r1 = c.lw(dec_ptr.wrapping_add(DEC_F_BUF1));
+    let r2 = c.lw(dec_ptr.wrapping_add(DEC_F_BUF2));
+    lend(c, SETUP_FRAME_BUFFERS_STACK_ARGS, |c, args| {
+        c.sw(args, shared);
+        c.sw(args.wrapping_add(8), r0);
+        c.sw(args.wrapping_add(0x10), r1);
+        c.sw(args.wrapping_add(0x18), r2);
+        c.sw(args.wrapping_add(0x20), s7);
+        c.sw(args.wrapping_add(0x28), s6);
         call_full(
             c,
             LIBMPEG_SETUP_FRAME_BUFFERS,
             [pool0, pool1, pool2, pic0, pic1, pic2, pic3, pic4],
-        )?;
-
-        call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pool0, s7, s6, 0, 0, 0, 0, 0])?;
-        call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pool1, s7, s6, 0, 0, 0, 0, 0])?;
-        call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pool2, s7, s6, 0, 0, 0, 0, 0])?;
-        call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pic0, s7, s2, 0, 0, 0, 0, 0])?;
-        call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pic1, s7, s2, 0, 0, 0, 0, 0])?;
-        call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pic2, s7, s2, 0, 0, 0, 0, 0])?;
-        call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pic3, s7, s2, 0, 0, 0, 0, 0])?;
-        call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pic4, s7, s2, 0, 0, 0, 0, 0])?;
-        Ok(Some((dec_ptr, s7, s2)))
+        )
     })?;
 
-    if let Some((dec_ptr, s7, s2)) = tail {
-        let shared = sx(dec_ptr.wrapping_add(DEC_F_SHARED));
-        call_full(c, LIBMPEG_SET_PICTURE_SIZE, [shared, s7, s2, 0, 0, 0, 0, 0])?;
-    }
+    call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pool0, s7, s6, 0, 0, 0, 0, 0])?;
+    call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pool1, s7, s6, 0, 0, 0, 0, 0])?;
+    call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pool2, s7, s6, 0, 0, 0, 0, 0])?;
+    call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pic0, s7, s2, 0, 0, 0, 0, 0])?;
+    call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pic1, s7, s2, 0, 0, 0, 0, 0])?;
+    call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pic2, s7, s2, 0, 0, 0, 0, 0])?;
+    call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pic3, s7, s2, 0, 0, 0, 0, 0])?;
+    call_full(c, LIBMPEG_SET_PICTURE_SIZE, [pic4, s7, s2, 0, 0, 0, 0, 0])?;
+    call_full(c, LIBMPEG_SET_PICTURE_SIZE, [shared, s7, s2, 0, 0, 0, 0, 0])?;
     Ok(())
 }
 

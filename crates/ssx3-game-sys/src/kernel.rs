@@ -20,6 +20,7 @@
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
@@ -128,18 +129,6 @@ fn spun(c: &mut Cpu, n: &mut u32, pc: u32, what: &str) -> bool {
         return true;
     }
     false
-}
-
-/// Run `f` with `size` bytes of guest stack below `sp` (out-parameters and buffers of
-/// register-level callees); `sp` is restored on a normal return only (after an unwind the
-/// registers belong to another thread).
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let sp = c.g[SP][0];
-    let base = (sp as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = sp;
-    Ok(r)
 }
 
 /// The adapter epilogue: result in `v0`, back to the caller (`ra` is put back: `gcall` set it).
@@ -345,7 +334,7 @@ fn snd_mutex_delete_a(c: &mut Cpu) {
 /// module load or the bind fails. Not written any more: the id words of the semaphore
 /// (`SND_DRV + 0x1aa4`) and of the thread (`0x512b20` is the job id).
 pub fn snd_iop_init(c: &mut Cpu) -> R<u32> {
-    with_frame(c, 0x100, snd_iop_init_in)
+    lend(c, 0x100, snd_iop_init_in)
 }
 
 fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
@@ -1302,7 +1291,7 @@ pub fn crt_exit(c: &mut Cpu) -> R<u32> {
 /// `kCopy` into a stack word.
 pub fn get_syscall_handler(c: &mut Cpu, n: u32) -> R<u32> {
     let src = rd32(c, SYSCALL_TABLE_PTR).wrapping_add(n << 2);
-    with_frame(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| -> R<u32> {
         gcall(c, KCOPY_ADDR, [buf, src, 4])?;
         Ok(rd32(c, buf))
     })
@@ -1531,7 +1520,7 @@ pub fn libkernl_copy_args_to_kernel(c: &mut Cpu, name: u32, argc: i32, argv: u32
     let base = rd32(c, KERNEL_ARGV_PTR);
     let strings = base.wrapping_add(0x40);
     let (h0, h1) = (rd32(c, COPY_ARGS_HOOK), rd32(c, COPY_ARGS_HOOK + 4));
-    with_frame(c, 0x10, |c, slot| {
+    lend(c, 0x10, |c, slot| -> R<()> {
         wr32(c, slot, strings);
         gcall(c, RFU116_C500, [h0, h1])?;
         let n = if argc < 16 { argc } else { 15 };
@@ -1992,7 +1981,7 @@ fn libkernl_sio_putc_crlf_a(c: &mut Cpu) {
 /// of an argument list in a stack frame, formatted by `libkernl_vprintf`. (The result is the
 /// formatter's.)
 pub fn libkernl_printf(c: &mut Cpu, fmt: u32, va: [u64; 7]) -> R<u32> {
-    with_frame(c, 0x90, |c, base| {
+    lend(c, 0x90, |c, base| -> R<u32> {
         for (i, v) in va.iter().enumerate() {
             c.bus.write64(base + 0x58 + 8 * i as u32, *v);
         }
@@ -2606,7 +2595,7 @@ fn libkernl_wait_vblank_start_a(c: &mut Cpu) {
 /// kernel's `SetVSyncFlag` fills (in this function's frame) is set. The vsync count the kernel
 /// stored next to the flag.
 pub fn libkernl_wait_vblank_or_flag(c: &mut Cpu) -> R<u64> {
-    with_frame(c, 0x20, |c, base| {
+    lend(c, 0x20, |c, base| -> R<u64> {
         let flag = base;
         let count = base | 8;
         wr32(c, flag, 0);

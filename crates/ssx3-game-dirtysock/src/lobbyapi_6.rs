@@ -4,6 +4,9 @@
 //! The `LobbyApi` object, its lists and their entries stay in guest RAM. So does the text of a
 //! packet, which is read where the connection received it.
 //!
+//! The records, event, request and packet words it gives its callees are guest memory lent with
+//! `scratch::lend` in the old frame's layout.
+//!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers, stale
 //! argument registers for callees that ignore them. Kernel services: none.
 
@@ -21,10 +24,11 @@ use crate::tags_3::{
     tag_field_get_number, tag_field_get_string,
 };
 use crate::tags_4::tag_field_get_date;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -167,7 +171,7 @@ const PUBLIC_KEY: u32 = 0x0049_5fb0;
 
 // --- LobbyApi_Update. --------------------------------------------------------------------------
 
-/// Offsets in the frame of `LobbyApi_Update`.
+/// The guest memory `LobbyApi_Update` lends (the old frame's size) and the offsets in it.
 const FRAME: u32 = 0x420;
 const LENT_EVENT: u32 = 0x100;
 const LENT_REQUEST: u32 = 0x110;
@@ -185,7 +189,10 @@ pub fn lobby_api_update(c: &mut Cpu, api: u64) -> R<u64> {
     /// A game that stood still for longer than this gets the time back.
     const LONGEST_UPDATE: i64 = 5000;
     let at = |offset: u32| (api as u32).wrapping_add(offset);
-    request_frame(c, FRAME, |c, sp| {
+    // Every part of the old frame is lent to a callee, at its old offset: the records sent
+    // (`ProtoAriesSend`), the event (the callbacks), the request record (`LobbyApi_PopRequest`,
+    // which fills it) and the packet's three words (`ProtoAriesPeek`, which fills them).
+    lend(c, FRAME, |c, sp| -> R<u64> {
         let connection = c.lw(at(CONNECTION));
         if connection == 0 {
             return Ok(c.g[V0][0]);
@@ -248,7 +255,7 @@ pub fn lobby_api_update(c: &mut Cpu, api: u64) -> R<u64> {
     })
 }
 
-/// A lobby during an update: the object, the update's frame and its time.
+/// A lobby during an update: the object, the update's lent memory and its time.
 #[derive(Clone, Copy)]
 struct Lobby {
     api: u64,

@@ -5,9 +5,10 @@
 //! The rider's fields go through the typed rider (`read_rider`), the part's `_vb$6cRider` word
 //! (`+0`) through `vbase`; the streamer and flame loops have no event back-edges. The streamer object, model/bone tables, point pairs, flame ring, GS state stack and
 //! graphics manager stay in guest RAM at their real layouts through the named offsets below. The
-//! old `0x1090`-byte frame is a `with_stack` bridge: it holds the two 0x7e0-byte streamer vertex
-//! arrays handed to the renderer's `Draw` slot (0x238) and the `0x20`-byte flame colour/position
-//! scratch the old body writes at the frame base before copying into the flame packet.
+//! old `0x1090`-byte frame is lent guest memory (`scratch::lend`) at its old size, so its bytes
+//! keep their old addresses: it holds the two 0x7e0-byte streamer vertex arrays handed to the
+//! renderer's `Draw` slot (0x238) and the `0x20`-byte flame colour/position scratch the old body
+//! writes at the frame base before copying into the flame packet.
 //! `BeginTriStrip` (0x0037a260) and `EndTriStrip` (0x0037a430) are still register-level calls by
 //! address with whole 64-bit argument lanes; the renderer's `Draw` slot is read from the vtable
 //! before each call. Floats use [`FpuF32`] in the old operation order; the VU0 multiply/add/sub
@@ -26,6 +27,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{SpeedBoostFx, read_speed_boost_fx};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -213,19 +215,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a frame of `bytes` bytes below `sp`; the frame stays open on unwind, as the old
-/// body's frame does.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 /// Call the renderer's `Draw` slot: re-read the graphics manager, its vtable, the slot delta
 /// (signed halfword) and function word, then call with `(this, count, verts, 0)`.
 fn draw_call(c: &mut Cpu, gfx: u32, verts: u32, count: u32) -> R<()> {
@@ -280,7 +269,7 @@ pub fn c_speed_boost_streamer_fx_render(c: &mut Cpu, fx: u32) -> R<()> {
     if rd32(c, gp.wrapping_add(GP_BOOSTS_SHOWN)) == 0 {
         return Ok(());
     }
-    with_stack(c, FRAME, |c, base| boost_draw(c, fx, base))
+    lend(c, FRAME, |c, base| boost_draw(c, fx, base))
 }
 
 fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {

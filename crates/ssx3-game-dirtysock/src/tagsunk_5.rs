@@ -25,10 +25,11 @@ use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::tags::write_text;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
@@ -152,18 +153,21 @@ pub fn cshared_login_man_mc_delete_path(c: &mut Cpu, name: u32, code: u64) -> R<
     /// The original has no limit; a longer path is cut where its buffer ends.
     const MAX_PATH: usize = 0x4f;
     const STATE_DELETING: u64 = 0xd;
-    request_frame(c, FRAME, |c, sp| {
-        // Nobody reads the port and slot that this stores.
-        call_wide(c, SLOGIN_MC_GET_PORT_SLOT, [code, sx(sp)])?;
-        let mut path = guest_text(c, name);
-        path.truncate(MAX_PATH);
+    // Each record is lent to its call at its place in the old frame. Nobody reads the port and
+    // slot that the first call stores.
+    lend(c, FRAME, |c, sp| {
+        call_wide(c, SLOGIN_MC_GET_PORT_SLOT, [code, sx(sp)])
+    })?;
+    let mut path = guest_text(c, name);
+    path.truncate(MAX_PATH);
+    lend(c, FRAME, |c, sp| {
         write_text(c, sp + PATH_AT, &path);
         let card = c.lw(gp(c, GP_CARD_MANAGER));
-        call_wide(c, PS2_MEMCARD_SET_STATE_ERROR, [card, sx(sp + PATH_AT)])?;
-        let state = gp(c, GP_LOGIN_STATE);
-        c.sw(state, STATE_DELETING);
-        Ok(STATE_DELETING)
-    })
+        call_wide(c, PS2_MEMCARD_SET_STATE_ERROR, [card, sx(sp + PATH_AT)])
+    })?;
+    let state = gp(c, GP_LOGIN_STATE);
+    c.sw(state, STATE_DELETING);
+    Ok(STATE_DELETING)
 }
 
 fn login_mc_request(c: &mut Cpu, target: u32, status: u32, transfer: Option<(u32, u32)>) -> R<()> {
@@ -634,14 +638,12 @@ fn voip_status(c: &mut Cpu, this: u32, out: Option<(u64, u64)>) -> R<Option<(u32
         call_lanes(c, VOIP_RPC_GET_STATUS, &[level, max])?;
         return Ok(None);
     }
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(16) & !0xf;
-    c.g[SP][0] = sx(base);
-    c.sw(base, 0);
-    c.sw(base + 4, 0);
-    call_lanes(c, VOIP_RPC_GET_STATUS, &[sx(base), sx(base + 4)])?;
-    let pair = (c.lw(base) as u32, c.lw(base + 4) as u32);
-    c.g[SP][0] = stack;
+    let pair = lend(c, 0x10, |c, base| -> R<(u32, u32)> {
+        c.sw(base, 0);
+        c.sw(base + 4, 0);
+        call_lanes(c, VOIP_RPC_GET_STATUS, &[sx(base), sx(base + 4)])?;
+        Ok((c.lw(base) as u32, c.lw(base + 4) as u32))
+    })?;
     Ok(Some(pair))
 }
 

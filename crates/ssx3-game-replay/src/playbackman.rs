@@ -23,7 +23,7 @@
 //! `value * 255` quantisation), since the results reach guest memory.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames (the
-//! scratch buffers live in a small frame below `sp` for the duration of the calls; the float
+//! buffers a callee reads or fills are lent guest memory, `scratch::lend`, for the calls; the float
 //! buffer of the input frame holds the 255 channels a byte count allows where the old frame held
 //! 24), register garbage.
 
@@ -40,6 +40,7 @@ use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::{read_replay, replay_state, with_frame, with_replay};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -210,17 +211,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
-/// reads or fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The game's replay (`SSXApp->Game->replay`), for the functions that read the world through the
 /// global.
 fn game_replay(c: &mut Cpu) -> u32 {
@@ -257,7 +247,8 @@ pub fn playback_man_reset(c: &mut Cpu, this: u32) -> R<()> {
 pub fn playback_man_save_world_state(c: &mut Cpu, this: u32) -> R<()> {
     if rd32(c, this + PBM_WORLD_STATE) == 0 {
         let replay = pbm_replay(c, this);
-        framed(c, 0x10, |c, desc| {
+        // The descriptor `WorldState_Save` reads: guest memory.
+        lend(c, 0x10, |c, desc| -> R<()> {
             // `short type = 1; char a = 0; char b = 0`.
             wr32(c, desc, 1);
             gcall(c, WORLD_STATE_SAVE, [replay, this + PBM_FRAME, desc])?;
@@ -370,22 +361,20 @@ pub fn playback_man_read_input_frame(c: &mut Cpu, this: u32) -> R<u32> {
         }
         let at = block.wrapping_add(pos).wrapping_add(STREAM_BYTES);
         let n = c.lbu(at) as u32;
-        framed(c, 0x400, |c, values| {
-            if n != 0 {
-                let scale = FpuF32(rd32(c, PLAY_SCALE));
-                for i in 0..n {
-                    let byte = c.lbu(at.wrapping_add(1 + i)) as i32;
-                    let v = FpuF32::from_i32(byte) * scale;
-                    wr32(c, values + 4 * i, v.0);
-                }
+        let mut values = Vec::new();
+        if n != 0 {
+            let scale = FpuF32(rd32(c, PLAY_SCALE));
+            for i in 0..n {
+                let byte = c.lbu(at.wrapping_add(1 + i)) as i32;
+                values.push((FpuF32::from_i32(byte) * scale).0);
             }
-            let block = rd32(c, this + PBM_STREAM);
-            let pos = rd32(c, block + STREAM_POS);
-            wr32(c, block + STREAM_POS, pos.wrapping_add(1).wrapping_add(n));
-            let pad = rd32(c, this + PBM_OUT_PAD);
-            gcall(c, INPUT_PAD_UPDATE, [pad, n, values])?;
-            Ok(0)
-        })
+        }
+        let block = rd32(c, this + PBM_STREAM);
+        let pos = rd32(c, block + STREAM_POS);
+        wr32(c, block + STREAM_POS, pos.wrapping_add(1).wrapping_add(n));
+        let pad = rd32(c, this + PBM_OUT_PAD);
+        update_pad(c, pad, n, &values)?;
+        Ok(0)
     } else if mode == MODE_RECORD {
         let block = rd32(c, this + PBM_STREAM);
         let capacity = rd32(c, block + STREAM_CAPACITY);
@@ -404,30 +393,39 @@ pub fn playback_man_read_input_frame(c: &mut Cpu, this: u32) -> R<u32> {
         let mut at = block.wrapping_add(pos).wrapping_add(STREAM_BYTES);
         c.sb(at, n as u64);
         at = at.wrapping_add(1);
-        framed(c, 0x400, |c, values| {
-            if (n as i32) > 0 {
-                let scale = FpuF32(rd32(c, RECORD_SCALE));
-                for (i, value) in (0u32..).zip(live) {
-                    let byte = (value * FpuF32(F255)).to_i32();
-                    c.sb(at, byte as u64);
-                    at = at.wrapping_add(1);
-                    let v = FpuF32::from_i32(byte & 0xff) * scale;
-                    wr32(c, values + 4 * i, v.0);
-                }
+        let mut values = Vec::new();
+        if (n as i32) > 0 {
+            let scale = FpuF32(rd32(c, RECORD_SCALE));
+            for value in live {
+                let byte = (value * FpuF32(F255)).to_i32();
+                c.sb(at, byte as u64);
+                at = at.wrapping_add(1);
+                values.push((FpuF32::from_i32(byte & 0xff) * scale).0);
             }
-            let block = rd32(c, this + PBM_STREAM);
-            let pos = rd32(c, block + STREAM_POS);
-            wr32(c, block + STREAM_POS, pos.wrapping_add(1).wrapping_add(n));
-            let block = rd32(c, this + PBM_STREAM);
-            let len = rd32(c, block + STREAM_LEN);
-            wr32(c, block + STREAM_LEN, len.wrapping_add(1).wrapping_add(n));
-            let pad = rd32(c, this + PBM_OUT_PAD);
-            gcall(c, INPUT_PAD_UPDATE, [pad, n, values])?;
-            Ok(0)
-        })
+        }
+        let block = rd32(c, this + PBM_STREAM);
+        let pos = rd32(c, block + STREAM_POS);
+        wr32(c, block + STREAM_POS, pos.wrapping_add(1).wrapping_add(n));
+        let block = rd32(c, this + PBM_STREAM);
+        let len = rd32(c, block + STREAM_LEN);
+        wr32(c, block + STREAM_LEN, len.wrapping_add(1).wrapping_add(n));
+        let pad = rd32(c, this + PBM_OUT_PAD);
+        update_pad(c, pad, n, &values)?;
+        Ok(0)
     } else {
         Ok(0)
     }
+}
+
+/// `InputPad_Update(pad, n, values)` with the `n` channel values (float bits) in guest memory,
+/// where the callee reads them (the old frame's 0x400 bytes).
+fn update_pad(c: &mut Cpu, pad: u32, n: u32, values: &[u32]) -> R<u32> {
+    lend(c, 0x400, |c, at| {
+        for (i, &v) in (0u32..).zip(values) {
+            wr32(c, at.wrapping_add(4 * i), v);
+        }
+        gcall(c, INPUT_PAD_UPDATE, [pad, n, at])
+    })
 }
 
 /// `void PlaybackMan_PollFileLoad(this)` (0x26c5f8): when the pending async load (`+0x78`) has
@@ -447,36 +445,29 @@ pub fn playback_man_poll_file_load(c: &mut Cpu, this: u32) -> R<()> {
         let entries = rd32(c, this + PBM_ENTRIES);
         cur.wrapping_mul(ENTRY_SIZE).wrapping_add(entries)
     };
-    framed(c, 0x10, |c, out| {
-        let handle = rd32(c, this + PBM_HANDLE);
+    // The two result words `AsyncFile_GetResult` fills: guest memory, read once after the call.
+    let handle = rd32(c, this + PBM_HANDLE);
+    let (data, size) = lend(c, 0x10, |c, out| -> R<(u32, u32)> {
         wr32(c, out, 0);
         wr32(c, out + 4, 0);
         gcall(c, ASYNC_FILE_GET_RESULT, [handle, out, out + 4])?;
-        let data = rd32(c, out);
-        if data != 0 {
-            let size = rd32(c, out + 4);
-            if (size as i32) > 0 {
-                let entry = entry_at(c);
-                let buffer = gcall(
-                    c,
-                    OPERATOR_NEW_NAMED,
-                    [size, PLAYBACK_ALLOC_NAME, 0x2000_0000, 0],
-                )?;
-                wr32(c, entry + ENTRY_BUFFER, buffer);
-                let entry = entry_at(c);
-                let size = rd32(c, out + 4);
-                wr32(c, entry + ENTRY_BYTES, size);
-                let entry = entry_at(c);
-                let size = rd32(c, out + 4);
-                let data = rd32(c, out);
-                let buffer = rd32(c, entry + ENTRY_BUFFER);
-                gcall(c, EA_MEM_COPY, [buffer, data, size])?;
-                let data = rd32(c, out);
-                gcall(c, MEM_FREE, [data])?;
-            }
-        }
-        Ok(())
+        Ok((rd32(c, out), rd32(c, out + 4)))
     })?;
+    if data != 0 && (size as i32) > 0 {
+        let entry = entry_at(c);
+        let buffer = gcall(
+            c,
+            OPERATOR_NEW_NAMED,
+            [size, PLAYBACK_ALLOC_NAME, 0x2000_0000, 0],
+        )?;
+        wr32(c, entry + ENTRY_BUFFER, buffer);
+        let entry = entry_at(c);
+        wr32(c, entry + ENTRY_BYTES, size);
+        let entry = entry_at(c);
+        let buffer = rd32(c, entry + ENTRY_BUFFER);
+        gcall(c, EA_MEM_COPY, [buffer, data, size])?;
+        gcall(c, MEM_FREE, [data])?;
+    }
     wr32(c, this + PBM_HANDLE, u32::MAX);
     Ok(())
 }
@@ -615,9 +606,9 @@ pub fn replay_cache_record_frame(c: &mut Cpu, this: u32, frame: u32) -> R<u32> {
     }
     let chunks = rd32(c, this + RC_CHUNKS);
     let offset = ((count as u32).wrapping_sub(1)) << 3;
-    let differs = framed(c, 0x10, |c, key| {
-        let chunk = Addr(offset.wrapping_add(chunks)).read_u64_unaligned(c);
-        // The last chunk with its repeat count cleared.
+    // The last chunk with its repeat count cleared, in guest memory for `memcmp`.
+    let chunk = Addr(offset.wrapping_add(chunks)).read_u64_unaligned(c);
+    let differs = lend(c, 0x10, |c, key| {
         c.sd(key, chunk & !(REPEAT_MASK as u64));
         gcall(c, MEMCMP, [key, frame, 8])
     })?;
@@ -706,8 +697,9 @@ fn count_nodes(c: &mut Cpu, list: u32) -> R<u32> {
 /// process manager, write the count as an 8-byte record (`s->Write(&rec, 8)`) and then, for each
 /// node, the id (`+0x78`) of its object (`+0x18`) (`s->Write(&id, 4)`).
 pub fn world_state_write_dead_objects(c: &mut Cpu, _this: u32, s: u32) -> R<()> {
-    framed(c, 0x20, |c, buf| {
-        let count = count_nodes(c, DEAD_LIST)?;
+    let count = count_nodes(c, DEAD_LIST)?;
+    // The record and the id the stream's `Write` reads: guest memory.
+    lend(c, 0x20, |c, buf| -> R<()> {
         wr32(c, buf, count);
         wr32(c, buf + 4, 0);
         gvcall(c, s, 0, VT_STREAM_WRITE, &[buf, 8])?;
@@ -729,20 +721,21 @@ pub fn world_state_write_dead_objects(c: &mut Cpu, _this: u32, s: u32) -> R<()> 
 /// the process manager, write the count as an 8-byte record (`s->Write(&rec, 8)`) and then let
 /// each node save itself into the stream (`node->Save(s)`, slot 12 of its vtable at `+0xc`).
 pub fn world_state_write_objects(c: &mut Cpu, _this: u32, s: u32, list: u32) -> R<()> {
-    framed(c, 0x20, |c, buf| {
-        let count = count_nodes(c, list)?;
+    let count = count_nodes(c, list)?;
+    // The count record the stream's `Write` reads: guest memory.
+    lend(c, 0x20, |c, buf| {
         wr32(c, buf, count);
         wr32(c, buf + 4, 0);
-        gvcall(c, s, 0, VT_STREAM_WRITE, &[buf, 8])?;
-        if (count as i32) > 0 {
-            let mut node = gcall(c, PROCESS_LIST_FIRST, [PROCESS_MANAGER, list])?;
-            while node != 0 {
-                gvcall(c, node, NODE_VTABLE, VT_NODE_SAVE, &[s])?;
-                node = gcall(c, PROCESS_LIST_NEXT, [PROCESS_MANAGER, node, list])?;
-            }
+        gvcall(c, s, 0, VT_STREAM_WRITE, &[buf, 8])
+    })?;
+    if (count as i32) > 0 {
+        let mut node = gcall(c, PROCESS_LIST_FIRST, [PROCESS_MANAGER, list])?;
+        while node != 0 {
+            gvcall(c, node, NODE_VTABLE, VT_NODE_SAVE, &[s])?;
+            node = gcall(c, PROCESS_LIST_NEXT, [PROCESS_MANAGER, node, list])?;
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -1018,8 +1011,10 @@ pub fn replay_record_snapshot(c: &mut Cpu, this: u32, desc: u32) -> R<u32> {
 /// the playback world and the other managers save into it, the live and dead objects and the
 /// riders last.
 pub fn world_state_write(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
-    framed(c, 0x70, |c, buf| {
-        gcall(c, REPLAY_STREAM_REWIND_WRITE, [stream])?;
+    gcall(c, REPLAY_STREAM_REWIND_WRITE, [stream])?;
+    // The time record `Rand_SaveGameState` fills and the counter word, both read by the stream's
+    // `Write`: guest memory (the old frame's size and offsets).
+    lend(c, 0x70, |c, buf| -> R<u32> {
         gcall(c, RAND_SAVE_GAME_STATE, [buf])?;
         gvcall(c, stream, 0, VT_STREAM_WRITE, &[buf, 0x18])?;
         let counter = rd32(c, GP_COUNTER_A);
@@ -1027,37 +1022,37 @@ pub fn world_state_write(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         gvcall(c, stream, 0, VT_STREAM_WRITE, &[buf.wrapping_add(0x20), 4])?;
         let counter = rd32(c, GP_COUNTER_B);
         wr32(c, buf.wrapping_add(0x20), counter);
-        gvcall(c, stream, 0, VT_STREAM_WRITE, &[buf.wrapping_add(0x20), 4])?;
-        let be = gcall(c, BE_GET_INSTANCE, [])?;
-        gcall(c, BE_SAVE_STATE, [be, stream])?;
-        // `game->Save(stream)` and `playbackWorld->Save(stream)`.
-        let app = rd32(c, SSX_APP);
-        let game = rd32(c, app.wrapping_add(APP_GAME));
-        c.release_object(game);
-        gvcall(c, game, 0, VT_GAME_SAVE, &[stream])?;
-        let app = rd32(c, SSX_APP);
-        let game = rd32(c, app.wrapping_add(APP_GAME));
-        let world = c.read_object::<GameModule, _>(game, |g| g.ai);
-        c.release_object(world);
-        gvcall(c, world, WORLD_VTABLE, VT_WORLD_SAVE, &[stream])?;
-        gcall(c, AVALANCHE_SAVE_STATE, [stream])?;
-        for (global, saver) in [
-            (GP_OBJECT_HOLDER, WSCRIPT_SAVE_STATE),
-            (GP_CAMERA_MAN, CROWD_2D_SAVE_STATE),
-            (GP_EFFECT_MAN, CROWD_3D_SAVE_STATE),
-            (GP_PARTICLE_MAN, PARTICLE_SAVE),
-        ] {
-            let manager = rd32(c, global);
-            gcall(c, saver, [manager, stream])?;
-        }
-        gcall(c, WORLD_STATE_WRITE_OBJECTS, [this, stream, 1])?;
-        gcall(c, WORLD_STATE_WRITE_DEAD_OBJECTS, [this, stream])?;
-        let level = game_level(c);
-        let riders = c.read_object::<Ai, _>(level, |a| a.focus_man);
-        // `a1` still holds the stream from the load above: the saver takes `(riders, stream)`.
-        gcall(c, FOCUS_SAVE_STATE, [riders, stream])?;
-        Ok(())
-    })
+        gvcall(c, stream, 0, VT_STREAM_WRITE, &[buf.wrapping_add(0x20), 4])
+    })?;
+    let be = gcall(c, BE_GET_INSTANCE, [])?;
+    gcall(c, BE_SAVE_STATE, [be, stream])?;
+    // `game->Save(stream)` and `playbackWorld->Save(stream)`.
+    let app = rd32(c, SSX_APP);
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    c.release_object(game);
+    gvcall(c, game, 0, VT_GAME_SAVE, &[stream])?;
+    let app = rd32(c, SSX_APP);
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    let world = c.read_object::<GameModule, _>(game, |g| g.ai);
+    c.release_object(world);
+    gvcall(c, world, WORLD_VTABLE, VT_WORLD_SAVE, &[stream])?;
+    gcall(c, AVALANCHE_SAVE_STATE, [stream])?;
+    for (global, saver) in [
+        (GP_OBJECT_HOLDER, WSCRIPT_SAVE_STATE),
+        (GP_CAMERA_MAN, CROWD_2D_SAVE_STATE),
+        (GP_EFFECT_MAN, CROWD_3D_SAVE_STATE),
+        (GP_PARTICLE_MAN, PARTICLE_SAVE),
+    ] {
+        let manager = rd32(c, global);
+        gcall(c, saver, [manager, stream])?;
+    }
+    gcall(c, WORLD_STATE_WRITE_OBJECTS, [this, stream, 1])?;
+    gcall(c, WORLD_STATE_WRITE_DEAD_OBJECTS, [this, stream])?;
+    let level = game_level(c);
+    let riders = c.read_object::<Ai, _>(level, |a| a.focus_man);
+    // `a1` still holds the stream from the load above: the saver takes `(riders, stream)`.
+    gcall(c, FOCUS_SAVE_STATE, [riders, stream])?;
+    Ok(())
 }
 
 /// `void PlaybackMan_FreeData(this)` (0x26c898): cancel the pending async read (`+0x78`, -1 =
@@ -1298,7 +1293,9 @@ pub fn playback_man_apply_file(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
 /// stream's position (the count word becomes `cache[0]`), then the 4-byte size, decode the record
 /// behind them into the cache's buffer (`+0xc`) and advance the position by the size; returns 1.
 pub fn replay_cache_deserialize_2(c: &mut Cpu, this: u32, stream: u32) -> R<u32> {
-    framed(c, 0x50, |c, buf| {
+    // The header and the size `EA_MemCopy` fills: guest memory (the old frame's offsets), each
+    // read once after its copy.
+    let size = lend(c, 0x50, |c, buf| -> R<u32> {
         let at = rd32(c, stream);
         gcall(c, EA_MEM_COPY, [buf, at, 8])?;
         let at = rd32(c, stream);
@@ -1307,15 +1304,15 @@ pub fn replay_cache_deserialize_2(c: &mut Cpu, this: u32, stream: u32) -> R<u32>
         wr32(c, this, count);
         let at = rd32(c, stream);
         gcall(c, EA_MEM_COPY, [buf.wrapping_add(0x10), at, 4])?;
-        let at = rd32(c, stream).wrapping_add(4);
-        wr32(c, stream, at);
-        let out = rd32(c, this.wrapping_add(0xc));
-        gcall(c, HUFF_DECODE, [at, 0, out])?;
-        let at = rd32(c, stream);
-        let size = rd32(c, buf.wrapping_add(0x10));
-        wr32(c, stream, at.wrapping_add(size));
-        Ok(1)
-    })
+        Ok(rd32(c, buf.wrapping_add(0x10)))
+    })?;
+    let at = rd32(c, stream).wrapping_add(4);
+    wr32(c, stream, at);
+    let out = rd32(c, this.wrapping_add(0xc));
+    gcall(c, HUFF_DECODE, [at, 0, out])?;
+    let at = rd32(c, stream);
+    wr32(c, stream, at.wrapping_add(size));
+    Ok(1)
 }
 
 /// `PlaybackMan* PlaybackMan_ctor(this, max_files)` (0x26c458): build the manager: the embedded
@@ -1357,7 +1354,8 @@ pub fn playback_man_ctor_2(c: &mut Cpu, this: u32, max_files: u32) -> R<u32> {
     gcall(c, VALUE_PAIR_SET_FIRST, [pair, first])?;
     gcall(c, VALUE_PAIR_SET_SECOND, [pair, second])?;
     wr32(c, this.wrapping_add(PBM_PAIR), pair);
-    framed(c, 0x140, |c, name| {
+    // The formatted name `sprintf` fills and `BigFile_Mount` reads: guest memory.
+    lend(c, 0x140, |c, name| -> R<()> {
         let format_c = rd32(c, GP_FORMAT_C);
         let format_a = rd32(c, GP_FORMAT_A);
         gcall(c, SPRINTF, [name, format_c, format_a])?;
@@ -1375,36 +1373,35 @@ pub fn playback_man_ctor_2(c: &mut Cpu, this: u32, max_files: u32) -> R<u32> {
 /// fields into the frame (size, start and end tick, the type word, both rankings and highlight
 /// end ticks), decompress the payload and run the (empty) snapshot hook; returns 1.
 pub fn replay_deserialize_snapshot_2(c: &mut Cpu, this: u32, pp: u32) -> R<u32> {
-    framed(c, 0x70, |c, hdr| {
-        let at = rd32(c, pp);
-        wr32(c, pp, at.wrapping_add(0x28));
+    let at = rd32(c, pp);
+    wr32(c, pp, at.wrapping_add(0x28));
+    // The header `EA_MemCopy` fills: guest memory (the old frame's offset), read once after it.
+    let h = lend(c, 0x70, |c, hdr| -> R<[u32; 9]> {
         gcall(c, EA_MEM_COPY, [hdr, at, 0x28])?;
-        let h4 = rd32(c, hdr.wrapping_add(4));
-        let h8 = rd32(c, hdr.wrapping_add(8));
-        let hc = rd32(c, hdr.wrapping_add(0xc));
-        let h10 = rd32(c, hdr.wrapping_add(0x10));
-        let h14 = rd32(c, hdr.wrapping_add(0x14));
-        let h18 = rd32(c, hdr.wrapping_add(0x18));
-        let h1c = rd32(c, hdr.wrapping_add(0x1c));
-        let h20 = rd32(c, hdr.wrapping_add(0x20));
-        // `loadFrame`: the frame's size, ticks, type word, rankings and highlight end ticks.
-        with_frame(c, this, |f| {
-            f.size = h4 as i32;
-            f.frame_start_tick = h8 as i32;
-            f.frame_end_tick = hc as i32;
-            f.set_frame_type_word(h10);
-            f.ranking = [h14 as i32, h18 as i32];
-            f.highlight_end_tick = [h1c as i32, h20 as i32];
-        });
-        c.g[T0][0] = sx(h20);
-        gcall(
-            c,
-            REPLAY_STREAM_DECOMPRESS,
-            [this, pp, at.wrapping_add(0x24), h1c],
-        )?;
-        gcall(c, SNAPSHOT_HOOK_A, [this, 1])?;
-        Ok(1)
-    })
+        let mut h = [0u32; 9];
+        for (i, w) in (0u32..).zip(h.iter_mut()) {
+            *w = rd32(c, hdr.wrapping_add(4 * i));
+        }
+        Ok(h)
+    })?;
+    let [_, h4, h8, hc, h10, h14, h18, h1c, h20] = h;
+    // `loadFrame`: the frame's size, ticks, type word, rankings and highlight end ticks.
+    with_frame(c, this, |f| {
+        f.size = h4 as i32;
+        f.frame_start_tick = h8 as i32;
+        f.frame_end_tick = hc as i32;
+        f.set_frame_type_word(h10);
+        f.ranking = [h14 as i32, h18 as i32];
+        f.highlight_end_tick = [h1c as i32, h20 as i32];
+    });
+    c.g[T0][0] = sx(h20);
+    gcall(
+        c,
+        REPLAY_STREAM_DECOMPRESS,
+        [this, pp, at.wrapping_add(0x24), h1c],
+    )?;
+    gcall(c, SNAPSHOT_HOOK_A, [this, 1])?;
+    Ok(1)
 }
 
 /// `void Replay_RestoreSnapshot(replay, frame)` (0x26db88): mark the frame used, then restore the
@@ -1442,34 +1439,35 @@ pub fn playbackman_is_file_loaded(c: &mut Cpu, this: u32, file: u32) -> R<u32> {
 /// format the file name from the location and the entry's key and start the async load; a
 /// negative handle leaves -1 and gives 0, else the handle is kept and 1 returned.
 pub fn playbackman_start_file_load(c: &mut Cpu, this: u32, file: u32) -> R<u32> {
-    framed(c, 0x130, |c, name| {
-        let index = gcall(c, PLAYBACK_FIND_FILE, [this, file])?;
-        if (index as i32) < 0 {
-            return Ok(0);
-        }
-        let table = rd32(c, this.wrapping_add(PBM_ENTRIES));
-        let entry = table.wrapping_add(index.wrapping_mul(ENTRY_SIZE));
-        if rd32(c, entry.wrapping_add(ENTRY_BUFFER)) != 0 {
-            return Ok(1);
-        }
-        wr32(c, this.wrapping_add(PBM_CURRENT), index);
-        wr32(c, this.wrapping_add(PBM_HANDLE), u32::MAX);
-        let key = rd32(c, entry.wrapping_add(ENTRY_KEY));
-        let format_b = rd32(c, GP_FORMAT_B);
-        let format_a = rd32(c, GP_FORMAT_A);
+    let index = gcall(c, PLAYBACK_FIND_FILE, [this, file])?;
+    if (index as i32) < 0 {
+        return Ok(0);
+    }
+    let table = rd32(c, this.wrapping_add(PBM_ENTRIES));
+    let entry = table.wrapping_add(index.wrapping_mul(ENTRY_SIZE));
+    if rd32(c, entry.wrapping_add(ENTRY_BUFFER)) != 0 {
+        return Ok(1);
+    }
+    wr32(c, this.wrapping_add(PBM_CURRENT), index);
+    wr32(c, this.wrapping_add(PBM_HANDLE), u32::MAX);
+    let key = rd32(c, entry.wrapping_add(ENTRY_KEY));
+    let format_b = rd32(c, GP_FORMAT_B);
+    let format_a = rd32(c, GP_FORMAT_A);
+    // The name `sprintf` fills and the async load reads: guest memory.
+    let handle = lend(c, 0x130, |c, name| -> R<u32> {
         // `sprintf(name, format, "...", location, key)`: the fifth and sixth arguments.
         c.g[T0][0] = sx(this.wrapping_add(PBM_LOCATION));
         c.g[T1][0] = sx(key);
         gcall(c, SPRINTF, [name, format_b, FILE_NAME_FORMAT, format_a])?;
-        let handle = gcall(c, ASYNC_FILE_LOAD, [name, 0x100])?;
-        wr32(c, this.wrapping_add(PBM_HANDLE), handle);
-        if (handle as i32) < 0 {
-            wr32(c, this.wrapping_add(PBM_HANDLE), u32::MAX);
-            Ok(0)
-        } else {
-            Ok(1)
-        }
-    })
+        gcall(c, ASYNC_FILE_LOAD, [name, 0x100])
+    })?;
+    wr32(c, this.wrapping_add(PBM_HANDLE), handle);
+    if (handle as i32) < 0 {
+        wr32(c, this.wrapping_add(PBM_HANDLE), u32::MAX);
+        Ok(0)
+    } else {
+        Ok(1)
+    }
 }
 
 adapter!(a_record_snapshot, |c| {

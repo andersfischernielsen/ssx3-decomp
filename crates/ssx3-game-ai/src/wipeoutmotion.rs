@@ -12,16 +12,15 @@
 //! `rider_sphere_tree_set_spheres_value` (the bone's position by value). The state's rider is
 //! its virtual-base pointer (`vbase`). `EnableRootPoseOverride` and `CastGroundRay` have value
 //! cores for typed callers (`enable_root_pose_override_value`, `cast_ground_ray_along`). The records a register-level callee fills or reads
-//! (the query objects, the two intersection records, the vectors handed on by pointer) live in a
-//! frame of the old size at the old offsets, as the callees read and write them.
+//! (the query objects, the two intersection records, the vectors handed on by pointer) are lent
+//! guest memory (`scratch::lend`); a vector handed to one call is lent for that call alone.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order, the VU0 macro code
 //! (vector add, subtract, scale by a register, the four-lane dot product, the cross product and
 //! the quaternion product) through [`VuF32`] lane by lane in the old instruction order. The
 //! vector scratch of the old bodies (the stack copies between two VU0 operations) is a Rust value.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery, stack frames (except the ones above)
-//! and saved registers, VU0 register and accumulator leftovers, FCC leftovers, the stale
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames and saved registers, VU0 register and accumulator leftovers, FCC leftovers, the stale
 //! argument registers of the old bodies that the callees ignore and the scratch values left in
 //! registers.
 
@@ -30,7 +29,6 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::anim_model::read_model;
@@ -38,6 +36,7 @@ use ssx3_game_base::race::rider_handler::{
     WIPEOUT_CONTROL, read_wipeout_motion, with_wipeout_control, with_wipeout_motion,
 };
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_intersect::riderspheretree::rider_sphere_tree_set_spheres_value;
 
@@ -260,17 +259,6 @@ pub fn vcross(a: V4, b: V4) -> V4 {
         VuF32::msub(acc[2], b[0], a[1]),
         VuF32::ZERO,
     ]
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the records a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-pub fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Finish a function that made calls: the caller's return address back (nothing if a callee
@@ -528,20 +516,15 @@ fn a_update_root_pose(c: &mut Cpu) {
 ///
 /// The axis is the first column of the bone's rotation quaternion `(q0, q1, q2, q3)`: `(1 - 2
 /// (q1^2 + q2^2), 2 (q0 q1 + q3 q2), 2 (q0 q2 - q3 q1), 0)`, FPU arithmetic in the old order.
-/// The points and the radii live in the old frame (points at `+0`, radii at `+0x40`).
+/// The points and the radii the value core reads through pointers are lent guest memory (points
+/// at `+0`, radii at `+0x40`).
 pub fn build_board_spheres(c: &mut Cpu, state: u32) -> R<()> {
-    framed(c, 0xa0, |c, buf| board_spheres(c, state, buf))
-}
-
-fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     const POINTS: u32 = 0;
     const RADII: u32 = 0x40;
     let rider = vbase(c, state + WS_RIDER);
     // The radii: two unaligned doubleword copies in the old body (the source is aligned).
     let lo = c.ld(RADII_SRC);
     let hi = c.ld(RADII_SRC + 8);
-    c.sd(buf + RADII, lo);
-    c.sd(buf + RADII + 8, hi);
     let (model, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_child as u32));
     let scale = FpuF32::from_f32(read_model(c, model, |m| m.scale[0]));
 
@@ -576,19 +559,15 @@ fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     // +70, +30, -30, -70 along the scaled axis.
     let far = VuF32(0x428c_0000);
     let near = VuF32(0x41f0_0000);
-    for (i, (len, minus)) in [(far, false), (near, false), (near, true), (far, true)]
-        .into_iter()
-        .enumerate()
-    {
+    let points = [(far, false), (near, false), (near, true), (far, true)].map(|(len, minus)| {
         let offset = vscale(scaled, len);
         let at = [VuF32(rec[0]), VuF32(rec[1]), VuF32(rec[2]), VuF32(rec[3])];
-        let p = if minus {
+        if minus {
             vsub(at, offset)
         } else {
             vadd(at, offset)
-        };
-        wrq(c, buf + POINTS + 0x10 * i as u32, p);
-    }
+        }
+    });
 
     let rider = vbase(c, state + WS_RIDER);
     let model = read_rider(c, rider, |r| r.anim_model);
@@ -597,15 +576,22 @@ fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let tree = rd32(c, state + WS_TREE);
     // The tree's centre is the bone's position, by value (no exposed bone, no `t0`).
     let center = [0, 1, 2, 3].map(|i| f32::from_bits(rec[i]));
-    rider_sphere_tree_set_spheres_value(
-        c,
-        tree,
-        4,
-        buf + POINTS,
-        buf + RADII,
-        center,
-        radius_scale,
-    );
+    lend(c, 0x50, |c, buf| {
+        c.sd(buf + RADII, lo);
+        c.sd(buf + RADII + 8, hi);
+        for (i, p) in points.into_iter().enumerate() {
+            wrq(c, buf + POINTS + 0x10 * i as u32, p);
+        }
+        rider_sphere_tree_set_spheres_value(
+            c,
+            tree,
+            4,
+            buf + POINTS,
+            buf + RADII,
+            center,
+            radius_scale,
+        );
+    });
     Ok(())
 }
 
@@ -626,20 +612,16 @@ fn a_build_board_spheres(c: &mut Cpu) {
 /// an instance whose owner has a vtable slot at `+0x150`, that is called with the hit. The
 /// result is the depth either way (`f0`).
 ///
-/// The segment object and its two end points live in a 0x140-byte frame at the old offsets
-/// (object at `+0`, from `+0xb0`, to `+0xd0`).
+/// The segment object and its two end points are lent guest memory (object at `+0`, from
+/// `+0xb0`, to `+0xd0`) for the segment's constructor and the terrain query.
 pub fn cast_ground_ray(c: &mut Cpu, state: u32, hit: u32, dir: u32) -> R<FpuF32> {
-    framed(c, 0x140, |c, buf| {
-        ground_ray(c, state, hit, Dir::At(dir), buf)
-    })
+    ground_ray(c, state, hit, Dir::At(dir))
 }
 
 /// The value core of [`cast_ground_ray`] for typed callers: the direction by value (the rider's
 /// ground normal read typed, no window into the rider).
 pub fn cast_ground_ray_along(c: &mut Cpu, state: u32, hit: u32, dir: V4) -> R<FpuF32> {
-    framed(c, 0x140, |c, buf| {
-        ground_ray(c, state, hit, Dir::Value(dir), buf)
-    })
+    ground_ray(c, state, hit, Dir::Value(dir))
 }
 
 /// The ray's direction: a caller's pointer (read twice, as the old body does), or a value.
@@ -658,23 +640,27 @@ impl Dir {
     }
 }
 
-fn ground_ray(c: &mut Cpu, state: u32, hit: u32, dir: Dir, buf: u32) -> R<FpuF32> {
+fn ground_ray(c: &mut Cpu, state: u32, hit: u32, dir: Dir) -> R<FpuF32> {
     const FROM: u32 = 0xb0;
     const TO: u32 = 0xd0;
     let rider = vbase(c, state + WS_RIDER);
     let reach = vu(FpuF32(0x4348_0000));
     let d = dir.read(c);
     let pos = lanes(read_rider(c, rider, |r| r.position));
-    wrq(c, buf + FROM, vsub(pos, vscale(d, reach)));
+    let from = vsub(pos, vscale(d, reach));
     let d = dir.read(c);
     let pos = lanes(read_rider(c, rider, |r| r.position));
-    wrq(c, buf + TO, vadd(pos, vscale(d, reach)));
-    c.f[12] = lit(c, LIT_RAY_RADIUS).0;
-    gcall(c, SEGMENT_CTOR, [buf, buf + FROM, buf + TO, 2])?;
-
-    let rider = vbase(c, state + WS_RIDER);
-    let (world, hint) = read_rider(c, rider, |r| (r.overlap_list, r.line_hint));
-    gcall(c, TERRAIN_INTERSECT, [world, buf, hit, hint])?;
+    let to = vadd(pos, vscale(d, reach));
+    lend(c, 0xe0, |c, buf| {
+        wrq(c, buf + FROM, from);
+        wrq(c, buf + TO, to);
+        c.f[12] = lit(c, LIT_RAY_RADIUS).0;
+        gcall(c, SEGMENT_CTOR, [buf, buf + FROM, buf + TO, 2])?;
+        let rider = vbase(c, state + WS_RIDER);
+        let (world, hint) = read_rider(c, rider, |r| (r.overlap_list, r.line_hint));
+        gcall(c, TERRAIN_INTERSECT, [world, buf, hit, hint])?;
+        Ok::<_, Unwound>(rider)
+    })?;
     let depth = FpuF32(c.f[0]);
     if !FpuF32::ZERO.le(depth) {
         return Ok(depth);
@@ -734,18 +720,16 @@ fn a_cast_ground_ray(c: &mut Cpu) {
 /// it again. Always ends with the bound box, object and opponent collision checks and the
 /// query's destructor.
 ///
-/// The 0x4d0-byte frame holds, at the old offsets: the wall hit (`+0x0`, its normal at `+0x10`),
-/// the query object (`+0x80`), the ground hit (`+0x3a0`) and the vectors handed on by pointer
-/// (`+0x420`, `+0x430`).
+/// Lent guest memory holds the wall hit (`+0x0`, its normal at `+0x10`), the query object
+/// (`+0x80`) and the ground hit (`+0x3a0`); each vector handed on by pointer is lent for its call.
 pub fn post_update_air(c: &mut Cpu, state: u32) -> R<()> {
-    framed(c, 0x4d0, |c, buf| air_resolve(c, state, buf))
+    lend(c, PA_LENT, |c, buf| air_resolve(c, state, buf))
 }
 
 const PA_HIT_WALL: u32 = 0x0;
 const PA_QUERY: u32 = 0x80;
 const PA_HIT_GROUND: u32 = 0x3a0;
-const PA_VEC_A: u32 = 0x420;
-const PA_VEC_B: u32 = 0x430;
+const PA_LENT: u32 = 0x420;
 
 fn air_resolve(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let wall = buf + PA_HIT_WALL;
@@ -857,7 +841,6 @@ fn air_land(c: &mut Cpu, state: u32, buf: u32, vn: FpuF32) -> R<()> {
     let rider = vbase(c, state + WS_RIDER);
     let n = lanes(read_rider(c, rider, |r| r.ground_normal));
     let impulse = vscale(n, vu(-vn));
-    wrq(c, buf + PA_VEC_A, impulse);
     let rider = vbase(c, state + WS_RIDER);
     let vel = lanes(read_rider(c, rider, |r| r.velocity));
     let sum = floats(vadd(vel, impulse));
@@ -875,13 +858,11 @@ fn air_land(c: &mut Cpu, state: u32, buf: u32, vn: FpuF32) -> R<()> {
             let app = rd32(c, gp.wrapping_sub(GP_APP));
             let hz = FpuF32::from_i32(rd32(c, app + APP_TIMER_HZ) as i32);
             let force = vscale(backwards, vu(hz));
-            wrq(c, buf + PA_VEC_B, force);
             let f = rd32(c, vt.wrapping_add(0x15c));
-            gcall(
-                c,
-                f,
-                [owner.wrapping_add(delta), ground, buf + PA_VEC_B, vt],
-            )?;
+            lend(c, 0x10, |c, at| {
+                wrq(c, at, force);
+                gcall(c, f, [owner.wrapping_add(delta), ground, at, vt])
+            })?;
         }
     }
 
@@ -895,9 +876,11 @@ fn air_land(c: &mut Cpu, state: u32, buf: u32, vn: FpuF32) -> R<()> {
     if pen.lt(FpuF32::ZERO) {
         let n = rdq(c, ground_normal);
         let out = vscale(n, vu(-pen));
-        wrq(c, buf + PA_VEC_B, out);
         let rider = vbase(c, state + WS_RIDER);
-        gcall(c, MOVE_FROM_COLLISION, [rider, buf + PA_VEC_B])?;
+        lend(c, 0x10, |c, at| {
+            wrq(c, at, out);
+            gcall(c, MOVE_FROM_COLLISION, [rider, at])
+        })?;
     }
     with_wipeout_motion(c, state, |m| m.wipeout_motion_state = 0);
     Ok(())
@@ -910,9 +893,11 @@ fn air_relaunch(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32, found: FpuF32)
     let k = lit(c, LIT_PUSH);
     let n = rdq(c, wall_normal);
     let push = vscale(vscale(n, vu(k)), vu(depth));
-    wrq(c, buf + PA_VEC_A, push);
     let rider = vbase(c, state + WS_RIDER);
-    gcall(c, MOVE_FROM_COLLISION, [rider, buf + PA_VEC_A])?;
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, push);
+        gcall(c, MOVE_FROM_COLLISION, [rider, at])
+    })?;
 
     // Lose the velocity into the wall unless the ground normal is almost the wall's.
     let zero = FpuF32::ZERO;
@@ -991,6 +976,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_animation::animmodel::SkelPoses;
 
     const SEEDS: u32 = 200;
@@ -1179,6 +1165,17 @@ mod tests {
         c.g[r][0] as u32
     }
 
+    /// A pointer into the stack window as one token: the two sides lay their stack buffers out
+    /// differently.
+    fn tok(p: u32) -> u32 {
+        let sp = crate::difftest::SP;
+        if (sp - 0x4000..sp).contains(&p) {
+            0x5ac
+        } else {
+            p
+        }
+    }
+
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
             $(
@@ -1259,7 +1256,7 @@ mod tests {
             answer(c, 0x4321)
         };
         fake_slot_ray s01 OVERRIDE_0015E2A8 f_0015e2a8__generated |c| {
-            let regs = [reg(c, A0), reg(c, A1), reg(c, A2)];
+            let regs = [reg(c, A0), tok(reg(c, A1)), reg(c, A2)];
             sink(c, &regs);
             answer(c, 0)
         };

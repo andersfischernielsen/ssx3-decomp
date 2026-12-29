@@ -9,9 +9,9 @@
 //! guest RAM at their real layouts, reached through the named offsets below. Calls into code that
 //! is still register-level stay `call_full` calls by address with whole 64-bit argument lanes
 //! (same-unit calls included so the call logs match the generated twins'). `Font_UploadTexture`
-//! keeps its `0x14`-byte stack argument block in a scratch frame the size of the old `0xa0` frame
-//! (the accepted Rule 4 bridge for the virtual `AddTexture1` call); `v33` keeps the old `0xe0`
-//! frame for the `Math_SinCos` output pair and publishes the VF4..VF15/ACC leftovers the old VU0
+//! writes the stack arguments of the virtual `AddTexture1` call into lent guest memory
+//! (`scratch::lend`, at the callee's `sp + 0`); `v33` lends the `Math_SinCos` output pair for each
+//! call, reads it back once, and publishes the VF4..VF15/ACC leftovers the old VU0
 //! sequence leaves (its `VF9..VF11`/`VF13..VF15` come from the third rotation, `VF4..VF7` from the
 //! matrix rows before the translation row, `VF8` from the negated position and `VF12`/ACC from the
 //! translation row).
@@ -23,9 +23,10 @@
 //! (`cvt.s.w`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the stack-argument block of `font_upload_texture` and the `Math_SinCos` output words of `v33`),
-//! the old bodies' FPU/VU0 scratch leftovers on early-unwind paths, the `VF1..VF3` leftovers of
-//! `v33` (the stale `qmtc2` half is register garbage), event back-edge delivery timing (native
+//! the lent stack arguments of `font_upload_texture` and `Math_SinCos` output words of `v33`), the
+//! rotation-matrix copy `v33` stored in its frame and never read back, the old bodies' FPU/VU0
+//! scratch leftovers on early-unwind paths, the `VF1..VF3` leftovers of `v33` (the stale `qmtc2`
+//! half is register garbage), event back-edge delivery timing (native
 //! code charges no cycles, so the 60 Hz boundary fixtures never make an event due), stale argument
 //! registers for callees that ignore them and the stale `a1` scratch of `LightMan_GetInstance`.
 //! Kernel services: none.
@@ -37,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -89,12 +91,10 @@ const V33_AXIS_1: u32 = 0x004f_f140;
 const V33_AXIS_2: u32 = 0x004f_f160;
 const V33_AXIS_3: u32 = 0x004f_f150;
 
-/// `v33`'s old frame layout.
-const V33_FRAME: u32 = 0xe0;
-const V33_SCRATCH: u32 = 0x0;
-const V33_SIN_COS_1: u32 = 0x40;
-const V33_SIN_COS_2: u32 = 0x48;
-const V33_SIN_COS_3: u32 = 0x50;
+/// The `Math_SinCos` output words lent for each call (sine at `+0`, cosine at `+4`).
+const SIN_COS_OUT: u32 = 0x10;
+/// `AddTexture1`'s four stack argument words (at the callee's `sp + 0`, `+8`, `+0x10`, `+0x18`).
+const ADD_TEX_STACK_ARGS: u32 = 0x20;
 
 /// `Font` name (`+0x64`, `"font:<name>"`), which `Font_UploadTexture` hands to `AddTexture1`.
 const FONT_NAME: u32 = 0x64;
@@ -140,17 +140,19 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return and
-/// left lowered on unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
+/// `Math_SinCos(f12, &sin, &cos)` with the two output words in lent guest memory; returns
+/// `(sin, cos)`.
+fn sin_cos(c: &mut Cpu) -> R<(FpuF32, FpuF32)> {
+    lend(c, SIN_COS_OUT, |c, out| {
+        let out_sin = out;
+        let out_cos = out.wrapping_add(4);
+        let _ = call_full(
+            c,
+            MATH_SIN_COS,
+            [sx(out_sin), sx(out_cos), 0, 0, 0, 0, 0, 0],
+        )?;
+        Ok((FpuF32(rd32(c, out_sin)), FpuF32(rd32(c, out_cos))))
+    })
 }
 
 fn rdq(c: &mut Cpu, a: u32) -> V4 {
@@ -215,17 +217,14 @@ fn row_combine(rows: &Mat4, v: V4) -> (V4, V4) {
     (acc, out)
 }
 
-/// One `v33` rotation: build the axis-angle matrix from the sine/cosine pair at
-/// `frame + sin_cos`, write it to the old scratch slot, leave the old FPU register leftovers
-/// (`f0..f13`), multiply the current top matrix by it in place and return the scratch rows (for
-/// the final VU0 leftovers of the third rotation).
-fn rotate_axis(c: &mut Cpu, frame: u32, sin_cos: u32, axis: u32, matrix: u32) -> Mat4 {
-    let cos = FpuF32(rd32(c, frame.wrapping_add(sin_cos).wrapping_add(4)));
+/// One `v33` rotation: build the axis-angle matrix from the sine/cosine pair, leave the old FPU
+/// register leftovers (`f0..f13`), multiply the current top matrix by it in place and return the
+/// matrix rows (for the final VU0 leftovers of the third rotation).
+fn rotate_axis(c: &mut Cpu, (sin, cos): (FpuF32, FpuF32), axis: u32, matrix: u32) -> Mat4 {
     let z = FpuF32(rd32(c, axis.wrapping_add(8)));
     let t = FpuF32::ONE - cos;
     let x = FpuF32(rd32(c, axis));
     let y = FpuF32(rd32(c, axis.wrapping_add(4)));
-    let sin = FpuF32(rd32(c, frame.wrapping_add(sin_cos)));
 
     let (tz, tx, ty) = (t * z, t * x, t * y);
     let (sin_z, sin_x) = (sin * z, sin * x);
@@ -250,16 +249,6 @@ fn rotate_axis(c: &mut Cpu, frame: u32, sin_cos: u32, axis: u32, matrix: u32) ->
         [VuF32(m20.0), VuF32(m21.0), VuF32(m22.0), VuF32::ZERO],
         [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE],
     ];
-    for (i, row) in scratch.iter().enumerate() {
-        wrq(
-            c,
-            frame
-                .wrapping_add(V33_SCRATCH)
-                .wrapping_add(0x10 * i as u32),
-            *row,
-        );
-    }
-
     for (reg, v) in [
         (0usize, m01),
         (1, m11),
@@ -405,86 +394,66 @@ pub fn ps2_graphics_man_v33(
 ) -> R<u64> {
     let this = this_full as u32;
     let pos = pos_full as u32;
-    with_frame(c, V33_FRAME, |c, frame| -> R<u64> {
-        let top = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
-        let identity = read_mat(c, IDENTITY_MATRIX);
-        write_mat(c, top, identity);
-        c.sw(top.wrapping_add(0x14), 0);
-        c.sw(top.wrapping_add(0x18), 0x3f80_0000);
-        c.sw(top.wrapping_add(0x24), 0x3f80_0000);
-        c.sw(top.wrapping_add(0x28), 0);
+    let top = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
+    let identity = read_mat(c, IDENTITY_MATRIX);
+    write_mat(c, top, identity);
+    c.sw(top.wrapping_add(0x14), 0);
+    c.sw(top.wrapping_add(0x18), 0x3f80_0000);
+    c.sw(top.wrapping_add(0x24), 0x3f80_0000);
+    c.sw(top.wrapping_add(0x28), 0);
 
-        // First rotation about axis 1 by -rx.
-        c.f[12] = (-rx).0;
-        c.f[13] = ry.0;
-        let top1 = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
-        let out_sin = frame.wrapping_add(V33_SIN_COS_1);
-        let out_cos = out_sin.wrapping_add(4);
-        let _ = call_full(
-            c,
-            MATH_SIN_COS,
-            [sx(out_sin), sx(out_cos), 0, 0, 0, 0, 0, 0],
-        )?;
-        let _ = rotate_axis(c, frame, V33_SIN_COS_1, V33_AXIS_1, top1);
+    // First rotation about axis 1 by -rx.
+    c.f[12] = (-rx).0;
+    c.f[13] = ry.0;
+    let top1 = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
+    let sc = sin_cos(c)?;
+    let _ = rotate_axis(c, sc, V33_AXIS_1, top1);
 
-        // Second rotation about axis 2 by -ry.
-        c.f[12] = (-ry).0;
-        let top2 = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
-        let out_sin = frame.wrapping_add(V33_SIN_COS_2);
-        let out_cos = out_sin.wrapping_add(4);
-        let _ = call_full(
-            c,
-            MATH_SIN_COS,
-            [sx(out_sin), sx(out_cos), 0, 0, 0, 0, 0, 0],
-        )?;
-        let _ = rotate_axis(c, frame, V33_SIN_COS_2, V33_AXIS_2, top2);
+    // Second rotation about axis 2 by -ry.
+    c.f[12] = (-ry).0;
+    let top2 = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
+    let sc = sin_cos(c)?;
+    let _ = rotate_axis(c, sc, V33_AXIS_2, top2);
 
-        // Third rotation about axis 3 by -rz.
-        c.f[12] = (-rz).0;
-        let top3 = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
-        let out_sin = frame.wrapping_add(V33_SIN_COS_3);
-        let out_cos = out_sin.wrapping_add(4);
-        let _ = call_full(
-            c,
-            MATH_SIN_COS,
-            [sx(out_sin), sx(out_cos), 0, 0, 0, 0, 0, 0],
-        )?;
-        let scratch3 = rotate_axis(c, frame, V33_SIN_COS_3, V33_AXIS_3, top3);
+    // Third rotation about axis 3 by -rz.
+    c.f[12] = (-rz).0;
+    let top3 = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
+    let sc = sin_cos(c)?;
+    let scratch3 = rotate_axis(c, sc, V33_AXIS_3, top3);
 
-        // Translate by v = pos * -1.0 with its w negated back.
-        let pos_q = rdq(c, pos);
-        let neg_one = VuF32(0xbf80_0000);
-        let scaled: V4 = std::array::from_fn(|l| pos_q[l] * neg_one);
-        let v_final: V4 = [
-            scaled[0],
-            scaled[1],
-            scaled[2],
-            VuF32(scaled[3].0 ^ 0x8000_0000),
-        ];
-        let live_v0 = (scaled[0].0 as u64) | ((scaled[1].0 as u64) << 32);
-        c.f[0] = v_final[3].0;
+    // Translate by v = pos * -1.0 with its w negated back.
+    let pos_q = rdq(c, pos);
+    let neg_one = VuF32(0xbf80_0000);
+    let scaled: V4 = std::array::from_fn(|l| pos_q[l] * neg_one);
+    let v_final: V4 = [
+        scaled[0],
+        scaled[1],
+        scaled[2],
+        VuF32(scaled[3].0 ^ 0x8000_0000),
+    ];
+    let live_v0 = (scaled[0].0 as u64) | ((scaled[1].0 as u64) << 32);
+    c.f[0] = v_final[3].0;
 
-        let top = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
-        let top_rows = read_mat(c, top);
-        let (acc, result_row) = row_combine(&top_rows, v_final);
-        wrq(c, top.wrapping_add(0x30), result_row);
-        c.sw(this.wrapping_add(GM_MATRIX_CACHE_VALID), 0);
+    let top = c.lw(this.wrapping_add(GM_MATRIX_TOP)) as u32;
+    let top_rows = read_mat(c, top);
+    let (acc, result_row) = row_combine(&top_rows, v_final);
+    wrq(c, top.wrapping_add(0x30), result_row);
+    c.sw(this.wrapping_add(GM_MATRIX_CACHE_VALID), 0);
 
-        publish_vf(c, 4, top_rows[0]);
-        publish_vf(c, 5, top_rows[1]);
-        publish_vf(c, 6, top_rows[2]);
-        publish_vf(c, 7, top_rows[3]);
-        publish_vf(c, 8, v_final);
-        publish_vf(c, 9, scratch3[1]);
-        publish_vf(c, 10, scratch3[2]);
-        publish_vf(c, 11, scratch3[3]);
-        publish_vf(c, 12, result_row);
-        publish_vf(c, 13, top_rows[1]);
-        publish_vf(c, 14, top_rows[2]);
-        publish_vf(c, 15, top_rows[3]);
-        publish_acc(c, acc);
-        Ok(live_v0)
-    })
+    publish_vf(c, 4, top_rows[0]);
+    publish_vf(c, 5, top_rows[1]);
+    publish_vf(c, 6, top_rows[2]);
+    publish_vf(c, 7, top_rows[3]);
+    publish_vf(c, 8, v_final);
+    publish_vf(c, 9, scratch3[1]);
+    publish_vf(c, 10, scratch3[2]);
+    publish_vf(c, 11, scratch3[3]);
+    publish_vf(c, 12, result_row);
+    publish_vf(c, 13, top_rows[1]);
+    publish_vf(c, 14, top_rows[2]);
+    publish_vf(c, 15, top_rows[3]);
+    publish_acc(c, acc);
+    Ok(live_v0)
 }
 
 /// `void PS2GraphicsMan::v68()` (0x395fa0): empty virtual method.
@@ -682,109 +651,109 @@ pub fn font_parse_glyphs(c: &mut Cpu, font_full: u64, file_full: u64, flags: u64
 pub fn font_upload_texture(c: &mut Cpu, font_full: u64, img_full: u64) -> R<()> {
     let font = font_full as u32;
     let img = img_full as u32;
-    with_frame(c, 0xa0, |c, frame| -> R<()> {
-        let gp = c.g[GP][0] as u32;
-        let gfx = c.lw(gp.wrapping_add(GM_GP_GFX)) as u32;
+    let gp = c.g[GP][0] as u32;
+    let gfx = c.lw(gp.wrapping_add(GM_GP_GFX)) as u32;
 
-        let height = c.lh(img.wrapping_add(TEX_HEIGHT)) as i64;
-        let mut p2: i32 = 2;
-        while !(height < p2 as i64) {
-            p2 = p2.wrapping_shl(1);
-        }
+    let height = c.lh(img.wrapping_add(TEX_HEIGHT)) as i64;
+    let mut p2: i32 = 2;
+    while !(height < p2 as i64) {
+        p2 = p2.wrapping_shl(1);
+    }
 
-        let width = c.lh(img.wrapping_add(TEX_WIDTH)) as i32;
-        let one = FpuF32::ONE;
-        let inv_h = one.div(FpuF32::from_i32(p2));
-        let inv_w = one.div(FpuF32::from_i32(width));
-        with_font(c, font, |f| f.uv_scale = [inv_w.to_f32(), inv_h.to_f32()]);
+    let width = c.lh(img.wrapping_add(TEX_WIDTH)) as i32;
+    let one = FpuF32::ONE;
+    let inv_h = one.div(FpuF32::from_i32(p2));
+    let inv_w = one.div(FpuF32::from_i32(width));
+    with_font(c, font, |f| f.uv_scale = [inv_w.to_f32(), inv_h.to_f32()]);
 
-        let width = c.lh(img.wrapping_add(TEX_WIDTH)) as i32;
-        let size = (width.wrapping_mul(p2) >> 1) as u32;
-        let pix = call_full(
-            c,
-            OPERATOR_NEW,
-            [
-                sx(size),
-                NEW_TAG_TEX_PIXELS as u64,
-                NEW_FLAGS as u64,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        let pal = call_full(
-            c,
-            OPERATOR_NEW,
-            [
-                PALETTE_BYTES as u64,
-                NEW_TAG_TEX_PALETTE as u64,
-                NEW_FLAGS as u64,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
+    let width = c.lh(img.wrapping_add(TEX_WIDTH)) as i32;
+    let size = (width.wrapping_mul(p2) >> 1) as u32;
+    let pix = call_full(
+        c,
+        OPERATOR_NEW,
+        [
+            sx(size),
+            NEW_TAG_TEX_PIXELS as u64,
+            NEW_FLAGS as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let pal = call_full(
+        c,
+        OPERATOR_NEW,
+        [
+            PALETTE_BYTES as u64,
+            NEW_TAG_TEX_PALETTE as u64,
+            NEW_FLAGS as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
 
-        let width = c.lh(img.wrapping_add(TEX_WIDTH)) as i32;
-        let size = (width.wrapping_mul(p2) >> 1) as u32;
-        let _ = call_full(c, MEM_ZERO, [pix, 0, sx(size), 0, 0, 0, 0, 0])?;
-        let _ = call_full(c, MEM_ZERO, [pal, 0, PALETTE_BYTES as u64, 0, 0, 0, 0, 0])?;
+    let width = c.lh(img.wrapping_add(TEX_WIDTH)) as i32;
+    let size = (width.wrapping_mul(p2) >> 1) as u32;
+    let _ = call_full(c, MEM_ZERO, [pix, 0, sx(size), 0, 0, 0, 0, 0])?;
+    let _ = call_full(c, MEM_ZERO, [pal, 0, PALETTE_BYTES as u64, 0, 0, 0, 0, 0])?;
 
-        let flags = c.lw(img.wrapping_add(TEX_FLAGS)) as u32;
-        let src = if flags & TEX_FLAG_OFFSET == 0 {
-            sx(img.wrapping_add(0x10))
-        } else {
-            let off = c.lw(img.wrapping_add(TEX_OFFSET)) as u32;
-            sx(img.wrapping_add(off))
-        };
-        let width = c.lh(img.wrapping_add(TEX_WIDTH)) as i32;
-        let height = c.lh(img.wrapping_add(TEX_HEIGHT)) as i32;
-        let size = (width.wrapping_mul(height) >> 1) as u32;
-        let _ = call_full(c, MEM_COPY, [pix, src, sx(size), 0, 0, 0, 0, 0])?;
+    let flags = c.lw(img.wrapping_add(TEX_FLAGS)) as u32;
+    let src = if flags & TEX_FLAG_OFFSET == 0 {
+        sx(img.wrapping_add(0x10))
+    } else {
+        let off = c.lw(img.wrapping_add(TEX_OFFSET)) as u32;
+        sx(img.wrapping_add(off))
+    };
+    let width = c.lh(img.wrapping_add(TEX_WIDTH)) as i32;
+    let height = c.lh(img.wrapping_add(TEX_HEIGHT)) as i32;
+    let size = (width.wrapping_mul(height) >> 1) as u32;
+    let _ = call_full(c, MEM_COPY, [pix, src, sx(size), 0, 0, 0, 0, 0])?;
 
-        let pal_lo = pal as u32;
-        for i in 0..16u32 {
-            let p = pal_lo.wrapping_add(i.wrapping_mul(4));
-            let n = i.wrapping_shl(7) as i32;
-            let q = (n / 15) as u8;
-            c.sb(p, 0x80);
-            c.sb(p.wrapping_add(1), 0x80);
-            c.sb(p.wrapping_add(2), 0x80);
-            c.sb(p.wrapping_add(3), q as u64);
-        }
+    let pal_lo = pal as u32;
+    for i in 0..16u32 {
+        let p = pal_lo.wrapping_add(i.wrapping_mul(4));
+        let n = i.wrapping_shl(7) as i32;
+        let q = (n / 15) as u8;
+        c.sb(p, 0x80);
+        c.sb(p.wrapping_add(1), 0x80);
+        c.sb(p.wrapping_add(2), 0x80);
+        c.sb(p.wrapping_add(3), q as u64);
+    }
 
-        let vtable = c.lw(gfx.wrapping_add(GFX_VTABLE)) as u32;
-        let delta = c.lh(vtable.wrapping_add(VTABLE_ADD_TEX_SLOT)) as u32;
-        let target = c.lw(vtable.wrapping_add(VTABLE_ADD_TEX_FN)) as u32;
-        let a0 = sx(gfx.wrapping_add(delta));
-        let a2 = sx(font.wrapping_add(FONT_NAME));
-        let width_full = c.lh(img.wrapping_add(TEX_WIDTH));
-        c.sw(frame, pal);
-        c.sw(frame.wrapping_add(8), 0);
-        c.sw(frame.wrapping_add(0x10), 1);
-        c.sw(frame.wrapping_add(0x18), u64::MAX);
+    let vtable = c.lw(gfx.wrapping_add(GFX_VTABLE)) as u32;
+    let delta = c.lh(vtable.wrapping_add(VTABLE_ADD_TEX_SLOT)) as u32;
+    let target = c.lw(vtable.wrapping_add(VTABLE_ADD_TEX_FN)) as u32;
+    let a0 = sx(gfx.wrapping_add(delta));
+    let a2 = sx(font.wrapping_add(FONT_NAME));
+    let width_full = c.lh(img.wrapping_add(TEX_WIDTH));
+    let handle = lend(c, ADD_TEX_STACK_ARGS, |c, args| {
+        c.sw(args, pal);
+        c.sw(args.wrapping_add(8), 0);
+        c.sw(args.wrapping_add(0x10), 1);
+        c.sw(args.wrapping_add(0x18), u64::MAX);
         // `AddTexture1` reads the font's name through `a2`.
-        let handle = c.peek_span(font.wrapping_add(FONT_NAME), FONT_NAME_BYTES, |c| {
+        c.peek_span(font.wrapping_add(FONT_NAME), FONT_NAME_BYTES, |c| {
             call_full(
                 c,
                 target,
                 [a0, pix, a2, width_full, sx(p2 as u32), 0, 0xb, 1],
             )
-        })?;
-        with_font(c, font, |f| f.texture_id = handle as u32 as i32);
+        })
+    })?;
+    with_font(c, font, |f| f.texture_id = handle as u32 as i32);
 
-        if pix != 0 {
-            let _ = call_full(c, EA_MEM_FREE, [pix, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        if pal != 0 {
-            let _ = call_full(c, EA_MEM_FREE, [pal, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        Ok(())
-    })
+    if pix != 0 {
+        let _ = call_full(c, EA_MEM_FREE, [pix, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    if pal != 0 {
+        let _ = call_full(c, EA_MEM_FREE, [pal, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

@@ -11,12 +11,12 @@
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order, and the VU0 macro
 //! code of `CameraSphereTrigger_ContainsPoint` goes through [`VuF32`] lane by lane in the old
-//! instruction order (`mul`, then the `mula`/`madda`/`madd` chain). The two `Math_SinCos` result
-//! pairs are written into a small scratch frame because the legacy callee writes through its
+//! instruction order (`mul`, then the `mula`/`madda`/`madd` chain). The `Math_SinCos` result
+//! pairs are lent guest memory (`scratch::lend`) because the legacy callee writes through its
 //! pointers.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames (except the `Math_SinCos` scratch
-//! words), VU0 register/accumulator/quad leftovers, FCC leftovers and the scratch values the old
+//! Not reproduced on purpose: cycle charges, stack frames (only the lent `Math_SinCos` words),
+//! VU0 register/accumulator/quad leftovers, FCC leftovers and the scratch values the old
 //! bodies left in registers (including the stale `a1` of the reset's first virtual call).
 
 use crate::abi::{arg, ret, set_fret, set_ret};
@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{ChaseAlgorithm, Rider, read_rider, with_chase};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -231,31 +232,17 @@ fn axis_rotation(axis: [FpuF32; 3], sin: FpuF32, cos: FpuF32) -> ([V4; 4], FpuF3
     )
 }
 
-/// Run `f` with `size` bytes of scratch below `sp`, as the old body's frame; `sp` is restored.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// `Math_SinCos` with the angle in `f12` and the (optional) stale `f13` set. The two results are
-/// read back from the scratch pointers.
-fn sincos_call(
-    c: &mut Cpu,
-    angle: FpuF32,
-    f13: Option<FpuF32>,
-    sin_at: u32,
-    cos_at: u32,
-) -> R<(FpuF32, FpuF32)> {
+/// read back from the lent words it writes through its pointers.
+fn sincos_call(c: &mut Cpu, angle: FpuF32, f13: Option<FpuF32>) -> R<(FpuF32, FpuF32)> {
     c.f[12] = angle.0;
     if let Some(v) = f13 {
         c.f[13] = v.0;
     }
-    gcall(c, SINCOS, [sin_at, cos_at])?;
-    Ok((rdf(c, sin_at), rdf(c, cos_at)))
+    lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, SINCOS, [at, at.wrapping_add(4)])?;
+        Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
+    })
 }
 
 // --- The chase camera constructor. ------------------------------------------------------------
@@ -472,47 +459,42 @@ pub fn camera_sphere_trigger_contains_point(c: &mut Cpu, trigger: u32, point: u3
         vu_scale_row(identity[2], scale[2]),
         vu_scale_row(identity[3], scale[3]),
     ];
-    framed(c, 0x20, |c, buf| {
-        let sin_at = buf;
-        let cos_at = buf.wrapping_add(4);
+    let angle = -rdf(c, trigger + TRIGGER_ANGLE_0);
+    let (sin, cos) = sincos_call(c, angle, None)?;
+    let axis = [rdf(c, AXIS_Z), rdf(c, AXIS_Z + 4), rdf(c, AXIS_Z + 8)];
+    let (rot, _s_ax, s_az) = axis_rotation(axis, sin, cos);
+    m = vu_mat_mul(&m, &rot);
 
-        let angle = -rdf(c, trigger + TRIGGER_ANGLE_0);
-        let (sin, cos) = sincos_call(c, angle, None, sin_at, cos_at)?;
-        let axis = [rdf(c, AXIS_Z), rdf(c, AXIS_Z + 4), rdf(c, AXIS_Z + 8)];
-        let (rot, _s_ax, s_az) = axis_rotation(axis, sin, cos);
-        m = vu_mat_mul(&m, &rot);
+    let angle = -rdf(c, trigger + TRIGGER_ANGLE_2);
+    let (sin, cos) = sincos_call(c, angle, Some(s_az))?;
+    let axis = [rdf(c, AXIS_Y), rdf(c, AXIS_Y + 4), rdf(c, AXIS_Y + 8)];
+    let (rot, _s_ax, s_az) = axis_rotation(axis, sin, cos);
+    m = vu_mat_mul(&m, &rot);
 
-        let angle = -rdf(c, trigger + TRIGGER_ANGLE_2);
-        let (sin, cos) = sincos_call(c, angle, Some(s_az), sin_at, cos_at)?;
-        let axis = [rdf(c, AXIS_Y), rdf(c, AXIS_Y + 4), rdf(c, AXIS_Y + 8)];
-        let (rot, _s_ax, s_az) = axis_rotation(axis, sin, cos);
-        m = vu_mat_mul(&m, &rot);
+    let angle = -rdf(c, trigger + TRIGGER_ANGLE_1);
+    let (sin, cos) = sincos_call(c, angle, Some(s_az))?;
+    let axis = [rdf(c, AXIS_X), rdf(c, AXIS_X + 4), rdf(c, AXIS_X + 8)];
+    let (rot, _s_ax, _s_az) = axis_rotation(axis, sin, cos);
+    m = vu_mat_mul(&m, &rot);
 
-        let angle = -rdf(c, trigger + TRIGGER_ANGLE_1);
-        let (sin, cos) = sincos_call(c, angle, Some(s_az), sin_at, cos_at)?;
-        let axis = [rdf(c, AXIS_X), rdf(c, AXIS_X + 4), rdf(c, AXIS_X + 8)];
-        let (rot, _s_ax, _s_az) = axis_rotation(axis, sin, cos);
-        m = vu_mat_mul(&m, &rot);
+    // The translation row replaces the matrix's fourth row.
+    let px = rdf(c, trigger + TRIGGER_POS);
+    let py = rdf(c, trigger + TRIGGER_POS + 4);
+    let pz = rdf(c, trigger + TRIGGER_POS + 8);
+    let translate = [VuF32((-px).0), VuF32((-py).0), VuF32((-pz).0), VuF32::ONE];
+    m[3] = vmat_row(&m, translate);
 
-        // The translation row replaces the matrix's fourth row.
-        let px = rdf(c, trigger + TRIGGER_POS);
-        let py = rdf(c, trigger + TRIGGER_POS + 4);
-        let pz = rdf(c, trigger + TRIGGER_POS + 8);
-        let translate = [VuF32((-px).0), VuF32((-py).0), VuF32((-pz).0), VuF32::ONE];
-        m[3] = vmat_row(&m, translate);
-
-        let pt = point_at(c, point);
-        let q = vmat_row(&m, pt);
-        let fx = FpuF32(q[0].0);
-        let fy = FpuF32(q[1].0);
-        let fz = FpuF32(q[2].0);
-        let x2 = fx * fx;
-        let y2 = fy * fy;
-        let z2 = fz * fz;
-        let sum = x2 + y2;
-        let sum = sum + z2;
-        Ok(sum.le(FpuF32::ONE) as u32)
-    })
+    let pt = point_at(c, point);
+    let q = vmat_row(&m, pt);
+    let fx = FpuF32(q[0].0);
+    let fy = FpuF32(q[1].0);
+    let fz = FpuF32(q[2].0);
+    let x2 = fx * fx;
+    let y2 = fy * fy;
+    let z2 = fz * fz;
+    let sum = x2 + y2;
+    let sum = sum + z2;
+    Ok(sum.le(FpuF32::ONE) as u32)
 }
 
 /// The point `p` of the test: in the game the rider's position (`&rider.position`, the typed

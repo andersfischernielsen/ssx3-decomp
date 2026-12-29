@@ -1293,9 +1293,55 @@ mod tests {
     pair!(
         old_set_anim_params,
         new_set_anim_params,
-        ssx3_ee::s13::f_003a0158__generated,
+        old_set_anim_params_body,
         a_ui_object_set_anim_params
     );
+
+    /// The jump-table fragments the old body runs (`docs/porting/fragments.tsv`: the case labels
+    /// 0x3a019c..0x3a0270 and the loop footer 0x3a0274). The game's slot table points them at the
+    /// halting `fragment_unreachable`, as nothing typed reaches them; the old run gets their
+    /// generated bodies back for its duration.
+    const ANIM_PARAMS_FRAGMENTS: [u32; 15] = [
+        0x003a_019c,
+        0x003a_01a4,
+        0x003a_01ac,
+        0x003a_01bc,
+        0x003a_01cc,
+        0x003a_01dc,
+        0x003a_01ec,
+        0x003a_01fc,
+        0x003a_0228,
+        0x003a_0238,
+        0x003a_0248,
+        0x003a_0258,
+        0x003a_0268,
+        0x003a_0270,
+        0x003a_0274,
+    ];
+
+    /// Runs `old` with the generated bodies in the slots of `fragments`, and puts the slots back.
+    fn with_generated_fragments(c: &mut Cpu, fragments: &[u32], old: fn(&mut Cpu)) {
+        let saved: Vec<(u32, fn(&mut Cpu))> = fragments
+            .iter()
+            .map(|&at| (at, ssx3_ee::get_override(at).expect("fragment slot")))
+            .collect();
+        for &at in fragments {
+            let body = ssx3_ee::generated_body(at).expect("fragment body");
+            assert!(ssx3_ee::set_override(at, body));
+        }
+        old(c);
+        for (at, f) in saved {
+            assert!(ssx3_ee::set_override(at, f));
+        }
+    }
+
+    fn old_set_anim_params_body(c: &mut Cpu) {
+        with_generated_fragments(
+            c,
+            &ANIM_PARAMS_FRAGMENTS,
+            ssx3_ee::s13::f_003a0158__generated,
+        );
+    }
 
     fn anim_params_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         let target = r[0] as u32;

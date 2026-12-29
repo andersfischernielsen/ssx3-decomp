@@ -10,36 +10,37 @@
 //! included), passing every argument lane the old body forwards (whole 64-bit lanes for
 //! forwarded pointers/results).
 //!
-//! Resumable dispatchers: `cSetupMan_dtor` (resume heads `0x264178` receive ring, `0x264208` send
-//! ring) and `cSetupMan_ReceivePackets` (resume head `0x264a80`) keep the old frame sizes and
-//! callee-saved-register interface at their event back edges, so a re-entering trampoline finds
-//! the same state; the adapters accept the old head PCs and hand other PCs to `jump_out`.
+//! Dispatcher-shaped old bodies: `cSetupMan_dtor` (loop heads `0x264178` receive ring, `0x264208`
+//! send ring) and `cSetupMan_ReceivePackets` (loop head `0x264a80`) are structured loops over Rust
+//! values with no guest frame and no callee-saved registers. They keep the event checks at the
+//! old heads and return `Unwound` there like the other native units; the adapters accept only the
+//! entry and hand other PCs to `jump_out`.
 //!
-//! `cSetupMan_SendCharacterMsg` fills its 0x14-byte character message itself (event, rider,
-//! state, seven stat bytes) in a scratch frame of the old 0x60 size and lends it to its single
-//! `cSetupMan_SendPacket` call (typed-filled buffer, accepted).
+//! `cSetupMan_SendCharacterMsg` builds its 0x14-byte character message (event, rider, state,
+//! seven stat bytes) as a Rust value and lends it (`scratch::lend`, the old 0x60 frame) to its
+//! single `cSetupMan_SendPacket` call.
 //!
-//! `cSetupMan_Update` (0x002642b8) is native: the popped message is a Rust value
-//! ([`SetupMsg`], parsed from the owned `cSetupMan_PopPacket` core
-//! `tagsunk_4::c_setup_man_pop_packet_value`), the dispatch is a `route` table, and the kind-0x10
-//! peer record is built in Rust and stored into the lobby manager (`+0xcc..+0xe0`, its unwritten
-//! words zero where the old body copied stale stack). Guest memory is lent only at real ABI
-//! boundaries, in one `0x80`-byte frame of the old size: the `{0xf, 0, 0}` ready record for
-//! `cSetupMan_SendPacket` (at `+0` before the pop, at `+0x20` for the reply) and the message
-//! itself, whose name bytes (`+0xc`) the host select / client message 0 handlers read through
-//! the pointer they are given. Where the old body sent or copied uninitialised stack words (the
-//! tail of those records) the typed code sends zeros; a message shorter than 0x10 payload bytes
-//! reads zeros past its end.
+//! `cSetupMan_Update` (0x002642b8) is native: the popped message is a Rust value ([`SetupMsg`],
+//! parsed from the owned `cSetupMan_PopPacket` core `tagsunk_4::c_setup_man_pop_packet_value`), the
+//! dispatch is a `route` table, and the kind-0x10 peer record is built in Rust and stored into the
+//! lobby manager (`+0xcc..+0xe0`, its unwritten words zero where the old body copied stale stack).
+//! Guest memory is lent (`scratch::lend`) only at real ABI boundaries, each time at the old
+//! `0x80`-byte frame: the `{0xf, 0, 0}` ready record for `cSetupMan_SendPacket` (at `+0` before the
+//! pop, at `+0x20` for the reply), the frame address the pop forwards as a stale lane, and the
+//! message itself, whose name bytes (`+0xc`) the host select / client message 0 handlers read
+//! through the pointer they are given. Where the old body sent or copied uninitialised stack words
+//! (the tail of those records) the typed code sends zeros; a message shorter than 0x10 payload
+//! bytes reads zeros past its end.
 //!
-//! `cSetupMan_SendPacket` (0x00264be8) builds its packet (header, length, payload) in a
-//! `0x130`-byte scratch frame of the old size from Rust: the payload copy is a native byte copy,
-//! and the frame is lent to `cCommSystem_ChannelSend` (accepted lend). The second copy, into the
-//! allocated ring slot, is native too.
+//! `cSetupMan_SendPacket` (0x00264be8) builds its packet (header, length, payload) as a Rust
+//! value and lends it (the old `0x130`-byte frame, more for a longer payload) to
+//! `cCommSystem_ChannelSend`, reading it back right after the call. The copy into the allocated
+//! ring slot is native.
 //!
-//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
-//! registers (apart from the resumable frames and the character-message scratch), event
-//! back-edge delivery timing (native code charges no cycles; the 60 Hz boundary fixtures never
-//! make an event due), and stale argument registers for callees that ignore them. Kernel
+//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved registers
+//! (apart from the lent records above), the resume at an old loop head after an unwinding event,
+//! event back-edge delivery timing (native code charges no cycles; the 60 Hz boundary fixtures
+//! never make an event due), and stale argument registers for callees that ignore them. Kernel
 //! services: none.
 
 use crate::abi::arg64;
@@ -49,6 +50,7 @@ use crate::tagsunk_4::c_setup_man_pop_packet_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,17 +95,15 @@ const SETUP_CHANNEL: u32 = 0x120;
 const SETUP_HOST_FLAG: u32 = 0x124;
 const SETUP_STATS_FLAG: u32 = 0x128;
 
-/// Resume heads and extents of the dispatcher-shaped functions.
+/// Entries, loop heads (event checks) and extents of the dispatcher-shaped old bodies.
 const DTOR_ENTRY: u32 = 0x0026_4138;
 const DTOR_RECV_HEAD: u32 = 0x0026_4178;
 const DTOR_SEND_HEAD: u32 = 0x0026_4208;
 const DTOR_END: u32 = 0x0026_42b4;
-const DTOR_FRAME: u32 = 0x50;
 
 const RECV_ENTRY: u32 = 0x0026_4a58;
 const RECV_HEAD: u32 = 0x0026_4a80;
 const RECV_END: u32 = 0x0026_4b20;
-const RECV_FRAME: u32 = 0x40;
 
 // `cSetupMan_Update` callees.
 const SETUP_MAN_SELECT_CHARACTER: u32 = 0x0026_4f88;
@@ -176,286 +176,111 @@ fn mod32_shl2(v: u64) -> u32 {
 
 // --- cSetupMan_dtor. ---------------------------------------------------------------------------
 
-enum DtorStage {
-    RecvCheck,
-    RecvHead(u64),
-    SendStart,
-    SendCheck,
-    SendHead(u64),
+/// Advance the ring index word at `head_at` and return the packet in the slot it pointed at
+/// (`slots + 4 * (head % 32)`, the old signed remainder).
+fn take_ring_slot(c: &mut Cpu, head_at: u32, slots: u32, head: u64) -> u64 {
+    c.sw(head_at, sx((head as u32).wrapping_add(1)));
+    c.lw(slots.wrapping_add(mod32_shl2(head)))
+}
+
+/// The packet in the ring slot of `head` when the ring holds one (`head < tail`, signed), else 0.
+fn ring_packet(c: &mut Cpu, head_at: u32, tail_at: u32, slots: u32) -> u64 {
+    let head = c.lw(head_at);
+    let tail = c.lw(tail_at);
+    if (head as i64) < (tail as i64) {
+        c.lw(slots.wrapping_add(mod32_shl2(head)))
+    } else {
+        0
+    }
 }
 
 /// `void cSetupMan_dtor(cSetupMan* self, int flags)` (0x264138): free the current packet and
 /// every packet in both 32-slot rings (receive ring indices at `+0xc`/`+0x8`, slots at `+0x10`;
 /// send ring indices at `+0x94`/`+0x90`, slots at `+0x98`), mark the object destroyed (`+0 = 1`)
-/// and, when flags bit 0 is set, delete the object itself. Dispatcher-shaped: re-enters at
-/// `0x264178` (receive-ring head) and `0x264208` (send-ring head) after an event unwind.
-pub fn c_setup_man_dtor(c: &mut Cpu) -> R<()> {
-    let entry_pc = c.pc;
-    let (frame, self64, s3) = match entry_pc {
-        DTOR_ENTRY => {
-            let frame = (c.g[SP][0] as u32).wrapping_sub(DTOR_FRAME);
-            c.g[SP][0] = sx(frame);
-            c.sq(S0, frame.wrapping_add(0x40));
-            c.sq(S1, frame.wrapping_add(0x30));
-            c.sq(S2, frame.wrapping_add(0x20));
-            c.sq(S3, frame.wrapping_add(0x10));
-            c.sd(frame, c.g[RA][0]);
-            let self64 = c.g[A0][0];
-            let flags = c.g[A1][0];
-            c.g[S0][0] = self64;
-            c.g[S1][0] = flags;
-            let s3 = flags & 1;
-            c.g[S3][0] = s3;
-            let self_lo = self64 as u32;
-            let cur = c.lw(self_lo.wrapping_add(SETUP_CUR_PACKET));
-            if cur != 0 {
-                let _ = call_full(c, SETUP_MAN_FREE_PACKET, [self64, cur, 0, 0, 0, 0, 0, 0])?;
-            }
-            (frame, self64, s3)
-        }
-        DTOR_RECV_HEAD => (c.g[SP][0] as u32, c.g[S0][0], c.g[S3][0]),
-        DTOR_SEND_HEAD => (c.g[SP][0] as u32, c.g[S0][0], c.g[S3][0]),
-        pc => {
-            c.jump_out(pc, DTOR_ENTRY, DTOR_END);
-            return Ok(());
-        }
-    };
+/// and, when flags bit 0 is set, delete the object itself. The walks stop at the first empty
+/// slot. The event checks stay at the old loop heads (`0x264178`, `0x264208`); an unwinding event
+/// ends the function there.
+pub fn c_setup_man_dtor(c: &mut Cpu, self64: u64, flags: u64) -> R<()> {
     let self_lo = self64 as u32;
-    let mut stage = match entry_pc {
-        DTOR_RECV_HEAD => DtorStage::RecvHead(c.g[A2][0]),
-        DTOR_SEND_HEAD => DtorStage::SendHead(c.g[A2][0]),
-        _ => DtorStage::RecvCheck,
-    };
-    'outer: loop {
-        stage = match stage {
-            DtorStage::RecvCheck => {
-                let head = c.lw(self_lo.wrapping_add(SETUP_RECV_HEAD));
-                let tail = c.lw(self_lo.wrapping_add(SETUP_RECV_TAIL));
-                if (head as i64) < (tail as i64) {
-                    let off = mod32_shl2(head);
-                    let slot = self_lo.wrapping_add(off).wrapping_add(SETUP_RECV_SLOTS);
-                    let packet = c.lw(slot);
-                    if packet != 0 {
-                        let h2 = c.lw(self_lo.wrapping_add(SETUP_RECV_HEAD));
-                        c.g[A2][0] = h2;
-                        if back_edge_unwinds(c, DTOR_RECV_HEAD) {
-                            return Err(Unwound);
-                        }
-                        DtorStage::RecvHead(h2)
-                    } else {
-                        DtorStage::SendStart
-                    }
-                } else {
-                    DtorStage::SendStart
-                }
-            }
-            DtorStage::RecvHead(h) => {
-                let cond = ((-1i64) < (h as i64)) as u64;
-                let v0 = if cond != 0 {
-                    h
-                } else {
-                    sx((h as u32).wrapping_add(0x1f))
-                };
-                let new_head = sx((h as u32).wrapping_add(1));
-                let q = sx(((v0 as u32 as i32) >> 5) as u32);
-                c.sw(self_lo.wrapping_add(SETUP_RECV_HEAD), new_head);
-                let shifted = sx((q as u32) << 5);
-                let diff = sx((h as u32).wrapping_sub(shifted as u32));
-                let off = sx((diff as u32) << 2);
-                let slot = self_lo
-                    .wrapping_add(off as u32)
-                    .wrapping_add(SETUP_RECV_SLOTS);
-                let packet = c.lw(slot);
-                let _ = call_full(c, SETUP_MAN_FREE_PACKET, [self64, packet, 0, 0, 0, 0, 0, 0])?;
-                DtorStage::RecvCheck
-            }
-            DtorStage::SendStart => {
-                c.g[S2][0] = u64::MAX;
-                c.g[S1][0] = sx(self_lo.wrapping_add(SETUP_SEND_SLOTS));
-                DtorStage::SendCheck
-            }
-            DtorStage::SendCheck => {
-                let head = c.lw(self_lo.wrapping_add(SETUP_SEND_HEAD));
-                let tail = c.lw(self_lo.wrapping_add(SETUP_SEND_TAIL));
-                let packet = if (head as i64) < (tail as i64) {
-                    let cond = ((c.g[S2][0] as i64) < (head as i64)) as u64;
-                    let v0 = if cond != 0 {
-                        head
-                    } else {
-                        sx((head as u32).wrapping_add(0x1f))
-                    };
-                    let q = sx(((v0 as u32 as i32) >> 5) as u32);
-                    let shifted = sx((q as u32) << 5);
-                    let diff = sx((head as u32).wrapping_sub(shifted as u32));
-                    let off = sx((diff as u32) << 2);
-                    let base = c.g[S1][0] as u32;
-                    c.lw(base.wrapping_add(off as u32))
-                } else {
-                    0
-                };
-                if packet != 0 {
-                    let h2 = c.lw(self_lo.wrapping_add(SETUP_SEND_HEAD));
-                    c.g[A2][0] = h2;
-                    if back_edge_unwinds(c, DTOR_SEND_HEAD) {
-                        return Err(Unwound);
-                    }
-                    DtorStage::SendHead(h2)
-                } else {
-                    c.g[V0][0] = 1;
-                    c.sw(self_lo.wrapping_add(SETUP_STATE), 1);
-                    if s3 != 0 {
-                        let _ = call_full(c, BUILTIN_DELETE, [self64, 0, 0, 0, 0, 0, 0, 0])?;
-                    }
-                    break 'outer;
-                }
-            }
-            DtorStage::SendHead(h) => {
-                let cond = ((c.g[S2][0] as i64) < (h as i64)) as u64;
-                let v0 = if cond != 0 {
-                    h
-                } else {
-                    sx((h as u32).wrapping_add(0x1f))
-                };
-                let new_head = sx((h as u32).wrapping_add(1));
-                let q = sx(((v0 as u32 as i32) >> 5) as u32);
-                c.sw(self_lo.wrapping_add(SETUP_SEND_HEAD), new_head);
-                let shifted = sx((q as u32) << 5);
-                let diff = sx((h as u32).wrapping_sub(shifted as u32));
-                let off = sx((diff as u32) << 2);
-                let base = c.g[S1][0] as u32;
-                let packet = c.lw(base.wrapping_add(off as u32));
-                let _ = call_full(c, SETUP_MAN_FREE_PACKET, [self64, packet, 0, 0, 0, 0, 0, 0])?;
-                DtorStage::SendCheck
-            }
-        };
+    let cur = c.lw(self_lo.wrapping_add(SETUP_CUR_PACKET));
+    if cur != 0 {
+        call_full(c, SETUP_MAN_FREE_PACKET, [self64, cur, 0, 0, 0, 0, 0, 0])?;
     }
-    c.lq(S0, frame.wrapping_add(0x40));
-    c.lq(S1, frame.wrapping_add(0x30));
-    c.lq(S2, frame.wrapping_add(0x20));
-    c.lq(S3, frame.wrapping_add(0x10));
-    c.g[RA][0] = c.ld(frame);
-    c.g[SP][0] = sx(frame.wrapping_add(DTOR_FRAME));
+    for (head_at, tail_at, slots, loop_head) in [
+        (
+            SETUP_RECV_HEAD,
+            SETUP_RECV_TAIL,
+            SETUP_RECV_SLOTS,
+            DTOR_RECV_HEAD,
+        ),
+        (
+            SETUP_SEND_HEAD,
+            SETUP_SEND_TAIL,
+            SETUP_SEND_SLOTS,
+            DTOR_SEND_HEAD,
+        ),
+    ] {
+        let [head_at, tail_at, slots] = [head_at, tail_at, slots].map(|f| self_lo.wrapping_add(f));
+        while ring_packet(c, head_at, tail_at, slots) != 0 {
+            let head = c.lw(head_at);
+            if back_edge_unwinds(c, loop_head) {
+                return Err(Unwound);
+            }
+            let packet = take_ring_slot(c, head_at, slots, head);
+            call_full(c, SETUP_MAN_FREE_PACKET, [self64, packet, 0, 0, 0, 0, 0, 0])?;
+        }
+    }
+    c.g[V0][0] = 1;
+    c.sw(self_lo.wrapping_add(SETUP_STATE), 1);
+    if flags & 1 != 0 {
+        call_full(c, BUILTIN_DELETE, [self64, 0, 0, 0, 0, 0, 0, 0])?;
+    }
     Ok(())
 }
 
 // --- cSetupMan_ReceivePackets. -----------------------------------------------------------------
 
-enum RecvStage {
-    Check,
-    Alloc,
-    Head(u64),
-    Done,
-}
-
 /// `void cSetupMan_ReceivePackets(cSetupMan* self)` (0x264a58): drain the receive channel into
 /// the 32-slot ring at `+0x10` (tail/head at `+0x8`/`+0xc`, current packet at `+0x4`) until the
 /// channel is empty or the ring holds 31 packets; a packet that arrives when the ring is
-/// checked is deleted unused. Dispatcher-shaped: re-enters at the loop head `0x264a80` after an
-/// event unwind.
-pub fn c_setup_man_receive_packets(c: &mut Cpu) -> R<()> {
-    let entry_pc = c.pc;
-    let (frame, self64) = match entry_pc {
-        RECV_ENTRY => {
-            let frame = (c.g[SP][0] as u32).wrapping_sub(RECV_FRAME);
-            c.g[SP][0] = sx(frame);
-            c.sq(S0, frame.wrapping_add(0x30));
-            c.sq(S1, frame.wrapping_add(0x20));
-            c.sq(S2, frame.wrapping_add(0x10));
-            c.sd(frame, c.g[RA][0]);
-            let self64 = c.g[A0][0];
-            c.g[S0][0] = self64;
-            c.g[S1][0] = sx((self64 as u32).wrapping_add(SETUP_RECV_SLOTS));
-            c.g[S2][0] = u64::MAX;
-            (frame, self64)
+/// checked is deleted unused. The event check stays at the old loop head (`0x264a80`); an
+/// unwinding event ends the function there.
+pub fn c_setup_man_receive_packets(c: &mut Cpu, self64: u64) -> R<()> {
+    const RECV_SIZE: u64 = 0xf0;
+    const RING_ROOM: i64 = 31;
+    let self_lo = self64 as u32;
+    let cur_at = self_lo.wrapping_add(SETUP_CUR_PACKET);
+    let tail_at = self_lo.wrapping_add(SETUP_RECV_TAIL);
+    loop {
+        if c.lw(cur_at) == 0 {
+            let packet = call_full(c, SETUP_MAN_ALLOC_PACKET, [self64, 0, 0, 0, 0, 0, 0, 0])?;
+            let comm = c.lw(gp_minus(c, GP_COMM_SYSTEM));
+            let channel = c.lw(self_lo.wrapping_add(SETUP_CHANNEL));
+            c.sw(cur_at, packet);
+            let args = [comm, channel, packet, RECV_SIZE, 0, 0, 0, 0];
+            if call_full(c, COMM_SYSTEM_CHANNEL_RECV, args)? == 0 {
+                let cur = c.lw(cur_at);
+                call_full(c, BUILTIN_DELETE, [cur, 0, 0, 0, 0, 0, 0, 0])?;
+                c.sw(cur_at, 0);
+                return Ok(());
+            }
         }
-        RECV_HEAD => (c.g[SP][0] as u32, c.g[S0][0]),
-        pc => {
-            c.jump_out(pc, RECV_ENTRY, RECV_END);
+        let tail = c.lw(tail_at);
+        if back_edge_unwinds(c, RECV_HEAD) {
+            return Err(Unwound);
+        }
+        let head = c.lw(self_lo.wrapping_add(SETUP_RECV_HEAD));
+        if sx((tail as u32).wrapping_sub(head as u32)) as i64 >= RING_ROOM {
             return Ok(());
         }
-    };
-    let self_lo = self64 as u32;
-    let mut stage = match entry_pc {
-        RECV_HEAD => RecvStage::Head(c.g[A1][0]),
-        _ => RecvStage::Check,
-    };
-    'outer: loop {
-        stage = match stage {
-            RecvStage::Check => {
-                let cur = c.lw(self_lo.wrapping_add(SETUP_CUR_PACKET));
-                if cur != 0 {
-                    let tail = c.lw(self_lo.wrapping_add(SETUP_RECV_TAIL));
-                    c.g[A1][0] = tail;
-                    if back_edge_unwinds(c, RECV_HEAD) {
-                        return Err(Unwound);
-                    }
-                    RecvStage::Head(tail)
-                } else {
-                    RecvStage::Alloc
-                }
-            }
-            RecvStage::Alloc => {
-                let pkt = call_full(c, SETUP_MAN_ALLOC_PACKET, [self64, 0, 0, 0, 0, 0, 0, 0])?;
-                let gp = c.g[GP][0] as u32;
-                let comm = c.lw(gp.wrapping_sub(GP_COMM_SYSTEM));
-                let channel = c.lw(self_lo.wrapping_add(SETUP_CHANNEL));
-                c.sw(self_lo.wrapping_add(SETUP_CUR_PACKET), pkt);
-                let got = call_full(
-                    c,
-                    COMM_SYSTEM_CHANNEL_RECV,
-                    [comm, channel, pkt, 0xf0, 0, 0, 0, 0],
-                )?;
-                if got != 0 {
-                    let tail = c.lw(self_lo.wrapping_add(SETUP_RECV_TAIL));
-                    c.g[A1][0] = tail;
-                    if back_edge_unwinds(c, RECV_HEAD) {
-                        return Err(Unwound);
-                    }
-                    RecvStage::Head(tail)
-                } else {
-                    let cur = c.lw(self_lo.wrapping_add(SETUP_CUR_PACKET));
-                    let _ = call_full(c, BUILTIN_DELETE, [cur, 0, 0, 0, 0, 0, 0, 0])?;
-                    c.sw(self_lo.wrapping_add(SETUP_CUR_PACKET), 0);
-                    RecvStage::Done
-                }
-            }
-            RecvStage::Head(tail) => {
-                let head = c.lw(self_lo.wrapping_add(SETUP_RECV_HEAD));
-                let diff = sx((tail as u32).wrapping_sub(head as u32));
-                let full = !((diff as i64) < 31);
-                if full {
-                    RecvStage::Done
-                } else {
-                    let cond = ((c.g[S2][0] as i64) < (tail as i64)) as u64;
-                    let v1 = if cond != 0 {
-                        tail
-                    } else {
-                        sx((tail as u32).wrapping_add(0x1f))
-                    };
-                    let cur_pkt = c.lw(self_lo.wrapping_add(SETUP_CUR_PACKET));
-                    let q = sx(((v1 as u32 as i32) >> 5) as u32);
-                    let new_tail = sx((tail as u32).wrapping_add(1));
-                    let shifted = sx((q as u32) << 5);
-                    c.sw(self_lo.wrapping_add(SETUP_RECV_TAIL), new_tail);
-                    let rem = sx((tail as u32).wrapping_sub(shifted as u32));
-                    let off = sx((rem as u32) << 2);
-                    let base = c.g[S1][0] as u32;
-                    c.sw(base.wrapping_add(off as u32), cur_pkt);
-                    c.sw(self_lo.wrapping_add(SETUP_CUR_PACKET), 0);
-                    RecvStage::Check
-                }
-            }
-            RecvStage::Done => {
-                c.lq(S0, frame.wrapping_add(0x30));
-                c.lq(S1, frame.wrapping_add(0x20));
-                c.lq(S2, frame.wrapping_add(0x10));
-                c.g[RA][0] = c.ld(frame);
-                c.g[SP][0] = sx(frame.wrapping_add(RECV_FRAME));
-                break 'outer;
-            }
-        };
+        let packet = c.lw(cur_at);
+        c.sw(tail_at, sx((tail as u32).wrapping_add(1)));
+        let slot = self_lo
+            .wrapping_add(SETUP_RECV_SLOTS)
+            .wrapping_add(mod32_shl2(tail));
+        c.sw(slot, packet);
+        c.sw(cur_at, 0);
     }
-    Ok(())
 }
 
 // --- cSetupMan_SendCharacterMsg. ---------------------------------------------------------------
@@ -463,8 +288,8 @@ pub fn c_setup_man_receive_packets(c: &mut Cpu) -> R<()> {
 /// `void cSetupMan_SendCharacterMsg(cSetupMan* self, int event, int rider, int state)`
 /// (0x264e50): build the 0x14-byte character message (event, rider, state, then seven stat
 /// bytes: all `0x28` when the stats flag at `+0x128` is set, else the seven BE character
-/// attribute getters) in a scratch frame of the old 0x60 size and post it through
-/// `cSetupMan_SendPacket(self, frame, 0x14)`.
+/// attribute getters) and post it through `cSetupMan_SendPacket(self, message, 0x14)`. The last
+/// byte is never written, as in the original.
 pub fn c_setup_man_send_character_msg(
     c: &mut Cpu,
     self_full: u64,
@@ -472,66 +297,57 @@ pub fn c_setup_man_send_character_msg(
     rider: u64,
     state: u64,
 ) -> R<()> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(0x60);
-    c.g[SP][0] = sx(frame);
-    let result = (|| -> R<()> {
-        c.sw(frame, event);
-        c.sw(frame.wrapping_add(4), rider);
-        c.sw(frame.wrapping_add(8), state);
-        let self_lo = self_full as u32;
-        let instance = call_full(
-            c,
-            BE_LIBRARY_GET_INSTANCE,
-            [self_full, event, rider, state, 0, 0, 0, 0],
-        )?;
-        let iface = call_full(c, BE_LIBRARY_GET_INTERFACE, [instance, 3, 0, 0, 0, 0, 0, 0])?;
-        let gp = c.g[GP][0] as u32;
-        let global = c.lw(gp.wrapping_sub(GP_BE_LIBRARY));
-        let net = c.lw((global as u32).wrapping_add(0x78));
-        let _ = call_full(c, BE_LIBRARY_GET_INTERFACE, [net, 7, 0, 0, 0, 0, 0, 0])?;
-        let stats = c.lw(self_lo.wrapping_add(SETUP_STATS_FLAG));
-        if stats == 0 {
-            const GETTERS: [(u32, u32); 7] = [
-                (BE_CHAR_ATTRIB_1, 0xc),
-                (BE_CHAR_ATTRIB_2, 0xd),
-                (BE_CHAR_ATTRIB_3, 0xe),
-                (BE_CHAR_ATTRIB_4, 0xf),
-                (BE_CHAR_ATTRIB_5, 0x10),
-                (BE_CHAR_ATTRIB_6, 0x11),
-                (BE_CHAR_ATTRIB_7, 0x12),
-            ];
-            for (addr, off) in GETTERS {
-                let v = call_full(c, addr, [iface, 0, rider, 0, 0, 0, 0, 0])?;
-                c.sb(frame.wrapping_add(off), v);
-            }
-        } else {
-            let mut v1: u64 = 6;
-            let mut v0 = frame.wrapping_add(0x12);
-            loop {
-                c.sb(v0, 0x28);
-                v1 = sx((v1 as u32).wrapping_sub(1));
-                let more = (v1 as i64) >= 0;
-                v0 = v0.wrapping_sub(1);
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, SEND_CHARACTER_STATS_HEAD);
-                }
+    const FRAME: u32 = 0x60;
+    const STATS_AT: usize = 0xc;
+    const STAT_COUNT: usize = 7;
+    const STATS_GIVEN: u8 = 0x28;
+    let self_lo = self_full as u32;
+    let instance = call_full(
+        c,
+        BE_LIBRARY_GET_INSTANCE,
+        [self_full, event, rider, state, 0, 0, 0, 0],
+    )?;
+    let iface = call_full(c, BE_LIBRARY_GET_INTERFACE, [instance, 3, 0, 0, 0, 0, 0, 0])?;
+    let global = c.lw(gp_minus(c, GP_BE_LIBRARY));
+    let net = c.lw((global as u32).wrapping_add(0x78));
+    call_full(c, BE_LIBRARY_GET_INTERFACE, [net, 7, 0, 0, 0, 0, 0, 0])?;
+    let mut stats = [0u8; STAT_COUNT];
+    if c.lw(self_lo.wrapping_add(SETUP_STATS_FLAG)) == 0 {
+        const GETTERS: [u32; STAT_COUNT] = [
+            BE_CHAR_ATTRIB_1,
+            BE_CHAR_ATTRIB_2,
+            BE_CHAR_ATTRIB_3,
+            BE_CHAR_ATTRIB_4,
+            BE_CHAR_ATTRIB_5,
+            BE_CHAR_ATTRIB_6,
+            BE_CHAR_ATTRIB_7,
+        ];
+        for (stat, getter) in stats.iter_mut().zip(GETTERS) {
+            *stat = call_full(c, getter, [iface, 0, rider, 0, 0, 0, 0, 0])? as u8;
+        }
+    } else {
+        // The original fills the bytes from the last one down, with an event check between two.
+        for n in (0..STAT_COUNT).rev() {
+            stats[n] = STATS_GIVEN;
+            if n != 0 && event_due(c) {
+                deliver_event_here(c, SEND_CHARACTER_STATS_HEAD);
             }
         }
-        let _ = call_full(
+    }
+    lend(c, FRAME, |c, message| {
+        for (n, word) in [event, rider, state].into_iter().enumerate() {
+            c.sw(message.wrapping_add(4 * n as u32), word);
+        }
+        for (n, &stat) in (STATS_AT..).zip(&stats) {
+            c.sb(message.wrapping_add(n as u32), stat.into());
+        }
+        call_full(
             c,
             SETUP_MAN_SEND_PACKET,
-            [self_full, sx(frame), 0x14, 0, 0, 0, 0, 0],
-        )?;
-        Ok(())
-    })();
-    if result.is_ok() {
-        c.g[SP][0] = sx(frame.wrapping_add(0x60));
-    }
-    result
+            [self_full, sx(message), 0x14, 0, 0, 0, 0, 0],
+        )
+    })?;
+    Ok(())
 }
 
 // --- cSetupMan_SelectCharacter. ----------------------------------------------------------------
@@ -579,58 +395,51 @@ pub fn c_setup_man_send_packet(
     src_full: u64,
     len_full: u64,
 ) -> R<u64> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(0x130);
-    c.g[SP][0] = sx(frame);
-    let result = (|| -> R<u64> {
-        let this = this_full as u32;
-        call_full(
-            c,
-            SETUP_MAN_FLUSH_SEND_QUEUE,
-            [this_full, src_full, len_full, 0, 0, 0, 0, 0],
-        )?;
-        let len = len_full as u32;
-        let size = len.wrapping_add(4) as u16;
-        c.sh(frame.wrapping_add(2), u64::from(size));
-        c.sb(frame, 0);
-        c.sb(frame.wrapping_add(1), 0);
-        copy_bytes(c, frame.wrapping_add(4), src_full as u32, len);
-        let gp = c.g[GP][0] as u32;
-        let comm = c.lw(gp.wrapping_sub(GP_COMM_SYSTEM));
-        let channel = c.lw(this.wrapping_add(SETUP_CHANNEL));
-        let sent = call_full(
-            c,
-            COMM_SYSTEM_CHANNEL_SEND,
-            [comm, channel, sx(frame), u64::from(size), 0, 0, 0, 0],
-        )?;
-        if sent != 0 {
-            return Ok(1);
+    const FRAME: u32 = 0x130;
+    let this = this_full as u32;
+    call_full(
+        c,
+        SETUP_MAN_FLUSH_SEND_QUEUE,
+        [this_full, src_full, len_full, 0, 0, 0, 0, 0],
+    )?;
+    let len = len_full as u32;
+    let size = len.wrapping_add(4) as u16;
+    let mut packet = vec![0u8, 0];
+    packet.extend(size.to_le_bytes());
+    let src = src_full as u32;
+    packet.extend((0..len).map(|i| c.lbu(src.wrapping_add(i)) as u8));
+    let comm = c.lw(gp_minus(c, GP_COMM_SYSTEM));
+    let channel = c.lw(this.wrapping_add(SETUP_CHANNEL));
+    // The packet as the channel left it, for the ring.
+    let lent = FRAME.max(packet.len() as u32);
+    let refused = lend(c, lent, |c, frame| -> R<Option<Vec<u8>>> {
+        for (at, &byte) in (frame..).zip(&packet) {
+            c.sb(at, byte.into());
         }
-        let packet = call_full(c, SETUP_MAN_ALLOC_PACKET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        copy_bytes(c, packet as u32, frame, u32::from(size));
-        // The producer index (`+0x90`, the ring's tail) advances; `+0x94` is the consumer's.
-        let head = c.lw(this.wrapping_add(SETUP_SEND_TAIL)) as u32;
-        c.sw(this.wrapping_add(SETUP_SEND_TAIL), sx(head.wrapping_add(1)));
-        // The ring index is the signed remainder, as the old body computes it.
-        let slot = (head as i32).wrapping_rem(32);
-        let at = this
-            .wrapping_add((slot as u32).wrapping_mul(4))
-            .wrapping_add(SETUP_SEND_SLOTS);
-        c.sw(at, packet);
-        Ok(1)
-    })();
-    if result.is_ok() {
-        c.g[SP][0] = stack;
+        let args = [comm, channel, sx(frame), u64::from(size), 0, 0, 0, 0];
+        if call_full(c, COMM_SYSTEM_CHANNEL_SEND, args)? != 0 {
+            return Ok(None);
+        }
+        let kept = (0..u32::from(size)).map(|i| c.lbu(frame.wrapping_add(i)) as u8);
+        Ok(Some(kept.collect()))
+    })?;
+    let Some(kept) = refused else {
+        return Ok(1);
+    };
+    let slot_packet = call_full(c, SETUP_MAN_ALLOC_PACKET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    for (at, &byte) in ((slot_packet as u32)..).zip(&kept) {
+        c.sb(at, byte.into());
     }
-    result
-}
-
-/// Copy `len` bytes in guest memory, front to back.
-fn copy_bytes(c: &mut Cpu, dst: u32, src: u32, len: u32) {
-    for i in 0..len {
-        let byte = c.lbu(src.wrapping_add(i));
-        c.sb(dst.wrapping_add(i), byte);
-    }
+    // The producer index (`+0x90`, the ring's tail) advances; `+0x94` is the consumer's.
+    let head = c.lw(this.wrapping_add(SETUP_SEND_TAIL)) as u32;
+    c.sw(this.wrapping_add(SETUP_SEND_TAIL), sx(head.wrapping_add(1)));
+    // The ring index is the signed remainder, as the old body computes it.
+    let slot = (head as i32).wrapping_rem(32);
+    let at = this
+        .wrapping_add((slot as u32).wrapping_mul(4))
+        .wrapping_add(SETUP_SEND_SLOTS);
+    c.sw(at, slot_packet);
+    Ok(1)
 }
 
 // --- cSetupMan_Update. -------------------------------------------------------------------------
@@ -697,18 +506,6 @@ fn route(host: bool, early: bool, msg: &SetupMsg, name: u64) -> Option<Route> {
         _ => return None,
     };
     Some(Route::Call(target, lanes))
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` on normal return.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn rd32(c: &mut Cpu, at: u32) -> u32 {
@@ -845,73 +642,79 @@ fn send_ready(c: &mut Cpu, self_full: u64, at: u32) -> R<()> {
 /// to state 0xd; a peer message stores the peer record and selects the local character; the two
 /// abort messages leave the session.
 pub fn c_setup_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
-    with_stack(c, UPDATE_FRAME, |c, frame| {
-        let this = self_full as u32;
-        call_full(
-            c,
-            SETUP_MAN_RECEIVE_PACKETS,
-            [self_full, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        call_full(
-            c,
-            SETUP_MAN_FLUSH_SEND_QUEUE,
-            [self_full, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let state = rd32(c, this.wrapping_add(SETUP_STATE));
-        if state == STATE_RANKED_WAIT || state == STATE_RANKED_WAIT_HOST {
-            let ranked = rd32(c, this.wrapping_add(SETUP_STATS_FLAG)) != 0;
-            if ranked || state == STATE_RANKED_WAIT_HOST {
-                if rd32(c, this.wrapping_add(SETUP_HOST_FLAG)) != 0 {
-                    c.sw(this.wrapping_add(SETUP_STATE), 0xc);
-                    send_ready(c, self_full, frame)?;
-                }
-            } else {
-                c.sw(this.wrapping_add(SETUP_STATE), 7);
-                post_lobby_event(c, EVENT_SETUP_FAILED)?;
-            }
-        }
-        let Some(popped) = c_setup_man_pop_packet_value(c, self_full, sx(frame))? else {
-            return Ok(());
-        };
-        let msg = SetupMsg::parse(&popped.payload);
-        let host = rd32(c, this.wrapping_add(SETUP_HOST_FLAG)) != 0;
-        if msg.kind == KIND_READY {
-            if !host {
+    let this = self_full as u32;
+    call_full(
+        c,
+        SETUP_MAN_RECEIVE_PACKETS,
+        [self_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    call_full(
+        c,
+        SETUP_MAN_FLUSH_SEND_QUEUE,
+        [self_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let state = rd32(c, this.wrapping_add(SETUP_STATE));
+    if state == STATE_RANKED_WAIT || state == STATE_RANKED_WAIT_HOST {
+        let ranked = rd32(c, this.wrapping_add(SETUP_STATS_FLAG)) != 0;
+        if ranked || state == STATE_RANKED_WAIT_HOST {
+            if rd32(c, this.wrapping_add(SETUP_HOST_FLAG)) != 0 {
                 c.sw(this.wrapping_add(SETUP_STATE), 0xc);
-                send_ready(c, self_full, frame.wrapping_add(0x20))?;
+                lend(c, UPDATE_FRAME, |c, frame| send_ready(c, self_full, frame))?;
             }
-            c.sw(this.wrapping_add(SETUP_STATE), 0xd);
-            return Ok(());
+        } else {
+            c.sw(this.wrapping_add(SETUP_STATE), 7);
+            post_lobby_event(c, EVENT_SETUP_FAILED)?;
         }
-        if msg.kind == KIND_PEER {
-            let lobby_at = gp_minus(c, GP_LOBBY_MAN);
-            let lobby = rd32(c, lobby_at);
-            let record = lobby.wrapping_add(LOBBY_PEER_RECORD);
-            c.sw(record, msg.a.into());
-            for i in 1..LOBBY_PEER_RECORD_WORDS {
-                c.sw(record.wrapping_add(4 * i), 0);
-            }
-            let app_at = gp_minus(c, GP_BE_LIBRARY);
-            let app = rd32(c, app_at);
-            let net = rd32(c, app.wrapping_add(0x78));
-            let iface = call_full(c, BE_LIBRARY_GET_INTERFACE, [sx(net), 1, 0, 0, 0, 0, 0, 0])?;
-            let rider = call_full(c, BE_GET_PLAYER_CHAR_ID, [iface, 0, 0, 0, 0, 0, 0, 0])?;
-            call_full(
-                c,
-                SETUP_MAN_SELECT_CHARACTER,
-                [self_full, rider, 0, 0, 0, 0, 0, 0],
-            )?;
-            return Ok(());
+    }
+    // The pop forwards the old frame's address as a stale lane.
+    let popped = lend(c, UPDATE_FRAME, |c, frame| {
+        c_setup_man_pop_packet_value(c, self_full, sx(frame))
+    })?;
+    let Some(popped) = popped else {
+        return Ok(());
+    };
+    let msg = SetupMsg::parse(&popped.payload);
+    let host = rd32(c, this.wrapping_add(SETUP_HOST_FLAG)) != 0;
+    if msg.kind == KIND_READY {
+        if !host {
+            c.sw(this.wrapping_add(SETUP_STATE), 0xc);
+            lend(c, UPDATE_FRAME, |c, frame| {
+                send_ready(c, self_full, frame.wrapping_add(0x20))
+            })?;
         }
-        // The message lent to the handlers that read its name bytes through a pointer
-        // (a real ABI boundary: `cSetupMan_HostRecvSelect`, `cSetupMan_ClientRecvMsg0`).
-        for (i, byte) in msg.raw.iter().enumerate() {
-            c.sb(frame.wrapping_add(i as u32), (*byte).into());
+        c.sw(this.wrapping_add(SETUP_STATE), 0xd);
+        return Ok(());
+    }
+    if msg.kind == KIND_PEER {
+        let lobby_at = gp_minus(c, GP_LOBBY_MAN);
+        let lobby = rd32(c, lobby_at);
+        let record = lobby.wrapping_add(LOBBY_PEER_RECORD);
+        c.sw(record, msg.a.into());
+        for i in 1..LOBBY_PEER_RECORD_WORDS {
+            c.sw(record.wrapping_add(4 * i), 0);
         }
-        let early = (rd32(c, this.wrapping_add(SETUP_STATE)) as i32) < 7;
+        let app_at = gp_minus(c, GP_BE_LIBRARY);
+        let app = rd32(c, app_at);
+        let net = rd32(c, app.wrapping_add(0x78));
+        let iface = call_full(c, BE_LIBRARY_GET_INTERFACE, [sx(net), 1, 0, 0, 0, 0, 0, 0])?;
+        let rider = call_full(c, BE_GET_PLAYER_CHAR_ID, [iface, 0, 0, 0, 0, 0, 0, 0])?;
+        call_full(
+            c,
+            SETUP_MAN_SELECT_CHARACTER,
+            [self_full, rider, 0, 0, 0, 0, 0, 0],
+        )?;
+        return Ok(());
+    }
+    let early = (rd32(c, this.wrapping_add(SETUP_STATE)) as i32) < 7;
+    // The message is lent to the handlers, two of which read its name bytes through a
+    // pointer (a real ABI boundary: `cSetupMan_HostRecvSelect`, `cSetupMan_ClientRecvMsg0`).
+    lend(c, UPDATE_FRAME, |c, frame| {
         match route(host, early, &msg, sx(frame | 0xc)) {
             Some(Route::Abort) => abort_setup(c, this.wrapping_add(SETUP_STATE), msg.kind),
             Some(Route::Call(target, [a1, a2, a3])) => {
+                for (i, byte) in msg.raw.iter().enumerate() {
+                    c.sb(frame.wrapping_add(i as u32), (*byte).into());
+                }
                 call_full(c, target, [self_full, a1, a2, a3, 0, 0, 0, 0]).map(|_| ())
             }
             None => Ok(()),
@@ -931,25 +734,25 @@ fn finish_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_c_setup_man_dtor(c: &mut Cpu) {
-    match c.pc {
-        DTOR_ENTRY | DTOR_RECV_HEAD | DTOR_SEND_HEAD => {
-            if c_setup_man_dtor(c).is_ok() {
-                c.pc = c.g[RA][0] as u32;
-            }
-        }
-        pc => c.jump_out(pc, DTOR_ENTRY, DTOR_END),
+    if c.pc != DTOR_ENTRY {
+        let pc = c.pc;
+        c.jump_out(pc, DTOR_ENTRY, DTOR_END);
+        return;
     }
+    let ra = c.g[RA][0];
+    let r = c_setup_man_dtor(c, arg64(c, 0), arg64(c, 1));
+    finish_void(c, ra, r);
 }
 
 fn a_c_setup_man_receive_packets(c: &mut Cpu) {
-    match c.pc {
-        RECV_ENTRY | RECV_HEAD => {
-            if c_setup_man_receive_packets(c).is_ok() {
-                c.pc = c.g[RA][0] as u32;
-            }
-        }
-        pc => c.jump_out(pc, RECV_ENTRY, RECV_END),
+    if c.pc != RECV_ENTRY {
+        let pc = c.pc;
+        c.jump_out(pc, RECV_ENTRY, RECV_END);
+        return;
     }
+    let ra = c.g[RA][0];
+    let r = c_setup_man_receive_packets(c, arg64(c, 0));
+    finish_void(c, ra, r);
 }
 
 fn a_c_setup_man_send_packet(c: &mut Cpu) {

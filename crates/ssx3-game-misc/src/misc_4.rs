@@ -213,19 +213,6 @@ fn vu_qmul_state(a: V4, b: V4) -> (V4, V4, V4, V4) {
     (out, p, cr, [acc_xyz[0], acc_xyz[1], acc_xyz[2], acc_w])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal return and left
-/// lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -266,19 +253,77 @@ fn r2d_copy_state_up(c: &mut Cpu, top: u32) {
 /// toggles stance; returns whether it turned.
 pub fn rider_turn_around_if_backward(c: &mut Cpu, rider_full: u64) -> R<bool> {
     let rider = rider_full as u32;
-    with_frame(c, 0x70, |c, _| {
-        let brake = FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[3].cur));
-        if !brake.eq_s(FpuF32::ZERO) {
-            return Ok(false);
-        }
-        let gp = c.g[GP][0] as u32;
-        let limit = FpuF32(rd32(c, gp.wrapping_sub(GP_BACKWARD_LIMIT)));
-        let (vel, fwd) = read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_forward)));
-        let (vf4, acc_x) = vu_dot_state(vel, fwd);
+    let brake = FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[3].cur));
+    if !brake.eq_s(FpuF32::ZERO) {
+        return Ok(false);
+    }
+    let gp = c.g[GP][0] as u32;
+    let limit = FpuF32(rd32(c, gp.wrapping_sub(GP_BACKWARD_LIMIT)));
+    let (vel, fwd) = read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_forward)));
+    let (vf4, acc_x) = vu_dot_state(vel, fwd);
+    let dot = vf4[0];
+    // Publish the VU0 scratch the old dot sequence leaves.
+    vu0_scratch::set_vf(c, 3, 0b1111, vec4(vel));
+    vu0_scratch::set_vf(c, 5, 0b1111, vec4(fwd));
+    vu0_scratch::set_vf(
+        c,
+        6,
+        0b1000,
+        vec4([VuF32::ONE, VuF32::ZERO, VuF32::ZERO, VuF32::ZERO]),
+    );
+    vu0_scratch::set_vf(c, 4, 0b1111, vec4(vf4));
+    vu0_scratch::set_acc(
+        c,
+        0b1000,
+        vec4([acc_x, VuF32::ZERO, VuF32::ZERO, VuF32::ZERO]),
+    );
+    // old: neg.s limit; c.lt.s -limit, dot; not backward enough if -limit < dot.
+    if (-limit).lt(FpuF32(dot.0)) {
+        return Ok(false);
+    }
+    let (up_raw, rot) = read_rider(c, rider, |r| (lanes(r.matrix[2]), lanes(r.rotation)));
+    let up = [up_raw[0], up_raw[1], up_raw[2], VuF32::ZERO];
+    let (turned, products, cross, acc) = vu_qmul_state(up, rot);
+    with_rider(c, rider, |r| r.rotation = floats(turned));
+    // Publish the VU0 scratch the old quaternion product leaves.
+    vu0_scratch::set_vf(c, 4, 0b1111, vec4(up));
+    vu0_scratch::set_vf(c, 5, 0b1111, vec4(rot));
+    vu0_scratch::set_vf(c, 6, 0b1110, vec4(cross));
+    vu0_scratch::set_vf(c, 7, 0b1111, vec4(products));
+    vu0_scratch::set_vf(c, 8, 0b1111, vec4(turned));
+    vu0_scratch::set_acc(c, 0b1111, vec4(acc));
+    call_full(
+        c,
+        RIDER_BUILD_WORLD_MATRIX,
+        [rider_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    call_full(c, RIDER_TOGGLE_STANCE, [rider_full, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(true)
+}
+
+// --- Rider_TryEnterBoardPress (0x0011_61d0). ---------------------------------------------------
+
+/// `bool Rider_TryEnterBoardPress(Rider* rider, float dir in f12)` (0x1161d0): starts a nose
+/// press for `dir > 0` (anim 0x18, side 1) or a tail press for `dir < 0` (anim 0x20, side 2)
+/// when the press state is not 3/4 and, outside main state 0, the board forward axis and
+/// velocity do not point apart; stores the side at `+0x330`, sets sub-state 1 and returns 1.
+pub fn rider_try_enter_board_press(c: &mut Cpu, rider_full: u64, dir: FpuF32) -> R<bool> {
+    let rider = rider_full as u32;
+    if dir.eq_s(FpuF32::ZERO) {
+        return Ok(false);
+    }
+    let press_state = read_rider(c, rider, |r| r.railslide_mode) as u32;
+    if press_state.wrapping_sub(3) < 2 {
+        return Ok(false);
+    }
+    let main_state = call_full(c, RIDER_GET_MAIN_STATE, [rider_full, 0, 0, 0, 0, 0, 0, 0])?;
+    if main_state == 0 {
+        let (forward, velocity) =
+            read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_forward)));
+        let (vf4, acc_x) = vu_dot_state(forward, velocity);
         let dot = vf4[0];
-        // Publish the VU0 scratch the old dot sequence leaves.
-        vu0_scratch::set_vf(c, 3, 0b1111, vec4(vel));
-        vu0_scratch::set_vf(c, 5, 0b1111, vec4(fwd));
+        vu0_scratch::set_vf(c, 3, 0b1111, vec4(forward));
+        vu0_scratch::set_vf(c, 5, 0b1111, vec4(velocity));
         vu0_scratch::set_vf(
             c,
             6,
@@ -291,88 +336,26 @@ pub fn rider_turn_around_if_backward(c: &mut Cpu, rider_full: u64) -> R<bool> {
             0b1000,
             vec4([acc_x, VuF32::ZERO, VuF32::ZERO, VuF32::ZERO]),
         );
-        // old: neg.s limit; c.lt.s -limit, dot; not backward enough if -limit < dot.
-        if (-limit).lt(FpuF32(dot.0)) {
+        if FpuF32(dot.0).lt(FpuF32::ZERO) {
             return Ok(false);
         }
-        let (up_raw, rot) = read_rider(c, rider, |r| (lanes(r.matrix[2]), lanes(r.rotation)));
-        let up = [up_raw[0], up_raw[1], up_raw[2], VuF32::ZERO];
-        let (turned, products, cross, acc) = vu_qmul_state(up, rot);
-        with_rider(c, rider, |r| r.rotation = floats(turned));
-        // Publish the VU0 scratch the old quaternion product leaves.
-        vu0_scratch::set_vf(c, 4, 0b1111, vec4(up));
-        vu0_scratch::set_vf(c, 5, 0b1111, vec4(rot));
-        vu0_scratch::set_vf(c, 6, 0b1110, vec4(cross));
-        vu0_scratch::set_vf(c, 7, 0b1111, vec4(products));
-        vu0_scratch::set_vf(c, 8, 0b1111, vec4(turned));
-        vu0_scratch::set_acc(c, 0b1111, vec4(acc));
-        call_full(
-            c,
-            RIDER_BUILD_WORLD_MATRIX,
-            [rider_full, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        call_full(c, RIDER_TOGGLE_STANCE, [rider_full, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(true)
-    })
-}
-
-// --- Rider_TryEnterBoardPress (0x0011_61d0). ---------------------------------------------------
-
-/// `bool Rider_TryEnterBoardPress(Rider* rider, float dir in f12)` (0x1161d0): starts a nose
-/// press for `dir > 0` (anim 0x18, side 1) or a tail press for `dir < 0` (anim 0x20, side 2)
-/// when the press state is not 3/4 and, outside main state 0, the board forward axis and
-/// velocity do not point apart; stores the side at `+0x330`, sets sub-state 1 and returns 1.
-pub fn rider_try_enter_board_press(c: &mut Cpu, rider_full: u64, dir: FpuF32) -> R<bool> {
-    let rider = rider_full as u32;
-    with_frame(c, 0x30, |c, _| {
-        if dir.eq_s(FpuF32::ZERO) {
-            return Ok(false);
-        }
-        let press_state = read_rider(c, rider, |r| r.railslide_mode) as u32;
-        if press_state.wrapping_sub(3) < 2 {
-            return Ok(false);
-        }
-        let main_state = call_full(c, RIDER_GET_MAIN_STATE, [rider_full, 0, 0, 0, 0, 0, 0, 0])?;
-        if main_state == 0 {
-            let (forward, velocity) =
-                read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_forward)));
-            let (vf4, acc_x) = vu_dot_state(forward, velocity);
-            let dot = vf4[0];
-            vu0_scratch::set_vf(c, 3, 0b1111, vec4(forward));
-            vu0_scratch::set_vf(c, 5, 0b1111, vec4(velocity));
-            vu0_scratch::set_vf(
-                c,
-                6,
-                0b1000,
-                vec4([VuF32::ONE, VuF32::ZERO, VuF32::ZERO, VuF32::ZERO]),
-            );
-            vu0_scratch::set_vf(c, 4, 0b1111, vec4(vf4));
-            vu0_scratch::set_acc(
-                c,
-                0b1000,
-                vec4([acc_x, VuF32::ZERO, VuF32::ZERO, VuF32::ZERO]),
-            );
-            if FpuF32(dot.0).lt(FpuF32::ZERO) {
-                return Ok(false);
-            }
-        }
-        let nose = FpuF32::ZERO.lt(dir);
-        let controller = read_rider(c, rider, |r| r.rider_anim);
-        let (anim, side) = if nose {
-            (ANIM_NOSE_PRESS, PRESS_SIDE_NOSE)
-        } else {
-            (ANIM_TAIL_PRESS, PRESS_SIDE_TAIL)
-        };
-        c.f[12] = BLEND_MINUS_ONE;
-        gcall(c, ANIM_CONTROLLER_PLAY_ANIM, [controller, anim, 0])?;
-        with_rider(c, rider, |r| r.press_mode = side as i32);
-        call_full(
-            c,
-            RIDER_SET_SUB_STATE,
-            [rider_full, BOARD_PRESS_SUBSTATE as u64, 0, 0, 0, 0, 0, 0],
-        )?;
-        Ok(true)
-    })
+    }
+    let nose = FpuF32::ZERO.lt(dir);
+    let controller = read_rider(c, rider, |r| r.rider_anim);
+    let (anim, side) = if nose {
+        (ANIM_NOSE_PRESS, PRESS_SIDE_NOSE)
+    } else {
+        (ANIM_TAIL_PRESS, PRESS_SIDE_TAIL)
+    };
+    c.f[12] = BLEND_MINUS_ONE;
+    gcall(c, ANIM_CONTROLLER_PLAY_ANIM, [controller, anim, 0])?;
+    with_rider(c, rider, |r| r.press_mode = side as i32);
+    call_full(
+        c,
+        RIDER_SET_SUB_STATE,
+        [rider_full, BOARD_PRESS_SUBSTATE as u64, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(true)
 }
 
 // --- cPS2FogParticleMan_Render (0x002d_bf98). --------------------------------------------------
@@ -529,62 +512,60 @@ pub fn ps2_visual_effects_man_render(c: &mut Cpu, man: u32) -> R<()> {
 /// and while that has reached the next event's time (+0x4) and the slot is still playing,
 /// process one event and advance the event time.
 pub fn sndmidi_service(c: &mut Cpu) -> R<()> {
-    with_frame(c, 0xa0, |c, _| {
-        for slot_index in 0..SNDMIDI_SLOT_COUNT {
-            let slot = SNDMIDI_SLOTS.wrapping_add(slot_index.wrapping_mul(SNDMIDI_SLOT_SIZE));
-            'slot: {
-                let state = c.lb(slot.wrapping_add(SEQ_STATE));
-                if state != SEQ_PLAYING {
+    for slot_index in 0..SNDMIDI_SLOT_COUNT {
+        let slot = SNDMIDI_SLOTS.wrapping_add(slot_index.wrapping_mul(SNDMIDI_SLOT_SIZE));
+        'slot: {
+            let state = c.lb(slot.wrapping_add(SEQ_STATE));
+            if state != SEQ_PLAYING {
+                break 'slot;
+            }
+            let fade = c.lw(slot.wrapping_add(SEQ_FADE));
+            if fade != 0 {
+                let stopped = call_full(
+                    c,
+                    SNDMIDI_UPDATE_FADE,
+                    [slot_index as u64, 0, 0, 0, 0, 0, 0, 0],
+                )?;
+                if stopped != 0 {
                     break 'slot;
-                }
-                let fade = c.lw(slot.wrapping_add(SEQ_FADE));
-                if fade != 0 {
-                    let stopped = call_full(
-                        c,
-                        SNDMIDI_UPDATE_FADE,
-                        [slot_index as u64, 0, 0, 0, 0, 0, 0, 0],
-                    )?;
-                    if stopped != 0 {
-                        break 'slot;
-                    }
-                }
-                let ticks = c.lw(slot.wrapping_add(SEQ_TICKS)) as u32;
-                let tempo = c.lhu(slot.wrapping_add(SEQ_TEMPO)) as u32;
-                let next_before = c.lw(slot.wrapping_add(SEQ_NEXT_EVENT)) as u32;
-                let scaled = ticks.wrapping_mul(tempo) / 100;
-                let next_ticks = ticks.wrapping_add(1);
-                let early = scaled < next_before;
-                c.sw(slot.wrapping_add(SEQ_TICKS), sx(next_ticks));
-                if early {
-                    break 'slot;
-                }
-                let state = c.lb(slot.wrapping_add(SEQ_STATE));
-                if state != SEQ_PLAYING {
-                    break 'slot;
-                }
-                loop {
-                    gcall(c, SNDMIDI_PROCESS_EVENT, [slot_index])?;
-                    let next = (c.lw(slot.wrapping_add(SEQ_NEXT_EVENT)) as u32).wrapping_add(1);
-                    let done = scaled < next;
-                    c.sw(slot.wrapping_add(SEQ_NEXT_EVENT), sx(next));
-                    if done {
-                        break;
-                    }
-                    let state = c.lb(slot.wrapping_add(SEQ_STATE));
-                    if state != SEQ_PLAYING {
-                        break;
-                    }
-                    if event_due(c) {
-                        deliver_event_here(c, SNDMIDI_EVENT_LOOP_HEAD);
-                    }
                 }
             }
-            if slot_index + 1 < SNDMIDI_SLOT_COUNT && event_due(c) {
-                deliver_event_here(c, SNDMIDI_SLOT_LOOP_HEAD);
+            let ticks = c.lw(slot.wrapping_add(SEQ_TICKS)) as u32;
+            let tempo = c.lhu(slot.wrapping_add(SEQ_TEMPO)) as u32;
+            let next_before = c.lw(slot.wrapping_add(SEQ_NEXT_EVENT)) as u32;
+            let scaled = ticks.wrapping_mul(tempo) / 100;
+            let next_ticks = ticks.wrapping_add(1);
+            let early = scaled < next_before;
+            c.sw(slot.wrapping_add(SEQ_TICKS), sx(next_ticks));
+            if early {
+                break 'slot;
+            }
+            let state = c.lb(slot.wrapping_add(SEQ_STATE));
+            if state != SEQ_PLAYING {
+                break 'slot;
+            }
+            loop {
+                gcall(c, SNDMIDI_PROCESS_EVENT, [slot_index])?;
+                let next = (c.lw(slot.wrapping_add(SEQ_NEXT_EVENT)) as u32).wrapping_add(1);
+                let done = scaled < next;
+                c.sw(slot.wrapping_add(SEQ_NEXT_EVENT), sx(next));
+                if done {
+                    break;
+                }
+                let state = c.lb(slot.wrapping_add(SEQ_STATE));
+                if state != SEQ_PLAYING {
+                    break;
+                }
+                if event_due(c) {
+                    deliver_event_here(c, SNDMIDI_EVENT_LOOP_HEAD);
+                }
             }
         }
-        Ok(())
-    })
+        if slot_index + 1 < SNDMIDI_SLOT_COUNT && event_due(c) {
+            deliver_event_here(c, SNDMIDI_SLOT_LOOP_HEAD);
+        }
+    }
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

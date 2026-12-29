@@ -40,6 +40,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{FwdDiffCache, read_fwd_diff_cache};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -194,17 +195,6 @@ fn gp_float(c: &mut Cpu, off: i32) -> FpuF32 {
     FpuF32(rd32(c, gp.wrapping_add(off as u32)))
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Call `target` with the float `f12` (the game's ABI) and take `f0`.
 fn fcall(c: &mut Cpu, target: u32, f12: FpuF32) -> R<FpuF32> {
     c.f[12] = f12.0;
@@ -351,7 +341,7 @@ pub fn compile_identifier(
         return Ok(u32::MAX);
     }
     let value = identifier_expression(c, parser, entry);
-    let words = framed(c, 0x10, |c, local| {
+    let words = lend(c, 0x10, |c, local| {
         wr32(c, local, 0);
         c.g[T0][0] = sx(room);
         c.g[T1][0] = sx(ctx);
@@ -716,7 +706,7 @@ pub fn preproc_write_string(c: &mut Cpu, p: u32, s: u32) -> R<()> {
 /// `void InputPreproc_EmitLineMarker(InputPreproc* p, int line, char* text)` (0x326430): format
 /// `# <line> "<text>"` in a 0xb0-byte buffer and write it out.
 pub fn preproc_emit_line_marker(c: &mut Cpu, p: u32, line: u32, text: u32) -> R<()> {
-    framed(c, 0xd0, |c, buf| {
+    lend(c, 0xb0, |c, buf| {
         gcall(c, SPRINTF, [buf, LINE_MARKER_FMT, line, text])?;
         gcall(c, PREPROC_WRITE_STRING, [p, buf])?;
         Ok(())
@@ -1353,7 +1343,7 @@ pub fn sce_pad_read(c: &mut Cpu, port: u32, slot: u32, data: u32) -> R<u32> {
     }
     let was_on = gcall(c, DINTR, NO_ARGS)?;
     let dma = gcall(c, LIBPAD_GET_DMA_BUFFER, [port, slot])?;
-    framed(c, LP_HALF, |c, half| {
+    lend(c, LP_HALF, |c, half| {
         for i in 0..LP_HALF {
             let b = rd8(c, dma.wrapping_add(i));
             wr8(c, half + i, b);
@@ -1449,11 +1439,14 @@ fn pad_stick(b: u32) -> (i32, i32) {
     ((neg_num / 0x4f).max(0), (pos_num / 0x4f).max(0))
 }
 
-/// The 24 floats `PS2Pad_Update` writes after a good read of the 0x20-byte pad packet at `data`:
+/// The bytes of the pad packet `PS2Pad_Update` reads (`scePadRead` fills them).
+const PAD_PACKET: usize = 0x20;
+
+/// The 24 floats `PS2Pad_Update` writes after a good read of the 0x20-byte pad packet `data`:
 /// the d-pad, 12 buttons (pressure bytes over 255 in pressure mode, else 0/1 from the active-low
 /// bits) and 8 stick half-axes (0 unless the pad is analog).
-fn pad_fill(c: &mut Cpu, pad: u32, out: u32, data: u32) {
-    let b2 = rd8(c, data + 2);
+fn pad_fill(c: &mut Cpu, pad: u32, out: u32, data: &[u8; PAD_PACKET]) {
+    let b2 = u32::from(data[2]);
     wr32(c, out, pad_button(b2, 0x01));
     wr32(c, out + 0x04, pad_button(b2, 0x08));
     wr32(c, out + 0x08, pad_button(b2, 0x02));
@@ -1461,7 +1454,7 @@ fn pad_fill(c: &mut Cpu, pad: u32, out: u32, data: u32) {
     if rd32(c, pad + PD_PRESSURE) != 0 {
         let scale = gp_float(c, PD_GP_PRESSURE_SCALE);
         for i in 0..12u32 {
-            let b = rd8(c, data + 8 + i);
+            let b = u32::from(data[8 + i as usize]);
             let v = FpuF32::from_i32(b as i32) * scale;
             wr32(c, out + 0x10 + 4 * i, v.0);
             if i == 7 {
@@ -1471,7 +1464,7 @@ fn pad_fill(c: &mut Cpu, pad: u32, out: u32, data: u32) {
             }
         }
     } else {
-        let b3 = rd8(c, data + 3);
+        let b3 = u32::from(data[3]);
         wr32(c, out + 0x10, pad_button(b2, 0x20));
         wr32(c, out + 0x14, pad_button(b2, 0x80));
         wr32(c, out + 0x18, pad_button(b2, 0x10));
@@ -1492,7 +1485,7 @@ fn pad_fill(c: &mut Cpu, pad: u32, out: u32, data: u32) {
     } else {
         let scale = gp_float(c, PD_GP_STICK_SCALE);
         for i in 0..4u32 {
-            let b = rd8(c, data + 4 + i);
+            let b = u32::from(data[4 + i as usize]);
             let (neg, pos) = pad_stick(b);
             wr32(c, out + 0x40 + 8 * i, (FpuF32::from_i32(neg) * scale).0);
             wr32(c, out + 0x44 + 8 * i, (FpuF32::from_i32(pos) * scale).0);
@@ -1531,149 +1524,148 @@ pub fn ps2_pad_update(c: &mut Cpu, pad: u32, out: u32) -> R<u32> {
         wr32(c, pad + PD_PHASE, 1);
     }
     let phase = rd32(c, pad + PD_PHASE);
-    let mut read_ok = false;
     let mut result = 0;
-    framed(c, 0x80, |c, data| {
-        let port = rd32(c, pad + PD_PORT);
-        let slot = rd32(c, pad + PD_SLOT);
-        match phase {
-            // Stable (6) or busy (2): probe the controller id and mode.
-            1 => {
-                if state == 6 || state == 2 {
-                    wr32(c, pad + PD_PRESSURE, 0);
-                    wr32(c, pad + PD_ANALOG, 0);
-                    wr32(c, pad + PD_ACTUATOR, 0);
-                    let id = gcall(c, SCE_PAD_INFO_MODE, [port, slot, 1, 0])?;
-                    if id != 0 {
-                        let ext = gcall(c, SCE_PAD_INFO_MODE, [port, slot, 2, 0])? as i32;
-                        if ext == 4 {
-                            // A digital DualShock: set the analog mode.
+    let port = rd32(c, pad + PD_PORT);
+    let slot = rd32(c, pad + PD_SLOT);
+    match phase {
+        // Stable (6) or busy (2): probe the controller id and mode.
+        1 => {
+            if state == 6 || state == 2 {
+                wr32(c, pad + PD_PRESSURE, 0);
+                wr32(c, pad + PD_ANALOG, 0);
+                wr32(c, pad + PD_ACTUATOR, 0);
+                let id = gcall(c, SCE_PAD_INFO_MODE, [port, slot, 1, 0])?;
+                if id != 0 {
+                    let ext = gcall(c, SCE_PAD_INFO_MODE, [port, slot, 2, 0])? as i32;
+                    if ext == 4 {
+                        // A digital DualShock: set the analog mode.
+                        wr32(c, pad + PD_PHASE, 2);
+                    } else if ext >= 5 {
+                        if ext == 7 {
+                            // An analog DualShock.
+                            wr32(c, pad + PD_ANALOG, 1);
                             wr32(c, pad + PD_PHASE, 2);
-                        } else if ext >= 5 {
-                            if ext == 7 {
-                                // An analog DualShock.
-                                wr32(c, pad + PD_ANALOG, 1);
-                                wr32(c, pad + PD_PHASE, 2);
-                            }
-                        } else if ext == 0 && id == 4 {
-                            // A plain digital pad: read it directly.
-                            wr32(c, pad + PD_PHASE, 0xa);
                         }
+                    } else if ext == 0 && id == 4 {
+                        // A plain digital pad: read it directly.
+                        wr32(c, pad + PD_PHASE, 0xa);
                     }
                 }
             }
-            // Lock analog mode (unless it is already set for an analog pad).
-            2 => {
-                let mut set_mode = true;
-                if rd32(c, pad + PD_ANALOG) != 0 && rd32(c, pad + PD_MODE_SET) != 0 {
-                    set_mode = false;
-                    wr32(c, pad + PD_PHASE, 4);
-                }
-                if set_mode {
-                    let r = gcall(c, SCE_PAD_SET_MAIN_MODE, [port, slot, 1, 3])?;
-                    if r == 1 {
-                        wr32(c, pad + PD_MODE_SET, r);
-                        wr32(c, pad + PD_PHASE, 3);
-                    }
-                }
+        }
+        // Lock analog mode (unless it is already set for an analog pad).
+        2 => {
+            let mut set_mode = true;
+            if rd32(c, pad + PD_ANALOG) != 0 && rd32(c, pad + PD_MODE_SET) != 0 {
+                set_mode = false;
+                wr32(c, pad + PD_PHASE, 4);
             }
-            // Wait for the mode change to finish.
-            3 => {
-                let r = gcall(c, SCE_PAD_GET_STATE, [port, slot])?;
-                if r != 5 {
-                    wr32(c, pad + PD_PHASE, 1);
-                }
-            }
-            // Pressure mode available?
-            4 => {
-                let r = gcall(c, SCE_PAD_INFO_PRESS_MODE, [port, slot])?;
-                wr32(c, pad + PD_PHASE, if r != 1 { 7 } else { 5 });
-            }
-            // Enter pressure mode.
-            5 => {
-                let r = gcall(c, SCE_PAD_ENTER_PRESS_MODE, [port, slot])?;
+            if set_mode {
+                let r = gcall(c, SCE_PAD_SET_MAIN_MODE, [port, slot, 1, 3])?;
                 if r == 1 {
-                    wr32(c, pad + PD_RETRY, 0);
-                    wr32(c, pad + PD_PHASE, 6);
+                    wr32(c, pad + PD_MODE_SET, r);
+                    wr32(c, pad + PD_PHASE, 3);
                 }
             }
-            // Wait for the request; five failures settle it (6: pressure mode on, 9: motors on).
-            6 | 9 => {
-                let req = gcall(c, SCE_PAD_GET_REQ_STATE, [port, slot])?;
-                if req == 1 {
-                    wr32(c, pad + PD_PHASE, 1);
-                    wr32(c, pad + PD_MODE_SET, 0);
-                } else if req != 0 {
-                    wr32(c, pad + PD_RETRY, 0);
-                } else {
-                    let tries = rd32(c, pad + PD_RETRY).wrapping_add(1);
-                    wr32(c, pad + PD_RETRY, tries);
-                    if (tries as i32) >= 5 {
-                        if phase == 6 {
-                            wr32(c, pad + PD_PRESSURE, 1);
-                            wr32(c, pad + PD_PHASE, 7);
-                        } else {
-                            wr32(c, pad + PD_ACTUATOR, 1);
-                            wr32(c, pad + PD_PHASE, 0xa);
-                        }
+        }
+        // Wait for the mode change to finish.
+        3 => {
+            let r = gcall(c, SCE_PAD_GET_STATE, [port, slot])?;
+            if r != 5 {
+                wr32(c, pad + PD_PHASE, 1);
+            }
+        }
+        // Pressure mode available?
+        4 => {
+            let r = gcall(c, SCE_PAD_INFO_PRESS_MODE, [port, slot])?;
+            wr32(c, pad + PD_PHASE, if r != 1 { 7 } else { 5 });
+        }
+        // Enter pressure mode.
+        5 => {
+            let r = gcall(c, SCE_PAD_ENTER_PRESS_MODE, [port, slot])?;
+            if r == 1 {
+                wr32(c, pad + PD_RETRY, 0);
+                wr32(c, pad + PD_PHASE, 6);
+            }
+        }
+        // Wait for the request; five failures settle it (6: pressure mode on, 9: motors on).
+        6 | 9 => {
+            let req = gcall(c, SCE_PAD_GET_REQ_STATE, [port, slot])?;
+            if req == 1 {
+                wr32(c, pad + PD_PHASE, 1);
+                wr32(c, pad + PD_MODE_SET, 0);
+            } else if req != 0 {
+                wr32(c, pad + PD_RETRY, 0);
+            } else {
+                let tries = rd32(c, pad + PD_RETRY).wrapping_add(1);
+                wr32(c, pad + PD_RETRY, tries);
+                if (tries as i32) >= 5 {
+                    if phase == 6 {
+                        wr32(c, pad + PD_PRESSURE, 1);
+                        wr32(c, pad + PD_PHASE, 7);
+                    } else {
+                        wr32(c, pad + PD_ACTUATOR, 1);
+                        wr32(c, pad + PD_PHASE, 0xa);
                     }
                 }
             }
-            // Motors present? Align them, else go reading.
-            7 => {
-                let r = gcall(c, SCE_PAD_INFO_ACT, [port, slot, u32::MAX, 0])?;
-                wr32(c, pad + PD_PHASE, if r == 0 { 0xa } else { 8 });
+        }
+        // Motors present? Align them, else go reading.
+        7 => {
+            let r = gcall(c, SCE_PAD_INFO_ACT, [port, slot, u32::MAX, 0])?;
+            wr32(c, pad + PD_PHASE, if r == 0 { 0xa } else { 8 });
+        }
+        8 => {
+            let gp = c.g[GP][0] as u32;
+            let r = gcall(
+                c,
+                SCE_PAD_SET_ACT_ALIGN,
+                [port, slot, gp.wrapping_add(PD_GP_ACT_ALIGN)],
+            )?;
+            if r == 1 {
+                wr32(c, pad + PD_RETRY, 0);
+                wr32(c, pad + PD_PHASE, 9);
             }
-            8 => {
-                let gp = c.g[GP][0] as u32;
-                let r = gcall(
-                    c,
-                    SCE_PAD_SET_ACT_ALIGN,
-                    [port, slot, gp.wrapping_add(PD_GP_ACT_ALIGN)],
-                )?;
-                if r == 1 {
-                    wr32(c, pad + PD_RETRY, 0);
-                    wr32(c, pad + PD_PHASE, 9);
-                }
-            }
-            // Read; a bad read or a non-zero status byte reprobes.
-            10 => {
+        }
+        // Read; a bad read or a non-zero status byte reprobes.
+        // The packet is lent to `scePadRead` (it fills it) and read once after it.
+        10 => {
+            let packet = lend(c, 0x80, |c, data| -> R<_> {
                 let len = gcall(c, SCE_PAD_READ, [port, slot, data])?;
-                let status = rd8(c, data);
-                read_ok = len != 0 && status == 0;
-                if !read_ok {
-                    wr32(c, pad + PD_MODE_SET, 0);
-                    wr32(c, pad + PD_PHASE, 1);
-                }
-            }
-            _ => {}
-        }
-        if read_ok {
-            result = PD_OUT_COUNT;
-            pad_fill(c, pad, out, data);
-        }
-        // While reading: send changed motor values.
-        if rd32(c, pad + PD_PHASE) == 0xa {
-            let act_small = rd32(c, pad + PD_ACT_SMALL);
-            let changed = act_small != rd32(c, pad + PD_LAST_SMALL)
-                || rd32(c, pad + PD_ACT_BIG) != rd32(c, pad + PD_LAST_BIG);
-            if changed {
-                let small = rd8(c, pad + PD_ACT_SMALL);
-                let big = rd8(c, pad + PD_ACT_BIG);
-                let big_word = rd32(c, pad + PD_ACT_BIG);
-                wr8(c, pad + PD_ACT_DIRECT, small);
-                wr8(c, pad + PD_ACT_DIRECT + 1, big);
-                wr32(c, pad + PD_LAST_SMALL, act_small);
-                wr32(c, pad + PD_LAST_BIG, big_word);
-                gcall(
-                    c,
-                    SCE_PAD_SET_ACT_DIRECT,
-                    [port, slot, pad.wrapping_add(PD_ACT_DIRECT), big_word],
-                )?;
+                let packet: [u8; PAD_PACKET] =
+                    std::array::from_fn(|i| rd8(c, data + i as u32) as u8);
+                Ok((len != 0 && packet[0] == 0).then_some(packet))
+            })?;
+            if let Some(packet) = packet {
+                result = PD_OUT_COUNT;
+                pad_fill(c, pad, out, &packet);
+            } else {
+                wr32(c, pad + PD_MODE_SET, 0);
+                wr32(c, pad + PD_PHASE, 1);
             }
         }
-        Ok(())
-    })?;
+        _ => {}
+    }
+    // While reading: send changed motor values.
+    if rd32(c, pad + PD_PHASE) == 0xa {
+        let act_small = rd32(c, pad + PD_ACT_SMALL);
+        let changed = act_small != rd32(c, pad + PD_LAST_SMALL)
+            || rd32(c, pad + PD_ACT_BIG) != rd32(c, pad + PD_LAST_BIG);
+        if changed {
+            let small = rd8(c, pad + PD_ACT_SMALL);
+            let big = rd8(c, pad + PD_ACT_BIG);
+            let big_word = rd32(c, pad + PD_ACT_BIG);
+            wr8(c, pad + PD_ACT_DIRECT, small);
+            wr8(c, pad + PD_ACT_DIRECT + 1, big);
+            wr32(c, pad + PD_LAST_SMALL, act_small);
+            wr32(c, pad + PD_LAST_BIG, big_word);
+            gcall(
+                c,
+                SCE_PAD_SET_ACT_DIRECT,
+                [port, slot, pad.wrapping_add(PD_ACT_DIRECT), big_word],
+            )?;
+        }
+    }
     Ok(result)
 }
 
@@ -2929,8 +2921,8 @@ fn emit_constant(c: &mut Cpu, p: u32, at: u32, dst: u32, code: u32, cap: i32) ->
 /// +n` (op 2) and give the temporary back, the `then` branch, `jmp +m` (op 3), the `else` branch;
 /// patch both offsets (16 bits, at `+2` of the jump).
 ///
-/// The condition's slot stays a guest stack word: the node emitter, still called by address,
-/// writes the condition's register through it. The branches' nodes are read where the old body
+/// The condition's slot is lent guest memory: the node emitter, still called by address, writes
+/// the condition's register through it. The branches' nodes are read where the old body
 /// read them (after the emitter calls before them).
 fn emit_conditional(
     c: &mut Cpu,
@@ -2941,70 +2933,71 @@ fn emit_conditional(
     cap: i32,
     modifier: u32,
 ) -> R<i32> {
-    framed(c, 0x10, |c, cond_slot| {
-        let mut code = code;
-        let mut cap = cap;
+    let mut code = code;
+    let mut cap = cap;
+    // The emitter fills the condition's slot; it is read once after the call.
+    let (n1, cond) = lend(c, 0x10, |c, cond_slot| -> R<_> {
         wr32(c, cond_slot, u32::MAX);
         let cond_node = node(c, at).a;
         c.g[T0][0] = sx(cap as u32);
         c.g[T1][0] = sx(modifier);
         let n1 = gcall(c, EMIT_NODE, [p, cond_node, cond_slot, code])? as i32;
-        if n1 < 0 {
-            return Ok(-1);
-        }
-        code = code.wrapping_add((n1 as u32) << 2);
-        cap = cap.wrapping_sub(n1);
-        if cap <= 0 {
-            return emit_fail(c, p, ERR_OUT_OF_SPACE);
-        }
-        // jz cond.
-        let jz = code;
-        let cond = rd32(c, cond_slot);
-        let word = op_word(c, jz);
-        set_op_word(
-            c,
-            jz,
-            (with_op(word, 2) & 0xffff_003f) | ((cond & 0x3ff) << 6),
-        );
-        if cond < 0x40 {
-            // Give the condition's temporary back to the pool.
-            emit_return_register(c, p, cond);
-        }
-        // The `then` branch after the jz.
-        cap = cap.wrapping_sub(1);
-        let then_node = node(c, at).b;
-        c.g[T0][0] = sx(cap as u32);
-        c.g[T1][0] = sx(modifier);
-        let n2 = gcall(c, EMIT_NODE, [p, then_node, dst, jz.wrapping_add(4)])? as i32;
-        if n2 < 0 {
-            return Ok(-1);
-        }
-        let skip = n2.wrapping_add(1);
-        if skip > 0xffff {
-            return emit_fail(c, p, MSG_EMIT_BRANCH);
-        }
-        set_op_half(c, jz.wrapping_add(2), skip as u16);
-        let jmp = jz.wrapping_add((n2 as u32) << 2).wrapping_add(4);
-        cap = cap.wrapping_sub(n2);
-        if cap <= 0 {
-            return emit_fail(c, p, ERR_OUT_OF_SPACE);
-        }
-        // jmp, then the `else` branch.
-        let word = op_word(c, jmp);
-        set_op_word(c, jmp, with_op(word, 3) & 0xffff_003f);
-        let else_node = node(c, at).c;
-        c.g[T0][0] = sx(cap.wrapping_sub(1) as u32);
-        c.g[T1][0] = sx(modifier);
-        let n3 = gcall(c, EMIT_NODE, [p, else_node, dst, jmp.wrapping_add(4)])? as i32;
-        if n3 < 0 {
-            return Ok(-1);
-        }
-        if n3 > 0xffff {
-            return emit_fail(c, p, MSG_EMIT_BRANCH);
-        }
-        set_op_half(c, jmp.wrapping_add(2), n3 as u16);
-        Ok(n1.wrapping_add(n2).wrapping_add(n3).wrapping_add(2))
-    })
+        Ok((n1, rd32(c, cond_slot)))
+    })?;
+    if n1 < 0 {
+        return Ok(-1);
+    }
+    code = code.wrapping_add((n1 as u32) << 2);
+    cap = cap.wrapping_sub(n1);
+    if cap <= 0 {
+        return emit_fail(c, p, ERR_OUT_OF_SPACE);
+    }
+    // jz cond.
+    let jz = code;
+    let word = op_word(c, jz);
+    set_op_word(
+        c,
+        jz,
+        (with_op(word, 2) & 0xffff_003f) | ((cond & 0x3ff) << 6),
+    );
+    if cond < 0x40 {
+        // Give the condition's temporary back to the pool.
+        emit_return_register(c, p, cond);
+    }
+    // The `then` branch after the jz.
+    cap = cap.wrapping_sub(1);
+    let then_node = node(c, at).b;
+    c.g[T0][0] = sx(cap as u32);
+    c.g[T1][0] = sx(modifier);
+    let n2 = gcall(c, EMIT_NODE, [p, then_node, dst, jz.wrapping_add(4)])? as i32;
+    if n2 < 0 {
+        return Ok(-1);
+    }
+    let skip = n2.wrapping_add(1);
+    if skip > 0xffff {
+        return emit_fail(c, p, MSG_EMIT_BRANCH);
+    }
+    set_op_half(c, jz.wrapping_add(2), skip as u16);
+    let jmp = jz.wrapping_add((n2 as u32) << 2).wrapping_add(4);
+    cap = cap.wrapping_sub(n2);
+    if cap <= 0 {
+        return emit_fail(c, p, ERR_OUT_OF_SPACE);
+    }
+    // jmp, then the `else` branch.
+    let word = op_word(c, jmp);
+    set_op_word(c, jmp, with_op(word, 3) & 0xffff_003f);
+    let else_node = node(c, at).c;
+    c.g[T0][0] = sx(cap.wrapping_sub(1) as u32);
+    c.g[T1][0] = sx(modifier);
+    let n3 = gcall(c, EMIT_NODE, [p, else_node, dst, jmp.wrapping_add(4)])? as i32;
+    if n3 < 0 {
+        return Ok(-1);
+    }
+    if n3 > 0xffff {
+        return emit_fail(c, p, MSG_EMIT_BRANCH);
+    }
+    set_op_half(c, jmp.wrapping_add(2), n3 as u16);
+    Ok(n1.wrapping_add(n2).wrapping_add(n3).wrapping_add(2))
 }
 
 // --- Adapters (second list). -----------------------------------------------------------------------
@@ -3144,8 +3137,7 @@ fn a_parse_statement(c: &mut Cpu) {
 // Same conventions as above. Every callee is a `gcall` by address (the old bodies call through
 // the call table): the typed bodies do not call each other. Where the old body left a stack
 // buffer for a register-level callee (`ProcessFile`'s stream and name, `Directive`'s word and
-// names, the emitters' operand slots) the typed one lays out the same buffer below `sp`
-// ([`framed`]). Not reproduced: cycle charges, event delivery on the loop back edges, the
+// names, the emitters' operand slots) the typed one lends the same buffer (`scratch::lend`). Not reproduced: cycle charges, event delivery on the loop back edges, the
 // callee-saved spills and the register garbage the old bodies left.
 
 /// `InputParser_ParseStatement`, `InputPreproc_ProcessFile`, `InputPreproc_ProcessText`,
@@ -3532,7 +3524,7 @@ fn emit_take_destination(c: &mut Cpu, p: u32, dst: u32) -> R<bool> {
 /// negative) and emit the word `op | dst << 6 | left << 12 | right << 22`. Returns the words
 /// written (the operands' and one more), -1 after an error or when no word is left.
 ///
-/// The node and the register pool are typed; the two result slots stay guest stack words (the
+/// The node and the register pool are typed; the two result slots are lent guest memory (the
 /// node emitter, still called by address, writes through them).
 #[allow(clippy::too_many_arguments)]
 pub fn input_parser_emit_binary_op(
@@ -3545,7 +3537,8 @@ pub fn input_parser_emit_binary_op(
     op: u32,
     modifier: u32,
 ) -> R<i32> {
-    framed(c, 0x10, |c, slots| {
+    // The two slots are lent to the emitter calls (they fill them) and read after both.
+    let emitted = lend(c, 0x10, |c, slots| -> R<_> {
         let (left, right) = (slots, slots.wrapping_add(4));
         wr32(c, left, u32::MAX);
         let lnode = node(c, at).a;
@@ -3553,7 +3546,7 @@ pub fn input_parser_emit_binary_op(
         c.g[T1][0] = sx(modifier);
         let n1 = gcall(c, EMIT_NODE, [p, lnode, left, code])? as i32;
         if n1 < 0 {
-            return Ok(-1);
+            return Ok(None);
         }
         let code2 = code.wrapping_add((n1 as u32) << 2);
         let cap2 = cap.wrapping_sub(n1);
@@ -3563,41 +3556,46 @@ pub fn input_parser_emit_binary_op(
         c.g[T1][0] = sx(modifier);
         let n2 = gcall(c, EMIT_NODE, [p, rnode, right, code2])? as i32;
         if n2 < 0 {
-            return Ok(-1);
+            return Ok(None);
         }
-        let code3 = code2.wrapping_add((n2 as u32) << 2);
-        let cap3 = cap2.wrapping_sub(n2);
-        let (lreg, rreg) = (rd32(c, left), rd32(c, right));
-        if rreg < 0x40 {
-            emit_return_register(c, p, rreg);
-        }
-        if lreg < 0x40 {
-            emit_return_register(c, p, lreg);
-        }
-        if !emit_take_destination(c, p, dst)? {
-            return Ok(-1);
-        }
-        if cap3 <= 0 {
-            gcall(c, PARSER_ERROR, [p, ERR_OUT_OF_SPACE])?;
-            return Ok(-1);
-        }
-        // One read-modify-write of the instruction word (the old body stored the opcode first;
-        // `dst` is a result slot, never a code word).
-        let word = (op_word(c, code3) & !0x3f) | (op & 0x3f);
-        let word = word & 0xffff_f03f;
-        let word = word | ((rd32(c, dst) & 0x3f) << 6);
-        let word = word & 0xffc0_0fff;
-        let word = word | ((lreg & 0x3ff) << 12);
-        let word = word & 0x003f_ffff;
-        set_op_word(c, code3, word | (rreg << 22));
-        Ok(n1.wrapping_add(n2).wrapping_add(1))
-    })
+        Ok(Some((n1, n2, rd32(c, left), rd32(c, right))))
+    })?;
+    let Some((n1, n2, lreg, rreg)) = emitted else {
+        return Ok(-1);
+    };
+    let code3 = code
+        .wrapping_add((n1 as u32) << 2)
+        .wrapping_add((n2 as u32) << 2);
+    let cap3 = cap.wrapping_sub(n1).wrapping_sub(n2);
+    if rreg < 0x40 {
+        emit_return_register(c, p, rreg);
+    }
+    if lreg < 0x40 {
+        emit_return_register(c, p, lreg);
+    }
+    if !emit_take_destination(c, p, dst)? {
+        return Ok(-1);
+    }
+    if cap3 <= 0 {
+        gcall(c, PARSER_ERROR, [p, ERR_OUT_OF_SPACE])?;
+        return Ok(-1);
+    }
+    // One read-modify-write of the instruction word (the old body stored the opcode first;
+    // `dst` is a result slot, never a code word).
+    let word = (op_word(c, code3) & !0x3f) | (op & 0x3f);
+    let word = word & 0xffff_f03f;
+    let word = word | ((rd32(c, dst) & 0x3f) << 6);
+    let word = word & 0xffc0_0fff;
+    let word = word | ((lreg & 0x3ff) << 12);
+    let word = word & 0x003f_ffff;
+    set_op_word(c, code3, word | (rreg << 22));
+    Ok(n1.wrapping_add(n2).wrapping_add(1))
 }
 
 /// `int InputParser_EmitUnaryOp(InputParser* p, ParseNode* node, int* dst, InputOp* code, int
 /// cap, int op, int modifier)` (0x3250d8): as the binary emitter for the one operand (`node+4`):
 /// the word is `op | dst << 6 | operand << 12`. Returns the words written, -1 after an error.
-/// The node and the register pool are typed; the operand's result slot stays a guest stack word.
+/// The node and the register pool are typed; the operand's result slot is lent guest memory.
 #[allow(clippy::too_many_arguments)]
 pub fn input_parser_emit_unary_op(
     c: &mut Cpu,
@@ -3609,37 +3607,38 @@ pub fn input_parser_emit_unary_op(
     op: u32,
     modifier: u32,
 ) -> R<i32> {
-    framed(c, 0x10, |c, slot| {
+    // The slot is lent to the emitter (it fills it) and read once after it.
+    let (n, reg) = lend(c, 0x10, |c, slot| -> R<_> {
         wr32(c, slot, u32::MAX);
         let operand = node(c, at).a;
         c.g[T0][0] = sx(cap as u32);
         c.g[T1][0] = sx(modifier);
         let n = gcall(c, EMIT_NODE, [p, operand, slot, code])? as i32;
-        if n < 0 {
-            return Ok(-1);
-        }
-        let code2 = code.wrapping_add((n as u32) << 2);
-        let cap2 = cap.wrapping_sub(n);
-        let reg = rd32(c, slot);
-        if reg < 0x40 {
-            emit_return_register(c, p, reg);
-        }
-        if !emit_take_destination(c, p, dst)? {
-            return Ok(-1);
-        }
-        if cap2 <= 0 {
-            gcall(c, PARSER_ERROR, [p, ERR_OUT_OF_SPACE])?;
-            return Ok(-1);
-        }
-        // One read-modify-write of the instruction word (as the binary emitter).
-        let word = (op_word(c, code2) & !0x3f) | (op & 0x3f);
-        let word = word & 0xffff_f03f;
-        let word = word | ((rd32(c, dst) & 0x3f) << 6);
-        let word = word & 0xffc0_0fff;
-        let word = word | ((reg & 0x3ff) << 12);
-        set_op_word(c, code2, word & 0x003f_ffff);
-        Ok(n.wrapping_add(1))
-    })
+        Ok((n, rd32(c, slot)))
+    })?;
+    if n < 0 {
+        return Ok(-1);
+    }
+    let code2 = code.wrapping_add((n as u32) << 2);
+    let cap2 = cap.wrapping_sub(n);
+    if reg < 0x40 {
+        emit_return_register(c, p, reg);
+    }
+    if !emit_take_destination(c, p, dst)? {
+        return Ok(-1);
+    }
+    if cap2 <= 0 {
+        gcall(c, PARSER_ERROR, [p, ERR_OUT_OF_SPACE])?;
+        return Ok(-1);
+    }
+    // One read-modify-write of the instruction word (as the binary emitter).
+    let word = (op_word(c, code2) & !0x3f) | (op & 0x3f);
+    let word = word & 0xffff_f03f;
+    let word = word | ((rd32(c, dst) & 0x3f) << 6);
+    let word = word & 0xffc0_0fff;
+    let word = word | ((reg & 0x3ff) << 12);
+    set_op_word(c, code2, word & 0x003f_ffff);
+    Ok(n.wrapping_add(1))
 }
 
 /// `void InputParser_ParseAll(InputParser* p)` (0x323098): the first token, then statements until
@@ -3728,7 +3727,7 @@ const PREPROC_DIRECTIVE: u32 = 0x0032_66e8;
 /// stream (`{base, size, cur, line = 1}`), read the first character, write the line marker,
 /// preprocess it line by line and free the loaded data.
 pub fn input_preproc_process_file(c: &mut Cpu, p: u32, path: u32, name: u32) -> R<()> {
-    framed(c, 0xb0, |c, buf| {
+    lend(c, 0xb0, |c, buf| {
         let stream = buf.wrapping_add(0xa0);
         gcall(c, SPRINTF, [buf, FMT_S_S, path, name])?;
         let data = gcall(c, EAFILE_LOAD, [buf, stream.wrapping_add(4), 0])?;
@@ -3767,10 +3766,10 @@ fn directive_skip(c: &mut Cpu, p: u32, cur: u32, path: u32, name: u32, msg: u32)
 /// marker of the including file (`path` + `name`) is written back. Anything else is reported
 /// and the line skipped; the end of the input right after `#` is reported without a skip.
 pub fn input_preproc_directive(c: &mut Cpu, p: u32, cur: u32, path: u32, fname: u32) -> R<()> {
-    framed(c, 0x150, |c, sp| {
-        let word = sp;
-        let name = sp.wrapping_add(0x10);
-        let marker = sp.wrapping_add(0xb0);
+    lend(c, 0x150, |c, buf| {
+        let word = buf;
+        let name = buf.wrapping_add(0x10);
+        let marker = buf.wrapping_add(0xb0);
         while pp_blank(rd32(c, p + PP_CHAR)) {
             gcall(c, PREPROC_NEXT_CHAR, [p, cur])?;
         }
@@ -3882,20 +3881,20 @@ pub fn input_preproc_run(c: &mut Cpu, p: u32, path: u32, size_out: u32) -> R<u32
     wr32(c, p + PP_CAP, 0x800);
     let work = gcall(c, OPERATOR_NEW_NAMED, [0x800, PP_TAG, 0, 0])?;
     wr32(c, p + PP_BUF, work);
-    framed(c, 0x100, |c, sp| {
-        let file = sp.wrapping_add(0x80);
+    lend(c, 0x100, |c, buf| -> R<()> {
+        let file = buf.wrapping_add(0x80);
         let slash = gcall(c, STRRCHR, [path, b'/' as u32])?;
         let after = slash.wrapping_add(1);
         if slash != 0 {
             let dir_len = after.wrapping_sub(path);
-            gcall(c, STRNCPY, [sp, path, dir_len])?;
-            c.sb(sp.wrapping_add(dir_len), 0);
+            gcall(c, STRNCPY, [buf, path, dir_len])?;
+            c.sb(buf.wrapping_add(dir_len), 0);
             gcall(c, STRCPY, [file, after])?;
         } else {
-            c.sb(sp, 0);
+            c.sb(buf, 0);
             gcall(c, STRCPY, [file, path])?;
         }
-        gcall(c, PREPROC_PROCESS_FILE, [p, sp, file])?;
+        gcall(c, PREPROC_PROCESS_FILE, [p, buf, file])?;
         Ok(())
     })?;
     let len = rd32(c, p + PP_LEN);

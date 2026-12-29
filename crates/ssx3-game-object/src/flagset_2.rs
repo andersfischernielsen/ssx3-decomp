@@ -7,11 +7,11 @@
 //! code that is still register-level stay `call_full` calls by address with whole 64-bit argument
 //! lanes (same-unit calls included), so the call logs match the generated bodies'.
 //!
-//! `Fence_Render` (0x0034d778) is typed here: its `0xd0`-byte frame lends the culling box at
-//! `frame+0`/`+0x10` and the hidden `0x40`-byte matrix the renderer's virtual slot 43 writes at
-//! `frame+0x20`, which is passed on in `a3` to the cull slot 93 (a `with_stack` buffer, the
-//! accepted bridge: typed code never reads it back). The render-state push and the fence model
-//! load check are the group renderer's helpers in `flagset`.
+//! `Fence_Render` (0x0034d778) is typed here: it lends (`scratch::lend`) `0x60` bytes for the
+//! culling box at `+0`/`+0x10` and the hidden `0x40`-byte matrix the renderer's virtual slot 43
+//! writes at `+0x20`, which is passed on in `a3` to the cull slot 93 (typed code never reads it
+//! back). The render-state push and the fence model load check are the group renderer's helpers in
+//! `flagset`.
 //!
 //! Floats: `AnimObject_BuildMatrices` scales each bone matrix's translation row with FPU `mul_s`
 //! on [`FpuF32`] (including the `w * 1.0f` lane) and multiplies the matrices with the VU0
@@ -22,12 +22,13 @@
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::flagset::{copy_render_state, with_stack};
+use crate::flagset::copy_render_state;
 use crate::ps2f::{FpuF32, VuF32, combine_rows};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::object_transform_access::node_intersect_matrix;
 
@@ -91,8 +92,9 @@ const CTX_SLOT_DRAW: u32 = 0x300;
 const HANDLER_VTABLE: u32 = 0x04;
 const HANDLER_DRAW_SLOT: u32 = 0x38;
 const RENDER_STATE_SIZE: u32 = 0x14;
-/// The old `Fence_Render` frame.
-const FENCE_RENDER_FRAME: u32 = 0xd0;
+/// The bytes `Fence_Render` lends to the cull: the box (`+0`, `+0x10`) and the view data slot 43
+/// writes (`+0x20..0x60`).
+const FENCE_CULL_BYTES: u32 = 0x60;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -270,7 +272,9 @@ pub fn fence_render(c: &mut Cpu, this_full: u64) -> R<u64> {
     }
     let ctx = rd32(c, gp.wrapping_add(GP_RENDER_CTX));
     let top_at = ctx.wrapping_add(CTX_STACK_TOP);
-    with_stack(c, FENCE_RENDER_FRAME, |c, frame| {
+    // The culling box (`+0`, `+0x10`) and the view data slot 43 writes (`+0x20`), lent to the
+    // two virtual calls.
+    let culled = lend(c, FENCE_CULL_BYTES, |c, frame| {
         let vt = rd32(c, ctx.wrapping_add(CTX_VTABLE));
         let model = rd32(c, this.wrapping_add(FENCE_MODEL));
         let cull_delta = c.lh(vt.wrapping_add(CTX_SLOT_CULL)) as u32;
@@ -301,7 +305,7 @@ pub fn fence_render(c: &mut Cpu, this_full: u64) -> R<u64> {
             ],
         )?;
         let cull_fn = rd32(c, vt.wrapping_add(CTX_SLOT_CULL + 4));
-        let culled = call_full(
+        call_full(
             c,
             cull_fn,
             [
@@ -314,55 +318,55 @@ pub fn fence_render(c: &mut Cpu, this_full: u64) -> R<u64> {
                 0,
                 0,
             ],
+        )
+    })?;
+    if culled == 1 {
+        return Ok(1);
+    }
+
+    // `*(top + 1) = *top; *++top` with the new state's blend word set to 5.
+    let top = rd32(c, top_at);
+    copy_render_state(c, top, top.wrapping_add(RENDER_STATE_SIZE));
+    let top = rd32(c, top_at);
+    wr32(c, top_at, top.wrapping_add(RENDER_STATE_SIZE));
+    let word = rd32(c, top.wrapping_add(0x18));
+    wr32(c, top.wrapping_add(0x18), (word & !0x7c) | 0x14);
+
+    let model = rd32(c, this.wrapping_add(FENCE_MODEL));
+    let handler = rd32(c, this.wrapping_add(FENCE_HANDLER));
+    let pos = model.wrapping_add(FMODEL_POS);
+    if handler != 0 {
+        let handler_vt = rd32(c, handler.wrapping_add(HANDLER_VTABLE));
+        let draw_arg = rd32(c, model.wrapping_add(FMODEL_DRAW_ARG));
+        let delta = c.lh(handler_vt.wrapping_add(HANDLER_DRAW_SLOT)) as u32;
+        let target = rd32(c, handler_vt.wrapping_add(HANDLER_DRAW_SLOT + 4));
+        call_full(
+            c,
+            target,
+            [
+                sx(handler.wrapping_add(delta)),
+                sx(pos),
+                sx(draw_arg),
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
         )?;
-        if culled == 1 {
-            return Ok(1);
-        }
-
-        // `*(top + 1) = *top; *++top` with the new state's blend word set to 5.
-        let top = rd32(c, top_at);
-        copy_render_state(c, top, top.wrapping_add(RENDER_STATE_SIZE));
-        let top = rd32(c, top_at);
-        wr32(c, top_at, top.wrapping_add(RENDER_STATE_SIZE));
-        let word = rd32(c, top.wrapping_add(0x18));
-        wr32(c, top.wrapping_add(0x18), (word & !0x7c) | 0x14);
-
-        let model = rd32(c, this.wrapping_add(FENCE_MODEL));
-        let handler = rd32(c, this.wrapping_add(FENCE_HANDLER));
-        let pos = model.wrapping_add(FMODEL_POS);
-        if handler != 0 {
-            let handler_vt = rd32(c, handler.wrapping_add(HANDLER_VTABLE));
-            let draw_arg = rd32(c, model.wrapping_add(FMODEL_DRAW_ARG));
-            let delta = c.lh(handler_vt.wrapping_add(HANDLER_DRAW_SLOT)) as u32;
-            let target = rd32(c, handler_vt.wrapping_add(HANDLER_DRAW_SLOT + 4));
-            call_full(
-                c,
-                target,
-                [
-                    sx(handler.wrapping_add(delta)),
-                    sx(pos),
-                    sx(draw_arg),
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-        } else {
-            let draw_vt = rd32(c, ctx.wrapping_add(CTX_VTABLE));
-            let delta = c.lh(draw_vt.wrapping_add(CTX_SLOT_DRAW)) as u32;
-            let target = rd32(c, draw_vt.wrapping_add(CTX_SLOT_DRAW + 4));
-            call_full(
-                c,
-                target,
-                [sx(ctx.wrapping_add(delta)), sx(model), 0, 0, 0, 0, 0, 0],
-            )?;
-        }
-        let popped = rd32(c, top_at).wrapping_sub(RENDER_STATE_SIZE);
-        wr32(c, top_at, popped);
-        Ok(sx(popped))
-    })
+    } else {
+        let draw_vt = rd32(c, ctx.wrapping_add(CTX_VTABLE));
+        let delta = c.lh(draw_vt.wrapping_add(CTX_SLOT_DRAW)) as u32;
+        let target = rd32(c, draw_vt.wrapping_add(CTX_SLOT_DRAW + 4));
+        call_full(
+            c,
+            target,
+            [sx(ctx.wrapping_add(delta)), sx(model), 0, 0, 0, 0, 0, 0],
+        )?;
+    }
+    let popped = rd32(c, top_at).wrapping_sub(RENDER_STATE_SIZE);
+    wr32(c, top_at, popped);
+    Ok(sx(popped))
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -743,6 +747,13 @@ mod tests {
         }
     }
 
+    /// A journaled register: a pointer into the stack window below the fixture's `sp` (the two
+    /// sides lay their lent buffers out differently there) is one token, as in the call log.
+    fn stack_token(v: u64) -> u64 {
+        let sp = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(sp.wrapping_sub(0x4000)..sp))
+    }
+
     fn fake_cull(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
             return fall_back(c, prev_cell(fake_cull), ssx3_ee::s11::f_0034b168__generated);
@@ -752,7 +763,7 @@ mod tests {
         c.bus.write32(CFG2_CULL_N, n + 1);
         let at = JOURNAL2 + 0x20 * (n % 8);
         for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
-            let v = c.g[r][0];
+            let v = stack_token(c.g[r][0]);
             c.bus.write64(at + 8 * i as u32, v);
         }
         // The box (`a1`, `a2` = `a1 + 0x10`) and the hidden matrix (`a3`).
@@ -771,7 +782,7 @@ mod tests {
         c.bus.write32(CFG2_DRAW_N, n + 1);
         let at = JOURNAL2 + 0x100 + 0x20 * (n % 8);
         for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
-            let v = c.g[r][0];
+            let v = stack_token(c.g[r][0]);
             c.bus.write64(at + 8 * i as u32, v);
         }
         c.g[V0][0] = 0;
@@ -879,6 +890,16 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            // The slot-43 fake writes no view data, so the cull fake logs the stale words: the
+            // old body's at its frame (`sp - 0xd0 + 0x20`), the typed side's in the buffer it
+            // lends (`sp - FENCE_CULL_BYTES`, aligned, `+ 0x20`). Give both the same words.
+            let sp = crate::difftest::SP;
+            let old_view = sp - 0xd0 + 0x20;
+            let new_view = (sp.wrapping_sub(FENCE_CULL_BYTES) & !0xf) + 0x20;
+            for k in 0..0x10u32 {
+                let w = c.bus.read32(old_view + 4 * k);
+                c.bus.write32(new_view + 4 * k, w);
+            }
         });
     }
 }

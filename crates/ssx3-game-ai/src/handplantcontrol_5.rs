@@ -25,11 +25,11 @@
 //! the probe), the roll's `asin` argument and angle, the wobble phase. Where the old body leaves
 //! a value there and calls on without setting it, the typed body leaves the register alone too.
 //!
-//! Buffers a register-level callee reads or fills keep the old frame's size (0x210) and offsets:
-//! the sine / cosine outputs (`sp+0x140`/`sp+0x144`), the hit record (`sp+0xc0`, filled by the
-//! probe, whose last word is the distance at `sp+0x148`), the force vector handed to the contact
-//! object's force method (`sp+0x40`) and the roll axis (`sp+0x60`). All other scratch of the old
-//! frame (the VU spill slots, the force and velocity copies) is Rust values.
+//! Buffers a register-level callee reads or fills are lent guest memory
+//! ([`ssx3_game_base::scratch::lend`]) for the time of their calls: the sine / cosine outputs,
+//! the hit record with the distance and the force vector handed to the contact object's force
+//! method, and the roll axis. All other scratch of the old frame (the VU spill slots, the force
+//! and velocity copies) is Rust values.
 //!
 //! Tick rate (as the old port did, at 60 Hz the stock bits): the grip steering's speed term is
 //! scaled by `hz / 60` before its limit, the heading-alignment share is compounded to the 60 Hz
@@ -46,12 +46,12 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
 use ssx3_game_base::race::surf_prop::SurfData;
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 use ssx3_game_base::vbase::vbase;
 
@@ -200,14 +200,11 @@ const O_OWNER: u32 = 0xc;
 const OWNER_VTABLE: u32 = 0xc;
 const VT_FORCE: u32 = 43;
 
-/// The frame of the old body and the buffers in it.
-const FRAME: u32 = 0x210;
-const SP_ACCEL: u32 = 0x40;
-const SP_AXIS: u32 = 0x60;
-const SP_HIT: u32 = 0xc0;
-const SP_SIN: u32 = 0x140;
-const SP_COS: u32 = 0x144;
-const SP_DISTANCE: u32 = 0x148;
+/// The lent probe block: the hit record (0x80 bytes), the distance after it (at the old frame's
+/// relative offset) and the force vector handed to the contact object's force method.
+const PROBE_BLOCK: u32 = 0xa0;
+const PB_DISTANCE: u32 = 0x88;
+const PB_ACCEL: u32 = 0x90;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -311,17 +308,6 @@ fn vcross(a: V4, b: V4) -> V4 {
         VuF32::msub(acc[2], b[0], a[1]),
         VuF32::ZERO,
     ]
-}
-
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
-/// and fill, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// An amount per 60 Hz tick as the amount per tick at the game's rate (`x * 60 / rate`); the
@@ -433,14 +419,8 @@ fn atan2(c: &mut Cpu, y: FpuF32, x: FpuF32) -> R<FpuF32> {
 
 /// `void RiderGroundState_Update(RiderGroundState* this)` (0x13d818).
 pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
-    framed(c, FRAME, |c, sp| update_body(c, gs, sp))
-}
-
-fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
-    let hit = sp + SP_HIT;
-    let accel_at = sp + SP_ACCEL;
 
     // --- Wind, then the clamp of the velocity to the rider's maximum speed. ---
     // The state's `_vb$6cRider` word, read once: nothing in the update changes it (the old body
@@ -533,14 +513,15 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     let degrees = lit(c, LIT_DEGREES);
     let lean_angle = ((FpuF32::from_f32(row.max_lean_angle) * blended) * degrees) * lean;
     c.f[12] = lean_angle.0;
-    gcall(c, SIN_COS, [sp + SP_SIN, sp + SP_COS])?;
+    let (sin, cos) = lend(c, 0x10, |c, at| {
+        gcall(c, SIN_COS, [at, at + 4])?;
+        Ok((FpuF32(rd32(c, at)), FpuF32(rd32(c, at + 4))))
+    })?;
 
     let gravity = FpuF32::from_f32(row.gravity);
     let side_and_lateral = side + lateral;
-    let cos = FpuF32(rd32(c, sp + SP_COS));
     let two_gravity = gravity + gravity;
     let up_part = vscale(lanes(read_rider(c, rider, |x| x.ground_normal)), vu(cos));
-    let sin = FpuF32(rd32(c, sp + SP_SIN));
     let tilt = n.min(two_gravity).div(cos);
     let front_part = vscale(lanes(read_rider(c, rider, |x| x.ground_side)), vu(sin));
     let tilted = vadd(up_part, front_part);
@@ -902,22 +883,26 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     }
 
     // --- The ground probe and the contact object's force method. ---
-    let found = c.lend_at(&[gs], |c| {
-        gcall(c, PROBE_GROUND, [gs, hit, sp + SP_DISTANCE])
-    })? != 0;
-    let mut lost = false;
-    if !found {
-        lost = read_rider(c, rider, |x| x.allow_natural_air as u32) == 0;
-    } else {
-        let object = rd32(c, hit + H_OBJECT);
-        if object != 0 {
-            let owner = rd32(c, object + O_OWNER);
-            if owner != 0 {
-                wrq(c, accel_at, accel);
-                gvcall(c, owner, OWNER_VTABLE, VT_FORCE, &[hit, accel_at])?;
+    // The hit record, the distance and the force vector are lent for the probe and the force
+    // method; the distance is read once the force method has run.
+    let (found, distance) = lend(c, PROBE_BLOCK, |c, hit| {
+        let found = c.lend_at(&[gs], |c| {
+            gcall(c, PROBE_GROUND, [gs, hit, hit + PB_DISTANCE])
+        })? != 0;
+        if found {
+            let object = rd32(c, hit + H_OBJECT);
+            if object != 0 {
+                let owner = rd32(c, object + O_OWNER);
+                if owner != 0 {
+                    let accel_at = hit + PB_ACCEL;
+                    wrq(c, accel_at, accel);
+                    gvcall(c, owner, OWNER_VTABLE, VT_FORCE, &[hit, accel_at])?;
+                }
             }
         }
-    }
+        Ok((found, rdf(c, hit + PB_DISTANCE)))
+    })?;
+    let lost = !found && read_rider(c, rider, |x| x.allow_natural_air as u32) == 0;
 
     // --- On most surfaces the velocity loses part of its normal component. ---
     let surface = read_rider(c, rider, |x| x.surface_type as u32);
@@ -958,7 +943,6 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
     }
 
     // --- Close to the ground: the board rolls to lie along it. ---
-    let distance = rdf(c, sp + SP_DISTANCE);
     if distance.lt(fc(5.0)) {
         let normal = lanes(read_rider(c, rider, |x| x.ground_normal));
         let half = FpuF32(normal[2].0) * fc(0.5);
@@ -969,13 +953,15 @@ fn update_body(c: &mut Cpu, gs: u32, sp: u32) -> R<()> {
         let length = fp(vlength(axis));
         if lit(c, LIT_ROLL_EPSILON).lt(length) {
             let axis = vdivide(axis, length);
-            wrq(c, sp + SP_AXIS, axis);
             c.f[12] = length.min(one).0;
             gcall(c, MATH_ASIN, [])?;
             let angle = FpuF32(c.f[0]);
             let roll = ((-angle) * lit(c, LIT_ROLL_STEP)) * FpuF32::from_f32(row.turn_adjust_rate);
             c.f[12] = roll.0;
-            gcall(c, ROTATE_AROUND_AXIS, [rider, sp + SP_AXIS])?;
+            lend(c, 0x10, |c, at| {
+                wrq(c, at, axis);
+                gcall(c, ROTATE_AROUND_AXIS, [rider, at])
+            })?;
         }
     }
 
@@ -1060,6 +1046,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 
 #[cfg(test)]
 mod tests {
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const TABLE_SURFACES: u32 = 0x44;

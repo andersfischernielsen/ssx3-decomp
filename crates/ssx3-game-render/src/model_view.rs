@@ -4,9 +4,8 @@ use crate::abi;
 use crate::call::{Flow, Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
-use crate::scratchpad::with_stack;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0, V1};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 
 const MANAGER_VTABLE: u32 = 0x10d8;
@@ -20,6 +19,16 @@ const UPDATE_VIEW_MATRICES: u32 = 0x0037_d968;
 const AFTER_DRAW: u32 = 0x0036_9ce8;
 const AFTER_ENSURE: u32 = 0x0039_53d8;
 const AFTER_UPDATE: u32 = 0x0039_56cc;
+
+/// Run a body that calls out (each call sets `ra`), then return to the caller unless a callee
+/// unwound. No guest stack: nothing the body or its callees read lives there.
+fn call_and_return(c: &mut Cpu, run: impl FnOnce(&mut Cpu) -> Flow) {
+    let ra = abi::reg(c, RA);
+    if run(c).is_ok() {
+        abi::set_reg(c, RA, ra);
+        abi::ret(c);
+    }
+}
 
 fn draw_model_simple(c: &mut Cpu, manager: u64, model: u64, x: u64, y: u64, flags: u64) -> Flow {
     let table = Addr(manager as u32).off(MANAGER_VTABLE).lw(c);
@@ -48,9 +57,7 @@ fn a_draw_model_simple(c: &mut Cpu) {
     let x = abi::arg64(c, 2);
     let y = abi::arg64(c, 3);
     let flags = abi::arg64(c, 4);
-    with_stack(c, 0x10, |c| {
-        draw_model_simple(c, manager, model, x, y, flags)
-    });
+    call_and_return(c, |c| draw_model_simple(c, manager, model, x, y, flags));
 }
 
 /// One matrix row as raw float words (x, y, z, w).
@@ -88,7 +95,7 @@ fn get_world_to_clip_matrix(c: &mut Cpu, out: Addr, manager: u64) -> Flow {
 fn a_get_world_to_clip_matrix(c: &mut Cpu) {
     let out = abi::arg64(c, 0);
     let manager = abi::arg64(c, 1);
-    with_stack(c, 0x30, |c| {
+    call_and_return(c, |c| {
         get_world_to_clip_matrix(c, Addr(out as u32), manager)?;
         abi::set_reg(c, V0, out);
         Ok(())
@@ -107,7 +114,7 @@ fn ensure_view_matrices(c: &mut Cpu, manager: Addr) -> Flow {
 
 fn a_ensure_view_matrices(c: &mut Cpu) {
     let manager = Addr(abi::arg(c, 0));
-    with_stack(c, 0x10, |c| ensure_view_matrices(c, manager));
+    call_and_return(c, |c| ensure_view_matrices(c, manager));
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -133,7 +140,7 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, SP as STACK, elf_image, fakes, fill, put_vec};
     use crate::ssx3_ee::{s12, s13};
-    use ssx3_ee_rt::cpu::reg::{A1, RA, SP};
+    use ssx3_ee_rt::cpu::reg::{A1, SP};
     use ssx3_ee_rt::vu0::Src;
     use std::ptr::addr_of_mut;
 
@@ -171,15 +178,20 @@ mod tests {
         let caller = abi::r32(c, RA);
         entry(c);
         assert_eq!(c.bus.read32(CALLS), calls);
+        let unwound = calls == 1 && stop != 0;
         assert_eq!(
             c.pc,
-            if calls == 1 && stop != 0 {
+            if unwound {
                 0xdead_0000 + 16 * stop
             } else {
                 caller
             }
         );
+        // After an unwind the old body leaves its frame open; the typed side opens none.
         for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
+            if reg == SP && unwound {
+                continue;
+            }
             c.bus.write128(RESULT + 16 * i as u32, abi::gpr128(c, reg));
         }
         c.bus.write32(RESULT + 0x40, c.pc);
@@ -197,11 +209,12 @@ mod tests {
     }
 
     // Each wrapper has just one call. Exit either before the callee's
-    // writes or after it has changed its inputs and return registers.
-    fn enter(c: &mut Cpu, target: u32, resume: u32, frame: u32) -> bool {
+    // writes or after it has changed its inputs and return registers. `sp` is not logged: the
+    // old bodies call from inside their frame, the typed ones from the caller's `sp`.
+    fn enter(c: &mut Cpu, target: u32, resume: u32) -> bool {
         assert_eq!(c.pc, target);
         assert_eq!(abi::reg(c, RA), u64::from(resume));
-        assert_eq!(abi::reg(c, SP), u64::from(STACK - frame));
+        assert!(abi::r32(c, SP) <= STACK);
         assert_eq!(c.bus.read32(CALLS), 0);
         c.bus.write32(CALLS, 1);
         for i in 0..8 {
@@ -210,7 +223,7 @@ mod tests {
         for i in 0..4 {
             c.bus.write32(LOG + 0x40 + 4 * i as u32, c.f[12 + i]);
         }
-        for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
+        for (i, reg) in [V0, V1, RA].into_iter().enumerate() {
             c.bus
                 .write128(LOG + 0x50 + 16 * i as u32, abi::gpr128(c, reg));
         }
@@ -242,7 +255,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(c, fakes::prev_cell(fake_draw), s12::f_0037e238__generated);
         }
-        if enter(c, 0x0037_e238, 0x0036_9ce8, 0x10) {
+        if enter(c, 0x0037_e238, 0x0036_9ce8) {
             let transform = abi::arg(c, 3);
             c.bus.write32(transform, 0x6789_abcd);
             finish(c);
@@ -297,7 +310,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(c, fakes::prev_cell(fake_ensure), s13::f_003956b0__generated);
         }
-        if enter(c, 0x0039_56b0, 0x0039_53d8, 0x30) {
+        if enter(c, 0x0039_56b0, 0x0039_53d8) {
             let matrix = abi::arg(c, 0) + 0x58a0;
             for i in 0..16 {
                 let at = matrix + 4 * i;
@@ -344,7 +357,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(c, fakes::prev_cell(fake_update), s12::f_0037d968__generated);
         }
-        if enter(c, 0x0037_d968, 0x0039_56cc, 0x10) {
+        if enter(c, 0x0037_d968, 0x0039_56cc) {
             let manager = abi::arg(c, 0);
             c.bus.write32(manager + 0x6b90, 0x1234_9876);
             finish(c);

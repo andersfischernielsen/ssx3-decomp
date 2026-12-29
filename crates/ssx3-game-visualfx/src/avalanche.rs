@@ -7,8 +7,8 @@
 //! guest RAM at their real addresses and layouts, reached through named offsets and constants.
 //! Calls into code that is still register-level stay whole-64-bit `call_full` calls by address
 //! (same-unit calls included), so the call logs match the generated bodies'. The spawn-position
-//! copy of `Avalanche_UpdateActive` is a body-filled, one-call `with_stack` bridge (the old
-//! `sp+0x10` buffer, 16 bytes handed to the audio stub). The VU0 vector work of
+//! copy of `Avalanche_UpdateActive` is a body-filled, one-call lent buffer
+//! ([`ssx3_game_base::scratch::lend`], 16 bytes handed to the audio stub). The VU0 vector work of
 //! `Avalanche_ClampVector` and `Avalanche_GetObjectMatrix` runs on the machine's VU0 in the old
 //! instruction order; only the stale non-x lanes of VF3 left by the old `qmtc2` scratch move
 //! (`mfc1` of a scale/limit) are not reproduced. Floats use `FpuF32` in the old FPU operation
@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -170,18 +171,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// A one-call stack buffer bridge: `bytes` below `sp` (16-byte aligned), restored afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// An amount per 60 Hz tick as the amount per tick at the game's rate (exact at 60).
@@ -580,7 +569,7 @@ fn spawn_key(c: &mut Cpu, this: u32, cursor: u32) -> R<()> {
     let key3 = now_def.wrapping_add(shift);
     let obj3 = c.lw(key3.wrapping_add(KEY_OBJECT));
     let quad = c.bus.read128((obj3 as u32).wrapping_add(OBJECT_SOUND_POS));
-    with_stack(c, 0x20, |c, base| -> R<()> {
+    lend(c, 0x10, |c, base| -> R<()> {
         c.bus.write128(base, quad);
         call_full(
             c,

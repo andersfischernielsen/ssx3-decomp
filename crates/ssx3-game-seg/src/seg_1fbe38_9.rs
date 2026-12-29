@@ -9,9 +9,9 @@
 //! through the named offsets below. Calls into code that is still register-level stay `call_full`
 //! calls by address with whole 64-bit argument lanes (same-unit calls included), so the call logs
 //! match the generated bodies'. The bind-block parameter loop has its default block in a Rust
-//! `[u32; 3]` value; `MEM_copy` is still called with a stack scratch destination for the call log,
-//! but the typed body reads the source words directly and does not read callee-written stack
-//! scratch.
+//! `[u32; 3]` value; `MEM_copy` is still called with a lent guest buffer (`scratch::lend`) as its
+//! destination for the call log, but the typed body reads the source words directly and does not
+//! read callee-written guest scratch.
 //!
 //! Floats: the bind block's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`),
 //! matching the old bits. Not reproduced on purpose: cycle charges, guest stack frames and saved
@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::read_wscript_man;
 
@@ -219,19 +220,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -306,24 +294,16 @@ fn fill_block(c: &mut Cpu, gp: u32, b: &BindBlock, block: &mut [u32; 3], count: 
 }
 
 /// The shared prologue of a bind block: initialise the default record, read its words, call
-/// `MEM_copy(dst, src, len)` with the old frame's `frame+0x10` scratch destination, and fill the
+/// `MEM_copy(dst, src, len)` with a lent guest buffer of `len` bytes as `dst`, and fill the
 /// block from the argument list.
-fn prepare_bind_block(
-    c: &mut Cpu,
-    gp: u32,
-    b: &BindBlock,
-    count: u64,
-    params: u64,
-    frame: u32,
-) -> R<[u32; 3]> {
+fn prepare_bind_block(c: &mut Cpu, gp: u32, b: &BindBlock, count: u64, params: u64) -> R<[u32; 3]> {
     let src = init_bind_block(c, gp, b);
     let mut block = [0u32; 3];
     for i in 0..b.words {
         block[i] = rd32(c, src.wrapping_add(4 * i as u32));
     }
-    let dst = frame.wrapping_add(0x10);
     let len = 4 * b.words as u32;
-    gcall(c, MEM_COPY, &[dst, src, len][..])?;
+    lend(c, len, |c, dst| gcall(c, MEM_COPY, &[dst, src, len][..]))?;
     fill_block(c, gp, b, &mut block, count, params);
     Ok(block)
 }
@@ -370,11 +350,9 @@ fn store_int_result(c: &mut Cpu, self_full: u64, value: u64) -> R<()> {
 pub fn wscript_fn_nop_1440(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let _block = prepare_bind_block(c, gp, &NOP_1440, count, params, frame)?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    let _block = prepare_bind_block(c, gp, &NOP_1440, count, params)?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_GetCollectedCount (0x301560). ---------------------------------------------------
@@ -389,23 +367,21 @@ pub fn wscript_fn_get_collected_count(
     params: u64,
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, &GET_COLLECTED_COUNT, count, params, frame)?;
-        let id = block[0];
-        let value = if id == 0xffff_ffff {
-            0
-        } else {
-            let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-            let collected = call_full(
-                c,
-                WSCRIPT_MAN_GET_COLLECTED_COUNT,
-                [sx(manager), sx(id), 0, 0, 0, 0, 0, 0],
-            )?;
-            collected as u32
-        };
-        store_int_result(c, self_full, value as u64)?;
-        Ok(self_full)
-    })
+    let block = prepare_bind_block(c, gp, &GET_COLLECTED_COUNT, count, params)?;
+    let id = block[0];
+    let value = if id == 0xffff_ffff {
+        0
+    } else {
+        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+        let collected = call_full(
+            c,
+            WSCRIPT_MAN_GET_COLLECTED_COUNT,
+            [sx(manager), sx(id), 0, 0, 0, 0, 0, 0],
+        )?;
+        collected as u32
+    };
+    store_int_result(c, self_full, value as u64)?;
+    Ok(self_full)
 }
 
 // --- WScriptFn_GetObjectSlot31 (0x301830). -----------------------------------------------------
@@ -421,27 +397,25 @@ pub fn wscript_fn_get_object_slot31(
     params: u64,
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, &GET_OBJECT_SLOT31, count, params, frame)?;
-        let object = lookup_instance(c, gp, block[0]);
-        let value = if object == 0 {
+    let block = prepare_bind_block(c, gp, &GET_OBJECT_SLOT31, count, params)?;
+    let object = lookup_instance(c, gp, block[0]);
+    let value = if object == 0 {
+        0
+    } else {
+        let active = rd32(c, object.wrapping_add(INSTANCE_ACTIVE_NODE));
+        if active == 0 {
             0
         } else {
-            let active = rd32(c, object.wrapping_add(INSTANCE_ACTIVE_NODE));
-            if active == 0 {
-                0
-            } else {
-                let vt = rd32(c, active.wrapping_add(NODE_VTABLE));
-                let delta = c.lh(vt.wrapping_add(NODE_ANIM_DIR_DELTA)) as u32;
-                let target = rd32(c, vt.wrapping_add(NODE_ANIM_DIR_FN));
-                let this = sx(active.wrapping_add(delta));
-                let result = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])?;
-                result as u32
-            }
-        };
-        store_int_result(c, self_full, value as u64)?;
-        Ok(self_full)
-    })
+            let vt = rd32(c, active.wrapping_add(NODE_VTABLE));
+            let delta = c.lh(vt.wrapping_add(NODE_ANIM_DIR_DELTA)) as u32;
+            let target = rd32(c, vt.wrapping_add(NODE_ANIM_DIR_FN));
+            let this = sx(active.wrapping_add(delta));
+            let result = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])?;
+            result as u32
+        }
+    };
+    store_int_result(c, self_full, value as u64)?;
+    Ok(self_full)
 }
 
 // --- WScriptFn_JumpToTask / WScriptFn_GotoTask (0x301b88 / 0x301c80). --------------------------
@@ -457,13 +431,11 @@ fn task_body(
     params: u64,
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, b, count, params, frame)?;
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        call_full(c, man_fn, [sx(manager), sx(block[0]), 0, 0, 0, 0, 0, 0])?;
-        store_int_result(c, self_full, 0)?;
-        Ok(self_full)
-    })
+    let block = prepare_bind_block(c, gp, b, count, params)?;
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    call_full(c, man_fn, [sx(manager), sx(block[0]), 0, 0, 0, 0, 0, 0])?;
+    store_int_result(c, self_full, 0)?;
+    Ok(self_full)
 }
 
 /// `Result* WScriptFn_JumpToTask(Result* self, int n, Arg* params)` (0x301b88): bind the task id
@@ -505,32 +477,30 @@ pub fn wscript_fn_has_rider_visited(
     params: u64,
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, &HAS_RIDER_VISITED, count, params, frame)?;
-        let instance = lookup_instance(c, gp, block[0]);
-        let mut hit = false;
-        if instance != 0 {
-            let app = rd32(c, gp.wrapping_sub(GP_APP));
-            let game = rd32(c, app.wrapping_add(APP_GAME));
-            let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-            let being = read_wscript_man(c, manager, |m| m.being) as u32;
-            let ai = game_ai(c, game);
-            let rider = ai_rider(c, ai, being);
-            let vt = rd32(c, rider.wrapping_add(RIDER_BEING));
-            let this_base = if rider == 0 {
-                sx(RIDER_BEING)
-            } else {
-                sx(rider.wrapping_add(RIDER_BEING))
-            };
-            let delta = c.lh(vt.wrapping_add(BEING_SLOT_DELTA)) as u32;
-            let target = rd32(c, vt.wrapping_add(BEING_SLOT_FN));
-            let this = sx((this_base as u32).wrapping_add(delta));
-            let result = call_full(c, target, [this, sx(instance), sx(delta), 0, 0, 0, 0, 0])?;
-            hit = result != 0;
-        }
-        store_int_result(c, self_full, hit as u64)?;
-        Ok(self_full)
-    })
+    let block = prepare_bind_block(c, gp, &HAS_RIDER_VISITED, count, params)?;
+    let instance = lookup_instance(c, gp, block[0]);
+    let mut hit = false;
+    if instance != 0 {
+        let app = rd32(c, gp.wrapping_sub(GP_APP));
+        let game = rd32(c, app.wrapping_add(APP_GAME));
+        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+        let being = read_wscript_man(c, manager, |m| m.being) as u32;
+        let ai = game_ai(c, game);
+        let rider = ai_rider(c, ai, being);
+        let vt = rd32(c, rider.wrapping_add(RIDER_BEING));
+        let this_base = if rider == 0 {
+            sx(RIDER_BEING)
+        } else {
+            sx(rider.wrapping_add(RIDER_BEING))
+        };
+        let delta = c.lh(vt.wrapping_add(BEING_SLOT_DELTA)) as u32;
+        let target = rd32(c, vt.wrapping_add(BEING_SLOT_FN));
+        let this = sx((this_base as u32).wrapping_add(delta));
+        let result = call_full(c, target, [this, sx(instance), sx(delta), 0, 0, 0, 0, 0])?;
+        hit = result != 0;
+    }
+    store_int_result(c, self_full, hit as u64)?;
+    Ok(self_full)
 }
 
 // --- WScriptFn_Nop_1f48 (0x301f48). ------------------------------------------------------------
@@ -541,16 +511,14 @@ pub fn wscript_fn_has_rider_visited(
 pub fn wscript_fn_nop_1f48(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, &NOP_1F48, count, params, frame)?;
-        call_full(
-            c,
-            WSCRIPT_FN_SET_GAME_PATH,
-            [sx(block[0]), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    let block = prepare_bind_block(c, gp, &NOP_1F48, count, params)?;
+    call_full(
+        c,
+        WSCRIPT_FN_SET_GAME_PATH,
+        [sx(block[0]), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_IsGameMode / WScriptFn_IsEvent (0x302680 / 0x302870). ---------------------------
@@ -566,12 +534,10 @@ fn bind_match_body(
     params: u64,
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, b, count, params, frame)?;
-        let result = call_full(c, matches, [sx(block[0]), 0, 0, 0, 0, 0, 0, 0])?;
-        store_int_result(c, self_full, result)?;
-        Ok(self_full)
-    })
+    let block = prepare_bind_block(c, gp, b, count, params)?;
+    let result = call_full(c, matches, [sx(block[0]), 0, 0, 0, 0, 0, 0, 0])?;
+    store_int_result(c, self_full, result)?;
+    Ok(self_full)
 }
 
 /// `Result* WScriptFn_IsGameMode(Result* self, int n, Arg* params)` (0x302680): bind the id
@@ -609,17 +575,15 @@ pub fn wscript_fn_is_event(c: &mut Cpu, self_full: u64, count: u64, params: u64)
 pub fn wscript_fn_process_command(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, &PROCESS_COMMAND, count, params, frame)?;
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        call_full(
-            c,
-            WSCRIPT_MAN_PROCESS_COMMAND,
-            [sx(manager), sx(block[0]), sx(block[1]), 0, 0, 0, 0, 0],
-        )?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    let block = prepare_bind_block(c, gp, &PROCESS_COMMAND, count, params)?;
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    call_full(
+        c,
+        WSCRIPT_MAN_PROCESS_COMMAND,
+        [sx(manager), sx(block[0]), sx(block[1]), 0, 0, 0, 0, 0],
+    )?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

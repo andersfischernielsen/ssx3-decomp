@@ -10,34 +10,33 @@
 //! where the old bodies forward them, and the callee's whole 64-bit `v0` kept where the old body
 //! keeps it.
 //!
-//! Stack scratch:
-//! - `ProtoPingResponse`, `LobbyApi_SortLists`, `LobbyApi_FlushRequests` and the held functions
-//!   allocate a scratch frame of the old size because they pass stack arguments / an outgoing
-//!   event record / a discarded out buffer. The event record of `LobbyApi_SortLists` is filled by
-//!   typed code and lent to one callback; the discarded out buffer of `LobbyApi_FlushRequests` is
-//!   lent to each `LobbyApi_PopRequest` call and never read back or passed on.
-//! - `ProtoPingResponse` stages its 16-byte reply header in its frame with the old unaligned
-//!   word helpers and re-reads the ping's reply pointer between stores, preserving aliasing.
+//! Guest memory is lent (`scratch::lend`) only to the call that reads it: the two stack words of
+//! `DirtyRpc_Call` in `ProtoPingResponse`, the event record of `LobbyApi_SortLists` (filled by
+//! typed code for one callback) and the discarded out record of `LobbyApi_FlushRequests` (lent to
+//! each `LobbyApi_PopRequest` call and never read back or passed on). `ProtoPingResponse` keeps
+//! its reply's first header word in Rust and re-reads the ping's reply pointer between the header
+//! words, preserving aliasing.
 //!
 //! - `NetGameUtilQuery` (0x003e72a0): a `gmut`/`quer` request to the game finder; the request
-//!   record and the answer word are in its frame.
+//!   lends its record and answer word.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves
-//! (apart from the scratch frames and stack arguments above), event delivery timing (native code
+//! (apart from the lent memory above), event delivery timing (native code
 //! charges no cycles; structured loop checks remain at the old heads), stale argument registers
 //! left for callees that ignore them, and the dead `v0` leftovers of void functions apart from
 //! the live values matched below. Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::debug_print;
-use crate::buddyapi_4::{ANSWER, Request};
+use crate::buddyapi_4::Request;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::write_text;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -128,19 +127,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `size` bytes below `sp`, restoring `sp` on success only (the
-/// old prologue/epilogue pair leaves the frame down when a callee unwinds).
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// The old `lwl`/`lwr`/`swl`/`swr` pair at `addr`, returning the 32-bit word.
 fn load_word_unaligned(c: &mut Cpu, addr: u32) -> u32 {
     c.lwl(T0, addr.wrapping_add(3));
@@ -176,15 +162,13 @@ fn store_qword_unaligned(c: &mut Cpu, addr: u32, value: u64) {
 pub fn net_game_util_query(c: &mut Cpu, ctx: u64, name: u64, a: u64, b: u64) -> R<u64> {
     const MODULE: &[u8; 4] = b"gmut";
     const TEXT: u64 = u64::MAX;
-    request_frame(c, 0x80, |c, sp| {
-        let name = if name != 0 {
-            name
-        } else {
-            sx(DEFAULT_QUERY_NAME)
-        };
-        let args = [5, ctx, 0, name, TEXT, a, b];
-        Request::new(c, sp, MODULE, b"quer").ask(c, sp + ANSWER, args)
-    })
+    let name = if name != 0 {
+        name
+    } else {
+        sx(DEFAULT_QUERY_NAME)
+    };
+    let args = [5, ctx, 0, name, TEXT, a, b];
+    Request::new(c, MODULE, b"quer").ask(c, args)
 }
 
 // --- ProtoPingCreate, ProtoPingDestroy, ProtoPingRequest. --------------------------------------
@@ -195,35 +179,29 @@ pub fn proto_ping_create(c: &mut Cpu) -> R<u64> {
     const PING_SIZE: u64 = 0x854;
     /// The replies' buffer behind the pinger starts on a cache line.
     const PING_REPLIES: u32 = 0x14;
-    request_frame(c, 0x40, |c, sp| {
-        let ping = call_wide(c, NET_RPC_ALLOC, [PING_SIZE])?;
-        call_wide(c, MEMSET, [ping, 0, PING_SIZE])?;
-        let at = ping as u32;
-        let replies = at.wrapping_add(PING_REPLIES + 0x3f) & !0x3f;
-        c.sw(at.wrapping_add(PING_BUFFER), sx(replies));
-        let handle = at.wrapping_add(PING_HANDLE);
-        Request::new(c, sp, PING_MODULE, b"crea").send(c, handle, [1, 0, 0, 0, 0, 0, 0])?;
-        Ok(ping)
-    })
+    let ping = call_wide(c, NET_RPC_ALLOC, [PING_SIZE])?;
+    call_wide(c, MEMSET, [ping, 0, PING_SIZE])?;
+    let at = ping as u32;
+    let replies = at.wrapping_add(PING_REPLIES + 0x3f) & !0x3f;
+    c.sw(at.wrapping_add(PING_BUFFER), sx(replies));
+    let handle = at.wrapping_add(PING_HANDLE);
+    Request::new(c, PING_MODULE, b"crea").send(c, handle, [1, 0, 0, 0, 0, 0, 0])?;
+    Ok(ping)
 }
 
 /// `void ProtoPingDestroy(ProtoPing* ping)` (0x3e73e0). What the release leaves in `v0` stays.
 pub fn proto_ping_destroy(c: &mut Cpu, ping: u64) -> R<u64> {
-    request_frame(c, 0x40, |c, sp| {
-        let handle = c.lw((ping as u32).wrapping_add(PING_HANDLE));
-        Request::new(c, sp, PING_MODULE, b"dest").send(c, 0, [0, handle, 0, 0, 0, 0, 0])?;
-        call_wide(c, NET_RPC_FREE, [ping])
-    })
+    let handle = c.lw((ping as u32).wrapping_add(PING_HANDLE));
+    Request::new(c, PING_MODULE, b"dest").send(c, 0, [0, handle, 0, 0, 0, 0, 0])?;
+    call_wide(c, NET_RPC_FREE, [ping])
 }
 
 /// `int ProtoPingRequest(ProtoPing* ping, int address, const void* data, int size)` (0x3e7450):
 /// ping `address` with this data; returns the sequence number that the reply will have.
 pub fn proto_ping_request(c: &mut Cpu, ping: u32, address: u64, data: u64, size: u64) -> R<u64> {
-    request_frame(c, 0x80, |c, sp| {
-        let handle = c.lw(ping.wrapping_add(PING_HANDLE));
-        let args = [1, handle, address, data, size, 0, 0];
-        Request::new(c, sp, PING_MODULE, b"requ").ask(c, sp + ANSWER, args)
-    })
+    let handle = c.lw(ping.wrapping_add(PING_HANDLE));
+    let args = [1, handle, address, data, size, 0, 0];
+    Request::new(c, PING_MODULE, b"requ").ask(c, args)
 }
 
 // --- ProtoPingResponse (0x003e7500). -----------------------------------------------------------
@@ -339,75 +317,75 @@ pub fn proto_ping_reply(c: &mut Cpu, ping: u32, cap: i64) -> R<(u64, Option<Ping
 /// result word and whether a reply was taken.
 fn take_ping_reply(c: &mut Cpu, ping: u32, to: &mut dyn ReplyTaker) -> R<(u64, bool)> {
     let mut took = false;
-    let word = with_frame(c, 0x50, |c, frame| {
-        c.sw(frame.wrapping_add(0x10), 0);
-        let count = c.lw(ping.wrapping_add(PING_COUNT)) as i64;
-        // The original copied the text of a shorter reply with a negative length.
-        if count >= PING_HEAD {
-            let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
-            let word = load_word_unaligned(c, reply);
-            store_word_unaligned(c, frame.wrapping_add(0x10), word);
-            let header = c.lw(frame.wrapping_add(0x10));
-            took = true;
-            if to.wants_header() {
-                to.header_word(c, 0, header as u32);
-                for index in 1..4u32 {
-                    let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
-                    let w = load_word_unaligned(c, reply.wrapping_add(4 * index));
-                    to.header_word(c, index, w);
-                }
+    // The header's first word, the result; 0 when no reply is taken.
+    let mut word = 0;
+    let count = c.lw(ping.wrapping_add(PING_COUNT)) as i64;
+    // The original copied the text of a shorter reply with a negative length.
+    if count >= PING_HEAD {
+        let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
+        let header = sx(load_word_unaligned(c, reply));
+        word = header;
+        took = true;
+        if to.wants_header() {
+            to.header_word(c, 0, header as u32);
+            for index in 1..4u32 {
+                let reply = c.lw(ping.wrapping_add(PING_BUFFER)) as u32;
+                let w = load_word_unaligned(c, reply.wrapping_add(4 * index));
+                to.header_word(c, index, w);
             }
-            to.payload(c, ping)?;
         }
-        if count > 0 {
-            c.sw(ping.wrapping_add(PING_COUNT), 0);
-            c.sw(ping.wrapping_add(PING_TICK), 0);
-        }
-        let flagged = c.lw(ping.wrapping_add(PING_FLAG)) != 0;
-        if !flagged {
-            let pending = (c.lw(ping.wrapping_add(PING_COUNT)) as i64) > 0;
-            if !pending {
-                let quiet = c.lw(ping.wrapping_add(PING_TICK)) == 0;
-                let mut send = true;
-                if !quiet {
-                    let tick = call_full(c, NET_TICK, [0; 8])?;
-                    let stored = c.lw(ping.wrapping_add(PING_TICK));
-                    let delta = sx((tick as u32).wrapping_sub(stored as u32));
-                    let fresh = (delta as i64) < 6;
-                    send = !fresh;
+        to.payload(c, ping)?;
+    }
+    if count > 0 {
+        c.sw(ping.wrapping_add(PING_COUNT), 0);
+        c.sw(ping.wrapping_add(PING_TICK), 0);
+    }
+    let flagged = c.lw(ping.wrapping_add(PING_FLAG)) != 0;
+    if !flagged {
+        let pending = (c.lw(ping.wrapping_add(PING_COUNT)) as i64) > 0;
+        if !pending {
+            let quiet = c.lw(ping.wrapping_add(PING_TICK)) == 0;
+            let mut send = true;
+            if !quiet {
+                let tick = call_full(c, NET_TICK, [0; 8])?;
+                let stored = c.lw(ping.wrapping_add(PING_TICK));
+                let delta = sx((tick as u32).wrapping_sub(stored as u32));
+                let fresh = (delta as i64) < 6;
+                send = !fresh;
+            }
+            if send {
+                let tick = call_full(c, NET_TICK, [0; 8])?;
+                c.sw(ping.wrapping_add(PING_TICK), tick);
+                c.sw(ping.wrapping_add(PING_FLAG), 1);
+                let pending = c.lw(ping.wrapping_add(PING_COUNT)) != 0;
+                if !pending {
+                    let replybuf = c.lw(ping.wrapping_add(PING_BUFFER));
+                    let end = sx((replybuf as u32).wrapping_add(0x7ff));
+                    call_full(c, INVALID_DCACHE, [replybuf, end, 0, 0, 0, 0, 0, 0])?;
+                    c.sw(ping.wrapping_add(PING_COUNT), 0xffff_ffff);
                 }
-                if send {
-                    let tick = call_full(c, NET_TICK, [0; 8])?;
-                    c.sw(ping.wrapping_add(PING_TICK), tick);
-                    c.sw(ping.wrapping_add(PING_FLAG), 1);
-                    let pending = c.lw(ping.wrapping_add(PING_COUNT)) != 0;
-                    if !pending {
-                        let replybuf = c.lw(ping.wrapping_add(PING_BUFFER));
-                        let end = sx((replybuf as u32).wrapping_add(0x7ff));
-                        call_full(c, INVALID_DCACHE, [replybuf, end, 0, 0, 0, 0, 0, 0])?;
-                        c.sw(ping.wrapping_add(PING_COUNT), 0xffff_ffff);
-                    }
-                    let req = sx(PING_RESPONSE_RECORD);
-                    call_full(
-                        c,
-                        DIRTY_RPC_INIT_REQUEST,
-                        [req, TAG_PING as u64, TAG_RESP as u64, 0, 0, 0, 0, 0],
-                    )?;
-                    let callback = sx(PING_RESPONSE_CALLBACK);
-                    let t2 = c.lw(ping.wrapping_add(PING_BUFFER));
-                    let a2 = c.lw(ping.wrapping_add(PING_HANDLE));
-                    c.sw(frame, callback);
-                    c.sw(frame.wrapping_add(8), sx(ping));
+                let req = sx(PING_RESPONSE_RECORD);
+                call_full(
+                    c,
+                    DIRTY_RPC_INIT_REQUEST,
+                    [req, TAG_PING as u64, TAG_RESP as u64, 0, 0, 0, 0, 0],
+                )?;
+                let callback = sx(PING_RESPONSE_CALLBACK);
+                let t2 = c.lw(ping.wrapping_add(PING_BUFFER));
+                let a2 = c.lw(ping.wrapping_add(PING_HANDLE));
+                // The two stack words of `DirtyRpc_Call`.
+                lend(c, 0x10, |c, sp| {
+                    c.sw(sp, callback);
+                    c.sw(sp.wrapping_add(8), sx(ping));
                     call_full(
                         c,
                         DIRTY_RPC_CALL,
                         [req, 1, a2, 0, 0, 0, t2, PING_RESPONSE_SIZE as u64],
-                    )?;
-                }
+                    )
+                })?;
             }
         }
-        Ok(c.lw(frame.wrapping_add(0x10)))
-    })?;
+    }
     Ok((word, took))
 }
 
@@ -695,14 +673,16 @@ pub fn lobby_api_pop_ping_request(
 
 /// `void LobbyApi_FlushRequests(api)` (0x3e7ac0): pop and free requests with the `'DQUE'`
 /// wildcard until the queue at `api+0x53c` is empty. The `out` record passed to
-/// `LobbyApi_PopRequest` is a discarded scratch buffer in a frame of the old size.
+/// `LobbyApi_PopRequest` is a discarded buffer, lent to it for the loop.
 pub fn lobby_api_flush_requests(c: &mut Cpu, api: u32) -> R<()> {
-    with_frame(c, 0x70, |c, frame| {
+    /// What `LobbyApi_PopRequest` fills: one request record.
+    const RECORD: u32 = 0x44;
+    lend(c, RECORD, |c, out| {
         loop {
             call_full(
                 c,
                 LOBBY_API_POP_REQUEST,
-                [sx(api), sx(frame), TAG_DQUE, 0, 0, 0, 0, 0],
+                [sx(api), sx(out), TAG_DQUE, 0, 0, 0, 0, 0],
             )?;
             if c.g[V0][0] != 0 {
                 if event_due(c) {
@@ -721,29 +701,27 @@ pub fn lobby_api_flush_requests(c: &mut Cpu, api: u32) -> R<()> {
 /// hash; when its entry's count (`+0x10`) differs from `count`, store `count` with its text and
 /// update the entry in slot 0's list.
 pub fn lobby_api_update_room_count(c: &mut Cpu, api: u32, room: u64, count: u64) -> R<()> {
-    with_frame(c, 0x50, |c, _| {
-        let table = c.lw(api.wrapping_add(LOBBY_API_TABLES));
-        if table == 0 {
-            return Ok(());
-        }
-        let key = call_wide(c, LOBBY_HASH_FIND_INT, [table, room])?;
-        if key == 0 {
-            return Ok(());
-        }
+    let table = c.lw(api.wrapping_add(LOBBY_API_TABLES));
+    if table == 0 {
+        return Ok(());
+    }
+    let key = call_wide(c, LOBBY_HASH_FIND_INT, [table, room])?;
+    if key == 0 {
+        return Ok(());
+    }
+    let list = c.lw(api.wrapping_add(LOBBY_API_TABLES2));
+    let data = call_wide(c, LOBBY_LIST_GET_DATA, [list, key])?;
+    if data == 0 {
+        return Ok(());
+    }
+    let old = c.lw((data as u32).wrapping_add(ROOM_COUNT));
+    c.g[V0][0] = old;
+    if count != old {
+        set_room_count(c, data as u32, count as u32 as i32);
         let list = c.lw(api.wrapping_add(LOBBY_API_TABLES2));
-        let data = call_wide(c, LOBBY_LIST_GET_DATA, [list, key])?;
-        if data == 0 {
-            return Ok(());
-        }
-        let old = c.lw((data as u32).wrapping_add(ROOM_COUNT));
-        c.g[V0][0] = old;
-        if count != old {
-            set_room_count(c, data as u32, count as u32 as i32);
-            let list = c.lw(api.wrapping_add(LOBBY_API_TABLES2));
-            call_wide(c, LOBBY_LIST_UPDATE, [list, key, data])?;
-        }
-        Ok(())
-    })
+        call_wide(c, LOBBY_LIST_UPDATE, [list, key, data])?;
+    }
+    Ok(())
 }
 
 /// Set how many players are in a room. The text next to the count has 4 bytes, for which the
@@ -767,40 +745,42 @@ pub(crate) fn set_ping_text(c: &mut Cpu, at: u32, text: &[u8]) {
 /// has a hash and a notify callback (`+8`), sort its list; when the sort reports a change, call
 /// the callback with `api`, a `{2, slot, 0, list}` event record and the slot's argument (`+0xc`).
 pub fn lobby_api_sort_lists(c: &mut Cpu, api: u32) -> R<()> {
-    with_frame(c, 0x60, |c, frame| {
-        for slot in 0..8u32 {
-            let base = api
-                .wrapping_add(LOBBY_API_TABLES)
-                .wrapping_add(LOBBY_SLOT_SIZE.wrapping_mul(slot));
-            let hash = c.lw(base.wrapping_add(LOBBY_SLOT_HASH));
-            if hash != 0 {
-                let notify = c.lw(base.wrapping_add(LOBBY_SLOT_NOTIFY));
-                if notify != 0 {
-                    let list = c.lw(base.wrapping_add(LOBBY_SLOT_LIST));
-                    let changed = call_full(c, LOBBY_LIST_SORT, [list, 0, 0, 0, 0, 0, 0, 0])?;
-                    if (changed as i64) > 0 {
-                        let list_arg = c.lw(base.wrapping_add(LOBBY_SLOT_LIST));
-                        let notify_fn = c.lw(base.wrapping_add(LOBBY_SLOT_NOTIFY));
-                        let slot_arg = c.lw(base.wrapping_add(LOBBY_SLOT_ARG));
-                        c.sw(frame.wrapping_add(0xc), list_arg);
-                        c.sw(frame, 2);
-                        c.sw(frame.wrapping_add(4), sx(slot));
-                        c.sw(frame.wrapping_add(8), 0);
+    /// The event record `{2, slot, 0, list}` that the callback gets.
+    const EVENT: u32 = 0x10;
+    for slot in 0..8u32 {
+        let base = api
+            .wrapping_add(LOBBY_API_TABLES)
+            .wrapping_add(LOBBY_SLOT_SIZE.wrapping_mul(slot));
+        let hash = c.lw(base.wrapping_add(LOBBY_SLOT_HASH));
+        if hash != 0 {
+            let notify = c.lw(base.wrapping_add(LOBBY_SLOT_NOTIFY));
+            if notify != 0 {
+                let list = c.lw(base.wrapping_add(LOBBY_SLOT_LIST));
+                let changed = call_full(c, LOBBY_LIST_SORT, [list, 0, 0, 0, 0, 0, 0, 0])?;
+                if (changed as i64) > 0 {
+                    let list_arg = c.lw(base.wrapping_add(LOBBY_SLOT_LIST));
+                    let notify_fn = c.lw(base.wrapping_add(LOBBY_SLOT_NOTIFY));
+                    let slot_arg = c.lw(base.wrapping_add(LOBBY_SLOT_ARG));
+                    lend(c, EVENT, |c, event| {
+                        c.sw(event.wrapping_add(0xc), list_arg);
+                        c.sw(event, 2);
+                        c.sw(event.wrapping_add(4), sx(slot));
+                        c.sw(event.wrapping_add(8), 0);
                         call_full(
                             c,
                             notify_fn as u32,
-                            [sx(api), sx(frame), slot_arg, 0, 0, 0, 0, 0],
-                        )?;
-                    }
+                            [sx(api), sx(event), slot_arg, 0, 0, 0, 0, 0],
+                        )
+                    })?;
                 }
             }
-            if slot + 1 < 8 && event_due(c) {
-                deliver_event_here(c, 0x003e_7bc8);
-            }
         }
-        set_ret(c, 0);
-        Ok(())
-    })
+        if slot + 1 < 8 && event_due(c) {
+            deliver_event_here(c, 0x003e_7bc8);
+        }
+    }
+    set_ret(c, 0);
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -939,7 +919,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::vectors::value_or_stack;
+    use crate::difftest::{DATA, Rng, SP as STACK, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
@@ -1092,7 +1073,9 @@ mod tests {
     });
 
     gated_fake!(fake_003e77f0_popreq, s14, f_003e77f0__generated, |c| {
-        journal(c, J_POPREQ, &[c.g[A0][0], c.g[A1][0], c.g[A2][0]]);
+        // The two sides lend the discarded record at different places on the stack.
+        let out = value_or_stack(c.g[A1][0], &(STACK - 0x4000..STACK));
+        journal(c, J_POPREQ, &[c.g[A0][0], out, c.g[A2][0]]);
         let v = next_script(c, CFG_CNT_POP, SCRIPT_POP, 0);
         c.g[V0][0] = sx(v);
     });
@@ -1683,7 +1666,7 @@ mod tests {
 
     // --- LobbyApi_FlushRequests (installed). ---------------------------------------------------
     // Branches: PopRequest returning 0 immediately, then 1..3 times before 0; discarded stack
-    // out buffer at the old frame address; args forwarded to PopRequest.
+    // out buffer (one token in the journal); args forwarded to PopRequest.
 
     v0_pair!(
         old_lobby_api_flush_requests,

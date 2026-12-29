@@ -6,10 +6,11 @@
 //! offsets below. Every temporary of the old bodies
 //! (the board axes, the dot products, the speed factor, the clamped impulse, the dead-end
 //! scratch quadwords they parked on their frames) is a Rust value. The buffers register-level
-//! callees fill or read live in a scratch frame below `sp` of the size and at the offsets the old
-//! frames used: the rail record and probe point of `Rider_TryStartHandplant` (frame 0x110, record
-//! at `+0x10`, probe at `+0x90`) and the hit record of `Rider_ResolveRiderCollision` (frame
-//! 0x110, record at `+0x40`, 0x40 bytes).
+//! callees fill or read are lent guest memory ([`ssx3_game_base::scratch::lend`]): the rail record
+//! and probe point of `Rider_TryStartHandplant` (record at `+0`, 0x80 bytes, probe at `+0x80`),
+//! lent from the probe on, and the hit record of `Rider_ResolveRiderCollision` (0x40 bytes),
+//! lent for the bump or wipeout call. `Rider_PlayBumpAnim`'s old frame held nothing a callee
+//! reads: it is gone.
 //!
 //! Floats: the FPU code (the clamps, every compare, the spin step) goes through [`FpuF32`] and
 //! the VU0 macro code (the four-lane dot product, vector add/sub, the scale by a register, the
@@ -39,6 +40,7 @@ use ssx3_game_base::race::rider_handler::{
     read_handplant_motion, read_wipeout_motion,
 };
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -108,13 +110,14 @@ const HIT_POINT: u32 = 0x00;
 const HIT_DIR: u32 = 0x10;
 const HIT_NORMAL: u32 = 0x20;
 const HIT_SPEED: u32 = 0x30;
-/// Where the hit record lives in the collision frame, and the rail record (position, then
-/// direction) and probe in the handplant frame.
-const COLLISION_HIT: u32 = 0x40;
-const RAIL_OUT: u32 = 0x10;
+/// The hit record's size; the handplant's lent block: the rail record (position, then
+/// direction) at `+0` and the probe after it.
+const HIT_RECORD: u32 = 0x40;
+const RAIL_BLOCK: u32 = 0x90;
+const RAIL_OUT: u32 = 0x00;
 const RAIL_DIR: u32 = 0x10;
 const RAIL_DIR_Z: u32 = 0x18;
-const RAIL_PROBE: u32 = 0x90;
+const RAIL_PROBE: u32 = 0x80;
 
 /// `.lit4` words (`gp`-relative, subtracted) of `Rider_TryStartHandplant`: the lowest height
 /// (-555.56), the speed above which the velocity gives the probe direction (27.78), the steepest
@@ -266,17 +269,6 @@ fn vnormalize(a: V4) -> V4 {
     vscale(a, VuF32::rsqrt(VuF32::ONE, vdot(a, a)))
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old frame used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Rider_TryStartHandplant. -------------------------------------------------------------------
 
 /// `bool Rider_TryStartHandplant(Rider* r)` (0x107578): record the handplant cheat input
@@ -289,41 +281,42 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// velocity), arm its sub (`ai + 0x370`), set sub states 0xd then 0xb and main state 5, and
 /// return 1; otherwise return 0.
 pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
-    framed(c, 0x110, |c, buf| {
-        let ai = read_rider(c, r, |x| x.rider_handler);
-        let cheat = ai.wrapping_add(CHEAT_FX);
-        c.lend_at(&[cheat], |c| gcall(c, RECORD_CHEAT_CODE_INPUT, [cheat, 2]))?;
-        if gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_AIR {
-            // In the air: high enough, upright, not already planting.
-            let lowest = lit(c, LIT_MIN_HEIGHT);
-            let height = read_rider(c, r, |x| FpuF32::from_f32(x.velocity[2]));
-            if height.lt(lowest) {
-                return Ok(0);
-            }
-            let up_z = read_rider(c, r, |x| FpuF32::from_f32(x.rider_root[2][2]));
-            if up_z.lt(FpuF32::ZERO) {
-                return Ok(0);
-            }
-            let anim = read_rider(c, r, |x| x.rider_anim);
-            let entry = gcall(c, GET_LAYER_ANIM_ENTRY, [anim, HANDPLANT_ANIM_LAYER])?;
-            if entry.wrapping_sub(HANDPLANT_ANIM_FIRST) < HANDPLANT_ANIM_COUNT {
-                return Ok(0);
-            }
+    let ai = read_rider(c, r, |x| x.rider_handler);
+    let cheat = ai.wrapping_add(CHEAT_FX);
+    c.lend_at(&[cheat], |c| gcall(c, RECORD_CHEAT_CODE_INPUT, [cheat, 2]))?;
+    if gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_AIR {
+        // In the air: high enough, upright, not already planting.
+        let lowest = lit(c, LIT_MIN_HEIGHT);
+        let height = read_rider(c, r, |x| FpuF32::from_f32(x.velocity[2]));
+        if height.lt(lowest) {
+            return Ok(0);
         }
+        let up_z = read_rider(c, r, |x| FpuF32::from_f32(x.rider_root[2][2]));
+        if up_z.lt(FpuF32::ZERO) {
+            return Ok(0);
+        }
+        let anim = read_rider(c, r, |x| x.rider_anim);
+        let entry = gcall(c, GET_LAYER_ANIM_ENTRY, [anim, HANDPLANT_ANIM_LAYER])?;
+        if entry.wrapping_sub(HANDPLANT_ANIM_FIRST) < HANDPLANT_ANIM_COUNT {
+            return Ok(0);
+        }
+    }
 
-        // The speed, and the probe direction (the normalised velocity when moving, else the
-        // forward vector).
-        let (vel, forward, pos) = read_rider(c, r, |x| {
-            (lanes(x.velocity), lanes(x.matrix[1]), lanes(x.position))
-        });
-        let speed = fpu(vlength(vel));
-        let moving = lit(c, LIT_MOVING);
-        let dir = if moving.lt(speed) {
-            vscale(vel, VuF32::div(VuF32::ONE, vu(speed)))
-        } else {
-            forward
-        };
+    // The speed, and the probe direction (the normalised velocity when moving, else the
+    // forward vector).
+    let (vel, forward, pos) = read_rider(c, r, |x| {
+        (lanes(x.velocity), lanes(x.matrix[1]), lanes(x.position))
+    });
+    let speed = fpu(vlength(vel));
+    let moving = lit(c, LIT_MOVING);
+    let dir = if moving.lt(speed) {
+        vscale(vel, VuF32::div(VuF32::ONE, vu(speed)))
+    } else {
+        forward
+    };
 
+    // The rail record and the probe are lent from here on.
+    lend(c, RAIL_BLOCK, |c, buf| {
         // probe = pos + dir * 300; the nearest rail to the probe.
         let probe = vadd(pos, vscale(dir, vu(RADIUS)));
         wrq(c, buf.wrapping_add(RAIL_PROBE), probe);
@@ -458,126 +451,132 @@ pub fn rider_resolve_rider_collision(
     flag: u32,
     speed: FpuF32,
 ) -> R<()> {
-    framed(c, 0x110, |c, buf| {
-        if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_IGNORE {
-            return Ok(());
-        }
-        // The hit strength is |speed|, the impulse speed clamped to +-555.56.
-        let mut strength = speed.abs();
-        let limit = lit(c, LIT_CLAMP);
-        let lowest = -limit;
-        let clamped = if lowest.le(speed) {
-            speed.min(limit)
+    if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_IGNORE {
+        return Ok(());
+    }
+    // The hit strength is |speed|, the impulse speed clamped to +-555.56.
+    let mut strength = speed.abs();
+    let limit = lit(c, LIT_CLAMP);
+    let lowest = -limit;
+    let clamped = if lowest.le(speed) {
+        speed.min(limit)
+    } else {
+        lowest
+    };
+    let normal = rdq(c, n);
+    let impulse = vscale(normal, vu(clamped));
+    if gcall(c, IS_ON_GROUND, [me])? != 0 {
+        // vel += impulse - ground_normal * (impulse . ground_normal).
+        with_rider(c, me, |x| {
+            let ground = lanes(x.ground_normal);
+            let along = vdot(impulse, ground);
+            let rest = vsub(impulse, vscale(ground, along));
+            x.velocity = floats(vadd(lanes(x.velocity), rest));
+        });
+    } else {
+        // vel += impulse; in the air (main state 1, or 2 with air state 1) prime the air
+        // predictor.
+        with_rider(c, me, |x| {
+            x.velocity = floats(vadd(lanes(x.velocity), impulse))
+        });
+        let air = if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_AIR {
+            true
+        } else if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_NO_HIT {
+            let handler = read_rider(c, me, |x| x.rider_handler);
+            read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
+                m.wipeout_motion_state
+            }) as u32
+                == AIR_STATE_PRIME
         } else {
-            lowest
+            false
         };
-        let normal = rdq(c, n);
-        let impulse = vscale(normal, vu(clamped));
-        if gcall(c, IS_ON_GROUND, [me])? != 0 {
-            // vel += impulse - ground_normal * (impulse . ground_normal).
-            with_rider(c, me, |x| {
-                let ground = lanes(x.ground_normal);
-                let along = vdot(impulse, ground);
-                let rest = vsub(impulse, vscale(ground, along));
-                x.velocity = floats(vadd(lanes(x.velocity), rest));
-            });
-        } else {
-            // vel += impulse; in the air (main state 1, or 2 with air state 1) prime the air
-            // predictor.
-            with_rider(c, me, |x| {
-                x.velocity = floats(vadd(lanes(x.velocity), impulse))
-            });
-            let air = if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_AIR {
-                true
-            } else if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_NO_HIT {
-                let handler = read_rider(c, me, |x| x.rider_handler);
-                read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
-                    m.wipeout_motion_state
-                }) as u32
-                    == AIR_STATE_PRIME
-            } else {
-                false
-            };
-            if air {
-                // AirPredictor_Prime(predictor, actor->getPosition(), actor->getDirection(),
-                // self->launch), then the hit strength drops to 0 when the rider moves into the
-                // hit ((n . facing) * impulse > 0).
-                let actor = me.wrapping_add(R_ACTOR);
-                let pos = gvcall(c, actor, 0, ACTOR_GET_POSITION, &[])?;
-                let dir = gvcall(c, actor, 0, ACTOR_GET_DIRECTION, &[])?;
-                let (predictor, launch) =
-                    read_rider(c, me, |x| (x.air_predictor, x.terminal_velocity.to_bits()));
-                c.f[12] = launch;
-                gcall(c, AIR_PREDICTOR_PRIME, [predictor, pos, dir])?;
-                let facing = lanes(read_rider(c, me, |x| x.matrix[2]));
-                let n_now = rdq(c, n);
-                let moving_into = fpu(vdot(n_now, facing)) * clamped;
-                if FpuF32::ZERO.lt(moving_into) {
-                    strength = FpuF32::ZERO;
-                }
+        if air {
+            // AirPredictor_Prime(predictor, actor->getPosition(), actor->getDirection(),
+            // self->launch), then the hit strength drops to 0 when the rider moves into the
+            // hit ((n . facing) * impulse > 0).
+            let actor = me.wrapping_add(R_ACTOR);
+            let pos = gvcall(c, actor, 0, ACTOR_GET_POSITION, &[])?;
+            let dir = gvcall(c, actor, 0, ACTOR_GET_DIRECTION, &[])?;
+            let (predictor, launch) =
+                read_rider(c, me, |x| (x.air_predictor, x.terminal_velocity.to_bits()));
+            c.f[12] = launch;
+            gcall(c, AIR_PREDICTOR_PRIME, [predictor, pos, dir])?;
+            let facing = lanes(read_rider(c, me, |x| x.matrix[2]));
+            let n_now = rdq(c, n);
+            let moving_into = fpu(vdot(n_now, facing)) * clamped;
+            if FpuF32::ZERO.lt(moving_into) {
+                strength = FpuF32::ZERO;
             }
         }
+    }
 
-        // Air state 2 and sub state 9 stop here; so do hits under 40.
-        if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_NO_HIT {
-            return Ok(());
-        }
-        if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_NO_HIT {
-            return Ok(());
-        }
-        let bump_min = lit(c, LIT_BUMP_MIN);
-        if strength.lt(bump_min) {
-            return Ok(());
-        }
+    // Air state 2 and sub state 9 stop here; so do hits under 40.
+    if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_NO_HIT {
+        return Ok(());
+    }
+    if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_NO_HIT {
+        return Ok(());
+    }
+    let bump_min = lit(c, LIT_BUMP_MIN);
+    if strength.lt(bump_min) {
+        return Ok(());
+    }
 
-        // The hit record: contact point `pos + n * record.dist`, velocity direction, `n`, impulse.
-        let info = buf.wrapping_add(COLLISION_HIT);
-        let index = read_rider(c, other, |x| x.ai_index) as u32;
-        let dist = if index < RECORDS {
-            read_rider(c, me, |x| x.relations[index as usize].distance.to_bits())
-        } else {
-            // An index past the six records reads whatever the rider holds there.
-            let record = me.wrapping_add(index.wrapping_mul(RECORD_SIZE));
-            rd32(c, record.wrapping_add(RECORD_DIST))
-        };
-        let n_now = rdq(c, n);
-        let position = read_rider(c, me, |x| lanes(x.position));
-        let contact = vadd(position, vscale(n_now, VuF32(dist)));
+    // The hit record: contact point `pos + n * record.dist`, velocity direction, `n`, impulse
+    // (lent for the bump or wipeout call).
+    let index = read_rider(c, other, |x| x.ai_index) as u32;
+    let dist = if index < RECORDS {
+        read_rider(c, me, |x| x.relations[index as usize].distance.to_bits())
+    } else {
+        // An index past the six records reads whatever the rider holds there.
+        let record = me.wrapping_add(index.wrapping_mul(RECORD_SIZE));
+        rd32(c, record.wrapping_add(RECORD_DIST))
+    };
+    let n_now = rdq(c, n);
+    let position = read_rider(c, me, |x| lanes(x.position));
+    let contact = vadd(position, vscale(n_now, VuF32(dist)));
+    let velocity_dir = vnormalize(lanes(read_rider(c, me, |x| x.velocity)));
+    let debug = rd32(c, DEBUG_FLAGS);
+    let n_now = rdq(c, n);
+    let write_info = |c: &mut Cpu, info: u32| {
         wrq(c, info.wrapping_add(HIT_POINT), contact);
-        let velocity_dir = vnormalize(lanes(read_rider(c, me, |x| x.velocity)));
-        let debug = rd32(c, DEBUG_FLAGS);
-        let n_now = rdq(c, n);
         wrq(c, info.wrapping_add(HIT_DIR), velocity_dir);
         wrq(c, info.wrapping_add(HIT_NORMAL), n_now);
         wr32(c, info.wrapping_add(HIT_SPEED), clamped.0);
-        if (debug as i32 >> DEBUG_ALL_WIPEOUTS_SHIFT) & 1 != 0 {
-            strength = lit(c, LIT_FORCED);
-        }
+    };
+    if (debug as i32 >> DEBUG_ALL_WIPEOUTS_SHIFT) & 1 != 0 {
+        strength = lit(c, LIT_FORCED);
+    }
 
-        let wipeout_min = lit(c, LIT_WIPEOUT_MIN);
-        if !wipeout_min.lt(strength) {
-            // A bump, then report hit 2 / 0.
-            gcall(c, PLAY_BUMP_ANIM, [me, info, 0])?;
-            let report = if flag != 0 {
-                REPORT_RIDER_HIT2
-            } else {
-                REPORT_RIDER_HIT0
-            };
-            gcall(c, report, [me, other])?;
-            return Ok(());
-        }
-        // A wipeout, then report hit 3 / 1.
-        let anim = pick_wipeout(c, me, n)?;
-        c.g[T0][0] = sx(info);
-        gcall(c, START_WIPEOUT, [me, anim, flag, 0])?;
+    let wipeout_min = lit(c, LIT_WIPEOUT_MIN);
+    if !wipeout_min.lt(strength) {
+        // A bump, then report hit 2 / 0.
+        lend(c, HIT_RECORD, |c, info| {
+            write_info(c, info);
+            gcall(c, PLAY_BUMP_ANIM, [me, info, 0])
+        })?;
         let report = if flag != 0 {
-            REPORT_RIDER_HIT3
+            REPORT_RIDER_HIT2
         } else {
-            REPORT_RIDER_HIT1
+            REPORT_RIDER_HIT0
         };
         gcall(c, report, [me, other])?;
-        Ok(())
-    })
+        return Ok(());
+    }
+    // A wipeout, then report hit 3 / 1.
+    let anim = pick_wipeout(c, me, n)?;
+    lend(c, HIT_RECORD, |c, info| {
+        write_info(c, info);
+        c.g[T0][0] = sx(info);
+        gcall(c, START_WIPEOUT, [me, anim, flag, 0])
+    })?;
+    let report = if flag != 0 {
+        REPORT_RIDER_HIT3
+    } else {
+        REPORT_RIDER_HIT1
+    };
+    gcall(c, report, [me, other])?;
+    Ok(())
 }
 
 fn a_rider_resolve_rider_collision(c: &mut Cpu) {
@@ -607,91 +606,89 @@ fn play(c: &mut Cpu, me: u32, id: u32) -> R<()> {
 /// spin) for slow-ish bumps at speed outside main state 4, a soft one (0x39/0x3b) otherwise.
 /// Then the bump speech (if `speak`) and sub state 3.
 pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()> {
-    framed(c, 0x70, |c, _buf| {
-        // Main state 0, or 4.
-        if gcall(c, GET_MAIN_STATE, [me])? != MAIN_STATE_BUMP[0]
-            && gcall(c, GET_MAIN_STATE, [me])? != MAIN_STATE_BUMP[1]
-        {
+    // Main state 0, or 4.
+    if gcall(c, GET_MAIN_STATE, [me])? != MAIN_STATE_BUMP[0]
+        && gcall(c, GET_MAIN_STATE, [me])? != MAIN_STATE_BUMP[1]
+    {
+        return Ok(());
+    }
+    // Sub state 1 (cancel the board press), 0, 2 or 7.
+    if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_PRESS {
+        let ai = read_rider(c, me, |x| x.rider_handler);
+        let press = ai.wrapping_add(BOARD_PRESS_CONTROL);
+        c.lend_at(&[press], |c| gcall(c, BOARD_PRESS_CANCEL, [press]))?;
+    } else {
+        let plays = gcall(c, GET_SUB_STATE, [me])? == 0
+            || gcall(c, GET_SUB_STATE, [me])? == 2
+            || gcall(c, GET_SUB_STATE, [me])? == 7;
+        if !plays {
             return Ok(());
         }
-        // Sub state 1 (cancel the board press), 0, 2 or 7.
-        if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_PRESS {
-            let ai = read_rider(c, me, |x| x.rider_handler);
-            let press = ai.wrapping_add(BOARD_PRESS_CONTROL);
-            c.lend_at(&[press], |c| gcall(c, BOARD_PRESS_CANCEL, [press]))?;
-        } else {
-            let plays = gcall(c, GET_SUB_STATE, [me])? == 0
-                || gcall(c, GET_SUB_STATE, [me])? == 2
-                || gcall(c, GET_SUB_STATE, [me])? == 7;
-            if !plays {
-                return Ok(());
-            }
-        }
+    }
 
-        // d = dot(forward, normal): front and back bumps by the limits.
-        let normal = rdq(c, info.wrapping_add(HIT_NORMAL));
-        let forward = lanes(read_rider(c, me, |x| x.matrix[1]));
-        let d = fpu(vdot(forward, normal));
-        let mut played = 0;
-        let front = lit(c, LIT_FRONT);
-        if front.lt(d) {
-            play(c, me, BUMP_FRONT)?;
+    // d = dot(forward, normal): front and back bumps by the limits.
+    let normal = rdq(c, info.wrapping_add(HIT_NORMAL));
+    let forward = lanes(read_rider(c, me, |x| x.matrix[1]));
+    let d = fpu(vdot(forward, normal));
+    let mut played = 0;
+    let front = lit(c, LIT_FRONT);
+    if front.lt(d) {
+        play(c, me, BUMP_FRONT)?;
+    } else {
+        let back = lit(c, LIT_BACK);
+        if d.lt(back) {
+            play(c, me, BUMP_BACK)?;
         } else {
-            let back = lit(c, LIT_BACK);
-            if d.lt(back) {
-                play(c, me, BUMP_BACK)?;
-            } else {
-                // The side bump: side = dot(side axis, normal), negated for goofy riders.
-                let (side_axis, goofy) =
-                    read_rider(c, me, |x| (lanes(x.matrix[0]), x.is_riding_fakie as u32));
-                let normal = rdq(c, info.wrapping_add(HIT_NORMAL));
-                let mut side = fpu(vdot(side_axis, normal));
-                if goofy != 0 {
-                    side = -side;
+            // The side bump: side = dot(side axis, normal), negated for goofy riders.
+            let (side_axis, goofy) =
+                read_rider(c, me, |x| (lanes(x.matrix[0]), x.is_riding_fakie as u32));
+            let normal = rdq(c, info.wrapping_add(HIT_NORMAL));
+            let mut side = fpu(vdot(side_axis, normal));
+            if goofy != 0 {
+                side = -side;
+            }
+            let bump_speed = rdf(c, info.wrapping_add(HIT_SPEED));
+            let hard_speed = lit(c, LIT_HARD_SPEED);
+            let hard = bump_speed.lt(hard_speed)
+                && {
+                    let hard_vel = lit(c, LIT_HARD_VEL);
+                    let vel = lanes(read_rider(c, me, |x| x.velocity));
+                    hard_vel.lt(fpu(vlength(vel)))
                 }
-                let bump_speed = rdf(c, info.wrapping_add(HIT_SPEED));
-                let hard_speed = lit(c, LIT_HARD_SPEED);
-                let hard = bump_speed.lt(hard_speed)
-                    && {
-                        let hard_vel = lit(c, LIT_HARD_VEL);
-                        let vel = lanes(read_rider(c, me, |x| x.velocity));
-                        hard_vel.lt(fpu(vlength(vel)))
-                    }
-                    && gcall(c, GET_MAIN_STATE, [me])? != MAIN_STATE_BUMP[1];
-                let negative = side.lt(FpuF32::ZERO) as usize;
-                if hard {
-                    // A small spin (|a| < 2 pi) gets a random number of half turns.
+                && gcall(c, GET_MAIN_STATE, [me])? != MAIN_STATE_BUMP[1];
+            let negative = side.lt(FpuF32::ZERO) as usize;
+            if hard {
+                // A small spin (|a| < 2 pi) gets a random number of half turns.
+                let spin = read_rider(c, me, |x| FpuF32::from_f32(x.spin_rate));
+                let two_pi = lit(c, LIT_TWO_PI);
+                if spin.abs().lt(two_pi) {
+                    let (modulus, step, bias) = if spin.lt(FpuF32::ZERO) {
+                        (3, LIT_STEP_NEG, 0)
+                    } else if FpuF32::ZERO.lt(spin) {
+                        (3, LIT_STEP_POS, 0)
+                    } else {
+                        (5, LIT_STEP_ZERO, 2)
+                    };
+                    let k = (gcall(c, RAND_NEXT_GAME, [0u32; 0])? % modulus).wrapping_sub(bias);
                     let spin = read_rider(c, me, |x| FpuF32::from_f32(x.spin_rate));
-                    let two_pi = lit(c, LIT_TWO_PI);
-                    if spin.abs().lt(two_pi) {
-                        let (modulus, step, bias) = if spin.lt(FpuF32::ZERO) {
-                            (3, LIT_STEP_NEG, 0)
-                        } else if FpuF32::ZERO.lt(spin) {
-                            (3, LIT_STEP_POS, 0)
-                        } else {
-                            (5, LIT_STEP_ZERO, 2)
-                        };
-                        let k = (gcall(c, RAND_NEXT_GAME, [0u32; 0])? % modulus).wrapping_sub(bias);
-                        let spin = read_rider(c, me, |x| FpuF32::from_f32(x.spin_rate));
-                        let step = lit(c, step);
-                        let turned = spin + FpuF32::from_i32(k as i32) * step;
-                        with_rider(c, me, |x| x.spin_rate = turned.to_f32());
-                    }
-                    played = 1;
-                    play(c, me, BUMP_HARD[negative])?;
-                } else {
-                    play(c, me, BUMP_SOFT[negative])?;
+                    let step = lit(c, step);
+                    let turned = spin + FpuF32::from_i32(k as i32) * step;
+                    with_rider(c, me, |x| x.spin_rate = turned.to_f32());
                 }
+                played = 1;
+                play(c, me, BUMP_HARD[negative])?;
+            } else {
+                play(c, me, BUMP_SOFT[negative])?;
             }
         }
+    }
 
-        if speak != 0 {
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
-            gcall(c, SPEECH_RIDER_BUMP, [audio, me, played])?;
-        }
-        gcall(c, SET_SUB_STATE, [me, SUB_STATE_BUMP_AFTER])?;
-        Ok(())
-    })
+    if speak != 0 {
+        let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
+        gcall(c, SPEECH_RIDER_BUMP, [audio, me, played])?;
+    }
+    gcall(c, SET_SUB_STATE, [me, SUB_STATE_BUMP_AFTER])?;
+    Ok(())
 }
 
 fn a_rider_play_bump_anim(c: &mut Cpu) {
@@ -813,6 +810,15 @@ mod tests {
         c.bus.write32(REC_NEXT, p);
     }
 
+    /// A stack pointer (the two sides lay their buffers out differently) as one marker.
+    fn np(v: u32) -> u32 {
+        if (crate::difftest::SP.wrapping_sub(0x4000)..crate::difftest::SP).contains(&v) {
+            0x5757_0000
+        } else {
+            v
+        }
+    }
+
     fn rec_mem(c: &mut Cpu, a: u32, len: u32) {
         let words: Vec<u32> = (0..len / 4).map(|i| c.bus.read32(a + 4 * i)).collect();
         rec_words(c, &words);
@@ -881,7 +887,7 @@ mod tests {
         fake_rail s11 OVERRIDE_00334680 f_00334680__generated |c| {
             let (a0, a1, a2, a3, f12) =
                 (reg32(c, A0), reg32(c, A1), reg32(c, A2), reg32(c, A3), c.f[12]);
-            rec_words(c, &[5, a0, a1, a2, a3, f12]);
+            rec_words(c, &[5, a0, np(a1), np(a2), a3, f12]);
             rec_mem(c, a1, 0x10);
             for i in 0..0x1c {
                 let w = c.bus.read32(RAILSRC + 0x10 + 4 * i);
@@ -906,7 +912,7 @@ mod tests {
         }
         fake_hp_setup s01 OVERRIDE_00138BA0 f_00138ba0__generated |c| {
             let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
-            rec_words(c, &[8, a0, a1, f12]);
+            rec_words(c, &[8, a0, np(a1), f12]);
             rec_mem(c, a1, 0x70);
             // The real one uses `f12` for its own work.
             c.f[12] = 0xdead_beef;
@@ -914,7 +920,7 @@ mod tests {
         }
         fake_hp_init s01 OVERRIDE_001329B0 f_001329b0__generated |c| {
             let (a0, a1, a2, f12) = (reg32(c, A0), reg32(c, A1), reg32(c, A2), c.f[12]);
-            rec_words(c, &[9, a0, a1, a2, f12]);
+            rec_words(c, &[9, a0, np(a1), a2, f12]);
             rec_mem(c, a1, 0x70);
             0
         }
@@ -932,13 +938,13 @@ mod tests {
             let (a0, a1, a2, a3, t0, f12) = (
                 reg32(c, A0), reg32(c, A1), reg32(c, A2), reg32(c, A3), reg32(c, T0), c.f[12],
             );
-            rec_words(c, &[12, a0, a1, a2, a3, t0, f12]);
+            rec_words(c, &[12, a0, a1, a2, a3, np(t0), f12]);
             rec_mem(c, t0, 0x40);
             0
         }
         fake_bump s00 OVERRIDE_00108388 f_00108388__generated |c| {
             let (a0, a1, a2, f12) = (reg32(c, A0), reg32(c, A1), reg32(c, A2), c.f[12]);
-            rec_words(c, &[13, a0, a1, a2, f12]);
+            rec_words(c, &[13, a0, np(a1), a2, f12]);
             rec_mem(c, a1, 0x40);
             0
         }

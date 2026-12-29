@@ -11,7 +11,7 @@
 //!
 //! Calls into code that is still register-level (and the functions of this unit that call each
 //! other) stay `gcall`s by address, so the call logs match the old bodies'. Buffers a callee
-//! fills (the channel cursor, the pan pair) live in a small frame below `sp` for the call.
+//! fills (the channel cursor, the pan pair) are lent below `sp` (`scratch::lend`) for the call.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! register garbage. `SND_StrCat` returns 0 like the old body (it left `v0` at the terminator).
@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::{SifRpc, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -199,17 +200,6 @@ fn copy(c: &mut Cpu, src: u32, dst: u32, len: u32) {
     }
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Nothing can end the wait or the loop: halt with `what`.
 fn stuck(c: &mut Cpu, what: &str) -> R<()> {
     let pc = c.pc;
@@ -376,7 +366,7 @@ pub fn set_fx_send(c: &mut Cpu, flags: u32, level: u32) -> R<u32> {
     gcall(c, LOCK, NO_ARGS)?;
     if volume {
         let gain = FpuF32::from_i32(level as i32) * INV_127;
-        framed(c, 0x10, |c, pair| {
+        lend(c, 0x10, |c, pair| -> R<()> {
             wr32(c, pair, gain.0);
             wr32(c, pair.wrapping_add(4), gain.0);
             gcall(c, SET_FX_VOLUME, [bus, 8, 0, pair])?;
@@ -418,7 +408,7 @@ pub fn set_fx_volume(c: &mut Cpu, bus: u32, flags: u32, a2: u32, pair: u32) -> R
 pub fn set_fx_enable(c: &mut Cpu, handle: u32, enable: u32) -> R<u32> {
     let ch = gcall(c, HANDLE_TO_CHANNEL, [handle])?;
     if (ch as i32) >= 0 {
-        framed(c, 0x10, |c, cursor| {
+        lend(c, 0x10, |c, cursor| -> R<()> {
             wr32(c, cursor, u32::MAX);
             loop {
                 let more = gcall(c, NEXT_HANDLE_CHANNEL, [ch, cursor])?;
@@ -467,7 +457,7 @@ pub fn set_lowpass(c: &mut Cpu, handle: u32, cutoff: u32) -> R<u32> {
     if (ch as i32) < 0 {
         return Ok(ch);
     }
-    framed(c, 0x10, |c, cursor| {
+    lend(c, 0x10, |c, cursor| -> R<()> {
         wr32(c, cursor, u32::MAX);
         loop {
             let more = gcall(c, NEXT_HANDLE_CHANNEL, [ch, cursor])?;

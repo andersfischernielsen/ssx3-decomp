@@ -3,7 +3,7 @@
 //! state (cruise, board press, prewind, ...).
 
 use crate::abi::{arg, arg64, farg, ret, set_fret};
-use crate::guest_calls::{R, answer, call, in_frame};
+use crate::guest_calls::{R, answer, call};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::{
     Cpu,
@@ -124,15 +124,13 @@ fn adapt(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64) -> R<u64>) {
 /// state that was current after the exit handler ran.
 fn set_main_state(c: &mut Cpu, owner: u64, state: u64) -> R<u64> {
     let at = owner as u32;
-    in_frame(c, 0x30, |c| {
-        call(c, EXIT_MAIN_STATE, &[(A0, owner), (A1, state)])?;
-        let old = with_rider_handler_state(c, at.wrapping_add(RIDER_HANDLER_STATE), |s| {
-            let old = sx(s.motion_state as u32);
-            s.motion_state = state as i32;
-            old
-        });
-        call(c, ENTER_MAIN_STATE, &[(A0, owner), (A1, old)])
-    })
+    call(c, EXIT_MAIN_STATE, &[(A0, owner), (A1, state)])?;
+    let old = with_rider_handler_state(c, at.wrapping_add(RIDER_HANDLER_STATE), |s| {
+        let old = sx(s.motion_state as u32);
+        s.motion_state = state as i32;
+        old
+    });
+    call(c, ENTER_MAIN_STATE, &[(A0, owner), (A1, old)])
 }
 
 fn rider_base_set_main_state(c: &mut Cpu) {
@@ -145,32 +143,30 @@ fn rider_base_set_main_state(c: &mut Cpu) {
 /// the jump started. The cheat detector runs before the rearm value is read.
 fn try_enter_prewind(c: &mut Cpu, rider: u64, jump: u64, cheat: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x40, |c| {
-        if cheat != 0 {
-            let owner = read_rider(c, at, |r| r.rider_handler);
-            let cheat_fx = owner.wrapping_add(CHEAT_FX);
-            let detector = sx(cheat_fx);
-            c.lend_at(&[cheat_fx], |c| {
-                call(c, RECORD_CHEAT_CODE_INPUT, &[(A0, detector), (A1, 1)])
-            })?;
-        }
-        let rearm = FpuF32::from_f32(read_rider(c, at, |r| r.jump_held_sec));
-        let fresh = rearm.eq_s(FpuF32::ZERO) && jump != 0;
-        if !fresh && cheat == 0 {
-            with_rider(c, at, |r| r.jump_held_sec = FpuF32::ONE.to_f32());
-            return Ok(0);
-        }
-        let sub_state = call(c, GET_SUB_STATE, &[(A0, rider)])?;
-        c.g[V1][0] = SUB_BOARD_PRESS;
-        if sub_state == SUB_BOARD_PRESS {
-            let owner = read_rider(c, at, |r| r.rider_handler);
-            let press_at = owner.wrapping_add(BOARD_PRESS_CONTROL);
-            let press = sx(press_at);
-            c.lend_at(&[press_at], |c| call(c, BOARD_PRESS_CANCEL, &[(A0, press)]))?;
-        }
-        call(c, SET_SUB_STATE, &[(A0, rider), (A1, SUB_PREWIND)])?;
-        Ok(1)
-    })
+    if cheat != 0 {
+        let owner = read_rider(c, at, |r| r.rider_handler);
+        let cheat_fx = owner.wrapping_add(CHEAT_FX);
+        let detector = sx(cheat_fx);
+        c.lend_at(&[cheat_fx], |c| {
+            call(c, RECORD_CHEAT_CODE_INPUT, &[(A0, detector), (A1, 1)])
+        })?;
+    }
+    let rearm = FpuF32::from_f32(read_rider(c, at, |r| r.jump_held_sec));
+    let fresh = rearm.eq_s(FpuF32::ZERO) && jump != 0;
+    if !fresh && cheat == 0 {
+        with_rider(c, at, |r| r.jump_held_sec = FpuF32::ONE.to_f32());
+        return Ok(0);
+    }
+    let sub_state = call(c, GET_SUB_STATE, &[(A0, rider)])?;
+    c.g[V1][0] = SUB_BOARD_PRESS;
+    if sub_state == SUB_BOARD_PRESS {
+        let owner = read_rider(c, at, |r| r.rider_handler);
+        let press_at = owner.wrapping_add(BOARD_PRESS_CONTROL);
+        let press = sx(press_at);
+        c.lend_at(&[press_at], |c| call(c, BOARD_PRESS_CANCEL, &[(A0, press)]))?;
+    }
+    call(c, SET_SUB_STATE, &[(A0, rider), (A1, SUB_PREWIND)])?;
+    Ok(1)
 }
 
 fn rider_try_enter_prewind(c: &mut Cpu) {
@@ -215,19 +211,17 @@ fn rider_set_anim_time_scale(c: &mut Cpu) {
 
 /// Whether the rider rides on the ground or slides on it in a wipeout.
 fn is_on_ground(c: &mut Cpu, rider: u64) -> R<u64> {
-    in_frame(c, 0x30, |c| {
-        if call(c, GET_MAIN_STATE, &[(A0, rider)])? == MAIN_GROUND {
-            return Ok(1);
-        }
-        if call(c, GET_MAIN_STATE, &[(A0, rider)])? != MAIN_WIPEOUT {
-            return Ok(0);
-        }
-        let owner = read_rider(c, rider as u32, |r| r.rider_handler);
-        let airborne = read_wipeout_motion(c, owner.wrapping_add(WIPEOUT_MOTION), |m| {
-            m.wipeout_motion_state
-        }) != 0;
-        Ok(!airborne as u64)
-    })
+    if call(c, GET_MAIN_STATE, &[(A0, rider)])? == MAIN_GROUND {
+        return Ok(1);
+    }
+    if call(c, GET_MAIN_STATE, &[(A0, rider)])? != MAIN_WIPEOUT {
+        return Ok(0);
+    }
+    let owner = read_rider(c, rider as u32, |r| r.rider_handler);
+    let airborne = read_wipeout_motion(c, owner.wrapping_add(WIPEOUT_MOTION), |m| {
+        m.wipeout_motion_state
+    }) != 0;
+    Ok(!airborne as u64)
 }
 
 fn rider_is_on_ground(c: &mut Cpu) {
@@ -239,16 +233,14 @@ fn rider_is_on_ground(c: &mut Cpu) {
 /// (`vbase`), read again after the state call as the old body does.
 fn check_airborne(c: &mut Cpu, sub: u64) -> R<u64> {
     let sub = sub as u32;
-    in_frame(c, 0x20, |c| {
-        let rider = sx(vbase(c, sub));
-        if call(c, GET_MAIN_STATE, &[(A0, rider)])? != MAIN_AIR {
-            return Ok(0);
-        }
-        let rider = sx(vbase(c, sub));
-        let args = [(A0, rider), (A1, SUB_NATURAL_AIR), (V0, 0), (V1, MAIN_AIR)];
-        call(c, SET_SUB_STATE, &args)?;
-        Ok(1)
-    })
+    let rider = sx(vbase(c, sub));
+    if call(c, GET_MAIN_STATE, &[(A0, rider)])? != MAIN_AIR {
+        return Ok(0);
+    }
+    let rider = sx(vbase(c, sub));
+    let args = [(A0, rider), (A1, SUB_NATURAL_AIR), (V0, 0), (V1, MAIN_AIR)];
+    call(c, SET_SUB_STATE, &args)?;
+    Ok(1)
 }
 
 fn rider_cruise_sub_check_airborne(c: &mut Cpu) {
@@ -277,12 +269,10 @@ fn rider_spin_sub_get_hud_angle(c: &mut Cpu) {
 /// Run a wipeout step: the root pose, then the ground or the air part. The
 /// root pose may change which one is due.
 fn wipeout_step(c: &mut Cpu, state: u64, root_pose: u32, ground: u32, air: u32) -> R<u64> {
-    in_frame(c, 0x20, |c| {
-        call(c, root_pose, &[(A0, state)])?;
-        let airborne = sx(read_wipeout_motion(c, state as u32, |m| m.wipeout_motion_state) as u32);
-        let part = if airborne != 0 { air } else { ground };
-        call(c, part, &[(A0, state), (V0, airborne)])
-    })
+    call(c, root_pose, &[(A0, state)])?;
+    let airborne = sx(read_wipeout_motion(c, state as u32, |m| m.wipeout_motion_state) as u32);
+    let part = if airborne != 0 { air } else { ground };
+    call(c, part, &[(A0, state), (V0, airborne)])
 }
 
 fn rider_wipeout_state_update(c: &mut Cpu) {
@@ -311,10 +301,8 @@ fn rider_wipeout_state_post_update(c: &mut Cpu) {
 
 /// Update the bounds of the rider doing a handplant.
 fn handplant_post_update(c: &mut Cpu, state: u64) -> R<u64> {
-    in_frame(c, 0x10, |c| {
-        let rider = sx(vbase(c, (state as u32).wrapping_add(HANDPLANT_RIDER)));
-        call(c, UPDATE_BOUNDS, &[(A0, rider), (A1, 0)])
-    })
+    let rider = sx(vbase(c, (state as u32).wrapping_add(HANDPLANT_RIDER)));
+    call(c, UPDATE_BOUNDS, &[(A0, rider), (A1, 0)])
 }
 
 fn rider_handplant_state_post_update(c: &mut Cpu) {

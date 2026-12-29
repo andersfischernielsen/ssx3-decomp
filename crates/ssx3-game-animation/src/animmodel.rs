@@ -15,8 +15,8 @@
 //! slots, the stream's `write`, `memset`, the cache allocator / decoder / curve evaluator, the
 //! functions of this unit that call each other), so the call logs match the old bodies'.
 //! Buffers a register-level callee fills (the sampled position and rotation of
-//! `RiderModel_SamplePartTransform`) live in a small zeroed frame below `sp` for the duration of
-//! the calls.
+//! `RiderModel_SamplePartTransform`) are lent guest memory (`scratch::lend`, zeroed first), one
+//! lend per call, read into Rust right after it.
 //!
 //! Floats: everything that reaches RAM goes through `FpuF32` (the FPU code) or `VuF32` (the VU0
 //! macro code), in the operation order of the old bodies; the integer MMI trick that completes a
@@ -42,6 +42,7 @@ use ssx3_game_base::anim::{
 use ssx3_game_base::anim_model::{
     LodRef, ModelPart, part_slot, read_model, read_record, with_model, with_record,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -429,10 +430,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
-}
-
 /// The bank `bank` of the data base at `dbs` (`DataSources[bank]`; a bank byte past the array
 /// reads the word after the object, as the old code did).
 fn data_source(c: &mut Cpu, dbs: u32, bank: u32) -> u32 {
@@ -464,20 +461,6 @@ fn wr_lanes(c: &mut Cpu, a: u32, v: Lanes) {
     for (i, l) in v.iter().enumerate() {
         wr32(c, a.wrapping_add(4 * i as u32), l.0);
     }
-}
-
-/// Run `f` with a zeroed scratch frame of `size` bytes below `sp` (the buffers a register-level
-/// callee fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    for i in 0..size / 4 {
-        wr32(c, buf + 4 * i, 0);
-    }
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// A call with up to eight register arguments (a0-a3, then t0-t3); the unlisted ones of a0-a3
@@ -1116,105 +1099,109 @@ pub fn rider_model_sample_part_transform(
         }
         return Ok(out);
     };
-    framed(c, 0x80, |c, buf| {
-        let q_buf = buf + 0x10;
-        let pos_buf = buf + 0x20;
-        let rot_buf = buf + 0x30;
-        // The bone of the part and its curve slots.
-        let (part_table, parts, curve_base) =
-            read_model(c, model, |m| (m.part_index, m.parts, m.bone_channel_index));
-        let Some(bone_index) = part_slot(c, part_table, part) else {
-            halt_part(c, 0x0030_ecd8);
-            return Ok(out);
-        };
-        let Some((info, slot)) = read_part(c, 0x0030_ecd8, parts, bone_index as u32, |p| {
-            (p.bone_names, p.first_bone as u32)
-        }) else {
-            return Ok(out);
-        };
-        let alt = rd32(c, st + ST_ALT);
-        let slot_at = if alt != 0 {
-            let alt_slot = c.lh(info + BN_ALT_SLOT) as u32;
-            curve_base.wrapping_add(alt_slot.wrapping_add(slot) << 2)
-        } else {
-            curve_base.wrapping_add(slot << 2)
-        };
-        // The position: sampled from the curve slot's first curve onward.
-        let at_idx = slot_at.wrapping_sub(curve_base) >> 2;
-        let Some((first_curve, slot_base)) = c
-            .read_array::<BoneChannelIndex, _>(curve_base, |t| Some((t.get(at_idx)?, t.get(slot)?)))
-            .flatten()
-        else {
-            (c.hooks.fatal)(
-                c,
-                0x0030_ecd8,
-                "RiderModel_SamplePartTransform: bone channel offsets out of their block",
-            );
-            return Ok(out);
-        };
-        let first = first_curve.wrapping_sub(slot_base);
-        let bank = c.lbu(st) as u32;
-        let state_db = data_source(c, dbs, bank);
-        call(c, SAMPLE_CHANNEL, &[state_db, pos_buf, st, ch, first, 3])?;
-        let mut p = [
-            VuF32(rd32(c, pos_buf)),
-            VuF32(rd32(c, pos_buf + 4)),
-            VuF32(rd32(c, pos_buf + 8)),
-            VuF32::ONE,
-        ];
-        if rd32(c, st + ST_ALT) != 0 {
-            let scale = info.wrapping_add(BN_SCALE);
-            for (i, l) in p.iter_mut().enumerate() {
-                let s = rdf(c, scale + 4 * i as u32);
-                *l = VuF32((FpuF32(l.0) * s).0);
-            }
-        }
-        let root = (c.lh(info + BN_PARENT) as u16) == 0xffff;
-        if root {
-            p = position_to_root_frame(c, st, p);
-        }
-        // The rotation: the next three curves, completed to a unit quaternion.
-        let bank = c.lbu(st) as u32;
-        let state_db = data_source(c, dbs, bank);
-        call(
+    // The bone of the part and its curve slots.
+    let (part_table, parts, curve_base) =
+        read_model(c, model, |m| (m.part_index, m.parts, m.bone_channel_index));
+    let Some(bone_index) = part_slot(c, part_table, part) else {
+        halt_part(c, 0x0030_ecd8);
+        return Ok(out);
+    };
+    let Some((info, slot)) = read_part(c, 0x0030_ecd8, parts, bone_index as u32, |p| {
+        (p.bone_names, p.first_bone as u32)
+    }) else {
+        return Ok(out);
+    };
+    let alt = rd32(c, st + ST_ALT);
+    let slot_at = if alt != 0 {
+        let alt_slot = c.lh(info + BN_ALT_SLOT) as u32;
+        curve_base.wrapping_add(alt_slot.wrapping_add(slot) << 2)
+    } else {
+        curve_base.wrapping_add(slot << 2)
+    };
+    // The position: sampled from the curve slot's first curve onward.
+    let at_idx = slot_at.wrapping_sub(curve_base) >> 2;
+    let Some((first_curve, slot_base)) = c
+        .read_array::<BoneChannelIndex, _>(curve_base, |t| Some((t.get(at_idx)?, t.get(slot)?)))
+        .flatten()
+    else {
+        (c.hooks.fatal)(
             c,
-            SAMPLE_CHANNEL,
-            &[state_db, rot_buf, st, ch, first.wrapping_add(3), 3],
-        )?;
-        let v = [rd32(c, rot_buf), rd32(c, rot_buf + 4), rd32(c, rot_buf + 8)];
-        let mut q = quat_from_vector_part(v);
-        for (i, l) in q.iter().enumerate() {
-            wrf(c, q_buf + 4 * i as u32, *l);
-        }
-        if rd32(c, st + ST_ALT) != 0 {
-            // The axis remap: component `sel` of the quaternion, or the negated component
-            // `sel - 4`, for the selectors at +0x1b, +0x18, +0x19, +0x1a.
-            let pick = |c: &mut Cpu, field: u32| -> FpuF32 {
-                let sel = c.lbu(info + BN_AXIS + field) as u32;
-                if sel < 4 {
-                    rdf(c, q_buf + (sel << 2))
-                } else {
-                    -rdf(c, q_buf + ((sel - 4) << 2))
-                }
-            };
-            let w = pick(c, 3);
-            let x = pick(c, 0);
-            let y = pick(c, 1);
-            let z = pick(c, 2);
-            q = [x, y, z, w];
-            for (i, l) in q.iter().enumerate() {
-                wrf(c, q_buf + 4 * i as u32, *l);
+            0x0030_ecd8,
+            "RiderModel_SamplePartTransform: bone channel offsets out of their block",
+        );
+        return Ok(out);
+    };
+    let first = first_curve.wrapping_sub(slot_base);
+    // `SampleChannel(db, out, st, channel, first, 3)` into a lent, zeroed quadword: its four
+    // words.
+    let sample = |c: &mut Cpu, first: u32| -> R<[u32; 4]> {
+        let bank = c.lbu(st) as u32;
+        let state_db = data_source(c, dbs, bank);
+        lend(c, 0x10, |c, at| {
+            for i in 0..4 {
+                wr32(c, at + 4 * i, 0);
             }
+            call(c, SAMPLE_CHANNEL, &[state_db, at, st, ch, first, 3])?;
+            Ok(std::array::from_fn(|i| rd32(c, at + 4 * i as u32)))
+        })
+    };
+    let pos = sample(c, first)?;
+    let mut p = [VuF32(pos[0]), VuF32(pos[1]), VuF32(pos[2]), VuF32::ONE];
+    if rd32(c, st + ST_ALT) != 0 {
+        let scale = info.wrapping_add(BN_SCALE);
+        for (i, l) in p.iter_mut().enumerate() {
+            let s = rdf(c, scale + 4 * i as u32);
+            *l = VuF32((FpuF32(l.0) * s).0);
         }
-        let parent = c.lh(info + BN_PARENT) as u16;
-        let mut ql = [VuF32(q[0].0), VuF32(q[1].0), VuF32(q[2].0), VuF32(q[3].0)];
-        if parent == 0xffff {
-            ql = rotation_to_root_frame(c, st, ql);
-        }
-        wr_lanes(c, out, p);
-        wr_lanes(c, out + 0x10, ql);
-        Ok(out)
-    })
+    }
+    let root = (c.lh(info + BN_PARENT) as u16) == 0xffff;
+    if root {
+        p = position_to_root_frame(c, st, p);
+    }
+    // The rotation: the next three curves, completed to a unit quaternion.
+    let rot = sample(c, first.wrapping_add(3))?;
+    let mut q = quat_from_vector_part([rot[0], rot[1], rot[2]]);
+    if rd32(c, st + ST_ALT) != 0 {
+        // The axis remap: component `sel` of the quaternion, or the negated component
+        // `sel - 4`, for the selectors at +0x1b, +0x18, +0x19, +0x1a. The old body kept the
+        // quaternion on its stack before the sampled position and rotation, so a selector past
+        // 7 reads those words; past 15 it reads stack words no port has.
+        let words: [u32; 12] = std::array::from_fn(|i| match i {
+            0..4 => q[i].0,
+            4..8 => pos[i - 4],
+            _ => rot[i - 8],
+        });
+        let pick = |c: &mut Cpu, field: u32| -> FpuF32 {
+            let sel = c.lbu(info + BN_AXIS + field) as u32;
+            let (index, negate) = if sel < 4 {
+                (sel, false)
+            } else {
+                (sel - 4, true)
+            };
+            let Some(&w) = words.get(index as usize) else {
+                (c.hooks.fatal)(
+                    c,
+                    0x0030_ecd8,
+                    "RiderModel_SamplePartTransform: axis selector past the sampled words",
+                );
+                return FpuF32::ZERO;
+            };
+            if negate { -FpuF32(w) } else { FpuF32(w) }
+        };
+        let w = pick(c, 3);
+        let x = pick(c, 0);
+        let y = pick(c, 1);
+        let z = pick(c, 2);
+        q = [x, y, z, w];
+    }
+    let parent = c.lh(info + BN_PARENT) as u16;
+    let mut ql = [VuF32(q[0].0), VuF32(q[1].0), VuF32(q[2].0), VuF32(q[3].0)];
+    if parent == 0xffff {
+        ql = rotation_to_root_frame(c, st, ql);
+    }
+    wr_lanes(c, out, p);
+    wr_lanes(c, out + 0x10, ql);
+    Ok(out)
 }
 
 // --- Rendering. ------------------------------------------------------------------------------

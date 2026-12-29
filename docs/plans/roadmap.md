@@ -175,7 +175,8 @@ What is left, in the order it unblocks the rest (details and per-run counts: `si
    native Rust in `ssx3-game-sys`, and the kernel's thread, semaphore, alarm and
    handler-registration services and records are deleted. Left: interrupt routing and the
    hardware-setting syscalls (`single-loop.md`, "What is left of the kernel").
-2. **Guest RAM as storage.** Locals on guest stacks (`Frame::open`), mutex and queue structs in
+2. **Guest RAM as storage.** Locals on guest stacks are gone (#408): a buffer a register-level
+   callee receives is lent below `sp` for that call only (`scratch::lend`). Mutex and queue structs in
    RAM, register-level callers of typed callees. Typed state in Rust, with the RAM layout kept
    only while a register-level reader remains. Shared structs move into Rust one at a time once
    every accessor is typed (held accessors are typed first), with their layout kept only as views

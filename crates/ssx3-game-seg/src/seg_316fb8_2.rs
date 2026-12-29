@@ -34,6 +34,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::stdio::{mbtowc_value, sccl_value};
 
 type R<T> = Result<T, Unwound>;
@@ -187,17 +188,6 @@ fn call_full(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with `size` bytes of guest stack (`sp` is restored): the memory a callee is given a
-/// pointer into. `f` gets the base of the block.
-fn with_block<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    c.g[SP][0] = sx((saved as u32).wrapping_sub(size));
-    let base = c.g[SP][0] as u32;
-    let r = f(c, base);
-    c.g[SP][0] = saved;
-    r
 }
 
 /// Leave with `r` as the result, returning to `ra`; nothing when a callee unwound.
@@ -738,7 +728,7 @@ fn unget(c: &mut Cpu, fp: u32, b: u8) -> R<()> {
 
 /// Copy the text with its NUL to a lent stack block and call `target(text, ...)` with it.
 fn convert(c: &mut Cpu, text: &[u8], target: u32, rest: &[u64]) -> R<u64> {
-    with_block(c, NUMBER_BLOCK, |c, block| {
+    lend(c, NUMBER_BLOCK, |c, block| {
         for (i, &b) in text.iter().enumerate() {
             sb(c, block + i as u32, b as u32);
         }

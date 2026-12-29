@@ -20,8 +20,8 @@
 //! Floats: the render translations use [`FpuF32`] addition in the old FPU operation order
 //! (`x + self.x`, `y + self.y`).
 //!
-//! `cUIProgress_SetValue` (0x0039c428) keeps its 12-byte size vector in a lent `with_stack`
-//! buffer: the background widget's virtual size getter (slot 0xa0) writes it, typed code scales
+//! `cUIProgress_SetValue` (0x0039c428) keeps its 12-byte size vector in a lent
+//! ([`ssx3_game_base::scratch::lend`]) buffer: the background widget's virtual size getter (slot 0xa0) writes it, typed code scales
 //! one axis and lends the same buffer to the knob's virtual size setter (slot 0xa8). That is a
 //! real boundary (a virtual slot), so the buffer is an ABI view; the initial vector is the
 //! static `D_004FF0D8`.
@@ -38,6 +38,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -509,18 +510,6 @@ pub fn cui_progress_load(c: &mut Cpu, this: u64, data: u64) -> R<()> {
 
 // --- cUIProgress_SetValue (0x0039c428). --------------------------------------------------------
 
-/// Run `f` with `bytes` of scratch below the stack pointer, restoring `sp` on success.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// `void cUIProgress_SetValue(cUIProgress* self, int pos)` (0x39c428): store the value, start
 /// from the static size vector, let the background (`+0x74`) overwrite it through slot 0xa0,
 /// scale x (attribute bit 0 clear) or y (set) by `value / numValues` and hand the vector to the
@@ -536,7 +525,7 @@ pub fn cui_progress_set_value(c: &mut Cpu, this: u64, value: u64) -> R<()> {
     ];
     // Real boundary: `buf` is the 12-byte size vector lent to the background's virtual size
     // getter (it writes it), read back here and lent to the knob's virtual size setter.
-    with_stack(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         for (i, word) in initial.into_iter().enumerate() {
             wr32(c, buf.wrapping_add(4 * i as u32), word);
         }

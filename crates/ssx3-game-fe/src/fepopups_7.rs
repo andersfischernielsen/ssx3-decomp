@@ -21,11 +21,12 @@ use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -140,19 +141,6 @@ fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -
     full[0] = receiver;
     full[1..=args.len()].copy_from_slice(args);
     call(c, target, &full[..=args.len()])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
@@ -1318,7 +1306,7 @@ pub fn debug_menu_module_draw_cursor_trail(c: &mut Cpu, p: u64, frame: u64) -> R
     set_trail_draw_state(c, engine);
     let block = rd(c, engine, eng::FLAG_BLOCK);
     c.sh(at(block, 0x10), frame);
-    with_stack(c, TRAIL_SCRATCH, |c, base| {
+    lend(c, TRAIL_SCRATCH, |c, base| -> R<u64> {
         let p1 = base + TRAIL_P1;
         let p2 = base + TRAIL_P2;
         let colour = base + TRAIL_COLOUR;
@@ -1543,7 +1531,7 @@ pub fn debug_menu_module_enter(c: &mut Cpu, a1: u64, a2: u64, a3: u64) -> R<u64>
     let address = gp_addr(c, GP_DEBUG_FLAG);
     c.sw(address, 0);
     let engine = gpw(c, GP_ENGINE);
-    with_stack(c, 0x10, |c, vector| {
+    lend(c, 0x10, |c, vector| {
         for word in 0..3 {
             c.sw(vector + 4 * word, 0);
         }
@@ -1648,7 +1636,7 @@ pub fn debug_menu_module_render(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<u
     }
     if call(c, MODULE_BUSY, &[this])? == 0 {
         let engine = gpw(c, GP_ENGINE);
-        with_stack(c, 0x10, |c, vector| {
+        lend(c, 0x10, |c, vector| {
             for word in 0..3 {
                 c.sw(vector + 4 * word, 0);
             }
@@ -2271,7 +2259,7 @@ pub fn ov_finish_init(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u6
     let size = call(c, OV_SET_SIZE, &[size_seed])?;
     call(c, OV_FINISH_BASE_A, &[list, size])?;
     // The list items `<format>1..6`: all start hidden, the one of the player's rank is shown.
-    with_stack(c, 0x30, |c, buffer| {
+    lend(c, 0x30, |c, buffer| -> R<()> {
         for index in 1..7u64 {
             call(c, SPRINTF, &[sx(buffer), sx(NAME_OV_ITEM_FORMAT), index])?;
             let hash = call(c, STR_HASH, &[sx(buffer)])?;

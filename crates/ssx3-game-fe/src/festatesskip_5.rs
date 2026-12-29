@@ -21,9 +21,10 @@ use crate::festatecharsetup::Quaternion;
 use crate::preview_support::{self, PreviewTransform};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
 type R<T> = Result<T, Unwound>;
@@ -566,20 +567,14 @@ const OC831_BUY_ALL: [(u32, u32, u32); 5] = [
 ];
 
 fn hash_lowercase(c: &mut Cpu, bytes: &[u8]) -> R<u64> {
-    let size = ((bytes.len() as u32).wrapping_add(1).wrapping_add(15)) & !15;
-    let size = size.max(16);
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    for (i, &byte) in bytes.iter().enumerate() {
-        c.sb(buffer.wrapping_add(i as u32), byte as u64);
-    }
-    c.sb(buffer.wrapping_add(bytes.len() as u32), 0);
-    let result = call(c, STR_HASH, &[sx(buffer)]);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
+    // `StrHash` reads the text through its pointer: the bytes and their NUL are lent to it.
+    lend(c, bytes.len() as u32 + 1, |c, buffer| {
+        for (i, &byte) in bytes.iter().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), byte as u64);
+        }
+        c.sb(buffer.wrapping_add(bytes.len() as u32), 0);
+        call(c, STR_HASH, &[sx(buffer)])
+    })
 }
 
 /// `bool applyCheatCode(const char* code)` (0x00187d38).

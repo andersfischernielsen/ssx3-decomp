@@ -35,9 +35,10 @@ use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
-use ssx3_ee_rt::cpu::{Cpu, reg::*, sx};
+use ssx3_ee_rt::cpu::{Cpu, reg::*};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::lighting;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -249,18 +250,6 @@ pub fn irradiance_add_dynamic_light_at(
         z,
     );
     Ok(())
-}
-
-/// Lend `bytes` of stack to one call (restored only on success).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 // --- Irradiance_GetEntryByName (0x0038ac20). --------------------------------------------------
@@ -497,7 +486,7 @@ pub fn irradiance_add_camera_relative_light_value(
     let moved = mat_vec(&frame, eye);
     frame[3] = moved;
     let origin = read_quad(c, CAM_ORIGIN);
-    let frame = with_stack(c, 8, |c, sin_cos| {
+    let frame = lend(c, 8, |c, sin_cos| {
         let frame = rotate_frame(c, sin_cos, &frame, CAM_AXIS_ELEVATION, -elevation, origin)?;
         rotate_frame(c, sin_cos, &frame, CAM_AXIS_AZIMUTH, -azimuth, origin)
     })?;

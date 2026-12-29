@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,8 +97,10 @@ const PAD_MODEL_LINE: u32 = 4;
 /// `scePrintf`: the putc hook word and the buffer-print char hook it installs.
 const LIBM_PUTC_HOOK: u32 = 0x0045_5178;
 const LIBM_BUFFER_PRINT_CHAR: u32 = 0x0042_5358;
-const SCE_PRINTF_FRAME: u32 = 0xb0;
-const SCE_PRINTF_VA_OFFSET: u32 = 0x78;
+/// The seven spilled varargs registers, and the lent block whose top (the entry `sp`, 16-byte
+/// aligned by the ABI) they end at.
+const SCE_PRINTF_VA_BYTES: u32 = 7 * 8;
+const SCE_PRINTF_VA_LEND: u32 = 0x40;
 
 /// SLogin XOR cipher interface words at `gp + offset`.
 const XOR_KEY_BASE_GP: u32 = 0x1af4;
@@ -126,7 +129,8 @@ const EXC_ARG2: u32 = 0x10;
 const EXC_RETVAL: u32 = 0x18;
 const EXC_ERR: u32 = 0x20;
 const EXC_TYPE_DOMAIN: u32 = 1;
-const FMODF_FRAME: u32 = 0x80;
+/// `struct exception`, lent to `matherr`.
+const EXC_SIZE: u32 = 0x28;
 const EDOM: u32 = 0x21;
 
 /// `scalbnf` constants (raw PS2 floats).
@@ -162,19 +166,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in an old-style scratch frame of `bytes` bytes below `sp`; restored when `f`
-/// completes normally and left lowered when it unwinds.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
@@ -467,22 +458,24 @@ pub fn get_memory_size(c: &mut Cpu) -> bool {
 
 // --- scePrintf (0x00425c60). ------------------------------------------------------------------
 
-/// `int scePrintf(const char* fmt, ...)` (0x425c60): spill the seven varargs registers into
-/// the old `0xb0`-byte frame's va-list area, install the buffer-print putc hook, call
-/// `libkernl_vprintf(fmt, ap)`, restore the hook and answer the call's whole `v0`.
+/// `int scePrintf(const char* fmt, ...)` (0x425c60): spill the seven varargs registers into a
+/// lent va-list area right below the entry `sp` (where the caller's stack varargs follow, as in
+/// the old frame), install the buffer-print putc hook, call `libkernl_vprintf(fmt, ap)`, restore
+/// the hook and answer the call's whole `v0`.
 pub fn sce_printf(c: &mut Cpu, fmt: u32, varargs: [u64; 7]) -> R<u64> {
-    with_frame(c, SCE_PRINTF_FRAME, |c, frame| {
-        let old_hook = rd32(c, LIBM_PUTC_HOOK);
-        wr32(c, LIBM_PUTC_HOOK, LIBM_BUFFER_PRINT_CHAR);
-        let va = frame.wrapping_add(SCE_PRINTF_VA_OFFSET);
+    let old_hook = rd32(c, LIBM_PUTC_HOOK);
+    wr32(c, LIBM_PUTC_HOOK, LIBM_BUFFER_PRINT_CHAR);
+    // `vprintf` walks the va-list through its address.
+    lend(c, SCE_PRINTF_VA_LEND, |c, at| {
+        let va = at.wrapping_add(SCE_PRINTF_VA_LEND - SCE_PRINTF_VA_BYTES);
         for (i, v) in varargs.iter().enumerate() {
             c.sd(va.wrapping_add(8 * i as u32), *v);
         }
-        gcall(c, VPRINTF, [fmt, va])?;
-        let result = c.g[V0][0];
-        wr32(c, LIBM_PUTC_HOOK, old_hook);
-        Ok(result)
-    })
+        gcall(c, VPRINTF, [fmt, va])
+    })?;
+    let result = c.g[V0][0];
+    wr32(c, LIBM_PUTC_HOOK, old_hook);
+    Ok(result)
 }
 
 // --- ProtoPing_RpcReplyCallback (0x003e74e8). -------------------------------------------------
@@ -661,64 +654,65 @@ pub fn mem_card_base_v74() -> u32 {
 /// zero `y` fills the `struct exception`, computes the SVID `x` or non-SVID NaN double result,
 /// asks `matherr` unless `_POSIX_`, writes `EDOM`, and truncates the result back to float.
 pub fn fmodf(c: &mut Cpu, x: FpuF32, y: FpuF32) -> R<FpuF32> {
-    with_frame(c, FMODF_FRAME, |c, frame| {
-        c.f[12] = x.0;
-        c.f[13] = y.0;
-        call_full(c, IEEE754_FMODF, [0; 8])?;
-        let result = FpuF32(c.f[0]);
-        let version = rd32(c, LIB_VERSION);
-        if version == FMODF_VERSION_IEEE {
-            return Ok(result);
-        }
+    c.f[12] = x.0;
+    c.f[13] = y.0;
+    call_full(c, IEEE754_FMODF, [0; 8])?;
+    let result = FpuF32(c.f[0]);
+    let version = rd32(c, LIB_VERSION);
+    if version == FMODF_VERSION_IEEE {
+        return Ok(result);
+    }
 
-        c.f[12] = y.0;
-        call_full(c, ISNANF, [0; 8])?;
-        if c.g[V0][0] != 0 {
-            return Ok(result);
-        }
-        c.f[12] = x.0;
-        call_full(c, ISNANF, [0; 8])?;
-        if c.g[V0][0] != 0 {
-            return Ok(result);
-        }
-        if !y.eq_s(FpuF32::ZERO) {
-            return Ok(result);
-        }
+    c.f[12] = y.0;
+    call_full(c, ISNANF, [0; 8])?;
+    if c.g[V0][0] != 0 {
+        return Ok(result);
+    }
+    c.f[12] = x.0;
+    call_full(c, ISNANF, [0; 8])?;
+    if c.g[V0][0] != 0 {
+        return Ok(result);
+    }
+    if !y.eq_s(FpuF32::ZERO) {
+        return Ok(result);
+    }
 
-        // SVID domain tail (y is zero).
-        c.sw(frame.wrapping_add(EXC_TYPE), EXC_TYPE_DOMAIN as u64);
-        c.sw(frame.wrapping_add(EXC_NAME), FMODF_NAME as u64);
-        c.sw(frame.wrapping_add(EXC_ERR), 0);
+    // SVID domain tail (y is zero).
+    c.f[12] = x.0;
+    let arg1 = call_full(c, EXTENDSFDF2, [0; 8])?;
+    c.f[12] = y.0;
+    let arg2 = call_full(c, EXTENDSFDF2, [0; 8])?;
+    let retval = if version == FMODF_VERSION_SVID {
         c.f[12] = x.0;
-        let arg1 = call_full(c, EXTENDSFDF2, [0; 8])?;
-        c.f[12] = y.0;
-        c.sd(frame.wrapping_add(EXC_ARG1), arg1);
-        let arg2 = call_full(c, EXTENDSFDF2, [0; 8])?;
-        c.sd(frame.wrapping_add(EXC_ARG2), arg2);
-        let retval = if version == FMODF_VERSION_SVID {
-            c.f[12] = x.0;
-            call_full(c, EXTENDSFDF2, [0; 8])?
-        } else {
-            c.ld(FMODF_NAN_RETVAL)
-        };
-        c.sd(frame.wrapping_add(EXC_RETVAL), retval);
+        call_full(c, EXTENDSFDF2, [0; 8])?
+    } else {
+        c.ld(FMODF_NAN_RETVAL)
+    };
 
-        let version_now = rd32(c, LIB_VERSION);
-        let mut store_errno = true;
-        if version_now != FMODF_VERSION_POSIX {
-            call_full(c, MATHERR, [sx(frame), 0, 0, 0, 0, 0, 0, 0])?;
-            let handled = c.g[V0][0] != 0;
-            if handled {
-                store_errno = false;
-            }
+    let version_now = rd32(c, LIB_VERSION);
+    let mut store_errno = true;
+    if version_now != FMODF_VERSION_POSIX {
+        // `matherr` takes the `struct exception` by address.
+        lend(c, EXC_SIZE, |c, exc| {
+            c.sw(exc.wrapping_add(EXC_TYPE), EXC_TYPE_DOMAIN as u64);
+            c.sw(exc.wrapping_add(EXC_NAME), FMODF_NAME as u64);
+            c.sw(exc.wrapping_add(EXC_ERR), 0);
+            c.sd(exc.wrapping_add(EXC_ARG1), arg1);
+            c.sd(exc.wrapping_add(EXC_ARG2), arg2);
+            c.sd(exc.wrapping_add(EXC_RETVAL), retval);
+            call_full(c, MATHERR, [sx(exc), 0, 0, 0, 0, 0, 0, 0])
+        })?;
+        let handled = c.g[V0][0] != 0;
+        if handled {
+            store_errno = false;
         }
-        if store_errno {
-            let reent = call_full(c, GETREENT, [0; 8])?;
-            c.sw(reent as u32, EDOM as u64);
-        }
-        call_full(c, TRUNCDFSF2, [retval, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(FpuF32(c.f[0]))
-    })
+    }
+    if store_errno {
+        let reent = call_full(c, GETREENT, [0; 8])?;
+        c.sw(reent as u32, EDOM as u64);
+    }
+    call_full(c, TRUNCDFSF2, [retval, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(FpuF32(c.f[0]))
 }
 
 // --- matherr (0x0040f878). --------------------------------------------------------------------
@@ -2127,7 +2121,7 @@ mod tests {
         c.bus.write64(RESULT, c.g[V0][0]);
     }
 
-    /// Boundary for `scePrintf`: varargs stored whole in the old `0xb0`-byte frame, putc hook
+    /// Boundary for `scePrintf`: varargs stored whole in a va-list ending at the entry `sp`, putc hook
     /// installed and restored, `libkernl_vprintf(fmt, ap)` called, whole `v0` passed back.
     /// Branches: single straight-line path with varied registers, format pointer and return
     /// value.

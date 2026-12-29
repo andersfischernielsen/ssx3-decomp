@@ -38,6 +38,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,11 +79,6 @@ const REFCOUNT_BACK: u32 = 0xffff_fff4;
 const LENGTH_BACK: u32 = 0xffff_fff8;
 const CAPACITY_BACK: u32 = 0xffff_fffc;
 
-const APPEND_CHAR_FRAME: u32 = 0x30;
-const ASSIGN_CHAR_FRAME: u32 = 0x30;
-const FORMAT_FRAME: u32 = 0x80;
-const FORMAT_V_FRAME: u32 = 0xa0;
-
 const MAKE_LOWER_LOOP_HEAD: u32 = 0x0031_8dc0;
 const REPLACE_CHAR_LOOP_HEAD: u32 = 0x0031_8e38;
 const TRIM_RIGHT_LOOP_HEAD: u32 = 0x0031_9520;
@@ -116,18 +112,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 // --- cBXString_ConcatInPlace (0x318830). -------------------------------------------------------
@@ -184,10 +168,10 @@ pub fn bx_string_concat_in_place(
 // --- cBXString_AppendChar (0x318968). ---------------------------------------------------------
 
 /// `cBXString* cBXString_AppendChar(cBXString* self, char ch)` (0x318968): store `ch` in a
-/// one-byte stack buffer and append it in place through `ConcatInPlace`; returns the whole
-/// incoming `self`.
+/// one-byte buffer lent to `ConcatInPlace` and append it in place; returns the whole incoming
+/// `self`.
 pub fn bx_string_append_char(c: &mut Cpu, this_full: u64, ch_full: u64) -> R<u64> {
-    with_stack(c, APPEND_CHAR_FRAME, |c, frame| -> R<u64> {
+    lend(c, 0x10, |c, frame| -> R<u64> {
         c.sb(frame, ch_full);
         call_full(
             c,
@@ -422,9 +406,9 @@ pub fn bx_string_ctor_char_count(c: &mut Cpu, this_full: u64, ch_full: u64, n_fu
 // --- cBXString_assign_char (0x318f20). --------------------------------------------------------
 
 /// `cBXString* cBXString_assign_char(cBXString* self, char ch)` (0x318f20): assign the
-/// one-character stack string to `self` through `AssignCopy`; returns the whole incoming `self`.
+/// one-character string (lent to `AssignCopy`) to `self`; returns the whole incoming `self`.
 pub fn bx_string_assign_char(c: &mut Cpu, this_full: u64, ch_full: u64) -> R<u64> {
-    with_stack(c, ASSIGN_CHAR_FRAME, |c, frame| -> R<u64> {
+    lend(c, 0x10, |c, frame| -> R<u64> {
         c.sb(frame, ch_full);
         call_full(
             c,
@@ -537,10 +521,12 @@ pub fn bx_string_span_excluding(
 
 // --- cBXString_Format (0x3194a8). -------------------------------------------------------------
 
-/// `int cBXString_printf(cBXString* self, const char* fmt, ...)` (0x3194a8): spill the six
-/// integer varargs (`a2`..`t3` at `sp+0x50`..`sp+0x78`) and the four float varargs (`f12`, `f14`,
-/// `f16`, `f18` at `sp+0x40`..`sp+0x4c`) into the old `0x80` frame and call `FormatV(self, fmt,
-/// sp+0x50)`; returns `FormatV`'s `v0`.
+/// `int cBXString_printf(cBXString* self, const char* fmt, ...)` (0x3194a8): spill the four float
+/// varargs (`f12`, `f14`, `f16`, `f18`) and the six integer varargs (`a2`..`t3`) into 0x40 lent
+/// bytes and call `FormatV(self, fmt, ap)` with `ap` at the integers; returns `FormatV`'s `v0`.
+/// The layout is the old frame's top 0x40 bytes (floats at `sp-0x40`, integers from `sp-0x30`),
+/// so an argument list read past the six integers goes on into the caller's stack arguments at
+/// `sp`, as it did.
 pub fn bx_string_format(
     c: &mut Cpu,
     this_full: u64,
@@ -548,18 +534,14 @@ pub fn bx_string_format(
     gpr: [u64; 6],
     fpr: [u32; 4],
 ) -> R<u64> {
-    with_stack(c, FORMAT_FRAME, |c, frame| -> R<u64> {
-        c.sd(frame.wrapping_add(0x50), gpr[0]);
-        c.sd(frame.wrapping_add(0x58), gpr[1]);
-        c.sd(frame.wrapping_add(0x60), gpr[2]);
-        c.sd(frame.wrapping_add(0x68), gpr[3]);
-        c.sd(frame.wrapping_add(0x70), gpr[4]);
-        c.sd(frame.wrapping_add(0x78), gpr[5]);
-        c.sw(frame.wrapping_add(0x40), fpr[0] as u64);
-        c.sw(frame.wrapping_add(0x44), fpr[1] as u64);
-        c.sw(frame.wrapping_add(0x48), fpr[2] as u64);
-        c.sw(frame.wrapping_add(0x4c), fpr[3] as u64);
-        let ap = sx(frame.wrapping_add(0x50));
+    lend(c, 0x40, |c, spill| -> R<u64> {
+        for (i, v) in gpr.into_iter().enumerate() {
+            c.sd(spill.wrapping_add(0x10 + 8 * i as u32), v);
+        }
+        for (i, v) in fpr.into_iter().enumerate() {
+            c.sw(spill.wrapping_add(4 * i as u32), v as u64);
+        }
+        let ap = sx(spill.wrapping_add(0x10));
         call_full(
             c,
             BXSTRING_FORMAT_V,
@@ -685,7 +667,7 @@ fn format_v_table2_class(index: u32) -> FormatVItem {
 
 /// The size scan of `cBXString_FormatV`: the buffer length (`max_len`, NUL included) that
 /// `fmt` with the argument list `ap` can need. `frame` is the two-word `strtol` end-pointer
-/// scratch of the old frame (`frame+0`, `frame+4`).
+/// scratch (`frame+0`, `frame+4`, 8-byte aligned), lent by the caller.
 fn format_v_scan(c: &mut Cpu, frame: u32, fmt_full: u64, ap_full: u64) -> R<u32> {
     let mut p = fmt_full as u32;
     let mut max_len: u32 = 1;
@@ -823,11 +805,9 @@ fn format_v_scan(c: &mut Cpu, frame: u32, fmt_full: u64, ap_full: u64) -> R<u32>
 /// owned byte string. The size scan is the old one; the text is formatted into a buffer lent
 /// from the stack for that single `vsprintf` call, so no `cBXString` is read or written.
 pub fn bx_string_format_v_value(c: &mut Cpu, fmt_full: u64, ap_full: u64) -> R<Vec<u8>> {
-    let max_len = with_stack(c, FORMAT_V_FRAME, |c, frame| {
-        format_v_scan(c, frame, fmt_full, ap_full)
-    })?;
+    let max_len = lend(c, 0x10, |c, ends| format_v_scan(c, ends, fmt_full, ap_full))?;
     let bytes = (max_len.wrapping_add(15)) & !15;
-    with_stack(c, bytes.max(16), |c, buf| -> R<Vec<u8>> {
+    lend(c, bytes.max(16), |c, buf| -> R<Vec<u8>> {
         call_full(c, VSPRINTF, [sx(buf), fmt_full, ap_full, 0, 0, 0, 0, 0])?;
         let mut text = Vec::new();
         for i in 0..bytes {
@@ -847,21 +827,20 @@ pub fn bx_string_format_v_value(c: &mut Cpu, fmt_full: u64, ap_full: u64) -> R<V
 /// `GetBuffer(self, maxLen)`, `vsprintf(self->str, fmt, ap)` and `ReleaseBuffer(self, -1)`.
 /// Returns `ReleaseBuffer`'s live `v0`.
 pub fn bx_string_format_v(c: &mut Cpu, this_full: u64, fmt_full: u64, ap_full: u64) -> R<u64> {
-    with_stack(c, FORMAT_V_FRAME, |c, frame| -> R<u64> {
-        let max_len = format_v_scan(c, frame, fmt_full, ap_full)?;
-        call_full(
-            c,
-            BXSTRING_GET_BUFFER,
-            [this_full, sx(max_len), 0, 0, 0, 0, 0, 0],
-        )?;
-        let text = lw(c, this_full as u32);
-        call_full(c, VSPRINTF, [text, fmt_full, ap_full, 0, 0, 0, 0, 0])?;
-        call_full(
-            c,
-            BXSTRING_RELEASE_BUFFER,
-            [this_full, u64::MAX, 0, 0, 0, 0, 0, 0],
-        )
-    })
+    // The two `strtol` end pointers are lent to the scan; the rest needs no guest memory.
+    let max_len = lend(c, 0x10, |c, ends| format_v_scan(c, ends, fmt_full, ap_full))?;
+    call_full(
+        c,
+        BXSTRING_GET_BUFFER,
+        [this_full, sx(max_len), 0, 0, 0, 0, 0, 0],
+    )?;
+    let text = lw(c, this_full as u32);
+    call_full(c, VSPRINTF, [text, fmt_full, ap_full, 0, 0, 0, 0, 0])?;
+    call_full(
+        c,
+        BXSTRING_RELEASE_BUFFER,
+        [this_full, u64::MAX, 0, 0, 0, 0, 0, 0],
+    )
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

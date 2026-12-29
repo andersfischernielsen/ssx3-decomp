@@ -12,8 +12,8 @@
 //! intersection queries, the replay frame's virtual read/write) stay `gcall`s by address, with
 //! the registers the old bodies set (`f12` = 1.0 and `a3` = 1 for the world line, the fifth
 //! argument `t0` of `_Step`). The buffers those callees fill (the world line, the contact
-//! record, the two ends of the swept segment; the stepped position and velocity) are stack
-//! frames of the old size at the old offsets.
+//! record, the two ends of the swept segment; the stepped position and velocity) are lent guest
+//! memory (`ssx3_game_base::scratch::lend`), the world line as large as the old frame gave it.
 //!
 //! Floats: FPU arithmetic and compares go through [`FpuF32`] in the old operation order, the
 //! VU0 macro code (vector add, subtract, scale by a register, the four-lane dot product, its
@@ -109,14 +109,15 @@ const APP_GAME: u32 = 0x84;
 /// 60.0f: the air time after which the predictor gives up.
 const GIVE_UP_TIME: u32 = 0x4270_0000;
 
-/// A world-line buffer, the contact record (`tIntersectInfo`: `+0` position, `+0x10` normal,
-/// `+0x4c` surface, `+0x54` patch, `+0x6c`/`+0x70` u and v) and the ends of the swept segment,
-/// at the offsets of the old frame of 0x280 bytes.
-const SIM_FRAME: u32 = 0x280;
-const SIM_LINE: u32 = 0xf0;
-const SIM_HIT: u32 = 0x70;
-const SIM_END: u32 = 0x40;
-const SIM_START: u32 = 0x30;
+/// The guest memory `Simulate` lends its callees: the ends of the swept segment (read by the
+/// world line's constructor), the contact record (`tIntersectInfo`, 0x80 bytes, filled by the
+/// sweep: `+0` position, `+0x10` normal, `+0x4c` surface, `+0x54` patch, `+0x6c`/`+0x70` u and
+/// v) and the world-line object (0xe0 bytes, as the old frame gave it).
+const SIM_LEND: u32 = 0x1a0;
+const SIM_LINE: u32 = 0xc0;
+const SIM_HIT: u32 = 0x40;
+const SIM_END: u32 = 0x10;
+const SIM_START: u32 = 0x00;
 const HIT_POSITION: u32 = 0x00;
 const HIT_NORMAL: u32 = 0x10;
 const HIT_SURFACE: u32 = 0x4c;
@@ -126,8 +127,8 @@ const HIT_V: u32 = 0x70;
 /// A hit patch: its surface flags (`+0xa`) and resource id (`+0x150`).
 const PATCH_FLAGS: u32 = 0xa;
 const PATCH_RID: u32 = 0x150;
-/// `Update`'s frame: the stepped position and velocity.
-const UPDATE_FRAME: u32 = 0xe0;
+/// The stepped position and velocity `Update` lends the step (it fills them).
+const UPDATE_LEND: u32 = 0x20;
 const UPDATE_NEXT_POS: u32 = 0x00;
 const UPDATE_NEXT_VEL: u32 = 0x10;
 
@@ -207,17 +208,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     let acc = p[0] + p[1];
     let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
     VuF32::madd(acc, VuF32::ONE, p[3])
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// A call with the registers `t0..t3` (the fifth to eighth argument) set too.
@@ -409,7 +399,7 @@ fn step_values(c: &mut Cpu, pos: V4, vel: V4, max: FpuF32) -> (V4, V4, FpuF32) {
 /// parameter, the normal and surface (state 2 gives up with the Z axis and surface 13: state 3),
 /// and the patch's flags, resource id and u/v when the state is then 1, else -1.
 pub fn air_predictor_simulate(c: &mut Cpu, ap: u32) -> R<()> {
-    framed(c, SIM_FRAME, |c, buf| simulate(c, ap, buf))
+    ssx3_game_base::scratch::lend(c, SIM_LEND, |c, buf| simulate(c, ap, buf))
 }
 
 fn simulate(c: &mut Cpu, ap: u32, buf: u32) -> R<()> {
@@ -577,7 +567,7 @@ fn blend(c: &mut Cpu, ap: u32, pos: u32, vel: u32, buf: u32, k: FpuF32) {
 pub fn air_predictor_update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32) -> R<()> {
     // `pos` and `vel` are usually the rider's own fields.
     c.lend_at(&[pos, vel], |c| {
-        framed(c, UPDATE_FRAME, |c, buf| update(c, ap, pos, vel, dt, buf))?;
+        update(c, ap, pos, vel, dt)?;
         if tick::rate(c) != 60 {
             update_off_60(c, ap, pos, vel);
         }
@@ -585,7 +575,7 @@ pub fn air_predictor_update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32
     })
 }
 
-fn update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32, buf: u32) -> R<()> {
+fn update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32) -> R<()> {
     let total = FpuF32::from_f32(read_air_predictor(c, ap, |x| x.total_air_time));
     if FpuF32(GIVE_UP_TIME).lt(total) {
         if read_air_predictor(c, ap, |x| x.sim_state) != SS_SIM_CHECK_OBJECTS {
@@ -656,11 +646,14 @@ fn update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32, buf: u32) -> R<(
     }
     let min = lit(c, GP_UPDATE_BLEND_MIN);
     if min.lt(since) {
-        let next_pos = buf.wrapping_add(UPDATE_NEXT_POS);
-        let next_vel = buf.wrapping_add(UPDATE_NEXT_VEL);
-        call_step(c, ap, tick_pos, tick_vel, next_pos, next_vel)?;
-        let scale = lit(c, GP_UPDATE_BLEND_SCALE);
-        blend(c, ap, pos, vel, buf, since * scale);
+        ssx3_game_base::scratch::lend(c, UPDATE_LEND, |c, buf| -> R<()> {
+            let next_pos = buf.wrapping_add(UPDATE_NEXT_POS);
+            let next_vel = buf.wrapping_add(UPDATE_NEXT_VEL);
+            call_step(c, ap, tick_pos, tick_vel, next_pos, next_vel)?;
+            let scale = lit(c, GP_UPDATE_BLEND_SCALE);
+            blend(c, ap, pos, vel, buf, since * scale);
+            Ok(())
+        })?;
     } else {
         let (tp, tv) =
             read_air_predictor(c, ap, |x| (lanes(x.prev_tick_pos), lanes(x.prev_tick_vel)));
@@ -685,7 +678,8 @@ fn update_off_60(c: &mut Cpu, ap: u32, pos: u32, vel: u32) {
     if !(FpuF32::ZERO.lt(left) && left.le(min)) {
         return;
     }
-    let _ = framed(c, UPDATE_FRAME, |c, buf| {
+    // The typed step writes the next state through guest addresses: lent memory.
+    ssx3_game_base::scratch::lend(c, UPDATE_LEND, |c, buf| {
         let next_pos = buf.wrapping_add(UPDATE_NEXT_POS);
         let next_vel = buf.wrapping_add(UPDATE_NEXT_VEL);
         air_predictor_step(
@@ -698,7 +692,6 @@ fn update_off_60(c: &mut Cpu, ap: u32, pos: u32, vel: u32) {
         );
         let scale = lit(c, GP_UPDATE_BLEND_SCALE);
         blend(c, ap, pos, vel, buf, left * scale);
-        Ok(())
     });
 }
 

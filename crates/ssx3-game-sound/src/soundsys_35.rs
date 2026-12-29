@@ -44,6 +44,7 @@ use ssx3_game_base::audio::{
     BANK_MONITOR, Ps2SoundManager, SsxAudio, audio_vbase, read_audio, read_audio_base,
     read_ps2_sound_manager, with_ps2_sound_manager,
 };
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
@@ -359,19 +360,6 @@ fn call_t0(c: &mut Cpu, f: u32, a: [u64; 4], t0: u64) -> R<u64> {
     c.g[T0][0] = t0;
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` below `sp`; restore `sp` on success only (an unwind
-/// leaves it as the old frame did).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 // --- CrowdAudio_InstancePlayTrick / InstancePlayFall. ------------------------------------------
@@ -742,7 +730,8 @@ pub fn ps2_sound_manager_alloc_spu_block(c: &mut Cpu, this: u32, size: u64) -> R
 
 /// The fresh-allocation path (0x9060..0x90c8) of `PS2SoundManager_AllocSpuBlock`.
 fn alloc_spu_fresh(c: &mut Cpu, this: u32, size: u64) -> R<u64> {
-    let free = with_stack(c, 0x50, |c, base| -> R<u64> {
+    // The word `SndSys_GetLargestUnusedMem` is given the address of.
+    let free = scratch::lend(c, 0x10, |c, base| -> R<u64> {
         wr32(c, base, 0);
         call4(c, SNDSYS_GET_LARGEST_UNUSED_MEM, [sx(base), 0, 0, 0])
     })?;
@@ -778,7 +767,9 @@ fn alloc_spu_fresh(c: &mut Cpu, this: u32, size: u64) -> R<u64> {
 /// entries' sample lists back to front, run the MIDI banks destructor, run the optional bank and
 /// sound-manager-ref destructors when `flags & 2`, and delete the object when `flags & 1`.
 pub fn crowd_audio_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_stack(c, 0xc0, |c, base| -> R<()> {
+    // The `flags == 0` vtable copies live in this frame and their addresses stay in the
+    // objects' vtable words: the whole old frame is lent, at its old size and offsets.
+    scratch::lend(c, 0xc0, |c, base| -> R<()> {
         wr32(c, this.wrapping_add(CROWD_VTABLE_A), VT_CROWD_OWN);
         let monitor = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
         let mgr_ref = vbase(c, monitor.wrapping_add(MON_MGR_REF));

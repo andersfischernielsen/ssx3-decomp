@@ -34,6 +34,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::{TextureElement, read_texture_element};
 use ssx3_game_render::text_draw::measure_text_value;
 
@@ -202,19 +203,6 @@ pub fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Res<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-pub fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> Res<T>) -> Res<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// The draw-layer bits of the render state (`*(*(gp - 0x854) + 0xe84) + 8`, bits 5..9): the
@@ -883,7 +871,7 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     let font = hud_word_at(c, hud, hud::FONT);
     c.f[12] = draw_pos[0].0;
     c.f[13] = draw_pos[1].0;
-    with_stack(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         c.sb(buf, letter);
         c.sb(buf + 1, terminator);
         c.sb(buf + 2, 0);
@@ -909,7 +897,7 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     let bg_layer = elem_byte(c, background, hud_elem::LAYER);
     set_draw_layer(c, sx((bg_layer as u32).wrapping_add(layer as u32)));
     let texture = hud_word_at(c, hud, hud::UBER_TEXTURE);
-    with_stack(c, 0x40, |c, buf| {
+    lend(c, 0x40, |c, buf| {
         let base = sx(buf);
         wrf(c, base, 0, ONE);
         wrf(c, base, 4, ONE);
@@ -1004,7 +992,7 @@ fn panel_segment_call(
     for (i, value) in floats.into_iter().enumerate() {
         c.f[12 + i] = value.0;
     }
-    with_stack(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         let base = sx(buf);
         write_colour_at(c, base, 0, colour);
         wrf(c, base, 0x10, pos[0]);
@@ -1067,7 +1055,7 @@ fn find_line(c: &mut Cpu, kind: &WrapKind, font: u64, rest: u64) -> Res<(Vec<u8>
     } else {
         LINE_UNITS
     };
-    let (line, next) = with_stack(c, stride, |c, buf| {
+    let (line, next) = lend(c, stride, |c, buf| -> Res<_> {
         let next = call(c, kind.find, &[font, rest, sx(buf), u64::from(LINE_UNITS)])?;
         let mut line = Vec::new();
         for unit in 0..LINE_UNITS {
@@ -1172,12 +1160,12 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut)
     for line in &lines {
         let line_scale = [font_scale_of(c, font, 0), font_scale_of(c, font, 1)];
         // The line is typed-filled scratch lent to the one measure.
-        let width = with_stack(c, line.len() as u32, |c, buf| {
+        let width = lend(c, line.len() as u32, |c, buf| {
             for (i, byte) in line.iter().enumerate() {
                 c.sb(buf + i as u32, u64::from(*byte));
             }
-            Ok(measure(c, kind.wide, font, sx(buf), line_scale)[2])
-        })?;
+            measure(c, kind.wide, font, sx(buf), line_scale)[2]
+        });
         let mut x = pos[0];
         let mut horizontal = elem_byte(c, elem, hud_elem::ALIGN_H);
         if mirrored {
@@ -1194,7 +1182,7 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut)
         }
         c.f[12] = x.0;
         c.f[13] = y.0;
-        with_stack(c, line.len() as u32, |c, buf| {
+        lend(c, line.len() as u32, |c, buf| {
             for (i, byte) in line.iter().enumerate() {
                 c.sb(buf + i as u32, u64::from(*byte));
             }
@@ -1390,7 +1378,7 @@ fn icon_text_call(
     align_x: u64,
     align_y: u64,
 ) -> Res<u64> {
-    with_stack(c, 0x40, |c, buf| {
+    lend(c, 0x40, |c, buf| {
         let base = sx(buf);
         wrf(c, base, 0, pos[0]);
         wrf(c, base, 4, pos[1]);
@@ -1420,7 +1408,7 @@ fn draw_rect_call(
     size: [FpuF32; 2],
     colour: [FpuF32; 4],
 ) -> Res<u64> {
-    with_stack(c, 0x40, |c, buf| {
+    lend(c, 0x40, |c, buf| {
         let base = sx(buf);
         wrf(c, base, 0, pos[0]);
         wrf(c, base, 4, pos[1]);
@@ -1454,7 +1442,7 @@ fn sprite_call(
     scale: [FpuF32; 2],
     colour: [FpuF32; 4],
 ) -> Res<u64> {
-    with_stack(c, 0x40, |c, buf| {
+    lend(c, 0x40, |c, buf| {
         let base = sx(buf);
         wrf(c, base, 0, pos[0]);
         wrf(c, base, 4, pos[1]);
@@ -1494,7 +1482,7 @@ fn stretched_panel_call(
     c.f[14] = stretch.0;
     c.f[15] = HALF.0;
     c.f[16] = ONE.0;
-    with_stack(c, 0x40, |c, buf| {
+    lend(c, 0x40, |c, buf| {
         let base = sx(buf);
         write_colour_at(c, base, 0, colour);
         wrf(c, base, 0x10, pos[0]);
@@ -1564,7 +1552,7 @@ fn hint_quad(
             pos: [x1, y1],
         },
     ];
-    with_stack(c, 0x30 * vertices.len() as u32, |c, buf| {
+    lend(c, 0x30 * vertices.len() as u32, |c, buf| {
         let base = sx(buf);
         for (i, vertex) in vertices.iter().enumerate() {
             let at_vertex = sub(base, 0x30 * i as u32);

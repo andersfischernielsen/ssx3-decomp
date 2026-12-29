@@ -5,8 +5,8 @@
 //! The Huffman codec context, block streams, DMA tag chains and DMAC tables stay in guest RAM
 //! at their real layouts, reached through the named offsets below. Calls into code that is
 //! still register-level stay `call_full` calls by address with whole 64-bit register lanes
-//! (same-unit calls included), so the call logs match the old bodies'. `HUFF_encode` lends a
-//! stack frame of the old size (`0xa0`) holding its two stream structs to `HUFF_EncodeBlock`.
+//! (same-unit calls included), so the call logs match the old bodies'. `HUFF_encode` lends
+//! (`scratch::lend`) its two stream structs to `HUFF_EncodeBlock`.
 //! `RefPack_GetSizes` and the DMA chain checks keep the old 64-bit pointer/tag comparisons.
 //! `DmacTable_*` are the typed replacements for `DisableDmac`/`AddDmacHandler`/`EnableDmac`
 //! and `RemoveDmacHandler`: interrupt masks and handler registration go through the machine
@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,8 +91,9 @@ const HUFF_PACK_LEVEL_CODES_HEAD: u32 = 0x002c_9d80;
 const HUFF_PACK_LEVEL_CODE_RUN_HEAD: u32 = 0x002c_9dc8;
 const HUFF_ENCODE_BLOCK_HEAD: u32 = 0x002c_9fa8;
 
-/// `HUFF_encode` old frame size (`addiu sp, sp, -0xa0`).
-const HUFF_ENCODE_FRAME: u32 = 0xa0;
+/// `HUFF_encode`'s two stream structs (input at `+0`, output at `+0x10`), lent to
+/// `HUFF_EncodeBlock`.
+const HUFF_ENCODE_STREAMS: u32 = 0x20;
 
 /// `RefPack_GetSizes` loop back-edge head.
 const REFPACK_SIZES_HEAD: u32 = 0x003b_4d50;
@@ -107,19 +109,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -591,72 +580,73 @@ pub fn huff_encode(
     dst_full: u64,
     opts_full: u64,
 ) -> R<u64> {
-    with_frame(c, HUFF_ENCODE_FRAME, |c, base| {
-        let mode: u64 = if opts_full != 0 {
-            sx(rd32(c, opts_full as u32))
-        } else {
-            0
-        };
-        let state_full = call_full(
+    let mode: u64 = if opts_full != 0 {
+        sx(rd32(c, opts_full as u32))
+    } else {
+        0
+    };
+    let state_full = call_full(
+        c,
+        MEM_ALLOC_NAMED,
+        [0x31ec, 0x48_6600, 0x2000_0000, 0, 0, 0, 0, 0],
+    )?;
+    if state_full == 0 {
+        return Ok(0);
+    }
+    let mut input_buf_full = src_full;
+    let mut tmp_full: u64 = 0;
+    if mode == 1 {
+        tmp_full = call_full(
             c,
-            MEM_ALLOC_NAMED,
-            [0x31ec, 0x48_6600, 0x2000_0000, 0, 0, 0, 0, 0],
+            OPERATOR_NEW_NAMED,
+            [size_full, 0x48_6618, 0x2000_0000, 0, 0, 0, 0, 0],
         )?;
-        if state_full == 0 {
-            return Ok(0);
-        }
-        let mut input_buf_full = src_full;
-        let mut tmp_full: u64 = 0;
-        if mode == 1 {
-            tmp_full = call_full(
-                c,
-                OPERATOR_NEW_NAMED,
-                [size_full, 0x48_6618, 0x2000_0000, 0, 0, 0, 0, 0],
-            )?;
-            call_full(
-                c,
-                HUFF_DELTA_ENCODE,
-                [src_full, tmp_full, size_full, 0, 0, 0, 0, 0],
-            )?;
-            input_buf_full = tmp_full;
-        } else if (mode as i64) < 2 {
-            // Modes below 2 (and mode 0 without options) encode the input directly.
-        } else if mode == 2 {
-            tmp_full = call_full(
-                c,
-                OPERATOR_NEW_NAMED,
-                [size_full, 0x48_6618, 0x2000_0000, 0, 0, 0, 0, 0],
-            )?;
-            call_full(
-                c,
-                HUFF_DELTA_ENCODE,
-                [src_full, tmp_full, size_full, 0, 0, 0, 0, 0],
-            )?;
-            call_full(
-                c,
-                HUFF_DELTA_ENCODE,
-                [tmp_full, tmp_full, size_full, 0, 0, 0, 0, 0],
-            )?;
-            input_buf_full = tmp_full;
-        }
-        let size_low = size_full as u32;
+        call_full(
+            c,
+            HUFF_DELTA_ENCODE,
+            [src_full, tmp_full, size_full, 0, 0, 0, 0, 0],
+        )?;
+        input_buf_full = tmp_full;
+    } else if (mode as i64) < 2 {
+        // Modes below 2 (and mode 0 without options) encode the input directly.
+    } else if mode == 2 {
+        tmp_full = call_full(
+            c,
+            OPERATOR_NEW_NAMED,
+            [size_full, 0x48_6618, 0x2000_0000, 0, 0, 0, 0, 0],
+        )?;
+        call_full(
+            c,
+            HUFF_DELTA_ENCODE,
+            [src_full, tmp_full, size_full, 0, 0, 0, 0, 0],
+        )?;
+        call_full(
+            c,
+            HUFF_DELTA_ENCODE,
+            [tmp_full, tmp_full, size_full, 0, 0, 0, 0, 0],
+        )?;
+        input_buf_full = tmp_full;
+    }
+    let size_low = size_full as u32;
+    // `HUFF_EncodeBlock` takes both stream structs by address.
+    let result = lend(c, HUFF_ENCODE_STREAMS, |c, base| {
         c.sw(base, (input_buf_full as u32) as u64);
         c.sw(base.wrapping_add(0x4), size_low as u64);
         c.sw(base.wrapping_add(0x10), (dst_full as u32) as u64);
         c.sw(base.wrapping_add(0x14), size_low as u64);
-        let sp_full = c.g[SP][0];
+        let in_struct = sx(base);
         let out_struct = sx(base.wrapping_add(0x10));
-        let result = call_full(
+        call_full(
             c,
             HUFF_ENCODE_BLOCK,
-            [state_full, sp_full, out_struct, size_full, mode, 0, 0, 0],
-        )?;
-        if tmp_full != 0 {
-            call_full(c, EA_MEM_FREE, [tmp_full, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        call_full(c, BUILTIN_DELETE, [state_full, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(result)
-    })
+            [state_full, in_struct, out_struct, size_full, mode, 0, 0, 0],
+        )
+    })?;
+    if tmp_full != 0 {
+        call_full(c, EA_MEM_FREE, [tmp_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    call_full(c, BUILTIN_DELETE, [state_full, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(result)
 }
 
 // --- RefPack_GetUnpackedSize (0x003b49b0). ----------------------------------------------------
@@ -1078,6 +1068,13 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
+    /// A pointer into the fixture's stack window as one token (the typed side lends its buffers
+    /// at other offsets than the old frame), anything else as it is.
+    fn stack_token(v: u64) -> u64 {
+        let sp = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(sp.wrapping_sub(0x4000)..sp))
+    }
+
     fn note(c: &mut Cpu, at: u32, words: &[u64]) {
         for (i, w) in words.iter().enumerate() {
             c.bus.write64(at + 8 * i as u32, *w);
@@ -1176,8 +1173,8 @@ mod tests {
             note(c, CFG_J_STRUCT, &[w0, w1, w2, w3]);
             let regs = [
                 c.g[A0][0],
-                c.g[A1][0],
-                c.g[A2][0],
+                stack_token(c.g[A1][0]),
+                stack_token(c.g[A2][0]),
                 c.g[A3][0],
                 c.g[T0][0],
             ];

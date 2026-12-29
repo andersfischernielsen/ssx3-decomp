@@ -22,9 +22,8 @@
 //! `0x10`, returning the sign-extended new cursor.
 //!
 //! `DeferMan_EmitStateChange` (0x0036_3c20) keeps its `sRmPkt` writer (`count` at `+0`, `cur` at
-//! `+4`, `base` at `+8`) in a lent frame buffer (`with_frame(0x80)`, the writer at `frame+0`
-//! like the old `sp+0`), the accepted bridge for the by-address `GsPkt_AddScissor`/`AddZbuf`/
-//! `AddTest`/`AddClamp`; `GsPkt_AddAlpha` and `GsPkt_Finish` are typed and called directly. The
+//! `+4`, `base` at `+8`) in lent guest memory (`scratch::lend`) for the by-address
+//! `GsPkt_AddScissor`/`AddZbuf`/`AddTest`/`AddClamp`; `GsPkt_AddAlpha` and `GsPkt_Finish` are typed and called directly. The
 //! DMA cursor `*pp` is a Rust `u32` (`defer_man_emit_state_change` takes it by `&mut`), lent
 //! through a cell to the register-level `DeferMan_EmitMaterialSetup`. The last-emitted state
 //! block, key, layer and scissor index are `DeferMan` words read and written at their
@@ -37,11 +36,12 @@
 use crate::abi::{self, arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
-use crate::railmodifier_3::{gs_pkt_finish, lend_cursor, with_frame};
+use crate::railmodifier_3::{gs_pkt_finish, lend_cursor};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{AnimFrame, FrameMatrix};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,7 +92,8 @@ const LAST_LAYER: u32 = 0x6_9cc0;
 const LAST_SCISSOR: u32 = 0x6_9cc4;
 const SCISSOR_TABLE: u32 = 0x6_aed4;
 /// The old `DeferMan_EmitStateChange` frame size (the writer sits at its base).
-const STATE_CHANGE_FRAME: u32 = 0x80;
+/// The `sRmPkt` writer lent to the packet helpers (`count`, `cur`, `base`).
+const GS_PKT_BYTES: u32 = 0x0c;
 /// Register-level and helper callees.
 const EMIT_MATERIAL_SETUP: u32 = 0x0036_4cd0;
 const GS_PKT_ADD_SCISSOR: u32 = 0x0036_23d8;
@@ -327,7 +328,7 @@ struct Emit {
     layer_full: u64,
     cell: u32,
     cell_full: u64,
-    /// The `sRmPkt` writer (lent frame buffer).
+    /// The `sRmPkt` writer (lent guest memory).
     w: u32,
 }
 
@@ -511,7 +512,7 @@ pub fn defer_man_emit_state_change(
     pkt: &mut u32,
     cell_full: u64,
 ) -> R<()> {
-    with_frame(c, STATE_CHANGE_FRAME, |c, frame| {
+    lend(c, GS_PKT_BYTES, |c, w| {
         let e = Emit {
             self_full,
             this: self_full as u32,
@@ -519,7 +520,7 @@ pub fn defer_man_emit_state_change(
             layer_full,
             cell: cell_full as u32,
             cell_full,
-            w: frame,
+            w,
         };
         let at = *pkt;
         c.sd(at, 0x1000_0001);
@@ -1296,8 +1297,8 @@ mod tests {
 
     // --- DeferMan_EmitStateChange. -------------------------------------------------------------
     // Guest calls: the material setup (fake; modes 0/1/2 and none, material 0..8, key/layer
-    // equal and different), `GsPkt_AddScissor`/`AddZbuf`/`AddTest`/`AddClamp` (fakes, writer at
-    // the old `sp+0`, reproduced by `with_frame(0x80)`). `GsPkt_AddAlpha` and `GsPkt_Finish`
+    // equal and different), `GsPkt_AddScissor`/`AddZbuf`/`AddTest`/`AddClamp` (fakes, writer in
+    // the stack window, lent on the typed side). `GsPkt_AddAlpha` and `GsPkt_Finish`
     // are folded real producers (the typed body calls them directly), so the packets written
     // through the cursor, the last-state words and the cursor read back are compared in RAM.
     // Each field group of the last state equals the new state or differs by seed bits, the

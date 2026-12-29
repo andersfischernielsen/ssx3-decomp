@@ -1,10 +1,9 @@
 //! `ssxapp_5` (main), native (`docs/plans/single-loop.md`, cluster n24, list
 //! `list-n24-main-ssxapp-5`): the input-map loader.
 //!
-//! `InputMap_LoadFromFile` keeps the old `0x50`-byte frame as the scratch lent to
-//! `InputPreproc_Run` (the `0x0c`-byte parse buffer at `frame+0` and the `int size` out-word at
-//! `frame+0x10`); the size is read back from the frame after the call and handed on, as the old
-//! body did (`InputPreproc_Run` is the installed native `inputparse::run`, which fills both).
+//! `InputMap_LoadFromFile` lends guest memory (`scratch::lend`) to `InputPreproc_Run` (the
+//! `0x0c`-byte parse buffer at `+0` and the `int size` out-word at `+0x10`); the size is read
+//! back right after the call and handed on (`InputPreproc_Run` is the installed native `inputparse::run`, which fills both).
 //! The map object stays in guest RAM (`cInputMap`, `0x18` bytes), built by the installed typed
 //! `InputMap_*` methods, which are called by address.
 //!
@@ -16,6 +15,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -37,9 +37,9 @@ const INPUT_MAP_PURGE_MAP_FILE: u32 = 0x0032_0f10;
 /// The allocation name `"InputMap"` and the binding count.
 const STR_INPUT_MAP: u32 = 0x0047_9ab0;
 const BINDING_COUNT: u64 = 0xcd;
-/// The `InputPreproc_Run` frame: parse buffer at `+0`, `size` out-word at `+0x10`, frame `0x50`.
-const FRAME_BYTES: u32 = 0x50;
+/// The memory lent to `InputPreproc_Run`: parse buffer at `+0`, `size` out-word at `+0x10`.
 const FRAME_SIZE_OUT: u32 = 0x10;
+const PREPROC_BYTES: u32 = FRAME_SIZE_OUT + 4;
 
 /// The binding-name strings, in binding order (`compileMap(map, index, NAMES[index])`).
 const BINDING_NAMES: [u32; 205] = [
@@ -258,19 +258,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- InputMap_LoadFromFile (0x00226b60). -------------------------------------------------------
 
 /// `cInputMap* InputMap_LoadFromFile(void* self, const char* path)` (0x226b60,
@@ -279,7 +266,9 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// loader returned one, compile every binding by name, purge the file text and return the map.
 /// The incoming `self` is not used.
 pub fn input_map_load_from_file(c: &mut Cpu, path_full: u64) -> R<u64> {
-    with_stack(c, FRAME_BYTES, |c, frame| {
+    // `InputPreproc_Run` fills the parse buffer and the size word through their addresses; the
+    // size is read back right after.
+    let (data, size) = lend(c, PREPROC_BYTES, |c, frame| -> R<(u64, u64)> {
         let data = call_full(
             c,
             INPUT_PREPROC_RUN,
@@ -294,23 +283,23 @@ pub fn input_map_load_from_file(c: &mut Cpu, path_full: u64) -> R<u64> {
                 0,
             ],
         )?;
-        let map = call_full(c, MEM_ALLOC, [0x18, sx(STR_INPUT_MAP), 0, 0, 0, 0, 0, 0])?;
-        call_full(c, INPUT_MAP_INIT, [map, BINDING_COUNT, 0, 0, 0, 0, 0, 0])?;
-        let size = c.lw(frame.wrapping_add(FRAME_SIZE_OUT));
-        call_full(c, INPUT_MAP_LOAD_MAP_FILE, [map, data, size, 0, 0, 0, 0, 0])?;
-        if data != 0 {
-            call_full(c, MEM_FREE, [data, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        for (index, name) in BINDING_NAMES.iter().enumerate() {
-            call_full(
-                c,
-                INPUT_MAP_COMPILE_MAP,
-                [map, index as u64, sx(*name), 0, 0, 0, 0, 0],
-            )?;
-        }
-        call_full(c, INPUT_MAP_PURGE_MAP_FILE, [map, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(map)
-    })
+        Ok((data, c.lw(frame.wrapping_add(FRAME_SIZE_OUT))))
+    })?;
+    let map = call_full(c, MEM_ALLOC, [0x18, sx(STR_INPUT_MAP), 0, 0, 0, 0, 0, 0])?;
+    call_full(c, INPUT_MAP_INIT, [map, BINDING_COUNT, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, INPUT_MAP_LOAD_MAP_FILE, [map, data, size, 0, 0, 0, 0, 0])?;
+    if data != 0 {
+        call_full(c, MEM_FREE, [data, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    for (index, name) in BINDING_NAMES.iter().enumerate() {
+        call_full(
+            c,
+            INPUT_MAP_COMPILE_MAP,
+            [map, index as u64, sx(*name), 0, 0, 0, 0, 0],
+        )?;
+    }
+    call_full(c, INPUT_MAP_PURGE_MAP_FILE, [map, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(map)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

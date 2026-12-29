@@ -16,10 +16,11 @@ use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring::{
     bx_string_alloc_buffer_value, bx_string_append_cstr_value, bx_string_ctor_cstr_value,
     bx_string_dtor_value,
@@ -437,24 +438,6 @@ fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
 fn call0(c: &mut Cpu, target: u32, arguments: &[u64]) -> Flow {
     call(c, target, arguments)?;
     Ok(())
-}
-
-/// A byte buffer that only register-level callees fill or read (a formatted number the next
-/// callee splices into a text): `size` bytes below the caller's stack, lowered for the duration
-/// of `body` so the callees' own frames stay below it.
-fn with_buffer<R>(
-    c: &mut Cpu,
-    size: u32,
-    body: impl FnOnce(&mut Cpu, u32) -> Result<R, Unwound>,
-) -> Result<R, Unwound> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(size) & !15;
-    c.g[SP][0] = sx(buffer);
-    let result = body(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// The localized text for `key` (the address of a name string): the localization manager's
@@ -2055,18 +2038,18 @@ fn set_list_selection(c: &mut Cpu, this: u64, object_key: u32, field: u32) -> Fl
     if list == 0 {
         return Ok(());
     }
-    with_buffer(c, 0x10, |c, index| {
-        let record = rd(c, this, step1::FIELDS);
+    let record = rd(c, this, step1::FIELDS);
+    let value = rd(c, record, field);
+    let selected = lend(c, 0x10, |c, index| -> Result<u64, Unwound> {
         c.sb(index, 0);
-        let value = rd(c, record, field);
         call(
             c,
             UI_LIST_BOX_FIND_ITEM_BY_VALUE,
             &[list, (value != 0) as u64, sx(index)],
         )?;
-        let selected = c.lbu(index);
-        call0(c, UI_LIST_BOX_SET_SELECTION, &[list, selected])
-    })
+        Ok(c.lbu(index))
+    })?;
+    call0(c, UI_LIST_BOX_SET_SELECTION, &[list, selected])
 }
 
 pub fn step1_set_inform_selection(c: &mut Cpu, this: u64) -> Flow {
@@ -2188,7 +2171,7 @@ fn truncate_text_to_fit(c: &mut Cpu, entry: u32, text: u64, string: u64) -> Flow
     let scale_y = FpuF32(c.lwu(at(text, 84)) as u32);
     let delta = c.lh(table.wrapping_add(160));
     let method = c.lw(table.wrapping_add(164)) as u32;
-    let size_x = with_buffer(c, 0x10, |c, size| {
+    let size_x = lend(c, 0x10, |c, size| -> Result<FpuF32, Unwound> {
         call(c, method, &[sx(at(text, delta as u32)), sx(size)])?;
         Ok(FpuF32(c.lwu(size) as u32))
     })?;
@@ -2223,7 +2206,7 @@ fn truncate_text_to_fit(c: &mut Cpu, entry: u32, text: u64, string: u64) -> Flow
         copy.extend_from_slice(&ellipsis);
         copy.push(0);
         // The cut text is an owned value; it is lent as a C string to the one setter.
-        with_buffer(c, 0x90, |c, buffer| {
+        lend(c, 0x90, |c, buffer| {
             for (offset, &byte) in copy.iter().enumerate() {
                 c.sb(buffer.wrapping_add(32 + offset as u32), u64::from(byte));
             }
@@ -2599,7 +2582,7 @@ fn goto_new_state(
 /// A virtual call `fn(widget + delta, colour*)` of slot 11 (+88/+92) with a colour in a buffer.
 fn set_widget_colour(c: &mut Cpu, widget: u64, colour: [u32; 4]) -> Flow {
     let table = rd(c, widget, 8) as u32;
-    with_buffer(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         let delta = c.lh(table.wrapping_add(88));
         for (index, value) in colour.into_iter().enumerate() {
             c.sw(buffer.wrapping_add(4 * index as u32), value as u64);
@@ -2858,7 +2841,7 @@ pub fn quick_messages_refresh_message(c: &mut Cpu, this: u64, index: u64) -> Flo
         &[Arg::Int(sx((index as u32).wrapping_add(1)))],
     );
     label.push(0);
-    let mut text = with_buffer(c, (label.len() as u32).max(0x10), |c, buffer| {
+    let mut text = lend(c, (label.len() as u32).max(0x10), |c, buffer| {
         for (offset, &byte) in label.iter().enumerate() {
             c.sb(buffer.wrapping_add(offset as u32), u64::from(byte));
         }
@@ -2870,7 +2853,7 @@ pub fn quick_messages_refresh_message(c: &mut Cpu, this: u64, index: u64) -> Flo
     } else {
         let mut escaped = default_quick_message_text(c, interface, index)?;
         escaped.push(0);
-        text = with_buffer(c, (escaped.len() as u32).max(0x40), |c, buffer| {
+        text = lend(c, (escaped.len() as u32).max(0x40), |c, buffer| {
             for (offset, &byte) in escaped.iter().enumerate() {
                 c.sb(buffer.wrapping_add(offset as u32), u64::from(byte));
             }
@@ -2926,7 +2909,7 @@ pub fn quick_messages_on_widget_action(c: &mut Cpu, this: u64, widget: u64, mess
                 // The escaped default is an owned value; it is lent as a C string to the one
                 // call that opens the keyboard on it.
                 text.push(0);
-                with_buffer(c, (text.len() as u32).max(0x40), |c, buffer| {
+                lend(c, (text.len() as u32).max(0x40), |c, buffer| {
                     for (offset, &byte) in text.iter().enumerate() {
                         c.sb(buffer.wrapping_add(offset as u32), u64::from(byte));
                     }

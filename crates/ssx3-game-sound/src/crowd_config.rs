@@ -5,18 +5,19 @@
 //! parser is a Rust value. The name of a sound file is lent on the stack, where the game has it,
 //! and cut to the game's buffer. When a key has no name, the game uses the one before it, and so
 //! does this; before the first one it uses what its stack happens to hold, and here no file is
-//! added. The functions keep the game's stack depth around their calls and its event checks at
-//! loop heads. Floats: copied, not worked with.
+//! added. The functions keep the game's event checks at loop heads. Floats: copied, not worked
+//! with.
 
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
-use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at, with_stack};
+use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at};
 use crate::ini_parser::IniParser;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -81,63 +82,60 @@ pub(crate) fn crowd_audio_load(
     count: u64,
     voices: u32,
 ) -> R<()> {
-    const FRAME: u32 = 0x8c0;
     const INIT_HEAD: u32 = 0x002a_6df8;
     const CLEAR_HEAD: u32 = 0x002a_6e30;
     const VOICES_HEAD: u32 = 0x002a_6e80;
     let at = crowd as u32;
-    with_stack(c, FRAME, |c| {
-        let size = (count as u32).wrapping_mul(INSTANCE_SIZE);
-        with_audio(c, at, |a| a.crowd_num_instances = count as i32);
-        let size = sx(size.wrapping_add(ARRAY_HEADER));
-        let array = [size, INSTANCES_NAME.into(), 0, 0];
-        let array = call_words(c, OPERATOR_NEW_NAMED, &array)? as u32;
-        c.sw(array, count);
-        let first = array.wrapping_add(ARRAY_HEADER);
-        for i in 0..count as u32 {
-            if i != 0 {
-                loop_head(c, INIT_HEAD);
-            }
-            let instance = first.wrapping_add(i.wrapping_mul(INSTANCE_SIZE));
-            call_words(c, INIT_INSTANCE, &[sx(instance)])?;
+    let size = (count as u32).wrapping_mul(INSTANCE_SIZE);
+    with_audio(c, at, |a| a.crowd_num_instances = count as i32);
+    let size = sx(size.wrapping_add(ARRAY_HEADER));
+    let array = [size, INSTANCES_NAME.into(), 0, 0];
+    let array = call_words(c, OPERATOR_NEW_NAMED, &array)? as u32;
+    c.sw(array, count);
+    let first = array.wrapping_add(ARRAY_HEADER);
+    for i in 0..count as u32 {
+        if i != 0 {
+            loop_head(c, INIT_HEAD);
         }
-        with_audio(c, at, |a| a.crowd_instances = first);
+        let instance = first.wrapping_add(i.wrapping_mul(INSTANCE_SIZE));
+        call_words(c, INIT_INSTANCE, &[sx(instance)])?;
+    }
+    with_audio(c, at, |a| a.crowd_instances = first);
 
-        for reaction in 0..REACTIONS {
-            if reaction != 0 {
-                loop_head(c, CLEAR_HEAD);
-            }
-            for field in [ATTACK, DECAY, MAX_BEND] {
-                set_reaction_float(c, at, reaction, field, 0);
-            }
-            for field in [ANTICIPATE_FILES, FALL_FILES, TRICK_FILES] {
-                let files = sx(reaction_field(at, reaction, field));
-                c.lend_at(&[files as u32], |c| {
-                    call_words(c, FREE_SAMPLE_LIST, &[files])
-                })?;
-            }
+    for reaction in 0..REACTIONS {
+        if reaction != 0 {
+            loop_head(c, CLEAR_HEAD);
         }
-        for i in 0..count as u32 {
-            if i != 0 {
-                loop_head(c, VOICES_HEAD);
-            }
-            let instances = read_audio(c, at, |a| a.crowd_instances);
-            let instance = instances.wrapping_add(i.wrapping_mul(INSTANCE_SIZE));
-            c.object::<crate::sound_state::CrowdInstance>(instance)
-                .handle = voices;
+        for field in [ATTACK, DECAY, MAX_BEND] {
+            set_reaction_float(c, at, reaction, field, 0);
         }
+        for field in [ANTICIPATE_FILES, FALL_FILES, TRICK_FILES] {
+            let files = sx(reaction_field(at, reaction, field));
+            c.lend_at(&[files as u32], |c| {
+                call_words(c, FREE_SAMPLE_LIST, &[files])
+            })?;
+        }
+    }
+    for i in 0..count as u32 {
+        if i != 0 {
+            loop_head(c, VOICES_HEAD);
+        }
+        let instances = read_audio(c, at, |a| a.crowd_instances);
+        let instance = instances.wrapping_add(i.wrapping_mul(INSTANCE_SIZE));
+        c.object::<crate::sound_state::CrowdInstance>(instance)
+            .handle = voices;
+    }
 
-        let mut file = IniParser::open(c, path)?;
-        let mut found = false;
-        for section in [b"GLOBAL", section] {
-            file.rewind(c);
-            found = file.find_section(c, section);
-            if found {
-                crowd_audio_parse_config(c, at, &mut file)?;
-            }
+    let mut file = IniParser::open(c, path)?;
+    let mut found = false;
+    for section in [b"GLOBAL", section] {
+        file.rewind(c);
+        found = file.find_section(c, section);
+        if found {
+            crowd_audio_parse_config(c, at, &mut file)?;
         }
-        file.close(c, found.into())
-    })
+    }
+    file.close(c, found.into())
 }
 
 /// What a key of a reaction sets.
@@ -153,7 +151,6 @@ enum Setting {
 /// from the rest of a section. The keys end in the number of the reaction, from 1.
 pub(crate) fn crowd_audio_parse_config(c: &mut Cpu, crowd: u32, file: &mut IniParser) -> R<()> {
     use Setting::{File, Number};
-    const FRAME: u32 = 0x4a0;
     const NAME_SIZE: usize = 0x200;
     const KEY_HEAD: u32 = 0x002a_713c;
     /// Where the game goes on once a key is not the first of a reaction's.
@@ -168,56 +165,56 @@ pub(crate) fn crowd_audio_parse_config(c: &mut Cpu, crowd: u32, file: &mut IniPa
         ("DECAY", Number(DECAY), Some(0x002a_7100)),
         ("MAXBEND", Number(MAX_BEND), Some(0x002a_7120)),
     ];
-    with_stack(c, FRAME, |c| {
-        let mut name = None;
-        while !file.at_section_end(c) {
-            loop_head(c, KEY_HEAD);
-            file.read_token(c);
-            let mut found = None;
-            'reactions: for reaction in 0..REACTIONS {
-                for (key, setting, head) in KEYS {
-                    let key = format!("{key}{}", reaction + 1);
-                    if file.token_is(&key) {
-                        if let Some(head) = head {
-                            loop_head(c, head);
-                        }
-                        found = Some((key, reaction, setting));
-                        break 'reactions;
+    let mut name = None;
+    while !file.at_section_end(c) {
+        loop_head(c, KEY_HEAD);
+        file.read_token(c);
+        let mut found = None;
+        'reactions: for reaction in 0..REACTIONS {
+            for (key, setting, head) in KEYS {
+                let key = format!("{key}{}", reaction + 1);
+                if file.token_is(&key) {
+                    if let Some(head) = head {
+                        loop_head(c, head);
                     }
-                    if head.is_none() {
-                        loop_head(c, NOT_TRICK_HEAD);
-                    }
+                    found = Some((key, reaction, setting));
+                    break 'reactions;
                 }
-            }
-            match found {
-                Some((key, reaction, File(field))) => {
-                    let read = file.text(c, &key, NAME_SIZE);
-                    let is_new = read.is_some();
-                    name = read.or(name);
-                    if let Some(name) = &name {
-                        let at = c.g[SP][0];
-                        put_bytes(c, at as u32, name);
-                        let files = sx(reaction_field(crowd, reaction, field));
-                        // What the game has there, should the call leave it.
-                        c.g[V0][0] = match field {
-                            TRICK_FILES => is_new.into(),
-                            _ => (reaction * REACTION_SIZE).into(),
-                        };
-                        c.lend_at(&[files as u32], |c| {
-                            call_words(c, ADD_SAMPLE_FILE, &[files, at, 0])
-                        })?;
-                    }
+                if head.is_none() {
+                    loop_head(c, NOT_TRICK_HEAD);
                 }
-                Some((key, reaction, Number(field))) => {
-                    if let Some(number) = file.float(c, &key)? {
-                        set_reaction_float(c, crowd, reaction, field, number);
-                    }
-                }
-                None => {}
             }
         }
-        Ok(())
-    })
+        match found {
+            Some((key, reaction, File(field))) => {
+                let read = file.text(c, &key, NAME_SIZE);
+                let is_new = read.is_some();
+                name = read.or(name);
+                if let Some(name) = &name {
+                    let files = sx(reaction_field(crowd, reaction, field));
+                    // What the game has there, should the call leave it.
+                    c.g[V0][0] = match field {
+                        TRICK_FILES => is_new.into(),
+                        _ => (reaction * REACTION_SIZE).into(),
+                    };
+                    // The file's name, which the list's `add` reads.
+                    lend(c, NAME_SIZE as u32, |c, at| {
+                        put_bytes(c, at, name);
+                        c.lend_at(&[files as u32], |c| {
+                            call_words(c, ADD_SAMPLE_FILE, &[files, sx(at), 0])
+                        })
+                    })?;
+                }
+            }
+            Some((key, reaction, Number(field))) => {
+                if let Some(number) = file.float(c, &key)? {
+                    set_reaction_float(c, crowd, reaction, field, number);
+                }
+            }
+            None => {}
+        }
+    }
+    Ok(())
 }
 
 // --- Register adapters. ------------------------------------------------------------------------

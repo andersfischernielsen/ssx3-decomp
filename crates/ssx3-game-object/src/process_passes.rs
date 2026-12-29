@@ -217,29 +217,29 @@ fn a_pending_first(c: &mut Cpu) {
     ret(c);
 }
 
-fn pass(c: &mut Cpu, frame: u32, body: impl FnOnce(&mut Cpu, u64, u64) -> Flow) {
+fn pass(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64, u64) -> Flow) {
     let (list, priority) = (arg64(c, 0), arg64(c, 1));
-    enter(c, frame, |c| body(c, list, priority));
+    enter(c, |c| body(c, list, priority));
 }
 
 fn a_update(c: &mut Cpu) {
-    pass(c, 0x50, update_priority);
+    pass(c, update_priority);
 }
 
 fn a_post_update(c: &mut Cpu) {
-    pass(c, 0x40, |c, list, priority| {
+    pass(c, |c, list, priority| {
         call_each(c, list, priority, POST_UPDATE, 0x0035_5058)
     });
 }
 
 fn a_render(c: &mut Cpu) {
-    pass(c, 0x40, |c, list, priority| {
+    pass(c, |c, list, priority| {
         call_each(c, list, priority, RENDER, 0x0035_50d0)
     });
 }
 
 fn a_merge_pending(c: &mut Cpu) {
-    pass(c, 0x70, merge_pending);
+    pass(c, merge_pending);
 }
 
 #[cfg(test)]

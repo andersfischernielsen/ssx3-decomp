@@ -10,8 +10,8 @@
 //! `MultiSplineModifier_InsertNodeInstances` writes the boxes typed and [`guest_box`] reads a
 //! typed box where one lives. The colour and the instances stay guest.
 //!
-//! `MultiSplineModifier_InsertNodeInstances`'s `0x20`-byte bound-box frame is lent to
-//! `WorldObj_GetBoundBox` and never read back (accepted bridge). The shared helpers
+//! `MultiSplineModifier_InsertNodeInstances` lends a `0x20`-byte bound box to
+//! `WorldObj_GetBoundBox` (`scratch::lend`) and never reads it back. The shared helpers
 //! ([`rail_remove_segments`], ...) are `pub(crate)` for `splinemodifier_4`.
 //!
 //! Floats: `MultiSplineModifier_ctor` converts `desc+0x10` with the `gp - 0x2a2c` scale using
@@ -34,6 +34,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{
     NODE_BOX_AT, adopt_box, adopt_mod_link, read_box, with_box, with_mod_link,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world_tables::table_word;
 use ssx3_game_intersect::nash::{self, List};
 use ssx3_game_intersect::transform_modifiers::{
@@ -464,24 +465,6 @@ fn wrq(c: &mut Cpu, a: u32, v: [VuF32; 4]) {
     c.bus.write128(a, q);
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` (a buffer typed code fills or lends to
-/// one register-level call); `sp` is restored when `f` completes normally and left lowered when
-/// it unwinds (the old prologue/epilogue).
-pub(crate) fn with_frame<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
-) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// `stream->slot(a1, a2)`: the stream's virtual method at vtable offset `slot`, `this` adjusted
 /// by the entry's delta; its whole 64-bit `v0`.
 pub(crate) fn stream_call(c: &mut Cpu, stream: u32, slot: u32, a1: u64, a2: u64) -> R<u64> {
@@ -653,7 +636,7 @@ pub fn multi_spline_modifier_insert_node_instances(c: &mut Cpu, this: u32) -> R<
     let model = c.read_object(this, |m: &MultiSplineModifier| m.instance);
     let object = rd32(c, model.wrapping_add(MODEL_OBJECT));
     let radius = this.wrapping_add(MS_RADIUS);
-    with_frame(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         c.lend_span(radius, 4, |c| {
             gcall(c, WORLD_OBJ_GET_BOUND_BOX, [object, buf, radius])
         })

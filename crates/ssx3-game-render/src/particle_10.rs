@@ -17,13 +17,13 @@
 //! and row-edge accumulation); the tube colour compare uses [`FpuF32::eq_s`] (denormals flushed,
 //! `-0 == +0`).
 //!
-//! Rule 4 bridges: `PS2GraphicsMan_v92` keeps the old `0x50`-byte stack frame for its `Vec4`
-//! scratch (the projection writes it, the body truncates x/y/z and copies all 16 bytes out
-//! including the callee's `w`); `DynamicEmitter_Render` copies the live `0x14`-byte render-state
+//! `PS2GraphicsMan_v92` lends (`scratch::lend`) the `Vec4` the projection fills and reads it back
+//! once; the body truncates x/y/z as Rust values and stores all 16 bytes to `out` (including the
+//! callee's `w`). `DynamicEmitter_Render` copies the live `0x14`-byte render-state
 //! record unaligned exactly as the old `ldl/ldr`/`sdl/sdr` pairs did.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the v92 vector frame), stale argument registers for callees that ignore them, incidental `v0`
+//! the lent v92 vector), stale argument registers for callees that ignore them, incidental `v0`
 //! of void leaf bodies, the old `LO/HI`/FPU scratch leftovers (the soft-float callees compute
 //! their own), and event back-edge delivery timing (native code charges no cycles; the 60 Hz
 //! boundary fixtures never make an event due). Kernel services: the deferred-frame `InvalidDCache`
@@ -40,6 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{read_dyn_emitter, with_dyn_emitter};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,7 +77,7 @@ const GM_WIDTH: u32 = 0x5a30;
 const GM_HEIGHT: u32 = 0x5a34;
 const GS_CENTRE: u32 = 0x4500_0000;
 const Z_MAX: u64 = 0x00ff_ffff;
-const V92_FRAME: u32 = 0x50;
+const V92_VECTOR: u32 = 0x10;
 
 /// `PS2GraphicsMan::texMan` at `+0x18f4`.
 const TEX_MAN_PTR: u32 = 0x18f4;
@@ -175,19 +176,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when `f` unwinds.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Read eight bytes without alignment requirements (the old `ldl`/`ldr` pair).
 fn rd64_unaligned(c: &mut Cpu, a: u32) -> u64 {
     let mut b = [0u8; 8];
@@ -244,54 +232,49 @@ fn half_to_float(half: u64, whole: u64) -> FpuF32 {
 // --- PS2GraphicsMan_v92 (0x37dd20). ------------------------------------------------------------
 
 /// `Vec4 PS2GraphicsMan_v92(PS2GraphicsMan* gm, const Vec4* p)` (0x37dd20, hidden result pointer
-/// in `a0`): refresh the view matrices if stale, project `p` into a stack vector, move x and y
+/// in `a0`): refresh the view matrices if stale, project `p` into a lent vector, move x and y
 /// from the 2048-centred GS area to pixels (truncating toward zero), clamp z to the 24-bit depth
 /// range, copy all 16 bytes (including the callee's w) to `out`, and return the whole incoming
 /// result pointer lane.
 pub fn ps2_graphics_man_v92(c: &mut Cpu, out_full: u64, gm_full: u64, p_full: u64) -> R<u64> {
     let gm = gm_full as u32;
-    with_frame(c, V92_FRAME, |c, frame| {
-        if c.lw(gm.wrapping_add(GM_CLIP_VALID)) == 0 {
-            let _ = call_full(c, UPDATE_VIEW_MATRICES, [gm_full, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        let _ = call_full(
-            c,
-            PROJECT_POINT,
-            [sx(frame), gm_full, p_full, 0, 0, 0, 0, 0],
-        )?;
+    if c.lw(gm.wrapping_add(GM_CLIP_VALID)) == 0 {
+        let _ = call_full(c, UPDATE_VIEW_MATRICES, [gm_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    let projected = lend(c, V92_VECTOR, |c, vec| -> R<u128> {
+        let _ = call_full(c, PROJECT_POINT, [sx(vec), gm_full, p_full, 0, 0, 0, 0, 0])?;
+        Ok(c.bus.read128(vec))
+    })?;
+    let [px, py, pz, pw] = std::array::from_fn(|i| (projected >> (32 * i)) as u32);
 
-        let width = c.lw(gm.wrapping_add(GM_WIDTH));
-        let half_w = sx((width as u32) >> 1);
-        let half_w = half_to_float(half_w, width);
-        let left = FpuF32(GS_CENTRE) - half_w;
-        let x = FpuF32(c.bus.read32(frame)) - left;
-        let height = c.lw(gm.wrapping_add(GM_HEIGHT));
-        let half_h = sx((height as u32) >> 1);
-        let xi = x.to_i32();
-        let x_word = FpuF32::from_i32(xi);
-        c.bus.write32(frame, x_word.0);
-        let half_h = half_to_float(half_h, height);
-        let top = FpuF32(GS_CENTRE) - half_h;
-        let y = FpuF32(c.bus.read32(frame.wrapping_add(4))) - top;
-        let yi = y.to_i32();
-        let y_word = FpuF32::from_i32(yi);
-        c.bus.write32(frame.wrapping_add(4), y_word.0);
-        let z = FpuF32(c.bus.read32(frame.wrapping_add(8)));
-        let zi = z.to_i32();
-        let depth = if zi < 0 {
-            0
-        } else if Z_MAX < sx(zi as u32) {
-            Z_MAX
-        } else {
-            sx(zi as u32)
-        };
-        let z_word = FpuF32::from_i32(depth as i32);
-        c.bus.write32(frame.wrapping_add(8), z_word.0);
+    let width = c.lw(gm.wrapping_add(GM_WIDTH));
+    let half_w = sx((width as u32) >> 1);
+    let half_w = half_to_float(half_w, width);
+    let left = FpuF32(GS_CENTRE) - half_w;
+    let x = FpuF32(px) - left;
+    let height = c.lw(gm.wrapping_add(GM_HEIGHT));
+    let half_h = sx((height as u32) >> 1);
+    let x_word = FpuF32::from_i32(x.to_i32());
+    let half_h = half_to_float(half_h, height);
+    let top = FpuF32(GS_CENTRE) - half_h;
+    let y = FpuF32(py) - top;
+    let y_word = FpuF32::from_i32(y.to_i32());
+    let zi = FpuF32(pz).to_i32();
+    let depth = if zi < 0 {
+        0
+    } else if Z_MAX < sx(zi as u32) {
+        Z_MAX
+    } else {
+        sx(zi as u32)
+    };
+    let z_word = FpuF32::from_i32(depth as i32);
 
-        let v = c.bus.read128(frame);
-        c.bus.write128(out_full as u32, v);
-        Ok(out_full)
-    })
+    let v = [x_word.0, y_word.0, z_word.0, pw]
+        .iter()
+        .enumerate()
+        .fold(0u128, |q, (i, &w)| q | (w as u128) << (32 * i));
+    c.bus.write128(out_full as u32, v);
+    Ok(out_full)
 }
 
 // --- PS2GraphicsMan_SetTexFunction (0x37cbc8). -------------------------------------------------
@@ -322,41 +305,36 @@ pub fn ps2_graphics_man_set_tex_function(
 /// original, though truncation makes the high part never exceed `d`.
 pub fn fixunssfdi(c: &mut Cpu, x: FpuF32) -> R<u64> {
     c.f[12] = x.0;
-    // Keep the old 0x40-byte frame so the legacy soft-float callees' frames land at the same
-    // guest stack depth and observe the same uninitialised-frame bytes (e.g. `__unpack_f`
-    // leaves fields that `__extendsfdf2` passes on to `__make_dp`).
-    with_frame(c, 0x40, |c, _frame| {
-        let d = call_full(c, GCC_EXTENDSFDF2, [0; 8])?;
-        let negative = call_full(c, GCC_CMPDF2, [d, 0, 0, 0, 0, 0, 0, 0])?;
-        if (negative as i64) < 0 {
-            return Ok(0);
-        }
+    let d = call_full(c, GCC_EXTENDSFDF2, [0; 8])?;
+    let negative = call_full(c, GCC_CMPDF2, [d, 0, 0, 0, 0, 0, 0, 0])?;
+    if (negative as i64) < 0 {
+        return Ok(0);
+    }
 
-        let scaled = call_full(c, GCC_MULDF3, [d, 0xf7c0u64 << 46, 0, 0, 0, 0, 0, 0])?;
-        let fixed = call_full(c, GCC_FIXUNSDFSI, [scaled, 0, 0, 0, 0, 0, 0, 0])?;
-        let mut hi = fixed << 32;
-        let high_part = if (hi as i64) >= 0 {
-            call_full(c, GCC_FLOATDIDF, [hi, 0, 0, 0, 0, 0, 0, 0])?
-        } else {
-            let half_fixed = (hi >> 1) | (hi & 1);
-            let half = call_full(c, GCC_FLOATDIDF, [half_fixed, 0, 0, 0, 0, 0, 0, 0])?;
-            call_full(c, GCC_ADDDF3, [half, half, 0, 0, 0, 0, 0, 0])?
-        };
+    let scaled = call_full(c, GCC_MULDF3, [d, 0xf7c0u64 << 46, 0, 0, 0, 0, 0, 0])?;
+    let fixed = call_full(c, GCC_FIXUNSDFSI, [scaled, 0, 0, 0, 0, 0, 0, 0])?;
+    let mut hi = fixed << 32;
+    let high_part = if (hi as i64) >= 0 {
+        call_full(c, GCC_FLOATDIDF, [hi, 0, 0, 0, 0, 0, 0, 0])?
+    } else {
+        let half_fixed = (hi >> 1) | (hi & 1);
+        let half = call_full(c, GCC_FLOATDIDF, [half_fixed, 0, 0, 0, 0, 0, 0, 0])?;
+        call_full(c, GCC_ADDDF3, [half, half, 0, 0, 0, 0, 0, 0])?
+    };
 
-        let rest = call_full(c, GCC_SUBDF3, [d, high_part, 0, 0, 0, 0, 0, 0])?;
-        let rest_cmp = call_full(c, GCC_CMPDF2, [rest, 0, 0, 0, 0, 0, 0, 0])?;
-        if (rest_cmp as i64) >= 0 {
-            let low = call_full(c, GCC_FIXUNSDFSI, [rest, 0, 0, 0, 0, 0, 0, 0])?;
-            let low = (low << 32) >> 32;
-            hi = hi.wrapping_add(low);
-        } else {
-            let positive = call_full(c, GCC_SUBDF3, [0, rest, 0, 0, 0, 0, 0, 0])?;
-            let low = call_full(c, GCC_FIXUNSDFSI, [positive, 0, 0, 0, 0, 0, 0, 0])?;
-            let low = (low << 32) >> 32;
-            hi = hi.wrapping_sub(low);
-        }
-        Ok(hi)
-    })
+    let rest = call_full(c, GCC_SUBDF3, [d, high_part, 0, 0, 0, 0, 0, 0])?;
+    let rest_cmp = call_full(c, GCC_CMPDF2, [rest, 0, 0, 0, 0, 0, 0, 0])?;
+    if (rest_cmp as i64) >= 0 {
+        let low = call_full(c, GCC_FIXUNSDFSI, [rest, 0, 0, 0, 0, 0, 0, 0])?;
+        let low = (low << 32) >> 32;
+        hi = hi.wrapping_add(low);
+    } else {
+        let positive = call_full(c, GCC_SUBDF3, [0, rest, 0, 0, 0, 0, 0, 0])?;
+        let low = call_full(c, GCC_FIXUNSDFSI, [positive, 0, 0, 0, 0, 0, 0, 0])?;
+        let low = (low << 32) >> 32;
+        hi = hi.wrapping_sub(low);
+    }
+    Ok(hi)
 }
 
 // --- DeferMan_ResetFrame (0x362cc8). -----------------------------------------------------------
@@ -1374,6 +1352,14 @@ mod tests {
     fn fixunssfdi_boundary() {
         fakes::boundary(old_fix, new_fix, 128, &|c, seed| {
             let mut r = prepare(c, seed, 0x0041_1340);
+            // The soft-float callees read fields of their frames they never wrote (`__unpack_f`
+            // leaves fields that `__extendsfdf2` passes on to `__make_dp`); the old body calls
+            // them from inside its 0x40-byte frame, the typed one from the caller's `sp`. Zero
+            // the stack below `sp` so both find the same bytes at either depth.
+            let sp = c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32;
+            for a in (sp.wrapping_sub(0x1000)..sp).step_by(4) {
+                c.bus.write32(a, 0);
+            }
             let x: u32 = match seed % 16 {
                 0 => r.next_u32() | 0x8000_0000,
                 1 => 0,

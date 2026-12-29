@@ -26,16 +26,15 @@
 //!
 //! Interoperability limit: the path's event query (a virtual) fills an array of 12 events and
 //! `Path_GetPointAtDistance` / `ComputerActorRider_ComputeSteer` read and write vec4s through
-//! pointers, and all three are still register-level, so the typed body carves one 0x160-byte
-//! buffer below `sp` for them (the callees' own frames lie below it). The buffers become Rust
-//! values when those callees are native.
+//! pointers, and all three are still register-level, so the typed body lends one 0x100-byte
+//! buffer of guest memory for them (`scratch::lend`). The buffers become Rust values when those
+//! callees are native.
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_ai::ridermetrix::{GP_BASE, V4, lit, rd32, rdq, vlength, wr32};
 use ssx3_game_base::race::path_vcall;
@@ -163,21 +162,12 @@ const FLIP_SHIFT: u32 = 21;
 const CROUCH_SHIFT: u32 = 26;
 const CROUCH_KEEP: u32 = 0x03ff_ffff;
 
-/// The scratch frame of `ThinkPrewind`: 12 events, then four vec4s (the same layout the old body
-/// had, so a callee that overruns a vec4 lands where it did).
-const PREWIND_FRAME: u32 = 0x160;
+/// The guest memory `ThinkPrewind` lends its callees: 12 events (the path's query fills them),
+/// then the point vec4 (`Path_GetPoint` fills it) and the steer target (`ComputeSteer` reads it);
+/// 0x100 bytes, what the old frame gave them below its register saves.
+const PREWIND_LEND: u32 = 0x100;
 const PREWIND_VEC_OUT: u32 = 0xd0;
 const PREWIND_VEC_TARGET: u32 = 0xe0;
-
-/// Run `f` with a scratch frame of `size` bytes below `sp`; the callees' own frames lie below it.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
 
 fn wrq(c: &mut Cpu, a: u32, v: V4) {
     let lane = |i: usize| (v[i].0 as u128) << (32 * i);
@@ -356,7 +346,7 @@ fn analog(value: FpuF32) -> u32 {
 /// control block's analog values. The query reports 0..=12 events (0 or less: none); more than
 /// the 12 it was asked for halts.
 pub fn computer_actor_rider_think_prewind(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
-    framed(c, PREWIND_FRAME, |c, buf| think_prewind(c, this, pad, buf))
+    ssx3_game_base::scratch::lend(c, PREWIND_LEND, |c, buf| think_prewind(c, this, pad, buf))
 }
 
 fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
@@ -538,6 +528,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
 
     /// The path's vtable word (`PathCore::vtable`).
     const PATH_VTABLE: u32 = 0x34;

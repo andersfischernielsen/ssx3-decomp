@@ -19,14 +19,12 @@
 //! (`+0x10`, `obj_node::BoundBox`), `PositionModifier_Save` streams it through a window and
 //! `ModObj_v49` reads the old box `GetTransformBounds` answers with `read_box`.
 //!
-//! Typed-filled stack scratch: `ModObj_Save`, `MultiParticleMan_Save`, `PositionModifier_Save`
-//! stage the four-byte word handed to a stream `Write` slot; `ModObj_v49` stages the new/old box
-//! passed to the modifier-block / spatial-hash calls; `ModObj_v48` passes the box/radius buffer
-//! `WorldObj_GetBoundBox` fills to the two modifier-block setters; `ModObj_TakeOverObject` copies
-//! the source matrix into its frame for `ModObj_AddPositionModifierFromMatrix`. All are written
-//! by this body (or a single legacy writer consumed by this body) and not read back into
-//! register-level scratch; frame sizes match the old frames so the stack pointers seen by callees
-//! are the same.
+//! Guest memory lent to callees (`scratch::lend`): `ModObj_Save` and `MultiParticleMan_Save`
+//! lend the four-byte word handed to a stream `Write` slot; `ModObj_v49` lends the new/old box
+//! pair (built in Rust) to the modifier-block / spatial-hash calls; `ModObj_v48` lends the
+//! box/radius buffer `WorldObj_GetBoundBox` fills to the box setter and reads the radius back;
+//! `ModObj_TakeOverObject` keeps its copy of the source matrix in Rust and lends it to
+//! `ModObj_AddPositionModifierFromMatrix`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
@@ -45,6 +43,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{
     BLOCK_EFFECTS, MODIFIER_BOX_AT, adopt_box, node_instance, read_box,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, transform_of};
 use ssx3_game_intersect::transform_modifiers::PositionModifier;
 
@@ -175,18 +174,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` returns normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// The instance record of the move node at `this` (`NodePart::instance`), as the sign-extended
 /// word a `lw` gives.
 fn move_node_instance(c: &mut Cpu, this: u32) -> u64 {
@@ -224,44 +211,44 @@ fn row_of(q: u128) -> [VuF32; 4] {
 pub fn mod_obj_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let this_lo = this as u32;
     let stream_lo = stream as u32;
-    with_frame(c, 0x40, |c, frame| {
-        call_full(c, WORLD_OBJ_SAVE, [this, stream, 0, 0, 0, 0, 0, 0])?;
-        // The stream copies the three words out of the object: they are written back first.
-        c.peek_span(this_lo.wrapping_add(MODOBJ_FIELD_20), 12, |c| -> R<()> {
-            for off in [MODOBJ_FIELD_20, MODOBJ_FIELD_24, MODOBJ_FLAG_28] {
-                let vt_full = c.lw(stream_lo);
-                let vt = vt_full as u32;
-                let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
-                let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
-                call_full(
-                    c,
-                    target,
-                    [
-                        sx(stream_lo.wrapping_add(delta)),
-                        sx(this_lo.wrapping_add(off)),
-                        4,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
-                )?;
-            }
-            Ok(())
-        })?;
-        let vt_full = c.lw(stream_lo);
-        let vt = vt_full as u32;
-        let has = (block_of(c, this_lo) != 0) as u32;
-        let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
-        let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
-        c.bus.write32(frame, has);
+    call_full(c, WORLD_OBJ_SAVE, [this, stream, 0, 0, 0, 0, 0, 0])?;
+    // The stream copies the three words out of the object: they are written back first.
+    c.peek_span(this_lo.wrapping_add(MODOBJ_FIELD_20), 12, |c| -> R<()> {
+        for off in [MODOBJ_FIELD_20, MODOBJ_FIELD_24, MODOBJ_FLAG_28] {
+            let vt_full = c.lw(stream_lo);
+            let vt = vt_full as u32;
+            let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
+            let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
+            call_full(
+                c,
+                target,
+                [
+                    sx(stream_lo.wrapping_add(delta)),
+                    sx(this_lo.wrapping_add(off)),
+                    4,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )?;
+        }
+        Ok(())
+    })?;
+    let vt_full = c.lw(stream_lo);
+    let vt = vt_full as u32;
+    let has = (block_of(c, this_lo) != 0) as u32;
+    let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
+    let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
+    lend(c, 4, |c, word| {
+        c.bus.write32(word, has);
         call_full(
             c,
             target,
             [
                 sx(stream_lo.wrapping_add(delta)),
-                sx(frame),
+                sx(word),
                 4,
                 vt_full,
                 0,
@@ -269,13 +256,13 @@ pub fn mod_obj_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
                 0,
                 0,
             ],
-        )?;
-        let block = block_of(c, this_lo);
-        if block != 0 {
-            call_full(c, MODIFIER_BLOCK_SAVE, [block, stream, 0, 0, 0, 0, 0, 0])?;
-        }
-        Ok(())
-    })
+        )
+    })?;
+    let block = block_of(c, this_lo);
+    if block != 0 {
+        call_full(c, MODIFIER_BLOCK_SAVE, [block, stream, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
 }
 
 // --- MultiParticleMan_Update / MultiParticleMan_EmitAll. --------------------------------------
@@ -321,54 +308,55 @@ pub fn multi_particle_man_emit_all(c: &mut Cpu, slots: u64) -> R<()> {
 /// on the block (`SetTransformBounds`) and the world's spatial hash updated from old to new.
 pub fn mod_obj_v49(c: &mut Cpu, this: u64) -> R<()> {
     let this_lo = this as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = block_of(c, this_lo);
-        let impl_word = if block != 0 {
-            transform_of(c, block as u32)
-        } else {
-            0
-        };
-        if impl_word == 0 {
-            return Ok(());
-        }
-        let old_ptr = call_full(c, MODIFIER_BLOCK_GET_BOUNDS, [block, 0, 0, 0, 0, 0, 0, 0])?;
-        let node = move_node_instance(c, this_lo);
-        // The old box: the modifier's typed `tBoundBox` (or guest bytes: no typed box there).
-        // `lq` ignores the low four address bits.
-        let at = old_ptr as u32 & !0xf;
-        let (old0, old1) = read_box(c, at, |b| {
-            (
-                Vec4::from_f32s(b.min).to_bits(),
-                Vec4::from_f32s(b.max).to_bits(),
-            )
-        });
-        c.bus.write128(frame.wrapping_add(0x20), old0);
-        c.bus.write128(frame.wrapping_add(0x30), old1);
-        let block2 = block_of(c, this_lo);
-        let node_lo = node as u32;
-        let min = [
-            c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MIN)),
-            c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MIN + 4)),
-            c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MIN + 8)),
-            0x3f80_0000,
-        ];
-        let max = [
-            c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MAX)),
-            c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MAX + 4)),
-            c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MAX + 8)),
-            0x3f80_0000,
-        ];
+    let block = block_of(c, this_lo);
+    let impl_word = if block != 0 {
+        transform_of(c, block as u32)
+    } else {
+        0
+    };
+    if impl_word == 0 {
+        return Ok(());
+    }
+    let old_ptr = call_full(c, MODIFIER_BLOCK_GET_BOUNDS, [block, 0, 0, 0, 0, 0, 0, 0])?;
+    let node = move_node_instance(c, this_lo);
+    // The old box: the modifier's typed `tBoundBox` (or guest bytes: no typed box there).
+    // `lq` ignores the low four address bits.
+    let at = old_ptr as u32 & !0xf;
+    let (old0, old1) = read_box(c, at, |b| {
+        (
+            Vec4::from_f32s(b.min).to_bits(),
+            Vec4::from_f32s(b.max).to_bits(),
+        )
+    });
+    let block2 = block_of(c, this_lo);
+    let node_lo = node as u32;
+    let min = [
+        c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MIN)),
+        c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MIN + 4)),
+        c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MIN + 8)),
+        0x3f80_0000,
+    ];
+    let max = [
+        c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MAX)),
+        c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MAX + 4)),
+        c.bus.read32(node_lo.wrapping_add(NODE_BOUNDS_MAX + 8)),
+        0x3f80_0000,
+    ];
+    // The new box at `+0`, the old one at `+0x20`.
+    lend(c, 0x40, |c, boxes| {
         for (i, word) in min.iter().enumerate() {
-            c.bus.write32(frame.wrapping_add(4 * i as u32), *word);
+            c.bus.write32(boxes.wrapping_add(4 * i as u32), *word);
         }
         for (i, word) in max.iter().enumerate() {
             c.bus
-                .write32(frame.wrapping_add(0x10).wrapping_add(4 * i as u32), *word);
+                .write32(boxes.wrapping_add(0x10).wrapping_add(4 * i as u32), *word);
         }
+        c.bus.write128(boxes.wrapping_add(0x20), old0);
+        c.bus.write128(boxes.wrapping_add(0x30), old1);
         call_full(
             c,
             MODIFIER_BLOCK_SET_BOUNDS,
-            [block2, sx(frame), 0, 0, 0, 0, 0, 0],
+            [block2, sx(boxes), 0, 0, 0, 0, 0, 0],
         )?;
         let node2 = move_node_instance(c, this_lo);
         let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
@@ -379,8 +367,8 @@ pub fn mod_obj_v49(c: &mut Cpu, this: u64) -> R<()> {
                 nash,
                 0,
                 node2,
-                sx(frame),
-                sx(frame.wrapping_add(0x20)),
+                sx(boxes),
+                sx(boxes.wrapping_add(0x20)),
                 0,
                 0,
                 0,
@@ -550,47 +538,50 @@ pub fn mod_obj_take_over_object(c: &mut Cpu, this: u64, src: u64) -> R<()> {
         return Ok(());
     }
 
-    with_frame(c, 0x70, |c, frame| {
-        let matrix_lo = matrix as u32;
-        let mut quads = [0u128; 4];
-        for (i, q) in quads.iter_mut().enumerate() {
-            *q = c.bus.read128(matrix_lo.wrapping_add(0x10 * i as u32));
-        }
+    let matrix_lo = matrix as u32;
+    let mut quads = [0u128; 4];
+    for (i, q) in quads.iter_mut().enumerate() {
+        *q = c.bus.read128(matrix_lo.wrapping_add(0x10 * i as u32));
+    }
+    for (i, q) in quads.into_iter().enumerate() {
+        publish_vf_row(c, 1 + i, row_of(q));
+    }
+
+    let vt = c.lw(src_lo.wrapping_add(MODOBJ_VTABLE)) as u32;
+    let delta = c.lh(vt.wrapping_add(VT_DESTROY)) as u32;
+    let target = c.lw(vt.wrapping_add(VT_DESTROY + 4)) as u32;
+    let node = move_node_instance(c, self_lo);
+    let kept_flags = c.lw((node as u32).wrapping_add(NODE_FLAGS));
+    call_full(
+        c,
+        target,
+        [sx(src_lo.wrapping_add(delta)), 3, 0, 0, 0, 0, 0, 0],
+    )?;
+
+    let node2 = move_node_instance(c, self_lo);
+    c.sw((node2 as u32).wrapping_add(NODE_FLAGS), kept_flags);
+    // The copy of the source matrix, lent to the position-modifier installer.
+    lend(c, 0x40, |c, copy| {
         for (i, q) in quads.into_iter().enumerate() {
-            c.bus.write128(frame.wrapping_add(0x10 * i as u32), q);
-            publish_vf_row(c, 1 + i, row_of(q));
+            c.bus.write128(copy.wrapping_add(0x10 * i as u32), q);
         }
-
-        let vt = c.lw(src_lo.wrapping_add(MODOBJ_VTABLE)) as u32;
-        let delta = c.lh(vt.wrapping_add(VT_DESTROY)) as u32;
-        let target = c.lw(vt.wrapping_add(VT_DESTROY + 4)) as u32;
-        let node = move_node_instance(c, self_lo);
-        let kept_flags = c.lw((node as u32).wrapping_add(NODE_FLAGS));
-        call_full(
-            c,
-            target,
-            [sx(src_lo.wrapping_add(delta)), 3, 0, 0, 0, 0, 0, 0],
-        )?;
-
-        let node2 = move_node_instance(c, self_lo);
-        c.sw((node2 as u32).wrapping_add(NODE_FLAGS), kept_flags);
         call_full(
             c,
             MODOBJ_ADD_POSITION_FROM_MATRIX,
-            [this, sx(frame), 0, 0, 0, 0, 0, 0],
-        )?;
+            [this, sx(copy), 0, 0, 0, 0, 0, 0],
+        )
+    })?;
 
-        let self_vt = c.lw(self_lo.wrapping_add(MODOBJ_VTABLE)) as u32;
-        c.with_view(self_lo, |o: &mut ModPart| o.hidden = 1);
-        let delta = c.lh(self_vt.wrapping_add(VT_NOTIFY)) as u32;
-        let target = c.lw(self_vt.wrapping_add(VT_NOTIFY + 4)) as u32;
-        call_full(
-            c,
-            target,
-            [sx(self_lo.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        Ok(())
-    })
+    let self_vt = c.lw(self_lo.wrapping_add(MODOBJ_VTABLE)) as u32;
+    c.with_view(self_lo, |o: &mut ModPart| o.hidden = 1);
+    let delta = c.lh(self_vt.wrapping_add(VT_NOTIFY)) as u32;
+    let target = c.lw(self_vt.wrapping_add(VT_NOTIFY + 4)) as u32;
+    call_full(
+        c,
+        target,
+        [sx(self_lo.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
 }
 
 // --- MultiParticleMan_Save (0x357ca8). ---------------------------------------------------------
@@ -600,22 +591,22 @@ pub fn mod_obj_take_over_object(c: &mut Cpu, this: u64, src: u64) -> R<()> {
 /// save the MultiParticle itself.
 pub fn multi_particle_man_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let stream_lo = stream as u32;
-    with_frame(c, 0x50, |c, frame| {
-        // A slot is read again after its present word is written, as the old body did.
-        for i in 0..MANAGER_SLOTS {
-            let loaded = c.read_object::<MultiParticleMan, _>(this as u32, |m| m.slots[i]);
-            let vt_full = c.lw(stream_lo);
-            let vt = vt_full as u32;
-            let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
-            let present = (0u32 < loaded) as u32;
-            let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
-            c.bus.write32(frame, present);
+    // A slot is read again after its present word is written, as the old body did.
+    for i in 0..MANAGER_SLOTS {
+        let loaded = c.read_object::<MultiParticleMan, _>(this as u32, |m| m.slots[i]);
+        let vt_full = c.lw(stream_lo);
+        let vt = vt_full as u32;
+        let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
+        let present = (0u32 < loaded) as u32;
+        let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
+        let flag = lend(c, 4, |c, word| {
+            c.bus.write32(word, present);
             call_full(
                 c,
                 target,
                 [
                     sx(stream_lo.wrapping_add(delta)),
-                    sx(frame),
+                    sx(word),
                     4,
                     vt_full,
                     0,
@@ -624,21 +615,21 @@ pub fn multi_particle_man_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
                     0,
                 ],
             )?;
-            let flag = c.lw(frame);
-            if flag != 0 {
-                let particle = c.read_object::<MultiParticleMan, _>(this as u32, |m| m.slots[i]);
-                call_full(
-                    c,
-                    MULTIPARTICLE_SAVE,
-                    [sx(particle), stream, 0, 0, 0, 0, 0, 0],
-                )?;
-            }
-            if i + 1 < MANAGER_SLOTS && event_due(c) {
-                deliver_event_here(c, SAVE_LOOP_HEAD);
-            }
+            Ok(c.lw(word))
+        })?;
+        if flag != 0 {
+            let particle = c.read_object::<MultiParticleMan, _>(this as u32, |m| m.slots[i]);
+            call_full(
+                c,
+                MULTIPARTICLE_SAVE,
+                [sx(particle), stream, 0, 0, 0, 0, 0, 0],
+            )?;
         }
-        Ok(())
-    })
+        if i + 1 < MANAGER_SLOTS && event_due(c) {
+            deliver_event_here(c, SAVE_LOOP_HEAD);
+        }
+    }
+    Ok(())
 }
 
 // --- ModObj_LinkParticleModifier (0x355658). ---------------------------------------------------
@@ -1001,24 +992,27 @@ pub fn mod_obj_v48(c: &mut Cpu, this: u64) -> R<()> {
     if impl_word == 0 {
         return Ok(());
     }
-    with_frame(c, 0x50, |c, frame| {
-        let radius_ptr = sx(frame.wrapping_add(0x20));
+    // The box (`+0`) and radius (`+0x20`) `WorldObj_GetBoundBox` fills; the box goes on to the
+    // block's box setter, the radius is read back after it.
+    let radius = lend(c, 0x30, |c, out| {
+        let radius_ptr = sx(out.wrapping_add(0x20));
         call_full(
             c,
             WORLD_OBJ_GET_BOUND_BOX,
-            [this, sx(frame), radius_ptr, 0, 0, 0, 0, 0],
+            [this, sx(out), radius_ptr, 0, 0, 0, 0, 0],
         )?;
         let block = block_of(c, this_lo);
         call_full(
             c,
             MODIFIER_BLOCK_SET_BOUNDS,
-            [block, sx(frame), 0, 0, 0, 0, 0, 0],
+            [block, sx(out), 0, 0, 0, 0, 0, 0],
         )?;
-        let block = block_of(c, this_lo);
-        c.f[12] = c.bus.read32(frame.wrapping_add(0x20));
-        call_full(c, MODIFIER_BLOCK_SET_RADIUS, [block, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+        Ok(c.bus.read32(out.wrapping_add(0x20)))
+    })?;
+    let block = block_of(c, this_lo);
+    c.f[12] = radius;
+    call_full(c, MODIFIER_BLOCK_SET_RADIUS, [block, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(())
 }
 
 // --- PositionModifier_ctor_2 (0x356f10). -------------------------------------------------------
@@ -1422,7 +1416,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, SP as FIXTURE_SP, adopt_stale, fill};
+    use crate::difftest::{DATA, Rng, adopt_stale, fill};
     use crate::difftest::{maybe_stale, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -1593,15 +1587,25 @@ mod tests {
         }
     }
 
+    /// Journal argument registers; pointers into the stack window (lent buffers, which the two
+    /// sides lend at different offsets) as one token, as the boundary test records them.
     fn journal_regs(c: &mut Cpu, at: u32, regs: &[usize]) {
+        let stack = crate::difftest::SP - 0x4000..crate::difftest::SP;
         for (i, &r) in regs.iter().enumerate() {
-            let v = c.g[r][0];
+            let v = crate::difftest::vectors::value_or_stack(c.g[r][0], &stack);
             c.bus.write64(at.wrapping_add(8 * i as u32), v);
         }
     }
 
+    /// A mutation address meaning the word at the call's `a1` (the stack flag word a `Write` gets
+    /// lent, wherever the side under test lends it).
+    const MUT_AT_A1: u32 = 1;
+
     fn mutate(c: &mut Cpu, off: u32) {
-        let addr = c.bus.read32(CFG + off);
+        let mut addr = c.bus.read32(CFG + off);
+        if addr == MUT_AT_A1 {
+            addr = c.g[A1][0] as u32;
+        }
         if addr != 0 {
             let val = c.bus.read32(CFG + off + 4);
             // A slot of a live manager changes there alone: its block stays stale.
@@ -2564,10 +2568,9 @@ mod tests {
             set_vt_slot(c, VT2, VT_WRITE, -8, 0x0034_fd90);
             put64(c, CFG + C_WRITE_RET, full64(&mut r));
             put64(c, CFG + C_MPSAVE_RET, full64(&mut r));
-            let frame = FIXTURE_SP - 0x50;
             match seed % 5 {
                 1 => {
-                    put32(c, CFG + C_MUT_WRITE, frame);
+                    put32(c, CFG + C_MUT_WRITE, MUT_AT_A1);
                     put32(c, CFG + C_MUT_WRITE + 4, if seed % 10 == 1 { 0 } else { 1 });
                 }
                 2 => {

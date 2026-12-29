@@ -10,9 +10,10 @@
 use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_bytes};
 
 mod state {
@@ -193,23 +194,6 @@ fn numbered(prefix: &[u8], number: u32) -> Vec<u8> {
     let mut text = prefix.to_vec();
     text.extend(number.to_string().bytes());
     text
-}
-
-/// A scratch frame of `bytes` below `sp`, restored only when `body` completes (an unwound callee
-/// keeps its stack, as the old body did).
-fn with_stack<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    body: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let result = body(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 fn guest_cstring(c: &mut Cpu, mut at: u32) -> Vec<u8> {
@@ -561,7 +545,7 @@ pub fn profile_load_refresh_profiles(c: &mut Cpu, this: u64) -> Flow {
     if bridge(c, target, &[receiver])? == 0 {
         return Ok(());
     }
-    with_stack(c, DEVICE_TEXT_BYTES, |c, frame| {
+    lend(c, DEVICE_TEXT_BYTES, |c, frame| {
         refresh_profile_rows(c, this, manager, sx(frame))
     })
 }
@@ -800,7 +784,7 @@ fn widget_name_entered(c: &mut Cpu, this: u64) -> Flow {
         let text = sprintf_bytes(c, &format, &[Arg::Int(sx((slot as u32).wrapping_add(1)))]);
         // The formatted name lives in a frame lent to the name setter and the text conversion.
         let bytes = (text.len() as u32 + 1 + 7) & !7;
-        with_stack(c, bytes, |c, buffer| {
+        lend(c, bytes, |c, buffer| -> Result<(), Unwound> {
             for (offset, byte) in text.iter().enumerate() {
                 c.sb(buffer.wrapping_add(offset as u32), *byte as u64);
             }

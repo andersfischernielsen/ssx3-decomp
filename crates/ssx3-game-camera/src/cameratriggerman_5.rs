@@ -8,13 +8,11 @@
 //! product built from `adda` / `madda` / `madd` with `vf6.x = 1`) lane by lane in the old
 //! operation order through [`VuF32`]; the angular arithmetic (`1 - cos`, the Rodrigues products)
 //! goes through [`FpuF32`] in the old operation order. `fSinCos` stays a `gcall` by address with
-//! its two output words in a scratch frame at the old offsets, because both the old body and the
-//! oracle compare the pointers and the angles at its calls. The trigger manager's file load
+//! its two output words lent guest memory (`scratch::lend`), read back once. The trigger manager's file load
 //! calls `CameraTriggerMan_LoadFile` by address with the manager and file pointer lanes (the
 //! whole 64-bit registers the old body forwards) and preserves the full 64-bit result.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery, stack frames (except the `fSinCos`
-//! output buffers), VU0 register and accumulator leftovers, FCC leftovers and the scratch
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames, VU0 register and accumulator leftovers, FCC leftovers and the scratch
 //! values the old bodies left in `f13` at the `fSinCos` calls (the callee reads only `f12`).
 
 use crate::abi::{arg, arg64};
@@ -22,8 +20,8 @@ use crate::call::{Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -186,24 +184,14 @@ fn rotate_matrix(m: &[V4; 4], rot: &[V4; 4]) -> [V4; 4] {
     ]
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
-/// `ROT_F068`: `fSinCos` of `angle` into the scratch pair at `buf + off` / `buf + off + 4`, then
-/// the Rodrigues rotation about the axis at `axis` read after the call.
-fn rotation(c: &mut Cpu, buf: u32, off: u32, axis: u32, angle: FpuF32) -> R<[V4; 4]> {
+/// `ROT_F068`: `fSinCos` of `angle` (its sine and cosine come back through two lent guest
+/// words, read once), then the Rodrigues rotation about the axis at `axis` read after the call.
+fn rotation(c: &mut Cpu, axis: u32, angle: FpuF32) -> R<[V4; 4]> {
     c.f[12] = angle.0;
-    gcall(c, SIN_COS, [buf + off, buf + off + 4])?;
-    let sin = rdf(c, buf + off);
-    let cos = rdf(c, buf + off + 4);
+    let (sin, cos) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, SIN_COS, [at, at + 4])?;
+        Ok((rdf(c, at), rdf(c, at + 4)))
+    })?;
     let ax = rdf(c, axis);
     let ay = rdf(c, axis + 4);
     let az = rdf(c, axis + 8);
@@ -218,97 +206,95 @@ fn rotation(c: &mut Cpu, buf: u32, off: u32, axis: u32, angle: FpuF32) -> R<[V4;
 /// `-size`, then the maximum plane against `+size`), maps it back (translation by `pos`,
 /// rotations about X by `pitch`, Y by `roll`, Z by `heading`) and stores it with `w = 1`.
 pub fn camera_box_bound_obj_clamp_point(c: &mut Cpu, bound: u32, point: u32) -> R<()> {
-    framed(c, 0x1d0, |c, buf| {
-        let mut xform = [
-            rdq(c, IDENTITY),
-            rdq(c, IDENTITY + 0x10),
-            rdq(c, IDENTITY + 0x20),
-            rdq(c, IDENTITY + 0x30),
-        ];
-        let ang = -rdf(c, bound + BOX_ROT_HEADING);
-        let r = rotation(c, buf, 0xe0, Z_AXIS, ang)?;
-        xform = rotate_matrix(&xform, &r);
-        let ang = -rdf(c, bound + BOX_ROT_ROLL);
-        let r = rotation(c, buf, 0xe8, Y_AXIS, ang)?;
-        xform = rotate_matrix(&xform, &r);
-        let ang = -rdf(c, bound + BOX_ROT_PITCH);
-        let r = rotation(c, buf, 0xf0, X_AXIS, ang)?;
-        xform = rotate_matrix(&xform, &r);
-        // The last row translated by `(-pos.x, -pos.y, -pos.z, 1)`.
-        let neg_pos = [
-            vu(-rdf(c, bound + BOX_POS)),
-            vu(-rdf(c, bound + BOX_POS + 4)),
-            vu(-rdf(c, bound + BOX_POS + 8)),
-            VuF32::ONE,
-        ];
-        xform[3] = vecmat(&xform, neg_pos);
-        let mut local = vecmat(&xform, rdq(c, point));
-        local[3] = VuF32::ONE;
-        let size_minus = [
-            vu(-rdf(c, bound + BOX_SIZE)),
-            vu(-rdf(c, bound + BOX_SIZE + 4)),
-            vu(-rdf(c, bound + BOX_SIZE + 8)),
-            VuF32::ONE,
-        ];
-        let dmin = vsub(local, size_minus);
-        let size_plus = [
-            vu(rdf(c, bound + BOX_SIZE)),
-            vu(rdf(c, bound + BOX_SIZE + 4)),
-            vu(rdf(c, bound + BOX_SIZE + 8)),
-            VuF32::ONE,
-        ];
-        let dmax = vsub(local, size_plus);
-        let gp = c.g[GP][0] as u32;
-        if rd32(c, gp.wrapping_add(AXES_INIT_FLAG)) == 0 {
-            let x = rdq(c, X_AXIS);
-            let y = rdq(c, Y_AXIS);
-            let z = rdq(c, Z_AXIS);
-            wrq(c, BOX_AXES, x);
-            wrq(c, BOX_AXES + 0x20, z);
-            wrq(c, BOX_AXES + 0x10, y);
-            wr32(c, gp.wrapping_add(AXES_INIT_FLAG), 1);
+    let mut xform = [
+        rdq(c, IDENTITY),
+        rdq(c, IDENTITY + 0x10),
+        rdq(c, IDENTITY + 0x20),
+        rdq(c, IDENTITY + 0x30),
+    ];
+    let ang = -rdf(c, bound + BOX_ROT_HEADING);
+    let r = rotation(c, Z_AXIS, ang)?;
+    xform = rotate_matrix(&xform, &r);
+    let ang = -rdf(c, bound + BOX_ROT_ROLL);
+    let r = rotation(c, Y_AXIS, ang)?;
+    xform = rotate_matrix(&xform, &r);
+    let ang = -rdf(c, bound + BOX_ROT_PITCH);
+    let r = rotation(c, X_AXIS, ang)?;
+    xform = rotate_matrix(&xform, &r);
+    // The last row translated by `(-pos.x, -pos.y, -pos.z, 1)`.
+    let neg_pos = [
+        vu(-rdf(c, bound + BOX_POS)),
+        vu(-rdf(c, bound + BOX_POS + 4)),
+        vu(-rdf(c, bound + BOX_POS + 8)),
+        VuF32::ONE,
+    ];
+    xform[3] = vecmat(&xform, neg_pos);
+    let mut local = vecmat(&xform, rdq(c, point));
+    local[3] = VuF32::ONE;
+    let size_minus = [
+        vu(-rdf(c, bound + BOX_SIZE)),
+        vu(-rdf(c, bound + BOX_SIZE + 4)),
+        vu(-rdf(c, bound + BOX_SIZE + 8)),
+        VuF32::ONE,
+    ];
+    let dmin = vsub(local, size_minus);
+    let size_plus = [
+        vu(rdf(c, bound + BOX_SIZE)),
+        vu(rdf(c, bound + BOX_SIZE + 4)),
+        vu(rdf(c, bound + BOX_SIZE + 8)),
+        VuF32::ONE,
+    ];
+    let dmax = vsub(local, size_plus);
+    let gp = c.g[GP][0] as u32;
+    if rd32(c, gp.wrapping_add(AXES_INIT_FLAG)) == 0 {
+        let x = rdq(c, X_AXIS);
+        let y = rdq(c, Y_AXIS);
+        let z = rdq(c, Z_AXIS);
+        wrq(c, BOX_AXES, x);
+        wrq(c, BOX_AXES + 0x20, z);
+        wrq(c, BOX_AXES + 0x10, y);
+        wr32(c, gp.wrapping_add(AXES_INIT_FLAG), 1);
+    }
+    for i in 0..3u32 {
+        let axis = rdq(c, BOX_AXES + 0x10 * i);
+        let n = vscale(axis, VuF32(NEG_ONE_BITS));
+        let plane_dist = vdot(n, dmin);
+        if FpuF32::ZERO.lt(fp(plane_dist)) {
+            let scaled = vscale(n, plane_dist);
+            local = vsub(local, scaled);
         }
-        for i in 0..3u32 {
-            let axis = rdq(c, BOX_AXES + 0x10 * i);
-            let n = vscale(axis, VuF32(NEG_ONE_BITS));
-            let plane_dist = vdot(n, dmin);
-            if FpuF32::ZERO.lt(fp(plane_dist)) {
-                let scaled = vscale(n, plane_dist);
-                local = vsub(local, scaled);
-            }
-            let plane_dist = vdot(axis, dmax);
-            if FpuF32::ZERO.lt(fp(plane_dist)) {
-                let scaled = vscale(axis, plane_dist);
-                local = vsub(local, scaled);
-            }
+        let plane_dist = vdot(axis, dmax);
+        if FpuF32::ZERO.lt(fp(plane_dist)) {
+            let scaled = vscale(axis, plane_dist);
+            local = vsub(local, scaled);
         }
-        let mut xform = [
-            rdq(c, IDENTITY),
-            rdq(c, IDENTITY + 0x10),
-            rdq(c, IDENTITY + 0x20),
-            rdq(c, IDENTITY + 0x30),
-        ];
-        let pos = [
-            vu(rdf(c, bound + BOX_POS)),
-            vu(rdf(c, bound + BOX_POS + 4)),
-            vu(rdf(c, bound + BOX_POS + 8)),
-            VuF32::ONE,
-        ];
-        xform[3] = vecmat(&xform, pos);
-        let ang = rdf(c, bound + BOX_ROT_PITCH);
-        let r = rotation(c, buf, 0xf8, X_AXIS, ang)?;
-        xform = rotate_matrix(&xform, &r);
-        let ang = rdf(c, bound + BOX_ROT_ROLL);
-        let r = rotation(c, buf, 0x100, Y_AXIS, ang)?;
-        xform = rotate_matrix(&xform, &r);
-        let ang = rdf(c, bound + BOX_ROT_HEADING);
-        let r = rotation(c, buf, 0x108, Z_AXIS, ang)?;
-        xform = rotate_matrix(&xform, &r);
-        let out = vecmat(&xform, local);
-        wrq(c, point, out);
-        wr32(c, point.wrapping_add(POINT_W), ONE_BITS);
-        Ok(())
-    })
+    }
+    let mut xform = [
+        rdq(c, IDENTITY),
+        rdq(c, IDENTITY + 0x10),
+        rdq(c, IDENTITY + 0x20),
+        rdq(c, IDENTITY + 0x30),
+    ];
+    let pos = [
+        vu(rdf(c, bound + BOX_POS)),
+        vu(rdf(c, bound + BOX_POS + 4)),
+        vu(rdf(c, bound + BOX_POS + 8)),
+        VuF32::ONE,
+    ];
+    xform[3] = vecmat(&xform, pos);
+    let ang = rdf(c, bound + BOX_ROT_PITCH);
+    let r = rotation(c, X_AXIS, ang)?;
+    xform = rotate_matrix(&xform, &r);
+    let ang = rdf(c, bound + BOX_ROT_ROLL);
+    let r = rotation(c, Y_AXIS, ang)?;
+    xform = rotate_matrix(&xform, &r);
+    let ang = rdf(c, bound + BOX_ROT_HEADING);
+    let r = rotation(c, Z_AXIS, ang)?;
+    xform = rotate_matrix(&xform, &r);
+    let out = vecmat(&xform, local);
+    wrq(c, point, out);
+    wr32(c, point.wrapping_add(POINT_W), ONE_BITS);
+    Ok(())
 }
 
 // --- CameraTriggerMan_Load. --------------------------------------------------------------------
@@ -395,6 +381,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;
     const GATE: u32 = DATA + 0x48b0;

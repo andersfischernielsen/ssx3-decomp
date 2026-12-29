@@ -1,7 +1,7 @@
 //! Questions about the race as a whole: its clock, and whether every rider is loaded or finished.
 
 use crate::abi::{arg, ret};
-use crate::guest_calls::{R, answer, call, in_frame};
+use crate::guest_calls::{R, answer, call};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -39,25 +39,23 @@ fn halt_slot(c: &mut Cpu, pc: u32, what: &str) {
 /// Every rider is asked, even after one that is not loaded. The count is read again each time: a
 /// call can change it.
 fn ai_are_all_riders_loaded(c: &mut Cpu, ai: u32) -> R<bool> {
-    in_frame(c, 0x50, |c| {
-        let mut all = true;
-        let mut asked = 0usize;
-        let mut more = c.read_object::<Ai, _>(ai, |a| a.riders_allocated) > 0;
-        while more {
-            let Some(rider) = c.read_object::<Ai, _>(ai, |a| a.riders.get(asked).copied()) else {
-                halt_slot(
-                    c,
-                    0x0012_a180,
-                    "AI_AreAllRidersLoaded: rider slot past the table",
-                );
-                return Ok(all);
-            };
-            all &= call(c, RIDER_IS_LOADED, &[(A0, sx(rider))])? != 0;
-            asked += 1;
-            more = (asked as i64) < c.read_object::<Ai, _>(ai, |a| a.riders_allocated) as i64;
-        }
-        Ok(all)
-    })
+    let mut all = true;
+    let mut asked = 0usize;
+    let mut more = c.read_object::<Ai, _>(ai, |a| a.riders_allocated) > 0;
+    while more {
+        let Some(rider) = c.read_object::<Ai, _>(ai, |a| a.riders.get(asked).copied()) else {
+            halt_slot(
+                c,
+                0x0012_a180,
+                "AI_AreAllRidersLoaded: rider slot past the table",
+            );
+            return Ok(all);
+        };
+        all &= call(c, RIDER_IS_LOADED, &[(A0, sx(rider))])? != 0;
+        asked += 1;
+        more = (asked as i64) < c.read_object::<Ai, _>(ai, |a| a.riders_allocated) as i64;
+    }
+    Ok(all)
 }
 
 fn ai_all_players_finished(c: &mut Cpu, ai: u32) -> bool {
@@ -123,6 +121,14 @@ mod tests {
     const RIDER: u32 = DATA + 0x4000;
     const UNWOUND: u32 = 0xdead_0000;
 
+    /// `sp` (or a pointer into the stack) as one token: the old body lowers `sp` for its frame,
+    /// the typed one keeps no frame.
+    fn stack_token(v: u64) -> u64 {
+        let sp = crate::difftest::SP;
+        let on_stack = v == v as u32 as i32 as u64 && (sp - 0x4000..=sp).contains(&(v as u32));
+        if on_stack { 0x5ac } else { v }
+    }
+
     fn fake_is_loaded(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             let body = ssx3_ee::s00::f_0011d640__generated;
@@ -132,7 +138,8 @@ mod tests {
         c.bus.write32(CALLS, k + 1);
         // v0/v1 are leftover register garbage the typed body does not reproduce on purpose.
         for (i, r) in [A0, A1, A2, A3, SP].into_iter().enumerate() {
-            c.bus.write64(SEEN + 0x40 * k + 8 * i as u32, c.g[r][0]);
+            c.bus
+                .write64(SEEN + 0x40 * k + 8 * i as u32, stack_token(c.g[r][0]));
         }
         let count = c.bus.read32(COUNTS + 4 * k);
         c.bus.write32(AI + 0x78, count);
@@ -157,14 +164,14 @@ mod tests {
             assert_eq!((c.pc, calls), (UNWOUND | stop, stop + 1));
             // An unwound call leaves `v0` as register garbage (the old body's loaded count, the
             // typed body's nothing): not reproduced on purpose, so it is not compared.
-            c.bus.write64(RESULT + 8, c.g[SP][0]);
+            c.bus.write64(RESULT + 8, stack_token(c.g[SP][0]));
             return;
         } else {
             assert_eq!((c.pc, calls), (CALLER, expected));
             c.bus.write64(RESULT + 0x18, c.g[RA][0]);
         }
         c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write64(RESULT + 8, c.g[SP][0]);
+        c.bus.write64(RESULT + 8, stack_token(c.g[SP][0]));
     }
 
     fn check(

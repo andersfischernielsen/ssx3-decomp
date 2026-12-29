@@ -6,7 +6,7 @@
 //! rest. [`crate::call::gcall`] passes words and clears those of `a0` to `a3` it is not given.
 
 use crate::abi::ret;
-use crate::call::{Flow, Frame, JOB_RA, Unwound, VSlot, call_ptr, sp};
+use crate::call::{Flow, JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -56,20 +56,11 @@ pub fn method(
     call(c, entry.func as u32, &[entry.this(sx(object))])
 }
 
-/// Run `body` with `sp` lowered by `size` bytes: the frame of a function whose caller now does
-/// its work. If a callee unwound, `sp` stays as it left it.
-pub fn lowered(c: &mut Cpu, size: u32, body: impl FnOnce(&mut Cpu) -> Flow) -> Flow {
-    Frame::open(c, size);
-    body(c)?;
-    c.g[SP][0] = sx(sp(c).wrapping_add(size));
-    Ok(())
-}
-
-/// [`lowered`] for a whole function: also return to its caller. If a callee unwound, `sp` and
-/// `pc` stay as it left them.
-pub fn enter(c: &mut Cpu, size: u32, body: impl FnOnce(&mut Cpu) -> Flow) {
+/// Run `body` as a whole function and return to its caller (the calls in it set `ra`). If a
+/// callee unwound, `pc` stays as it left it.
+pub fn enter(c: &mut Cpu, body: impl FnOnce(&mut Cpu) -> Flow) {
     let back = c.g[RA][0];
-    if lowered(c, size, body).is_ok() {
+    if body(c).is_ok() {
         c.g[RA][0] = back;
         ret(c);
     }

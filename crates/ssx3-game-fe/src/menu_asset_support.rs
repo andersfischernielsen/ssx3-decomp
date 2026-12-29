@@ -10,6 +10,7 @@ use ssx3_game_base::bolt_file::{
     BANKS, SLOTS, read_bolt_slot, read_bolt_totals, slot_addr, totals_addr, with_bolt_slot,
     with_bolt_totals,
 };
+use ssx3_game_base::scratch::lend;
 
 /// The cache's words as the fixtures address them (`tBoltFile` and the totals).
 #[cfg(test)]
@@ -63,12 +64,9 @@ fn call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
 fn discard_async_result(c: &mut Cpu, handle: u64) -> Flow {
     // The remaining external ABI writes a four-word status output. Its contents
     // are never read here; only this call needs a bounded guest buffer.
-    let stack = c.g[SP][0];
-    let status = (stack as u32).wrapping_sub(16);
-    c.g[SP][0] = sx(status);
-    let result = call(c, ASYNC_GET_RESULT, &[handle, 0, sx(status)]);
-    c.g[SP][0] = stack;
-    result.map(|_| ())
+    lend(c, 16, |c, status| {
+        call(c, ASYNC_GET_RESULT, &[handle, 0, sx(status)]).map(|_| ())
+    })
 }
 
 /// `BoltFile_CacheUpdate(cache)` (0x19d250): one pass over the cache's ten banks of 256 slots

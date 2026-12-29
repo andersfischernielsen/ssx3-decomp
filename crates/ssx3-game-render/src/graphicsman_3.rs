@@ -21,15 +21,17 @@
 //! `Emitter_Render` (0x0037_08c0): the net matrix of the graphics manager's view call (slot 43,
 //! `PS2GraphicsMan_GetWorldToClipMatrix`) is the owned value `model_view::world_to_clip_matrix_value`
 //! (the typed side calls it directly when the slot holds that function, and falls back to the slot
-//! through a lent frame buffer otherwise); the rows are stored into the old frame's `0x40`-byte buffer
-//! only to lend it to the one cull call (slot 93) that takes a pointer. The render-state push, the
+//! through a lent buffer otherwise); the rows are stored into a lent `0x40`-byte guest buffer
+//! (`scratch::lend`) only for the one cull call (slot 93) that takes a pointer. The render-state push, the
 //! flag edits and the pop are plain reads and writes of the manager's render-state stack.
-//! `Emitter_Load` (0x0037_0af8): the 12-byte record is read by the stream's `read` virtual into the
-//! old frame's buffer (the stream's own ABI: the callee fills the caller's buffer) and its words are
-//! moved into the emitter at once.
+//! `Emitter_Load` (0x0037_0af8): the 12-byte record is read by the stream's `read` virtual into a
+//! lent buffer (the stream's own ABI: the callee fills the caller's buffer) and its words are read
+//! back once, right after the call. `Emitter_Save` lends its 12-byte record to the stream's
+//! `write` virtual and `Emitter_BuildDescriptor` its four scaled colours to
+//! `Emitter_SetDescVelocityCurve`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames/saved registers (apart from the
-//! `0x20`/`0xf0` typed-filled scratch frames handed to one call each), stale argument registers
+//! lent buffers above), stale argument registers
 //! for callees that ignore them, incidental `v0`/FPU/GPR leftovers of void paths, VU0 MAC/status
 //! flags, and event back-edge delivery timing in loops (native code charges no cycles, so the
 //! 60 Hz boundary fixtures never make an event due). Kernel services: none.
@@ -46,6 +48,7 @@ use ssx3_game_base::emitter::{
     ParticleEmitter, read_particle_emitter, read_static_emitter, with_particle_emitter,
     with_static_emitter,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,6 +93,11 @@ const EMITTER_CULL_A: u32 = 0x160;
 const EMITTER_CULL_B: u32 = 0x170;
 /// The stream's `read(buf, len)` virtual (`{ delta, fn }` at `vt+0x10`).
 const STREAM_READ: u32 = 0x10;
+/// The lent buffers: the 12-byte stream record, the net matrix the cull reads, and the four
+/// scaled colours `Emitter_SetDescVelocityCurve` reads.
+const RECORD_BYTES: u32 = 0x10;
+const NET_MATRIX_BYTES: u32 = 0x40;
+const BD_COLOR_BYTES: u32 = 0x40;
 
 // --- Guest data and object layouts. ------------------------------------------------------------
 
@@ -208,19 +216,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` (the old prologue/epilogue: restore on
-/// success, leave lowered when the body unwinds).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 type V4 = [VuF32; 4];
@@ -516,101 +511,99 @@ pub fn emitter_build_descriptor(
     let desc = desc_full as u32;
     let m = m_full as u32;
     let p = p_full as u32;
-    with_frame(c, 0xf0, |c, base| -> R<()> {
-        // Curve A: the parameter curve's x, y, z.
-        c.f[12] = rd32(c, p.wrapping_add(BD_CURVE_X));
-        c.f[14] = rd32(c, p.wrapping_add(BD_CURVE_Z));
-        c.f[13] = rd32(c, p.wrapping_add(BD_CURVE_Y));
+    // Curve A: the parameter curve's x, y, z.
+    c.f[12] = rd32(c, p.wrapping_add(BD_CURVE_X));
+    c.f[14] = rd32(c, p.wrapping_add(BD_CURVE_Z));
+    c.f[13] = rd32(c, p.wrapping_add(BD_CURVE_Y));
+    call_full(
+        c,
+        EMITTER_SET_DESC_CURVE_A,
+        [desc_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+
+    // Curve B: start -/+ half the span.
+    let half = FpuF32(HALF_BITS);
+    let span = rd_f32(c, p.wrapping_add(BD_CURVE_SPAN));
+    let start = rd_f32(c, p.wrapping_add(BD_CURVE_START));
+    let offset = span * half;
+    let high = start + offset;
+    let low = start - offset;
+    c.f[12] = low.0;
+    c.f[13] = high.0;
+    call_full(
+        c,
+        EMITTER_SET_DESC_CURVE_B,
+        [desc_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+
+    // Start time (the first seed word), or random seeds for a negative time.
+    if time.lt(FpuF32::ZERO) {
         call_full(
             c,
-            EMITTER_SET_DESC_CURVE_A,
+            EMITTER_RANDOMIZE_DESC_SEEDS,
             [desc_full, 0, 0, 0, 0, 0, 0, 0],
         )?;
+    } else {
+        with_particle_emitter(c, desc, |p| p.seed_x[0] = time.0);
+    }
 
-        // Curve B: start -/+ half the span.
-        let half = FpuF32(HALF_BITS);
-        let span = rd_f32(c, p.wrapping_add(BD_CURVE_SPAN));
-        let start = rd_f32(c, p.wrapping_add(BD_CURVE_START));
-        let offset = span * half;
-        let high = start + offset;
-        let low = start - offset;
-        c.f[12] = low.0;
-        c.f[13] = high.0;
-        call_full(
-            c,
-            EMITTER_SET_DESC_CURVE_B,
-            [desc_full, 0, 0, 0, 0, 0, 0, 0],
-        )?;
+    call_full(
+        c,
+        EMITTER_RESET_DESC_ACCEL,
+        [desc_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
 
-        // Start time (the first seed word), or random seeds for a negative time.
-        if time.lt(FpuF32::ZERO) {
-            call_full(
-                c,
-                EMITTER_RANDOMIZE_DESC_SEEDS,
-                [desc_full, 0, 0, 0, 0, 0, 0, 0],
-            )?;
-        } else {
-            with_particle_emitter(c, desc, |p| p.seed_x[0] = time.0);
+    // The spawn position (w = 1), the two spread axes and the four velocity vectors (w = 0)
+    // through the matrix; the velocities divided by the lifetime.
+    let mat = rd_mat(c, m);
+    let vec3 = |c: &mut Cpu, at: u32, w: VuF32| -> V4 {
+        [
+            VuF32(rd32(c, p.wrapping_add(at))),
+            VuF32(rd32(c, p.wrapping_add(at + 4))),
+            VuF32(rd32(c, p.wrapping_add(at + 8))),
+            w,
+        ]
+    };
+    let pos = mat_vec(&mat, vec3(c, BD_POS, VuF32::ONE));
+    let axis1 = mat_vec(&mat, vec3(c, BD_AXIS1, VuF32::ZERO));
+    let axis2 = mat_vec(&mat, vec3(c, BD_AXIS2, VuF32::ZERO));
+    // position -= 1.5 * (axis1 + axis2).
+    let centered = vsub(pos, vscale(vadd(axis1, axis2), VuF32(ONE_AND_HALF_BITS)));
+    let lifetime = VuF32(rd32(c, p.wrapping_add(BD_LIFETIME)));
+    let q = VuF32::div(VuF32::ONE, lifetime);
+    let [v1, v2, v3, v4] = [BD_VEL1, BD_VEL2, BD_VEL3, BD_VEL4]
+        .map(|src| vscale(mat_vec(&mat, vec3(c, src, VuF32::ZERO)), q));
+    // v1 -= 1.5 * (v2 + v3 + v4).
+    let v1 = vsub(v1, vscale(vadd(vadd(v2, v3), v4), VuF32(ONE_AND_HALF_BITS)));
+    with_particle_emitter(c, desc, |d| {
+        d.x0 = quad_field(centered);
+        d.xr0 = quad_field(axis1);
+        d.xr1 = quad_field(axis2);
+        d.v0 = quad_field(v1);
+        d.vr0 = quad_field(v2);
+        d.vr1 = quad_field(v3);
+        d.vr2 = quad_field(v4);
+    });
+
+    // The four colours (w first in the block) * 128, lent to SetDescVelocityCurve.
+    let colors = [BD_COLOR0, BD_COLOR1, BD_COLOR2, BD_COLOR3].map(|b| {
+        let raw = [
+            VuF32(rd32(c, p.wrapping_add(b + 4))),
+            VuF32(rd32(c, p.wrapping_add(b + 8))),
+            VuF32(rd32(c, p.wrapping_add(b + 0xc))),
+            VuF32(rd32(c, p.wrapping_add(b))),
+        ];
+        vscale(raw, VuF32(EIGHT_TIMES_16_BITS))
+    });
+
+    // Velocity curve over start + 0.5 * span.
+    let span = rd_f32(c, p.wrapping_add(BD_CURVE_SPAN));
+    let start = rd_f32(c, p.wrapping_add(BD_CURVE_START));
+    let curve_time = start + span * FpuF32(HALF_BITS);
+    lend(c, BD_COLOR_BYTES, |c, base| -> R<()> {
+        for (i, colour) in colors.into_iter().enumerate() {
+            wr_vec(c, base.wrapping_add(0x10 * i as u32), colour);
         }
-
-        call_full(
-            c,
-            EMITTER_RESET_DESC_ACCEL,
-            [desc_full, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-
-        // The spawn position (w = 1), the two spread axes and the four velocity vectors (w = 0)
-        // through the matrix; the velocities divided by the lifetime.
-        let mat = rd_mat(c, m);
-        let vec3 = |c: &mut Cpu, at: u32, w: VuF32| -> V4 {
-            [
-                VuF32(rd32(c, p.wrapping_add(at))),
-                VuF32(rd32(c, p.wrapping_add(at + 4))),
-                VuF32(rd32(c, p.wrapping_add(at + 8))),
-                w,
-            ]
-        };
-        let pos = mat_vec(&mat, vec3(c, BD_POS, VuF32::ONE));
-        let axis1 = mat_vec(&mat, vec3(c, BD_AXIS1, VuF32::ZERO));
-        let axis2 = mat_vec(&mat, vec3(c, BD_AXIS2, VuF32::ZERO));
-        // position -= 1.5 * (axis1 + axis2).
-        let centered = vsub(pos, vscale(vadd(axis1, axis2), VuF32(ONE_AND_HALF_BITS)));
-        let lifetime = VuF32(rd32(c, p.wrapping_add(BD_LIFETIME)));
-        let q = VuF32::div(VuF32::ONE, lifetime);
-        let [v1, v2, v3, v4] = [BD_VEL1, BD_VEL2, BD_VEL3, BD_VEL4]
-            .map(|src| vscale(mat_vec(&mat, vec3(c, src, VuF32::ZERO)), q));
-        // v1 -= 1.5 * (v2 + v3 + v4).
-        let v1 = vsub(v1, vscale(vadd(vadd(v2, v3), v4), VuF32(ONE_AND_HALF_BITS)));
-        with_particle_emitter(c, desc, |d| {
-            d.x0 = quad_field(centered);
-            d.xr0 = quad_field(axis1);
-            d.xr1 = quad_field(axis2);
-            d.v0 = quad_field(v1);
-            d.vr0 = quad_field(v2);
-            d.vr1 = quad_field(v3);
-            d.vr2 = quad_field(v4);
-        });
-
-        // The four colours (w first in the block) * 128 on the caller's frame, for
-        // SetDescVelocityCurve.
-        let colors = [BD_COLOR0, BD_COLOR1, BD_COLOR2, BD_COLOR3];
-        let color_scratch = [0u32, 0x20, 0x40, 0x60];
-        for i in 0..4usize {
-            let b = colors[i];
-            let raw = [
-                VuF32(rd32(c, p.wrapping_add(b + 4))),
-                VuF32(rd32(c, p.wrapping_add(b + 8))),
-                VuF32(rd32(c, p.wrapping_add(b + 0xc))),
-                VuF32(rd32(c, p.wrapping_add(b))),
-            ];
-            let scaled = vscale(raw, VuF32(EIGHT_TIMES_16_BITS));
-            wr_vec(c, base.wrapping_add(color_scratch[i]), scaled);
-        }
-
-        // Velocity curve over start + 0.5 * span.
-        let span = rd_f32(c, p.wrapping_add(BD_CURVE_SPAN));
-        let start = rd_f32(c, p.wrapping_add(BD_CURVE_START));
-        let curve_time = start + span * FpuF32(HALF_BITS);
         c.f[12] = curve_time.0;
         call_full(
             c,
@@ -618,47 +611,47 @@ pub fn emitter_build_descriptor(
             [
                 desc_full,
                 sx(base),
+                sx(base.wrapping_add(0x10)),
                 sx(base.wrapping_add(0x20)),
-                sx(base.wrapping_add(0x40)),
-                sx(base.wrapping_add(0x60)),
+                sx(base.wrapping_add(0x30)),
                 0,
                 0,
                 0,
             ],
         )?;
-
-        // Time: start + 0.5 * span when p+8 < 0, else 0.
-        let time_sign = rd_f32(c, p.wrapping_add(BD_TIME_SIGN));
-        let z = if time_sign.lt(FpuF32::ZERO) {
-            let span = rd_f32(c, p.wrapping_add(BD_CURVE_SPAN));
-            let start = rd_f32(c, p.wrapping_add(BD_CURVE_START));
-            start + span * FpuF32(HALF_BITS)
-        } else {
-            FpuF32::ZERO
-        };
-        c.f[12] = z.0;
-        call_full(c, EMITTER_SET_DESC_TIME, [desc_full, 0, 0, 0, 0, 0, 0, 0])?;
-        call_full(
-            c,
-            EMITTER_COMPUTE_DESC_BOUNDS,
-            [desc_full, bounds_full, 0, 0, 0, 0, 0, 0],
-        )?;
         Ok(())
-    })
+    })?;
+
+    // Time: start + 0.5 * span when p+8 < 0, else 0.
+    let time_sign = rd_f32(c, p.wrapping_add(BD_TIME_SIGN));
+    let z = if time_sign.lt(FpuF32::ZERO) {
+        let span = rd_f32(c, p.wrapping_add(BD_CURVE_SPAN));
+        let start = rd_f32(c, p.wrapping_add(BD_CURVE_START));
+        start + span * FpuF32(HALF_BITS)
+    } else {
+        FpuF32::ZERO
+    };
+    c.f[12] = z.0;
+    call_full(c, EMITTER_SET_DESC_TIME, [desc_full, 0, 0, 0, 0, 0, 0, 0])?;
+    call_full(
+        c,
+        EMITTER_COMPUTE_DESC_BOUNDS,
+        [desc_full, bounds_full, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
 }
 
 // --- Emitter_Save (0x370AA8). ------------------------------------------------------------------
 
 /// `void Emitter_Save(EmitterDesc* desc, cStream* stream)` (0x0037_0aa8): pack the
-/// description's rate, lifetime and count into a 12-byte record in a typed scratch frame and
-/// write it through the stream's write virtual (`vt+8` delta, `vt+0xc` method).
+/// description's rate, lifetime and count into a 12-byte record in lent guest memory and write
+/// it through the stream's write virtual (`vt+8` delta, `vt+0xc` method).
 pub fn emitter_save(c: &mut Cpu, desc_full: u64, stream_full: u64) -> R<()> {
     let desc = desc_full as u32;
     let stream = stream_full as u32;
-    with_frame(c, 0x20, |c, base| -> R<()> {
-        let (rate, count) = read_static_emitter(c, desc, |s| (s.duration.to_bits(), s.initialized));
-        let life =
-            read_particle_emitter(c, desc.wrapping_add(EMITTER_DESC), |p| p.end_time.to_bits());
+    let (rate, count) = read_static_emitter(c, desc, |s| (s.duration.to_bits(), s.initialized));
+    let life = read_particle_emitter(c, desc.wrapping_add(EMITTER_DESC), |p| p.end_time.to_bits());
+    lend(c, RECORD_BYTES, |c, base| -> R<()> {
         wr32(c, base, rate);
         wr32(c, base.wrapping_add(4), life);
         wr32(c, base.wrapping_add(8), count);
@@ -682,13 +675,13 @@ pub fn emitter_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let e = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let ctx = rd32(c, gp.wrapping_add(GP_GRAPHICS_MAN));
-    with_frame(c, 0xb0, |c, buf| -> R<()> {
-        let vt = rd32(c, ctx.wrapping_add(GFX_VTABLE));
-        let cull_delta = c.lh(vt.wrapping_add(SLOT_CULL)) as u32;
-        let cull = rd32(c, vt.wrapping_add(SLOT_CULL + 4));
-        let view_delta = c.lh(vt.wrapping_add(SLOT_VIEW_MATRIX)) as u32;
-        let view = rd32(c, vt.wrapping_add(SLOT_VIEW_MATRIX + 4));
-        let manager = sx(ctx.wrapping_add(view_delta));
+    let vt = rd32(c, ctx.wrapping_add(GFX_VTABLE));
+    let cull_delta = c.lh(vt.wrapping_add(SLOT_CULL)) as u32;
+    let cull = rd32(c, vt.wrapping_add(SLOT_CULL + 4));
+    let view_delta = c.lh(vt.wrapping_add(SLOT_VIEW_MATRIX)) as u32;
+    let view = rd32(c, vt.wrapping_add(SLOT_VIEW_MATRIX + 4));
+    let manager = sx(ctx.wrapping_add(view_delta));
+    let culled = lend(c, NET_MATRIX_BYTES, |c, buf| -> R<u64> {
         if view == WORLD_TO_CLIP_MATRIX {
             let rows = crate::model_view::world_to_clip_matrix_value(c, manager)?;
             for (i, row) in rows.iter().enumerate() {
@@ -701,7 +694,7 @@ pub fn emitter_render(c: &mut Cpu, this_full: u64) -> R<()> {
         } else {
             call_full(c, view, [sx(buf), manager, 0, 0, 0, 0, 0, 0])?;
         }
-        let culled = call_full(
+        call_full(
             c,
             cull,
             [
@@ -714,65 +707,65 @@ pub fn emitter_render(c: &mut Cpu, this_full: u64) -> R<()> {
                 0,
                 0,
             ],
-        )?;
-        if culled == 1 {
-            return Ok(());
-        }
-        let (started, kind, progress, base_tex) = read_static_emitter(c, e, |s| {
-            (
-                s.initialized,
-                s.blend_mode,
-                fpu(s.current_flip_texture),
-                s.texture_id as u32,
-            )
-        });
-        if started == 0 {
-            return Ok(());
-        }
-        let layer = rd32(c, EMITTER_LAYERS.wrapping_add(kind << 2));
-        // Push: `top[1] = top[0]; top++`.
-        let top = rd32(c, ctx.wrapping_add(GFX_TOP));
-        for i in 0..RS_SIZE / 4 {
-            let w = rd32(c, top.wrapping_add(4 * i));
-            wr32(c, top.wrapping_add(RS_SIZE + 4 * i), w);
-        }
-        let state = top.wrapping_add(RS_SIZE);
-        wr32(c, ctx.wrapping_add(GFX_TOP), state);
-        let flags_b = rd32(c, state.wrapping_add(RS_FLAGS_B));
-        wr32(c, state.wrapping_add(RS_FLAGS_B), (flags_b & !0x3e0) | 0xe0);
-        let mut flags_a = rd32(c, state.wrapping_add(RS_FLAGS_A));
-        flags_a = (flags_a & 0xffbf_ffff) | 0x40_0000;
-        flags_a &= 0xfe7f_ffff;
-        flags_a &= 0xffcf_ffff;
-        flags_a = (flags_a & 0xfff0_0fff) | 0x1_4000;
-        flags_a = (flags_a & !0x7c) | ((layer << 2) & 0x7c);
-        wr32(c, state.wrapping_add(RS_FLAGS_A), flags_a);
-        let frame = progress.to_i32() as u32;
-        let slot = base_tex.wrapping_add(frame);
-        let tex = rd32(c, ctx.wrapping_add(slot << 2).wrapping_add(GFX_TEX_IDS));
-        c.sh(state.wrapping_add(RS_TEX), tex as u64);
-        // Draw the descriptor, then pop.
-        let vt = rd32(c, ctx.wrapping_add(GFX_VTABLE));
-        let draw_delta = c.lh(vt.wrapping_add(SLOT_DRAW)) as u32;
-        let draw = rd32(c, vt.wrapping_add(SLOT_DRAW + 4));
-        call_full(
-            c,
-            draw,
-            [
-                sx(ctx.wrapping_add(draw_delta)),
-                sx(e.wrapping_add(EMITTER_DESC)),
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        let top = rd32(c, ctx.wrapping_add(GFX_TOP));
-        wr32(c, ctx.wrapping_add(GFX_TOP), top.wrapping_sub(RS_SIZE));
-        Ok(())
-    })
+        )
+    })?;
+    if culled == 1 {
+        return Ok(());
+    }
+    let (started, kind, progress, base_tex) = read_static_emitter(c, e, |s| {
+        (
+            s.initialized,
+            s.blend_mode,
+            fpu(s.current_flip_texture),
+            s.texture_id as u32,
+        )
+    });
+    if started == 0 {
+        return Ok(());
+    }
+    let layer = rd32(c, EMITTER_LAYERS.wrapping_add(kind << 2));
+    // Push: `top[1] = top[0]; top++`.
+    let top = rd32(c, ctx.wrapping_add(GFX_TOP));
+    for i in 0..RS_SIZE / 4 {
+        let w = rd32(c, top.wrapping_add(4 * i));
+        wr32(c, top.wrapping_add(RS_SIZE + 4 * i), w);
+    }
+    let state = top.wrapping_add(RS_SIZE);
+    wr32(c, ctx.wrapping_add(GFX_TOP), state);
+    let flags_b = rd32(c, state.wrapping_add(RS_FLAGS_B));
+    wr32(c, state.wrapping_add(RS_FLAGS_B), (flags_b & !0x3e0) | 0xe0);
+    let mut flags_a = rd32(c, state.wrapping_add(RS_FLAGS_A));
+    flags_a = (flags_a & 0xffbf_ffff) | 0x40_0000;
+    flags_a &= 0xfe7f_ffff;
+    flags_a &= 0xffcf_ffff;
+    flags_a = (flags_a & 0xfff0_0fff) | 0x1_4000;
+    flags_a = (flags_a & !0x7c) | ((layer << 2) & 0x7c);
+    wr32(c, state.wrapping_add(RS_FLAGS_A), flags_a);
+    let frame = progress.to_i32() as u32;
+    let slot = base_tex.wrapping_add(frame);
+    let tex = rd32(c, ctx.wrapping_add(slot << 2).wrapping_add(GFX_TEX_IDS));
+    c.sh(state.wrapping_add(RS_TEX), tex as u64);
+    // Draw the descriptor, then pop.
+    let vt = rd32(c, ctx.wrapping_add(GFX_VTABLE));
+    let draw_delta = c.lh(vt.wrapping_add(SLOT_DRAW)) as u32;
+    let draw = rd32(c, vt.wrapping_add(SLOT_DRAW + 4));
+    call_full(
+        c,
+        draw,
+        [
+            sx(ctx.wrapping_add(draw_delta)),
+            sx(e.wrapping_add(EMITTER_DESC)),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let top = rd32(c, ctx.wrapping_add(GFX_TOP));
+    wr32(c, ctx.wrapping_add(GFX_TOP), top.wrapping_sub(RS_SIZE));
+    Ok(())
 }
 
 // --- Emitter_Load (0x370AF8). ------------------------------------------------------------------
@@ -783,7 +776,7 @@ pub fn emitter_render(c: &mut Cpu, this_full: u64) -> R<()> {
 pub fn emitter_load(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
     let this = this_full as u32;
     let stream = stream_full as u32;
-    with_frame(c, 0x30, |c, buf| -> R<()> {
+    let (a, b, record_c) = lend(c, RECORD_BYTES, |c, buf| -> R<(u32, u32, u32)> {
         let vt = rd32(c, stream);
         let delta = c.lh(vt.wrapping_add(STREAM_READ)) as u32;
         let read = rd32(c, vt.wrapping_add(STREAM_READ + 4));
@@ -801,30 +794,32 @@ pub fn emitter_load(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
                 0,
             ],
         )?;
-        let a = rd32(c, buf);
-        let b = rd32(c, buf.wrapping_add(4));
-        with_static_emitter(c, this, |s| s.duration = f32::from_bits(a));
-        with_particle_emitter(c, this.wrapping_add(EMITTER_DESC), |p| {
-            p.end_time = f32::from_bits(b);
-        });
-        call_full(
-            c,
-            EMITTER_COMPUTE_DESC_BOUNDS,
-            [
-                sx(this.wrapping_add(EMITTER_DESC)),
-                sx(this.wrapping_add(0x160)),
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        let record_c = rd32(c, buf.wrapping_add(8));
-        with_static_emitter(c, this, |s| s.initialized = record_c);
-        Ok(())
-    })
+        Ok((
+            rd32(c, buf),
+            rd32(c, buf.wrapping_add(4)),
+            rd32(c, buf.wrapping_add(8)),
+        ))
+    })?;
+    with_static_emitter(c, this, |s| s.duration = f32::from_bits(a));
+    with_particle_emitter(c, this.wrapping_add(EMITTER_DESC), |p| {
+        p.end_time = f32::from_bits(b);
+    });
+    call_full(
+        c,
+        EMITTER_COMPUTE_DESC_BOUNDS,
+        [
+            sx(this.wrapping_add(EMITTER_DESC)),
+            sx(this.wrapping_add(0x160)),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    with_static_emitter(c, this, |s| s.initialized = record_c);
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -1070,7 +1065,11 @@ mod tests {
                     c.bus.write32(at + 4 * k, v);
                 }
             }
-            c.bus.write32(JOURNAL + 0x44, c.g[T0][0] as u32);
+            // The colour block pointer is lent stack: one token, as `fakes::boundary` counts it
+            // (the two sides place the block at different depths).
+            let top = crate::difftest::SP;
+            let t0 = crate::difftest::vectors::value_or_stack(c.g[T0][0], &(top - 0x4000..top));
+            c.bus.write32(JOURNAL + 0x44, t0 as u32);
             c.bus.write32(JOURNAL + 0x48, c.f[12]);
         };
         fake_set_desc_time s12 OVERRIDE_0036D3D8 f_0036d3d8__generated |c| {};

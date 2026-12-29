@@ -20,16 +20,17 @@
 //! the old bodies loaded them (the tick pass patches that pool); literals the old bodies built
 //! with `lui` (0.5, 1.0, 31.0, 200.0, 300.0) are plain constants.
 //!
-//! `ComputerActorRider_ctor` keeps the old frame of 0x140 bytes (as [`framed`]) for the case of a
-//! base subobject (`in_charge == 0`, never used by the game: every caller passes 1): the rider's
-//! script-object and rider vtables are copied there (with their `this` deltas adjusted) and the
-//! rider points at the copies, exactly as the old body left it.
+//! `ComputerActorRider_ctor` lends the old frame's 0x140 bytes (`scratch::lend`) only for the
+//! case of a base subobject (`in_charge == 0`, never used by the game: every caller passes 1):
+//! the rider's script-object and rider vtables are copied there (with their `this` deltas
+//! adjusted) and the rider points at the copies, at the addresses the old body left it (the
+//! pointers outlive the constructor, so the lend keeps the old frame's size).
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the copy loops, register
 //! saves, VU0 register / accumulator / `Q` leftovers, FCC leftovers, `f0`..`f3` and the other
 //! scratch float registers, the stale `a1`..`a3` of calls whose callee does not take them, the
 //! scratch vectors the old bodies spill into their frames (only the buffers a callee reads or
-//! fills are laid out, at the old offsets), and the dead range checks of `PickRandomTrick` (the
+//! fills are lent guest memory), and the dead range checks of `PickRandomTrick` (the
 //! trick index is `rand % 15`, so it is never -1 and always below 15). Every callee's `v0` is
 //! taken as its low 32 bits. No tick-rate conversion applies: no value here is a time step.
 
@@ -44,6 +45,7 @@ use ssx3_game_base::race::rider_owner::{
     ComputerFields, OWN_FIELDS, read_computer_fields, with_computer_fields,
 };
 use ssx3_game_base::race::{GameModule, ai_table_word, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -267,16 +269,12 @@ fn vscale(a: V4, s: VuF32) -> V4 {
     [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
+/// The lent buffers of `CruiseChaseRival`: the steer target at `+0`, the aim point at `+0x10`,
+/// the five jump marker outputs at `+0x20..+0x34` and the selector's word at `+0x34`.
+const CHASE_BYTES: u32 = 0x40;
+const CHASE_AIM: u32 = 0x10;
+const CHASE_MARKER: u32 = 0x20;
+const CHASE_SELECTED: u32 = 0x34;
 
 /// Copy the eight-byte think-handler table entry `entry` to the actor's handler words (the old
 /// bodies' `ldl` / `ldr` and `sdl` / `sdr` pair).
@@ -397,16 +395,15 @@ fn request_full_speed(c: &mut Cpu, pad: u32) {
 /// - otherwise aim 300 units ahead of the rival (its position, slot 5, plus its normalised
 ///   velocity times 300): within 15 degrees crouch and boost, within 50 degrees or slower than
 ///   the rival cruise-crouch, else (the rival slower) set the speed request; then steer at that
-///   point (`ComputeSteer` on the aim point, which is left in the frame at `+0x10`);
+///   point (`ComputeSteer` on the aim point, which is left in the lent memory at `+0x10`);
 /// - pack the steering (`* 31`, six bits at bit 20) into the pad flags, then resolve the jump
 ///   state: a jump marker (think entry 0, rival slot -1), no target rider (entry 1, state 1), or
 ///   a target the rival is not busy with (slot 8; entry 2, state 2).
 ///
-/// The frame (0xf0 bytes) holds the buffers the callees fill: the steer target at `+0`, the aim
-/// point at `+0x10`, the five jump marker outputs at `+0x40..+0x54` and the selector's word at
-/// `+0x54` (set to 1 first).
+/// The callees read and fill lent buffers ([`CHASE_BYTES`]); the selector's word is set to 1
+/// first.
 pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
-    framed(c, 0xf0, |c, buf| {
+    lend(c, CHASE_BYTES, |c, buf| {
         let gp = c.g[GP][0] as u32;
         let ai = rd32(c, gp.wrapping_sub(AI_MANAGER_PTR));
         let target = target_id(c, this);
@@ -467,7 +464,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
             let pos = gvcall(c, iface, 0, SLOT_POSITION, &[])?;
             let ahead = vscale(direction, AIM_AHEAD);
             let aim = vadd(c.peek_at(&[pos], |c| rdq(c, pos)), ahead);
-            wrq(c, at(buf, 0x10), aim);
+            wrq(c, at(buf, CHASE_AIM), aim);
             let wide = lit(c, LIT_WIDE);
             if angle.lt(wide) {
                 let narrow = lit(c, LIT_NARROW);
@@ -481,34 +478,31 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
             } else if rival_speed.lt(own_speed) {
                 request_full_speed(c, pad);
             }
-            gcall(c, COMPUTE_STEER, [this, at(buf, 0x10)])?;
+            gcall(c, COMPUTE_STEER, [this, at(buf, CHASE_AIM)])?;
             FpuF32(c.f[0])
         };
 
         // Pack the steering into the pad flags.
         let flags = rd32(c, at(pad, PAD_FLAGS)) & PAD_STEER_KEEP;
         let level = ((steer * THIRTY_ONE).to_i32() as u32) & 0x3f;
-        wr32(c, at(buf, 0x54), 1);
+        wr32(c, at(buf, CHASE_SELECTED), 1);
         wr32(c, at(pad, PAD_FLAGS), flags | (level << PAD_STEER_SHIFT));
 
         // The jump state: a marker, no target rider, or a target the rival is not busy with.
-        c.g[T0][0] = sx(at(buf, 0x48));
-        c.g[T1][0] = sx(at(buf, 0x4c));
-        c.g[T2][0] = sx(at(buf, 0x50));
+        let outs = at(buf, CHASE_MARKER);
+        c.g[T0][0] = sx(at(outs, 8));
+        c.g[T1][0] = sx(at(outs, 0xc));
+        c.g[T2][0] = sx(at(outs, 0x10));
         let marker = at(this, AI_MARKER_DIST);
-        let found = gcall(
-            c,
-            FIND_JUMP_MARKER,
-            [this, marker, at(buf, 0x40), at(buf, 0x44)],
-        )?;
+        let found = gcall(c, FIND_JUMP_MARKER, [this, marker, outs, at(outs, 4)])?;
         if found != 0 {
             with_computer_fields(c, fields(this), |f| f.target_id = -1);
             set_think(c, this, 0);
             set_jump_state(c, this, 0);
             return Ok(());
         }
-        let selected = gcall(c, SELECT_TARGET_RIDER, [this, at(buf, 0x54)])?;
-        let out = rd32(c, at(buf, 0x54));
+        let selected = gcall(c, SELECT_TARGET_RIDER, [this, at(buf, CHASE_SELECTED)])?;
+        let out = rd32(c, at(buf, CHASE_SELECTED));
         if selected == 0 {
             set_think(c, this, 1);
             set_jump_state(c, this, 1);
@@ -543,8 +537,8 @@ fn copy_words(c: &mut Cpu, from: u32, to: u32, bytes: u32) {
 /// at the embedded rider (`this + 0xf50`) and construct it; then the `cRiderHandler` base
 /// (`RiderBase_ctor(this, 0)`) and the rider's three vtables (script object 0x458618, script
 /// rider 0x459b90, rider 0x458660). As a base subobject copy the script-object and rider vtables
-/// into the frame, adjust their `this` deltas by the subobject offset (gcc 2.9x thunks) and point
-/// the rider at the copies. Then the AI vtable (`+0xde8`), the rider's actor flag (`+0x878`, when
+/// into lent memory, adjust their `this` deltas by the subobject offset (gcc 2.9x thunks) and
+/// point the rider at the copies. Then the AI vtable (`+0xde8`), the rider's actor flag (`+0x878`, when
 /// `is_actor`) and `ComputerActorRider_Init(this)`; answers `this`.
 pub fn computer_actor_rider_ctor(
     c: &mut Cpu,
@@ -552,46 +546,56 @@ pub fn computer_actor_rider_ctor(
     in_charge: bool,
     is_actor: bool,
 ) -> R<u32> {
-    framed(c, 0x140, |c, buf| {
-        if in_charge {
-            let rider = at(this, AI_EMBEDDED_RIDER);
-            // The `_vb$6cRider` words (typed `VbPtr`s once `RiderBase_ctor` adopts them).
-            for off in RIDER_LINKS {
-                set_vbase(c, at(this, off), rider);
-            }
-            gcall(c, RIDER_CTOR, [rider])?;
+    if in_charge {
+        construct(c, this, None, is_actor)
+    } else {
+        // The copies' addresses stay in the rider after the constructor (as the old body left
+        // them): the lend is the old frame's size, so they are the old addresses.
+        lend(c, 0x140, |c, buf| construct(c, this, Some(buf), is_actor))
+    }
+}
+
+/// The constructor's body; `copies` is the lent memory of the vtable copies of a base subobject
+/// (`None`: the most-derived object).
+fn construct(c: &mut Cpu, this: u32, copies: Option<u32>, is_actor: bool) -> R<u32> {
+    if copies.is_none() {
+        let rider = at(this, AI_EMBEDDED_RIDER);
+        // The `_vb$6cRider` words (typed `VbPtr`s once `RiderBase_ctor` adopts them).
+        for off in RIDER_LINKS {
+            set_vbase(c, at(this, off), rider);
         }
-        gcall(c, RIDER_BASE_CTOR, [this, 0])?;
-        // The computer's own fields after the handler are a typed object from here on.
-        c.object::<ComputerFields>(fields(this));
+        gcall(c, RIDER_CTOR, [rider])?;
+    }
+    gcall(c, RIDER_BASE_CTOR, [this, 0])?;
+    // The computer's own fields after the handler are a typed object from here on.
+    c.object::<ComputerFields>(fields(this));
+    let rider = vbase(c, at(this, AI_RIDER));
+    wr32(c, at(rider, R_SCRIPT_OBJECT_VT), SCRIPT_OBJECT_VTABLE);
+    wr32(c, at(rider, R_SCRIPT_RIDER_VT), SCRIPT_RIDER_VTABLE);
+    wr32(c, at(rider, R_RIDER_VT), RIDER_VTABLE);
+    if let Some(buf) = copies {
+        // A base subobject: the vtables are copied into lent memory and their `this` deltas
+        // (the halfwords at +8 of the script-object vtable, +8 and +0xa0 of the rider
+        // vtable) moved by the subobject's offset from the embedded rider's owner.
+        let delta = this.wrapping_sub(rider.wrapping_sub(AI_EMBEDDED_RIDER));
+        copy_words(c, SCRIPT_OBJECT_VTABLE, buf, 0x48);
+        wr32(c, at(rider, R_SCRIPT_OBJECT_VT), buf);
+        let d0 = (c.lhu(at(SCRIPT_OBJECT_VTABLE, 8)) as u32).wrapping_add(delta);
+        c.sh(at(buf, 8), d0 as u64);
+        copy_words(c, RIDER_VTABLE, at(buf, 0x50), 0xb0);
+        let d1 = (c.lhu(at(RIDER_VTABLE, 8)) as u32).wrapping_add(delta);
+        let d2 = (c.lhu(at(RIDER_VTABLE, 0xa0)) as u32).wrapping_add(delta);
+        wr32(c, at(rider, R_RIDER_VT), at(buf, 0x50));
+        c.sh(at(buf, 0x58), d1 as u64);
+        c.sh(at(buf, 0xf0), d2 as u64);
+    }
+    wr32(c, at(this, AI_VTABLE_PTR), AI_VTABLE);
+    if is_actor {
         let rider = vbase(c, at(this, AI_RIDER));
-        wr32(c, at(rider, R_SCRIPT_OBJECT_VT), SCRIPT_OBJECT_VTABLE);
-        wr32(c, at(rider, R_SCRIPT_RIDER_VT), SCRIPT_RIDER_VTABLE);
-        wr32(c, at(rider, R_RIDER_VT), RIDER_VTABLE);
-        if !in_charge {
-            // A base subobject: the vtables are copied into the frame and their `this` deltas
-            // (the halfwords at +8 of the script-object vtable, +8 and +0xa0 of the rider
-            // vtable) moved by the subobject's offset from the embedded rider's owner.
-            let delta = this.wrapping_sub(rider.wrapping_sub(AI_EMBEDDED_RIDER));
-            copy_words(c, SCRIPT_OBJECT_VTABLE, buf, 0x48);
-            wr32(c, at(rider, R_SCRIPT_OBJECT_VT), buf);
-            let d0 = (c.lhu(at(SCRIPT_OBJECT_VTABLE, 8)) as u32).wrapping_add(delta);
-            c.sh(at(buf, 8), d0 as u64);
-            copy_words(c, RIDER_VTABLE, at(buf, 0x50), 0xb0);
-            let d1 = (c.lhu(at(RIDER_VTABLE, 8)) as u32).wrapping_add(delta);
-            let d2 = (c.lhu(at(RIDER_VTABLE, 0xa0)) as u32).wrapping_add(delta);
-            wr32(c, at(rider, R_RIDER_VT), at(buf, 0x50));
-            c.sh(at(buf, 0x58), d1 as u64);
-            c.sh(at(buf, 0xf0), d2 as u64);
-        }
-        wr32(c, at(this, AI_VTABLE_PTR), AI_VTABLE);
-        if is_actor {
-            let rider = vbase(c, at(this, AI_RIDER));
-            with_rider(c, rider, |r| r.is_actor = 1);
-        }
-        gcall(c, COMPUTER_INIT, [this])?;
-        Ok(this)
-    })
+        with_rider(c, rider, |r| r.is_actor = 1);
+    }
+    gcall(c, COMPUTER_INIT, [this])?;
+    Ok(this)
 }
 
 // --- ComputerActorRider_Init. --------------------------------------------------------------------
@@ -1060,7 +1064,14 @@ mod tests {
         let base = REC_MARKER + 0x20 * (n % 8);
         let regs = [A0, A1, A2, A3, T0, T1, T2];
         for (k, r) in regs.into_iter().enumerate() {
+            // A pointer into the stack window as one token: the two sides lay their stack
+            // buffers out differently.
             let v = c.g[r][0] as u32;
+            let v = if (STACK - 0x4000..STACK).contains(&v) {
+                0x5ac
+            } else {
+                v
+            };
             c.bus.write32(base + 4 * k as u32, v);
         }
         let v = from_table(c, C_FIND, T_FIND);

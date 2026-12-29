@@ -6,9 +6,8 @@
 //! descriptors stay in guest RAM at their addresses and layouts, accessed through the named
 //! offsets below. Calls to every other function (including same-unit functions not in this
 //! file) stay `gcall`/`call_full` by address so the call logs match the old bodies'.
-//! `SocketLookup_Done`, `SocketLookup_Free` and `SocketLookup_Create` lay out the two word
-//! stack arguments of `DirtyRpc_Call` in a scratch frame of the old size (`0x60`/`0x50`/`0x60`);
-//! those words are filled by typed code and lent to one call.
+//! `SocketLookup_Done`, `SocketLookup_Free` and `SocketLookup_Create` lend (`scratch::lend`) the
+//! two stack words of each `DirtyRpc_Call` to that call.
 //!
 //! Native since n47 (formerly held under Rule 4):
 //!
@@ -31,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -117,18 +117,14 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally. The old frames of the DirtyRpc callers only hold the two outgoing stack words
-/// (and saves), so the same frame size keeps those words where `DirtyRpc_Call` reads them.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
+/// `DirtyRpc_Call` with its register arguments and its two stack words (the ninth and tenth
+/// arguments, at the callee's `sp + 0` and `sp + 8`), which are lent to it.
+fn dirty_rpc_call(c: &mut Cpu, stack: [u64; 2], regs: [u64; 8]) -> R<u64> {
+    lend(c, 0x10, |c, at| {
+        c.sw(at, stack[0]);
+        c.sw(at.wrapping_add(8), stack[1]);
+        call_full(c, DIRTY_RPC_CALL, regs)
+    })
 }
 
 /// Call `f` with eight whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return the
@@ -627,43 +623,40 @@ pub fn lobby_encrypt_string(
     const LETTERS: u32 = 0x60;
     const OTHER: u32 = 0x7f;
     const SHIFT: u32 = 0x40;
-    const FRAME: u32 = 0x1b0;
-    with_stack(c, FRAME, |c, _| {
-        let mut own = [0; LOBBY_CIPHER_SIZE];
-        let mut shared = Guest(LOBBY_CIPHER_STATIC_STATE.into());
-        let key = key as u32;
-        cipher_init(c, &mut own, key, key_len, rounds)?;
-        let stir = sx(0u32.wrapping_sub(rounds as u32));
-        cipher_init(c, &mut shared, key, key_len, stir)?;
-        cipher_init(c, &mut shared, LOBBY_CIPHER_STIR_TEXT, u64::MAX, u64::MAX)?;
-        let [mut src, mut dst] = [src, dst];
-        let mut left = size;
-        let [mut letter, mut stream] = [0; 2];
-        while left > 1 {
-            if src != 0 {
-                letter = c.lbu(src) as u32;
-                src = if letter == 0 { 0 } else { src.wrapping_add(1) };
-            } else {
-                cipher_apply(c, &mut shared, 1, |_, key| letter ^= key);
-                letter = (letter & 0x3f) + FIRST;
-            }
-            if !(FIRST..OTHER).contains(&letter) {
-                letter = OTHER;
-            }
-            left -= 1;
-            cipher_apply(c, &mut own, 1, |_, key| stream ^= key);
-            let shift = stream % LETTERS + SHIFT;
-            c.sb(dst, ((letter + shift) % LETTERS + FIRST).into());
-            dst = dst.wrapping_add(1);
-            if left > 1 {
-                poll(c, LOBBY_ENCRYPT_LETTER);
-            }
+    let mut own = [0; LOBBY_CIPHER_SIZE];
+    let mut shared = Guest(LOBBY_CIPHER_STATIC_STATE.into());
+    let key = key as u32;
+    cipher_init(c, &mut own, key, key_len, rounds)?;
+    let stir = sx(0u32.wrapping_sub(rounds as u32));
+    cipher_init(c, &mut shared, key, key_len, stir)?;
+    cipher_init(c, &mut shared, LOBBY_CIPHER_STIR_TEXT, u64::MAX, u64::MAX)?;
+    let [mut src, mut dst] = [src, dst];
+    let mut left = size;
+    let [mut letter, mut stream] = [0; 2];
+    while left > 1 {
+        if src != 0 {
+            letter = c.lbu(src) as u32;
+            src = if letter == 0 { 0 } else { src.wrapping_add(1) };
+        } else {
+            cipher_apply(c, &mut shared, 1, |_, key| letter ^= key);
+            letter = (letter & 0x3f) + FIRST;
         }
-        if left > 0 {
-            c.sb(dst, 0);
+        if !(FIRST..OTHER).contains(&letter) {
+            letter = OTHER;
         }
-        Ok(())
-    })
+        left -= 1;
+        cipher_apply(c, &mut own, 1, |_, key| stream ^= key);
+        let shift = stream % LETTERS + SHIFT;
+        c.sb(dst, ((letter + shift) % LETTERS + FIRST).into());
+        dst = dst.wrapping_add(1);
+        if left > 1 {
+            poll(c, LOBBY_ENCRYPT_LETTER);
+        }
+    }
+    if left > 0 {
+        c.sb(dst, 0);
+    }
+    Ok(())
 }
 
 // --- Lobby_DecryptString. ---------------------------------------------------------------------
@@ -684,45 +677,42 @@ pub fn lobby_decrypt_string(
     const LETTERS: u32 = 0x60;
     const OTHER: i32 = 0x7f;
     const SHIFT: u32 = 0x40;
-    const FRAME: u32 = 0x1b0;
-    with_stack(c, FRAME, |c, _| {
-        let mut own = [0; LOBBY_CIPHER_SIZE];
-        cipher_init(c, &mut own, key as u32, key_len, rounds)?;
-        let limit = sx((size as u32).wrapping_sub(1)) as i64;
-        let mut dst = dst;
-        // How many letters of `src` were taken.
-        let mut taken: i64 = 0;
-        // The old frame's stream byte starts at 0 (a stale stack byte in the original).
-        let mut stream = 0u32;
-        if limit > 0 {
-            let mut letter = c.lbu(src) as u32;
-            taken = 1;
-            while letter != 0 {
-                cipher_apply(c, &mut own, 1, |_, key| stream ^= key);
-                let shift = (stream % LETTERS).wrapping_sub(SHIFT);
-                let plain = ((letter.wrapping_sub(shift) as i32) % LETTERS as i32) as u32;
-                let plain = plain.wrapping_add(FIRST);
-                c.sb(dst, plain.into());
-                if plain as u8 as i8 as i32 == OTHER {
-                    break;
-                }
-                dst = dst.wrapping_add(1);
-                if taken >= limit {
-                    break;
-                }
-                letter = c.lbu(src.wrapping_add(taken as u32)) as u32;
-                taken += 1;
-                if letter == 0 {
-                    break;
-                }
-                poll(c, LOBBY_DECRYPT_LETTER);
+    let mut own = [0; LOBBY_CIPHER_SIZE];
+    cipher_init(c, &mut own, key as u32, key_len, rounds)?;
+    let limit = sx((size as u32).wrapping_sub(1)) as i64;
+    let mut dst = dst;
+    // How many letters of `src` were taken.
+    let mut taken: i64 = 0;
+    // The old frame's stream byte starts at 0 (a stale stack byte in the original).
+    let mut stream = 0u32;
+    if limit > 0 {
+        let mut letter = c.lbu(src) as u32;
+        taken = 1;
+        while letter != 0 {
+            cipher_apply(c, &mut own, 1, |_, key| stream ^= key);
+            let shift = (stream % LETTERS).wrapping_sub(SHIFT);
+            let plain = ((letter.wrapping_sub(shift) as i32) % LETTERS as i32) as u32;
+            let plain = plain.wrapping_add(FIRST);
+            c.sb(dst, plain.into());
+            if plain as u8 as i8 as i32 == OTHER {
+                break;
             }
+            dst = dst.wrapping_add(1);
+            if taken >= limit {
+                break;
+            }
+            letter = c.lbu(src.wrapping_add(taken as u32)) as u32;
+            taken += 1;
+            if letter == 0 {
+                break;
+            }
+            poll(c, LOBBY_DECRYPT_LETTER);
         }
-        if taken < size as i64 {
-            c.sb(dst, 0);
-        }
-        Ok(())
-    })
+    }
+    if taken < size as i64 {
+        c.sb(dst, 0);
+    }
+    Ok(())
 }
 
 // --- SocketLookup_Done. -----------------------------------------------------------------------
@@ -731,38 +721,32 @@ pub fn lobby_decrypt_string(
 /// the lookup object as the reply output; if the status word is positive, also submit
 /// `name.addr` with the object's address field as the reply output; return the status word.
 pub fn socket_lookup_done(c: &mut Cpu, lookup: u32) -> R<u64> {
-    with_stack(c, 0x60, |c, base| {
-        let remote = c.lw(lookup.wrapping_add(LOOKUP_REMOTE_HANDLE));
+    let remote = c.lw(lookup.wrapping_add(LOOKUP_REMOTE_HANDLE));
+    gcall(
+        c,
+        DIRTY_RPC_INIT_REQUEST,
+        [LOOKUP_RPC_DONE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_DONE],
+    )?;
+    dirty_rpc_call(
+        c,
+        [1, lookup as u64],
+        [LOOKUP_RPC_DONE_DESC as u64, 1, remote, 0, 0, 0, 0, 0],
+    )?;
+    let status = c.lw(lookup.wrapping_add(LOOKUP_STATUS));
+    if (status as i64) > 0 {
         gcall(
             c,
             DIRTY_RPC_INIT_REQUEST,
-            [LOOKUP_RPC_DONE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_DONE],
+            [LOOKUP_RPC_DONE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_ADDRESS],
         )?;
-        c.sw(base, 1);
-        c.sw(base.wrapping_add(8), lookup as u64);
-        call_full(
+        let reply = lookup.wrapping_add(LOOKUP_ADDRESS);
+        dirty_rpc_call(
             c,
-            DIRTY_RPC_CALL,
+            [1, reply as u64],
             [LOOKUP_RPC_DONE_DESC as u64, 1, remote, 0, 0, 0, 0, 0],
         )?;
-        let status = c.lw(lookup.wrapping_add(LOOKUP_STATUS));
-        if (status as i64) > 0 {
-            gcall(
-                c,
-                DIRTY_RPC_INIT_REQUEST,
-                [LOOKUP_RPC_DONE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_ADDRESS],
-            )?;
-            let reply = lookup.wrapping_add(LOOKUP_ADDRESS);
-            c.sw(base, 1);
-            c.sw(base.wrapping_add(8), reply as u64);
-            call_full(
-                c,
-                DIRTY_RPC_CALL,
-                [LOOKUP_RPC_DONE_DESC as u64, 1, remote, 0, 0, 0, 0, 0],
-            )?;
-        }
-        Ok(c.lw(lookup.wrapping_add(LOOKUP_STATUS)))
-    })
+    }
+    Ok(c.lw(lookup.wrapping_add(LOOKUP_STATUS)))
 }
 
 // --- SocketLookup_Free. -----------------------------------------------------------------------
@@ -771,23 +755,19 @@ pub fn socket_lookup_done(c: &mut Cpu, lookup: u32) -> R<u64> {
 /// the object's remote handle, then free the local object through `Net_RpcFree`.
 pub fn socket_lookup_free(c: &mut Cpu, lookup: u64) -> R<()> {
     let lookup_addr = lookup as u32;
-    with_stack(c, 0x50, |c, base| {
-        let remote = c.lw(lookup_addr.wrapping_add(LOOKUP_REMOTE_HANDLE));
-        gcall(
-            c,
-            DIRTY_RPC_INIT_REQUEST,
-            [LOOKUP_RPC_FREE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_FREE],
-        )?;
-        c.sw(base, 0);
-        c.sw(base.wrapping_add(8), 0);
-        call_full(
-            c,
-            DIRTY_RPC_CALL,
-            [LOOKUP_RPC_FREE_DESC as u64, 1, remote, 0, 0, 0, 0, 0],
-        )?;
-        call_full(c, NET_RPC_FREE, [lookup, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+    let remote = c.lw(lookup_addr.wrapping_add(LOOKUP_REMOTE_HANDLE));
+    gcall(
+        c,
+        DIRTY_RPC_INIT_REQUEST,
+        [LOOKUP_RPC_FREE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_FREE],
+    )?;
+    dirty_rpc_call(
+        c,
+        [0, 0],
+        [LOOKUP_RPC_FREE_DESC as u64, 1, remote, 0, 0, 0, 0, 0],
+    )?;
+    call_full(c, NET_RPC_FREE, [lookup, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(())
 }
 
 // --- SocketLookup_Create. ---------------------------------------------------------------------
@@ -798,53 +778,49 @@ pub fn socket_lookup_free(c: &mut Cpu, lookup: u64) -> R<()> {
 /// 0, 0)` with the `&lookup->remote_handle` stack reply pointer). The allocation result is
 /// returned whole; the host/service lanes are forwarded whole to `DirtyRpc_Call`.
 pub fn socket_lookup_create(c: &mut Cpu, host: u64, service: u64) -> R<u64> {
-    with_stack(c, 0x60, |c, base| {
-        let lookup = call_full(
-            c,
-            NET_RPC_ALLOC,
-            [u64::from(LOOKUP_SIZE), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        if lookup == 0 {
-            return Ok(0);
-        }
-        call_full(
-            c,
-            MEMSET,
-            [lookup, 0, u64::from(LOOKUP_SIZE), 0, 0, 0, 0, 0],
-        )?;
-        let lookup_addr = lookup as u32;
-        let remote_ptr = lookup_addr.wrapping_add(LOOKUP_REMOTE_HANDLE);
-        c.sw(
-            lookup_addr.wrapping_add(LOOKUP_DONE_CALLBACK),
-            u64::from(LOOKUP_DONE_ADDR),
-        );
-        c.sw(
-            lookup_addr.wrapping_add(LOOKUP_FREE_CALLBACK),
-            u64::from(LOOKUP_FREE_ADDR),
-        );
-        gcall(
-            c,
-            DIRTY_RPC_INIT_REQUEST,
-            [LOOKUP_RPC_CREATE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_CREATE],
-        )?;
-        c.sw(base, 1);
-        c.sw(base.wrapping_add(8), u64::from(remote_ptr));
-        call_full(
-            c,
-            DIRTY_RPC_CALL,
-            [
-                u64::from(LOOKUP_RPC_CREATE_DESC),
-                1,
-                0,
-                service,
-                host,
-                u64::MAX,
-                0,
-                0,
-            ],
-        )?;
-        Ok(lookup)
-    })
+    let lookup = call_full(
+        c,
+        NET_RPC_ALLOC,
+        [u64::from(LOOKUP_SIZE), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    if lookup == 0 {
+        return Ok(0);
+    }
+    call_full(
+        c,
+        MEMSET,
+        [lookup, 0, u64::from(LOOKUP_SIZE), 0, 0, 0, 0, 0],
+    )?;
+    let lookup_addr = lookup as u32;
+    let remote_ptr = lookup_addr.wrapping_add(LOOKUP_REMOTE_HANDLE);
+    c.sw(
+        lookup_addr.wrapping_add(LOOKUP_DONE_CALLBACK),
+        u64::from(LOOKUP_DONE_ADDR),
+    );
+    c.sw(
+        lookup_addr.wrapping_add(LOOKUP_FREE_CALLBACK),
+        u64::from(LOOKUP_FREE_ADDR),
+    );
+    gcall(
+        c,
+        DIRTY_RPC_INIT_REQUEST,
+        [LOOKUP_RPC_CREATE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_CREATE],
+    )?;
+    dirty_rpc_call(
+        c,
+        [1, u64::from(remote_ptr)],
+        [
+            u64::from(LOOKUP_RPC_CREATE_DESC),
+            1,
+            0,
+            service,
+            host,
+            u64::MAX,
+            0,
+            0,
+        ],
+    )?;
+    Ok(lookup)
 }
 
 // --- SocketLookup. ----------------------------------------------------------------------------

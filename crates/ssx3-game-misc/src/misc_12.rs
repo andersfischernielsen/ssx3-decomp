@@ -8,16 +8,16 @@
 //! that is still register-level go through [`call_full`] (whole 64-bit argument lanes and whole
 //! 64-bit `v0` results) by address, so the call logs match the old bodies'. The script commands'
 //! parameter blocks are owned by Rust values; the old `EA_MemCopy` call is kept for the call log
-//! in a scratch frame of the old size, but its destination is never read back. A block lent to
+//! into a lent block (`scratch::lend`), but its destination is never read back. A block lent to
 //! `checkActiveNode` or `WorldObjFactory_DeadNode` is filled by the typed code itself in a
-//! fresh single-call stack buffer. The comm-system ctor's fixed clear/fill loops stay exact
+//! fresh lent buffer. The comm-system ctor's fixed clear/fill loops stay exact
 //! (the loop re-reads the pool pointer each iteration); the virtual channel slots use the real
 //! `cDSockChannel` vtable implementations' addresses in the fixtures.
 //!
 //! Floats: only `ComputerActorRider_RollRandomTrick` does arithmetic (`mul_s`, `add_s`,
 //! `cvt.s.w` and `c.lt.s`), through [`FpuF32`] in the old operation order. Not reproduced on
-//! purpose: cycle charges, guest stack frames and saved registers (apart from the typed-owned
-//! scratch frames), event back-edge delivery timing (native code charges no cycles, so the
+//! purpose: cycle charges, guest stack frames and saved registers (apart from the lent
+//! parameter blocks), event back-edge delivery timing (native code charges no cycles, so the
 //! 60 Hz fixtures never make an event due), FPU leftovers other than the latency callee's `f0`,
 //! and stale argument registers for callees that ignore them. Kernel services: none.
 //!
@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::wscript_inst;
 use ssx3_game_intersect::mod_state::block_of;
@@ -85,7 +86,7 @@ const DEAD_KINDS_GP: u32 = 0xb10;
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const DEAD_ATTACH_TYPE: u64 = 6;
 const DEAD_BLOCK_WORDS: usize = 3;
-const DEAD_FRAME: u32 = 0x80;
+const DEAD_BLOCK_BYTES: u32 = 4 * DEAD_BLOCK_WORDS as u32;
 
 /// `WScriptFn_StartObjectLoop`: static defaults (4 words, tag byte at `+0xc`), guard
 /// (`gp + 0x2578`), declared parameter kinds (`0x0044_6550`); id -1 is `TheWScriptMan->Inst`.
@@ -94,7 +95,7 @@ const SOL_DEFAULTS_TAG: u32 = 0x0c;
 const SOL_GUARD_GP: u32 = 0x2578;
 const SOL_PARAM_KINDS: u32 = 0x0044_6550;
 const SOL_BLOCK_WORDS: usize = 4;
-const SOL_FRAME: u32 = 0x70;
+const SOL_BLOCK_BYTES: u32 = 4 * SOL_BLOCK_WORDS as u32;
 
 /// `WScriptFn_ParticleControl`: static defaults (3 words, tag byte at `+8`), guard
 /// (`gp + 0x2644`), declared parameter kinds (`gp + 0xbd8`), world tables, an object's model
@@ -106,7 +107,7 @@ const PC_KINDS_GP: u32 = 0xbd8;
 const PC_OBJECT_MODEL: u32 = 0x0c;
 const PC_VT_HAS_PARTICLES: u32 = 0x80;
 const PC_BLOCK_WORDS: usize = 3;
-const PC_FRAME: u32 = 0x70;
+const PC_BLOCK_BYTES: u32 = 4 * PC_BLOCK_WORDS as u32;
 
 /// Script argument entry: `{slot, value, -, kind}` (16 bytes), declared kind 2 = float.
 const SCRIPT_ARG_STRIDE: u32 = 0x10;
@@ -171,19 +172,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion (an
-/// unwinding callee leaves the old frame lowered, as the generated body does).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = sx((saved as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = saved;
-    }
-    r
 }
 
 /// The script's own object for id -1 (`TheWScriptMan->Inst`), sign-extended as the old `lw`.
@@ -263,36 +251,38 @@ pub fn wscript_fn_make_dead_node(
         c.sw(gp.wrapping_add(DEAD_GUARD_GP), 1);
         c.sw(d.wrapping_add(4), 0);
     }
-    with_stack(c, DEAD_FRAME, |c, frame| -> R<u64> {
-        let block_ptr = frame.wrapping_add(0x10);
-        c.sw(block_ptr, 0xffff_ffff);
+    // The old `EA_MemCopy` into a lent block (never read back).
+    lend(c, DEAD_BLOCK_BYTES, |c, block_ptr| {
         call_full(
             c,
             MEM_COPY,
             [block_ptr as u64, DEAD_DEFAULTS as u64, 0x0c, 0, 0, 0, 0, 0],
-        )?;
-        let mut block = [0u32; DEAD_BLOCK_WORDS];
-        for (i, w) in block.iter_mut().enumerate() {
-            *w = c.lw(DEAD_DEFAULTS.wrapping_add(4 * i as u32)) as u32;
-        }
-        apply_script_args(
-            c,
-            &mut block,
-            count_full,
-            params,
-            gp.wrapping_add(DEAD_KINDS_GP),
-            0x002f_c420,
-            "WScriptFn_MakeDeadNode: argument slot out of range",
-        )?;
-        let id = block[0];
-        let obj_full = if id == u32::MAX {
-            default_object(c)
-        } else {
-            sx(find_instance(c, id))
-        };
-        if obj_full != 0 {
-            let obj = obj_full as u32;
-            let node_full = c.lw(obj.wrapping_add(INSTANCE_ACTIVE_NODE));
+        )
+    })?;
+    let mut block = [0u32; DEAD_BLOCK_WORDS];
+    for (i, w) in block.iter_mut().enumerate() {
+        *w = c.lw(DEAD_DEFAULTS.wrapping_add(4 * i as u32)) as u32;
+    }
+    apply_script_args(
+        c,
+        &mut block,
+        count_full,
+        params,
+        gp.wrapping_add(DEAD_KINDS_GP),
+        0x002f_c420,
+        "WScriptFn_MakeDeadNode: argument slot out of range",
+    )?;
+    let id = block[0];
+    let obj_full = if id == u32::MAX {
+        default_object(c)
+    } else {
+        sx(find_instance(c, id))
+    };
+    if obj_full != 0 {
+        let obj = obj_full as u32;
+        let node_full = c.lw(obj.wrapping_add(INSTANCE_ACTIVE_NODE));
+        // The modifier check and the factory read the block through its address.
+        lend(c, DEAD_BLOCK_BYTES, |c, block_ptr| -> R<()> {
             let mut kill = true;
             if node_full != 0 {
                 for (i, w) in block.iter().enumerate() {
@@ -315,10 +305,11 @@ pub fn wscript_fn_make_dead_node(
                     [obj_full, block_ptr as u64, 0, 0, 0, 0, 0, 0],
                 )?;
             }
-        }
-        copy_script_result(c, result_full as u32);
-        Ok(result_full)
-    })
+            Ok(())
+        })?;
+    }
+    copy_script_result(c, result_full as u32);
+    Ok(result_full)
 }
 
 // --- WScriptFn_StartObjectLoop (0x003000a8). --------------------------------------------------
@@ -344,44 +335,43 @@ pub fn wscript_fn_start_object_loop(
         c.sw(d.wrapping_add(8), 0xffff_ffff);
         c.sw(gp.wrapping_add(SOL_GUARD_GP), 1);
     }
-    with_stack(c, SOL_FRAME, |c, frame| -> R<u64> {
-        let block_ptr = frame.wrapping_add(0x10);
-        c.sw(block_ptr, 0xffff_ffff);
+    // The old `EA_MemCopy` into a lent block (never read back).
+    lend(c, SOL_BLOCK_BYTES, |c, block_ptr| {
         call_full(
             c,
             MEM_COPY,
             [block_ptr as u64, SOL_DEFAULTS as u64, 0x10, 0, 0, 0, 0, 0],
-        )?;
-        let mut block = [0u32; SOL_BLOCK_WORDS];
-        for (i, w) in block.iter_mut().enumerate() {
-            *w = c.lw(SOL_DEFAULTS.wrapping_add(4 * i as u32)) as u32;
-        }
-        apply_script_args(
+        )
+    })?;
+    let mut block = [0u32; SOL_BLOCK_WORDS];
+    for (i, w) in block.iter_mut().enumerate() {
+        *w = c.lw(SOL_DEFAULTS.wrapping_add(4 * i as u32)) as u32;
+    }
+    apply_script_args(
+        c,
+        &mut block,
+        count_full,
+        params,
+        SOL_PARAM_KINDS,
+        0x0030_00a8,
+        "WScriptFn_StartObjectLoop: argument slot out of range",
+    )?;
+    let id = block[0];
+    let obj_full = if id == u32::MAX {
+        default_object(c)
+    } else {
+        sx(find_instance(c, id))
+    };
+    if obj_full != 0 {
+        let inst_full = call_full(c, SSX_AUDIO_GET_INSTANCE, [0; 8])?;
+        call_full(
             c,
-            &mut block,
-            count_full,
-            params,
-            SOL_PARAM_KINDS,
-            0x0030_00a8,
-            "WScriptFn_StartObjectLoop: argument slot out of range",
+            SSX_AUDIO_START_OBJECT_LOOP,
+            [inst_full, obj_full, sx(block[1]), sx(block[2]), 0, 0, 0, 0],
         )?;
-        let id = block[0];
-        let obj_full = if id == u32::MAX {
-            default_object(c)
-        } else {
-            sx(find_instance(c, id))
-        };
-        if obj_full != 0 {
-            let inst_full = call_full(c, SSX_AUDIO_GET_INSTANCE, [0; 8])?;
-            call_full(
-                c,
-                SSX_AUDIO_START_OBJECT_LOOP,
-                [inst_full, obj_full, sx(block[1]), sx(block[2]), 0, 0, 0, 0],
-            )?;
-        }
-        copy_script_result(c, result_full as u32);
-        Ok(result_full)
-    })
+    }
+    copy_script_result(c, result_full as u32);
+    Ok(result_full)
 }
 
 // --- WScriptFn_ParticleControl (0x00302490). --------------------------------------------------
@@ -406,64 +396,63 @@ pub fn wscript_fn_particle_control(
         c.sw(d.wrapping_add(4), 0xffff_ffff);
         c.sw(gp.wrapping_add(PC_GUARD_GP), 1);
     }
-    with_stack(c, PC_FRAME, |c, frame| -> R<u64> {
-        let block_ptr = frame.wrapping_add(0x10);
-        c.sw(block_ptr, 0xffff_ffff);
+    // The old `EA_MemCopy` into a lent block (never read back).
+    lend(c, PC_BLOCK_BYTES, |c, block_ptr| {
         call_full(
             c,
             MEM_COPY,
             [block_ptr as u64, PC_DEFAULTS as u64, 0x0c, 0, 0, 0, 0, 0],
-        )?;
-        let mut block = [0u32; PC_BLOCK_WORDS];
-        for (i, w) in block.iter_mut().enumerate() {
-            *w = c.lw(PC_DEFAULTS.wrapping_add(4 * i as u32)) as u32;
-        }
-        apply_script_args(
-            c,
-            &mut block,
-            count_full,
-            params,
-            gp.wrapping_add(PC_KINDS_GP),
-            0x0030_2490,
-            "WScriptFn_ParticleControl: argument slot out of range",
-        )?;
-        let id = block[0];
-        let obj_full = if id == u32::MAX {
-            default_object(c)
-        } else {
-            sx(find_instance(c, id))
-        };
-        if obj_full != 0 {
-            let obj = obj_full as u32;
-            let mode = block[1];
-            let model_full = c.lw(obj.wrapping_add(PC_OBJECT_MODEL));
-            if model_full != 0 {
-                let model = model_full as u32;
-                let vt = c.lw(model.wrapping_add(0x0c)) as u32;
-                let delta = c.lh(vt.wrapping_add(PC_VT_HAS_PARTICLES)) as u32;
-                let target = c.lw(vt.wrapping_add(PC_VT_HAS_PARTICLES + 4)) as u32;
-                let this_full = sx(model.wrapping_add(delta));
-                let has_particles = call_full(c, target, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-                if has_particles != 0 {
-                    // The old body reloads the model after the virtual call.
-                    let model_after = c.lw(obj.wrapping_add(PC_OBJECT_MODEL)) as u32;
-                    if mode == 0 || mode == 1 {
-                        let mods_full = block_of(c, model_after);
-                        if mods_full != 0 {
-                            let call = if mode == 0 {
-                                MODIFIER_BLOCK_RESET_PARTICLES
-                            } else {
-                                MODIFIER_BLOCK_REMOVE_DEAD_PARTICLES
-                            };
-                            call_full(c, call, [mods_full, 0, 0, 0, 0, 0, 0, 0])?;
-                        }
+        )
+    })?;
+    let mut block = [0u32; PC_BLOCK_WORDS];
+    for (i, w) in block.iter_mut().enumerate() {
+        *w = c.lw(PC_DEFAULTS.wrapping_add(4 * i as u32)) as u32;
+    }
+    apply_script_args(
+        c,
+        &mut block,
+        count_full,
+        params,
+        gp.wrapping_add(PC_KINDS_GP),
+        0x0030_2490,
+        "WScriptFn_ParticleControl: argument slot out of range",
+    )?;
+    let id = block[0];
+    let obj_full = if id == u32::MAX {
+        default_object(c)
+    } else {
+        sx(find_instance(c, id))
+    };
+    if obj_full != 0 {
+        let obj = obj_full as u32;
+        let mode = block[1];
+        let model_full = c.lw(obj.wrapping_add(PC_OBJECT_MODEL));
+        if model_full != 0 {
+            let model = model_full as u32;
+            let vt = c.lw(model.wrapping_add(0x0c)) as u32;
+            let delta = c.lh(vt.wrapping_add(PC_VT_HAS_PARTICLES)) as u32;
+            let target = c.lw(vt.wrapping_add(PC_VT_HAS_PARTICLES + 4)) as u32;
+            let this_full = sx(model.wrapping_add(delta));
+            let has_particles = call_full(c, target, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+            if has_particles != 0 {
+                // The old body reloads the model after the virtual call.
+                let model_after = c.lw(obj.wrapping_add(PC_OBJECT_MODEL)) as u32;
+                if mode == 0 || mode == 1 {
+                    let mods_full = block_of(c, model_after);
+                    if mods_full != 0 {
+                        let call = if mode == 0 {
+                            MODIFIER_BLOCK_RESET_PARTICLES
+                        } else {
+                            MODIFIER_BLOCK_REMOVE_DEAD_PARTICLES
+                        };
+                        call_full(c, call, [mods_full, 0, 0, 0, 0, 0, 0, 0])?;
                     }
                 }
             }
         }
-        copy_script_result(c, result_full as u32);
-        Ok(result_full)
-    })
+    }
+    copy_script_result(c, result_full as u32);
+    Ok(result_full)
 }
 
 // --- StreamFile_AllocRequest (0x003dfcd8). ----------------------------------------------------

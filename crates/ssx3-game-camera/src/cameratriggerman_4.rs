@@ -11,7 +11,7 @@
 //!
 //! Floats: `CameraBoundObj_GetWorldPoint` uses [`FpuF32`] in the old operation order for the
 //! Rodrigues rotation matrices and [`VuF32`] lane by lane for the matrix/vector macro code, with
-//! the sine / cosine outputs in a scratch frame below `sp`. `f12` is written with each angle
+//! the sine / cosine outputs in lent guest memory (`scratch::lend`), read back once. `f12` is written with each angle
 //! before its `Math_SinCos` call and `f12` / `f13` keep the `sin * axis.x` / `sin * axis.z`
 //! products each rotation build leaves behind; the stale `f13` of one rotation reaches the next
 //! call. The whole incoming `out` pointer (all 64 bits) is returned in `v0`.
@@ -20,8 +20,8 @@
 //! forward their incoming argument registers whole, and the reload's `a0` / `a1` calls keep all
 //! 64 bits.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames
-//! (except the sine / cosine buffer), VU0 register / accumulator leftovers, FCC leftovers, the
+//! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames,
+//! VU0 register / accumulator leftovers, FCC leftovers, the
 //! return addresses of the trig calls, and the stale argument registers the old bodies leave for
 //! callees that do not read them. Kernel services: none.
 //!
@@ -47,6 +47,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::nash::{self, List};
 
 type R<T> = Result<T, Unwound>;
@@ -231,33 +232,16 @@ fn axis_angle_rows(axis: [FpuF32; 3], sin: FpuF32, cos: FpuF32) -> Rotation {
     }
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`, as the old body's frame; `sp` is
-/// restored.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
-/// One rotation step: `Math_SinCos` of the bound angle at `bound + angle_off` into
-/// `sin_at` / `cos_at`, the axis-angle matrix about `axis_addr`, and `m = m * rot`.
-fn rotate_axis(
-    c: &mut Cpu,
-    m: &mut [V4; 4],
-    bound: u32,
-    angle_off: u32,
-    axis_addr: u32,
-    sin_at: u32,
-    cos_at: u32,
-) -> R<()> {
+/// One rotation step: `Math_SinCos` of the bound angle at `bound + angle_off` (its sine and
+/// cosine come back through two lent guest words, read once), the axis-angle matrix about
+/// `axis_addr`, and `m = m * rot`.
+fn rotate_axis(c: &mut Cpu, m: &mut [V4; 4], bound: u32, angle_off: u32, axis_addr: u32) -> R<()> {
     let angle = rdf(c, bound.wrapping_add(angle_off));
     c.f[12] = angle.0;
-    gcall(c, MATH_SIN_COS, [sin_at, cos_at])?;
-    let sin = rdf(c, sin_at);
-    let cos = rdf(c, cos_at);
+    let (sin, cos) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
+    })?;
     let axis = [
         rdf(c, axis_addr),
         rdf(c, axis_addr.wrapping_add(4)),
@@ -286,55 +270,53 @@ fn call_wide(c: &mut Cpu, target: u32, args: &[u64]) -> R<()> {
 /// built from the bound's translation, three axis rotations and scale, and write the 16-byte
 /// result to `out`. Returns the whole incoming `out` pointer.
 pub fn camera_bound_obj_get_world_point(c: &mut Cpu, out: u64, src: u32, corner: u32) -> R<u64> {
-    framed(c, 0x160, |c, buf| {
-        let mut m = [
-            rdq(c, IDENTITY_MAT),
-            rdq(c, IDENTITY_MAT + 0x10),
-            rdq(c, IDENTITY_MAT + 0x20),
-            rdq(c, IDENTITY_MAT + 0x30),
-        ];
+    let mut m = [
+        rdq(c, IDENTITY_MAT),
+        rdq(c, IDENTITY_MAT + 0x10),
+        rdq(c, IDENTITY_MAT + 0x20),
+        rdq(c, IDENTITY_MAT + 0x30),
+    ];
 
-        // Translation: (x, y, z, 1) from the bound's first three words.
-        let translation = [
-            VuF32(rd32(c, src.wrapping_add(BOUND_POS))),
-            VuF32(rd32(c, src.wrapping_add(BOUND_POS + 4))),
-            VuF32(rd32(c, src.wrapping_add(BOUND_POS + 8))),
-            VuF32::ONE,
-        ];
-        m[3] = vecmat(&m, translation);
+    // Translation: (x, y, z, 1) from the bound's first three words.
+    let translation = [
+        VuF32(rd32(c, src.wrapping_add(BOUND_POS))),
+        VuF32(rd32(c, src.wrapping_add(BOUND_POS + 4))),
+        VuF32(rd32(c, src.wrapping_add(BOUND_POS + 8))),
+        VuF32::ONE,
+    ];
+    m[3] = vecmat(&m, translation);
 
-        rotate_axis(c, &mut m, src, BOUND_ROT_1, AXIS_X, buf + 0xd0, buf + 0xd4)?;
-        rotate_axis(c, &mut m, src, BOUND_ROT_2, AXIS_Z, buf + 0xd8, buf + 0xdc)?;
-        rotate_axis(c, &mut m, src, BOUND_ROT_0, AXIS_Y, buf + 0xe0, buf + 0xe4)?;
+    rotate_axis(c, &mut m, src, BOUND_ROT_1, AXIS_X)?;
+    rotate_axis(c, &mut m, src, BOUND_ROT_2, AXIS_Z)?;
+    rotate_axis(c, &mut m, src, BOUND_ROT_0, AXIS_Y)?;
 
-        // Scale: (sx, sy, sz, 1) multiplies the matrix columns.
-        let scale = [
-            VuF32(rd32(c, src.wrapping_add(BOUND_SIZE))),
-            VuF32(rd32(c, src.wrapping_add(BOUND_SIZE + 4))),
-            VuF32(rd32(c, src.wrapping_add(BOUND_SIZE + 8))),
-            VuF32::ONE,
-        ];
-        for (i, row) in m.iter_mut().enumerate() {
-            let s = scale[i];
-            for lane in row.iter_mut() {
-                *lane = *lane * s;
-            }
+    // Scale: (sx, sy, sz, 1) multiplies the matrix columns.
+    let scale = [
+        VuF32(rd32(c, src.wrapping_add(BOUND_SIZE))),
+        VuF32(rd32(c, src.wrapping_add(BOUND_SIZE + 4))),
+        VuF32(rd32(c, src.wrapping_add(BOUND_SIZE + 8))),
+        VuF32::ONE,
+    ];
+    for (i, row) in m.iter_mut().enumerate() {
+        let s = scale[i];
+        for lane in row.iter_mut() {
+            *lane = *lane * s;
         }
+    }
 
-        // Transform the selected local corner (x, y, z, 1) and write the result to `out`.
-        let corner_addr = src
-            .wrapping_add(BOUND_CORNERS)
-            .wrapping_add(corner.wrapping_mul(CORNER_STRIDE));
-        let local = [
-            VuF32(rd32(c, corner_addr)),
-            VuF32(rd32(c, corner_addr.wrapping_add(4))),
-            VuF32(rd32(c, corner_addr.wrapping_add(8))),
-            VuF32::ONE,
-        ];
-        let world = vecmat(&m, local);
-        wrq(c, out as u32, world);
-        Ok(out)
-    })
+    // Transform the selected local corner (x, y, z, 1) and write the result to `out`.
+    let corner_addr = src
+        .wrapping_add(BOUND_CORNERS)
+        .wrapping_add(corner.wrapping_mul(CORNER_STRIDE));
+    let local = [
+        VuF32(rd32(c, corner_addr)),
+        VuF32(rd32(c, corner_addr.wrapping_add(4))),
+        VuF32(rd32(c, corner_addr.wrapping_add(8))),
+        VuF32::ONE,
+    ];
+    let world = vecmat(&m, local);
+    wrq(c, out as u32, world);
+    Ok(out)
 }
 
 // --- CameraTriggerMan_EmptyHook (0x16ca10). ---------------------------------------------------
@@ -409,23 +391,6 @@ pub fn camera_trigger_man_update_triggers_mask2(c: &mut Cpu, man: u64) -> R<()> 
 }
 
 // --- CameraTriggerMan_UpdateTriggers (0x16cf48). ----------------------------------------------
-
-/// Run `f` with a scratch frame of `bytes` below `sp` (the buffer a typed body fills and lends
-/// to one register-level call); restored only on normal return, as an epilogue does.
-pub(crate) fn with_stack<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
-) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
 
 /// The trigger's volume bounds as eight words `(min xyz, 1.0, max xyz, 1.0)`, and the game's
 /// spatial hash. The volume's `boundBox` virtual (slot 6) has exactly two targets: the vtables

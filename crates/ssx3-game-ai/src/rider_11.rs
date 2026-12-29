@@ -14,8 +14,8 @@
 //!
 //! Two legacy callees take a RAM buffer, and only their shims know it: `legacy_sincos`
 //! (`Math_SinCos`'s two out-pointers) and `drawer_box_on_screen` (the box record the drawer's
-//! box builder fills for its box test). Each puts a scratch frame below `sp` for the calls and
-//! answers Rust values; the function bodies have no frames, no locals in guest memory. A shim
+//! box builder fills for its box test). Each lends guest memory for the calls
+//! ([`ssx3_game_base::scratch::lend`]) and answers Rust values; the function bodies have no frames, no locals in guest memory. A shim
 //! goes with the rewrite of its callee.
 //!
 //! Floats: all FPU code (`add.s`, `sub.s`, `mul.s`, `div.s`, `sqrt.s`, the compares) goes
@@ -37,11 +37,11 @@ use crate::call::{Unwound, VSlot, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::lighting::{HANDLER_PLAYER_LIGHTS, read_player_lights};
 use ssx3_game_base::race::rider::PLAYER_IRRADIANCE;
 use ssx3_game_base::race::{Ai, GameModule, OcclusionMan, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::current_view;
 
 type R<T> = Result<T, Unwound>;
@@ -160,7 +160,7 @@ const PLANES: usize = 5;
 /// The sign bit of a float (the MAC x sign flag of the frustum microprogram).
 const SIGN_BIT: u32 = 0x8000_0000;
 
-/// The legacy ABIs' buffers (scratch frames below `sp`): the sine/cosine pair `Math_SinCos`
+/// The legacy ABIs' buffers (lent guest memory): the sine/cosine pair `Math_SinCos`
 /// fills (sine, then cosine) and the box record the drawer's box builder fills for the box
 /// test.
 const SINCOS_PAIR: u32 = 0x10;
@@ -225,17 +225,6 @@ fn gvcall_f12(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, f12: FpuF32, a: &[u3
 fn gvcall_f0(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, a: &[u32]) -> R<FpuF32> {
     gvcall(c, obj, vtoff, slot, a)?;
     Ok(FpuF32(c.f[0]))
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// reads and fills, for the legacy-ABI shims only); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Finish a function that made calls: put the result and the caller's return address back
@@ -370,10 +359,9 @@ fn depth(m: &[V4; 4], v: V4) -> FpuF32 {
 }
 
 /// `void Math_SinCos(float angle, float* sin, float* cos)` through its legacy ABI: the angle in
-/// `f12` and the two answers through out-pointers, which are a scratch pair below `sp` for the
-/// call. The sine and the cosine.
+/// `f12` and the two answers through out-pointers, a lent pair for the call. The sine and the cosine.
 fn legacy_sincos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
-    framed(c, SINCOS_PAIR, |c, pair| {
+    lend(c, SINCOS_PAIR, |c, pair| {
         c.f[12] = angle.0;
         gcall(c, MATH_SINCOS, [pair, pair.wrapping_add(4)])?;
         Ok((rdf(c, pair), rdf(c, pair.wrapping_add(4))))
@@ -424,7 +412,7 @@ fn a_rider_compute_lod(c: &mut Cpu) {
 
 /// One projection test of the box pair `(min, max)` through the drawer's method table, in its
 /// legacy ABI: the box builder (`+0x158`: the record buffer first, then the drawer adjusted by
-/// its delta) fills a record, a scratch buffer below `sp` for the two calls, then the box test
+/// its delta) fills a record, lent for the two calls, then the box test
 /// (`+0x2e8`: the drawer adjusted by its delta, the two boxes, the record) reads it. Answers
 /// whether the boxes are on screen (the test answers 1 when they are outside; the old body
 /// tests the whole register). The sequencing is the old body's: the table pointer is read once,
@@ -436,7 +424,7 @@ fn drawer_box_on_screen(c: &mut Cpu, min: u32, max: u32) -> R<bool> {
 }
 
 fn box_on_screen(c: &mut Cpu, min: u32, max: u32) -> R<bool> {
-    framed(c, BOX_RECORD, |c, record| {
+    lend(c, BOX_RECORD, |c, record| {
         let d = drawer(c);
         let vt = rd32(c, d.wrapping_add(DRAWER_VT));
         let test_this = d.wrapping_add(c.lh(vt.wrapping_add(OFF_BOX_TEST)) as u32);
@@ -725,6 +713,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, hold_live};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::lighting::PlayerLights;
     use ssx3_game_base::view_man::{CURRENT_VIEW, GameViewMan};

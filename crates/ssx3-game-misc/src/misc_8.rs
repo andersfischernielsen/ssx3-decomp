@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -66,17 +67,6 @@ fn rd8(c: &mut Cpu, a: u32) -> u8 {
 
 fn wr8(c: &mut Cpu, a: u32, v: u8) {
     c.sb(a, v as u64);
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`. The stack pointer is restored on
-/// both return and unwind.
-fn framed<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    c.g[SP][0] = saved;
-    r
 }
 
 // --- RefPack_Decode (0x003b49d0). -------------------------------------------------------------
@@ -729,8 +719,8 @@ const PAD_DMA_ID: u32 = 0xc;
 const PAD_DEBUG_BASE: u32 = 0x0045_0000;
 const PAD_DEBUG_FLAG: u32 = 0x15cc;
 const PAD_BUSY_MSG: u32 = 0x0049_7888;
-/// Old frame size (`sp -= 0x150`): the scratch frame the 16-byte DMA record lives in.
-const PAD_FRAME_SIZE: u32 = 0x150;
+/// The 16-byte `sceSifDmaData` record lent to `sceSifSetDma`.
+const PAD_DMA_RECORD: u32 = 0x10;
 
 /// `int libpad_SendActDma(int port, int slot)` (0x3ff390): send the slot's actuator (vibration)
 /// packet to the IOP. If the previous DMA is still running (`sceSifDmaStat >= 0`) it gives up
@@ -757,7 +747,7 @@ pub fn libpad_send_act_dma(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
         let buf_end = act.wrapping_add(0x1f);
         wr32(c, act, counter);
         gcall(c, SYNC_DCACHE, [act, buf_end])?;
-        let (id_low, id_full) = framed(c, PAD_FRAME_SIZE, |c, base| -> R<(u32, u64)> {
+        let (id_low, id_full) = lend(c, PAD_DMA_RECORD, |c, base| -> R<(u32, u64)> {
             wr32(c, base, act);
             wr32(c, base.wrapping_add(4), dest);
             wr32(c, base.wrapping_add(8), 0x20);

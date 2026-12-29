@@ -20,7 +20,7 @@
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::bolt_file::{
@@ -28,6 +28,7 @@ use ssx3_game_base::bolt_file::{
     with_bolt_slot, with_bolt_totals,
 };
 use ssx3_game_base::gamemode::{GameModeMan, RIDERS, read_game_mode_man};
+use ssx3_game_base::scratch::lend;
 
 pub type R<T> = Result<T, Unwound>;
 
@@ -117,19 +118,6 @@ pub fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64
 /// A virtual call on a UI object/widget/state (the vtable pointer sits at `+8`).
 pub fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
     vcall(c, widget, VTABLE, slot, args)
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's buffer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-pub fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// Eight bytes at `address` as `ldl`/`ldr` (an unaligned doubleword) read them.
@@ -674,7 +662,7 @@ fn opt_save_open_confirm(c: &mut Cpu, this: u64) -> R<u64> {
         &[0xbfc, la(0x0046_0000, -0x1ed0) as u64, 0x100, 0],
     )?;
     let engine = rd(c, this, ENGINE);
-    let popup = with_stack(c, 0x10, |c, outgoing| {
+    let popup = lend(c, 0x10, |c, outgoing| -> R<_> {
         c.sw(outgoing, 0);
         call(
             c,
@@ -1448,7 +1436,7 @@ pub fn bolt_release(c: &mut Cpu, file: u64, bank: u64, index: u64) -> R<u64> {
             return Ok(done);
         }
         let handle = read_bolt_slot(c, slot, |s| s.async_handle);
-        with_stack(c, 0x10, |c, status| {
+        lend(c, 0x10, |c, status| -> R<_> {
             call(c, BOLT_ASYNC_RELEASE, &[sx(handle as u32), 0, sx(status)])
         })?;
         call(c, BOLT_UNPACK_SLOT, &[file, bank, sx(slot)])?;
@@ -1477,7 +1465,7 @@ pub fn bolt_free_slot(c: &mut Cpu, file: u64, bank: u64, index: u64) -> R<u64> {
     let (state, asynchronous, handle) =
         read_bolt_slot(c, slot, |s| (s.flags, s.is_async, s.async_handle));
     if state == BOLT_STATE_LOADING && asynchronous != 0 {
-        with_stack(c, 0x10, |c, status| {
+        lend(c, 0x10, |c, status| -> R<_> {
             call(c, BOLT_ASYNC_RELEASE, &[sx(handle as u32), 0, sx(status)])
         })?;
     }
@@ -1912,7 +1900,7 @@ pub fn bolt_acquire(
                 (s.flags, s.async_handle)
             });
             if state == BOLT_STATE_LOADING {
-                with_stack(c, 0x10, |c, status| {
+                lend(c, 0x10, |c, status| -> R<_> {
                     call(c, BOLT_ASYNC_RELEASE, &[sx(handle as u32), 0, sx(status)])
                 })?;
             } else if state == BOLT_STATE_QUEUED {
@@ -1971,7 +1959,7 @@ value_adapter!(
 /// The index buffer is lent to `qsort`, which calls the comparator (a guest function pointer) on
 /// pointers into it: a real boundary, so the buffer stays an ABI view for that one call.
 pub fn bolt_prioritize(c: &mut Cpu, file: u64, bank: u64, kind: u32, compare: u32) -> R<u64> {
-    let order = with_stack(c, 0x400, |c, buffer| {
+    let order = lend(c, 0x400, |c, buffer| -> R<_> {
         for index in 0..SLOTS {
             c.sw(buffer + 4 * index, (((bank as u32) << 16) | index) as u64);
         }
@@ -2841,7 +2829,7 @@ pub fn gal_text_id(c: &mut Cpu, widget: u64, name: u32) -> R<u64> {
 /// registers), and the widget's text set from it.
 pub fn gal_count_text(c: &mut Cpu, this: u64, widget: u64, field: u32, count_field: u32) -> R<u64> {
     wr(c, this, field, widget);
-    with_stack(c, 0x20, |c, buffer| {
+    lend(c, 0x20, |c, buffer| -> R<_> {
         let count = rd(c, this, count_field);
         call(c, SPRINTF, &[sx(buffer), GAL_FMT_INT as u64, count])?;
         let target = rd(c, this, field);
@@ -3162,7 +3150,7 @@ pub fn galb_ca_v26(c: &mut Cpu, this: u64, slot: u64) -> R<u64> {
             break;
         }
     }
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| -> R<_> {
         for (i, byte) in text.into_iter().enumerate() {
             c.sb(buffer.wrapping_add(i as u32), byte as u64);
         }
@@ -3266,7 +3254,7 @@ value_adapter!(galb_update_cash_text_a, galb_update_cash_text, this = 0);
 /// 0x20 bytes below its saved registers), then `SetString(*(this + text_field), buffer)` (the
 /// text pointer is read after the formatting call); returns `SetString`'s answer.
 pub fn galb_count_text(c: &mut Cpu, this: u64, text_field: u32, count_field: u32) -> R<u64> {
-    with_stack(c, 0x20, |c, buffer| {
+    lend(c, 0x20, |c, buffer| -> R<_> {
         let count = rd(c, this, count_field);
         call(c, SPRINTF, &[sx(buffer), GALB_FMT_INT as u64, count])?;
         let widget = rd(c, this, text_field);
@@ -3528,7 +3516,7 @@ pub fn galb_update_page_text(c: &mut Cpu, this: u64) -> R<u64> {
     let scroll = rd(c, this, GALB_SCROLL);
     let pages = galb_quotient(addi(add32(total, rows as u32), -1), rows);
     let current = addi(galb_quotient(addi(add32(scroll, rows as u32), -1), rows), 1);
-    with_stack(c, 0xd0, |c, buffer| {
+    lend(c, 0xd0, |c, buffer| -> R<_> {
         call(c, GALB_FORMAT_WIDE, &[sx(buffer), format, current, pages])?;
         let widget = rd(c, this, GALB_PAGE_TEXT);
         call(c, SET_TEXT_BUFFER, &[widget, sx(buffer)])
@@ -4317,7 +4305,7 @@ pub fn prev_poll_image_load(c: &mut Cpu, this: u64) -> R<u64> {
     // `SHPS_GetEntryName(data, 0, buffer)` as its owned name word (entry 0), written into the
     // buffer lent to the renderer's registration slot: a real boundary (virtual call).
     let name = crate::module_boundaries::shps_entry_name_word(c, data as u32, 0);
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| -> R<_> {
         for (i, byte) in name.to_le_bytes().into_iter().enumerate() {
             c.sb(buffer.wrapping_add(i as u32), byte as u64);
         }
@@ -5195,7 +5183,7 @@ pub fn fs_pre_init(c: &mut Cpu, this: u64) -> R<()> {
     let app = gpw(c, FS_GP_APP);
     let manager = rd(c, app, FS_APP_MANAGER);
     let state = read_game_mode_man(c, manager as u32, |m| m.heat_num) as i64 as u64;
-    with_stack(c, FS_BUF_SIZE, |c, base| {
+    lend(c, FS_BUF_SIZE, |c, base| -> R<_> {
         let p = FsPre {
             this,
             manager,
@@ -5569,7 +5557,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T1, T2, T3};
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = 0x0154_f000;

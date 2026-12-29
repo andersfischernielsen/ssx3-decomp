@@ -15,12 +15,13 @@
 //! event back edges (`0x257110`, `0x257158`). The state machine is the two 16-way tables of the
 //! old body (server / client order); every callee stays a `gcall` by address.
 //!
-//! `cGameComm_ReceivePackets` is a dispatcher-shaped drain loop whose back edge at `0x00257d00`
-//! can unwind a VBlank; it keeps the old `0x40` frame (with `ra`/`s0`..`s2` saved) and accepts the
-//! drain-head resume by reading `this` from `s0` and the packet from `a3`, as the old twin does.
+//! `cGameComm_ReceivePackets` is a drain loop whose back edge at `0x00257d00` keeps its event
+//! check; it keeps no stack frame and its state in Rust: nothing resumes it at the drain head any
+//! more (under the frame driver an event never unwinds; outside it an unwind ends the run), so
+//! that PC halts with a message.
 //! No kernel services are used or dropped. Floats: `cGameComm_CheckConnection` compares the stall
 //! timer against `3600.0f` with `FpuF32` (`c.le.s`). Not reproduced on purpose: cycle charges,
-//! stack frames and saved registers (apart from the resumable `ReceivePackets` frame), event
+//! stack frames and saved registers (the old resumable `ReceivePackets` frame included), event
 //! timing (native code charges no cycles), and stale argument lanes for callees that ignore them.
 
 use crate::abi::{arg, arg64, div, set_ret};
@@ -170,7 +171,6 @@ const C_QUEUE_SLOTS: u32 = 0x8;
 const RECV_ENTRY: u32 = 0x0025_7cd8;
 const RECV_HEAD: u32 = 0x0025_7d00;
 const RECV_END: u32 = 0x0025_7dbc;
-const RECV_FRAME: u32 = 0x40;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -544,16 +544,6 @@ fn pop_packet_with(
 
 // --- cGameComm_ReceivePackets. -----------------------------------------------------------------
 
-fn recv_finish(c: &mut Cpu, frame: u32) {
-    c.lq(S0, frame.wrapping_add(0x30));
-    c.lq(S1, frame.wrapping_add(0x20));
-    c.lq(S2, frame.wrapping_add(0x10));
-    let ra = c.ld(frame);
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(RECV_FRAME));
-    c.pc = ra as u32;
-}
-
 /// Push `packet` into the ring selected by its first byte. Returns true when the ring is full
 /// (`head - tail >= 31`), on which the old body leaves the function without enqueuing.
 fn recv_drain(c: &mut Cpu, this: u32, packet: u32) -> bool {
@@ -583,85 +573,37 @@ fn recv_drain(c: &mut Cpu, this: u32, packet: u32) -> bool {
     false
 }
 
-fn recv_run(c: &mut Cpu, this: u32, frame: u32, resume: Option<u32>) -> R<()> {
-    let mut pending = resume;
-    loop {
-        if let Some(packet) = pending.take() {
-            if recv_drain(c, this, packet) {
-                recv_finish(c, frame);
-                return Ok(());
-            }
-            if c.lw(this.wrapping_add(C_ERROR)) != 0 {
-                recv_finish(c, frame);
-                return Ok(());
-            }
-            continue;
-        }
-        let cached = rd32(c, this.wrapping_add(C_PACKET_CACHE));
-        if cached != 0 {
-            c.g[A3][0] = sx(cached);
-            if back_edge_unwinds(c, RECV_HEAD) {
-                return Err(Unwound);
-            }
-            if recv_drain(c, this, cached) {
-                recv_finish(c, frame);
-                return Ok(());
-            }
-            if c.lw(this.wrapping_add(C_ERROR)) != 0 {
-                recv_finish(c, frame);
-                return Ok(());
-            }
-            continue;
-        }
-        let packet = gcall(c, C_GAME_COMM_ALLOC_PACKET, [this])?;
-        let conn = rd32(c, gp_below(c, GP_CONN));
-        let channel = rd32(c, this.wrapping_add(C_CHANNEL));
-        wr32(c, this.wrapping_add(C_PACKET_CACHE), packet);
-        let _ = gcall(c, C_COMM_SYSTEM_CHANNEL_RECV, [conn, channel, packet, 0xf0])?;
-        let received = c.g[V0][0];
-        if received != 0 {
-            let cached = rd32(c, this.wrapping_add(C_PACKET_CACHE));
-            c.g[A3][0] = sx(cached);
-            if back_edge_unwinds(c, RECV_HEAD) {
-                return Err(Unwound);
-            }
-            if recv_drain(c, this, cached) {
-                recv_finish(c, frame);
-                return Ok(());
-            }
-            if c.lw(this.wrapping_add(C_ERROR)) != 0 {
-                recv_finish(c, frame);
-                return Ok(());
-            }
-            continue;
-        }
-        let cached = rd32(c, this.wrapping_add(C_PACKET_CACHE));
-        gcall(c, BUILTIN_DELETE, [cached])?;
-        wr32(c, this.wrapping_add(C_PACKET_CACHE), 0);
-        recv_finish(c, frame);
-        return Ok(());
-    }
-}
-
-fn receive_packets_entry(c: &mut Cpu, this: u32) -> R<()> {
-    let frame = (c.g[SP][0] as u32).wrapping_sub(RECV_FRAME);
-    c.g[SP][0] = sx(frame);
-    c.sq(S0, frame.wrapping_add(0x30));
-    c.sq(S1, frame.wrapping_add(0x20));
-    c.sq(S2, frame.wrapping_add(0x10));
-    c.sd(frame, c.g[RA][0]);
-    c.g[S0][0] = sx(this);
-    c.g[S1][0] = u64::MAX;
-    c.g[S2][0] = C_QUEUE_SIZE as u64;
+/// `void cGameComm_ReceivePackets(cGameComm* self)` (0x00257cd8): with no comm error, receive
+/// packets from the channel (into the cached packet, allocating one when none is cached) and
+/// push each into its ring, until the channel is empty (the cached packet is deleted), a ring is
+/// full or an error is set.
+fn receive_packets(c: &mut Cpu, this: u32) -> R<()> {
     if c.lw(this.wrapping_add(C_ERROR)) != 0 {
-        recv_finish(c, frame);
         return Ok(());
     }
-    recv_run(c, this, frame, None)
-}
-
-fn receive_packets_resume(c: &mut Cpu, this: u32, frame: u32, packet: u32) -> R<()> {
-    recv_run(c, this, frame, Some(packet))
+    loop {
+        let mut packet = rd32(c, this.wrapping_add(C_PACKET_CACHE));
+        if packet == 0 {
+            let fresh = gcall(c, C_GAME_COMM_ALLOC_PACKET, [this])?;
+            let conn = rd32(c, gp_below(c, GP_CONN));
+            let channel = rd32(c, this.wrapping_add(C_CHANNEL));
+            wr32(c, this.wrapping_add(C_PACKET_CACHE), fresh);
+            let _ = gcall(c, C_COMM_SYSTEM_CHANNEL_RECV, [conn, channel, fresh, 0xf0])?;
+            if c.g[V0][0] == 0 {
+                let cached = rd32(c, this.wrapping_add(C_PACKET_CACHE));
+                gcall(c, BUILTIN_DELETE, [cached])?;
+                wr32(c, this.wrapping_add(C_PACKET_CACHE), 0);
+                return Ok(());
+            }
+            packet = rd32(c, this.wrapping_add(C_PACKET_CACHE));
+        }
+        if back_edge_unwinds(c, RECV_HEAD) {
+            return Err(Unwound);
+        }
+        if recv_drain(c, this, packet) || c.lw(this.wrapping_add(C_ERROR)) != 0 {
+            return Ok(());
+        }
+    }
 }
 
 // --- cGameComm_Update. -------------------------------------------------------------------------
@@ -1096,15 +1038,15 @@ fn a_receive_packets(c: &mut Cpu) {
     let pc = c.pc;
     match pc {
         RECV_ENTRY => {
-            let this = arg(c, 0);
-            let _ = receive_packets_entry(c, this);
+            let ra = c.g[RA][0];
+            let r = receive_packets(c, arg(c, 0));
+            done_void(c, ra, r);
         }
-        RECV_HEAD => {
-            let frame = c.g[SP][0] as u32;
-            let this = c.g[S0][0] as u32;
-            let packet = c.g[A3][0] as u32;
-            let _ = receive_packets_resume(c, this, frame, packet);
-        }
+        RECV_HEAD => (c.hooks.fatal)(
+            c,
+            pc,
+            "cGameComm_ReceivePackets: resumed at its drain head (nothing resumes a loop now)",
+        ),
         _ => c.jump_out(pc, RECV_ENTRY, RECV_END),
     }
 }

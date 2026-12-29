@@ -48,6 +48,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::rider_owner::read_player_fields;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{
     ScriptEngine, read_script_engine, script_engine, with_script_engine,
 };
@@ -911,21 +912,12 @@ pub fn script_engine_find_script_index(
 
 // --- Script banks. -------------------------------------------------------------------------------
 
-/// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
-fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
-}
-
 /// `int ScriptEngine_LoadScriptBank(ScriptEngine* self, int id)` (0x2797c8): format the bank's
 /// file name and load it asynchronously into the first free bank slot. Returns 1. The slot
 /// search gets the registers `sprintf` left (format, prefix, id).
 pub fn script_engine_load_script_bank(c: &mut Cpu, this: u32, id: u32) -> R<u32> {
-    scratch(c, BANK_NAME_SIZE, |c, name| {
+    // The name `sprintf` fills and the async load reads: guest memory.
+    lend(c, BANK_NAME_SIZE, |c, name| -> R<u32> {
         gcall(c, SPRINTF, [name, BANK_FORMAT, BANK_PREFIX, id])?;
         let slot = gcall(c, FIND_FREE_BANK_SLOT, [this, BANK_FORMAT, BANK_PREFIX, id])?;
         gcall_t(

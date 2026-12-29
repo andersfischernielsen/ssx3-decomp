@@ -15,27 +15,26 @@
 //! stay explicit. `LobbyMan_SendLockChal` also stores the two timeout words (`20.0f` at
 //! `self+0xe0`, `21.0f` at `gp+0x2064`) with the old `swc1` semantics.
 //!
-//! `BuddyMan_ClearMessages` keeps the dispatcher-shaped loop and its event resume head
-//! (`0x261088`, and the head `0x2610ac` for a thread switch inside the message destructor
-//! call): the old `0x20` frame holds `s0`/`ra`, and the loop registers are spilled before
-//! `back_edge_unwinds` so a re-entering trampoline finds the old context.
+//! `BuddyMan_ClearMessages` is a plain loop over the message vector; a due event is delivered
+//! in place at the old loop head `0x261088`. It has no frame and no resume heads.
 //!
-//! Request records are owned until one send borrows their bytes. Room formatting and
-//! rank decoding also stay in Rust. The old frame depths remain at lookups and sends.
+//! Request records are owned until one send borrows their bytes, lent (`scratch::lend`) at the
+//! base of the old frame. Room formatting and rank decoding also stay in Rust.
 //!
 //! Floats: `SendLockChal`'s two timeout words are exact stored bit patterns (`20.0f` and
 //! `21.0f`); no FPU arithmetic. Not reproduced on purpose: cycle charges, private stack
-//! locals and saved registers (apart from `BuddyMan_ClearMessages`'s continuation frame),
+//! locals and saved registers,
 //! event delivery timing in the clear loop (native code charges no cycles), and stale
 //! argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::back_edge_unwinds;
+use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -153,13 +152,10 @@ const TAG_CHAL: u32 = 0x6368_616c;
 /// Allocator flags `0x20000000` (one of the game's pools).
 const ALLOC_FLAGS: u32 = 0x2000_0000;
 
-/// `BuddyMan_ClearMessages` resume heads/extent and frame size.
+/// `BuddyMan_ClearMessages` entry, old loop head (where a due event is delivered) and extent.
 const CLEAR_ENTRY: u32 = 0x0026_1070;
-const CLEAR_RESUME: u32 = 0x0026_1088;
-const CLEAR_RESUME_ALT: u32 = 0x0026_1084;
-const CLEAR_HEAD: u32 = 0x0026_10ac;
+const CLEAR_HEAD: u32 = 0x0026_1088;
 const CLEAR_END: u32 = 0x0026_10cc;
-const CLEAR_FRAME: u32 = 0x20;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -222,21 +218,6 @@ const LONG_WORDS: u64 = 0x004a_2f30; // "l*"
 const HOST_YES: u64 = 0x004a_3240;
 const HOST_NO: u64 = 0x004a_3250;
 
-/// Keep the original depth at guest calls, including on unwind. Only the final send
-/// gets a pointer into this frame.
-pub(crate) fn request_frame<T>(
-    c: &mut Cpu,
-    size: u32,
-    body: impl FnOnce(&mut Cpu, u32) -> R<T>,
-) -> R<T> {
-    let stack = c.g[SP][0] as u32;
-    let sp = stack.wrapping_sub(size);
-    c.g[SP][0] = sx(sp);
-    let answer = body(c, sp)?;
-    c.g[SP][0] = sx(stack);
-    Ok(answer)
-}
-
 /// Send `record` through the lobby manager, which keeps `state` until the reply. The caller's last
 /// setter supplies v0 when the send leaves it alone.
 pub(crate) fn send_request(
@@ -282,10 +263,11 @@ pub(crate) fn send_direct(
 /// `int LobbyMan_QueryOwnStats(LobbyMan* self)` (0x25cfe0).
 /// Query online statistics for the lobby's current persona.
 pub fn lobby_man_query_own_stats(c: &mut Cpu, this: u64) -> R<u64> {
-    request_frame(c, 0x220, |c, sp| {
-        let mut record = TagRecord::new(0x200);
-        let name = c.lw((this as u32).wrapping_add(LOBBY_PERSONA));
-        c.g[V0][0] = record.set_string(c, KEY_PERS, name)?;
+    let mut record = TagRecord::new(0x200);
+    let name = c.lw((this as u32).wrapping_add(LOBBY_PERSONA));
+    c.g[V0][0] = record.set_string(c, KEY_PERS, name)?;
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, 0x220, |c, sp| {
         send_request(
             c,
             this,
@@ -301,19 +283,20 @@ pub fn lobby_man_query_own_stats(c: &mut Cpu, this: u64) -> R<u64> {
 /// `int LobbyMan_PeekRoom(LobbyMan* self, int index)` (0x25d770).
 /// Peek at the indexed room, using an empty name for the all-ones index.
 pub fn lobby_man_peek_room(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
-    request_frame(c, 0x130, |c, sp| {
-        if c.lw(this as u32) == 0 {
-            c.g[V1][0] = 0x004a_0000;
-            return Ok(0);
-        }
-        let mut record = TagRecord::new(0x100);
-        let name = if index == u64::MAX {
-            sx(STR_EMPTY_I)
-        } else {
-            c.g[V0][0] = u64::MAX;
-            call_wide(c, LOBBY_MAN_GET_ROOM_NAME, [this, index])?
-        };
-        c.g[V0][0] = record.set_string(c, KEY_NAME, name)?;
+    if c.lw(this as u32) == 0 {
+        c.g[V1][0] = 0x004a_0000;
+        return Ok(0);
+    }
+    let mut record = TagRecord::new(0x100);
+    let name = if index == u64::MAX {
+        sx(STR_EMPTY_I)
+    } else {
+        c.g[V0][0] = u64::MAX;
+        call_wide(c, LOBBY_MAN_GET_ROOM_NAME, [this, index])?
+    };
+    c.g[V0][0] = record.set_string(c, KEY_NAME, name)?;
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, 0x130, |c, sp| {
         send_direct(c, this, sp, &record, u32::from_be_bytes(*b"peek"), 0, 0)
     })
 }
@@ -327,22 +310,23 @@ pub fn lobby_man_create_room(
     suffix: u64,
     password: u64,
 ) -> R<u64> {
-    request_frame(c, 0x240, |c, sp| {
-        if c.lw(this as u32) == 0 {
-            c.g[V1][0] = suffix;
-            return Ok(0);
-        }
-        let line = sprintf_guest_format(
-            c,
-            ROOM_FORMAT,
-            &[Arg::GuestStr(name), Arg::GuestStr(suffix as u32)],
-        );
-        let mut record = TagRecord::new(0x100);
-        let mut result = record.set_bytes(c, KEY_NAME, &line)?;
-        if password != 0 {
-            result = record.set_string(c, KEY_PASS, password)?;
-        }
-        c.g[V0][0] = result;
+    if c.lw(this as u32) == 0 {
+        c.g[V1][0] = suffix;
+        return Ok(0);
+    }
+    let line = sprintf_guest_format(
+        c,
+        ROOM_FORMAT,
+        &[Arg::GuestStr(name), Arg::GuestStr(suffix as u32)],
+    );
+    let mut record = TagRecord::new(0x100);
+    let mut result = record.set_bytes(c, KEY_NAME, &line)?;
+    if password != 0 {
+        result = record.set_string(c, KEY_PASS, password)?;
+    }
+    c.g[V0][0] = result;
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, 0x240, |c, sp| {
         send_request(
             c,
             this,
@@ -358,12 +342,13 @@ pub fn lobby_man_create_room(
 /// `int LobbyMan_RequestNews(LobbyMan* self, int number)` (0x25e0c8).
 /// Request the numbered news item while connected.
 pub fn lobby_man_request_news(c: &mut Cpu, this: u64, number: u64) -> R<u64> {
-    request_frame(c, 0x120, |c, sp| {
-        if c.lw(this as u32) == 0 {
-            return Ok(0);
-        }
-        let mut record = TagRecord::new(0x100);
-        c.g[V0][0] = record.set_number(c, KEY_NAME, number)?;
+    if c.lw(this as u32) == 0 {
+        return Ok(0);
+    }
+    let mut record = TagRecord::new(0x100);
+    c.g[V0][0] = record.set_number(c, KEY_NAME, number)?;
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, 0x120, |c, sp| {
         send_request(
             c,
             this,
@@ -385,16 +370,17 @@ pub fn lobby_man_start_quick_play(
     criteria: u64,
     match_type: u64,
 ) -> R<u64> {
-    request_frame(c, 0x130, |c, sp| {
-        let state = c.lw(this as u32);
-        if state != LOBBY_STATE_READY as u64 {
-            c.g[V1][0] = match_type;
-            return Ok(if state == 0 { 0 } else { state ^ 1 });
-        }
-        c.sw((this as u32).wrapping_add(LOBBY_MATCH_TYPE), match_type);
-        let mut record = TagRecord::new(0x100);
-        record.set_string(c, KEY_KIND, DEATH_RACE)?;
-        c.g[V0][0] = record.set_structure(c, KEY_QMFP, criteria, 0x14, LONG_WORDS)?;
+    let state = c.lw(this as u32);
+    if state != LOBBY_STATE_READY as u64 {
+        c.g[V1][0] = match_type;
+        return Ok(if state == 0 { 0 } else { state ^ 1 });
+    }
+    c.sw((this as u32).wrapping_add(LOBBY_MATCH_TYPE), match_type);
+    let mut record = TagRecord::new(0x100);
+    record.set_string(c, KEY_KIND, DEATH_RACE)?;
+    c.g[V0][0] = record.set_structure(c, KEY_QMFP, criteria, 0x14, LONG_WORDS)?;
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, 0x130, |c, sp| {
         send_request(
             c,
             this,
@@ -440,28 +426,26 @@ impl RankListEntry {
 /// `void* LobbyMan_GetRankListEntry(LobbyMan* self, int index)` (0x25f388) as an owned value: the
 /// entry and its two parsed words, nothing stored.
 pub fn lobby_man_get_rank_list_entry_value(c: &mut Cpu, this: u32, index: u64) -> R<RankListEntry> {
-    request_frame(c, 0x60, |c, _| {
-        if c.lw(this) == 0 {
-            return Ok(RankListEntry {
-                entry: 0,
-                found: None,
-            });
-        }
-        let mode = this.wrapping_add(LOBBY_RANK_MODE);
-        let table = this.wrapping_add((c.lw(mode) as u32).wrapping_mul(4));
-        let list = c.lw(table.wrapping_add(LOBBY_RANK_LISTS));
-        c.g[V0][0] = sx(table);
-        let entry = call_wide(c, LOBBY_LIST_GET_AT, [list, index])?;
-        let mut found = None;
-        if entry != 0 {
-            let data = (entry as u32).wrapping_add(RANK_DATA);
-            let [left, right] = crate::tags_4::binary_words::<2>(c, sx(data), LONG_WORDS)
-                .expect("the repeated rank template fills both words");
-            c.g[V1][0] = sx(right);
-            found = Some(RankWords { mode, left, right });
-        }
-        Ok(RankListEntry { entry, found })
-    })
+    if c.lw(this) == 0 {
+        return Ok(RankListEntry {
+            entry: 0,
+            found: None,
+        });
+    }
+    let mode = this.wrapping_add(LOBBY_RANK_MODE);
+    let table = this.wrapping_add((c.lw(mode) as u32).wrapping_mul(4));
+    let list = c.lw(table.wrapping_add(LOBBY_RANK_LISTS));
+    c.g[V0][0] = sx(table);
+    let entry = call_wide(c, LOBBY_LIST_GET_AT, [list, index])?;
+    let mut found = None;
+    if entry != 0 {
+        let data = (entry as u32).wrapping_add(RANK_DATA);
+        let [left, right] = crate::tags_4::binary_words::<2>(c, sx(data), LONG_WORDS)
+            .expect("the repeated rank template fills both words");
+        c.g[V1][0] = sx(right);
+        found = Some(RankWords { mode, left, right });
+    }
+    Ok(RankListEntry { entry, found })
 }
 
 /// `void* LobbyMan_GetRankListEntry(LobbyMan* self, int index, int* first, int* second)` (0x25f388).
@@ -483,12 +467,13 @@ pub fn lobby_man_get_rank_list_entry(
 }
 
 fn challenge(c: &mut Cpu, this: u64, name: u64, host: u64, state: u32) -> R<u64> {
-    request_frame(c, 0x120, |c, sp| {
-        let mut record = TagRecord::new(0x100);
-        record.set_string(c, KEY_PERS, name)?;
-        c.g[V0][0] = record.set_string(c, KEY_HOST, host)?;
-        c.g[V1][0] = LOBBY_STATE_READY as u64;
-        c.sw(this as u32, LOBBY_STATE_READY as u64);
+    let mut record = TagRecord::new(0x100);
+    record.set_string(c, KEY_PERS, name)?;
+    c.g[V0][0] = record.set_string(c, KEY_HOST, host)?;
+    c.g[V1][0] = LOBBY_STATE_READY as u64;
+    c.sw(this as u32, LOBBY_STATE_READY as u64);
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, 0x120, |c, sp| {
         send_request(c, this, sp, &record, state, TAG_CHAL, CHALLENGE_CALLBACK)
     })
 }
@@ -508,11 +493,12 @@ pub fn lobby_man_chal_request_join(c: &mut Cpu, this: u64, name: u64) -> R<u64> 
 /// `int LobbyMan_SendPrivateMessage(LobbyMan* self, const char* recipient, const char* text)` (0x25fb80).
 /// Send a private message with the game's private-message attribute mask.
 pub fn lobby_man_send_private_message(c: &mut Cpu, this: u64, recipient: u64, text: u64) -> R<u64> {
-    request_frame(c, 0x130, |c, sp| {
-        let mut record = TagRecord::new(0x100);
-        record.set_string(c, KEY_PRIV, recipient)?;
-        record.set_string(c, KEY_TEXT, text)?;
-        c.g[V0][0] = record.set_flags(c, KEY_ATTR, 0x4000_4000)?;
+    let mut record = TagRecord::new(0x100);
+    record.set_string(c, KEY_PRIV, recipient)?;
+    record.set_string(c, KEY_TEXT, text)?;
+    c.g[V0][0] = record.set_flags(c, KEY_ATTR, 0x4000_4000)?;
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, 0x130, |c, sp| {
         send_direct(
             c,
             this,
@@ -918,60 +904,23 @@ pub fn buddy_man_destroy(c: &mut Cpu) -> R<()> {
 /// `void BuddyMan_deleteMessages(BuddyMan* self)` (0x261070): pop every message pointer
 /// from the tail of `mMessages`, shrink the finish pointer and call the message's
 /// destructor slot (`item+0xc` vtable, slot at `+8`/`+0xc`) with `(this + delta, 3)`.
-pub fn buddy_man_clear_messages(c: &mut Cpu) -> R<u64> {
-    let (frame, self64, mut at_body, mut end, mut item) = match c.pc {
-        CLEAR_ENTRY => {
-            let frame = (c.g[SP][0] as u32).wrapping_sub(CLEAR_FRAME);
-            c.g[SP][0] = sx(frame);
-            c.sq(S0, frame.wrapping_add(0x10));
-            c.sd(frame, c.g[RA][0]);
-            let self64 = c.g[A0][0];
-            c.g[S0][0] = self64;
-            (frame, self64, false, 0u32, 0u64)
-        }
-        CLEAR_RESUME | CLEAR_RESUME_ALT => {
-            let frame = c.g[SP][0] as u32;
-            let self64 = c.g[S0][0];
-            let end = c.g[V0][0] as u32;
-            let item = c.g[A2][0];
-            (frame, self64, true, end, item)
-        }
-        CLEAR_HEAD => {
-            let frame = c.g[SP][0] as u32;
-            let self64 = c.g[S0][0];
-            (frame, self64, false, 0u32, 0u64)
-        }
-        pc => {
-            c.jump_out(pc, CLEAR_ENTRY, CLEAR_END);
-            return Ok(0);
-        }
-    };
-    let self_lo = self64 as u32;
-    let result: u64;
+/// Returns the final finish pointer (the old `v0`).
+pub fn buddy_man_clear_messages(c: &mut Cpu, this: u32) -> R<u64> {
     loop {
-        if !at_body {
-            let begin = c.lw(self_lo.wrapping_add(BUDDY_MESSAGES_START));
-            let finish = c.lw(self_lo.wrapping_add(BUDDY_MESSAGES_FINISH));
-            if begin == finish {
-                result = finish;
-                break;
-            }
-            let popped = c.lw((finish as u32).wrapping_sub(4));
-            c.g[V1][0] = begin;
-            c.g[V0][0] = finish;
-            c.g[A2][0] = popped;
-            c.g[S0][0] = self64;
-            if back_edge_unwinds(c, CLEAR_RESUME) {
-                return Err(Unwound);
-            }
-            end = finish as u32;
-            item = popped;
+        let begin = c.lw(this.wrapping_add(BUDDY_MESSAGES_START));
+        let finish = c.lw(this.wrapping_add(BUDDY_MESSAGES_FINISH));
+        if begin == finish {
+            return Ok(finish);
         }
-        at_body = false;
-        let new_end = end.wrapping_sub(4);
-        let none = item == 0;
-        c.sw(self_lo.wrapping_add(BUDDY_MESSAGES_FINISH), sx(new_end));
-        if !none {
+        let item = c.lw((finish as u32).wrapping_sub(4));
+        if event_due(c) {
+            deliver_event_here(c, CLEAR_HEAD);
+        }
+        c.sw(
+            this.wrapping_add(BUDDY_MESSAGES_FINISH),
+            sx((finish as u32).wrapping_sub(4)),
+        );
+        if item != 0 {
             let item_lo = item as u32;
             let vt = c.lw(item_lo.wrapping_add(0xc));
             let delta = c.lh((vt as u32).wrapping_add(8));
@@ -980,11 +929,6 @@ pub fn buddy_man_clear_messages(c: &mut Cpu) -> R<u64> {
             call_full(c, target as u32, [this_addr, 3, item, 0, 0, 0, 0, 0])?;
         }
     }
-    c.lq(S0, frame.wrapping_add(0x10));
-    let ra = c.ld(frame);
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(CLEAR_FRAME));
-    Ok(result)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -1156,14 +1100,11 @@ fn a_buddy_man_destroy(c: &mut Cpu) {
 }
 
 fn a_buddy_man_clear_messages(c: &mut Cpu) {
-    let ra = c.g[RA][0];
     match c.pc {
-        CLEAR_ENTRY | CLEAR_RESUME | CLEAR_RESUME_ALT | CLEAR_HEAD => {
-            if let Ok(v) = buddy_man_clear_messages(c) {
-                c.g[V0][0] = v;
-                c.g[RA][0] = ra;
-                c.pc = ra as u32;
-            }
+        CLEAR_ENTRY => {
+            let ra = c.g[RA][0];
+            let r = buddy_man_clear_messages(c, arg(c, 0));
+            done_u64(c, ra, r);
         }
         pc => c.jump_out(pc, CLEAR_ENTRY, CLEAR_END),
     }
@@ -2754,7 +2695,7 @@ mod tests {
             let send = matches!(target, LOBBY_MAN_SEND_REQUEST | LOBBY_API_SEND);
             let at = if send { CALL } else { LOOKUP };
             c.bus.write32(at, target);
-            c.bus.write64(at + 8, c.g[SP][0]);
+            c.bus.write64(at + 8, crate::tags::sp_token(c.g[SP][0]));
             c.bus.write64(at + 16, c.g[V0][0]);
             c.bus.write64(at + 24, c.g[A0][0]);
             c.bus.write64(at + 32, c.g[A1][0]);
@@ -2857,7 +2798,7 @@ mod tests {
         fn capture(c: &mut Cpu, entry: u32, run: GuestFn) {
             run(c);
             c.bus.write64(RESULT, c.g[V0][0]);
-            c.bus.write64(RESULT + 8, c.g[SP][0]);
+            c.bus.write64(RESULT + 8, crate::tags::sp_token(c.g[SP][0]));
             c.bus.write32(RESULT + 16, c.pc);
             c.bus.write32(RESULT + 20, c.f[0]);
             if entry == 0x0025_f388
@@ -2948,7 +2889,7 @@ mod tests {
             assert_eq!(c.bus.read64(LOOKUP + 32), 42);
             assert_eq!(c.g[A2][0], 0);
             c.g[A0][0] = 77;
-            request_frame(&mut c, 0x120, |c, sp| {
+            lend(&mut c, 0x120, |c, sp| {
                 send_request(
                     c,
                     sx(OWNER),

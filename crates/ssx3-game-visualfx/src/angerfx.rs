@@ -13,12 +13,12 @@
 //! `c.le`, `c.lt`, `cvt.w`) in the old order; the results reach guest memory or the return value.
 //!
 //! `cAngerFX_ctor`/`cAngerFX_dtor`, when run as a base constructor/destructor (`in_charge == 0` /
-//! `flags == 0`), copy the two vtable templates to a scratch frame of the old size and patch the
-//! halfword deltas at `frame+8` and `frame+0x58`, storing the frame addresses in the owner's
-//! `+0x6e8`/`+0x6c0` fields (the compiler's virtual-base fix-up; the pointers dangle after
-//! return). This is the accepted stack-vtable bridge: the scratch frame is the old body's size
-//! (`0x140` for the constructor, `0x130` for the destructor) so the stored addresses are the
-//! same.
+//! `flags == 0`), copy the two vtable templates to lent guest memory of the old frame's size
+//! ([`ssx3_game_base::scratch::lend`]) and patch the halfword deltas at `frame+8` and
+//! `frame+0x58`, storing the addresses in the owner's `+0x6e8`/`+0x6c0` fields (the compiler's
+//! virtual-base fix-up; the pointers dangle after return). This is the accepted stack-vtable
+//! bridge: the lent buffer is the old body's frame size (`0x140` for the constructor, `0x130` for
+//! the destructor) so the stored addresses are the same.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the vtable copies above), volatile FPU leftovers, stale argument registers for callees that
@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{read_colour_emitter, with_colour_emitter};
 use ssx3_game_base::race::rider_handler::{read_anger_fx, with_anger_fx};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -105,19 +106,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `size` bytes below `sp`; `sp` is restored only on success (the
-/// old prologue/epilogue leaves it lowered when a callee unwinds).
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn copy_dwords(c: &mut Cpu, from: u32, to: u32, bytes: u32) {
@@ -326,7 +314,7 @@ fn install_stack_vtables(c: &mut Cpu, frame: u32, this: u32) {
 /// return the whole incoming `self`.
 pub fn c_anger_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, ANGER_CTOR_FRAME, |c, frame| -> R<u64> {
+    lend(c, ANGER_CTOR_FRAME, |c, frame| -> R<u64> {
         if in_charge != 0 {
             let rider = sx(this.wrapping_add(ANGER_RIDER_OFFSET)) as u64;
             set_vbase(c, this.wrapping_add(ANGER_OWNER_PTR), rider as u32);
@@ -372,7 +360,7 @@ pub fn c_anger_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64> {
 /// set.
 pub fn anger_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
-    with_frame(c, ANGER_DTOR_FRAME, |c, frame| -> R<()> {
+    lend(c, ANGER_DTOR_FRAME, |c, frame| -> R<()> {
         store_static_vtables(c, this);
         if flags_full == 0 {
             install_stack_vtables(c, frame, this);

@@ -12,20 +12,22 @@
 //!
 //! `BuddyMan_AddMessageSendersToRoster` is a dispatcher-shaped old body (`match pc`, entry
 //! `0x2610d0`, loop resume point `0x2610e8` on an unwinding event). The typed body is a
-//! structured loop with `back_edge_unwinds` at the old resume point; its adapter accepts both
-//! the entry and the `0x2610e8` resume (carrying the open frame, the loop index in `s1` and the
-//! manager word in `v0`) and sends any other `pc` to the generated body through `jump_out`. It
-//! lends its old 0x40-byte frame base as the unused `int* out` record of the single legacy
-//! `BuddyMan_ChangeRosterEntry` call; the callee writes that record, but neither typed nor old
-//! code ever reads it back or passes it on.
+//! structured loop with no guest frame: the loop index and the return address are Rust values.
+//! It keeps the event check at the old head (`back_edge_unwinds`) and returns `Unwound` there
+//! like the other native units; its adapter accepts only the entry and sends any other `pc` to
+//! the generated body through `jump_out`. It lends a word (`scratch::lend`) as the unused
+//! `int* err` out-word of each legacy `BuddyMan_ChangeRosterEntry` call; the callee writes it,
+//! but neither typed nor old code ever reads it back or passes it on.
 //!
 //! `BuddyMan_Connect` keeps its two login texts as Rust values and lends them to
-//! `BuddyApi_Connect`. The original built them as strings on the game's heap.
+//! `BuddyApi_Connect`. The original built them as strings on the game's heap. Its lent frame is
+//! the old one (`0x90` bytes), whose address the original leaves in `v0` for the next call.
 //!
 //! Floats: `BuddyMan_Connect` stores the constant `30.0f` (`0x41f00000`) into `miTimeout` and
 //! leaves it in `f0`, as the original does (no PS2 float arithmetic). Not reproduced on purpose:
-//! cycle charges, guest stack frames/register saves (apart from the accepted scratch frame
-//! above), event back-edge delivery in the 60 Hz boundary
+//! cycle charges, guest stack frames/register saves (apart from the lent words above), the
+//! resume at the old loop head after an unwinding event, event back-edge delivery in the 60 Hz
+//! boundary
 //! fixtures (the check is kept in the typed loop), the dead stack store after each list splice,
 //! and the stale argument registers for callees that take no such argument. Kernel services:
 //! none.
@@ -35,10 +37,11 @@ use crate::buddyapi::guest_text;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::back_edge_unwinds;
 use crate::tags::write_text;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -107,7 +110,8 @@ const CONNECT_TIMEOUT: u64 = 30;
 const ADDSEND_ENTRY: u32 = 0x0026_10d0;
 const ADDSEND_BODY: u32 = 0x0026_10e8;
 const ADDSEND_END: u32 = 0x0026_1248;
-const ADDSEND_FRAME: u32 = 0x40;
+/// The `err` out-word lent to `BuddyMan_ChangeRosterEntry` (the old frame's first 16 bytes).
+const ADDSEND_ERR: u32 = 0x10;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -205,76 +209,44 @@ pub fn lobby_man_on_rank_reply(c: &mut Cpu, self_: u32, msg: u32) -> R<u64> {
 
 // --- BuddyMan_AddMessageSendersToRoster (0x002610d0). ----------------------------------------
 
-/// Restore the saved `s0`/`s1`/`ra` and frame of `BuddyMan_AddMessageSendersToRoster`, leave
-/// the old final `v0` (0) and return to the caller.
-fn add_senders_finish(c: &mut Cpu, frame: u32) {
-    c.lq(S0, frame.wrapping_add(0x30));
-    c.lq(S1, frame.wrapping_add(0x20));
-    let ra = c.ld(frame.wrapping_add(0x10));
-    c.g[V0][0] = 0;
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(ADDSEND_FRAME));
-    c.pc = ra as u32;
-}
-
 /// `void BuddyMan_AddMessageSendersToRoster()` (0x2610d0): for each received message index
 /// below `getNumMessages()`, get the message, look up its sender in the roster with
 /// `findRosterEntry`, and when it is not there (`< 0`, whole signed 64-bit answer) move the
 /// sender to list kind 2 with `changeRosterEntry(self, sender, 2, &out)`; every step re-fetches
-/// the manager singleton through the old create/reconnect/disconnect accessor. Returns 0.
+/// the manager singleton through the old create/reconnect/disconnect accessor. Returns 0 (the
+/// adapter's `v0`).
 ///
-/// The old dispatcher resumes the loop body at `0x2610e8` after an unwinding event, with the
-/// open `0x40` frame, the loop index in `s1` and the manager-singleton word in `v0`. `resume`
-/// continues at that body with those values; a normal entry opens the frame (saving `s0`, `s1`
-/// and `ra` at the old offsets).
-pub fn buddy_man_add_message_senders_to_roster(c: &mut Cpu, resume: bool) -> R<()> {
-    let (frame, mut s1, mut at_body, mut v0_body) = if resume {
-        (c.g[SP][0] as u32, c.g[S1][0], true, c.g[V0][0])
-    } else {
-        let frame = (c.g[SP][0] as u32).wrapping_sub(ADDSEND_FRAME);
-        c.g[SP][0] = sx(frame);
-        c.sq(S1, frame.wrapping_add(0x20));
-        c.sq(S0, frame.wrapping_add(0x30));
-        c.g[S1][0] = 0;
-        let ra = c.g[RA][0];
-        c.sd(frame.wrapping_add(0x10), ra);
-        (frame, 0u64, false, 0)
-    };
+/// An unwinding event at the old loop head (`0x2610e8`) ends the function with `Unwound`.
+pub fn buddy_man_add_message_senders_to_roster(c: &mut Cpu) -> R<()> {
+    let mut s1: u64 = 0;
     loop {
-        if !at_body {
-            // 0x2611e0: manager accessor before the loop bound.
-            if c.lw(gp(c, GP_BUDDY_MAN)) == 0 {
-                call_full(c, BUDDY_MAN_CREATE, &[])?;
-            }
-            let m = c.lw(gp(c, GP_BUDDY_MAN));
-            let connected = call_full(c, BUDDY_MAN_IS_CONNECTED, &[m])?;
-            let mut v0 = c.lw(gp(c, GP_BUDDY_MAN));
-            if connected == 0 {
-                let m = c.lw(gp(c, GP_BUDDY_MAN));
-                call_full(c, BUDDY_MAN_RECONNECT, &[m])?;
-                v0 = c.lw(gp(c, GP_BUDDY_MAN));
-            }
-            if v0 == 0 {
-                let lobby = c.lw(gp(c, GP_LOBBY_MAN));
-                call_full(c, LOBBY_MAN_DISCONNECT, &[lobby])?;
-            }
-            let mgr = c.lw(gp(c, GP_BUDDY_MAN));
-            let count = call_full(c, BUDDY_MAN_GET_MESSAGE_COUNT, &[mgr])?;
-            if !((s1 as i64) < (count as i64)) {
-                add_senders_finish(c, frame);
-                return Ok(());
-            }
-            // 0x261220 back edge: the old body loads v0 before the event check and resumes
-            // at the body with s1/v0 in their registers.
-            let v0 = c.lw(gp(c, GP_BUDDY_MAN));
-            c.g[V0][0] = v0;
-            c.g[S1][0] = s1;
-            if back_edge_unwinds(c, ADDSEND_BODY) {
-                return Err(Unwound);
-            }
-            v0_body = c.g[V0][0];
+        // 0x2611e0: manager accessor before the loop bound.
+        if c.lw(gp(c, GP_BUDDY_MAN)) == 0 {
+            call_full(c, BUDDY_MAN_CREATE, &[])?;
         }
-        at_body = false;
+        let m = c.lw(gp(c, GP_BUDDY_MAN));
+        let connected = call_full(c, BUDDY_MAN_IS_CONNECTED, &[m])?;
+        let mut v0 = c.lw(gp(c, GP_BUDDY_MAN));
+        if connected == 0 {
+            let m = c.lw(gp(c, GP_BUDDY_MAN));
+            call_full(c, BUDDY_MAN_RECONNECT, &[m])?;
+            v0 = c.lw(gp(c, GP_BUDDY_MAN));
+        }
+        if v0 == 0 {
+            let lobby = c.lw(gp(c, GP_LOBBY_MAN));
+            call_full(c, LOBBY_MAN_DISCONNECT, &[lobby])?;
+        }
+        let mgr = c.lw(gp(c, GP_BUDDY_MAN));
+        let count = call_full(c, BUDDY_MAN_GET_MESSAGE_COUNT, &[mgr])?;
+        if !((s1 as i64) < (count as i64)) {
+            return Ok(());
+        }
+        // 0x261220 back edge: the old body loads the manager word before the event check.
+        let v0_body = c.lw(gp(c, GP_BUDDY_MAN));
+        c.g[V0][0] = v0_body;
+        if back_edge_unwinds(c, ADDSEND_BODY) {
+            return Err(Unwound);
+        }
         if v0_body == 0 {
             call_full(c, BUDDY_MAN_CREATE, &[])?;
         }
@@ -315,7 +287,6 @@ pub fn buddy_man_add_message_senders_to_roster(c: &mut Cpu, resume: bool) -> R<(
         let found = call_full(c, BUDDY_MAN_FIND_ROSTER_ENTRY, &[find_mgr, sender])?;
         if (found as i64) >= 0 {
             s1 = sx((s1 as u32).wrapping_add(1));
-            c.g[S1][0] = s1;
             continue;
         }
         // 0x261188: manager accessor for the kind-2 move.
@@ -338,13 +309,14 @@ pub fn buddy_man_add_message_senders_to_roster(c: &mut Cpu, resume: bool) -> R<(
             c.lw(msg as u32)
         };
         let change_mgr = c.lw(gp(c, GP_BUDDY_MAN));
-        call_full(
-            c,
-            BUDDY_MAN_CHANGE_ROSTER_ENTRY,
-            &[change_mgr, sender2, 2, sx(frame)],
-        )?;
+        lend(c, ADDSEND_ERR, |c, err| {
+            call_full(
+                c,
+                BUDDY_MAN_CHANGE_ROSTER_ENTRY,
+                &[change_mgr, sender2, 2, sx(err)],
+            )
+        })?;
         s1 = sx((s1 as u32).wrapping_add(1));
-        c.g[S1][0] = s1;
     }
 }
 
@@ -487,6 +459,8 @@ pub fn buddy_man_connect(
     port: u64,
     [user, password, resource]: [u64; 3],
 ) -> R<u64> {
+    // The original leaves an address in its frame in `v0` for the kept copy's assignment, so
+    // that much is lent from there on, with the login texts below it.
     const FRAME: u32 = 0x90;
     const RESOURCE_TEXT: u32 = 0x10;
     const PRODUCT_ID: u32 = u32::from_be_bytes(*b"ssx3");
@@ -494,63 +468,65 @@ pub fn buddy_man_connect(
     const MAX_USER: usize = 0x1f;
     const MAX_PASSWORD: usize = 0x3f;
     let man = this as u32;
-    request_frame(c, FRAME, |c, sp| {
-        if c.lw(man.wrapping_add(BUDDY_API)) == 0 {
-            c.g[V0][0] = 0;
-            call_wide(c, BUDDY_MAN_CREATE_API, [this, resource])?;
-            let language = call_wide(c, LOBBY_MAN_GET_LANGUAGE, [])?;
-            let api = c.lw(man.wrapping_add(BUDDY_API));
-            call_wide(
-                c,
-                BUDDY_API_CONFIG,
-                [api, resource, PRODUCT_ID.into(), language, 0],
-            )?;
-        }
-        // On a reconnect the texts are the kept copies themselves.
-        let [user, password] = [user, password].map(|text| guest_text(c, text as u32));
-        for (at, text, max) in [
-            (BUDDY_SERVER, &guest_text(c, server as u32), MAX_SERVER),
-            (BUDDY_USER, &user, MAX_USER),
-            (BUDDY_PASSWORD, &password, MAX_PASSWORD),
-        ] {
-            write_text(c, man.wrapping_add(at), &text[..text.len().min(max)]);
-        }
-        c.sw(man.wrapping_add(BUDDY_PORT), port);
-        c.sw(man.wrapping_add(BUDDY_ERROR), 0);
-        c.sw(man.wrapping_add(BUDDY_DISCONNECTED), 0);
-        c.sw(man.wrapping_add(BUDDY_LOGGED_IN), 0);
-        c.f[0] = TIMEOUT_30;
-        c.sw(man.wrapping_add(BUDDY_TIMEOUT), TIMEOUT_30.into());
-        c.sw(man.wrapping_add(BUDDY_STATE), 1);
-        let login = [user.as_slice(), b":", &password].concat();
-        let place = [b"/cso/", guest_text(c, resource as u32).as_slice()].concat();
+    if c.lw(man.wrapping_add(BUDDY_API)) == 0 {
+        c.g[V0][0] = 0;
+        call_wide(c, BUDDY_MAN_CREATE_API, [this, resource])?;
+        let language = call_wide(c, LOBBY_MAN_GET_LANGUAGE, [])?;
+        let api = c.lw(man.wrapping_add(BUDDY_API));
+        call_wide(
+            c,
+            BUDDY_API_CONFIG,
+            [api, resource, PRODUCT_ID.into(), language, 0],
+        )?;
+    }
+    // On a reconnect the texts are the kept copies themselves.
+    let [user, password] = [user, password].map(|text| guest_text(c, text as u32));
+    for (at, text, max) in [
+        (BUDDY_SERVER, &guest_text(c, server as u32), MAX_SERVER),
+        (BUDDY_USER, &user, MAX_USER),
+        (BUDDY_PASSWORD, &password, MAX_PASSWORD),
+    ] {
+        write_text(c, man.wrapping_add(at), &text[..text.len().min(max)]);
+    }
+    c.sw(man.wrapping_add(BUDDY_PORT), port);
+    c.sw(man.wrapping_add(BUDDY_ERROR), 0);
+    c.sw(man.wrapping_add(BUDDY_DISCONNECTED), 0);
+    c.sw(man.wrapping_add(BUDDY_LOGGED_IN), 0);
+    c.f[0] = TIMEOUT_30;
+    c.sw(man.wrapping_add(BUDDY_TIMEOUT), TIMEOUT_30.into());
+    c.sw(man.wrapping_add(BUDDY_STATE), 1);
+    let login = [user.as_slice(), b":", &password].concat();
+    let place = [b"/cso/", guest_text(c, resource as u32).as_slice()].concat();
 
-        c.g[V0][0] = sx(sp.wrapping_add(RESOURCE_TEXT));
+    lend(c, FRAME, |c, frame| -> R<()> {
+        c.g[V0][0] = sx(frame.wrapping_add(RESOURCE_TEXT));
         let kept = sx(man.wrapping_add(BUDDY_RESOURCE));
         call_wide(c, CBX_STRING_ASSIGN_CSTR, [kept, resource])?;
         let api = c.lw(man.wrapping_add(BUDDY_API));
-        // The texts were on the heap, so they need room below the old frame.
-        let lent_login = sp.wrapping_sub(login.len() as u32 + 1);
-        let lent_place = lent_login.wrapping_sub(place.len() as u32 + 1);
-        write_text(c, lent_login, &login);
-        write_text(c, lent_place, &place);
-        c.g[SP][0] = sx(lent_place & !0xf);
-        call_wide(
-            c,
-            BUDDY_API_CONNECT,
-            [
-                api,
-                server,
-                port,
-                CONNECT_TIMEOUT,
-                sx(lent_login),
-                sx(lent_place),
-                CONNECT_THUNK,
-                this,
-            ],
-        )?;
-        Ok(0)
-    })
+        // The texts were on the heap; they are lent below the frame.
+        let size = (login.len() + place.len()) as u32 + 2;
+        lend(c, size, |c, lent_place| {
+            let lent_login = lent_place.wrapping_add(place.len() as u32 + 1);
+            write_text(c, lent_login, &login);
+            write_text(c, lent_place, &place);
+            call_wide(
+                c,
+                BUDDY_API_CONNECT,
+                [
+                    api,
+                    server,
+                    port,
+                    CONNECT_TIMEOUT,
+                    sx(lent_login),
+                    sx(lent_place),
+                    CONNECT_THUNK,
+                    this,
+                ],
+            )
+        })?;
+        Ok(())
+    })?;
+    Ok(0)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -570,14 +546,16 @@ fn a_lobby_man_on_rank_reply(c: &mut Cpu) {
 }
 
 fn a_buddy_man_add_message_senders_to_roster(c: &mut Cpu) {
-    match c.pc {
-        ADDSEND_ENTRY => {
-            let _ = buddy_man_add_message_senders_to_roster(c, false);
-        }
-        ADDSEND_BODY => {
-            let _ = buddy_man_add_message_senders_to_roster(c, true);
-        }
-        pc => c.jump_out(pc, ADDSEND_ENTRY, ADDSEND_END),
+    if c.pc != ADDSEND_ENTRY {
+        let pc = c.pc;
+        c.jump_out(pc, ADDSEND_ENTRY, ADDSEND_END);
+        return;
+    }
+    let ra = c.g[RA][0];
+    if buddy_man_add_message_senders_to_roster(c).is_ok() {
+        c.g[V0][0] = 0;
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     }
 }
 
@@ -945,8 +923,8 @@ mod tests {
     // accessor steps, LobbyMan_Disconnect called when the manager is still missing; getMessage
     // returns messages 0..3; findRosterEntry answers found/not-found including the
     // noncanonical `0x0000_0000_ffff_ffff` (signed 64-bit positive, so found) and negative
-    // high-word values; changeRosterEntry gets the sender name, kind 2, and the frame pointer
-    // as its out record and is reached on the not-found branch. The dispatcher's event-unwind
+    // high-word values; changeRosterEntry gets the sender name, kind 2, and a lent word as its
+    // out record and is reached on the not-found branch. The dispatcher's event-unwind
     // back edge is not reached in the 60 Hz boundary fixture.
 
     wrapped!(old_add_senders, ssx3_ee::s06::f_002610d0__generated);

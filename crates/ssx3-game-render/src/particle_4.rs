@@ -7,8 +7,8 @@
 //! stay in guest RAM at their original addresses and layouts, reached through the named offsets
 //! below. Calls into code that is still register-level stay `call_full`/`gvcall` calls by address
 //! with whole 64-bit argument lanes, so the call logs match the generated twins' (same-unit calls
-//! included). `PS2GraphicsMan_LoadTexture` copies its four caller stack words into a scratch frame
-//! of the old body's size and lends it to the one legacy call (accepted Rule 4 bridge); the box
+//! included). `PS2GraphicsMan_LoadTexture` takes its four caller stack words from the adapter and
+//! lends them to the one legacy call as its stack arguments (`scratch::lend`); the box
 //! clip asks `vu0lib` for the answer of the VU0 routine the game ran (0x570). Its corners are read
 //! typed when the pointers lead into a `tBoundBox` part (`obj_node::BoundBox`, the transform
 //! modifiers' and multi nodes' boxes), else as guest bytes, and the test itself is the value core
@@ -20,7 +20,7 @@
 //! made by address so the tests see the real/faked callees.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the typed-owned load-texture scratch frame), VU0 register/FMAC leftovers, GPR scratch leftovers
+//! the lent load-texture stack arguments), VU0 register/FMAC leftovers, GPR scratch leftovers
 //! (`lq`/`sq`/`ldl`/`ldr` temporaries), event back-edge delivery timing (the 60 Hz fixtures never
 //! make an event due), stale argument registers for callees that ignore them, and the `v0` of the
 //! fatal invalid-cause branch of `Renderer_Vif1DmacHandler` (the old body traps there). Kernel
@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::lighting::read_irradiance;
 use ssx3_game_base::obj_node::{BoundBox, read_box};
+use ssx3_game_base::scratch::lend;
 use ssx3_vu::vu::vu0lib::box_outside;
 
 type R<T> = Result<T, Unwound>;
@@ -117,19 +118,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered on unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn v4_from_bits(q: u128) -> V4 {
@@ -305,8 +293,9 @@ pub fn ps2_graphics_man_set_tex_alloc_flags(c: &mut Cpu, this: u32, flags: u64) 
 // --- PS2GraphicsMan_LoadTexture (0x37caf8). ----------------------------------------------------
 
 /// `int PS2GraphicsMan_LoadTexture(self, pixels, name, w, h, mips, fmt, clutFmt, clut, vramMode,
-/// owned, id)` (0x37caf8): copy the four caller stack arguments into the old `0x40`-byte scratch
-/// frame, call `TexMan_LoadTexture(texMan, a1..a3, t0..t3)`, mark the returned slot's used flag at
+/// owned, id)` (0x37caf8): pass the four caller stack arguments `stack` (`clut`, `vramMode`,
+/// `owned`, `id`, each the sign-extended low word) on as `TexMan_LoadTexture`'s stack arguments,
+/// call `TexMan_LoadTexture(texMan, a1..a3, t0..t3)`, mark the returned slot's used flag at
 /// `self + 0x3838 + 4*id`, and return the callee's whole `v0`.
 pub fn ps2_graphics_man_load_texture(
     c: &mut Cpu,
@@ -318,27 +307,24 @@ pub fn ps2_graphics_man_load_texture(
     t1: u64,
     t2: u64,
     t3: u64,
+    stack: [u64; 4],
 ) -> R<u64> {
-    with_frame(c, 0x40, |c, frame| -> R<u64> {
-        let arg_hi = c.lw(frame.wrapping_add(0x48));
-        let arg_lo = c.lw(frame.wrapping_add(0x40));
-        let arg_t4 = c.lw(frame.wrapping_add(0x50));
-        let arg_t5 = c.lw(frame.wrapping_add(0x58));
-        let texman = c.lw(this.wrapping_add(GM_TEXTURES));
-        c.sw(frame.wrapping_add(0x8), arg_hi);
-        c.sw(frame, arg_lo);
-        c.sw(frame.wrapping_add(0x10), arg_t4);
-        c.sw(frame.wrapping_add(0x18), arg_t5);
-        let ret = call_full(
+    let texman = c.lw(this.wrapping_add(GM_TEXTURES));
+    // The callee reads its four stack arguments at `sp + 0x00..0x18`.
+    let ret = lend(c, 0x20, |c, args| -> R<u64> {
+        for (i, word) in stack.into_iter().enumerate() {
+            c.sw(args.wrapping_add(8 * i as u32), word);
+        }
+        call_full(
             c,
             TEX_MAN_LOAD_TEXTURE,
             [texman, a1, a2, a3, t0, t1, t2, t3],
-        )?;
-        let idx = ret as u32;
-        let slot = this.wrapping_add(idx.wrapping_shl(2));
-        c.sw(slot.wrapping_add(GM_USED), 1);
-        Ok(ret)
-    })
+        )
+    })?;
+    let idx = ret as u32;
+    let slot = this.wrapping_add(idx.wrapping_shl(2));
+    c.sw(slot.wrapping_add(GM_USED), 1);
+    Ok(ret)
 }
 
 // --- PS2GraphicsMan_FreeTexture (0x37cb50). ---------------------------------------------------
@@ -882,7 +868,10 @@ fn a_ps2_graphics_man_load_texture(c: &mut Cpu) {
     let t1 = arg64(c, 5);
     let t2 = arg64(c, 6);
     let t3 = arg64(c, 7);
-    let r = ps2_graphics_man_load_texture(c, a0, a1, a2, a3, t0, t1, t2, t3);
+    // The caller's four stack arguments (ninth to twelfth) at the incoming `sp`.
+    let sp = c.g[SP][0] as u32;
+    let stack = std::array::from_fn(|i| c.lw(sp.wrapping_add(8 * i as u32)));
+    let r = ps2_graphics_man_load_texture(c, a0, a1, a2, a3, t0, t1, t2, t3, stack);
     done_u64(c, ra, r);
 }
 

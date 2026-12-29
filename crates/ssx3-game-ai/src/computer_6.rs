@@ -22,9 +22,9 @@
 //! Tick rate: none of these bodies depends on the rate (the look-ahead and the trick timings are
 //! distances and animation times, and the counters count picks).
 //!
-//! Not reproduced on purpose: cycle charges, event delivery in the loops, stack frames (except the
-//! buffers `Rider_SelectAIPath` hands to register-level callees, at the size of the old frame up to
-//! its first register save), register and FCC leftovers, the VU register and accumulator leftovers,
+//! Not reproduced on purpose: cycle charges, event delivery in the loops, stack frames (the
+//! buffers `Rider_SelectAIPath` hands to register-level callees are lent guest memory,
+//! `scratch::lend`), register and FCC leftovers, the VU register and accumulator leftovers,
 //! and the stale argument registers of calls whose callee does not take them (the vtable pointer
 //! left in `a1` of the virtual calls, the zero-argument BE calls).
 
@@ -40,6 +40,7 @@ use ssx3_game_base::race::rider_handler::{
 };
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_rider, with_path_info, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -233,30 +234,18 @@ fn vlength(a: V4) -> VuF32 {
     VuF32::sqrt(vdot(a, a))
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Rider_SelectAIPath. -------------------------------------------------------------------------
 
-/// The old frame's buffers: the path list (6 words at `+0`), the closest point (`+0x20`), the
-/// look-ahead position (`+0x30`), the look-ahead point of the final switch (`+0x40`), the point
-/// 796 units on while scoring (`+0x50`) and the closest point's `t` (`+0x70`).
+/// The lent buffers the path queries read and fill: the path list (6 words at `+0`), the closest
+/// point (`+0x20`), the look-ahead position (`+0x30`), the look-ahead point of the final switch
+/// (`+0x40`), the point 796 units on while scoring (`+0x50`) and the closest point's `t` (`+0x60`).
 const SEL_PATHS: u32 = 0;
 const SEL_CLOSEST: u32 = 0x20;
 const SEL_POS: u32 = 0x30;
 const SEL_FINAL_POINT: u32 = 0x40;
 const SEL_POINT: u32 = 0x50;
-const SEL_T_OUT: u32 = 0x70;
-/// The old frame up to its first register save.
-const SEL_FRAME: u32 = 0x80;
+const SEL_T_OUT: u32 = 0x60;
+const SEL_BYTES: u32 = 0x70;
 
 /// `void Rider_SelectAIPath(Rider *rider, int keep)` (0x112a50): look 796 units ahead along the
 /// rider's velocity (the rider's own position when it stands still), ask the path set for the AI
@@ -267,7 +256,7 @@ const SEL_FRAME: u32 = 0x80;
 /// look-ahead position). A switch resets the cursor, re-reads the progress and the look-ahead
 /// point. `keep` is the whole 64-bit register (the old body tests it whole).
 pub fn rider_select_ai_path(c: &mut Cpu, rider: u32, keep: u64) -> R<()> {
-    framed(c, SEL_FRAME, |c, buf| {
+    lend(c, SEL_BYTES, |c, buf| {
         select_ai_path(c, rider, keep != 0, buf)
     })
 }

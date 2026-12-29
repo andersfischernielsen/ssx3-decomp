@@ -9,13 +9,14 @@
 //! lanes, so the call logs match the generated bodies' (same-unit calls included). The old
 //! bodies' private `MEM_copy` of the static template into the record is folded into Rust
 //! (`copy_bytes`); the resulting record bytes are identical and the old call is mapped out in
-//! the boundary tests. The two stack record buffers (`0x28`/`0x6c` bytes) are typed-filled
-//! scratch lent to the legacy halo-add / flag-node calls (accepted Rule 4 bridge).
+//! the boundary tests. The halo and flag records are Rust arrays; each is written into a lent
+//! guest buffer (`scratch::lend`, `0x28`/`0x6c` bytes) only for the legacy halo-add / flag-node
+//! calls that receive its address (accepted Rule 4 bridge).
 //!
 //! Floats: the only float work is the PS2 `cvt.s.w` of an integer argument into a type-2 field
 //! ([`FpuF32::from_i32`]) and the lifetime clamp's `c.lt.s` comparison ([`FpuF32::lt`]); all
 //! values written to guest RAM are bit-exact. Not reproduced on purpose: cycle charges, guest
-//! stack frames and saved registers (apart from the two accepted record buffers), event delivery
+//! stack frames and saved registers, event delivery
 //! at the old parameter-loop back edges (native code charges no cycles, so the 60 Hz boundary
 //! fixtures never make an event due), stale argument registers for callees that ignore them, and
 //! the read-back of the template's trailing `WScriptNullType` byte through a stack copy. Kernel
@@ -27,6 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::wscript_inst;
 
@@ -56,6 +58,7 @@ const RESULT_LEN: u32 = 12;
 /// script-parameter type table (`AddHaloFunc_types`, `0x0044_66b0`).
 const HALO_TEMPLATE: u32 = 0x004f_bd68;
 const HALO_TEMPLATE_LEN: u32 = 0x28;
+const HALO_WORDS: usize = (HALO_TEMPLATE_LEN / 4) as usize;
 const GP_HALO_GUARD: u32 = 0x2764;
 const HALO_PARAM_TYPES: u32 = 0x0044_66b0;
 
@@ -74,6 +77,7 @@ const PARTICLE_ATTACH_TYPE: u64 = 0xd;
 /// (`MakeFlagFunc_types`, `0x0044_5fc0`).
 const FLAG_TEMPLATE: u32 = 0x004f_b540;
 const FLAG_TEMPLATE_LEN: u32 = 0x6c;
+const FLAG_WORDS: usize = (FLAG_TEMPLATE_LEN / 4) as usize;
 const GP_FLAG_GUARD: u32 = 0x2500;
 const FLAG_PARAM_TYPES: u32 = 0x0044_5fc0;
 const FLAG_ATTACH_TYPE: u64 = 0xa;
@@ -134,17 +138,20 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
+/// Read a word record (a static template) from guest RAM into a Rust array.
+fn read_record<const N: usize>(c: &mut Cpu, src: u32) -> [u32; N] {
+    let mut record = [0u32; N];
+    for (i, w) in record.iter_mut().enumerate() {
+        *w = c.bus.read32(src.wrapping_add((4 * i) as u32));
     }
-    r
+    record
+}
+
+/// Store a Rust record into the lent guest buffer a register-level callee reads.
+fn write_record(c: &mut Cpu, dst: u32, record: &[u32]) {
+    for (i, &w) in record.iter().enumerate() {
+        c.bus.write32(dst.wrapping_add((4 * i) as u32), w);
+    }
 }
 
 /// Byte-for-byte guest copy (the old `MEM_copy` of a template or result record). Reads the
@@ -190,8 +197,7 @@ fn overlay_slice(c: &mut Cpu, record: &mut [u32], types: u32, n_full: u64, param
     }
 }
 
-/// The same overlay writing straight into a guest record (a heap block or the accepted stack
-/// scratch buffer).
+/// The same overlay writing straight into a guest record (the particle node's heap block).
 fn overlay_guest(c: &mut Cpu, record_addr: u32, types: u32, n_full: u64, params: u32) {
     if (n_full as i64) <= 0 {
         return;
@@ -320,31 +326,30 @@ pub fn wscript_fn_add_halo_modifier(
 ) -> R<u64> {
     let out = out_full as u32;
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x90, |c, base| {
-        if c.lw(gp.wrapping_add(GP_HALO_GUARD)) == 0 {
-            init_halo_defaults(c, gp);
-        }
-        let buf = base.wrapping_add(0x10);
-        copy_bytes(c, buf, HALO_TEMPLATE, HALO_TEMPLATE_LEN);
-        overlay_guest(c, buf, HALO_PARAM_TYPES, n_full, params_full as u32);
-        let id = c.bus.read32(buf);
-        let obj = resolve_object(c, id);
-        if obj != 0 {
-            let obj_low = obj as u32;
-            let active = c.lw(obj_low.wrapping_add(OBJ_ACTIVE_NODE)) as u32;
-            if active != 0 {
-                let vt = c.lw(active.wrapping_add(NODE_VTABLE)) as u32;
-                let delta = c.lh(vt.wrapping_add(VT_IS_MOVE_NODE)) as u32;
-                let func = c.lw(vt.wrapping_add(VT_IS_MOVE_NODE + 4)) as u32;
-                let this = sx(active.wrapping_add(delta)) as u64;
-                if call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])? != 0 {
-                    call_full(c, ADD_HALO, [sx(active), sx(buf), 0, 0, 0, 0, 0, 0])?;
-                }
+    if c.lw(gp.wrapping_add(GP_HALO_GUARD)) == 0 {
+        init_halo_defaults(c, gp);
+    }
+    let mut record = read_record::<HALO_WORDS>(c, HALO_TEMPLATE);
+    overlay_slice(c, &mut record, HALO_PARAM_TYPES, n_full, params_full as u32);
+    let obj = resolve_object(c, record[0]);
+    if obj != 0 {
+        let obj_low = obj as u32;
+        let active = c.lw(obj_low.wrapping_add(OBJ_ACTIVE_NODE)) as u32;
+        if active != 0 {
+            let vt = c.lw(active.wrapping_add(NODE_VTABLE)) as u32;
+            let delta = c.lh(vt.wrapping_add(VT_IS_MOVE_NODE)) as u32;
+            let func = c.lw(vt.wrapping_add(VT_IS_MOVE_NODE + 4)) as u32;
+            let this = sx(active.wrapping_add(delta)) as u64;
+            if call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])? != 0 {
+                lend(c, HALO_TEMPLATE_LEN, |c, buf| {
+                    write_record(c, buf, &record);
+                    call_full(c, ADD_HALO, [sx(active), sx(buf), 0, 0, 0, 0, 0, 0])
+                })?;
             }
         }
-        copy_bytes(c, out, RESULT_NIL, RESULT_LEN);
-        Ok(out_full)
-    })
+    }
+    copy_bytes(c, out, RESULT_NIL, RESULT_LEN);
+    Ok(out_full)
 }
 
 // --- WorldObjFactory_ParticleNode (0x002fd420). -----------------------------------------------
@@ -506,18 +511,17 @@ pub fn w_script_fn_create_flag(
 ) -> R<u64> {
     let out = out_full as u32;
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0xe0, |c, base| {
-        if c.lw(gp.wrapping_add(GP_FLAG_GUARD)) == 0 {
-            init_flag_defaults(c, gp);
-        }
-        let buf = base.wrapping_add(0x10);
-        copy_bytes(c, buf, FLAG_TEMPLATE, FLAG_TEMPLATE_LEN);
-        overlay_guest(c, buf, FLAG_PARAM_TYPES, n_full, params_full as u32);
-        let id = c.bus.read32(buf);
-        let obj = resolve_object(c, id);
-        if obj != 0 {
-            let obj_low = obj as u32;
-            let active = c.lw(obj_low.wrapping_add(OBJ_ACTIVE_NODE)) as u32;
+    if c.lw(gp.wrapping_add(GP_FLAG_GUARD)) == 0 {
+        init_flag_defaults(c, gp);
+    }
+    let mut record = read_record::<FLAG_WORDS>(c, FLAG_TEMPLATE);
+    overlay_slice(c, &mut record, FLAG_PARAM_TYPES, n_full, params_full as u32);
+    let obj = resolve_object(c, record[0]);
+    if obj != 0 {
+        let obj_low = obj as u32;
+        let active = c.lw(obj_low.wrapping_add(OBJ_ACTIVE_NODE)) as u32;
+        lend(c, FLAG_TEMPLATE_LEN, |c, buf| -> R<()> {
+            write_record(c, buf, &record);
             let mut create = true;
             if active != 0 {
                 let check = call_full(
@@ -546,10 +550,11 @@ pub fn w_script_fn_create_flag(
                 )?;
                 call_full(c, FLAG_CTOR, [flag_full, 1, obj, sx(buf), 0, 0, 0, 0])?;
             }
-        }
-        copy_bytes(c, out, RESULT_NIL, RESULT_LEN);
-        Ok(out_full)
-    })
+            Ok(())
+        })?;
+    }
+    copy_bytes(c, out, RESULT_NIL, RESULT_LEN);
+    Ok(out_full)
 }
 
 // --- WScriptFn_IsEventType (0x00302778). ------------------------------------------------------

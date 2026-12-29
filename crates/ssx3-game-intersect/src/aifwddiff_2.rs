@@ -20,7 +20,7 @@
 //! raw guest words read through their pointers by the register entries; the value entries
 //! (`spatial_hash_move_key`, `spatial_hash_insert_at_key_key`) take the start key as a [`Key`],
 //! which the typed callers (`SpatialHash_Update`, `SpatialHash_Insert`) read from the typed hash.
-//! `SpatialHash_Remove` gets its key in a frame copy: its port is in `ssx3-game-object`, which
+//! `SpatialHash_Remove` gets its key in a lent copy: its port is in `ssx3-game-object`, which
 //! this crate cannot call. `AIFwdDiffCache_BuildEntry` takes the VU0 output by value
 //! (`vu0_copy_output_value`) and writes it into the typed entry.
 //!
@@ -28,7 +28,7 @@
 //! keys) are read once: nothing a callee does writes them. Keys and cells are plain `u32`
 //! locals; the octant arithmetic keeps the old 32-bit wrapping and the `& 31` shift amounts.
 //! The child keys a register-level callee reads (`Remove`, `InsertAtKey`, the recursive `Move`)
-//! are the only memory below `sp`: a 0x10 (one key) or 0x20 (old and new child key) frame.
+//! are the only memory below `sp`: one lent key (`scratch::lend`, 0x10 bytes).
 //!
 //! `Collide_SphereVsBoxEdges` is a leaf over floats: `FpuF32` in the old operation order
 //! (compares use the PS2 total order), the normal is the axis quadword times `-1.0` per lane
@@ -56,6 +56,7 @@ use ssx3_game_base::nash::{NashCell, read_cell, with_cell};
 use ssx3_game_base::race::{
     FwdInfo, read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_util::vu_cache::vu0_copy_output_value;
 
 type R<T> = Result<T, Unwound>;
@@ -205,17 +206,6 @@ fn gcall_t(c: &mut Cpu, f: u32, a: [u32; 4], t: [u32; 4]) -> R<u32> {
         c.g[T0 + i][0] = sx(*v);
     }
     gcall(c, f, a)
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the key buffers a register-level
-/// callee reads); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// The cell word at byte `off` (a child slot below 0x20, a list head from 0x20), when `off` is
@@ -475,7 +465,7 @@ pub fn spatial_hash_move(
 /// `my` is read once: the old body read its words again after the removal and the delete of the
 /// old child, which only differs when `my` lives inside that freed child (no caller's key does:
 /// the root keys sit in the hash and the child keys in the caller's frame). `Remove` reads its
-/// key by address (its port is in `ssx3-game-object`, out of this crate's reach): it gets a frame
+/// key by address (its port is in `ssx3-game-object`, out of this crate's reach): it gets a lent
 /// copy.
 pub(crate) fn spatial_hash_move_key(
     c: &mut Cpu,
@@ -491,7 +481,7 @@ pub(crate) fn spatial_hash_move_key(
         let my_level = my[0];
         let new_level = rd32(c, new.wrapping_add(KEY_LEVEL));
         if new_level == my_level {
-            framed(c, 0x10, |c, buf| {
+            lend(c, 0x10, |c, buf| {
                 put_key(c, buf, my);
                 gcall_t(c, SHM_REMOVE, [node, list, item, old], [buf, 0, 0, 0])
             })?;
@@ -515,7 +505,7 @@ pub(crate) fn spatial_hash_move_key(
         }
         let old_slot = child_offset(old_o);
         let child = cell_word(c, node, old_slot);
-        framed(c, 0x10, |c, buf| {
+        lend(c, 0x10, |c, buf| {
             put_key(c, buf, child_key(my_level, m2, old_o));
             gcall_t(c, SHM_REMOVE, [child, list, item, old], [buf, 0, 0, 0])
         })?;

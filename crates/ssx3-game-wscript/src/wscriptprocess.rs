@@ -35,9 +35,9 @@ use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch;
 use ssx3_game_base::section_cache::streamer;
 use ssx3_game_base::world::{
     Resource, current_world, world_cache, world_resource, world_script_cache,
@@ -146,17 +146,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
-/// reads); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- Process. ----------------------------------------------------------------------------------
@@ -349,7 +338,7 @@ pub fn process_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     let section = read_process(c, this, |p| p.section_id);
     let base = gcall(c, CACHE_GET_DATA, [cache, section])?;
     let local = read_process(c, this, |p| p.local);
-    framed(c, 16, |c, buf| {
+    scratch::lend(c, 0x10, |c, buf| {
         wr32(c, buf, (local != 0) as u32);
         gvcall(c, stream, STREAM_VTABLE, SV_WRITE, &[buf, 4])
     })?;
@@ -785,6 +774,8 @@ const LIST_PUSH_FRONT: u32 = 0x0030_b260;
 const MAN_START_PROCESS: u32 = 0x0030_9750;
 /// `WScriptProcess_DispatchEvent(process, event)` and `WScriptProcess_ForwardEventToTask`.
 const PROCESS_DISPATCH_EVENT: u32 = 0x0030_78c0;
+/// The old `WScriptMan_Update` frame: the event list copy at its base (`EVENT_LIST_BYTES`).
+const MAN_UPDATE_FRAME: u32 = 0x220;
 const PROCESS_FORWARD_EVENT: u32 = 0x0030_7a10;
 /// `WScriptProcess_Update(process)`.
 const PROCESS_UPDATE: u32 = 0x0030_77f8;
@@ -944,8 +935,8 @@ pub fn man_lookup_func(c: &mut Cpu, this: u32, id: u32) -> R<u32> {
     if id == u32::MAX {
         return Ok(0);
     }
-    // The callee reads the id through its pointer argument: a stack word.
-    framed(c, 0x20, |c, buf| {
+    // The callee reads the id through its pointer argument: a lent word.
+    scratch::lend(c, 0x10, |c, buf| {
         wr32(c, buf, id);
         let world = man_world(c, this);
         gcall(c, WORLD_SECTION_SCRIPT_FUNC, [world, buf])
@@ -1039,7 +1030,9 @@ fn set_current_process(c: &mut Cpu, man: u32, p: u32) {
 /// The old body's events at the loop back edges are not reproduced, and an event count above
 /// 32 (the list's size; the old body then read past its copy) is cut at 32.
 pub fn man_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0x220, |c, buf| {
+    // The event list copy keeps the old frame's size and offset (`sp - 0x220`): the dispatch
+    // stores a pointer into it (`trick_def = event + 4`) in the manager.
+    scratch::lend(c, MAN_UPDATE_FRAME, |c, buf| {
         gcall(c, MAN_PROCESS_PENDING, [this])?;
         with_wscript_man(c, this, |m| {
             m.mission_points_enable = 0;
@@ -1166,7 +1159,7 @@ pub fn man_spawn_missions(c: &mut Cpu, this: u32) -> R<()> {
 /// the Luno callees take them by pointer. The current mission is read again for every
 /// definition (a setup script can change it).
 pub fn man_run_mission_setup_scripts(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xd0, |c, buf| {
+    scratch::lend(c, 0x30, |c, buf| {
         let (vm, tmp, res) = (buf, buf + 0x10, buf + 0x20);
         let n = section_count(c, this)?;
         for s in 0..n {
@@ -1692,7 +1685,7 @@ pub fn process_load_state(c: &mut Cpu, this: u32, stream: u32, a3: u32) -> R<()>
         gcall(c, LUNO_TABLE_DTOR, [old, 3])?;
     }
     with_process(c, this, |p| p.local = 0);
-    let has = framed(c, 16, |c, buf| {
+    let has = scratch::lend(c, 0x10, |c, buf| -> R<u32> {
         gvcall(c, stream, STREAM_VTABLE, SV_READ, &[buf, 4])?;
         Ok(rd32(c, buf))
     })?;
@@ -1909,6 +1902,7 @@ mod tests {
     use crate::difftest::hold_live;
     use crate::difftest::store32;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::{
         CACHE_ENTRY_SIZE, CollectPool, MissionMenuQueue, ProcessList, WScriptCacheEntry,

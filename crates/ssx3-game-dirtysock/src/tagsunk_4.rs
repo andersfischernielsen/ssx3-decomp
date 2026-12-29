@@ -11,21 +11,21 @@
 //! the generated bodies' (including sibling functions in the other `tagsunk` lists). Whole
 //! 64-bit lanes the old bodies forward are preserved in [`call_lanes`].
 //!
-//! The three brag/hello message builders fill a 20-byte stack record and lend it to one
-//! `cSetupMan_SendPacket` call; the card callbacks lend their 2-byte port-slot record to the one
-//! `SLoginMc_GetPortSlot` call and never read it back.
+//! The three brag/hello message builders fill a 20-byte record and lend it (`scratch::lend`, the
+//! old frame) to one `cSetupMan_SendPacket` call; the card callbacks lend their 2-byte port-slot
+//! record to the one `SLoginMc_GetPortSlot` call and never read it back.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and register saves,
 //! event back-edge delivery in the 60 Hz fixtures (the loop head is kept), and the stale argument
 //! registers left for callees that ignore them. Kernel services: none.
 //!
 //! `cSharedLoginMan_McGetInfo`, `McOpen`, `McMkdir` and `McDeleteFile` lend a port-slot record to
-//! `SLoginMc_GetPortSlot` as the old bodies do (a `with_stack` buffer, never read back): the port
+//! `SLoginMc_GetPortSlot` as the old bodies do (a lent buffer, never read back): the port
 //! byte `McGetInfo` forwards is `code >> 2`, which is what that call writes for a code below 8
 //! ([`port_of`]; for a code the call rejects the old body forwarded an unwritten stack byte, which
 //! this port forwards as 0). The path buffer of `McOpen`, `McMkdir` and `McDeleteFile` is built
 //! from Rust text values (`"%s/%s"`, the plain copy) and lent to the card request at the old
-//! frame's `sp+0x10`.
+//! frame's `sp+0x10`, with room for the whole text.
 
 use crate::abi::{arg, arg64};
 use crate::buddyapi::guest_text;
@@ -35,6 +35,7 @@ use crate::tags::write_text;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -171,18 +172,6 @@ fn vcall(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, args: &[u32]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` on normal return.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 // --- Setup manager. --------------------------------------------------------------------------
 
 /// `int cSetupMan_readMessage(cSetupMan* self, void* dst, int size)` (0x002649b0): pump the
@@ -316,7 +305,7 @@ pub fn c_setup_man_flush_send_queue(c: &mut Cpu, this_full: u64) -> R<u64> {
 pub fn csetup_man_send_hello(c: &mut Cpu, this_full: u64) -> R<u64> {
     let lobby = c.lw(gp_signed(c, GP_LOBBY_MANAGER));
     let rank = c.lw((lobby as u32).wrapping_add(0xb8));
-    with_stack(c, 0x30, |c, frame| {
+    lend(c, 0x30, |c, frame| {
         c.sw(frame, 0x10);
         c.sw(frame.wrapping_add(4), rank);
         c.sw(frame.wrapping_add(8), 0);
@@ -488,7 +477,7 @@ pub fn c_setup_man_send_brag_msg10(c: &mut Cpu, this_full: u64) -> R<u64> {
             state = st as u64;
         }
     }
-    with_stack(c, 0x30, |c, frame| {
+    lend(c, 0x30, |c, frame| {
         c.sw(frame, code);
         c.sw(frame.wrapping_add(4), state);
         c.sw(frame.wrapping_add(8), u64::MAX);
@@ -516,7 +505,7 @@ pub fn c_setup_man_send_brag_msg12(c: &mut Cpu, this_full: u64) -> R<u64> {
         }
     }
     let state_now = c.lw(this);
-    with_stack(c, 0x30, |c, frame| {
+    lend(c, 0x30, |c, frame| {
         c.sw(frame, code);
         c.sw(frame.wrapping_add(4), state_now);
         c.sw(frame.wrapping_add(8), u64::MAX);
@@ -717,44 +706,44 @@ pub fn c_shared_login_man_set_account_password(c: &mut Cpu, name_full: u64) -> R
 /// start the directory listing with `pattern` and set the login state word to 2; returns 2 in
 /// `v0`.
 pub fn c_shared_login_man_mc_list_dir(c: &mut Cpu, pattern_full: u64, code_full: u64) -> R<u64> {
-    with_stack(c, 0x30, |c, frame| {
-        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])?;
-        call_lanes(c, EA_MEM_SET, &[sx(DIR_ENTRY_NAME), 0, 0x40])?;
-        let card = c.lw(gp(c, GP_MEMCARD));
-        call_lanes(c, PS2_MEMCARD_REQUEST_LIST_DIR, &[card, pattern_full])?;
-        c.sw(gp(c, GP_LOGIN_STATE), 2);
-        Ok(2)
-    })
+    lend(c, 0x30, |c, frame| {
+        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])
+    })?;
+    call_lanes(c, EA_MEM_SET, &[sx(DIR_ENTRY_NAME), 0, 0x40])?;
+    let card = c.lw(gp(c, GP_MEMCARD));
+    call_lanes(c, PS2_MEMCARD_REQUEST_LIST_DIR, &[card, pattern_full])?;
+    c.sw(gp(c, GP_LOGIN_STATE), 2);
+    Ok(2)
 }
 
 /// `void cSharedLoginMan_McCb_State09(int code)` (0x00266010): decode `code` into a discarded
 /// stack record and set the login state word to 9; returns the decode callee's whole `v0`.
 pub fn shared_login_man_mc_cb_state09(c: &mut Cpu, code_full: u64) -> R<u64> {
-    with_stack(c, 0x20, |c, frame| {
-        let v = call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])?;
-        c.sw(gp(c, GP_LOGIN_STATE), 9);
-        Ok(v)
-    })
+    let v = lend(c, 0x20, |c, frame| {
+        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])
+    })?;
+    c.sw(gp(c, GP_LOGIN_STATE), 9);
+    Ok(v)
 }
 
 /// `void cSharedLoginMan_McCb_State0A(int code)` (0x00266038): decode `code` into a discarded
 /// stack record and set the login state word to 0xa; returns the decode callee's whole `v0`.
 pub fn shared_login_man_mc_cb_state0a(c: &mut Cpu, code_full: u64) -> R<u64> {
-    with_stack(c, 0x20, |c, frame| {
-        let v = call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])?;
-        c.sw(gp(c, GP_LOGIN_STATE), 0xa);
-        Ok(v)
-    })
+    let v = lend(c, 0x20, |c, frame| {
+        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])
+    })?;
+    c.sw(gp(c, GP_LOGIN_STATE), 0xa);
+    Ok(v)
 }
 
 /// `void cSharedLoginMan_McCb_State03(int code)` (0x002660a0): decode `code` into a discarded
 /// stack record and set the login state word to 3; returns the decode callee's whole `v0`.
 pub fn shared_login_man_mc_cb_state03(c: &mut Cpu, code_full: u64) -> R<u64> {
-    with_stack(c, 0x20, |c, frame| {
-        let v = call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])?;
-        c.sw(gp(c, GP_LOGIN_STATE), 3);
-        Ok(v)
-    })
+    let v = lend(c, 0x20, |c, frame| {
+        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])
+    })?;
+    c.sw(gp(c, GP_LOGIN_STATE), 3);
+    Ok(v)
 }
 
 /// `void sharedlogin_cardCloseFile(void)` (0x00266148): request closing the card file on the
@@ -774,21 +763,21 @@ fn port_of(code: u64) -> u8 {
 /// `void cSharedLoginMan_McGetInfo(int code)` (0x266060): ask the card for its info on the port
 /// of `code` and set the login state word to 1. Returns 1 in `v0`.
 pub fn c_shared_login_man_mc_get_info(c: &mut Cpu, code_full: u64) -> R<u64> {
-    with_stack(c, 0x20, |c, frame| {
-        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])?;
-        let port = u32::from(port_of(code_full));
-        c.sw(gp(c, GP_CARD_RETRY), 9);
-        c.sw(gp(c, GP_MEMCARD_DEVICE), u64::from(port));
-        let card = c.lw(gp(c, GP_MEMCARD));
-        call_lanes(c, PS2_MEMCARD_REQUEST_GET_INFO, &[card, u64::from(port)])?;
-        c.sw(gp(c, GP_LOGIN_STATE), 1);
-        Ok(1)
-    })
+    lend(c, 0x20, |c, frame| {
+        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])
+    })?;
+    let port = u32::from(port_of(code_full));
+    c.sw(gp(c, GP_CARD_RETRY), 9);
+    c.sw(gp(c, GP_MEMCARD_DEVICE), u64::from(port));
+    let card = c.lw(gp(c, GP_MEMCARD));
+    call_lanes(c, PS2_MEMCARD_REQUEST_GET_INFO, &[card, u64::from(port)])?;
+    c.sw(gp(c, GP_LOGIN_STATE), 1);
+    Ok(1)
 }
 
 /// The card request of `McOpen`, `McMkdir` and `McDeleteFile` on a path that Rust built: the
-/// port-slot lend, the path written to the 80-byte buffer at `sp+0x10`, the request and the
-/// login state.
+/// port-slot lend, the path lent at the old frame's `sp+0x10` (with room for all of it), the
+/// request and the login state.
 fn mc_path_request(
     c: &mut Cpu,
     code_full: u64,
@@ -798,18 +787,22 @@ fn mc_path_request(
     extra: Option<u64>,
     state: u32,
 ) -> R<u64> {
-    with_stack(c, frame_size, |c, frame| {
-        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])?;
-        let buffer = frame.wrapping_add(0x10);
-        let text = path(c);
+    const PATH_AT: u32 = 0x10;
+    lend(c, frame_size, |c, frame| {
+        call_lanes(c, SLOGIN_MC_GET_PORT_SLOT, &[code_full, sx(frame)])
+    })?;
+    let text = path(c);
+    let size = frame_size.max(PATH_AT + text.len() as u32 + 1);
+    let card = c.lw(gp(c, GP_MEMCARD));
+    lend(c, size, |c, frame| {
+        let buffer = frame.wrapping_add(PATH_AT);
         write_text(c, buffer, &text);
-        let card = c.lw(gp(c, GP_MEMCARD));
         let mut lanes = vec![card, sx(buffer)];
         lanes.extend(extra);
-        call_lanes(c, request, &lanes)?;
-        c.sw(gp(c, GP_LOGIN_STATE), state.into());
-        Ok(state.into())
-    })
+        call_lanes(c, request, &lanes)
+    })?;
+    c.sw(gp(c, GP_LOGIN_STATE), state.into());
+    Ok(state.into())
 }
 
 /// `void cSharedLoginMan_McOpen(const char* dir, const char* file, int code, int mode)`

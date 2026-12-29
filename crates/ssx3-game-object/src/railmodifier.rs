@@ -6,10 +6,9 @@
 //! the owner record stay in guest RAM at their original layouts and are reached through the named
 //! offsets below. Calls into code that is still register-level (same-unit calls included) stay
 //! `call_full` calls by address with whole 64-bit argument lanes, so the call logs match the
-//! generated bodies'. `RollerModifier_Update` lends two private `with_frame` scratch vectors to
-//! `RollerModifier_Translate`/`RollerModifier_Integrate`/`RollerModifier_GetPose` and reads the
-//! pose back to build the transform matrix; the typed unit owns both that scratch buffer and the
-//! producers (`RollerModifier_GetPose` and the matrix builder are in this unit).
+//! generated bodies'. `RollerModifier_Update` lends (`scratch::lend`) its offset/force vectors to
+//! `RollerModifier_Translate`/`RollerModifier_Integrate` and a pose buffer to
+//! `RollerModifier_GetPose`, which it reads back to build the transform matrix.
 //!
 //! Floats: the roller's scalar `mul.s`/`add.s`/`sub.s`/`div.s`/`min.s`/`cvt.*`/`c.*.s` operations
 //! run on [`FpuF32`] in the original order; the VU0 vector/quaternion/matrix operations use
@@ -19,7 +18,7 @@
 //! at their real bits.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the update's `0xa0`-byte scratch frame), VU0/FPU register leftovers, stale argument registers
+//! the update's lent vectors and pose), VU0/FPU register leftovers, stale argument registers
 //! for callees that ignore them, and the old void-path `v0` leftovers. Kernel services: none.
 
 use crate::abi::{arg, arg64};
@@ -28,6 +27,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -153,17 +153,18 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when the body unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
+/// `RollerModifier_GetPose` into a lent pose (position, quaternion) and the transform matrix built
+/// from it at `self + ROLLER_TRANSFORM`.
+fn pose_to_transform(c: &mut Cpu, this_full: u64, this: u32) -> R<()> {
+    lend(c, 0x20, |c, pose| {
+        call_full(
+            c,
+            ROLLER_MODIFIER_GET_POSE,
+            [sx(pose), this_full, 0, 0, 0, 0, 0, 0],
+        )?;
+        roller_pose_matrix(c, pose, this.wrapping_add(ROLLER_TRANSFORM));
+        Ok(())
+    })
 }
 
 /// The VU0 cross product `a x b` with the w lane zero (`opmula` / `opmsub`).
@@ -532,13 +533,12 @@ fn roller_stop(c: &mut Cpu, this: u32) {
 }
 
 /// One simulation step (0x35eb28..0x35ed6c): decay damping, build the linear/angular force
-/// vectors at `base`/`base+0x10`, integrate, update inertia/momentum, collide and rebuild the
+/// vectors (lent to the integrator), integrate, update inertia/momentum, collide and rebuild the
 /// transform twice.
 fn roller_step(
     c: &mut Cpu,
     this_full: u64,
     this: u32,
-    base: u32,
     damping: FpuF32,
     timer: FpuF32,
     ten: FpuF32,
@@ -569,41 +569,43 @@ fn roller_step(
     let ang = rdq(c, this.wrapping_add(ROLLER_ANGULAR));
     let scaled_ang: V4 = std::array::from_fn(|i| ang[i] * VuF32(factor));
     let delta_ang: V4 = std::array::from_fn(|i| VuF32::ZERO - scaled_ang[i]);
-    write_words(
-        c,
-        base,
-        [
-            delta_lin[0].0,
-            delta_lin[1].0,
-            delta_lin[2].0,
-            delta_lin[3].0,
-        ],
-    );
-    write_words(
-        c,
-        base.wrapping_add(0x10),
-        [
-            delta_ang[0].0,
-            delta_ang[1].0,
-            delta_ang[2].0,
-            delta_ang[3].0,
-        ],
-    );
     c.f[12] = integrate_step.0;
-    call_full(
-        c,
-        ROLLER_MODIFIER_INTEGRATE,
-        [
-            sx(this.wrapping_add(ROLLER_BODY_POS)),
-            sx(base),
-            sx(base.wrapping_add(0x10)),
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    lend(c, 0x20, |c, forces| {
+        write_words(
+            c,
+            forces,
+            [
+                delta_lin[0].0,
+                delta_lin[1].0,
+                delta_lin[2].0,
+                delta_lin[3].0,
+            ],
+        );
+        write_words(
+            c,
+            forces.wrapping_add(0x10),
+            [
+                delta_ang[0].0,
+                delta_ang[1].0,
+                delta_ang[2].0,
+                delta_ang[3].0,
+            ],
+        );
+        call_full(
+            c,
+            ROLLER_MODIFIER_INTEGRATE,
+            [
+                sx(this.wrapping_add(ROLLER_BODY_POS)),
+                sx(forces),
+                sx(forces.wrapping_add(0x10)),
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )
+    })?;
     call_full(
         c,
         ROLLER_MODIFIER_UPDATE_INERTIA,
@@ -614,16 +616,7 @@ fn roller_step(
         ROLLER_MODIFIER_UPDATE_MOMENTUM,
         [sx(this.wrapping_add(ROLLER_BODY_POS)), 0, 0, 0, 0, 0, 0, 0],
     )?;
-    call_full(
-        c,
-        ROLLER_MODIFIER_GET_POSE,
-        [sx(base.wrapping_add(0x20)), this_full, 0, 0, 0, 0, 0, 0],
-    )?;
-    roller_pose_matrix(
-        c,
-        base.wrapping_add(0x20),
-        this.wrapping_add(ROLLER_TRANSFORM),
-    );
+    pose_to_transform(c, this_full, this)?;
     c.f[12] = 0x3f80_0000;
     call_full(
         c,
@@ -644,21 +637,12 @@ fn roller_step(
         ROLLER_MODIFIER_COLLIDE_WORLD,
         [this_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    call_full(
-        c,
-        ROLLER_MODIFIER_GET_POSE,
-        [sx(base.wrapping_add(0x20)), this_full, 0, 0, 0, 0, 0, 0],
-    )?;
-    roller_pose_matrix(
-        c,
-        base.wrapping_add(0x20),
-        this.wrapping_add(ROLLER_TRANSFORM),
-    );
+    pose_to_transform(c, this_full, this)?;
     Ok(())
 }
 
 /// The energy average and then the stop or the simulation step (0x35e974..0x35ed70).
-fn roller_update_body(c: &mut Cpu, this_full: u64, this: u32, base: u32) -> R<()> {
+fn roller_update_body(c: &mut Cpu, this_full: u64, this: u32) -> R<()> {
     let mass = rdf(c, this.wrapping_add(ROLLER_MASS));
     let lin = vu_dot(
         rdq(c, this.wrapping_add(ROLLER_VELOCITY)),
@@ -706,7 +690,7 @@ fn roller_update_body(c: &mut Cpu, this_full: u64, this: u32, base: u32) -> R<()
         roller_stop(c, this);
     } else {
         let damping = rdf(c, this.wrapping_add(ROLLER_DAMPING));
-        roller_step(c, this_full, this, base, damping, timer, ten)?;
+        roller_step(c, this_full, this, damping, timer, ten)?;
     }
     Ok(())
 }
@@ -717,51 +701,42 @@ fn roller_update_body(c: &mut Cpu, this_full: u64, this: u32, base: u32) -> R<()
 /// `tick` rate (the timer and integrate step come from the patchable `.lit4` entries).
 pub fn roller_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    with_frame(c, 0xa0, |c, base| {
-        let dt = rdf(c, gp_minus(c, GP_STEP));
-        let timer = rdf(c, this.wrapping_add(ROLLER_TIMER)) + dt;
-        let waiting = FpuF32(0x4130_0000).le(timer);
-        c.bus.write32(this.wrapping_add(ROLLER_TIMER), timer.0);
-        if waiting {
-            let reset = FpuF32(0x4180_0000).le(timer);
-            if reset {
-                write_words(c, base, [0, 0, 0xc120_0000, 0]);
+    let dt = rdf(c, gp_minus(c, GP_STEP));
+    let timer = rdf(c, this.wrapping_add(ROLLER_TIMER)) + dt;
+    let waiting = FpuF32(0x4130_0000).le(timer);
+    c.bus.write32(this.wrapping_add(ROLLER_TIMER), timer.0);
+    if waiting {
+        let reset = FpuF32(0x4180_0000).le(timer);
+        if reset {
+            lend(c, 0x10, |c, off| {
+                write_words(c, off, [0, 0, 0xc120_0000, 0]);
                 call_full(
                     c,
                     ROLLER_MODIFIER_TRANSLATE,
-                    [this_full, sx(base), 0, 0, 0, 0, 0, 0],
-                )?;
-                call_full(
-                    c,
-                    ROLLER_MODIFIER_GET_POSE,
-                    [sx(base.wrapping_add(0x10)), this_full, 0, 0, 0, 0, 0, 0],
-                )?;
-                roller_pose_matrix(
-                    c,
-                    base.wrapping_add(0x10),
-                    this.wrapping_add(ROLLER_TRANSFORM),
-                );
-                c.f[12] = 0x3f80_0000;
-                call_full(
-                    c,
-                    SPHERE_TREE_SET_TRANSFORM,
-                    [
-                        sx(this.wrapping_add(ROLLER_TREE)),
-                        sx(this.wrapping_add(ROLLER_TRANSFORM)),
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
-                )?;
-            }
-        } else {
-            roller_update_body(c, this_full, this, base)?;
+                    [this_full, sx(off), 0, 0, 0, 0, 0, 0],
+                )
+            })?;
+            pose_to_transform(c, this_full, this)?;
+            c.f[12] = 0x3f80_0000;
+            call_full(
+                c,
+                SPHERE_TREE_SET_TRANSFORM,
+                [
+                    sx(this.wrapping_add(ROLLER_TREE)),
+                    sx(this.wrapping_add(ROLLER_TRANSFORM)),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )?;
         }
-        Ok(())
-    })
+    } else {
+        roller_update_body(c, this_full, this)?;
+    }
+    Ok(())
 }
 
 // --- TexFlipModifier_ctor (0x35f0b8). ---------------------------------------------------------

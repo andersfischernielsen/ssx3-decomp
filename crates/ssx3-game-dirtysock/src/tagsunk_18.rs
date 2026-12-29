@@ -21,8 +21,9 @@
 //!
 //! Floats: only the two requests store the exact `20.0f` bit pattern (`0x41a00000`) into `f12`
 //! before calling `LobbyMan_SendRequest`; no FPU arithmetic. Not reproduced on purpose: cycle
-//! charges, guest stack frames and saved registers (apart from the frames the lent texts lie in
-//! and the clean handlers' typed-owned head pointer), event back-edge delivery in the
+//! charges, guest stack frames and saved registers (the texts and records are lent with
+//! `scratch::lend` to the one call that reads them, at their old places in the frames; the clean
+//! handlers keep a typed-owned head pointer), event back-edge delivery in the
 //! login list scan (native code charges no cycles, so the 60 Hz fixtures never make an event
 //! due), stale argument registers for callees that ignore them, and the dead `v0` leftovers of
 //! the void functions. Kernel services: none (all callees are guest functions).
@@ -31,7 +32,7 @@ use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::tags::{TagRecord, write_text};
 use crate::tags_3::string_value;
-use crate::tagsunk_2::{call_wide, request_frame, send_request};
+use crate::tagsunk_2::{call_wide, send_request};
 use crate::tagsunk_17::{
     C_BX_STRING_ASSIGN_CSTR, C_BX_STRING_CTOR_CSTR, EMPTY_STRING, GameStats, NameLoops, TEXT_SIZE,
     alloc_event, assign_names, event_list, post_event, post_plain_event, post_reply_error,
@@ -40,6 +41,7 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -213,22 +215,23 @@ pub fn lobby_man_on_create_persona_reply(c: &mut Cpu, self_: u32, msg: u32) -> R
 /// `void LobbyMan_OnLoginReply(LobbyMan* self, sMessage* msg)` (0x25c8a8): keep the account's
 /// personas, mail, preferences and device token, or report why the login failed.
 pub fn lobby_man_on_login_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
-    const FRAME: u32 = 0x3c0;
-    request_frame(c, FRAME, |c, sp| {
-        wr32(c, this.wrapping_add(LOBBY_STATE), 1);
-        let status = reply_status(c, msg);
-        if status == 0 {
-            login_accepted(c, this, msg, sp)
-        } else if status == STATUS_LOCK.into() {
-            login_locked(c, this, msg, sp)
-        } else {
-            c.g[V0][0] = STATUS_LOCK.into();
-            post_reply_error(c, this, msg)
-        }
-    })
+    wr32(c, this.wrapping_add(LOBBY_STATE), 1);
+    let status = reply_status(c, msg);
+    if status == 0 {
+        login_accepted(c, this, msg)
+    } else if status == STATUS_LOCK.into() {
+        login_locked(c, this, msg)
+    } else {
+        c.g[V0][0] = STATUS_LOCK.into();
+        post_reply_error(c, this, msg)
+    }
 }
 
-fn login_accepted(c: &mut Cpu, this: u32, msg: u32, sp: u32) -> R<u64> {
+/// The old frame of `LobbyMan_OnLoginReply`: each text is lent to the call that copies it at its
+/// old place in this frame.
+const LOGIN_FRAME: u32 = 0x3c0;
+
+fn login_accepted(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
     const MAIL_AT: u32 = 0x100;
     const CPAT_AT: u32 = 0x210;
     const CPAT_SIZE: u32 = 0x21;
@@ -239,13 +242,17 @@ fn login_accepted(c: &mut Cpu, this: u32, msg: u32, sp: u32) -> R<u64> {
         next_name: 0x0025_c968,
         next_byte: 0x0025_c980,
     };
-    assign_names(c, loops, count, slots, sp, personas.text())?;
+    lend(c, LOGIN_FRAME, |c, sp| {
+        assign_names(c, loops, count, slots, sp, personas.text())
+    })?;
 
     let mail = reply_text(c, msg, FIELD_MAIL);
     c.g[V0][0] = mail.result;
     let string = this.wrapping_add(ACCOUNT_MAIL);
-    let at = sp.wrapping_add(MAIL_AT);
-    set_string(c, C_BX_STRING_ASSIGN_CSTR, string, at, mail.text())?;
+    lend(c, LOGIN_FRAME, |c, sp| {
+        let at = sp.wrapping_add(MAIL_AT);
+        set_string(c, C_BX_STRING_ASSIGN_CSTR, string, at, mail.text())
+    })?;
 
     // Two consents, `Y` or `N`. The original read the second from old stack when the server sends
     // none. Without an answer there is no consent.
@@ -266,12 +273,14 @@ fn login_accepted(c: &mut Cpu, this: u32, msg: u32, sp: u32) -> R<u64> {
     let cpat = reply_field(c, msg, FIELD_CPAT);
     if cpat != 0 {
         let cpat = string_value(c, cpat, TEXT_SIZE, EMPTY_STRING);
-        let at = sp.wrapping_add(CPAT_AT);
-        write_text(c, at, cpat.text());
         let len = cpat.text().len() as u32;
-        c.g[V0][0] = len.into();
         let token = this.wrapping_add(LOBBY_CPAT);
-        gcall(c, LOBBY_HASH_MEMORY_RANGES, [at, len, token, CPAT_SIZE])?;
+        lend(c, LOGIN_FRAME, |c, sp| {
+            let at = sp.wrapping_add(CPAT_AT);
+            write_text(c, at, cpat.text());
+            c.g[V0][0] = len.into();
+            gcall(c, LOBBY_HASH_MEMORY_RANGES, [at, len, token, CPAT_SIZE])
+        })?;
     }
     wr32(c, this.wrapping_add(LOBBY_HAVE_CPAT), (cpat != 0).into());
     wr32(c, this.wrapping_add(LOBBY_AUTHENTICATED), 1);
@@ -284,7 +293,7 @@ fn login_accepted(c: &mut Cpu, this: u32, msg: u32, sp: u32) -> R<u64> {
 }
 
 /// Report a locked account with the date and the text the server gives.
-fn login_locked(c: &mut Cpu, this: u32, msg: u32, sp: u32) -> R<u64> {
+fn login_locked(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
     const INTRO_AT: u32 = 0x100;
     const EVENT_SIZE: u32 = 0x14;
     let date = reply_text(c, msg, FIELD_DATE);
@@ -296,10 +305,14 @@ fn login_locked(c: &mut Cpu, this: u32, msg: u32, sp: u32) -> R<u64> {
     wr32(c, event.wrapping_add(8), STATUS_LOCK);
     c.g[V0][0] = EVENT_ERROR.into();
     let string = event.wrapping_add(0xc);
-    set_string(c, C_BX_STRING_CTOR_CSTR, string, sp, date.text())?;
+    lend(c, LOGIN_FRAME, |c, sp| {
+        set_string(c, C_BX_STRING_CTOR_CSTR, string, sp, date.text())
+    })?;
     let string = event.wrapping_add(0x10);
-    let at = sp.wrapping_add(INTRO_AT);
-    set_string(c, C_BX_STRING_CTOR_CSTR, string, at, intro.text())?;
+    lend(c, LOGIN_FRAME, |c, sp| {
+        let at = sp.wrapping_add(INTRO_AT);
+        set_string(c, C_BX_STRING_CTOR_CSTR, string, at, intro.text())
+    })?;
     let head = event_list(c, this);
     queue_event(c, head, event)
 }
@@ -309,27 +322,24 @@ fn login_locked(c: &mut Cpu, this: u32, msg: u32, sp: u32) -> R<u64> {
 /// `void LobbyMan_OnOwnStatsReply(LobbyMan* self, sMessage* msg)` (0x25d048): keep the player's
 /// own record and rank, then ask for the news.
 pub fn lobby_man_on_own_stats_reply(c: &mut Cpu, this: u64, msg: u32) -> R<u64> {
-    const FRAME: u32 = 0x180;
     const PING_UNKNOWN: u32 = u32::MAX;
     let lobby = this as u32;
-    request_frame(c, FRAME, |c, _| {
-        wr32(c, lobby.wrapping_add(LOBBY_STATE), 1);
-        let status = reply_status(c, msg);
-        if status != 0 {
-            c.g[V0][0] = status;
-            return post_reply_error(c, lobby, msg);
-        }
-        let text = reply_text(c, msg, FIELD_STAT);
-        let stats = GameStats::from_text(c, text.text());
-        wr32(c, lobby.wrapping_add(STATS_WINS), stats.wins);
-        wr32(c, lobby.wrapping_add(STATS_GAMES), stats.games);
-        wr32(c, lobby.wrapping_add(STATS_DISCONNECTS), stats.disconnects);
-        let rank = reply_number(c, msg, FIELD_R, 0);
-        c.sw(lobby.wrapping_add(STATS_RANK), rank);
-        wr32(c, lobby.wrapping_add(STATS_PING), PING_UNKNOWN);
-        c.g[V0][0] = rank;
-        call_wide(c, LOBBY_MAN_REQUEST_NEWS, [this, 0])
-    })
+    wr32(c, lobby.wrapping_add(LOBBY_STATE), 1);
+    let status = reply_status(c, msg);
+    if status != 0 {
+        c.g[V0][0] = status;
+        return post_reply_error(c, lobby, msg);
+    }
+    let text = reply_text(c, msg, FIELD_STAT);
+    let stats = GameStats::from_text(c, text.text());
+    wr32(c, lobby.wrapping_add(STATS_WINS), stats.wins);
+    wr32(c, lobby.wrapping_add(STATS_GAMES), stats.games);
+    wr32(c, lobby.wrapping_add(STATS_DISCONNECTS), stats.disconnects);
+    let rank = reply_number(c, msg, FIELD_R, 0);
+    c.sw(lobby.wrapping_add(STATS_RANK), rank);
+    wr32(c, lobby.wrapping_add(STATS_PING), PING_UNKNOWN);
+    c.g[V0][0] = rank;
+    call_wide(c, LOBBY_MAN_REQUEST_NEWS, [this, 0])
 }
 
 // --- Persona requests. -------------------------------------------------------------------------
@@ -343,19 +353,20 @@ const PERSONA_RECORD: u32 = 0x200;
 pub fn lobby_man_select_persona(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
     const STATE_SELECT_PERSONA: u32 = 9;
     let lobby = this as u32;
-    request_frame(c, PERSONA_FRAME, |c, sp| {
-        let string = sx(lobby.wrapping_add(LOBBY_PERSONA));
-        call_wide(c, C_BX_STRING_ASSIGN_CSTR, [string, name])?;
-        let mut record = TagRecord::new(PERSONA_RECORD);
-        c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
-        gcall(c, NET_CONN_MAC, [])?;
-        let mac = c.g[V0][0];
-        record.set_string(c, TAG_MID.into(), mac)?;
-        c.g[V0][0] = record.set_string(c, TAG_PID.into(), PID_VALUE.into())?;
-        if c.lw(lobby.wrapping_add(LOBBY_HAVE_CPAT)) != 0 {
-            let device = sx(lobby.wrapping_add(LOBBY_CPAT));
-            c.g[V0][0] = record.set_string(c, TAG_CDEV.into(), device)?;
-        }
+    let string = sx(lobby.wrapping_add(LOBBY_PERSONA));
+    call_wide(c, C_BX_STRING_ASSIGN_CSTR, [string, name])?;
+    let mut record = TagRecord::new(PERSONA_RECORD);
+    c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
+    gcall(c, NET_CONN_MAC, [])?;
+    let mac = c.g[V0][0];
+    record.set_string(c, TAG_MID.into(), mac)?;
+    c.g[V0][0] = record.set_string(c, TAG_PID.into(), PID_VALUE.into())?;
+    if c.lw(lobby.wrapping_add(LOBBY_HAVE_CPAT)) != 0 {
+        let device = sx(lobby.wrapping_add(LOBBY_CPAT));
+        c.g[V0][0] = record.set_string(c, TAG_CDEV.into(), device)?;
+    }
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, PERSONA_FRAME, |c, sp| {
         send_request(
             c,
             this,
@@ -364,9 +375,9 @@ pub fn lobby_man_select_persona(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
             STATE_SELECT_PERSONA,
             u32::from_be_bytes(*b"pers"),
             CALLBACK_ON_PERSONA_SELECTED,
-        )?;
-        post_plain_event(c, lobby, EVENT_PERSONA_SELECT_REQUESTED)
-    })
+        )
+    })?;
+    post_plain_event(c, lobby, EVENT_PERSONA_SELECT_REQUESTED)
 }
 
 /// `void* LobbyMan_CreatePersona(LobbyMan* self, const char* name)` (0x25d1b8).
@@ -374,12 +385,13 @@ pub fn lobby_man_select_persona(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
 pub fn lobby_man_create_persona(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
     const STATE_CREATE_PERSONA: u32 = 0xa;
     let lobby = this as u32;
-    request_frame(c, PERSONA_FRAME, |c, sp| {
-        if c.lw(lobby.wrapping_add(LOBBY_STATE)) == 0 {
-            return Ok(0);
-        }
-        let mut record = TagRecord::new(PERSONA_RECORD);
-        c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
+    if c.lw(lobby.wrapping_add(LOBBY_STATE)) == 0 {
+        return Ok(0);
+    }
+    let mut record = TagRecord::new(PERSONA_RECORD);
+    c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, PERSONA_FRAME, |c, sp| {
         send_request(
             c,
             this,
@@ -388,14 +400,14 @@ pub fn lobby_man_create_persona(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
             STATE_CREATE_PERSONA,
             u32::from_be_bytes(*b"cper"),
             CALLBACK_ON_PERSONA_CREATED,
-        )?;
-        // Like the original, this does not check the count against the four slots.
-        let count = c.lw(lobby.wrapping_add(LOBBY_NUM_PERSONAS)) as u32;
-        let slot = count.wrapping_shl(2).wrapping_add(LOBBY_PERSONAS);
-        let string = sx(lobby.wrapping_add(slot));
-        call_wide(c, C_BX_STRING_ASSIGN_CSTR, [string, name])?;
-        post_plain_event(c, lobby, EVENT_PERSONA_CREATE_REQUESTED)
-    })
+        )
+    })?;
+    // Like the original, this does not check the count against the four slots.
+    let count = c.lw(lobby.wrapping_add(LOBBY_NUM_PERSONAS)) as u32;
+    let slot = count.wrapping_shl(2).wrapping_add(LOBBY_PERSONAS);
+    let string = sx(lobby.wrapping_add(slot));
+    call_wide(c, C_BX_STRING_ASSIGN_CSTR, [string, name])?;
+    post_plain_event(c, lobby, EVENT_PERSONA_CREATE_REQUESTED)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

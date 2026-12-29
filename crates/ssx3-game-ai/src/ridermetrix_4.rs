@@ -16,9 +16,8 @@
 //! `BuildTrickDesc`). Argument registers the old bodies leave stale for callees that take fewer
 //! arguments are not passed.
 //!
-//! `FinishTrick` gives `BuildTrickDesc`, `LookupBonusTrick`, `CountTrickRepeats` and
-//! `ShowTrickName` an 0x10-byte stack buffer (the trick name, 8 bytes; the old frame's next
-//! word, `sp+0x10`, holds the takeoff flag).
+//! `FinishTrick` lends `BuildTrickDesc`, `LookupBonusTrick`, `CountTrickRepeats` and
+//! `ShowTrickName` 0x10 bytes of guest memory (`scratch::lend`; the trick name, 8 bytes).
 //!
 //! Not reproduced on purpose: cycle charges, stack frames, callee-saved register saves, the
 //! FPU scratch the old bodies left, `HI`/`LO`, the old `v0` leftovers of the void members.
@@ -38,6 +37,7 @@ use ssx3_ee_rt::guest_struct::GuestField;
 use ssx3_game_base::race::{
     GameModule, HudFx, TrickNameDef, read_hud_fx, read_metrix, with_metrix,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -210,17 +210,6 @@ fn career_free_ride(c: &mut Cpu) -> bool {
     c.lb(RACE_SETTINGS + 0x49) == 0
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Return from a void function that made calls: they clobbered `ra`; a callee that unwound
 /// (`pc` elsewhere) is left as it is.
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -246,7 +235,7 @@ fn done_f(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 /// `float RiderMetrix_FinishTrick(m, stance, alternate, style, flag, takeoff)` (0x11a228,
 /// `earnNameAndPoints`): ends the trick in progress. The live trick HUD messages (1, 2, 4,
 /// 0x1c..0x20) go; once every player has finished nothing more happens (0.0). Otherwise the
-/// trick is named (`BuildTrickDesc` into a stack buffer) and, with rounded trick points above
+/// trick is named (`BuildTrickDesc` into lent memory) and, with rounded trick points above
 /// zero: a named trick may earn the monster bonus (`LookupBonusTrick`: power up by `bonus * k`,
 /// the bonus announced at 1.5, the audio line) and is counted in the history
 /// (`CountTrickRepeats`, `ShowTrickName`); the points are divided by `1 + repeats`; the combo
@@ -267,19 +256,20 @@ pub fn finish_trick(
     flag: u32,
     takeoff: u32,
 ) -> R<FpuF32> {
-    framed(c, 0x10, |c, buf| {
-        for id in [1u32, 2, 4, 0x1c, 0x1d, 0x1e, 0x1f, 0x20] {
-            gcall(c, REMOVE_HUD_MESSAGE, [m, id])?;
-        }
-        let block = rd32(c, GP_BASE.wrapping_sub(LIT_MANAGER_PTR));
-        let managers = rd32(c, block.wrapping_add(0x84));
-        let ai = c.read_object::<GameModule, _>(managers, |g| g.ai);
-        gcall(c, AI_ALL_PLAYERS_FINISHED, [ai])?;
-        // Compared as a whole register.
-        if c.g[V0][0] != 0 {
-            return Ok(FpuF32::ZERO);
-        }
+    for id in [1u32, 2, 4, 0x1c, 0x1d, 0x1e, 0x1f, 0x20] {
+        gcall(c, REMOVE_HUD_MESSAGE, [m, id])?;
+    }
+    let block = rd32(c, GP_BASE.wrapping_sub(LIT_MANAGER_PTR));
+    let managers = rd32(c, block.wrapping_add(0x84));
+    let ai = c.read_object::<GameModule, _>(managers, |g| g.ai);
+    gcall(c, AI_ALL_PLAYERS_FINISHED, [ai])?;
+    // Compared as a whole register.
+    if c.g[V0][0] != 0 {
+        return Ok(FpuF32::ZERO);
+    }
 
+    // The trick name the callees fill and read.
+    lend(c, 0x10, |c, buf| {
         c.g[T0][0] = sx(style);
         c.g[T1][0] = sx(flag);
         gcall(c, BUILD_TRICK_DESC, [m, buf, stance, alt])?;

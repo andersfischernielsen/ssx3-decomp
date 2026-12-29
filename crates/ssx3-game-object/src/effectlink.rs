@@ -15,18 +15,17 @@
 //!
 //! `DynamicParticleModifier_TransformPoints` and `HaloModifier_Render` request the node matrix
 //! through `Instance_GetNodeMatrix` (0x34fed8), whose installed typed owner (TYPED in
-//! `instancenode`) always writes all `0x40` bytes of the output matrix on every path (matrix
-//! copy, mesh matrix + parent chain, or animation matrix). The output is a `with_frame` scratch
-//! buffer (at the old frame offset) lent to that one call; in `HaloModifier_Render` the
-//! translation row is then copied to a stack quad lent to `HaloModifier_DrawQuad` (accepted
-//! Rule 4 bridge). `HaloModifier_Update` keeps the old tick-rate scaling
-//! (`ssx3_game_base::tick::rate`).
+//! `instancenode`) always writes all `0x40` bytes of the output matrix on every path (matrix copy,
+//! mesh matrix + parent chain, or animation matrix). The output is a 0x40-byte buffer lent
+//! (`scratch::lend`) to that one call and read back once; in `HaloModifier_Render` the translation
+//! row is then lent as a quad to `HaloModifier_DrawQuad`. `HaloModifier_Update` keeps the old
+//! tick-rate scaling (`ssx3_game_base::tick::rate`).
 //!
 //! Floats: `HaloModifier_Update`, the done/life comparisons and the VU0 matrix/point products
 //! use `FpuF32`/`VuF32` (the same PS2 operation order; `row_combine` is the old
 //! `mula`/`madda`/`madda`/`madd` sequence). The matrix copies are whole 128-bit qword copies in
 //! the old read-all-then-write order. Not reproduced on purpose: cycle charges, guest stack
-//! frames and saved registers (apart from the two scratch buffers), the event back-edge in the
+//! frames and saved registers (apart from the lent buffers), the event back-edge in the
 //! push-back walk (a native loop charges no cycles), the old VU0/FPU/FCC scratch leftovers, and
 //! stale argument lanes for callees that ignore them. Kernel services: none.
 
@@ -41,6 +40,7 @@ use ssx3_game_base::obj_node::{
     adopt_mod_link, mod_link_next, mod_link_prev, set_mod_link_next, set_mod_link_prev,
     with_mod_link,
 };
+use ssx3_game_base::scratch::lend;
 
 ssx3_ee_rt::guest_struct! {
     /// Rotation and draw parameters after the texture.
@@ -208,17 +208,21 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
+/// `Instance_GetNodeMatrix(inst, node, out)` into a lent 0x40-byte matrix, read back once.
+fn node_matrix(c: &mut Cpu, inst: u64, node: u64) -> R<[V4; 4]> {
+    lend(c, 0x40, |c, m| {
+        call_full(
+            c,
+            INSTANCE_GET_NODE_MATRIX,
+            [inst, node, sx(m), 0, 0, 0, 0, 0],
+        )?;
+        Ok([
+            rdq(c, m),
+            rdq(c, m.wrapping_add(0x10)),
+            rdq(c, m.wrapping_add(0x20)),
+            rdq(c, m.wrapping_add(0x30)),
+        ])
+    })
 }
 
 /// A quadword (`lq` / `lqc2`: the low four address bits are ignored by the old instruction;
@@ -754,31 +758,19 @@ pub fn dynamic_particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
 pub fn dynamic_particle_modifier_transform_points(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let params = DynamicParticleModifier::of(this);
-    with_frame(c, 0x80, |c, frame| {
-        let inst = c.lw(this.wrapping_add(MODIFIER_OWNER));
-        let node = sx(c.read_object(params, |p: &DynamicParticleModifier| p.node));
-        call_full(
-            c,
-            INSTANCE_GET_NODE_MATRIX,
-            [inst, node, sx(frame), 0, 0, 0, 0, 0],
-        )?;
-        let rows = [
-            rdq(c, frame),
-            rdq(c, frame.wrapping_add(0x10)),
-            rdq(c, frame.wrapping_add(0x20)),
-            rdq(c, frame.wrapping_add(0x30)),
-        ];
-        let (a, b) = c.read_object(params, |p: &DynamicParticleModifier| {
-            (p.local_a.map(VuF32), p.local_b.map(VuF32))
-        });
-        let pos = row_combine(rows, a).map(|v| v.0);
-        let vel = row_combine(rows, b).map(|v| v.0);
-        c.with_view(params, |p: &mut DynamicParticleModifier| {
-            p.pos = pos;
-            p.vel = vel;
-        });
-        Ok(())
-    })
+    let inst = c.lw(this.wrapping_add(MODIFIER_OWNER));
+    let node = sx(c.read_object(params, |p: &DynamicParticleModifier| p.node));
+    let rows = node_matrix(c, inst, node)?;
+    let (a, b) = c.read_object(params, |p: &DynamicParticleModifier| {
+        (p.local_a.map(VuF32), p.local_b.map(VuF32))
+    });
+    let pos = row_combine(rows, a).map(|v| v.0);
+    let vel = row_combine(rows, b).map(|v| v.0);
+    c.with_view(params, |p: &mut DynamicParticleModifier| {
+        p.pos = pos;
+        p.vel = vel;
+    });
+    Ok(())
 }
 
 // --- DynamicParticleModifier_Render. -----------------------------------------------------------
@@ -804,26 +796,21 @@ pub fn dynamic_particle_modifier_render(c: &mut Cpu, this_full: u64) -> R<()> {
 /// translation of its instance node's matrix (the old frame's stack matrix and row copy).
 pub fn halo_modifier_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let halo = this_full as u32;
-    with_frame(c, 0x80, |c, frame| {
-        let params = halo.wrapping_add(HALO_PARAMS);
-        let inst = c.lw(halo.wrapping_add(MODIFIER_OWNER));
-        let node = sx(c.read_object(params, |h: &HaloModifier| h.node));
-        call_full(
-            c,
-            INSTANCE_GET_NODE_MATRIX,
-            [inst, node, sx(frame), 0, 0, 0, 0, 0],
-        )?;
-        let row3 = rdq(c, frame.wrapping_add(0x30));
-        wrq(c, frame.wrapping_add(0x40), row3);
-        let (size, spin, mode) =
-            c.read_object(params, |h: &HaloModifier| (h.size, h.spin, sx(h.mode)));
+    let params = halo.wrapping_add(HALO_PARAMS);
+    let inst = c.lw(halo.wrapping_add(MODIFIER_OWNER));
+    let node = sx(c.read_object(params, |h: &HaloModifier| h.node));
+    let row3 = node_matrix(c, inst, node)?[3];
+    let (size, spin, mode) = c.read_object(params, |h: &HaloModifier| (h.size, h.spin, sx(h.mode)));
+    // The translation row, lent to `HaloModifier_DrawQuad` as its position quad.
+    lend(c, 0x10, |c, pos| {
+        wrq(c, pos, row3);
         c.f[12] = size.to_bits();
         c.f[13] = spin.to_bits();
         call_full(
             c,
             HALO_DRAW_QUAD,
             [
-                sx(frame.wrapping_add(0x40)),
+                sx(pos),
                 sx(halo.wrapping_add(HALO_TEXTURE)),
                 mode,
                 0,
@@ -832,9 +819,9 @@ pub fn halo_modifier_render(c: &mut Cpu, this_full: u64) -> R<()> {
                 0,
                 0,
             ],
-        )?;
-        Ok(())
-    })
+        )
+    })?;
+    Ok(())
 }
 
 // --- ParticleModifier_Save. --------------------------------------------------------------------

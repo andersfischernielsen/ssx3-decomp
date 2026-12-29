@@ -9,7 +9,7 @@
 //! the named field offsets below. Calls into code that is still register-level go by address
 //! through [`call_full`]/[`gcall`] (or the font draw vtable slot), preserving whole 64-bit
 //! argument lanes where the old bodies forwarded them; the varargs wrappers spill their argument
-//! save area into a scratch frame of the old `0x70` size below `sp` and lend it to one call.
+//! save area into lent guest memory (`scratch::lend`) and pass the callee a pointer into it.
 //!
 //! Floats: the FPU arithmetic (`mul_s`, `add_s`, `sub_s`, `div_s`, `abs_s` and the total-order
 //! compares) goes through [`FpuF32`] in the old operation order; the VU0 macro code of
@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -100,19 +101,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` (the old prologue/epilogue: restore on
-/// success, leave lowered when the body unwinds).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 #[inline]
 fn sx32(v: u32) -> i64 {
     v as i32 as i64
@@ -153,10 +141,10 @@ pub fn ps2_graphics_man_rotate_axis(c: &mut Cpu, this: u64, axis: u64, angle: Fp
     let axis_lo = axis as u32;
     let cur = c.lw(self_lo.wrapping_add(GM_CUR_MATRIX)) as u32;
 
-    // Old frame 0x90: Math_SinCos(&sin at sp+0x40, &cos at sp+0x44).
-    let (s, k) = with_frame(c, 0x90, |c, base| -> R<(FpuF32, FpuF32)> {
-        let sin_ptr = base.wrapping_add(0x40);
-        let cos_ptr = base.wrapping_add(0x44);
+    // Math_SinCos(&sin, &cos) into lent guest memory, read back once.
+    let (s, k) = lend(c, 0x10, |c, out| -> R<(FpuF32, FpuF32)> {
+        let sin_ptr = out;
+        let cos_ptr = out.wrapping_add(4);
         c.f[12] = angle.0;
         gcall(c, MATH_SIN_COS, [sin_ptr, cos_ptr])?;
         Ok((FpuF32(c.bus.read32(sin_ptr)), FpuF32(c.bus.read32(cos_ptr))))
@@ -679,9 +667,15 @@ pub fn font_find_line_break(
 
 // --- Font varargs forwarders (0x1dc990, 0x1dc9d0, 0x1dca40, 0x1dca80). --------------------------
 
-/// The GCC varargs save area layout of the font forwarders: a `0x70`-byte frame below `sp` with
-/// the six incoming integer registers `a2, a3, t0..t3` at `+0x40..+0x68`, the float varargs at
-/// `+0x34/+0x38/+0x3c`, and `a2` passed to the callee as the pointer to `+0x40`.
+/// The GCC varargs save area of the font forwarders, in lent guest memory: the six incoming
+/// integer registers `a2, a3, t0..t3` at `+0x10..+0x38` (the old frame's `+0x40..+0x68`), the
+/// float varargs just below them at `+0x04/+0x08/+0x0c` (the old `+0x34/+0x38/+0x3c`), and the
+/// callee's `ap` pointing at `+0x10`.
+const VARARGS_AREA: u32 = 0x40;
+/// The integer save area inside [`VARARGS_AREA`] (the callee's `ap`).
+const VARARGS_AP: u32 = 0x10;
+
+/// Spill the varargs into the lent save area and call `draw(a0, a1, ap, a3)`.
 fn draw_font_varargs(
     c: &mut Cpu,
     draw: u32,
@@ -697,17 +691,18 @@ fn draw_font_varargs(
     f16: FpuF32,
     f18: FpuF32,
 ) -> R<u64> {
-    with_frame(c, 0x70, |c, base| -> R<u64> {
-        c.sd(base.wrapping_add(0x40), a2);
-        let ap = sx(base.wrapping_add(0x40));
-        c.sd(base.wrapping_add(0x48), a3);
-        c.sd(base.wrapping_add(0x50), t0);
-        c.sd(base.wrapping_add(0x58), t1);
-        c.sd(base.wrapping_add(0x60), t2);
-        c.sd(base.wrapping_add(0x68), t3);
-        c.sw(base.wrapping_add(0x34), f14.0 as u64);
-        c.sw(base.wrapping_add(0x38), f16.0 as u64);
-        c.sw(base.wrapping_add(0x3c), f18.0 as u64);
+    lend(c, VARARGS_AREA, |c, area| -> R<u64> {
+        let base = area.wrapping_add(VARARGS_AP);
+        c.sd(base, a2);
+        let ap = sx(base);
+        c.sd(base.wrapping_add(0x08), a3);
+        c.sd(base.wrapping_add(0x10), t0);
+        c.sd(base.wrapping_add(0x18), t1);
+        c.sd(base.wrapping_add(0x20), t2);
+        c.sd(base.wrapping_add(0x28), t3);
+        c.sw(base.wrapping_sub(0x0c), f14.0 as u64);
+        c.sw(base.wrapping_sub(0x08), f16.0 as u64);
+        c.sw(base.wrapping_sub(0x04), f18.0 as u64);
         call_full(c, draw, [a0, a1, ap, a3, 0, 0, 0, 0])
     })
 }
@@ -830,20 +825,21 @@ pub fn font_draw_text_scaled_varargs(
     f18: FpuF32,
 ) -> R<u64> {
     let obj = a0 as u32;
-    with_frame(c, 0x70, |c, base| -> R<u64> {
-        c.sd(base.wrapping_add(0x40), a2);
-        let ap = sx(base.wrapping_add(0x40));
+    lend(c, VARARGS_AREA, |c, area| -> R<u64> {
+        let base = area.wrapping_add(VARARGS_AP);
+        c.sd(base, a2);
+        let ap = sx(base);
         let [base_scale_x, base_scale_y] =
             read_font(c, obj, |f| f.base_scale.map(FpuF32::from_f32));
         let f1 = base_scale_x * f14;
-        c.sd(base.wrapping_add(0x48), a3);
+        c.sd(base.wrapping_add(0x08), a3);
         let f0 = base_scale_y * f15;
-        c.sd(base.wrapping_add(0x50), t0);
-        c.sd(base.wrapping_add(0x58), t1);
-        c.sd(base.wrapping_add(0x60), t2);
-        c.sd(base.wrapping_add(0x68), t3);
-        c.sw(base.wrapping_add(0x38), f16.0 as u64);
-        c.sw(base.wrapping_add(0x3c), f18.0 as u64);
+        c.sd(base.wrapping_add(0x10), t0);
+        c.sd(base.wrapping_add(0x18), t1);
+        c.sd(base.wrapping_add(0x20), t2);
+        c.sd(base.wrapping_add(0x28), t3);
+        c.sw(base.wrapping_sub(0x08), f16.0 as u64);
+        c.sw(base.wrapping_sub(0x04), f18.0 as u64);
         with_font(c, obj, |f| f.scale = [f1.to_f32(), f0.to_f32()]);
         call_full(c, FONT_DRAW_TEXT_F, [a0, a1, ap, a3, 0, 0, 0, 0])?;
         let base_scale = read_font(c, obj, |f| f.base_scale);

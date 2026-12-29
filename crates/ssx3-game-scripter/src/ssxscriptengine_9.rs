@@ -13,7 +13,7 @@
 //! camera header getters get (`cScriptPlayerEntity`) and the script camera
 //! (`cScriptObjCamera`, the weight setter) are typed too, and so are the InSeq records the event
 //! frame points at: the world/music/speech event pairs (`EventEntry`) and the sound list's
-//! records (`ObjectEntry`), each read once per use. The event frame itself (a stack buffer the
+//! records (`ObjectEntry`), each read once per use. The event frame itself (a lent buffer the
 //! register-level `ScriptAudio_ReadFields` fills) and the custom tag bytes the records point at
 //! (loaded script data) stay guest. The audio system (`snd`) is a guest object with two "push
 //! systems" (`+0x0`, `+0x118` via a pointer) whose arrays the key event writes entry by entry;
@@ -29,8 +29,9 @@
 //! argument audit lists them).
 //!
 //! The game-event frame `ScriptAudio_ReadFields` fills (`tSSXFrameGameEvent`) is the first `0x28`
-//! bytes of a `0x50` byte guest stack buffer (the old frame's room below its first register
-//! save), with the two words the sound-bank getter fills at `+0x30` and `+0x34`.
+//! bytes of a `0x50` byte lent guest buffer (`scratch::lend`, the size of the old frame's room
+//! below its first register save), with the two words the sound-bank getter fills at `+0x30` and
+//! `+0x34`.
 //!
 //! Floats: `ScriptEngine_GetRiderPose` and the "start frame before `when`" test go through the
 //! PS2 float helpers (`FpuF32`: flushed denormals, saturation, `c.lt.s` order), as the old
@@ -50,6 +51,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio_base};
 use ssx3_game_base::inseq_state::{read_event_entry, read_object_entry, read_script_player_entity};
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{
     ScriptObjEvent, read_obj_event, script_engine, with_obj_event, with_script_obj_camera,
 };
@@ -88,17 +90,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
-}
-
-/// Run `f` with a guest stack buffer of `size` bytes below the caller's `sp` (and `sp` moved
-/// below it, so the callees' frames lie under it); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- Guest functions still called by address. ------------------------------------------------
@@ -759,7 +750,7 @@ pub fn script_audio_obj_apply(
     when: FpuF32,
     flags: u32,
 ) -> R<()> {
-    framed(c, INFO_SIZE, |c, info| {
+    lend(c, INFO_SIZE, |c, info| -> R<()> {
         gcall(c, READ_FIELDS, [obj, info])?;
         let be = gcall(c, GET_BE, NO_ARGS)?;
         let iface = gcall(c, GET_INTERFACE, [be, 0])?;

@@ -10,7 +10,7 @@
 //! for them; the float registers the old body left set for a callee (`f12`) are set where the
 //! old body set them (the idle look leaves the heading in `f12` for the later calls, as the
 //! generated body does). The vectors `Rider_Place` reads (the marker's position and direction)
-//! live in a scratch frame below `sp` of the size the old body's frame gave them (0x20).
+//! are lent guest memory (`scratch::lend`).
 //!
 //! Floats: FPU arithmetic (the heading from the velocity, the wrapped angle differences, the
 //! clock) goes through [`FpuF32`] in the old instruction order; the velocity scale of
@@ -31,11 +31,11 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{with_anim, with_sequence};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 use ssx3_game_base::view_man::view_camera;
 
@@ -158,9 +158,9 @@ const LOOK_PERCENT: u32 = 90;
 const LOOK_COOLDOWN_FRAMES: u32 = 600;
 /// The placement type `Rider_PlaceAtMarker` places with.
 const PLACE_TYPE: u32 = 5;
-/// The old frame of `Rider_PlaceAtMarker` (locals up to the saves at `sp+0x20`): the position
-/// (`sp+0`) and direction (`sp+0x10`) handed to `Rider_Place`.
-const PLACE_FRAME: u32 = 0x20;
+/// The lent memory of `Rider_PlaceAtMarker`: the position (`+0`) and direction (`+0x10`) handed
+/// to `Rider_Place`.
+const PLACE_LENT: u32 = 0x20;
 const FR_PLACE_POS: u32 = 0x00;
 const FR_PLACE_DIR: u32 = 0x10;
 
@@ -202,17 +202,6 @@ fn gp_word(c: &mut Cpu, off: u32) -> u32 {
 /// `vmulx.xyzw`: every lane times a scalar (the scalar's bits come from a GPR).
 fn vscale(a: V4, s: VuF32) -> V4 {
     [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Finish a function that made calls: put the caller's return address back (nothing if a callee
@@ -508,7 +497,7 @@ pub fn rider_place_at_marker(c: &mut Cpu, this: u32, id: u32, kind: u32) -> R<()
     gcall(c, SET_SUB_STATE, [this, 0])?;
     gcall(c, SET_MAIN_STATE, [this, 0])?;
     c.f[12] = 0;
-    framed(c, PLACE_FRAME, |c, buf| {
+    lend(c, PLACE_LENT, |c, buf| {
         for (i, w) in pos.iter().enumerate() {
             wr32(c, buf + FR_PLACE_POS + 4 * i as u32, *w);
         }
@@ -604,6 +593,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
 
     // Rider offsets the fixtures write raw (the layout the old body reads).

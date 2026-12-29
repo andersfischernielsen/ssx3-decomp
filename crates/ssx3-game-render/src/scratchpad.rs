@@ -5,7 +5,7 @@ use crate::call::{Flow, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0, V1};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -124,14 +124,12 @@ const MEMORY: u32 = 0x20;
 const LENGTH: u32 = 0x2c;
 const UPLOAD_GP: u32 = 0x2a94;
 
-/// Only the stack depth crosses a call. Keep the interrupted SP and PC
-/// when a callee unwinds.
-pub(crate) fn with_stack(c: &mut Cpu, size: u32, run: impl FnOnce(&mut Cpu) -> Flow) {
+/// Run a body that calls out (each call sets `ra`), then return to the
+/// caller unless a callee unwound. No guest stack: nothing the body or its
+/// callees read lives there.
+pub(crate) fn call_and_return(c: &mut Cpu, run: impl FnOnce(&mut Cpu) -> Flow) {
     let ra = abi::reg(c, RA);
-    let sp = abi::r32(c, SP);
-    abi::set_word(c, SP, sp.wrapping_sub(size));
     if run(c).is_ok() {
-        abi::set_word(c, SP, sp);
         abi::set_reg(c, RA, ra);
         abi::ret(c);
     }
@@ -184,9 +182,7 @@ fn begin(c: &mut Cpu, stream: u64, memory: u64, bytes: i64, flags: u32) -> Flow 
 
 fn a_begin(c: &mut Cpu) {
     let [stream, memory, bytes, flags] = [0, 1, 2, 3].map(|i| arg64(c, i));
-    with_stack(c, 0x40, |c| {
-        begin(c, stream, memory, bytes as i64, flags as u32)
-    });
+    call_and_return(c, |c| begin(c, stream, memory, bytes as i64, flags as u32));
 }
 
 /// Reserve a buffer without waiting and pass the wait flags to the upload.
@@ -204,7 +200,7 @@ fn begin_upload(c: &mut Cpu, stream: u64, memory: u64, bytes: u64, flags: u64) -
 
 fn a_begin_upload(c: &mut Cpu) {
     let [stream, memory, bytes, flags] = [0, 1, 2, 3].map(|i| arg64(c, i));
-    with_stack(c, 0x50, |c| begin_upload(c, stream, memory, bytes, flags));
+    call_and_return(c, |c| begin_upload(c, stream, memory, bytes, flags));
 }
 
 /// Finish a buffer. Empty blocks advance without a transfer. A download
@@ -251,7 +247,7 @@ fn end(c: &mut Cpu, stream: u64, bytes: u64, flags: u64) -> Flow {
 
 fn a_end(c: &mut Cpu) {
     let [stream, bytes, flags] = [0, 1, 2].map(|i| arg64(c, i));
-    with_stack(c, 0x40, |c| end(c, stream, bytes, flags));
+    call_and_return(c, |c| end(c, stream, bytes, flags));
 }
 
 /// Round the distance from the selected scratch buffer up to a quadword.
@@ -270,7 +266,7 @@ fn end_aligned(c: &mut Cpu, stream: u64, cursor: u32, flags: u64) -> Flow {
 
 fn a_end_aligned(c: &mut Cpu) {
     let [stream, cursor, flags] = [0, 1, 2].map(|i| arg64(c, i));
-    with_stack(c, 0x10, |c| end_aligned(c, stream, cursor as u32, flags));
+    call_and_return(c, |c| end_aligned(c, stream, cursor as u32, flags));
 }
 
 /// Advance the stream's read index using the signed remainder.
@@ -305,7 +301,7 @@ fn upload(c: &mut Cpu, source: u64, bytes: u32, flags: u64, buffer: Addr) -> Flo
 fn a_upload(c: &mut Cpu) {
     let buffer = Addr(abi::r32(c, GP)).off(UPLOAD_GP);
     let [source, bytes, flags] = [0, 1, 2].map(|i| arg64(c, i));
-    with_stack(c, 0x10, |c| upload(c, source, bytes as u32, flags, buffer));
+    call_and_return(c, |c| upload(c, source, bytes as u32, flags, buffer));
 }
 
 #[cfg(test)]
@@ -313,7 +309,7 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, GAME_GP, SP as STACK, fakes, fill, fresh};
     use ssx3_ee::s12;
-    use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
+    use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP};
     use ssx3_ps2::platform::machine_of;
     use std::ptr::addr_of_mut;
 
@@ -331,7 +327,12 @@ mod tests {
     const SOURCE: u64 = 0x1fe2_0123_0000_0000 | RAM as u64;
 
     fn journal(c: &mut Cpu) {
+        let stop = c.bus.read32(STOP);
         for (i, reg) in [V0, V1, SP].into_iter().enumerate() {
+            // `sp` after an unwind: the old body left its frame open, the typed one has none.
+            if reg == SP && stop != 0 {
+                continue;
+            }
             let value = abi::gpr128(c, reg);
             c.bus.write128(OUT + i as u32 * 16, value);
         }
@@ -339,11 +340,9 @@ mod tests {
         c.bus.write32(OUT + 52, c.f[0]);
         c.bus.write64(OUT + 56, c.lo[0]);
         c.bus.write64(OUT + 64, c.hi[0]);
-        let stop = c.bus.read32(STOP);
         if stop != 0 {
             assert_eq!(c.bus.read32(CALLS), stop);
             assert_eq!(c.pc, 0xdead_0000 + stop * 16);
-            assert_eq!(abi::r32(c, SP), STACK - c.bus.read32(DEPTH));
         }
     }
 
@@ -356,7 +355,14 @@ mod tests {
         c.bus.write32(at, target);
         c.bus.write32(at + 4, c.f[0]);
         for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
-            c.bus.write64(at + 8 + i as u32 * 8, c.g[reg][0]);
+            let value = if reg == SP {
+                // At or below the fixture's `sp` (the old body's frame, or none): one token.
+                assert!(abi::r32(c, SP) <= STACK);
+                0
+            } else {
+                c.g[reg][0]
+            };
+            c.bus.write64(at + 8 + i as u32 * 8, value);
         }
         for i in 0..8 {
             let value = arg64(c, i);

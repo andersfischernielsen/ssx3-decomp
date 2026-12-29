@@ -16,8 +16,8 @@
 //! methods) stay `gcall` / `gvcall` by address; the float and `t0` arguments of those calls are set
 //! where the old body set them.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames and saved registers (a scratch frame
-//! only where a callee reads a buffer, at the old body's offsets), the argument registers the old
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers (lent guest memory,
+//! [`ssx3_game_base::scratch::lend`], only where a callee reads a buffer), the argument registers the old
 //! bodies left stale, the VU0 registers the vector code used as scratch, the `LO` / `HI` of the
 //! index multiplies and the float register the weather getters leave beside their result. The
 //! final `vel.x < 0 && 0 <= vel.x` check of `RiderBase_UpdateCheatCode` cannot be true and is not
@@ -29,7 +29,6 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneMatrix, MODEL_SKEL, skel_matrix};
 use ssx3_game_base::camera_target::target_rider;
@@ -40,6 +39,7 @@ use ssx3_game_base::race::rider_handler::{
 };
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::{current_view, view_camera, view_count};
@@ -186,17 +186,6 @@ fn copy_bytes<const N: usize>(c: &mut Cpu, from: u32, to: u32) {
 /// Copy one render state entry.
 fn copy_state(c: &mut Cpu, from: u32, to: u32) {
     copy_bytes::<0x14>(c, from, to);
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- WorldPainter getters. -----------------------------------------------------------------------
@@ -863,8 +852,8 @@ pub fn anger_render(c: &mut Cpu, this: u32) -> R<()> {
         FpuF32(tint[2]),
         FpuF32(tint[3]),
     );
-    framed(c, 0x1a0, |c, buf| {
-        let verts = buf.wrapping_add(0x80);
+    // Real boundary: the four vertices are lent to the draw.
+    lend(c, 4 * VERTEX_SIZE, |c, verts| {
         let one = FpuF32::ONE.0;
         let corners = [
             ([0, one, one], vsub(top, side)),
@@ -956,8 +945,8 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
     let ints = colour_ints(tint[0], g, b, a);
     // The quads at the head and at `near` have no red.
     let dark = colour_ints(FpuF32::ZERO, g, b, a);
-    framed(c, 0x250, |c, buf| {
-        let verts = buf.wrapping_add(0x80);
+    // Real boundary: the eight vertices are lent to the draw.
+    lend(c, 8 * VERTEX_SIZE, |c, verts| {
         let one = FpuF32::ONE.0;
         let corners = [
             ([0, one, one], dark, vsub(head, side)),
@@ -1133,7 +1122,8 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
         let pos = vadd(board_pos, vscale(normal, VuF32(0x4120_0000)));
         let view = read_rider(c, rider, |r| r.surface_type) as u32;
         c.g[T0][0] = 1;
-        framed(c, 0x70, |c, buf| {
+        // Real boundary: the burst reads the position through `a1`.
+        lend(c, 0x10, |c, buf| {
             put_vec(c, buf, pos);
             c.lend_span(this, SPRAY_LEN, |c| {
                 gcall(c, SPRAY_BURST, [this, buf, velocity, view])
@@ -1249,6 +1239,7 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::vbase::VbPtr;

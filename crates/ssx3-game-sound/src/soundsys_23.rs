@@ -21,7 +21,7 @@
 //! `SSXAudioSystem_LoadTriggerBank` (0x29b818) is native: the bank path is formatted by the
 //! owned `sprintf` (`ssx3_game_sys::printf::sprintf_guest_format`, `"%s%s%s%s"` over the guest
 //! strings `data/`, `sys+0x587c`, `name` and `.bnk`) into a Rust byte vector; only the single
-//! `SndBankMan_LoadBankAsync` (0x28bd10) call gets a `with_stack` buffer that typed code filled
+//! `SndBankMan_LoadBankAsync` (0x28bd10) call is lent a guest buffer that typed code filled
 //! (the accepted bridge). No legacy callee writes that scratch and no typed code reads it back.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, the `v0`/`v1`
@@ -33,10 +33,11 @@ use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::soundsys_20::{mgr_word, opts_word, set_mgr_word};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -340,18 +341,6 @@ pub fn ssx_audio_system_on_rider_reset(c: &mut Cpu, self_: u32, rider: u64) -> R
 
 // --- SSXAudioSystem_LoadTriggerBank. -----------------------------------------------------------
 
-/// Run `f` with a scratch frame of `bytes` bytes below `sp`; restore `sp` only when `f` succeeded.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// `int SSXAudioSystem_LoadTriggerBank(SSXAudioSystem* sys, const char* name, int* rec)`
 /// (0x29b818): set `*rec = 3`; compare `name` with the current bank name at `sys+0x5838`; when
 /// it differs and the old record's status is 0 or 1, clear the name byte and unload the old
@@ -362,7 +351,7 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// -1.
 ///
 /// The path is an owned byte vector (the owned `sprintf`); the one `LoadBankAsync` call is lent
-/// a typed-filled, NUL-terminated copy (at least the old 0x110-byte frame).
+/// a typed-filled, NUL-terminated copy (`scratch::lend`).
 pub fn ssx_audio_system_load_trigger_bank(c: &mut Cpu, sys: u32, name: u32, rec: u32) -> R<u32> {
     wr32(c, rec, TRIGGER_BANK);
     load_trigger_bank_core(c, sys, name)
@@ -421,8 +410,9 @@ pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
             Arg::GuestStr(BNK_SUFFIX),
         ],
     );
-    let size = (path.len() as u32).wrapping_add(0x11).max(0x110);
-    with_stack(c, size, |c, buf| {
+    // The NUL-terminated path, lent to `LoadBankAsync` (at least the 0x100 bytes it is told).
+    let size = (path.len() as u32).wrapping_add(1).max(0x100);
+    scratch::lend(c, size, |c, buf| -> R<()> {
         for (i, b) in path.iter().enumerate() {
             c.sb(buf.wrapping_add(i as u32), *b as u64);
         }
@@ -581,6 +571,7 @@ mod tests {
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
+    use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x2440;
     const MAGIC: u32 = 0x5e20_0035;

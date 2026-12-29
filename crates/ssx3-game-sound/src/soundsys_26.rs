@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -163,18 +164,6 @@ fn call_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`; restore `sp` only on success.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- CrowdAudio_AddSource. ---------------------------------------------------------------------
 
 /// `int CrowdAudio_AddSource(CrowdAudio* self, void* source)` (0x002a7678): when the voice base
@@ -274,7 +263,9 @@ pub fn crowd_audio_stop_all(c: &mut Cpu, this: u32) -> R<u64> {
 /// buffer via `operator_new`, points its field at `self + 0x10` and stores the singleton at
 /// `gp + 0x654`; returns `self`.
 pub fn midi_banks_ctor(c: &mut Cpu, s0: u64, s3: u64, s2: u64, s1: u64) -> R<u64> {
-    with_stack(c, 0xb0, |c, frame| {
+    // The not-in-charge vtable copies live in this frame and their addresses stay in the
+    // objects' vtable words: the whole old frame is lent, at its old size and offsets.
+    scratch::lend(c, 0xb0, |c, frame| -> R<u64> {
         let this = s0 as u32;
         if s3 != 0 {
             let v1 = sx(this.wrapping_add(0x14));

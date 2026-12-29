@@ -24,10 +24,11 @@
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_guest_format};
 
@@ -119,19 +120,6 @@ fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -
 /// A virtual call on a UI widget (the vtable pointer sits at `+8`).
 fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
     vcall(c, widget, VTABLE, slot, args)
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's buffer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// Eight bytes at `address` as `ldl`/`ldr` (an unaligned doubleword) read them.
@@ -1178,7 +1166,7 @@ value_adapter!(
 /// definition is of kind 4, sets the name text (the sender's, or "<name> <number>" through
 /// `sprintf`), the sender, the subject and the body.
 pub fn view_popup_show_message(c: &mut Cpu, this: u64) -> R<u64> {
-    with_stack(c, 0x80, |c, buffer| {
+    lend(c, 0x80, |c, buffer| -> R<u64> {
         let buffer = sx(buffer);
         let id = rd(c, this, vp::MESSAGE);
         let record = message_record(id);
@@ -1631,7 +1619,7 @@ pub fn final_standings_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3:
     } else {
         (true, true)
     };
-    with_stack(c, 0x90, |c, buffer| {
+    lend(c, 0x90, |c, buffer| -> R<()> {
         let buffer = sx(buffer);
         if first {
             standings_rank_lines(c, this, race, 0, buffer)?;
@@ -1946,7 +1934,7 @@ fn fs_widen(bytes: &[u8]) -> Vec<u16> {
 
 /// A narrow text lent to one register-level callee (NUL-terminated, below `sp`).
 fn fs_with_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> R<T>) -> R<T> {
-    with_stack(c, text.len() as u32 + 1, |c, buffer| {
+    lend(c, text.len() as u32 + 1, |c, buffer| {
         for (k, &byte) in text.iter().enumerate() {
             c.sb(buffer.wrapping_add(k as u32), byte as u64);
         }
@@ -1957,7 +1945,7 @@ fn fs_with_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> R<
 
 /// A UTF-16 text lent to one register-level callee (NUL-terminated, below `sp`).
 fn fs_with_wide<T>(c: &mut Cpu, text: &[u16], f: impl FnOnce(&mut Cpu, u64) -> R<T>) -> R<T> {
-    with_stack(c, 2 * text.len() as u32 + 2, |c, buffer| {
+    lend(c, 2 * text.len() as u32 + 2, |c, buffer| {
         for (k, &unit) in text.iter().enumerate() {
             c.sh(buffer.wrapping_add(2 * k as u32), unit as u64);
         }

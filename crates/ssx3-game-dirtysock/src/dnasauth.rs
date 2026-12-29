@@ -6,17 +6,16 @@
 //! offsets below. Calls to every other function stay `call_full`/`gcall` by address so the call
 //! logs match the generated twins' (same-unit calls included).
 //!
-//! `DNASAuth_RunBlocking` keeps the old `0x20` resumable frame (`ra` at `+0`, `s0` at `+0x10`)
-//! and its two back-edge heads (`0x2560f8`, `0x256138`): the adapter accepts those resumes with
-//! `this` spilled in `s0` and the frame still open, as the old twin does; the loop state itself
-//! is Rust locals.
+//! `DNASAuth_RunBlocking` keeps its state in Rust locals and no stack frame: nothing resumes
+//! its loops at their back-edge heads (`0x2560f8`, `0x256138`) any more (under the frame driver
+//! an event never unwinds; outside it an unwind ends the run), so those PCs halt with a message.
 //!
 //! `DNASAuth_UpdateLoadConfig` reads the 4-byte XOR key from `0x4a2ee8` once into a Rust array
 //! (the old body copied it to `sp+0` through `lwl`/`lwr` + `swl`/`swr`), and reloads the count
 //! word after each buffer byte store because the buffer can alias it.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and register saves
-//! (apart from the resumable loop frame and the callee-saved `s0` compatibility value), event
+//! (including the old resumable loop frame and its callee-saved `s0` spill), event
 //! back-edge delivery timing (native code charges no cycles, so the event checks remain but are
 //! not triggered by the 60 Hz boundary fixtures), and stale argument lanes for callees that do
 //! not read them. Kernel services: none.
@@ -123,18 +122,10 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// The old `DNASAuth_RunBlocking` frame: `sp -= 0x20`.
-const RUN_FRAME: u32 = 0x20;
 const RUN_ENTRY: u32 = 0x0025_60b0;
 const RUN_END: u32 = 0x0025_6188;
 const RUN_UPDATE_A_HEAD: u32 = 0x0025_60f8;
 const RUN_UPDATE_B_HEAD: u32 = 0x0025_6138;
-
-fn open_frame(c: &mut Cpu, size: u32) -> u32 {
-    let frame = (c.g[SP][0] as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    frame
-}
 
 // --- Units. ------------------------------------------------------------------------------------
 
@@ -441,106 +432,57 @@ pub fn dnas_auth_update_auth(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- DNASAuth_RunBlocking. ---------------------------------------------------------------------
 
-fn dnas_run_finish(c: &mut Cpu, frame: u32) {
-    c.lq(S0, frame.wrapping_add(0x10));
-    let ra = c.ld(frame);
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(RUN_FRAME));
-    c.pc = ra as u32;
-}
-
-/// The first loop body (`0x2560f8`): update, two service calls, then check `state < 3` at
-/// `0x256114` with the back-edge event check at the loop head. `at_body` resumes directly at
-/// the body after an event unwind.
-fn dnas_run_update_a(c: &mut Cpu, this: u64, at_body: bool) -> R<()> {
-    let mut at_body = at_body;
-    loop {
-        if !at_body {
-            if !((c.lw(this as u32) as i64) < 3) {
-                break;
-            }
-            c.g[S0][0] = this;
-            if back_edge_unwinds(c, RUN_UPDATE_A_HEAD) {
-                return Err(Unwound);
-            }
+/// The first loop (`0x2560f8`): update, two service calls, while `state < 3`, with the
+/// back-edge event check at the loop head.
+fn dnas_run_update_a(c: &mut Cpu, this: u64) -> R<()> {
+    while (c.lw(this as u32) as i64) < 3 {
+        if back_edge_unwinds(c, RUN_UPDATE_A_HEAD) {
+            return Err(Unwound);
         }
-        at_body = false;
-        let _ = call_full(c, DNAS_UPDATE, [this, 0, 0, 0, 0, 0, 0, 0])?;
-        let _ = call_full(c, CALL_3E5928, [0; 8])?;
-        let _ = call_full(c, CALL_3E52B0, [1, 0, 0, 0, 0, 0, 0, 0])?;
+        dnas_run_step(c, this)?;
     }
     Ok(())
 }
 
-/// The second loop body (`0x256138`): update, two service calls, then check `state != 5` at
-/// `0x256154` with the back-edge event check at the loop head.
-fn dnas_run_update_b(c: &mut Cpu, this: u64, at_body: bool) -> R<()> {
-    let mut at_body = at_body;
-    loop {
-        if !at_body {
-            let state = c.lw(this as u32);
-            if (state ^ 5) == 0 {
-                break;
-            }
-            c.g[S0][0] = this;
-            if back_edge_unwinds(c, RUN_UPDATE_B_HEAD) {
-                return Err(Unwound);
-            }
+/// The second loop (`0x256138`): update, two service calls, while `state != 5`, with the
+/// back-edge event check at the loop head.
+fn dnas_run_update_b(c: &mut Cpu, this: u64) -> R<()> {
+    while c.lw(this as u32) != 5 {
+        if back_edge_unwinds(c, RUN_UPDATE_B_HEAD) {
+            return Err(Unwound);
         }
-        at_body = false;
-        let _ = call_full(c, DNAS_UPDATE, [this, 0, 0, 0, 0, 0, 0, 0])?;
-        let _ = call_full(c, CALL_3E5928, [0; 8])?;
-        let _ = call_full(c, CALL_3E52B0, [1, 0, 0, 0, 0, 0, 0, 0])?;
+        dnas_run_step(c, this)?;
     }
     Ok(())
 }
 
-fn dnas_run_tail(c: &mut Cpu, this: u64, frame: u32) -> R<()> {
-    let _ = call_full(c, DNAS_FREE_BUFFERS, [this, 0, 0, 0, 0, 0, 0, 0])?;
-    if this != 0 {
-        let _ = call_full(c, DNAS_DTOR, [this, 3, 0, 0, 0, 0, 0, 0])?;
-    }
-    dnas_run_finish(c, frame);
+/// One loop body: `DNASAuth_Update(this)` and the two service calls.
+fn dnas_run_step(c: &mut Cpu, this: u64) -> R<()> {
+    let _ = call_full(c, DNAS_UPDATE, [this, 0, 0, 0, 0, 0, 0, 0])?;
+    let _ = call_full(c, CALL_3E5928, [0; 8])?;
+    let _ = call_full(c, CALL_3E52B0, [1, 0, 0, 0, 0, 0, 0, 0])?;
     Ok(())
 }
 
 /// `void DNASAuth_RunBlocking()` (0x2560b0): create and start the auth object, loop it until
 /// state 3 (`UpdateLoadOverlay` -> `UpdateLoadConfig`), `BeginAuth`, loop until state 5
-/// (`UpdateAuth`), free the buffers, destroy the object if set, restore frame and return.
+/// (`UpdateAuth`), free the buffers and destroy the object if set.
 pub fn dnas_auth_run_blocking(c: &mut Cpu) -> R<()> {
-    let frame = open_frame(c, RUN_FRAME);
-    let ra = c.g[RA][0];
-    c.sq(S0, frame.wrapping_add(0x10));
-    c.sd(frame, ra);
     let obj = call_full(
         c,
         OPERATOR_NEW_317D70,
         [0xa50, 0x004a_2ec8, 0x2000_0000, 0, 0, 0, 0, 0],
     )?;
     let this = call_full(c, FE_STATE_AUTH_DNAS_CTOR, [obj, 0, 0, 0, 0, 0, 0, 0])?;
-    c.g[S0][0] = this;
     let _ = call_full(c, DNAS_START, [this, 0, 0, 0, 0, 0, 0, 0])?;
-    dnas_run_update_a(c, this, false)?;
+    dnas_run_update_a(c, this)?;
     let _ = call_full(c, DNAS_BEGIN_AUTH, [this, 0, 0, 0, 0, 0, 0, 0])?;
-    dnas_run_update_b(c, this, false)?;
-    dnas_run_tail(c, this, frame)
-}
-
-fn dnas_auth_run_resume(c: &mut Cpu) -> R<()> {
-    let frame = c.g[SP][0] as u32;
-    let this = c.g[S0][0];
-    match c.pc {
-        RUN_UPDATE_A_HEAD => {
-            dnas_run_update_a(c, this, true)?;
-            let _ = call_full(c, DNAS_BEGIN_AUTH, [this, 0, 0, 0, 0, 0, 0, 0])?;
-            dnas_run_update_b(c, this, false)?;
-        }
-        RUN_UPDATE_B_HEAD => {
-            dnas_run_update_b(c, this, true)?;
-        }
-        _ => {}
+    dnas_run_update_b(c, this)?;
+    let _ = call_full(c, DNAS_FREE_BUFFERS, [this, 0, 0, 0, 0, 0, 0, 0])?;
+    if this != 0 {
+        let _ = call_full(c, DNAS_DTOR, [this, 3, 0, 0, 0, 0, 0, 0])?;
     }
-    dnas_run_tail(c, this, frame)
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -562,11 +504,15 @@ fn a_dnas_auth_run_blocking(c: &mut Cpu) {
     let pc = c.pc;
     match pc {
         RUN_ENTRY => {
-            let _ = dnas_auth_run_blocking(c);
+            let ra = c.g[RA][0];
+            let r = dnas_auth_run_blocking(c);
+            done_void(c, ra, r);
         }
-        RUN_UPDATE_A_HEAD | RUN_UPDATE_B_HEAD => {
-            let _ = dnas_auth_run_resume(c);
-        }
+        RUN_UPDATE_A_HEAD | RUN_UPDATE_B_HEAD => (c.hooks.fatal)(
+            c,
+            pc,
+            "DNASAuth_RunBlocking: resumed at a loop head (nothing resumes a loop now)",
+        ),
         _ => c.jump_out(pc, RUN_ENTRY, RUN_END),
     }
 }

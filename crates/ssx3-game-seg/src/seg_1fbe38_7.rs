@@ -9,11 +9,11 @@
 //! reached through the named offsets below. Calls into code that is still register-level stay
 //! `gcall`/`call_full` by address with whole 64-bit argument lanes (same-unit calls included), so
 //! the call logs match the generated bodies'. The parameter record is a Rust `Vec<u32>` read
-//! directly from the static template; `MEM_copy` is still called with the old frame's `frame+0x10`
-//! scratch destination for the call log (and real guest side effect), but the typed body does not
-//! read the copied scratch back. A Rust-filled record is written into that same scratch only when a
-//! legacy callee receives its pointer (the move-node adds, the rail attach/constructor, and the
-//! parent offset array).
+//! directly from the static template; `MEM_copy` is still called with a lent guest buffer of the
+//! copy's size (`scratch::lend`) as its destination for the call log (and real guest side effect),
+//! but the typed body does not read the copied scratch back. A Rust-filled record is written into
+//! that same buffer only when a legacy callee receives its pointer (the move-node adds and the rail
+//! attach/constructor); the parent offset vector gets its own lent 16-byte buffer for the one call.
 //!
 //! Floats: the argument loop's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`) and
 //! the spring rail's torque-scale multiply uses [`FpuF32`] (`mul.s`), both matching the old bits.
@@ -34,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::wscript_inst;
 
@@ -127,19 +128,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` returns normally and
-/// left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -181,7 +169,7 @@ fn copy_template(c: &mut Cpu, tpl: u32, words: usize) -> Vec<u32> {
     rec
 }
 
-/// Store a Rust record into the guest stack scratch a legacy callee reads through its pointer.
+/// Store a Rust record into the lent guest buffer a legacy callee reads through its pointer.
 fn write_record(c: &mut Cpu, dst: u32, rec: &[u32]) {
     for (i, &w) in rec.iter().enumerate() {
         c.sw(dst.wrapping_add((i as u32) * 4), w as u64);
@@ -271,40 +259,40 @@ pub fn wscript_fn_add_parent_modifier(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x90, |c, frame| {
-        if rd32(c, gp.wrapping_add(PARENT_INIT_FLAG)) == 0 {
-            c.sw(PARENT_TEMPLATE, 0xffff_ffff);
-            c.sw(PARENT_TEMPLATE.wrapping_add(4), 0xffff_ffff);
-            c.sw(PARENT_TEMPLATE.wrapping_add(8), 0);
-            c.sw(PARENT_TEMPLATE.wrapping_add(0x0c), 0);
-            c.sw(PARENT_TEMPLATE.wrapping_add(0x10), 0);
-            c.sw(PARENT_TEMPLATE.wrapping_add(0x14), 0);
-            c.sw(gp.wrapping_add(PARENT_INIT_FLAG), 1);
-        }
-        let mut rec = copy_template(c, PARENT_TEMPLATE, 7);
-        let buf_ptr = frame.wrapping_add(0x10);
-        gcall(c, MEM_COPY, [buf_ptr, PARENT_TEMPLATE, 0x1c])?;
-        fill_record(c, &mut rec, count, params, PARENT_TYPES, PARENT_FILL_HEAD)?;
+    if rd32(c, gp.wrapping_add(PARENT_INIT_FLAG)) == 0 {
+        c.sw(PARENT_TEMPLATE, 0xffff_ffff);
+        c.sw(PARENT_TEMPLATE.wrapping_add(4), 0xffff_ffff);
+        c.sw(PARENT_TEMPLATE.wrapping_add(8), 0);
+        c.sw(PARENT_TEMPLATE.wrapping_add(0x0c), 0);
+        c.sw(PARENT_TEMPLATE.wrapping_add(0x10), 0);
+        c.sw(PARENT_TEMPLATE.wrapping_add(0x14), 0);
+        c.sw(gp.wrapping_add(PARENT_INIT_FLAG), 1);
+    }
+    let mut rec = copy_template(c, PARENT_TEMPLATE, 7);
+    lend(c, 0x1c, |c, buf_ptr| {
+        gcall(c, MEM_COPY, [buf_ptr, PARENT_TEMPLATE, 0x1c])
+    })?;
+    fill_record(c, &mut rec, count, params, PARENT_TYPES, PARENT_FILL_HEAD)?;
 
-        // Child instance (id word 0); a missing instance is not checked before reading its node
-        // (`lw 0xc`), matching the old body.
-        let child_inst = lookup_instance(c, rec[0]);
-        let parent_id = rec[1];
-        if parent_id != 0xffff_ffff {
-            let parent_inst = lookup_instance(c, parent_id);
-            let parent_node = if parent_inst == 0 {
-                0
-            } else {
-                rd32(c, parent_inst.wrapping_add(INSTANCE_ACTIVE_NODE))
-            };
-            if parent_node != 0 {
-                let is_dead = call_vslot(c, parent_node, VT_IS_TYPE, Some(ATYPE_DEAD as u64))?;
-                if is_dead == 0 {
-                    let child_node = rd32(c, child_inst.wrapping_add(INSTANCE_ACTIVE_NODE));
-                    if child_node != 0 {
-                        let movable = call_vslot(c, child_node, VT_IS_MOVE_NODE, None)?;
-                        if movable != 0 {
-                            let off_ptr = frame.wrapping_add(0x30);
+    // Child instance (id word 0); a missing instance is not checked before reading its node
+    // (`lw 0xc`), matching the old body.
+    let child_inst = lookup_instance(c, rec[0]);
+    let parent_id = rec[1];
+    if parent_id != 0xffff_ffff {
+        let parent_inst = lookup_instance(c, parent_id);
+        let parent_node = if parent_inst == 0 {
+            0
+        } else {
+            rd32(c, parent_inst.wrapping_add(INSTANCE_ACTIVE_NODE))
+        };
+        if parent_node != 0 {
+            let is_dead = call_vslot(c, parent_node, VT_IS_TYPE, Some(ATYPE_DEAD as u64))?;
+            if is_dead == 0 {
+                let child_node = rd32(c, child_inst.wrapping_add(INSTANCE_ACTIVE_NODE));
+                if child_node != 0 {
+                    let movable = call_vslot(c, child_node, VT_IS_MOVE_NODE, None)?;
+                    if movable != 0 {
+                        lend(c, 0x10, |c, off_ptr| {
                             c.sw(off_ptr, rec[3] as u64);
                             c.sw(off_ptr.wrapping_add(4), rec[4] as u64);
                             c.sw(off_ptr.wrapping_add(8), rec[5] as u64);
@@ -323,21 +311,20 @@ pub fn wscript_fn_add_parent_modifier(
                                     0,
                                     0,
                                 ],
-                            )?;
-                        }
+                            )
+                        })?;
                     }
                 }
             }
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_AddTexFlipModifier (0x002fe4a8) and AddBoostModifier (0x002fe668). -------------
 
 struct ModSite {
-    frame: u32,
     flag_gp: u32,
     template: u32,
     copy_len: u32,
@@ -349,7 +336,6 @@ struct ModSite {
 }
 
 const TEX_SITE: ModSite = ModSite {
-    frame: 0x80,
     flag_gp: TEX_INIT_FLAG,
     template: TEX_TEMPLATE,
     copy_len: 0x18,
@@ -361,7 +347,6 @@ const TEX_SITE: ModSite = ModSite {
 };
 
 const BOOST_SITE: ModSite = ModSite {
-    frame: 0x90,
     flag_gp: BOOST_INIT_FLAG,
     template: BOOST_TEMPLATE,
     copy_len: 0x24,
@@ -378,7 +363,7 @@ const BOOST_SITE: ModSite = ModSite {
 fn wsm_add_modifier(c: &mut Cpu, site: &ModSite, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, site.frame, |c, frame| {
+    lend(c, site.copy_len, |c, buf_ptr| {
         if rd32(c, gp.wrapping_add(site.flag_gp)) == 0 {
             let t = site.template;
             if site.boost {
@@ -401,7 +386,6 @@ fn wsm_add_modifier(c: &mut Cpu, site: &ModSite, out_full: u64, count: u64, para
             c.sw(gp.wrapping_add(site.flag_gp), 1);
         }
         let mut rec = copy_template(c, site.template, site.words);
-        let buf_ptr = frame.wrapping_add(0x10);
         gcall(c, MEM_COPY, [buf_ptr, site.template, site.copy_len])?;
         fill_record(c, &mut rec, count, params, site.types, site.fill_head)?;
         let inst = lookup_instance(c, rec[0]);
@@ -485,7 +469,7 @@ fn wsc_rail_factory(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0xd0, |c, frame| {
+    lend(c, 0x58, |c, buf_ptr| {
         if rd32(c, gp.wrapping_add(site.flag_gp)) == 0 {
             let t = site.template;
             for i in 0..17u32 {
@@ -498,7 +482,6 @@ fn wsc_rail_factory(
             c.sw(gp.wrapping_add(site.flag_gp), 1);
         }
         let mut rec = copy_template(c, site.template, 22);
-        let buf_ptr = frame.wrapping_add(0x10);
         gcall(c, MEM_COPY, [buf_ptr, site.template, 0x58])?;
         fill_record(c, &mut rec, count, params, site.types, site.fill_head)?;
         let inst = lookup_instance(c, rec[0]);

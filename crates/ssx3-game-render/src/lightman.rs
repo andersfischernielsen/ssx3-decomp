@@ -6,7 +6,7 @@
 
 use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
@@ -313,39 +313,29 @@ pub fn vfx_plants_get_sway_matrix(c: &mut Cpu, pos: u64) -> u32 {
 // --- SprStream_SetMode (0x0038f300). ----------------------------------------------------------
 
 /// The `0x38f3e8` buffer-fill loop of `SprStream_SetMode`: writes
-/// `0x70000000 + (i * stride << 4)` and clears the per-entry words until `i == count`. The old
-/// registers are published before an unwinding event so the loop can resume at `0x38f3e8`.
-fn spr_stream_buffer_loop(
-    c: &mut Cpu,
-    self_full: u64,
-    base: u64,
-    a0: &mut u64,
-    v1: &mut u32,
-) -> R<()> {
+/// `0x70000000 + (i * stride << 4)` and clears the per-entry words until `i == count`. A plain
+/// loop: a due event is delivered at the old back edge and the loop carries on.
+fn spr_stream_buffer_loop(c: &mut Cpu, self_full: u64) {
+    let this = self_full as u32;
+    let base = SPR_BUFFER_BASE;
+    let mut a0 = 0u32;
+    let mut v1 = this.wrapping_add(STREAM_SIZES);
     loop {
-        let this = self_full as u32;
         let stride = lw64(c, this.wrapping_add(STREAM_STRIDE)) as u32;
-        c.sw((*v1).wrapping_sub(0xc), 0);
-        let product = sx(stride.wrapping_mul(*a0 as u32));
-        c.sw(*v1, 0);
-        let next = sx((*a0 as u32).wrapping_add(1));
-        let val = sx((product as u32).wrapping_shl(4).wrapping_add(base as u32));
-        c.sw((*v1).wrapping_sub(0x18), val);
-        let more = (next as i64) < (lw64(c, this.wrapping_add(STREAM_COUNT)) as i64);
-        let next_v1 = sx((*v1).wrapping_add(4));
-        *a0 = next;
-        *v1 = next_v1 as u32;
+        c.sw(v1.wrapping_sub(0xc), 0);
+        let product = stride.wrapping_mul(a0);
+        c.sw(v1, 0);
+        let next = a0.wrapping_add(1);
+        let val = sx(product.wrapping_shl(4).wrapping_add(base));
+        c.sw(v1.wrapping_sub(0x18), val);
+        let more = (next as i32 as i64) < (lw64(c, this.wrapping_add(STREAM_COUNT)) as i64);
+        a0 = next;
+        v1 = v1.wrapping_add(4);
         if !more {
-            return Ok(());
+            return;
         }
         if event_due(c) {
-            c.g[A0][0] = *a0;
-            c.g[A1][0] = base;
-            c.g[A2][0] = self_full;
-            c.g[V1][0] = sx(*v1);
-            if back_edge_unwinds(c, SPR_STREAM_LOOP_HEAD) {
-                return Err(Unwound);
-            }
+            deliver_event_here(c, SPR_STREAM_LOOP_HEAD);
         }
     }
 }
@@ -370,7 +360,9 @@ fn spr_stream_finish(c: &mut Cpu, self_full: u64) -> R<()> {
     Ok(())
 }
 
-fn spr_stream_set_mode_inner(c: &mut Cpu, self_full: u64, mode_full: u64) -> R<()> {
+/// `void SprStream_SetMode(SprStream* self, int mode)` (0x0038f300): set the ring-buffer mode,
+/// element count/stride and the buffer addresses, then flush the scratchpad DMA.
+pub fn spr_stream_set_mode(c: &mut Cpu, self_full: u64, mode_full: u64) -> R<()> {
     let this = self_full as u32;
     if lw64(c, this.wrapping_add(STREAM_MODE)) == mode_full {
         return Ok(());
@@ -418,43 +410,9 @@ fn spr_stream_set_mode_inner(c: &mut Cpu, self_full: u64, mode_full: u64) -> R<(
         c.sw(this.wrapping_add(STREAM_STRIDE), stride as u64);
     }
     if (lw64(c, this.wrapping_add(STREAM_COUNT)) as i64) > 0 {
-        let mut a0 = 0u64;
-        let mut v1 = sx(this.wrapping_add(STREAM_SIZES)) as u32;
-        spr_stream_buffer_loop(c, self_full, SPR_BUFFER_BASE as u64, &mut a0, &mut v1)?;
+        spr_stream_buffer_loop(c, self_full);
     }
     spr_stream_finish(c, self_full)
-}
-
-/// `void SprStream_SetMode(SprStream* self, int mode)` (0x0038f300): set the ring-buffer mode,
-/// element count/stride and the buffer addresses, then flush the scratchpad DMA.
-pub fn spr_stream_set_mode(c: &mut Cpu, self_full: u64, mode_full: u64) -> R<()> {
-    let entry_sp = c.g[SP][0];
-    let frame = sx((entry_sp as u32).wrapping_sub(0x10));
-    c.g[SP][0] = frame;
-    c.sd(frame as u32, c.g[RA][0]);
-    let r = spr_stream_set_mode_inner(c, self_full, mode_full);
-    if r.is_ok() {
-        let ra = c.ld(frame as u32);
-        c.g[RA][0] = ra;
-        c.g[SP][0] = sx((frame as u32).wrapping_add(0x10));
-    }
-    r
-}
-
-fn spr_stream_set_mode_resume(c: &mut Cpu) -> R<()> {
-    let frame = c.g[SP][0] as u32;
-    let self_full = c.g[A2][0];
-    let base = c.g[A1][0];
-    let mut a0 = c.g[A0][0];
-    let mut v1 = c.g[V1][0] as u32;
-    let r = spr_stream_buffer_loop(c, self_full, base, &mut a0, &mut v1)
-        .and_then(|_| spr_stream_finish(c, self_full));
-    if r.is_ok() {
-        let ra = c.ld(frame);
-        c.g[RA][0] = ra;
-        c.g[SP][0] = sx(frame.wrapping_add(0x10));
-    }
-    r
 }
 
 // --- SprStream_Download (0x0038f738). ---------------------------------------------------------
@@ -928,20 +886,14 @@ fn a_vfx_plants_get_sway_matrix(c: &mut Cpu) {
 }
 
 fn a_spr_stream_set_mode(c: &mut Cpu) {
-    if c.pc == SPR_STREAM_LOOP_HEAD {
-        if spr_stream_set_mode_resume(c).is_ok() {
-            c.pc = c.g[RA][0] as u32;
-        }
-        return;
-    }
+    // Only the entry: the typed body opens no frame, so nothing resumes inside it.
     if c.pc != SPR_STREAM_ENTRY {
         c.jump_out(c.pc, SPR_STREAM_ENTRY, SPR_STREAM_END);
         return;
     }
+    let ra = c.g[RA][0];
     let r = spr_stream_set_mode(c, arg64(c, 0), arg64(c, 1));
-    if r.is_ok() {
-        c.pc = c.g[RA][0] as u32;
-    }
+    done_void(c, ra, r);
 }
 
 fn a_spr_stream_download(c: &mut Cpu) {
@@ -1584,7 +1536,7 @@ mod tests {
     /// Branches reached: same-mode early return, out-of-range modes 0/8/-1/0x80000000, all
     /// table1 values 1/2/3, all six table2 strides plus unknown targets through `jump_out`,
     /// zero/negative/positive counts, the buffer-fill loop and both `gp+0x2a94` outcomes. Not
-    /// reached at 60 Hz: the old event back edge and its typed resume path at `0x38f3e8`.
+    /// reached at 60 Hz: the old event back edge at `0x38f3e8`.
     #[test]
     fn spr_stream_set_mode_boundary() {
         fn old(c: &mut Cpu) {

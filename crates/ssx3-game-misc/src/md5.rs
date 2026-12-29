@@ -6,9 +6,10 @@
 //! old body's stack frame at named offsets below. `MD5_Init` writes the initial state words
 //! straight to `ctx`; its old body leaves `v0 = 0x10325476`. Calls into code that is still
 //! register-level stay whole-lane calls by address (`call_full`: `a0`..`a3`, `t0`..`t3`, whole
-//! 64-bit `v0`), so the call logs match the old bodies'. The two discard wrappers lend a
-//! one-call stack buffer as the hidden out pointer to their legacy callee and never read it back
-//! (accepted Rule 4 one-call out bridge); their whole 64-bit result lanes are preserved.
+//! 64-bit `v0`), so the call logs match the old bodies'. The two discard wrappers lend
+//! (`scratch::lend`) a one-call buffer as the hidden out pointer to their legacy callee and never
+//! read it back (accepted Rule 4 one-call out bridge); their whole 64-bit result lanes are
+//! preserved.
 //!
 //! `MD5_HashString64` (0x00317690) and `MD5_HashString` (0x00317710) are native: the context
 //! and digest scratch the old bodies kept on their frames (`MD5_Init`/`MD5_Update`/`MD5_Final`
@@ -29,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -58,24 +60,12 @@ const MD5_INIT_D: u32 = 0x1032_5476;
 /// MD5 block size in bytes.
 const MD5_BLOCK: usize = 64;
 
-/// Old frame sizes of the two discard wrappers (the hidden out scratch at `sp+0`).
-const DISCARD64_FRAME: u32 = 0x20;
-const DISCARD128_FRAME: u32 = 0x30;
+/// The out scratch the discard wrappers lend their callee: the 8-byte digest word of
+/// `MD5_HashString64`, the 16-byte digest of `MD5_HashString`.
+const DISCARD64_OUT: u32 = 8;
+const DISCARD128_OUT: u32 = 16;
 
 // --- Helpers. ----------------------------------------------------------------------------------
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion (the old
-/// frames stay lowered when a callee unwinds).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
@@ -121,9 +111,8 @@ fn a_md5_init(c: &mut Cpu) {
 /// `MD5_HashString64(stack_scratch, str)` and return its whole 64-bit digest word. The stack
 /// output scratch is never read back.
 pub fn md5_hash_string64_discard(c: &mut Cpu, str_full: u64) -> R<u64> {
-    with_stack(c, DISCARD64_FRAME, |c, _frame| -> R<u64> {
-        let out = c.g[SP][0];
-        call_full(c, MD5_HASH_STRING64, [out, str_full, 0, 0, 0, 0, 0, 0])
+    lend(c, DISCARD64_OUT, |c, out| {
+        call_full(c, MD5_HASH_STRING64, [sx(out), str_full, 0, 0, 0, 0, 0, 0])
     })
 }
 
@@ -139,12 +128,11 @@ fn a_md5_hash_string64_discard(c: &mut Cpu) {
 /// 16-byte return slot in `a0`, string in `a1`): call `MD5_HashString(sret, stack_scratch, str)`
 /// and return the whole 64-bit `sret` lane. The stack output scratch is never read back.
 pub fn md5_hash_string_discard(c: &mut Cpu, sret_full: u64, str_full: u64) -> R<u64> {
-    with_stack(c, DISCARD128_FRAME, |c, _frame| -> R<u64> {
-        let out2 = c.g[SP][0];
+    lend(c, DISCARD128_OUT, |c, out| {
         call_full(
             c,
             MD5_HASH_STRING,
-            [sret_full, out2, str_full, 0, 0, 0, 0, 0],
+            [sret_full, sx(out), str_full, 0, 0, 0, 0, 0],
         )?;
         Ok(sret_full)
     })

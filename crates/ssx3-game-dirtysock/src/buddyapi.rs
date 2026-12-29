@@ -6,18 +6,17 @@
 //! The `BuddyApi` object and the game's read-only tables stay in guest RAM at their real
 //! addresses and layouts, accessed through the named offsets below. Calls to every other
 //! function stay `gcall`/`gcall_full` by address (same-unit calls included) so the call logs
-//! match the old bodies'. `DebugPacket` lays out the three stack words of the ninth..eleventh
-//! varargs for `DebugPrintf` in a scratch frame of the old size (`0x50`), and `SendPacket` /
-//! `SetState` build their packet / event records in the old frame sizes (`0x50` / `0x20`);
-//! these are typed-code-filled outgoing records lent to one call.
+//! match the old bodies'. `DebugPacket` lends `DebugPrintf` the three stack words of its
+//! ninth..eleventh varargs at the callee's `sp`, and `SendPacket` / `SetState` lend their packet /
+//! event records (`scratch::lend`), each for one call.
 //!
-//! Presence and message records and their texts are Rust values. A record is written to the old
-//! frame only for the calls that read it.
+//! Presence and message records and their texts are Rust values. A record is written to lent
+//! guest memory only for the calls that read it.
 //!
 //! The loops check for events. Only the tests of `BuddyApi_ParsePresence` make one due.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
-//! (apart from the outgoing records/stack arguments the callees read), stale argument registers
+//! (apart from the lent records/stack arguments the callees read), stale argument registers
 //! for callees that ignore them, and the dead `v0` leftovers of void functions apart from the two
 //! values the old epilogues leave live (`SetState`'s no-callback `0x636f0000` and
 //! `SetPendingOp`'s new op id). Kernel services: none.
@@ -31,11 +30,12 @@ use crate::tags::{
 };
 use crate::tags_2::poll;
 use crate::tags_3::{string_in_text, string_value, tag_field_get_string, token_in_text};
-use crate::tagsunk_2::{call_through, call_wide, request_frame};
+use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::sprintf_slots;
 
 type R<T> = Result<T, Unwound>;
@@ -177,19 +177,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `f` with eight whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return the
 /// low word of `v0`, for callees that read whole-register lanes.
 fn gcall_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u32> {
@@ -245,6 +232,7 @@ pub(crate) fn debug_print(
     regs: &[u64; 6],
     stack: u32,
 ) -> R<u64> {
+    /// The old frame: the lent text keeps its address.
     const FRAME: u32 = 0x1090;
     const MAX_TEXT: usize = 0xfff;
     let mut text = sprintf_slots(c, format, regs, stack);
@@ -253,10 +241,11 @@ pub(crate) fn debug_print(
     if function == 0 {
         return Ok(0);
     }
-    request_frame(c, FRAME, |c, sp| {
+    // The hook reads the text through a pointer: lent guest memory.
+    lend(c, FRAME, |c, at| {
         let arg = c.lw(hook[1]);
-        write_text(c, sp, &text);
-        call_through(c, function, [arg, sx(sp)])
+        write_text(c, at, &text);
+        call_through(c, function, [arg, sx(at)])
     })
 }
 
@@ -264,13 +253,15 @@ pub(crate) fn debug_print(
 
 /// `void BuddyApi_DispatchMessage(BuddyApi* self, Packet* msg)` (0x3f0198): split the sender
 /// `user@domain/resource` of a chat message into three fields and give the message to the
-/// callback. The message keeps a pointer to the record on this function's stack.
+/// callback. The message keeps a pointer to the record, which is guest memory lent for the time
+/// of the call (the tag readers, `TagFieldDelete` and the callback take its address).
 pub fn buddy_api_dispatch_message(c: &mut Cpu, this: u64, msg: u64) -> R<u64> {
+    /// The old frame: the lent record keeps its address.
     const FRAME: u32 = 0x960;
     const RECORD_SIZE: u32 = 0x800;
     let api = this as u32;
     let packet = msg as u32;
-    request_frame(c, FRAME, |c, sp| {
+    lend(c, FRAME, |c, sp| -> R<u64> {
         let data = c.lw(packet.wrapping_add(BUDDY_PACKET_DATA)) as u32;
         let copy = strnzcpy_value(c, RECORD_SIZE, data);
         write_text(c, sp, &copy[..copy.len() - 1]);
@@ -308,6 +299,7 @@ pub fn buddy_api_dispatch_message(c: &mut Cpu, this: u64, msg: u64) -> R<u64> {
 /// a player shows and which game they are in. The game comes as text (`PROD`), or as a product id
 /// and a list of languages, of which the first one this console also has is kept.
 pub fn buddy_api_parse_presence(c: &mut Cpu, this: u64, msg: u32, entry: u32) -> R<u64> {
+    /// The old frame and the lent code's place in it (the address the lookup gets).
     const FRAME: u32 = 0x1b0;
     const LENT_CODE: u32 = 0x110;
     const SHOW_NAMES: u32 = 0x0045_12c0;
@@ -331,93 +323,94 @@ pub fn buddy_api_parse_presence(c: &mut Cpu, this: u64, msg: u32, entry: u32) ->
         ];
         call_wide(c, BUDDY_API_LOOKUP_PRODUCT, args)
     };
-    request_frame(c, FRAME, |c, sp| {
-        for at in [
-            ENTRY_SHOW,
-            ENTRY_LANGUAGE,
-            ENTRY_PRODUCT_TEXT,
-            ENTRY_PRODUCT_NAME,
-        ] {
-            c.sb(entry.wrapping_add(at), 0);
+    for at in [
+        ENTRY_SHOW,
+        ENTRY_LANGUAGE,
+        ENTRY_PRODUCT_TEXT,
+        ENTRY_PRODUCT_NAME,
+    ] {
+        c.sb(entry.wrapping_add(at), 0);
+    }
+    let show = field(c, KEY_SHOW);
+    let show = string_value(c, show, TEXT_SIZE, EMPTY_TEXT);
+    for n in 0..SHOW_COUNT {
+        let name = c.lw(SHOW_NAMES + 4 * n) as u32;
+        if guest_text(c, name) == show.text() {
+            c.sb(entry.wrapping_add(ENTRY_SHOW), n.into());
+            break;
         }
-        let show = field(c, KEY_SHOW);
-        let show = string_value(c, show, TEXT_SIZE, EMPTY_TEXT);
-        for n in 0..SHOW_COUNT {
-            let name = c.lw(SHOW_NAMES + 4 * n) as u32;
-            if guest_text(c, name) == show.text() {
-                c.sb(entry.wrapping_add(ENTRY_SHOW), n.into());
-                break;
-            }
-            poll(c, PRESENCE_SHOW_HEAD);
-        }
+        poll(c, PRESENCE_SHOW_HEAD);
+    }
 
-        let product = field(c, KEY_PRODUCT as u32);
-        if product != 0 {
-            let flags = c.lw(entry.wrapping_add(ENTRY_FLAGS));
-            c.sw(entry.wrapping_add(ENTRY_FLAGS), flags | ENTRY_HAS_PRODUCT);
+    let product = field(c, KEY_PRODUCT as u32);
+    if product != 0 {
+        let flags = c.lw(entry.wrapping_add(ENTRY_FLAGS));
+        c.sw(entry.wrapping_add(ENTRY_FLAGS), flags | ENTRY_HAS_PRODUCT);
+    }
+    let size = ENTRY_PRODUCT_TEXT_SIZE;
+    let length = tag_field_get_string(c, product, product_text, size, EMPTY_TEXT)?;
+    if c.lb(product_text) != 0 {
+        let product = c.lw(api.wrapping_add(BUDDY_PRODUCT));
+        c.g[V0][0] = length;
+        lookup(c, product, own_codes, 1)?;
+        let code = c.lhu(own_codes as u32);
+        c.sb(entry.wrapping_add(ENTRY_LANGUAGE), code >> 8);
+        c.sb(entry.wrapping_add(ENTRY_PRODUCT_INDEX), 0);
+        c.sb(entry.wrapping_add(ENTRY_LANGUAGE_LOW), code);
+        return Ok(c.lh(own_codes as u32));
+    }
+
+    let status = field(c, KEY_STATUS as u32);
+    let status = string_value(c, status, TEXT_SIZE, EMPTY_TEXT);
+    let status = status.text();
+    let product = match find_in_text(c, status, b"P") {
+        Some(at) => token_in_text(c, status, at),
+        None => 0,
+    };
+    let count = |c: &mut Cpu| c.lw(api.wrapping_add(BUDDY_CODE_COUNT));
+    let mut n = 0;
+    while n < count(c) as i64 {
+        if n > 0 {
+            poll(c, PRESENCE_CODE_HEAD);
         }
-        let size = ENTRY_PRODUCT_TEXT_SIZE;
-        let length = tag_field_get_string(c, product, product_text, size, EMPTY_TEXT)?;
-        if c.lb(product_text) != 0 {
-            let product = c.lw(api.wrapping_add(BUDDY_PRODUCT));
-            c.g[V0][0] = length;
-            lookup(c, product, own_codes, 1)?;
-            let code = c.lhu(own_codes as u32);
-            c.sb(entry.wrapping_add(ENTRY_LANGUAGE), code >> 8);
+        let code = c.lhu((own_codes as u32).wrapping_add(2 * n as u32)) as u16;
+        let [high, low] = code.to_be_bytes();
+        let language = [high, low];
+        let end = language.iter().position(|&byte| byte == 0);
+        let language = &language[..end.unwrap_or(language.len())];
+        if let Some(at) = find_in_text(c, status, language) {
+            poll(c, PRESENCE_FOUND_HEAD);
+            let text = string_in_text(c, status, at, size);
+            write_text(c, product_text, &text.bytes[..text.bytes.len() - 1]);
+            c.sb(entry.wrapping_add(ENTRY_LANGUAGE_LOW), low.into());
+            c.sb(entry.wrapping_add(ENTRY_LANGUAGE), high.into());
             c.sb(entry.wrapping_add(ENTRY_PRODUCT_INDEX), 0);
-            c.sb(entry.wrapping_add(ENTRY_LANGUAGE_LOW), code);
-            return Ok(c.lh(own_codes as u32));
-        }
-
-        let status = field(c, KEY_STATUS as u32);
-        let status = string_value(c, status, TEXT_SIZE, EMPTY_TEXT);
-        let status = status.text();
-        let product = match find_in_text(c, status, b"P") {
-            Some(at) => token_in_text(c, status, at),
-            None => 0,
-        };
-        let count = |c: &mut Cpu| c.lw(api.wrapping_add(BUDDY_CODE_COUNT));
-        let mut n = 0;
-        while n < count(c) as i64 {
-            if n > 0 {
-                poll(c, PRESENCE_CODE_HEAD);
-            }
-            let code = c.lhu((own_codes as u32).wrapping_add(2 * n as u32)) as u16;
-            let [high, low] = code.to_be_bytes();
-            let language = [high, low];
-            let end = language.iter().position(|&byte| byte == 0);
-            let language = &language[..end.unwrap_or(language.len())];
-            if let Some(at) = find_in_text(c, status, language) {
-                poll(c, PRESENCE_FOUND_HEAD);
-                let text = string_in_text(c, status, at, size);
-                write_text(c, product_text, &text.bytes[..text.bytes.len() - 1]);
-                c.sb(entry.wrapping_add(ENTRY_LANGUAGE_LOW), low.into());
-                c.sb(entry.wrapping_add(ENTRY_LANGUAGE), high.into());
-                c.sb(entry.wrapping_add(ENTRY_PRODUCT_INDEX), 0);
-                // The low letter is put in with its sign.
-                let code = i16::from(low as i8) | i16::from(high) << 8;
-                let lent = sp.wrapping_add(LENT_CODE);
+            // The low letter is put in with its sign.
+            let code = i16::from(low as i8) | i16::from(high) << 8;
+            // The lookup reads the code through a pointer: one lent halfword.
+            lend(c, FRAME, |c, frame| {
+                let lent = frame.wrapping_add(LENT_CODE);
                 c.sh(lent, code as u64);
                 c.g[V0][0] = code as u64;
-                lookup(c, product, sx(lent), 1)?;
-                break;
-            }
-            n += 1;
+                lookup(c, product, sx(lent), 1)
+            })?;
+            break;
         }
-        let language = c.lb(entry.wrapping_add(ENTRY_LANGUAGE));
-        if language != 0 {
-            return Ok(language);
-        }
+        n += 1;
+    }
+    let language = c.lb(entry.wrapping_add(ENTRY_LANGUAGE));
+    if language != 0 {
+        return Ok(language);
+    }
 
-        let count = count(c);
-        c.g[V0][0] = 0;
-        let code = lookup(c, product, own_codes, count)? as u16;
-        let [high, low] = code.to_be_bytes();
-        c.sb(entry.wrapping_add(ENTRY_PRODUCT_INDEX), 0);
-        c.sb(entry.wrapping_add(ENTRY_LANGUAGE), high.into());
-        c.sb(entry.wrapping_add(ENTRY_LANGUAGE_LOW), low.into());
-        Ok(high as i8 as u64)
-    })
+    let count = count(c);
+    c.g[V0][0] = 0;
+    let code = lookup(c, product, own_codes, count)? as u16;
+    let [high, low] = code.to_be_bytes();
+    c.sb(entry.wrapping_add(ENTRY_PRODUCT_INDEX), 0);
+    c.sb(entry.wrapping_add(ENTRY_LANGUAGE), high.into());
+    c.sb(entry.wrapping_add(ENTRY_LANGUAGE_LOW), low.into());
+    Ok(high as i8 as u64)
 }
 
 // --- BuddyApi_SendPresence. --------------------------------------------------------------------
@@ -425,34 +418,34 @@ pub fn buddy_api_parse_presence(c: &mut Cpu, this: u64, msg: u32, entry: u32) ->
 /// `void BuddyApi_SendPresence(BuddyApi* self)` (0x3f0568): send what this player shows, with the
 /// status and the product text if they are set, and clear the time at which it is due.
 pub fn buddy_api_send_presence(c: &mut Cpu, this: u64) -> R<u64> {
+    /// The old frame: the lent record keeps its address.
     const FRAME: u32 = 0x220;
     const RECORD_SIZE: u32 = 0x200;
     const STATUS_SIZE: u64 = 0x100;
     let api = this as u32;
     let status = sx(api.wrapping_add(BUDDY_STATUS));
     let product_text = sx(api.wrapping_add(BUDDY_PRESENCE_TEXT));
-    request_frame(c, FRAME, |c, sp| {
-        let product = c.lw(api.wrapping_add(BUDDY_PRODUCT));
-        if product != 0 {
-            let args = [status, STATUS_SIZE, KEY_PRODUCT_ID, product];
-            call_wide(c, TAG_FIELD_SET_TOKEN, args)?;
-        }
-        let mut bytes = strnzcpy_value(c, RECORD_SIZE, api.wrapping_add(BUDDY_PRESENCE));
-        bytes.pop();
-        let limit = RECORD_SIZE as usize;
-        let mut record = TagRecord::Owned { bytes, limit };
-        if c.lb(status as u32) != 0 {
-            record.set_string(c, KEY_STATUS, status)?;
-        }
-        c.g[V0][0] = if c.lb(product_text as u32) != 0 {
-            record.set_string(c, KEY_PRODUCT, product_text)?
-        } else {
-            0
-        };
-        let sent = send_record(c, this, sp, b"PSET", &record)?;
-        c.sw(api.wrapping_add(BUDDY_PRESENCE_DUE), 0);
-        Ok(sent)
-    })
+    let product = c.lw(api.wrapping_add(BUDDY_PRODUCT));
+    if product != 0 {
+        let args = [status, STATUS_SIZE, KEY_PRODUCT_ID, product];
+        call_wide(c, TAG_FIELD_SET_TOKEN, args)?;
+    }
+    let mut bytes = strnzcpy_value(c, RECORD_SIZE, api.wrapping_add(BUDDY_PRESENCE));
+    bytes.pop();
+    let limit = RECORD_SIZE as usize;
+    let mut record = TagRecord::Owned { bytes, limit };
+    if c.lb(status as u32) != 0 {
+        record.set_string(c, KEY_STATUS, status)?;
+    }
+    c.g[V0][0] = if c.lb(product_text as u32) != 0 {
+        record.set_string(c, KEY_PRODUCT, product_text)?
+    } else {
+        0
+    };
+    // The packet record is read through a pointer: lent guest memory.
+    let sent = lend(c, FRAME, |c, sp| send_record(c, this, sp, b"PSET", &record))?;
+    c.sw(api.wrapping_add(BUDDY_PRESENCE_DUE), 0);
+    Ok(sent)
 }
 
 // --- BuddyApi_LookupProduct. -------------------------------------------------------------------
@@ -519,32 +512,33 @@ pub fn buddy_api_lookup_product(
 /// varargs, the last three on the stack) and then its data as text, or `[null data]`,
 /// `[binary data]` or `[long data]` by the old byte classification.
 pub fn buddy_api_debug_packet(c: &mut Cpu, self_: u32, prefix: u32, packet: u32) -> R<()> {
-    with_stack(c, 0x50, |c, local| {
-        let code_loaded = c.lw(packet.wrapping_add(BUDDY_PACKET_CODE));
-        let data = c.lw(packet.wrapping_add(BUDDY_PACKET_DATA)) as u32;
-        let kind_loaded = c.lw(packet.wrapping_add(BUDDY_PACKET_KIND));
-        let mut code = if code_loaded == 0 {
-            sx(BUDDY_CODE_NONE)
+    let code_loaded = c.lw(packet.wrapping_add(BUDDY_PACKET_CODE));
+    let data = c.lw(packet.wrapping_add(BUDDY_PACKET_DATA)) as u32;
+    let kind_loaded = c.lw(packet.wrapping_add(BUDDY_PACKET_KIND));
+    let mut code = if code_loaded == 0 {
+        sx(BUDDY_CODE_NONE)
+    } else {
+        code_loaded
+    };
+    let mut kind = kind_loaded;
+    if kind_loaded == u64::MAX {
+        kind = sx(BUDDY_KIND_EVENT);
+        if code == u64::MAX {
+            code = sx(BUDDY_EVENT_CONN);
+        } else if code == sx(BUDDY_CODE_DISCONNECTED) {
+            code = sx(BUDDY_CODE_DISC);
         } else {
-            code_loaded
-        };
-        let mut kind = kind_loaded;
-        if kind_loaded == u64::MAX {
-            kind = sx(BUDDY_KIND_EVENT);
-            if code == u64::MAX {
-                code = sx(BUDDY_EVENT_CONN);
-            } else if code == sx(BUDDY_CODE_DISCONNECTED) {
-                code = sx(BUDDY_CODE_DISC);
-            } else {
-                code = sx(BUDDY_CODE_NONE);
-            }
+            code = sx(BUDDY_CODE_NONE);
         }
-        let kind_w = kind as u32;
-        let code_w = code as u32;
-        let a3 = ((kind_w as i32) >> 24) as u32;
-        let t0 = ((kind_w as i32) >> 16) as u32;
-        let t1 = ((kind_w as i32) >> 8) as u32;
-        let t3 = ((code_w as i32) >> 24) as u32;
+    }
+    let kind_w = kind as u32;
+    let code_w = code as u32;
+    let a3 = ((kind_w as i32) >> 24) as u32;
+    let t0 = ((kind_w as i32) >> 16) as u32;
+    let t1 = ((kind_w as i32) >> 8) as u32;
+    let t3 = ((code_w as i32) >> 24) as u32;
+    // The ninth..eleventh varargs are stack words at the callee's `sp`: lent for the call.
+    lend(c, 0x20, |c, local| {
         c.sw(local, (((code_w as i32) >> 16) as u32) as u64);
         c.sw(
             local.wrapping_add(8),
@@ -564,55 +558,55 @@ pub fn buddy_api_debug_packet(c: &mut Cpu, self_: u32, prefix: u32, packet: u32)
                 kind_w,
                 t3,
             ],
-        )?;
+        )
+    })?;
 
-        let first = c.lb(data) as i64;
-        let mut count: u32 = 0;
-        let mut binary: u32 = 0;
-        if first != 0 && first < 127 {
-            let mut at = data;
-            let mut byte = first;
-            loop {
-                let mut next_at = false;
-                if byte < 32 {
-                    let b = c.lbu(at) as u32;
-                    if b.wrapping_sub(9) < 2 {
-                        at = at.wrapping_add(1);
-                        next_at = true;
-                    } else if byte != 13 {
-                        binary = 1;
-                        break;
-                    }
-                }
-                if !next_at {
+    let first = c.lb(data) as i64;
+    let mut count: u32 = 0;
+    let mut binary: u32 = 0;
+    if first != 0 && first < 127 {
+        let mut at = data;
+        let mut byte = first;
+        loop {
+            let mut next_at = false;
+            if byte < 32 {
+                let b = c.lbu(at) as u32;
+                if b.wrapping_sub(9) < 2 {
                     at = at.wrapping_add(1);
-                }
-                let next = c.lb(at) as i64;
-                count = count.wrapping_add(1);
-                if next == 0 {
+                    next_at = true;
+                } else if byte != 13 {
+                    binary = 1;
                     break;
                 }
-                if next < 127 {
-                    byte = next;
-                    if event_due(c) {
-                        deliver_event_here(c, BUDDY_DEBUG_PACKET_SCAN_HEAD);
-                    }
-                    continue;
-                }
+            }
+            if !next_at {
+                at = at.wrapping_add(1);
+            }
+            let next = c.lb(at) as i64;
+            count = count.wrapping_add(1);
+            if next == 0 {
                 break;
             }
+            if next < 127 {
+                byte = next;
+                if event_due(c) {
+                    deliver_event_here(c, BUDDY_DEBUG_PACKET_SCAN_HEAD);
+                }
+                continue;
+            }
+            break;
         }
-        if count == 0 {
-            gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_NULL_DATA])?;
-        } else if binary != 0 {
-            gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_BINARY_DATA])?;
-        } else if ((count as i32) as i64) < 513 {
-            gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_LINE, data])?;
-        } else {
-            gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_LONG_DATA])?;
-        }
-        Ok(())
-    })
+    }
+    if count == 0 {
+        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_NULL_DATA])?;
+    } else if binary != 0 {
+        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_BINARY_DATA])?;
+    } else if ((count as i32) as i64) < 513 {
+        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_LINE, data])?;
+    } else {
+        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_LONG_DATA])?;
+    }
+    Ok(())
 }
 
 // --- BuddyApi_SendPacket. ----------------------------------------------------------------------
@@ -621,23 +615,24 @@ pub fn buddy_api_debug_packet(c: &mut Cpu, self_: u32, prefix: u32, packet: u32)
 /// data packet on the Aries connection (`ProtoAriesSend(aries, kind, 0, data, -1)`) and, when
 /// the debug hook is set, print a packet record through `DebugPacket`.
 pub fn buddy_api_send_packet(c: &mut Cpu, self_: u32, kind: u32, data: u32) -> R<()> {
-    with_stack(c, 0x50, |c, local| {
-        let aries = rd32(c, self_.wrapping_add(BUDDY_ARIES));
-        gcall_full(
-            c,
-            PROTO_ARIES_SEND,
-            [sx(aries), sx(kind), 0, sx(data), u64::MAX, 0, 0, 0],
-        )?;
-        let debug_fn = rd32(c, self_.wrapping_add(BUDDY_DEBUG_FN));
-        if debug_fn != 0 {
+    let aries = rd32(c, self_.wrapping_add(BUDDY_ARIES));
+    gcall_full(
+        c,
+        PROTO_ARIES_SEND,
+        [sx(aries), sx(kind), 0, sx(data), u64::MAX, 0, 0, 0],
+    )?;
+    let debug_fn = rd32(c, self_.wrapping_add(BUDDY_DEBUG_FN));
+    if debug_fn != 0 {
+        // `DebugPacket` reads the packet record through a pointer: lent for the call.
+        lend(c, 0x10, |c, local| {
             c.sw(local.wrapping_add(BUDDY_PACKET_KIND), kind as u64);
             c.sw(local.wrapping_add(BUDDY_PACKET_DATA), data as u64);
             c.sw(local.wrapping_add(BUDDY_PACKET_CODE), 0);
             c.sw(local.wrapping_add(BUDDY_PACKET_TYPE), 0);
-            gcall(c, BUDDY_API_DEBUG_PACKET, [self_, BUDDY_FMT_SEND, local])?;
-        }
-        Ok(())
-    })
+            gcall(c, BUDDY_API_DEBUG_PACKET, [self_, BUDDY_FMT_SEND, local])
+        })?;
+    }
+    Ok(())
 }
 
 // --- BuddyApi_StripUserName. -------------------------------------------------------------------
@@ -669,7 +664,8 @@ pub fn buddy_api_set_state(c: &mut Cpu, self_: u32, state: u32) -> R<()> {
         c.g[V0][0] = 0x636f_0000;
         return Ok(());
     }
-    with_stack(c, 0x20, |c, local| {
+    // The callback reads the event record through a pointer: lent for the call.
+    lend(c, 0x10, |c, local| {
         c.sw(local.wrapping_add(BUDDY_PACKET_KIND), state as u64);
         c.sw(local.wrapping_add(BUDDY_PACKET_CODE), 0);
         c.sw(
@@ -678,9 +674,9 @@ pub fn buddy_api_set_state(c: &mut Cpu, self_: u32, state: u32) -> R<()> {
         );
         c.sw(local.wrapping_add(BUDDY_PACKET_DATA), 0);
         let state_arg = rd32(c, self_.wrapping_add(BUDDY_STATE_ARG));
-        gcall(c, callback, [self_, local, state_arg])?;
-        Ok(())
-    })
+        gcall(c, callback, [self_, local, state_arg])
+    })?;
+    Ok(())
 }
 
 // --- BuddyApi_SetPendingOp. --------------------------------------------------------------------

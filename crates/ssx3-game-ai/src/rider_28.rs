@@ -8,10 +8,10 @@
 //! at their layout (other areas still read them), through the named offsets below; the rider is
 //! the typed `Rider` (`read_rider`, `with_rider`) apart from its `cBeing`/script block.
 //! Every local of the old bodies is a Rust value; only what a register-level callee reads or
-//! fills through a pointer lives in a scratch frame below `sp` of the old frame's size:
-//! `Rider_ResetAtMatrix` the position (`+0`) and direction (`+0x20`) `Rider_Place` reads (frame
-//! `0xb0`), `Rider_GetEventSwitchStartPos` the ray's two end points (`+0x10`, `+0x20`), the hit
-//! record (`+0x50`, `0x80` bytes) and the ray object (`+0xd0`, `0xb0` bytes) (frame `0x1d0`).
+//! fills through a pointer is lent guest memory ([`ssx3_game_base::scratch::lend`]) around that
+//! call and read back right after: `Rider_ResetAtMatrix` the position (`+0`) and direction
+//! (`+0x10`) `Rider_Place` reads, `Rider_GetEventSwitchStartPos` the ray's two end points (`+0`,
+//! `+0x10`), the hit record (`+0x20`, `0x80` bytes) and the ray object (`+0xa0`, `0xb0` bytes).
 //!
 //! Floats: the VU0 macro code (the matrix times a vector, the scale and add of vectors, the
 //! squared length and its `sqrt`) goes through [`VuF32`] lane by lane in the old instruction
@@ -39,13 +39,14 @@ use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::metrix::RiderStats;
 use ssx3_game_base::race::rider_handler::{WIPEOUT_MOTION, read_wipeout_motion};
 use ssx3_game_base::race::{
     Ai, GameCamera, GameModule, RiderMetrix, read_metrix, read_rider, with_rider,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
@@ -222,17 +223,6 @@ fn mat_mul(m: [V4; 4], v: V4) -> V4 {
         let acc = VuF32::madd(acc, m[2][l], v[2]);
         VuF32::madd(acc, m[3][l], v[3])
     })
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// `gcall`, answering the whole 64-bit `v0` (the old bodies test the full register).
@@ -488,76 +478,76 @@ fn grid_offset(key: u32) -> V4 {
 /// object at `+0x6c0`); place the rider (mode 5, blend 0.0, keeping its speed along the new
 /// front vector); reset the FX object and the emitter.
 pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
-    framed(c, 0xb0, |c, buf| {
-        let pos_at = buf;
-        let dir_at = buf.wrapping_add(0x20);
-        let gpv = gp(c);
-        let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
-        let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
-        let key = read_rider(c, r, |x| x.ai_index) as u32;
-        let replay = c.read_object::<GameModule, _>(stage, |g| g.replay);
-        gcall(c, REPLAY_ON_RIDER_RESET, [replay, key])?;
+    let gpv = gp(c);
+    let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
+    let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
+    let key = read_rider(c, r, |x| x.ai_index) as u32;
+    let replay = c.read_object::<GameModule, _>(stage, |g| g.replay);
+    gcall(c, REPLAY_ON_RIDER_RESET, [replay, key])?;
 
-        // Position and direction.
-        let pos = rdq(c, m.wrapping_add(0x30));
-        let key = read_rider(c, r, |x| x.ai_index) as u32;
-        let rows = [
-            rdq(c, m),
-            rdq(c, m.wrapping_add(0x10)),
-            rdq(c, m.wrapping_add(0x20)),
-            rdq(c, m.wrapping_add(0x30)),
-        ];
-        let shift = vscale(mat_mul(rows, grid_offset(key)), VuF32(F_HUNDRED));
-        let pos = vadd(pos, shift);
-        let k = rdq(c, CONST_VECTOR);
-        let dir = mat_mul(rows, k);
+    // Position and direction.
+    let pos = rdq(c, m.wrapping_add(0x30));
+    let key = read_rider(c, r, |x| x.ai_index) as u32;
+    let rows = [
+        rdq(c, m),
+        rdq(c, m.wrapping_add(0x10)),
+        rdq(c, m.wrapping_add(0x20)),
+        rdq(c, m.wrapping_add(0x30)),
+    ];
+    let shift = vscale(mat_mul(rows, grid_offset(key)), VuF32(F_HUNDRED));
+    let pos = vadd(pos, shift);
+    let k = rdq(c, CONST_VECTOR);
+    let dir = mat_mul(rows, k);
+
+    let metrix = read_rider(c, r, |x| x.metrix);
+    gcall(c, METRIX_ON_RIDER_RESET, [metrix, 1])?;
+    gcall(c, RIDER_SET_MAIN_STATE, [r, 0])?;
+    gcall(c, RIDER_SET_SUB_STATE, [r, 0])?;
+    gcall(c, RIDER_STOP_TRANSITION, [r])?;
+
+    // The camera controller of the first entry hears the AI index. The old body read the
+    // vtables and the controller before the first call and the second slot's function
+    // after it.
+    let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
+    let index_obj = r.wrapping_add(R_INDEX_OBJ);
+    let vt = rd32(c, index_obj.wrapping_add(INDEX_OBJ_VTABLE));
+    let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
+    let delta = c.lh(vt.wrapping_add(INDEX_SLOT * 8)) as u32;
+    let list = c.read_object::<GameModule, _>(stage, |g| g.view_man);
+    let getter = rd32(c, vt.wrapping_add(INDEX_SLOT * 8 + 4));
+    let entry = view_camera(c, list, 0);
+    let controller = c.read_object::<GameCamera, _>(entry, |g| g.controller);
+    let cvt = rd32(c, controller.wrapping_add(OBJ_VTABLE));
+    let cdelta = c.lh(cvt.wrapping_add(CONTROLLER_SLOT * 8)) as u32;
+    let index = gcall(c, getter, [index_obj.wrapping_add(delta)])?;
+    let snap = rd32(c, cvt.wrapping_add(CONTROLLER_SLOT * 8 + 4));
+    gcall(c, snap, [controller.wrapping_add(cdelta), index])?;
+
+    // The speed: the length of the velocity quadword (all four lanes, in the VU0 order).
+    c.f[12] = 0;
+    let v = lanes(read_rider(c, r, |x| x.velocity));
+    let sq: V4 = std::array::from_fn(|l| v[l] * v[l]);
+    let acc = sq[0] + sq[1];
+    let acc = VuF32::madd(acc, VuF32::ONE, sq[2]);
+    let acc = VuF32::madd(acc, VuF32::ONE, sq[3]);
+    let speed = VuF32::sqrt(acc);
+
+    // The position and direction `Rider_Place` reads through its pointers, lent.
+    lend(c, 0x20, |c, pos_at| {
+        let dir_at = pos_at.wrapping_add(0x10);
         wrq(c, pos_at, pos);
         wrq(c, dir_at, dir);
+        gcall(c, RIDER_PLACE, [r, pos_at, dir_at, 5])
+    })?;
 
-        let metrix = read_rider(c, r, |x| x.metrix);
-        gcall(c, METRIX_ON_RIDER_RESET, [metrix, 1])?;
-        gcall(c, RIDER_SET_MAIN_STATE, [r, 0])?;
-        gcall(c, RIDER_SET_SUB_STATE, [r, 0])?;
-        gcall(c, RIDER_STOP_TRANSITION, [r])?;
-
-        // The camera controller of the first entry hears the AI index. The old body read the
-        // vtables and the controller before the first call and the second slot's function
-        // after it.
-        let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
-        let index_obj = r.wrapping_add(R_INDEX_OBJ);
-        let vt = rd32(c, index_obj.wrapping_add(INDEX_OBJ_VTABLE));
-        let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
-        let delta = c.lh(vt.wrapping_add(INDEX_SLOT * 8)) as u32;
-        let list = c.read_object::<GameModule, _>(stage, |g| g.view_man);
-        let getter = rd32(c, vt.wrapping_add(INDEX_SLOT * 8 + 4));
-        let entry = view_camera(c, list, 0);
-        let controller = c.read_object::<GameCamera, _>(entry, |g| g.controller);
-        let cvt = rd32(c, controller.wrapping_add(OBJ_VTABLE));
-        let cdelta = c.lh(cvt.wrapping_add(CONTROLLER_SLOT * 8)) as u32;
-        let index = gcall(c, getter, [index_obj.wrapping_add(delta)])?;
-        let snap = rd32(c, cvt.wrapping_add(CONTROLLER_SLOT * 8 + 4));
-        gcall(c, snap, [controller.wrapping_add(cdelta), index])?;
-
-        // The speed: the length of the velocity quadword (all four lanes, in the VU0 order).
-        c.f[12] = 0;
-        let v = lanes(read_rider(c, r, |x| x.velocity));
-        let sq: V4 = std::array::from_fn(|l| v[l] * v[l]);
-        let acc = sq[0] + sq[1];
-        let acc = VuF32::madd(acc, VuF32::ONE, sq[2]);
-        let acc = VuF32::madd(acc, VuF32::ONE, sq[3]);
-        let speed = VuF32::sqrt(acc);
-
-        gcall(c, RIDER_PLACE, [r, pos_at, dir_at, 5])?;
-
-        let front = lanes(read_rider(c, r, |x| x.matrix[1]));
-        let velocity = floats(vscale(front, speed));
-        with_rider(c, r, |x| x.velocity = velocity);
-        let fx = read_rider(c, r, |x| x.rider_handler);
-        gcall(c, RIDER_BASE_RESET_FX, [fx])?;
-        let emitter = read_rider(c, r, |x| x.attached_emitter_fx);
-        gcall(c, EMITTER_FX_RESET, [emitter])?;
-        Ok(())
-    })
+    let front = lanes(read_rider(c, r, |x| x.matrix[1]));
+    let velocity = floats(vscale(front, speed));
+    with_rider(c, r, |x| x.velocity = velocity);
+    let fx = read_rider(c, r, |x| x.rider_handler);
+    gcall(c, RIDER_BASE_RESET_FX, [fx])?;
+    let emitter = read_rider(c, r, |x| x.attached_emitter_fx);
+    gcall(c, EMITTER_FX_RESET, [emitter])?;
+    Ok(())
 }
 
 fn a_rider_reset_at_matrix(c: &mut Cpu) {
@@ -567,6 +557,15 @@ fn a_rider_reset_at_matrix(c: &mut Cpu) {
 }
 
 // --- Rider_GetEventSwitchStartPos. -------------------------------------------------------------
+
+/// The ray's lent block: the end points (`+0`, `+0x10`), the hit record (`sWsRayHit`, `0x80`
+/// bytes at `+0x20`, its position first) and the ray object (`cWorldLine`, `0xb0` bytes at
+/// `+0xa0`).
+const RAY_BLOCK: u32 = 0x150;
+const RB_LO: u32 = 0x00;
+const RB_HI: u32 = 0x10;
+const RB_HIT: u32 = 0x20;
+const RB_RAY: u32 = 0xa0;
 
 /// The path system's start point `(type, id)` as the position quadword `(x, y, z, 1.0)`.
 fn start_point(c: &mut Cpu, kind: u32, id: u32) -> R<V4> {
@@ -592,73 +591,72 @@ pub fn rider_get_event_switch_start_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32>
         wrq(c, out, p);
         return Ok(out);
     }
-    framed(c, 0x1d0, |c, buf| {
-        let lo_at = buf.wrapping_add(0x10);
-        let hi_at = buf.wrapping_add(0x20);
-        let hit_at = buf.wrapping_add(0x50);
-        let ray_at = buf.wrapping_add(0xd0);
-        let gpv = gp(c);
+    let gpv = gp(c);
 
-        let entity = rd32(c, r.wrapping_add(R_SCRIPT_ENTITY));
-        let record = gcall(c, GET_SCRIPT_PARAMS, [entity])?;
-        let mut pos = lanes(read_rider(c, r, |x| x.position));
-        let mut lift = 0u32;
-        let selector = c.lb(record.wrapping_add(SCRIPT_SELECTOR)) as u8 as i8;
-        match selector {
-            1 => {
-                let id = read_rider(c, r, |x| x.ai_index) as u32;
-                pos = start_point(c, 1, id)?;
-            }
-            2 => pos = start_point(c, 2, 0)?,
-            3 => {
-                let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
-                let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
-                let section = c.read_object::<GameModule, _>(stage, |g| g.section_man);
-                let location = rd32(c, section.wrapping_add(SECTION_LOCATION)) as i32;
-                pos = if location < 14 {
-                    start_point(c, 2, 1)?
-                } else if location < 17 {
-                    let id = read_rider(c, r, |x| x.ai_index) as u32;
-                    start_point(c, 2, id)?
-                } else if location < 22 {
-                    start_point(c, 2, 0)?
-                } else {
-                    start_point(c, 2, 1)?
-                };
-            }
-            4 => {
-                let id = read_rider(c, r, |x| x.ai_index) as u32;
-                pos = start_point(c, 2, id)?;
-                lift = rd32(c, gpv.wrapping_sub(LIT_LIFT));
-            }
-            _ => {}
+    let entity = rd32(c, r.wrapping_add(R_SCRIPT_ENTITY));
+    let record = gcall(c, GET_SCRIPT_PARAMS, [entity])?;
+    let mut pos = lanes(read_rider(c, r, |x| x.position));
+    let mut lift = 0u32;
+    let selector = c.lb(record.wrapping_add(SCRIPT_SELECTOR)) as u8 as i8;
+    match selector {
+        1 => {
+            let id = read_rider(c, r, |x| x.ai_index) as u32;
+            pos = start_point(c, 1, id)?;
         }
+        2 => pos = start_point(c, 2, 0)?,
+        3 => {
+            let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
+            let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
+            let section = c.read_object::<GameModule, _>(stage, |g| g.section_man);
+            let location = rd32(c, section.wrapping_add(SECTION_LOCATION)) as i32;
+            pos = if location < 14 {
+                start_point(c, 2, 1)?
+            } else if location < 17 {
+                let id = read_rider(c, r, |x| x.ai_index) as u32;
+                start_point(c, 2, id)?
+            } else if location < 22 {
+                start_point(c, 2, 0)?
+            } else {
+                start_point(c, 2, 1)?
+            };
+        }
+        4 => {
+            let id = read_rider(c, r, |x| x.ai_index) as u32;
+            pos = start_point(c, 2, id)?;
+            lift = rd32(c, gpv.wrapping_sub(LIT_LIFT));
+        }
+        _ => {}
+    }
 
-        // The ray: the point 7000 below and 200 above along the z axis.
-        let below = VuF32(rd32(c, gpv.wrapping_sub(LIT_BELOW)));
-        let z = rdq(c, Z_AXIS);
-        let lo = vadd(pos, vscale(z, below));
-        c.f[12] = rd32(c, gpv.wrapping_sub(LIT_RAY));
-        let z = rdq(c, Z_AXIS);
-        let hi = vadd(pos, vscale(z, VuF32(F_TWO_HUNDRED)));
+    // The ray: the point 7000 below and 200 above along the z axis.
+    let below = VuF32(rd32(c, gpv.wrapping_sub(LIT_BELOW)));
+    let z = rdq(c, Z_AXIS);
+    let lo = vadd(pos, vscale(z, below));
+    c.f[12] = rd32(c, gpv.wrapping_sub(LIT_RAY));
+    let z = rdq(c, Z_AXIS);
+    let hi = vadd(pos, vscale(z, VuF32(F_TWO_HUNDRED)));
+    // The end points, the hit record and the ray object, lent (see `RAY_BLOCK`).
+    let hit = lend(c, RAY_BLOCK, |c, buf| {
+        let (lo_at, hi_at) = (buf.wrapping_add(RB_LO), buf.wrapping_add(RB_HI));
+        let (hit_at, ray_at) = (buf.wrapping_add(RB_HIT), buf.wrapping_add(RB_RAY));
         wrq(c, lo_at, lo);
         wrq(c, hi_at, hi);
         gcall(c, WORLD_LINE_CTOR, [ray_at, lo_at, hi_at, 2])?;
-
         let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
         let nash = c.read_object::<GameModule, _>(stage, |g| g.nash);
         gcall(c, NASH_TERRAIN_INTERSECT, [nash, ray_at, hit_at, 0])?;
-        if FpuF32::ZERO.le(FpuF32(c.f[0])) {
-            pos = rdq(c, hit_at);
-        }
+        Ok(FpuF32::ZERO.le(FpuF32(c.f[0])).then(|| rdq(c, hit_at)))
+    })?;
+    if let Some(at) = hit {
+        pos = at;
+    }
 
-        // The lift (zero outside mode 4), along the z axis.
-        let z = rdq(c, Z_AXIS);
-        let pos = vadd(pos, vscale(z, VuF32(lift)));
-        wrq(c, out, pos);
-        Ok(out)
-    })
+    // The lift (zero outside mode 4), along the z axis.
+    let z = rdq(c, Z_AXIS);
+    let pos = vadd(pos, vscale(z, VuF32(lift)));
+    wrq(c, out, pos);
+    Ok(out)
 }
 
 fn a_rider_get_event_switch_start_pos(c: &mut Cpu) {
@@ -693,6 +691,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::hold_live;
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::rider_handler::WipeoutMotion;
     use ssx3_game_base::race::{Rider, with_metrix};
     use ssx3_game_base::view_man::GameViewMan;

@@ -5,10 +5,9 @@
 //! The graphics manager, texture manager, texture-info records and packet buffers stay in guest
 //! RAM at their real layouts, reached through the named offsets below. Calls into code that is
 //! still register-level stay whole-64-bit `call_full` calls by address; `GraphicsMan_ctor` calls
-//! `memset` and `EA_MemSet` through `gcall`. `TexMan_EmitImageUpload` keeps the old `0xb0`-byte
-//! stack frame for the one cursor word at `frame+0` that it fills and lends to the single
-//! `TexMan_EmitPath3Window` call, reading it back afterwards to store into `*dma` (accepted Rule
-//! 4 bridge: one scratch word, written before and read back after the call). The old `sq(3, p)`
+//! `memset` and `EA_MemSet` through `gcall`. `TexMan_EmitImageUpload` lends the single
+//! `TexMan_EmitPath3Window` call one cursor word (`scratch::lend`), written before and read back
+//! after the call to store into `*dma`. The old `sq(3, p)`
 //! packet header is the two qwords written at `p` and `p+8` (the high lane was zeroed by `por`).
 //!
 //! The `TexMan_EmitImageUpload` page-size jump table is embedded as the same four page choices
@@ -30,6 +29,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -117,19 +117,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return
-/// and left lowered on unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Copy a 0x14-byte render-state record, all reads before any write (the old `ldl`/`ldr`, `lw`,
@@ -369,191 +356,192 @@ fn a_texman_update_texture_data(c: &mut Cpu) {
 /// cursor word `*dma` through `TexMan_EmitPath3Window`. Returns the old live `v0`
 /// (`sx(gif address low word)`).
 pub fn tex_man_emit_image_upload(c: &mut Cpu, this: u32, idx: u32, dma: u32, gif: u32) -> R<u64> {
-    with_frame(c, 0xb0, |c, frame| -> R<u64> {
-        let d_init = c.lw(dma) as u32;
-        c.sw(frame, d_init as u64);
+    let d_init = c.lw(dma) as u32;
 
-        let tex = c.lw(this
-            .wrapping_add(TEX_MAN_SLOTS)
-            .wrapping_add(idx.wrapping_shl(2))) as u32;
+    let tex = c.lw(this
+        .wrapping_add(TEX_MAN_SLOTS)
+        .wrapping_add(idx.wrapping_shl(2))) as u32;
 
-        let psm = c.lw(tex.wrapping_add(TEX_INFO_FORMAT)) as u32;
-        let tex0 = c.ld(tex.wrapping_add(TEX_INFO_TEX0));
-        let mut format_field: u64 = sx(((tex0 >> 20) & 0x3f) as u32);
-        let tw_log = ((tex0 >> 26) & 0xf) as u32;
-        let th_log = ((tex0 >> 30) & 0xf) as u32;
-        let mut width = sx(1u32.wrapping_shl(tw_log));
-        let mut height = sx(1u32.wrapping_shl(th_log));
-        let mut shift: u32 = 8;
+    let psm = c.lw(tex.wrapping_add(TEX_INFO_FORMAT)) as u32;
+    let tex0 = c.ld(tex.wrapping_add(TEX_INFO_TEX0));
+    let mut format_field: u64 = sx(((tex0 >> 20) & 0x3f) as u32);
+    let tw_log = ((tex0 >> 26) & 0xf) as u32;
+    let th_log = ((tex0 >> 30) & 0xf) as u32;
+    let mut width = sx(1u32.wrapping_shl(tw_log));
+    let mut height = sx(1u32.wrapping_shl(th_log));
+    let mut shift: u32 = 8;
 
-        if psm == 0x0a {
-            format_field = 0;
-            width = sra_sx(width, 1);
+    if psm == 0x0a {
+        format_field = 0;
+        width = sra_sx(width, 1);
+        height = sra_sx(height, 1);
+    } else if psm == 9 {
+        format_field = 0x1b;
+        shift = 6;
+    } else if psm == 0x0c {
+        format_field = 0;
+        if width != height {
+            width = sra_sx(width, 2);
             height = sra_sx(height, 1);
-        } else if psm == 9 {
-            format_field = 0x1b;
-            shift = 6;
-        } else if psm == 0x0c {
-            format_field = 0;
-            if width != height {
-                width = sra_sx(width, 2);
-                height = sra_sx(height, 1);
+        } else {
+            width = sra_sx(height, 1);
+            height = sra_sx(height, 2);
+        }
+    }
+
+    let mut src = c.lw(tex.wrapping_add(TEX_INFO_PIXELS));
+    let mut dbp = c.lw(tex.wrapping_add(TEX_INFO_DBP));
+    let mut p = c.lw(gif);
+    let mips0 = c.lw(tex.wrapping_add(TEX_INFO_MIPS));
+
+    if (mips0 as i64) >= 0 {
+        let mut i: u64 = 0;
+        loop {
+            let tex0_now = c.ld(tex.wrapping_add(TEX_INFO_TEX0));
+            let bpp_lw = c.lw(tex.wrapping_add(TEX_INFO_BPP));
+            let bpp = bpp_lw as u32;
+            let base_w = sx(1u32.wrapping_shl(((tex0_now >> 26) & 0xf) as u32));
+            let base_h = sx(1u32.wrapping_shl(((tex0_now >> 30) & 0xf) as u32));
+            let lh = sra_sx(base_h, i as u32);
+            let lw = sra_sx(base_w, i as u32);
+
+            let bpp_m4 = sx(bpp.wrapping_sub(4));
+            let in_range = bpp_m4 < 0x1d;
+
+            let prod_lh = sx((lw as u32).wrapping_mul(lh as u32));
+            let prod = sx((prod_lh as u32).wrapping_mul(bpp));
+            let mut v0_div = sx((prod as u32).wrapping_add(7));
+            if (prod as i64) >= 0 {
+                v0_div = prod;
+            }
+            let size = sx(((v0_div as u32) as i32 >> 3) as u32);
+
+            let mut s2: u64 = 0x100;
+            if 0xffi64 < (size as i64) {
+                s2 = size;
+            }
+
+            let (pw_init, ph_init) = if in_range {
+                image_page_dims(bpp)
             } else {
-                width = sra_sx(height, 1);
-                height = sra_sx(height, 2);
+                (0x40, 0x20)
+            };
+
+            let a0_max = if (lw as i64) < (pw_init as i64) {
+                pw_init as u64
+            } else {
+                lw
+            };
+            let t1_max = if (lh as i64) < (ph_init as i64) {
+                ph_init as u64
+            } else {
+                lh
+            };
+
+            let t1_prod = sx((a0_max as u32).wrapping_mul(t1_max as u32));
+            let a1_nloop = sx((((s2 as u32) as i32) >> 4) as u32);
+            let w_plus = sx((width as u32).wrapping_add(0x3f));
+            let mut v1_chunk = sx(((w_plus as u32) as i32 >> 6) as u32);
+            let v0_gt0 = (0i64 < (a1_nloop as i64)) as u64;
+            let mut a2_nloop: u64 = 1;
+            if v0_gt0 != 0 {
+                a2_nloop = a1_nloop;
+            }
+            let a0_bool = v0_gt0;
+            v1_chunk <<= 48;
+            let mut a3_hdr = ((dbp as u32) as u64) << 32;
+            a3_hdr |= v1_chunk;
+            let t1_bpp = sx((t1_prod as u32).wrapping_mul(bpp));
+            a2_nloop |= 0x3000_0000;
+            let mut t0_qwc: u64 = 1;
+            if a0_bool != 0 {
+                t0_qwc = a1_nloop;
+            }
+            t0_qwc |= 0x8000u64 << 44;
+            a3_hdr |= format_field << 56;
+
+            let t3_src = a2_nloop | (((src as u32) as u64) << 32);
+            let t2_wh = (((height as u32) as u64) << 32) | ((width as u32) as u64);
+
+            let mut v1_vram = sx((t1_bpp as u32).wrapping_add(7));
+            if (t1_bpp as i64) > -1 {
+                v1_vram = t1_bpp;
+            }
+            v1_vram = sx(((v1_vram as u32) as i32 >> 3) as u32);
+
+            let p32 = p as u32;
+            c.sd(p32, 0x1000_0006);
+            c.sd(p32.wrapping_add(8), 0);
+
+            let a0_p2 = (0x1000_0000u64 << 32) | 4;
+            let a1_p5 = 0x50u64;
+            let a2_p7 = 0x51u64;
+            let v0_neg = sx(0u32.wrapping_sub(v1_vram as u32));
+            let t4_p9 = 0x52u64;
+            let t5_p11 = 0x53u64;
+            let t6_p16 = 0x1000_0000u64 | 2;
+
+            c.sd(p32.wrapping_add(0x10), a0_p2);
+            let v0_mask = v0_neg & 0xff;
+            c.sd(p32.wrapping_add(0x28), a1_p5);
+            v1_vram = sx((v1_vram as u32).wrapping_add(v0_mask as u32));
+            c.sd(p32.wrapping_add(0x38), a2_p7);
+            c.sd(p32.wrapping_add(0x20), a3_hdr);
+            c.sd(p32.wrapping_add(0x40), t2_wh);
+            c.sd(p32.wrapping_add(0x48), t4_p9);
+            let v1_shifted = sx(((v1_vram as u32) as i32 >> (shift & 31)) as u32);
+            c.sd(p32.wrapping_add(0x58), t5_p11);
+            src = sx((src as u32).wrapping_add(s2 as u32));
+            c.sd(p32.wrapping_add(0x60), t0_qwc);
+            dbp = sx((dbp as u32).wrapping_add(v1_shifted as u32));
+            c.sd(p32.wrapping_add(0x70), t3_src);
+            width = sra_sx(width, 1);
+            c.sd(p32.wrapping_add(0x80), t6_p16);
+            height = sra_sx(height, 1);
+            c.sd(p32.wrapping_add(0x18), 0x0e);
+            c.sd(p32.wrapping_add(0x30), 0);
+            c.sd(p32.wrapping_add(0x50), 0);
+            c.sd(p32.wrapping_add(0x68), 0);
+            c.sd(p32.wrapping_add(0x78), 0);
+            c.sd(p32.wrapping_add(0x88), 0);
+            let mips_now = c.lw(tex.wrapping_add(TEX_INFO_MIPS));
+            c.sd(p32.wrapping_add(0x98), 0x0e);
+            let mut a0_p18 = (0x1000_0000u64 << 32) | 1;
+            if i == mips_now {
+                a0_p18 = (0x1000_0000u64 << 32) | 0x8001;
+            }
+            c.sd(p32.wrapping_add(0xa8), 0x3f);
+            c.sd(p32.wrapping_add(0xa0), 0);
+            c.sd(p32.wrapping_add(0x90), a0_p18);
+
+            i = sx((i as u32).wrapping_add(1));
+            let mips_end = c.lw(tex.wrapping_add(TEX_INFO_MIPS));
+            let more = !((mips_end as i64) < (i as i64));
+            p = sx((p as u32).wrapping_add(0xb0));
+            if more {
+                if event_due(c) {
+                    deliver_event_here(c, EMIT_UPLOAD_LOOP_HEAD);
+                }
+                continue;
+            } else {
+                break;
             }
         }
+    }
 
-        let mut src = c.lw(tex.wrapping_add(TEX_INFO_PIXELS));
-        let mut dbp = c.lw(tex.wrapping_add(TEX_INFO_DBP));
-        let mut p = c.lw(gif);
-        let mips0 = c.lw(tex.wrapping_add(TEX_INFO_MIPS));
-
-        if (mips0 as i64) >= 0 {
-            let mut i: u64 = 0;
-            loop {
-                let tex0_now = c.ld(tex.wrapping_add(TEX_INFO_TEX0));
-                let bpp_lw = c.lw(tex.wrapping_add(TEX_INFO_BPP));
-                let bpp = bpp_lw as u32;
-                let base_w = sx(1u32.wrapping_shl(((tex0_now >> 26) & 0xf) as u32));
-                let base_h = sx(1u32.wrapping_shl(((tex0_now >> 30) & 0xf) as u32));
-                let lh = sra_sx(base_h, i as u32);
-                let lw = sra_sx(base_w, i as u32);
-
-                let bpp_m4 = sx(bpp.wrapping_sub(4));
-                let in_range = bpp_m4 < 0x1d;
-
-                let prod_lh = sx((lw as u32).wrapping_mul(lh as u32));
-                let prod = sx((prod_lh as u32).wrapping_mul(bpp));
-                let mut v0_div = sx((prod as u32).wrapping_add(7));
-                if (prod as i64) >= 0 {
-                    v0_div = prod;
-                }
-                let size = sx(((v0_div as u32) as i32 >> 3) as u32);
-
-                let mut s2: u64 = 0x100;
-                if 0xffi64 < (size as i64) {
-                    s2 = size;
-                }
-
-                let (pw_init, ph_init) = if in_range {
-                    image_page_dims(bpp)
-                } else {
-                    (0x40, 0x20)
-                };
-
-                let a0_max = if (lw as i64) < (pw_init as i64) {
-                    pw_init as u64
-                } else {
-                    lw
-                };
-                let t1_max = if (lh as i64) < (ph_init as i64) {
-                    ph_init as u64
-                } else {
-                    lh
-                };
-
-                let t1_prod = sx((a0_max as u32).wrapping_mul(t1_max as u32));
-                let a1_nloop = sx((((s2 as u32) as i32) >> 4) as u32);
-                let w_plus = sx((width as u32).wrapping_add(0x3f));
-                let mut v1_chunk = sx(((w_plus as u32) as i32 >> 6) as u32);
-                let v0_gt0 = (0i64 < (a1_nloop as i64)) as u64;
-                let mut a2_nloop: u64 = 1;
-                if v0_gt0 != 0 {
-                    a2_nloop = a1_nloop;
-                }
-                let a0_bool = v0_gt0;
-                v1_chunk <<= 48;
-                let mut a3_hdr = ((dbp as u32) as u64) << 32;
-                a3_hdr |= v1_chunk;
-                let t1_bpp = sx((t1_prod as u32).wrapping_mul(bpp));
-                a2_nloop |= 0x3000_0000;
-                let mut t0_qwc: u64 = 1;
-                if a0_bool != 0 {
-                    t0_qwc = a1_nloop;
-                }
-                t0_qwc |= 0x8000u64 << 44;
-                a3_hdr |= format_field << 56;
-
-                let t3_src = a2_nloop | (((src as u32) as u64) << 32);
-                let t2_wh = (((height as u32) as u64) << 32) | ((width as u32) as u64);
-
-                let mut v1_vram = sx((t1_bpp as u32).wrapping_add(7));
-                if (t1_bpp as i64) > -1 {
-                    v1_vram = t1_bpp;
-                }
-                v1_vram = sx(((v1_vram as u32) as i32 >> 3) as u32);
-
-                let p32 = p as u32;
-                c.sd(p32, 0x1000_0006);
-                c.sd(p32.wrapping_add(8), 0);
-
-                let a0_p2 = (0x1000_0000u64 << 32) | 4;
-                let a1_p5 = 0x50u64;
-                let a2_p7 = 0x51u64;
-                let v0_neg = sx(0u32.wrapping_sub(v1_vram as u32));
-                let t4_p9 = 0x52u64;
-                let t5_p11 = 0x53u64;
-                let t6_p16 = 0x1000_0000u64 | 2;
-
-                c.sd(p32.wrapping_add(0x10), a0_p2);
-                let v0_mask = v0_neg & 0xff;
-                c.sd(p32.wrapping_add(0x28), a1_p5);
-                v1_vram = sx((v1_vram as u32).wrapping_add(v0_mask as u32));
-                c.sd(p32.wrapping_add(0x38), a2_p7);
-                c.sd(p32.wrapping_add(0x20), a3_hdr);
-                c.sd(p32.wrapping_add(0x40), t2_wh);
-                c.sd(p32.wrapping_add(0x48), t4_p9);
-                let v1_shifted = sx(((v1_vram as u32) as i32 >> (shift & 31)) as u32);
-                c.sd(p32.wrapping_add(0x58), t5_p11);
-                src = sx((src as u32).wrapping_add(s2 as u32));
-                c.sd(p32.wrapping_add(0x60), t0_qwc);
-                dbp = sx((dbp as u32).wrapping_add(v1_shifted as u32));
-                c.sd(p32.wrapping_add(0x70), t3_src);
-                width = sra_sx(width, 1);
-                c.sd(p32.wrapping_add(0x80), t6_p16);
-                height = sra_sx(height, 1);
-                c.sd(p32.wrapping_add(0x18), 0x0e);
-                c.sd(p32.wrapping_add(0x30), 0);
-                c.sd(p32.wrapping_add(0x50), 0);
-                c.sd(p32.wrapping_add(0x68), 0);
-                c.sd(p32.wrapping_add(0x78), 0);
-                c.sd(p32.wrapping_add(0x88), 0);
-                let mips_now = c.lw(tex.wrapping_add(TEX_INFO_MIPS));
-                c.sd(p32.wrapping_add(0x98), 0x0e);
-                let mut a0_p18 = (0x1000_0000u64 << 32) | 1;
-                if i == mips_now {
-                    a0_p18 = (0x1000_0000u64 << 32) | 0x8001;
-                }
-                c.sd(p32.wrapping_add(0xa8), 0x3f);
-                c.sd(p32.wrapping_add(0xa0), 0);
-                c.sd(p32.wrapping_add(0x90), a0_p18);
-
-                i = sx((i as u32).wrapping_add(1));
-                let mips_end = c.lw(tex.wrapping_add(TEX_INFO_MIPS));
-                let more = !((mips_end as i64) < (i as i64));
-                p = sx((p as u32).wrapping_add(0xb0));
-                if more {
-                    if event_due(c) {
-                        deliver_event_here(c, EMIT_UPLOAD_LOOP_HEAD);
-                    }
-                    continue;
-                } else {
-                    break;
-                }
-            }
-        }
-
+    // The dma cursor cell, lent to `TexMan_EmitPath3Window`, which advances it.
+    let d_after = lend(c, 0x10, |c, cell| -> R<u32> {
+        c.sw(cell, d_init as u64);
         call_full(
             c,
             TEX_MAN_EMIT_PATH3_WINDOW,
-            [sx(this), sx(frame), 0, 0, 0, 0, 0, 0],
+            [sx(this), sx(cell), 0, 0, 0, 0, 0, 0],
         )?;
-        let d_after = c.lw(frame) as u32;
-        c.sw(dma, sx(d_after));
-        c.sw(gif, p);
-        Ok(sx(gif))
-    })
+        Ok(c.lw(cell) as u32)
+    })?;
+    c.sw(dma, sx(d_after));
+    c.sw(gif, p);
+    Ok(sx(gif))
 }
 
 fn a_tex_man_emit_image_upload(c: &mut Cpu) {

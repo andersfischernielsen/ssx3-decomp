@@ -2,10 +2,11 @@
 
 use super::{
     BUILD_OUTPUT_VIEW, COMPUTE_ANGLES, Cpu, DEFAULT3_CTOR, DEFAULT3_DTOR, FpuF32, GET_VIEW, R, V4,
-    VuF32, build_view_matrix, framed, gcall, rdq,
+    VuF32, build_view_matrix, gcall, rdq,
 };
 
 use ssx3_game_base::race::{camera_base, with_chase};
+use ssx3_game_base::scratch::lend;
 
 const LEGACY_ABI_BYTES: u32 = 0x450;
 const OUTPUT_VIEW: u32 = 0x390;
@@ -32,8 +33,9 @@ pub(super) fn from_addresses(c: &mut Cpu, camera: u32, position: u32, look: u32)
 }
 
 fn legacy_algorithm_bridge(c: &mut Cpu, camera: u32, inputs: Inputs) -> R<()> {
-    // The external algorithm methods still require their object and GetView output in RAM.
-    framed(c, LEGACY_ABI_BYTES, |c, buffer| {
+    // The external algorithm methods still require their object and GetView output in RAM:
+    // the algorithm is lent guest memory (the old frame's size).
+    lend(c, LEGACY_ABI_BYTES, |c, buffer| {
         snap(c, camera, buffer, inputs)
     })
 }

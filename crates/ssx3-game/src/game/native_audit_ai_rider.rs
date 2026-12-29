@@ -21,18 +21,14 @@
 //! Interoperability limit: the control record of `Rider_ProcessControlInput` is guest memory.
 //! The controller's method (slot 1: 0x127998, 0x10a768) fills it through a pointer and
 //! `RiderBase_HandleSubStateInput` reads it by address, and both are still register-level, so the
-//! typed body takes the record's address (`record`) and the thin adapter provides it: a 0x10-byte
-//! buffer it carves below `sp` (the callees' own frames lie below it) and gives back. Typed code
-//! cannot call `rider_process_control_input` without such a buffer; the record becomes a Rust
-//! value when those two callees are native. If a callee unwinds, the adapter still restores `sp`
-//! (the old body left its frame open).
+//! typed body lends the 0x10-byte record as guest memory (`scratch::lend`) for the two calls; the
+//! record becomes a Rust value when those two callees are native.
 
 use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::RIDER_HANDLER_STATE;
@@ -99,11 +95,17 @@ pub fn rider_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 /// `void Rider_ProcessControlInput(cRider* rider)` (0x121068): the owner's controller (its
-/// method table slot 1, `this` adjusted by the slot's delta) fills the control record at
-/// `record` (`RECORD_SIZE` bytes of guest memory the register-level callees read and write; the
-/// adapter provides it); the owner's sub state then handles it. The owner is read again after
-/// the controller's method ran.
-pub fn rider_process_control_input(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
+/// method table slot 1, `this` adjusted by the slot's delta) fills the control record
+/// (`RECORD_SIZE` bytes of guest memory, lent: the register-level callees read and write it);
+/// the owner's sub state then handles it. The owner is read again after the controller's method
+/// ran.
+pub fn rider_process_control_input(c: &mut Cpu, rider: u32) -> R<()> {
+    ssx3_game_base::scratch::lend(c, RECORD_SIZE, |c, record| {
+        process_control_record(c, rider, record)
+    })
+}
+
+fn process_control_record(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
     let owner = owner_of(c, rider);
     // The controller's method is register-level: it may read or write the handler's state words.
     c.lend_at(&[owner.wrapping_add(RIDER_HANDLER_STATE)], |c| {
@@ -168,15 +170,9 @@ fn a_rider_update_main_state(c: &mut Cpu) {
     done(c, ra, r);
 }
 
-/// The legacy buffer ABI lives here: the control record is `RECORD_SIZE` bytes below the caller's
-/// `sp`, and `sp` is lowered to it for the register-level callees' own frames.
 fn a_rider_process_control_input(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let sp = c.g[SP][0];
-    let record = (sp as u32).wrapping_sub(RECORD_SIZE);
-    c.g[SP][0] = sx(record);
-    let r = rider_process_control_input(c, arg(c, 0), record);
-    c.g[SP][0] = sp;
+    let r = rider_process_control_input(c, arg(c, 0));
     done(c, ra, r);
 }
 
@@ -212,6 +208,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;
     const RIDER_OWNER: u32 = 0x77c;

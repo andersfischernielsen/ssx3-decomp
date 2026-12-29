@@ -17,9 +17,9 @@
 //! arguments only (the C++ signatures); `a1` of a virtual call holds the method's address, as the
 //! compiled code issues it.
 //!
-//! Stack buffers handed to callees are as large as the old frames gave them (`scratch`): the
-//! bank loaded handler's name buffer and output words (0x90 bytes), the filter handler's and
-//! the dummy object's output words (0x10 bytes).
+//! Buffers whose address a callee receives are lent guest memory (`scratch::lend`), as large as
+//! the old frames gave them: the bank loaded handler's name buffer and output words (0x90
+//! bytes), the filter handler's and the dummy object's output words (0x10 bytes).
 //!
 //! Floats: none (the camera and view readers copy raw words, as `lwc1`/`swc1` do).
 //!
@@ -32,8 +32,8 @@ use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{
     BANK_SLOT_COUNT, ScriptEngine, bank_slot_at, read_bank_slot, read_script_engine,
     with_bank_slot, with_script_engine,
@@ -138,16 +138,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// One async load less in flight.
 fn pending_down(c: &mut Cpu, this: u32) {
     with_script_engine(c, this, |e| e.num_asyncs = e.num_asyncs.wrapping_sub(1));
-}
-
-/// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
-fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
 }
 
 /// A call of method `slot` (`{ i16 delta; i16; u32 fn }` at `vtable + slot`) of the object
@@ -307,12 +297,12 @@ pub fn script_engine_on_bank_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> 
         return Ok(());
     };
     let slot = bank_slot_at(this, index);
-    scratch(c, BANK_SCRATCH, |c, buf| {
+    lend(c, BANK_SCRATCH, |c, buf| -> R<()> {
         let out_data = buf.wrapping_add(BANK_OUT_DATA);
         let out_size = buf.wrapping_add(BANK_OUT_SIZE);
         gcall(c, ASYNC_FILE_GET_RESULT, [file, out_data, out_size])?;
+        let (data, size) = (rd32(c, out_data), rd32(c, out_size));
         pending_down(c, this);
-        let size = rd32(c, out_size);
         if size == 0 {
             gcall(c, CLEAR_SLOT, [slot])?;
             return Ok(());
@@ -321,7 +311,6 @@ pub fn script_engine_on_bank_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> 
         gcall(c, SPRINTF, [buf, BANK_NAME_FORMAT, key])?;
         with_bank_slot(c, slot, |s| s.async_handle = 0);
         with_script_engine(c, this, |e| e.curr_attaching_bank_num = index as i32);
-        let data = rd32(c, out_data);
         let manager = this.wrapping_add(ScriptEngine::DATA_MANAGER);
         let handle = gcall(c, ATTACH_DATA, [manager, buf, data, size])?;
         with_bank_slot(c, slot, |s| s.attach_handle = handle);
@@ -336,31 +325,31 @@ pub fn script_engine_on_bank_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> 
 /// (behind the count word) and add the data's base to the second word of every entry whose first
 /// word is set.
 pub fn script_engine_on_filter_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> {
-    scratch(c, OUT_WORDS, |c, buf| {
+    let (data, size) = lend(c, OUT_WORDS, |c, buf| -> R<(u32, u32)> {
         with_script_engine(c, this, |e| e.filter_table_async_handle = 0);
         gcall(c, ASYNC_FILE_GET_RESULT, [file, buf, buf.wrapping_add(4)])?;
-        pending_down(c, this);
-        if rd32(c, buf.wrapping_add(4)) == 0 {
-            return Ok(());
+        Ok((rd32(c, buf), rd32(c, buf.wrapping_add(4))))
+    })?;
+    pending_down(c, this);
+    if size == 0 {
+        return Ok(());
+    }
+    let table = data.wrapping_add(FILTER_HEADER);
+    with_script_engine(c, this, |e| {
+        e.filter_table_header = data;
+        e.category_filter_table = table;
+    });
+    // The loaded data (guest): the count word, then the entries.
+    let count = rd32(c, data) as i32;
+    for i in 0..count.max(0) as u32 {
+        let entry = table.wrapping_add(i << FILTER_ENTRY_SHIFT);
+        if rd32(c, entry) != 0 {
+            let at = entry.wrapping_add(FILTER_ENTRY_VALUE);
+            let v = rd32(c, at).wrapping_add(data);
+            wr32(c, at, v);
         }
-        let data = rd32(c, buf);
-        let table = data.wrapping_add(FILTER_HEADER);
-        with_script_engine(c, this, |e| {
-            e.filter_table_header = data;
-            e.category_filter_table = table;
-        });
-        // The loaded data (guest): the count word, then the entries.
-        let count = rd32(c, data) as i32;
-        for i in 0..count.max(0) as u32 {
-            let entry = table.wrapping_add(i << FILTER_ENTRY_SHIFT);
-            if rd32(c, entry) != 0 {
-                let at = entry.wrapping_add(FILTER_ENTRY_VALUE);
-                let v = rd32(c, at).wrapping_add(data);
-                wr32(c, at, v);
-            }
-        }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // --- The free-node list. -----------------------------------------------------------------------
@@ -448,10 +437,10 @@ pub fn script_dummy_obj_accept_command(which: u32) -> u32 {
 }
 
 /// `void ScriptDummyObj_Apply(ScriptDummyObj* self, void* args)` (0x27c050): read the scripted
-/// fields of `args` into a stack buffer (two words) through `ScriptDummyObj_ReadFields`; they
+/// fields of `args` into a lent buffer (two words) through `ScriptDummyObj_ReadFields`; they
 /// are not used.
 pub fn script_dummy_obj_apply(c: &mut Cpu, args: u32) -> R<()> {
-    scratch(c, OUT_WORDS, |c, buf| {
+    lend(c, OUT_WORDS, |c, buf| -> R<()> {
         gcall(c, DUMMY_READ_FIELDS, [args, buf])?;
         Ok(())
     })
@@ -723,6 +712,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, adopt_stale};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::inseq_state::ScriptChannelSpline;
     use ssx3_game_base::script_engine::ScriptBankInfo;
     use std::ptr::addr_of_mut;

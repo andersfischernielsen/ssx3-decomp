@@ -12,8 +12,8 @@
 //! The only guest scratch is the old 0x4e00-byte frame's three out-buffers (`chan` at
 //! `frame+0x20`, `remap` at `frame+0x220`, `data` at `frame+0x420`), which
 //! `AnimDataBase_SampleChannel` (0x311318) writes through its output pointer and this function
-//! reads back. The frame is lowered by the old size at the same offsets so the callee sees the
-//! same pointers (and so an undersized write leaves the same stale bytes).
+//! reads back. They are lent (`scratch::lend`) at the old frame size and offsets, so the callee
+//! sees the same pointers (and so an undersized write leaves the same stale bytes).
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] and VU0 macro arithmetic through [`VuF32`],
 //! in the old instruction order; the spherical-to-quaternion completion is the same VU0/MMI
@@ -28,12 +28,12 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneChannelIndex, BonePose, PoseEntry};
 use ssx3_game_base::anim::{read_database, read_source};
 use ssx3_game_base::anim_model::{ModelPart, part_slot, read_model, read_record};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -131,19 +131,6 @@ fn rd_v4(c: &mut Cpu, a: u32) -> V4 {
         VuF32(rd32(c, a.wrapping_add(8))),
         VuF32(rd32(c, a.wrapping_add(12))),
     ]
-}
-
-/// `sp` lowered by `bytes`; restored only on normal return, as the old prologue/epilogue left it
-/// lowered when a callee unwound.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// The first half of the VU0 outer product (`OPMULA.xyz`).
@@ -520,7 +507,8 @@ pub fn rider_model_blend_anim_pose(
         );
         return Ok(());
     }
-    with_frame(c, FRAME_SIZE, |c, frame| {
+    // The sampler's out-buffers are read back at guest-chosen indices: lent at the old offsets.
+    lend(c, FRAME_SIZE, |c, frame| {
         blend_impl(c, frame, model, n_i, layers, use_mask2)
     })
 }

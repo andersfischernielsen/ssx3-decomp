@@ -12,8 +12,8 @@
 //! Calls into code that is still register-level stay `gcall`s by address (the allocator, the
 //! string formatter and copier, the libscf/libcdvd queries, `Time_AddSeconds`,
 //! `Date_IsLeapYear`, and the functions of this unit that have an override of their own), so the
-//! call logs match the old bodies'. The formatter's buffer lives in a small frame below `sp` for
-//! the duration of the calls.
+//! call logs match the old bodies'. The formatter's buffer and the clock record are lent guest memory
+//! ([`ssx3_game_base::scratch::lend`]) for the duration of the calls.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! the scratch values the old bodies left in registers. The formatters copy a buffer they never
@@ -26,6 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -131,17 +132,6 @@ fn gcall5(c: &mut Cpu, f: u32, a: [u32; 5]) -> R<u32> {
     gcall(c, f, &a[..4])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The EE `div` on signed 32-bit words: (LO, HI) with the hardware's results for a zero divisor
 /// and for `MIN / -1`.
 fn ee_div_s32(n: i32, d: i32) -> (i32, i32) {
@@ -175,7 +165,7 @@ pub fn format_time(
     second: u32,
     mode: u32,
 ) -> R<()> {
-    framed(c, FORMAT_BUFFER, |c, buf| {
+    lend(c, FORMAT_BUFFER, |c, buf| {
         if mode == 0 {
             gcall5(c, SPRINTF, [buf, FMT_TIME_24, hour, minute, second])?;
         } else if mode == 1 {
@@ -207,7 +197,7 @@ pub fn format_date(
     year: u32,
     mode: u32,
 ) -> R<()> {
-    framed(c, FORMAT_BUFFER, |c, buf| {
+    lend(c, FORMAT_BUFFER, |c, buf| {
         match mode {
             0 => {
                 gcall5(c, SPRINTF, [buf, FMT_YEAR_FIRST, year, month, day])?;
@@ -373,7 +363,7 @@ pub fn config_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     wr32(c, this + CF_LANGUAGE, date_format);
     let notation = gcall(c, SCF_GET_TIME_NOTATION, NO_ARGS)?;
     wr32(c, this + CF_ASPECT, (notation == 1) as u32);
-    framed(c, RTC_BUFFER, |c, buf| {
+    lend(c, RTC_BUFFER, |c, buf| {
         let ok = gcall(c, CD_READ_CLOCK, [buf])?;
         if ok != 0 {
             gcall(c, SCF_LOCAL_TIME_FROM_RTC, [buf])?;

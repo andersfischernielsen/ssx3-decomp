@@ -25,7 +25,6 @@
 use crate::abi::{arg, arg64};
 use crate::asyncsys::{Ring, async_busy, peek_queue, ring_set_head, ring_set_tail, ring_state};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::guest_call;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -295,23 +294,21 @@ pub fn snd_load_queue_cancel_bank(c: &mut Cpu, this: u32, bank: u64) -> R<()> {
 /// `this`, `file` and `align` are whole registers because callees get them unchanged. Returns the
 /// `v0` that `strcpy` leaves, or 0 when the file does not load.
 pub fn snd_bank_load(c: &mut Cpu, this: u64, file: u64, align: u64) -> R<u64> {
-    guest_call::with_stack(c, 0x70, |c| {
-        let bank = this as u32;
-        call_words(c, BANK_UNLOAD, [this, 0, 0, 0])?;
-        call_words(c, BANK_UNLOAD_LINKED, [this, 0, 0, 0])?;
-        let loaded = match rd32(c, bank.wrapping_add(BANK_LOCATION)) {
-            LOCATION_HEAP => load_into_new_block(c, file, align as u32)?,
-            LOCATION_BUFFER => load_into_bank_buffer(c, bank, file)?,
-            LOCATION_STREAM => load_into_new_block(c, file, STREAM_BANK_ALIGN)?,
-            // Nothing is loaded, but the bank is still added.
-            location => return add_bank(c, this, file, NOTHING_LOADED, location),
-        };
-        let Some(loaded) = loaded else {
-            return Ok(0);
-        };
-        let location = rd32(c, bank.wrapping_add(BANK_LOCATION));
-        add_bank(c, this, file, loaded, location)
-    })
+    let bank = this as u32;
+    call_words(c, BANK_UNLOAD, [this, 0, 0, 0])?;
+    call_words(c, BANK_UNLOAD_LINKED, [this, 0, 0, 0])?;
+    let loaded = match rd32(c, bank.wrapping_add(BANK_LOCATION)) {
+        LOCATION_HEAP => load_into_new_block(c, file, align as u32)?,
+        LOCATION_BUFFER => load_into_bank_buffer(c, bank, file)?,
+        LOCATION_STREAM => load_into_new_block(c, file, STREAM_BANK_ALIGN)?,
+        // Nothing is loaded, but the bank is still added.
+        location => return add_bank(c, this, file, NOTHING_LOADED, location),
+    };
+    let Some(loaded) = loaded else {
+        return Ok(0);
+    };
+    let location = rd32(c, bank.wrapping_add(BANK_LOCATION));
+    add_bank(c, this, file, loaded, location)
 }
 
 const NOTHING_LOADED: LoadedFile = LoadedFile { buffer: 0, size: 0 };

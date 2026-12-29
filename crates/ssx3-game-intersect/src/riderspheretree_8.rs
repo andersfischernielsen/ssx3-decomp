@@ -16,8 +16,8 @@
 //! instruction order; the FPU arithmetic that reaches RAM or a branch (the radius sums, the
 //! distances, the centre and radius scales, `sqrt`) goes through `FpuF32`. The vectors the old
 //! bodies bounce through their frames are Rust values. The buffers a register-level callee
-//! reads or fills (the box test's hit, direction and distance, the child centre) live in a
-//! scratch frame below `sp`, at the old offsets.
+//! reads or fills (the box test's hit, direction and distance, the child centre) are guest
+//! memory lent below `sp` (`scratch::lend`), only as much as the callees use.
 //!
 //! Guest reads and stores keep the old order, because the outputs may alias inputs: the matrix
 //! rows, the direction table and the info record are read again where the old body reads them
@@ -48,6 +48,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -195,17 +196,6 @@ fn mat_mul(c: &mut Cpu, mat: u32, v: V4) -> V4 {
     })
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Call the guest function at `f` with the whole argument registers `a` (`a0`..`a3`, then
 /// `t0`.. for the ones the callee reads; the others keep what they hold); its whole `v0`.
 fn gcall_regs(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
@@ -309,8 +299,7 @@ pub fn sphere_tree_collide_sphere_node(
         let levels = rd32(c, info.wrapping_add(TI_LEVELS));
         let step = rdf(c, levels.wrapping_add(level).wrapping_add(LV_CHILD_STEP));
         let next = sx((depth as u32).wrapping_add(1));
-        return framed(c, 0x110, |c, buf| {
-            let at = buf.wrapping_add(0x10);
+        return lend(c, 0x10, |c, at| {
             for i in 0..8u32 {
                 if (mask >> i) & 1 == 0 {
                     continue;
@@ -363,8 +352,8 @@ pub fn sphere_tree_collide_aabb_node(
 ) -> R<bool> {
     let (this_at, pos_at) = (this as u32, pos as u32);
     let level = (depth as u32).wrapping_mul(LEVEL_SIZE);
-    framed(c, 0x110, |c, buf| {
-        let (hit, dir, dist) = (buf, buf.wrapping_add(0x10), buf.wrapping_add(0x50));
+    lend(c, 0x40, |c, buf| {
+        let (hit, dir, dist) = (buf, buf.wrapping_add(0x10), buf.wrapping_add(0x20));
         let info = rd32(c, this_at.wrapping_add(ST_TREE_INFO));
         let scale = rdf(c, this_at.wrapping_add(ST_SCALE));
         let levels = rd32(c, info.wrapping_add(TI_LEVELS));
@@ -381,7 +370,7 @@ pub fn sphere_tree_collide_aabb_node(
         if (depth as i64) < limit && mask != 0 {
             let levels = rd32(c, info.wrapping_add(TI_LEVELS));
             let step = rdf(c, levels.wrapping_add(level).wrapping_add(LV_CHILD_STEP));
-            let at = buf.wrapping_add(0x20);
+            let at = buf.wrapping_add(0x30);
             let next = sx((depth as u32).wrapping_add(1));
             for i in 0..8u32 {
                 if (mask >> i) & 1 == 0 {
@@ -464,7 +453,7 @@ pub fn sphere_tree_collide_plane_node(
     if (depth as i64) < limit && mask != 0 {
         let step = rdf(c, entry.wrapping_add(LV_CHILD_STEP));
         let next = sx((depth as u32).wrapping_add(1));
-        return framed(c, 0x100, |c, buf| {
+        return lend(c, 0x10, |c, buf| {
             for k in 0..8u32 {
                 let index = rd32(c, this_at.wrapping_add(ST_SORT_ORDER + 4 * k));
                 if ((mask as i32) >> (index & 31)) & 1 == 0 {
@@ -752,7 +741,7 @@ mod tests {
         get64(c, SCRIPT + 8 * (n % 8))
     }
 
-    /// A whole register for the log. The node bodies pass buffers of their own frames, which sit
+    /// A whole register for the log. The node bodies pass buffers lent below `sp`, which sit
     /// at different stack addresses in the old and the typed body: a low word in the stack window
     /// is logged as 1 (the upper half is kept).
     fn reg64(c: &mut Cpu, reg: usize) -> u64 {
@@ -1035,8 +1024,7 @@ mod tests {
     }
 
     /// The box node's fixture: the tree, the box, the box test's answer, hit, direction and
-    /// distance, the output pointers (distinct; both the same, `seed % 4 == 2`; or the normal on
-    /// the stack slot of the direction the box test filled, 3), the script and a mutation mode;
+    /// distance, the output pointers (distinct, or both the same, `seed % 4 == 2`), the script and a mutation mode;
     /// the node offset, `out pos` and `out normal`.
     fn aabb_fixture(
         c: &mut Cpu,
@@ -1075,7 +1063,6 @@ mod tests {
         put32(c, MUTATE, mode);
         match seed % 4 {
             2 => (node_off, OUT1, OUT1),
-            3 => (node_off, OUT1, STACK_TOP - 0x100),
             _ => (node_off, OUT1, OUT2),
         }
     }
@@ -1307,9 +1294,7 @@ mod tests {
     // whole `a0`..`a3`, `t0`..`t3` and the child centre logged by the fake); the recursion
     // answering zero, nonzero or nonzero only in the upper half (answer 1); every child
     // missing (answer 0); the info swapped by the fake, the position and the axes changed
-    // (read again for every child); the outputs distinct, the same word, or `out normal` on the
-    // stack slot of the direction the box test filled (the direction is read after the normal
-    // is stored). The box test's margin in `f12` and its quads are logged.
+    // (read again for every child); the outputs distinct or the same word. The box test's margin in `f12` and its quads are logged.
     #[test]
     fn sphere_tree_collide_aabb_node_boundary() {
         run(

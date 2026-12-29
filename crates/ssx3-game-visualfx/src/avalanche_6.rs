@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, with_colour_emitter, with_particle_emitter};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -928,18 +929,6 @@ pub fn avalanche_update_instance(c: &mut Cpu, node: u32, t: FpuF32) -> R<u32> {
 
 // --- Avalanche_LoadState (0x002d_9d68). --------------------------------------------------------
 
-/// Runs `f` with `bytes` of stack below `sp` (16-aligned) as a lent buffer.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = old;
-    }
-    result
-}
-
 /// `void Avalanche_LoadState(ReplayStream* s)` (0x2d9d68): restore the active avalanches from a
 /// replay frame. Stops every slot in use, reads the 0x80-byte record (16 ids, 16 times) through
 /// the stream's virtual slot 2, then restarts each avalanche with a valid id and winds the new
@@ -955,7 +944,7 @@ pub fn avalanche_load_state(c: &mut Cpu, stream: u32) -> R<()> {
     }
     // The stream's `Read(buf, 0x80)` fills a lent stack buffer (a virtual slot is a real
     // boundary: an accepted ABI view); the record is copied out at once.
-    let record = with_stack(c, 0x80, |c, buf| {
+    let record = lend(c, 0x80, |c, buf| {
         let _ = gvcall(c, stream, 0, 2, &[buf, 0x80])?;
         let mut words = [0u32; 32];
         for (i, w) in words.iter_mut().enumerate() {

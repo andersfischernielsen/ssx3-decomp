@@ -18,7 +18,7 @@
 //!
 //! Floats use `FpuF32` in the exact operation order of the old body for the position average
 //! and per-loop average. `outA`/`outB` are initialized to `0x1000` and passed to the virtual
-//! getter in a small `with_stack` buffer (a buffer this file fills and lends to one call); the
+//! getter in a small guest buffer (`scratch::lend`, filled here and lent to one call); the
 //! only implementation (`cSSXAudio_GetTrickPowerLevel`, 0x290fd0) leaves its `pitchScale` and
 //! `volumeScale` arguments untouched, so the code carries their legitimate initial values.
 //!
@@ -33,11 +33,12 @@ use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MONITOR, SsxAudio, audio_vbase, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
 
@@ -261,18 +262,6 @@ fn source_at(c: &mut Cpu, voice: u32, sources: &[[u32; 3]; 15], slot: u32) -> [u
             [0, 4, 8].map(|at| rd32(c, slot.wrapping_add(at)))
         }),
     }
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// One word of the play options (`cSndPlayOpts`) of the audio system whose bank monitor is `bm`.
@@ -605,7 +594,8 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
     let out_b: u32 = 0x1000;
     let state0 = crowd_read(c, voice, |i| i.state);
     if state0 != 0 {
-        let s0_full = with_stack(c, 0x10, |c, scratch| -> R<u64> {
+        // `outA`/`outB`, lent to the virtual getter, which receives their addresses.
+        let s0_full = scratch::lend(c, 0x10, |c, scratch| -> R<u64> {
             wr32(c, scratch.wrapping_add(4), 0x1000);
             wr32(c, scratch, 0x1000);
             let viewport = crowd_read(c, voice, |i| i.id_word);

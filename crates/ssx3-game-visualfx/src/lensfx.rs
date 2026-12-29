@@ -36,7 +36,7 @@
 //! rider's surface colours and the irradiance mix. The old body's private guest-stack vectors are
 //! owned Rust values now: the surface-colour pair comes from
 //! `lensfx_2::world_painter_sample_surface_colours_value` (and is lent to `LerpViewColours` /
-//! `BlendViewColours`, which read it, through a one-call `with_stack` buffer); the irradiance
+//! `BlendViewColours`, which read it, in lent guest memory, `scratch::lend`); the irradiance
 //! records returned by `WorldPainter_GetIrradiance0/1/2` (`lensfx_2`, owned pointers to records
 //! that are only read) are read into `[Vec4; 10]` samples and chained through
 //! `ssx3_game_render::irradiance_samples::{add_value, scale_in_place_value}` and
@@ -70,6 +70,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::section_active;
 use ssx3_game_base::world::{current_cache, find_patch, patch_loaded, world_cache};
 use ssx3_game_base::world_painter::set_name_field;
@@ -582,19 +583,6 @@ fn gp_float(c: &mut Cpu, off: i32) -> FpuF32 {
     read_f32(c, a)
 }
 
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 fn store_pair(c: &mut Cpu, at: u32, pair: &ColourPair) {
     for (i, w) in pair.iter().enumerate() {
         c.sw(at.wrapping_add(4 * i as u32), u64::from(*w));
@@ -670,7 +658,7 @@ fn lerp_colours(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
     if kind == 1 || kind == 3 {
         factor = lerp_factor(c, rider, &mut pair, factor)?;
     }
-    with_stack(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| -> R<()> {
         store_pair(c, buf, &pair);
         c.f[12] = factor.0;
         gcall(c, LERP_VIEW_COLOURS, [record, buf, buf.wrapping_add(0x10)])?;
@@ -691,7 +679,7 @@ fn surface_colours(c: &mut Cpu, rider: u32, tile: u32, record: u32) -> R<()> {
         // Not on a painted surface: blend toward the fixed colours.
         c.sw(gp_at(c, GP_PENDING), 1);
         let one = FpuF32::ONE.0;
-        return with_stack(c, 0x10, |c, buf| {
+        return lend(c, 0x10, |c, buf| -> R<()> {
             for (i, w) in [0, one, one, one].into_iter().enumerate() {
                 c.sw(buf.wrapping_add(4 * i as u32), u64::from(w));
             }
@@ -706,7 +694,7 @@ fn surface_colours(c: &mut Cpu, rider: u32, tile: u32, record: u32) -> R<()> {
     let [u, v] = read_rider(c, rider, |r| r.patch_uv).map(FpuF32::from_f32);
     let colours = world_painter_sample_surface_colours_value(c, tile, u, v)?;
     let pending = gp_word(c, GP_PENDING);
-    with_stack(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| -> R<()> {
         if let Some(colours) = colours {
             let mut pair: ColourPair = [0; 8];
             pair[..4].copy_from_slice(&colour_words(colours.scale));

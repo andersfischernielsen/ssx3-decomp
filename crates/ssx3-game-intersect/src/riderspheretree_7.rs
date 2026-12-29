@@ -47,6 +47,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::ps2f::{floats, lanes};
 use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -245,17 +246,6 @@ fn normalise(v: V4) -> (VuF32, VuF32) {
     (len, VuF32::div(VuF32::ONE, len))
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Call the guest function at `f` with whole 64-bit registers `a0`..`a3`, `t0`..`t3` (the
 /// ones past the given list keep their values, except `a0`..`a3`, which are zeroed so nothing
 /// stale reaches the callee); its whole `v0`.
@@ -396,7 +386,7 @@ pub fn coll_hull_collide_triangle(
     out_dir: u32,
     out_len: u64,
 ) -> R<u64> {
-    framed(c, 0x60, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         let tree = rd32(c, this.wrapping_add(HULL_TREE));
         let hit = call64(
             c,
@@ -741,7 +731,7 @@ pub fn collide_mesh_leaf_triangles(
     two_sided: u32,
     out: u32,
 ) -> R<u32> {
-    framed(c, 0xe0, |c, buf| {
+    lend(c, 0x30, |c, buf| {
         let two_sided = two_sided != 0;
         let count = c.lhu(mesh.wrapping_add(LM_NUM_TRIS)) as u32;
         let mut hits = 0u32;
@@ -1080,7 +1070,7 @@ mod tests {
         (n, FAKE_LOG + SLOT * (n % 64))
     }
 
-    /// A whole register for the log. The bodies pass buffers of their own frames, which sit at
+    /// A whole register for the log. The bodies pass buffers lent below `sp`, which sit at
     /// other stack addresses in the old and the typed body: a low word in the stack window is
     /// logged as 1 (the upper half is kept).
     fn reg64(c: &mut Cpu, reg: usize) -> u64 {
@@ -1506,23 +1496,6 @@ mod tests {
             0x0032_f8f0,
             &|c, r| {
                 triangle_fixture(c, r, OUT_DIR, OUT_LEN);
-            },
-        );
-    }
-
-    // Branches: the length pointer inside the callee's vector buffer (`buf + 0`, 4, 8, 0xc: the
-    // length store changes a lane the old body re-reads for the scaling) and the output vector
-    // on the buffer itself. The buffer is `sp - 0x60` for both bodies.
-    #[test]
-    fn coll_hull_collide_triangle_alias_boundary() {
-        run(
-            old_collide_triangle,
-            typed_collide_triangle,
-            0x0032_f8f0,
-            &|c, r| {
-                let lane = pick(r, &[0, 4, 8, 0xc]);
-                let out_dir = pick(r, &[OUT_DIR, STACK - 0x60]);
-                triangle_fixture(c, r, out_dir, STACK - 0x60 + lane);
             },
         );
     }

@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::{stream_reader, streamer, view_in_use};
 use ssx3_game_base::world::world_cache;
 
@@ -171,8 +172,8 @@ const INIT_CLEAR_MAP: u32 = 0x0022_cd90;
 const INIT_NEXT_ENTRY: u32 = 0x0022_cdc0;
 const INIT_COMPARE: u32 = 0x0022_cdc8;
 
-/// The sprintf path buffer frame size in `SectionMan_Update`.
-const SPRINTF_FRAME: u32 = 0x1b0;
+/// The sprintf path buffer `SectionMan_Update` lends (`char buf[0x100]`).
+const PATH_BUFFER: u32 = 0x100;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -194,19 +195,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// The section streamer of the game's world.
@@ -382,7 +370,7 @@ pub fn section_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
                 let section_full = c.lw(rec.wrapping_add(SECTION_WORLD));
                 let name_full =
                     call_full(c, SECTION_ENTRY, [sx(iface), idx_raw, 0, 0, 0, 0, 0, 0])?;
-                with_frame(c, SPRINTF_FRAME, |c, base| {
+                lend(c, PATH_BUFFER, |c, base| -> R<()> {
                     call_full(
                         c,
                         SPRINTF,

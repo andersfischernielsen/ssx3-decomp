@@ -10,8 +10,8 @@
 //! `elf_image` so the old twin reaches the same stores.
 //!
 //! `SHP_Create` (0x003b2a68) formats its allocation name (`"SHP%dx%dx%d"`) with the owned
-//! `ssx3_game_sys::printf::sprintf_guest_format` core and lends that buffer (at least `0x10`
-//! bytes, the size the old frame had) to the one allocator-hook call; the extra2 slot is a plain
+//! `ssx3_game_sys::printf::sprintf_guest_format` core and lends that buffer (`scratch::lend`, at
+//! least `0x10` bytes, the size the old frame had) to the one allocator-hook call; the extra2 slot is a plain
 //! argument.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
@@ -25,6 +25,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -125,16 +126,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch stack buffer of `size` bytes below `sp` and restore `sp` afterwards.
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Link the block at `block` to the next block `offset` bytes later: its first word keeps the
@@ -317,7 +308,8 @@ pub fn shp_create(
     );
     let bytes = ((name.len() as u32 + 1).max(SHP_NAME_BYTES) + 7) & !7;
     let hook = c.lw(SHP_ALLOC_HOOK_SLOT) as u32;
-    let block = with_frame(c, bytes, |c, buf| {
+    // The hook reads the name through the pointer: lent guest memory.
+    let block = lend(c, bytes, |c, buf| {
         for (i, b) in name.iter().enumerate() {
             c.sb(buf.wrapping_add(i as u32), *b as u64);
         }

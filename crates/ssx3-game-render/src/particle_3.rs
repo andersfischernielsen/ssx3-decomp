@@ -18,13 +18,13 @@
 //! and [`VuF32`] lane by lane (four-lane matrix-vector `mula`/`madda`/`madda`/`madd`, the camera
 //! direction scale and add, the two `div.s` ratios and the `k + depth` sums); `SetViewport`'s
 //! clamp uses [`FpuF32`] (`cvt.s.w`, multiply and total-order comparisons); the remaining
-//! functions only move raw float words. `BoaderShadow_Submit` builds its colour quad in a private
-//! `0x20`-byte scratch frame and lends it to the single `AddLight` call (accepted Rule 4 bridge),
-//! and the `PushView`/`PopView` copies use byte-exact `lq`/`sq`/`lqc2`/`sqc2` grouping, including
-//! the unaligned scissor doubleword pairs and the `0x6b90` clear.
+//! functions only move raw float words. `BoaderShadow_Submit` builds its colour quad in guest
+//! memory lent (`scratch::lend`) to the single `AddLight` call that reads it, and the
+//! `PushView`/`PopView` copies use byte-exact `lq`/`sq`/`lqc2`/`sqc2` grouping, including the
+//! unaligned scissor doubleword pairs and the `0x6b90` clear.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the colour-vec frame), the FPU/VU register leftovers and FPU condition bit, `LO`/`HI`
+//! the lent colour vector), the FPU/VU register leftovers and FPU condition bit, `LO`/`HI`
 //! leftovers of `mult`, the stale argument registers left for callees that ignore them, and the
 //! incidental `v0` of the void paths. Kernel services: none.
 
@@ -34,6 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -201,19 +202,6 @@ fn copy_mat(c: &mut Cpu, from: u32, to: u32) {
     c.bus.write128(to.wrapping_add(0x30), q3);
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered on unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -274,26 +262,26 @@ fn vtable_slot(c: &mut Cpu, vt: u32, slot: u32) -> (u64, u32) {
 /// quad colour `(self+0xc, self+0x10, self+0x14, 1.0)` with the two vertices at `+0x90`/`+0xd0`
 /// and the texture/flag word at `+0x170` through the graphics manager's slot 67 (`AddLight`).
 pub fn boader_shadow_submit(c: &mut Cpu, this: u32) -> R<()> {
-    with_frame(c, 0x20, |c, frame| {
-        let gp = c.g[GP][0] as u32;
-        let gfx = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
-        let vt = c.lw(gfx.wrapping_add(GM_VPTR)) as u32;
-        let r = rd32(c, this.wrapping_add(SHADOW_COLOR_R));
-        let g = rd32(c, this.wrapping_add(SHADOW_COLOR_G));
-        let b = rd32(c, this.wrapping_add(SHADOW_COLOR_B));
-        let delta = c.lh(vt.wrapping_add(GM_SLOT_ADD_LIGHT)) as u32;
-        wr32(c, frame, r);
-        wr32(c, frame.wrapping_add(4), g);
-        wr32(c, frame.wrapping_add(8), b);
-        wr32(c, frame.wrapping_add(0xc), ONE_F32);
-        let target = c.lw(vt.wrapping_add(GM_SLOT_ADD_LIGHT + 4)) as u32;
-        let texture = c.lw(this.wrapping_add(SHADOW_TEXTURE));
-        let a0 = sx(gfx.wrapping_add(delta)) as u64;
-        let a1 = sx(frame) as u64;
-        let a2 = sx(this.wrapping_add(SHADOW_VERTEX_A)) as u64;
-        let a3 = sx(this.wrapping_add(SHADOW_VERTEX_B)) as u64;
+    let gp = c.g[GP][0] as u32;
+    let gfx = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
+    let vt = c.lw(gfx.wrapping_add(GM_VPTR)) as u32;
+    let r = rd32(c, this.wrapping_add(SHADOW_COLOR_R));
+    let g = rd32(c, this.wrapping_add(SHADOW_COLOR_G));
+    let b = rd32(c, this.wrapping_add(SHADOW_COLOR_B));
+    let delta = c.lh(vt.wrapping_add(GM_SLOT_ADD_LIGHT)) as u32;
+    let target = c.lw(vt.wrapping_add(GM_SLOT_ADD_LIGHT + 4)) as u32;
+    let texture = c.lw(this.wrapping_add(SHADOW_TEXTURE));
+    let a0 = sx(gfx.wrapping_add(delta)) as u64;
+    let a2 = sx(this.wrapping_add(SHADOW_VERTEX_A)) as u64;
+    let a3 = sx(this.wrapping_add(SHADOW_VERTEX_B)) as u64;
+    // `AddLight` reads the colour vector through the pointer it is lent.
+    lend(c, 0x10, |c, colour| -> R<()> {
+        wr32(c, colour, r);
+        wr32(c, colour.wrapping_add(4), g);
+        wr32(c, colour.wrapping_add(8), b);
+        wr32(c, colour.wrapping_add(0xc), ONE_F32);
         c.f[12] = ONE_F32;
-        let _ = call_full(c, target, [a0, a1, a2, a3, texture, 0, 0, 0])?;
+        let _ = call_full(c, target, [a0, sx(colour) as u64, a2, a3, texture, 0, 0, 0])?;
         Ok(())
     })
 }

@@ -7,9 +7,9 @@
 //! RAM at their layout, through the named offsets below. Every temporary the old bodies parked
 //! on their stacks (the pose vector, the quaternions, the loop counters, the iterator and answers
 //! of the bolt interface) is a Rust value; only what a register-level callee fills through a
-//! pointer lives in a scratch frame below `sp` of the size the old frame gave it
-//! (`Rider_AttachToScript`: 0x70, the script frame at `+0`, the Euler quaternion at `+0x30`, the
-//! sine/cosine pair at `+0x60`; `Rider_AddBoltFilesToLoadList`: the 0x100-byte name buffer).
+//! pointer is lent guest memory ([`ssx3_game_base::scratch::lend`]) for that call and read back
+//! right after (`Rider_AttachToScript`: the 0x30-byte script frame, the Euler quaternion, the
+//! sine/cosine pair; `Rider_AddBoltFilesToLoadList`: the 0x100-byte name buffer).
 //!
 //! Floats: the FPU code (the degree conversion, the angle sums, the axis scaling, the scale
 //! angle) goes through [`FpuF32`] in the old operation order; the VU0 macro code (the base matrix
@@ -36,6 +36,7 @@ use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::{
     GameModule, IntHint, OverlapList, PathIntersectInfo, read_rider, with_rider,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -144,11 +145,8 @@ const FRAME_POS: u32 = 0x18;
 const FRAME_ROT_X: u32 = 0x24;
 const FRAME_ROT_Y: u32 = 0x28;
 const FRAME_ROT_Z: u32 = 0x2c;
-/// The attach frame: the script frame at 0, the Euler quaternion at 0x30, the sine/cosine pair
-/// at 0x60, up to the lowest register save (`+0x70`).
-const ATTACH_FRAME: u32 = 0x70;
-const FR_QUAT: u32 = 0x30;
-const FR_SIN_COS: u32 = 0x60;
+/// The script frame's size.
+const SCRIPT_FRAME: u32 = 0x30;
 
 /// Bolt definition records (0x38 bytes): the model-part id (a signed byte at `+0x10`), the
 /// item index (`short` at `+4`) and the flags (`+0x34`, bit 0x40: hides the part while in an
@@ -255,17 +253,6 @@ fn mat_mul_vec(m: [V4; 4], v: V4) -> V4 {
         *o = VuF32::madd(acc, m[3][l], v[3]);
     }
     out
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Finish a function that made calls (nothing if a callee unwound).
@@ -566,7 +553,8 @@ pub fn rider_add_bolt_files_to_load_list(c: &mut Cpu, rider: u32, list: u32, n: 
     } else {
         let ai = read_rider(c, rider, |r| r.ai_index) as u32;
         let b = gcall(c, BOLT_QUERY_B, [ai])?;
-        framed(c, 0x100, |c, buf| {
+        // The name buffer the lookup fills (lent).
+        lend(c, 0x100, |c, buf| {
             for i in 0..n.max(0) as u32 {
                 let item = rd32(c, list.wrapping_add(i << 2));
                 for (k, v) in [iface, b, a, item].iter().enumerate() {
@@ -613,10 +601,6 @@ fn a_rider_add_bolt_files_to_load_list(c: &mut Cpu) {
 /// 9 and hides 4 and 7, hides the parts of the rider's owned items the header marks, and ends
 /// with `Rider_HandleBoostInput(self, 0, 0)`.
 pub fn rider_attach_to_script(c: &mut Cpu, rider: u32, player: u32) -> R<()> {
-    framed(c, ATTACH_FRAME, |c, buf| attach(c, rider, player, buf))
-}
-
-fn attach(c: &mut Cpu, rider: u32, player: u32, buf: u32) -> R<()> {
     let at = |off: u32| rider.wrapping_add(off);
     gcall(c, SCRIPT_START, [at(R_SCRIPT_OBJ), player])?;
     gcall(c, SET_SUB_STATE, [rider, 13])?;
@@ -644,18 +628,24 @@ fn attach(c: &mut Cpu, rider: u32, player: u32, buf: u32) -> R<()> {
         r.nis_show_board_visual_fx = hidden as i32;
         r.hidden_nis = board_fx as i32;
     });
-    // The frame: the position, and the three angles in degrees as radians.
-    gcall(c, SCRIPT_READ_FIELDS, [player_obj, buf])?;
+    // The frame (lent, read back at once): the position, and the three angles in degrees as
+    // radians.
+    let (frame_pos, frame_rot) = lend(c, SCRIPT_FRAME, |c, buf| {
+        gcall(c, SCRIPT_READ_FIELDS, [player_obj, buf])?;
+        let pos = [0, 4, 8].map(|k| rd32(c, buf.wrapping_add(FRAME_POS + k)));
+        let rot = [FRAME_ROT_X, FRAME_ROT_Y, FRAME_ROT_Z].map(|o| rdf(c, buf.wrapping_add(o)));
+        Ok((pos, rot))
+    })?;
     let deg = lit(c, LIT_DEG_TO_RAD);
-    let rot_z = rdf(c, buf.wrapping_add(FRAME_ROT_Z)) * deg;
+    let rot_z = frame_rot[2] * deg;
     let pos = [
-        VuF32(rd32(c, buf.wrapping_add(FRAME_POS))),
-        VuF32(rd32(c, buf.wrapping_add(FRAME_POS + 4))),
-        VuF32(rd32(c, buf.wrapping_add(FRAME_POS + 8))),
+        VuF32(frame_pos[0]),
+        VuF32(frame_pos[1]),
+        VuF32(frame_pos[2]),
         VuF32::ONE,
     ];
-    let rot_x = rdf(c, buf.wrapping_add(FRAME_ROT_X)) * deg;
-    let rot_y = rdf(c, buf.wrapping_add(FRAME_ROT_Y)) * deg;
+    let rot_x = frame_rot[0] * deg;
+    let rot_y = frame_rot[1] * deg;
     with_rider(c, rider, |r| {
         r.script_curr_rot_z = rot_z.to_f32();
         r.script_curr_rot_x = rot_x.to_f32();
@@ -681,17 +671,18 @@ fn attach(c: &mut Cpu, rider: u32, player: u32, buf: u32) -> R<()> {
     c.f[12] = 0;
     c.f[13] = euler_y.0;
     c.f[14] = euler_x.0;
-    let quat_out = buf.wrapping_add(FR_QUAT);
-    gcall(c, QUAT_FROM_EULER, [rider, quat_out])?;
-    let euler = rdq(c, quat_out);
+    let euler = lend(c, 0x10, |c, quat_out| {
+        gcall(c, QUAT_FROM_EULER, [rider, quat_out])?;
+        Ok(rdq(c, quat_out))
+    })?;
     let base_z = rdf(c, at(R_BASE_ROT_Z));
     let half_pi = lit(c, LIT_HALF_PI);
     let angle = (rot_z + base_z - half_pi) * HALF;
     c.f[12] = angle.0;
-    let sin_at = buf.wrapping_add(FR_SIN_COS);
-    gcall(c, MATH_SIN_COS, [sin_at, sin_at.wrapping_add(4)])?;
-    let sin = rdf(c, sin_at);
-    let cos = rdf(c, sin_at.wrapping_add(4));
+    let (sin, cos) = lend(c, 0x10, |c, sin_at| {
+        gcall(c, MATH_SIN_COS, [sin_at, sin_at.wrapping_add(4)])?;
+        Ok((rdf(c, sin_at), rdf(c, sin_at.wrapping_add(4))))
+    })?;
     let ax = rdf(c, ZAXIS);
     let ay = rdf(c, ZAXIS + 4);
     let az = rdf(c, ZAXIS + 8);

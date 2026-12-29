@@ -4,9 +4,10 @@
 
 use crate::abi;
 use crate::call::{Flow, VSlot, call_ptr};
+use crate::chase_view::returning;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP, V0, V1};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::{target_rider, with_rider_camera_target};
 use ssx3_game_base::race::{GameCamera, read_chase, read_rider};
@@ -40,19 +41,6 @@ fn word(v: u32) -> u64 {
     v as i32 as i64 as u64
 }
 
-/// Run `body` on a stack frame of `size` bytes and return to the caller. If a
-/// callee unwinds, the frame and return address stay as they were at the call.
-pub(crate) fn with_frame(c: &mut Cpu, size: u32, body: impl FnOnce(&mut Cpu) -> Flow) {
-    let sp = abi::r32(c, SP);
-    let ra = abi::reg(c, RA);
-    abi::set_word(c, SP, sp.wrapping_sub(size));
-    if body(c).is_ok() {
-        abi::set_word(c, SP, sp);
-        abi::set_reg(c, RA, ra);
-        abi::ret(c);
-    }
-}
-
 /// Call a method with the adjusted object in a0, the vtable in v0 and the
 /// method in v1. Every other lane passes through.
 fn call_method(c: &mut Cpu, object: u64, vtable: u32, slot: u32, resume: u32) -> Flow {
@@ -81,7 +69,7 @@ fn manual_controller_update(c: &mut Cpu, controller: Addr) -> Flow {
 
 fn a_manual_controller_update(c: &mut Cpu) {
     let controller = Addr(abi::arg(c, 0));
-    with_frame(c, 0x10, |c| manual_controller_update(c, controller));
+    returning(c, |c| manual_controller_update(c, controller));
 }
 
 /// Update the active controller, then compute the view from its result.
@@ -101,7 +89,7 @@ fn game_camera_update(c: &mut Cpu, camera: u64) -> Flow {
 
 fn a_game_camera_update(c: &mut Cpu) {
     let camera = abi::arg64(c, 0);
-    with_frame(c, 0x20, |c| game_camera_update(c, camera));
+    returning(c, |c| game_camera_update(c, camera));
 }
 
 /// Activate the controller for `mode`: 1 manual, 2 chase, 3 script. Returns the
@@ -140,7 +128,7 @@ fn set_target_rider(c: &mut Cpu, camera: Addr, rider: u32) -> Flow {
 fn a_set_target_rider(c: &mut Cpu) {
     let camera = Addr(abi::arg(c, 0));
     let rider = abi::arg(c, 1);
-    with_frame(c, 0x10, |c| set_target_rider(c, camera, rider));
+    returning(c, |c| set_target_rider(c, camera, rider));
 }
 
 /// Copy the rider's hip position to `out`, which the callee gets in a0.
@@ -153,7 +141,7 @@ fn target_position(c: &mut Cpu, target: Addr) -> Flow {
 fn a_target_position(c: &mut Cpu) {
     let out = abi::arg64(c, 0);
     let target = Addr(abi::arg(c, 1));
-    with_frame(c, 0x20, |c| {
+    returning(c, |c| {
         target_position(c, target)?;
         abi::set_reg(c, V0, out);
         Ok(())
@@ -190,7 +178,7 @@ pub(crate) fn velocity_value(
 fn a_target_velocity(c: &mut Cpu) {
     let out = abi::arg64(c, 0);
     let target = Addr(abi::arg(c, 1));
-    with_frame(c, 0x20, |c| {
+    returning(c, |c| {
         let velocity = velocity_value(c, target)?;
         Addr(out as u32).write_vec4(c, velocity);
         abi::set_reg(c, V0, out);
@@ -223,7 +211,7 @@ fn chase_tick(c: &mut Cpu, algorithm: u64, state: u64) -> Flow {
 fn a_chase_tick(c: &mut Cpu) {
     let algorithm = abi::arg64(c, 0);
     let state = abi::arg64(c, 1);
-    with_frame(c, 0x30, |c| chase_tick(c, algorithm, state));
+    returning(c, |c| chase_tick(c, algorithm, state));
 }
 
 /// Reset an algorithm for the index its target rider reports.
@@ -258,7 +246,7 @@ fn chase_reset(c: &mut Cpu, algorithm: u64) -> Flow {
 
 fn a_chase_reset(c: &mut Cpu) {
     let algorithm = abi::arg64(c, 0);
-    with_frame(c, 0x30, |c| chase_reset(c, algorithm));
+    returning(c, |c| chase_reset(c, algorithm));
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -291,7 +279,7 @@ pub(crate) mod tests {
         DATA, RA as CALLER, Rng, adopt_stale, elf_image, fakes, fill, maybe_stale, put_vec, store32,
     };
     use crate::ssx3_ee::{s00, s01, s02};
-    use ssx3_ee_rt::cpu::reg::{A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A3, RA, SP, T0, T1, T2, T3};
     use ssx3_ee_rt::vu0::Src;
     use ssx3_game_base::camera_target::RiderCameraTarget;
     use ssx3_game_base::race::Rider;
@@ -325,6 +313,18 @@ pub(crate) mod tests {
     const TABLE: u32 = GATE + 0x4200;
 
     const LANES: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
+
+    /// A register as the logs record it: `sp` anywhere in the stack window below the fixture's
+    /// `sp`, or at it, is one token (the old bodies open frames there, the typed ones none, #408).
+    fn logged(c: &Cpu, reg: usize) -> u128 {
+        let v = abi::gpr128(c, reg);
+        let stack = crate::difftest::SP;
+        if reg == SP && (stack - 0x4000..=stack).contains(&(v as u32)) {
+            u128::from(stack)
+        } else {
+            v
+        }
+    }
 
     /// Scrambled registers, VU0 flags and return address, entered at `entry`.
     pub(crate) fn setup(c: &mut Cpu, entry: u32, seed: u32) -> Rng {
@@ -375,7 +375,7 @@ pub(crate) mod tests {
             assert_eq!(c.bus.read32(CALLS), stop);
         }
         for i in (0..32).filter(|i| stop == 0 || !(16..24).contains(i)) {
-            c.bus.write128(RESULT + 16 * i as u32, abi::gpr128(c, i));
+            c.bus.write128(RESULT + 16 * i as u32, logged(c, i));
         }
         for i in (0..32).filter(|i| stop == 0 || !(20..24).contains(i)) {
             c.bus.write32(RESULT + 0x200 + 4 * i as u32, c.f[i]);
@@ -406,7 +406,7 @@ pub(crate) mod tests {
         c.bus.write32(CALLS, call);
         let at = LOG + 0x100 * call;
         for (i, reg) in LANES.into_iter().chain([V0, V1, SP, RA]).enumerate() {
-            c.bus.write128(at + 16 * i as u32, abi::gpr128(c, reg));
+            c.bus.write128(at + 16 * i as u32, logged(c, reg));
         }
         for i in 0..16 {
             c.bus.write32(at + 0xc0 + 4 * i as u32, c.f[i]);

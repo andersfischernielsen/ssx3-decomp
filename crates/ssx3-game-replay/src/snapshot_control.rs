@@ -4,9 +4,8 @@
 //! original has in it at that point, so a callee that sets no result hands the same value on.
 //! Pointers are whole 64-bit registers where the original passes them on as such.
 //!
-//! Left out on purpose: cycle charges, the saved registers, the scratch registers and event
-//! delivery in the two-slot loop. A callee that unwound ends the function with the stack still
-//! lowered.
+//! Left out on purpose: cycle charges, the saved registers, the scratch registers, the stack
+//! frames (nothing reads them) and event delivery in the two-slot loop.
 
 use crate::abi::{arg, arg64};
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
@@ -40,26 +39,10 @@ const END_PLAYBACK: u32 = 0x0026_f980;
 const PLAYBACK_STATES: [u32; 2] = [0xe, 0xf];
 const STATE_FINISHED: u64 = 0xd;
 
-const ADD_FRAME: u32 = 0x10;
-const FIND_FRAME: u32 = 0x10;
-const FREE_FRAME: u32 = 0x30;
-const SEEK_FRAME: u32 = 0x40;
-const FINISH_FRAME: u32 = 0x20;
-
 /// The game module's address, below the global pointer, and the way from the module to the flag
 /// that calls a waiting instant replay off.
 const GAME_MODULE_BELOW_GP: u32 = 0x848;
 const MODULE_WORLD: u32 = 0x84;
-
-/// Run `f` with `sp` lowered by the function's frame size. `sp` comes back when `f` returns; an
-/// unwind leaves it lowered.
-fn with_stack(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu) -> Flow) -> Flow {
-    let stack = c.g[SP][0];
-    c.g[SP][0] = sx((stack as u32).wrapping_sub(size));
-    f(c)?;
-    c.g[SP][0] = stack;
-    Ok(())
-}
 
 /// A field's address as the original computes it, for a register.
 fn field(replay: u64, offset: u32) -> u64 {
@@ -70,14 +53,14 @@ fn field(replay: u64, offset: u32) -> u64 {
 /// hold the snapshot, which goes on in it.
 fn add_snapshot(c: &mut Cpu, replay: u64) -> Flow {
     c.g[A0][0] = field(replay, FRAME_LIST_AT);
-    with_stack(c, ADD_FRAME, |c| call_ptr(c, LIST_PUSH_BACK, JOB_RA))
+    call_ptr(c, LIST_PUSH_BACK, JOB_RA)
 }
 
 /// `Snapshot* Replay_FindSnapshot(Replay* replay, int frame)` (0x26e448). `a1` must still
 /// hold the frame, which goes on in it. The snapshot comes back as a whole register.
 fn find_snapshot(c: &mut Cpu, replay: u64) -> Result<u64, Unwound> {
     c.g[A0][0] = field(replay, FRAME_LIST_AT);
-    with_stack(c, FIND_FRAME, |c| call_ptr(c, LIST_FIND_BY_FRAME, JOB_RA))?;
+    call_ptr(c, LIST_FIND_BY_FRAME, JOB_RA)?;
     Ok(c.g[V0][0])
 }
 
@@ -93,44 +76,40 @@ fn stop_recording(c: &mut Cpu, replay: u32) -> bool {
 /// `void Replay_FreeSnapshot(Replay* replay, Snapshot* snapshot)` (0x270238): move a snapshot to
 /// the free list and empty its stream.
 fn free_snapshot(c: &mut Cpu, replay: u64, snapshot: u64) -> Flow {
-    with_stack(c, FREE_FRAME, |c| {
-        c.g[A0][0] = field(replay, FRAME_LIST_AT);
-        c.g[A1][0] = snapshot;
-        call_ptr(c, LIST_REMOVE, JOB_RA)?;
-        c.g[A0][0] = snapshot;
-        call_ptr(c, STREAM_RESET, JOB_RA)?;
-        c.g[A0][0] = field(replay, FREE_FRAME_LIST_AT);
-        c.g[A1][0] = snapshot;
-        call_ptr(c, LIST_PUSH_BACK, JOB_RA)
-    })
+    c.g[A0][0] = field(replay, FRAME_LIST_AT);
+    c.g[A1][0] = snapshot;
+    call_ptr(c, LIST_REMOVE, JOB_RA)?;
+    c.g[A0][0] = snapshot;
+    call_ptr(c, STREAM_RESET, JOB_RA)?;
+    c.g[A0][0] = field(replay, FREE_FRAME_LIST_AT);
+    c.g[A1][0] = snapshot;
+    call_ptr(c, LIST_PUSH_BACK, JOB_RA)
 }
 
 /// `void Replay_SeekToSnapshot(Replay* replay, Snapshot* snapshot)` (0x2702f8): playback goes on
 /// from the start of `snapshot`, or of the first one when it is null. Both run lists follow. The
 /// second list is read after the first one has moved.
 fn seek_to_snapshot(c: &mut Cpu, replay: u32, snapshot: u64) -> Flow {
-    with_stack(c, SEEK_FRAME, |c| {
-        with_replay(c, replay, |r| r.next_frame = 0);
-        let current = if snapshot != 0 {
-            snapshot as u32
-        } else {
-            read_frame_list(c, replay.wrapping_add(FRAME_LIST_AT), |l| l.tail)
-        };
-        with_replay(c, replay, |r| r.playback_frame = current);
-        let start = read_frame(c, current, |f| f.frame_start_tick);
-        with_replay(c, replay, |r| r.playback_tick = start);
-        for i in 0..2 {
-            let list = sx(read_replay(c, replay, |r| r.input_cache[i]));
-            c.g[V0][0] = list;
-            if list != 0 {
-                c.g[A0][0] = list;
-                let tick = read_replay(c, replay, |r| r.playback_tick);
-                c.g[A1][0] = sx(tick as u32);
-                call_ptr(c, RUN_LIST_SEEK, JOB_RA)?;
-            }
+    with_replay(c, replay, |r| r.next_frame = 0);
+    let current = if snapshot != 0 {
+        snapshot as u32
+    } else {
+        read_frame_list(c, replay.wrapping_add(FRAME_LIST_AT), |l| l.tail)
+    };
+    with_replay(c, replay, |r| r.playback_frame = current);
+    let start = read_frame(c, current, |f| f.frame_start_tick);
+    with_replay(c, replay, |r| r.playback_tick = start);
+    for i in 0..2 {
+        let list = sx(read_replay(c, replay, |r| r.input_cache[i]));
+        c.g[V0][0] = list;
+        if list != 0 {
+            c.g[A0][0] = list;
+            let tick = read_replay(c, replay, |r| r.playback_tick);
+            c.g[A1][0] = sx(tick as u32);
+            call_ptr(c, RUN_LIST_SEEK, JOB_RA)?;
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 /// `void Replay_CancelInstantReplay(Replay* replay)` (0x270628): a waiting instant replay is
@@ -151,16 +130,14 @@ fn cancel_instant_replay(c: &mut Cpu, replay: u32) {
 
 /// `void Replay_Finish(Replay* replay)` (0x2706f0).
 fn finish(c: &mut Cpu, replay: u64) -> Flow {
-    with_stack(c, FINISH_FRAME, |c| {
-        let playing = read_replay(c, replay as u32, |r| r.auto_replay);
-        c.g[V0][0] = sx(playing);
-        if playing != 0 {
-            call_ptr(c, END_PLAYBACK, JOB_RA)?;
-        }
-        c.g[A0][0] = replay;
-        c.g[A1][0] = STATE_FINISHED;
-        call_ptr(c, SET_STATE, JOB_RA)
-    })
+    let playing = read_replay(c, replay as u32, |r| r.auto_replay);
+    c.g[V0][0] = sx(playing);
+    if playing != 0 {
+        call_ptr(c, END_PLAYBACK, JOB_RA)?;
+    }
+    c.g[A0][0] = replay;
+    c.g[A1][0] = STATE_FINISHED;
+    call_ptr(c, SET_STATE, JOB_RA)
 }
 
 /// Return to the caller at `ra`; an unwind leaves the machine as it is.
@@ -287,10 +264,20 @@ mod tests {
         words
     }
 
-    /// Keep the whole `v0`, `sp` and `pc` a function ends with, returned or unwound.
+    /// The frames below the fixture's `sp`, and `sp` itself: where a callee's `sp` is. The old
+    /// body lowers `sp` by its frame, the typed side keeps no frame, so a callee's `sp` counts
+    /// as one token.
+    const STACK: std::ops::Range<u32> = crate::difftest::SP - 0x4000..crate::difftest::SP + 1;
+    /// What [`keep`] records for `sp` after an unwind (the old body leaves its frame open).
+    const UNWOUND_SP: u64 = 0x5ac_0000_0000_5ac;
+
+    /// Keep the whole `v0`, `sp` and `pc` a function ends with, returned or unwound (`sp` only
+    /// when it returned).
     fn keep(c: &mut Cpu, f: GuestFn) {
+        let ra = c.g[RA][0] as u32;
         f(c);
-        let ends = [c.g[V0][0], c.g[SP][0], c.pc as u64];
+        let sp = if c.pc == ra { c.g[SP][0] } else { UNWOUND_SP };
+        let ends = [c.g[V0][0], sp, c.pc as u64];
         for (i, v) in ends.into_iter().enumerate() {
             c.bus.write64(RESULT + 8 * i as u32, v);
         }
@@ -302,7 +289,8 @@ mod tests {
     fn answer(c: &mut Cpu, target: u32) {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
-        let registers = [V0, A0, A1, A2, A3, T0, T1, T2, T3, SP].map(|r| c.g[r][0]);
+        let mut registers = [V0, A0, A1, A2, A3, T0, T1, T2, T3, SP].map(|r| c.g[r][0]);
+        registers[9] = crate::difftest::vectors::value_or_stack(registers[9], &STACK);
         let probes = probe(c, target).map(u64::from);
         let entry = [target as u64, c.pc as u64];
         let journal = entry.into_iter().chain(registers).chain(probes);

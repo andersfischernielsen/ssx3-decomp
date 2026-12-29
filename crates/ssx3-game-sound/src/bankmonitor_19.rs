@@ -17,7 +17,7 @@
 //! `ldr`/`sdl`/`sdr` pairs (`Addr::read_u64_unaligned`/`write_u64_unaligned`), keep each
 //! array-pointer and index read at its original point (the fixture includes a store aliasing
 //! the index field), and leave the old `v0` (the `+0x7c` pointer word). `SongInstance_Create`
-//! keeps a 0xa0-byte scratch frame only for the ninth (stack) constructor argument.
+//! lends 0x10 bytes of stack only for the ninth (stack) constructor argument.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and register saves (apart from
 //! the ninth-argument word), stale scratch registers the old bodies leave for callees that do
@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base};
 use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
+use ssx3_game_base::scratch::lend;
 
 use crate::soundsys_10::set_position;
 
@@ -171,7 +172,6 @@ const GP_HOOK_PAIR_B: u32 = 0x6a4;
 /// `0x4833e0`; the constructor's stack argument sits at the caller's `sp+0`.
 const SONG_INSTANCE_SIZE: u32 = 0xc4;
 const SONG_INSTANCE_TAG: u32 = 0x0048_33e0;
-const SONG_CREATE_FRAME: u32 = 0xa0;
 
 /// The bank monitor base inside its bank manager (`bm + 0x1d8`).
 const MONITOR_OFFSET: u32 = 0x1d8;
@@ -258,18 +258,6 @@ fn call_words8(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<()> {
         c.g[A0 + i][0] = v;
     }
     call_ptr(c, f, JOB_RA)
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp`; restore `sp` only on success.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// The common epilogue of functions whose old body saves `ra` in a 0x10/0x20 frame.
@@ -462,7 +450,8 @@ pub fn path_plat_init(c: &mut Cpu, a0: u64, a1: u64) -> R<()> {
 /// forwarded (t0's low byte sign-extended into t1; t3's low word as the ninth stack argument).
 pub fn song_instance_create(c: &mut Cpu, a: [u64; 8]) -> R<()> {
     let s0 = (a[4] as u8 as i8 as i64) as u64;
-    with_stack(c, SONG_CREATE_FRAME, |c, frame| {
+    // The constructor's ninth argument, at its `sp + 0`.
+    lend(c, 0x10, |c, frame| {
         call_words8(
             c,
             C_MEMMAN_ALLOC,

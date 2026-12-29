@@ -33,7 +33,7 @@ use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::{read_rider, with_rider};
@@ -127,11 +127,6 @@ const SLEW_PITCH: usize = 16;
 const R_SLEW0_VALUE: u32 = 0x2a4;
 const R_SLEW5_VALUE: u32 = 0x2b0;
 
-/// The old frame of the prewind handler (the `Math_SinCos` buffer is at `+0x10`).
-const PREWIND_FRAME: u32 = 0x80;
-const SINCOS_SIN: u32 = 0x10;
-const SINCOS_COS: u32 = 0x14;
-
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 const MINUS_HALF: FpuF32 = FpuF32(0xbf00_0000);
 const MINUS_ONE: u32 = 0xbf80_0000;
@@ -174,17 +169,6 @@ fn anim_ctrl(c: &mut Cpu, rider: u32) -> u32 {
     read_rider(c, rider, |x| x.rider_anim)
 }
 
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees fill,
-/// at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Bit `n` of the word, through an arithmetic shift (`sra`, `andi 1`).
 fn bit(w: u32, n: u32) -> u32 {
     ((w as i32) >> n) as u32 & 1
@@ -225,7 +209,7 @@ fn clamp_half(v: FpuF32) -> FpuF32 {
 /// axis scaled by the sine of -0 with the cosine in `w`); the release animation plays; the
 /// direction is cleared; unless already airborne (main state 1) the rider launches (speed at
 /// `+0x220`, main state 1, the take-off sound); the slews are zeroed and sub-state 5 entered.
-fn prewind_release(c: &mut Cpu, this: u32, rider: u32, buf: u32) -> R<()> {
+fn prewind_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     c.f[12] = lit(c, -0x7790).0;
     c.f[13] = lit(c, -0x778c).0;
     gcall(
@@ -240,9 +224,11 @@ fn prewind_release(c: &mut Cpu, this: u32, rider: u32, buf: u32) -> R<()> {
         let identity: [f32; 4] =
             std::array::from_fn(|i| f32::from_bits(rd32(c, ANIM_IDENTITY + 4 * i as u32)));
         with_anim(c, anim, |a| a.orientation_offset[0] = identity);
-        gcall(c, MATH_SIN_COS, [buf + SINCOS_SIN, buf + SINCOS_COS])?;
-        let sin = rdf(c, buf + SINCOS_SIN);
-        let cos = rd32(c, buf + SINCOS_COS);
+        // `Math_SinCos` writes the two results through pointers: lent guest memory.
+        let (sin, cos) = ssx3_game_base::scratch::lend(c, 8, |c, out| -> R<(FpuF32, u32)> {
+            gcall(c, MATH_SIN_COS, [out, out + 4])?;
+            Ok((rdf(c, out), rd32(c, out + 4)))
+        })?;
         let mut yaw = [f32::from_bits(cos); 4];
         for (i, v) in yaw.iter_mut().take(3).enumerate() {
             let k = rdf(c, YAW_AXIS + 4 * i as u32);
@@ -377,25 +363,23 @@ fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) ->
 /// input. The finish line, the reset path and the rail slide end the handler when they take the
 /// rider over; then the released path (bit 13 of the buttons clear) or the held path.
 pub fn rider_prewind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
-    framed(c, PREWIND_FRAME, |c, buf| {
-        let rider = vbase(c, this + SUB_RIDER);
-        if gcall(c, TRY_ENTER_FINISH_LINE, [rider])? != 0 {
-            return Ok(());
-        }
-        let buttons = rd32(c, input + PAD_BUTTONS);
-        if gcall(c, CHECK_RESET_PATH, [rider, bit(buttons, 12), 0])? != 0 {
-            return Ok(());
-        }
-        if gcall(c, TRY_START_RAILSLIDE, [rider])? != 0 {
-            return Ok(());
-        }
-        let buttons = rd32(c, input + PAD_BUTTONS);
-        if buttons & 0x2000 == 0 {
-            prewind_release(c, this, rider, buf)
-        } else {
-            prewind_held(c, this, rider, input, buttons)
-        }
-    })
+    let rider = vbase(c, this + SUB_RIDER);
+    if gcall(c, TRY_ENTER_FINISH_LINE, [rider])? != 0 {
+        return Ok(());
+    }
+    let buttons = rd32(c, input + PAD_BUTTONS);
+    if gcall(c, CHECK_RESET_PATH, [rider, bit(buttons, 12), 0])? != 0 {
+        return Ok(());
+    }
+    if gcall(c, TRY_START_RAILSLIDE, [rider])? != 0 {
+        return Ok(());
+    }
+    let buttons = rd32(c, input + PAD_BUTTONS);
+    if buttons & 0x2000 == 0 {
+        prewind_release(c, this, rider)
+    } else {
+        prewind_held(c, this, rider, input, buttons)
+    }
 }
 
 // --- RiderCruiseSub_HandleInput. ----------------------------------------------------------------
@@ -671,6 +655,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_floats};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
 
     // The rider's fields the fixtures fill.

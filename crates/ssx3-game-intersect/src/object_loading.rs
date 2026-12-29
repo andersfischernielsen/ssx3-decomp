@@ -89,6 +89,7 @@ use ssx3_game_base::obj_node::{
     AnimFrame, BLOCK_EFFECTS, BLOCK_RAILS, FrameMatrix, node_instance, read_anim_node,
     with_anim_node,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -152,7 +153,8 @@ const ALLOC_FLAGS: u64 = 0x2000_0000;
 /// modifiers), the root modifier's type, the kind (of the word at +0xc), the effect and the rail
 /// counts, and the effect type bytes.
 const HEADER_BYTES: u64 = 0x34;
-const HEADER_FRAME: u32 = 0x40;
+/// The guest memory lent to the stream's `Read` of the header.
+const HEADER_LENT: u32 = 0x40;
 const HEADER_TYPES: u32 = 0x14;
 const EFFECT_TYPES: usize = 0x20;
 const HAS_ROOT: u32 = 1;
@@ -261,17 +263,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` with a scratch buffer of `size` bytes below `sp` (what a register-level callee writes
-/// through); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Call the guest function at `f` with the whole 64-bit registers `a0`..`a3`; its whole `v0`.
@@ -429,8 +420,9 @@ struct Header {
     effect_types: [i8; EFFECT_TYPES],
 }
 
+/// The header, read into lent memory by the stream and once from there into Rust.
 fn read_header(c: &mut Cpu, stream: u64) -> R<Header> {
-    framed(c, HEADER_FRAME, |c, buf| {
+    lend(c, HEADER_LENT, |c, buf| {
         vcall(c, stream as u32, 0, STREAM_READ, [sx(buf), HEADER_BYTES, 0])?;
         let mut effect_types = [0i8; EFFECT_TYPES];
         for (i, ty) in effect_types.iter_mut().enumerate() {

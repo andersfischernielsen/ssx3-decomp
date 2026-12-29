@@ -3,10 +3,9 @@
 
 use crate::abi;
 use crate::call::call_ptr;
-use crate::camera_dispatch::with_frame;
 use crate::chase_view::{
-    CHECK_DISTANCE, WORLD_UP, add, gp_float, length, per_tick_factor, per_tick_step, scale,
-    set_vec, sub, vector,
+    CHECK_DISTANCE, WORLD_UP, add, gp_float, length, per_tick_factor, per_tick_step, returning,
+    scale, set_vec, sub, vector,
 };
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
@@ -100,7 +99,7 @@ fn a_apply_target_height(c: &mut Cpu) {
     let algo = Addr(algorithm as u32);
     let state = Addr(abi::arg(c, 1));
     let tuning = std::array::from_fn(|i| abi::farg(c, i));
-    with_frame(c, 0x30, |c| {
+    returning(c, |c| {
         let excess = state.off(SPEED).read_fpu(c) - gp_float(c, 0x6ae8);
         let positive = ZERO.le(excess);
         abi::set_fcc(c, positive);
@@ -166,7 +165,7 @@ fn a_apply_follow_distance(c: &mut Cpu) {
     let state = Addr(abi::arg(c, 1));
     let [base, gain, offset, boost_gain, decay, grow, shrink] =
         std::array::from_fn(|i| abi::farg(c, i));
-    with_frame(c, 0x50, |c| {
+    returning(c, |c| {
         let speed = state.off(SPEED).read_fpu(c);
         let dir = state.off(DIRECTION).read_vec4(c);
         let distance = speed_distance(speed, base, gain, offset, gp_float(c, 0x6ac4));
@@ -243,7 +242,7 @@ fn a_apply_side_offset(c: &mut Cpu) {
     let algo = Addr(abi::arg(c, 0));
     let side = abi::farg(c, 0);
     let look_factor = abi::farg(c, 1);
-    with_frame(c, 0x50, |c| {
+    returning(c, |c| {
         let (look, eye) = read_chase(c, algo.0, |x| (vec(x.target_pos), vec(x.position)));
         let up = WORLD_UP.read_vec4(c);
         if let Some((eye, look)) = side_offset(c, look, eye, up, side, look_factor) {
@@ -293,7 +292,7 @@ fn a_apply_camera_height(c: &mut Cpu) {
     let state = Addr(abi::arg(c, 1));
     let [gain, offset, boost_gain, slope_gain, smoothing] =
         std::array::from_fn(|i| abi::farg(c, i));
-    with_frame(c, 0x30, |c| {
+    returning(c, |c| {
         let speed = state.off(SPEED).read_fpu(c);
         let excess = speed - gp_float(c, 0x6ac0);
         let over = if ZERO.le(excess) { excess } else { ZERO };
@@ -361,7 +360,7 @@ fn a_apply_fov(c: &mut Cpu) {
     let algo = Addr(algorithm as u32);
     let rider = Addr(abi::arg(c, 1));
     let tuning = std::array::from_fn(|i| abi::farg(c, i));
-    with_frame(c, 0x10, |c| {
+    returning(c, |c| {
         let speed = rider.off(SPEED).read_fpu(c);
         let boost = rider.off(BOOST).read_fpu(c);
         let state = rider.off(MAIN_STATE).lw(c);

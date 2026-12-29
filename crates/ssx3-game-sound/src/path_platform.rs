@@ -3,9 +3,8 @@
 //! The PATH globals, the music tracks and the EA timer stay in guest memory. The three entries
 //! are typed functions behind the thin adapters of [`TYPED`]; their callees are called by address.
 //!
-//! Guest calls run with `sp` lowered by the old frame, restored on a normal return only, so a
-//! call that unwinds leaves `sp` and `pc` as the old bodies do. Cycle charges and the scratch
-//! registers `v1`, `at` and `f0`..`f1` are not reproduced.
+//! The old bodies' stack frames (they only saved `ra`), cycle charges and the scratch registers
+//! `v1`, `at` and `f0`..`f1` are not reproduced.
 
 use crate::abi::{arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -34,25 +33,13 @@ const MS_PER_SECOND: FpuF32 = FpuF32(0x447a_0000);
 /// `PATH_GetTrackStream`: no such track.
 const NO_TRACK: u64 = -8i64 as u64;
 
-/// The stack frame each of the old bodies opens.
-const FRAME: u32 = 0x10;
-
-/// Run `f` with `sp` lowered by [`FRAME`]; `sp` comes back on a normal return only.
-fn in_frame<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu) -> R<T>) -> R<T> {
-    let sp = c.g[SP][0];
-    c.g[SP][0] = sx((sp as u32).wrapping_sub(FRAME));
-    let r = f(c)?;
-    c.g[SP][0] = sp;
-    Ok(r)
-}
-
 /// `int PATH_PlatTimerCallback(...)` (0x2ae020): the EA timer service's entry into the music
 /// player. Calls the registered sync callback, if there is one, and answers 0. The callback gets
 /// every argument register as the timer service set it.
 pub fn path_plat_timer_callback(c: &mut Cpu) -> R<u64> {
     let callback = Addr((c.g[GP][0] as u32).wrapping_add(GP_SYNC_CALLBACK)).read_u32(c);
     if callback != 0 {
-        in_frame(c, |c| call_ptr(c, callback, JOB_RA))?;
+        call_ptr(c, callback, JOB_RA)?;
     }
     Ok(0)
 }
@@ -60,26 +47,22 @@ pub fn path_plat_timer_callback(c: &mut Cpu) -> R<u64> {
 /// `uint PATH_PlatGetTimeMs()` (0x2af370): the EA timer in milliseconds,
 /// `(float)ticks / (float)rate * 1000`, through the soft-float conversion to unsigned.
 pub fn path_plat_get_time_ms(c: &mut Cpu) -> R<u64> {
-    in_frame(c, |c| {
-        call_ptr(c, EA_TIMER_GET_TICKS, JOB_RA)?;
-        let ticks = FpuF32::from_i32(c.g[V0][0] as i32);
-        let rate = FpuF32::from_i32(Addr(EA_TIMER_RATE).read_u32(c) as i32);
-        let ms = ticks.div(rate) * MS_PER_SECOND;
-        c.f[12] = ms.0;
-        call_ptr(c, FIXUNSSFSI, JOB_RA)?;
-        Ok(c.g[V0][0])
-    })
+    call_ptr(c, EA_TIMER_GET_TICKS, JOB_RA)?;
+    let ticks = FpuF32::from_i32(c.g[V0][0] as i32);
+    let rate = FpuF32::from_i32(Addr(EA_TIMER_RATE).read_u32(c) as i32);
+    let ms = ticks.div(rate) * MS_PER_SECOND;
+    c.f[12] = ms.0;
+    call_ptr(c, FIXUNSSFSI, JOB_RA)?;
+    Ok(c.g[V0][0])
 }
 
 /// `int PATH_GetTrackStream(int track)` (0x3d3030): the stream handle of a music track, or -8
 /// when there is no such track. `PATH_FindTrack` gets, and its answer is tested as, the whole
 /// register.
 pub fn path_get_track_stream(c: &mut Cpu, track: u64) -> R<u64> {
-    let found = in_frame(c, |c| {
-        c.g[A0][0] = track;
-        call_ptr(c, PATH_FIND_TRACK, JOB_RA)?;
-        Ok(c.g[V0][0])
-    })?;
+    c.g[A0][0] = track;
+    call_ptr(c, PATH_FIND_TRACK, JOB_RA)?;
+    let found = c.g[V0][0];
     if found == 0 {
         return Ok(NO_TRACK);
     }
@@ -261,15 +244,14 @@ mod tests {
         fix(c, &mut r, seed);
     }
 
-    /// The whole `v0`, `pc` and `sp` as the body leaves them.
+    /// The whole `v0` and `pc` as the body leaves them. Not `sp`: after an unwind the old body
+    /// leaves its frame open, the typed side has none.
     macro_rules! journalled {
         ($name:ident, $f:expr) => {
             fn $name(c: &mut Cpu) {
                 ($f)(c);
-                let (v0, sp) = (c.g[V0][0], c.g[SP][0]);
-                c.bus.write64(RESULT, v0);
+                c.bus.write64(RESULT, c.g[V0][0]);
                 c.bus.write32(RESULT + 8, c.pc);
-                c.bus.write64(RESULT + 0x10, sp);
             }
         };
     }
@@ -279,7 +261,7 @@ mod tests {
     }
 
     /// The boundary run, then a forced unwind at each call index below `calls`: no later call,
-    /// `pc` the unwind address, and the fixture range, `v0` and `sp` as the old body leaves them.
+    /// `pc` the unwind address, and the fixture range and `v0` as the old body leaves them.
     fn check(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, calls: u32, fix: &Fix) {
         fakes::boundary_mapped(
             old,

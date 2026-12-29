@@ -39,10 +39,11 @@ use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::read_volume_at;
+use ssx3_game_base::scratch::lend;
 
 const SONG_CONFIG: u32 = 0;
 const SONG_PLAY_OPTIONS: u32 = 4;
@@ -117,19 +118,6 @@ pub fn post_event(c: &mut Cpu, song: u64, event: u64, force: u64) -> Flow {
     Ok(())
 }
 
-// This buffer is only the external sprintf -> PATH_AddTrack ABI, not storage
-// for native locals. Each producer writes it before its synchronous consumer.
-fn legacy_track_name(c: &mut Cpu, body: impl FnOnce(&mut Cpu, u64) -> Flow) -> Flow {
-    let stack = c.g[SP][0];
-    let buffer = sx((stack as u32).wrapping_sub(TRACK_NAME_BYTES));
-    c.g[SP][0] = buffer;
-    let result = body(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 fn post_pending_event(c: &mut Cpu, song: u64, event: u64, no_overlay_config: Option<u64>) -> Flow {
     if event == u64::MAX {
         return Ok(());
@@ -149,7 +137,10 @@ fn register_streams(c: &mut Cpu, song: u64, player: u64) -> Flow {
     let data = legacy_call(c, MUSIC_GET_DATA_BUFFER, &[player])?;
     let options = sx(field(song, SONG_PLAY_OPTIONS));
     legacy_call(c, PATH_ADD_MAP, &[data])?;
-    legacy_track_name(c, |c, name| {
+    // The track name is lent to the external sprintf -> PATH_AddTrack ABI only: each producer
+    // writes it before its synchronous consumer.
+    let (config, overlay) = lend(c, TRACK_NAME_BYTES, |c, name| -> Result<_, Unwound> {
+        let name = sx(name);
         let config = c.lw(field(song, SONG_CONFIG));
         legacy_call(
             c,
@@ -191,9 +182,10 @@ fn register_streams(c: &mut Cpu, song: u64, player: u64) -> Flow {
             )?;
             c.sw(field(song, SONG_OVERLAY_HANDLE), handle);
         }
-        let event = c.lw(field(song, SONG_PENDING_EVENT));
-        post_pending_event(c, song, event, if overlay { None } else { Some(config) })
-    })
+        Ok((config, overlay))
+    })?;
+    let event = c.lw(field(song, SONG_PENDING_EVENT));
+    post_pending_event(c, song, event, if overlay { None } else { Some(config) })
 }
 
 fn stream_level(c: &mut Cpu, song: u64, control: u64) -> FpuF32 {

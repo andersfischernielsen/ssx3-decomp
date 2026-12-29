@@ -46,7 +46,7 @@ fn show_hud_number(
 fn a_show_hud_number(c: &mut Cpu) {
     let (metrix, kind, number, style) = (arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
     let timer = farg(c, 0);
-    enter(c, 0x70, |c| {
+    enter(c, |c| {
         c.g[V0][0] = show_hud_number(c, metrix, kind, number, style, timer)?;
         Ok(())
     });

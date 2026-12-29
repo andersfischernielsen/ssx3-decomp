@@ -6,9 +6,8 @@
 //! real layouts, reached through the named offsets below. Calls into code that is still
 //! register-level (including the same-unit `libmpeg_DispatchCallback` and `libmpeg_Error`) stay
 //! whole-lane calls by address (`call_full`: `a0`..`a3`, `t0`..`t3`, whole 64-bit `v0`), so the
-//! call logs match the generated bodies'. `CallbackNodata`'s one-word callback record is a
-//! scratch buffer lent to `libmpeg_DispatchCallback` for that single call (old frame size
-//! `0x30`).
+//! call logs match the generated bodies'. `CallbackNodata`'s one-word callback record is lent
+//! guest memory (`scratch::lend`) for its single `libmpeg_DispatchCallback` call.
 //!
 //! `__kernel_rem_pio2f` (0x0040ec58) is native too: fdlibm's reduction of a huge float by pi/2 as
 //! plain Rust over owned arrays (`iq`, `f`, `q`, `fq`, 20 words each, zeroed), PS2 float
@@ -30,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::float_bits::floor;
 
 type R<T> = Result<T, Unwound>;
@@ -62,9 +62,6 @@ const POOL_MARK: u32 = 0x0c;
 /// The work-area-too-small message string (`str_work_area_size_is_too_small`).
 const WORK_AREA_MSG: u32 = 0x0049_7c48;
 
-/// Old frame size of `libmpeg_CallbackNodata` (record at `sp+0`, saved `ra` at `sp+0x20`).
-const CALLBACK_NODATA_FRAME: u32 = 0x30;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -75,17 +72,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restore `sp` on normal return (an
-/// unwinding callee leaves the frame open, as the old body's early `return` does).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
 }
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -134,18 +120,17 @@ fn a_libmpeg_dispatch_callback(c: &mut Cpu) {
 // --- libmpeg_CallbackNodata (0x00402c80). -----------------------------------------------------
 
 /// `int libmpeg_CallbackNodata(Mpeg* mpeg)` (0x402c80): raises callback event 1 through a
-/// one-word stack record and returns 1.
+/// one-word lent record and returns 1.
 pub fn libmpeg_callback_nodata(c: &mut Cpu, mpeg_full: u64) -> R<u64> {
-    with_stack(c, CALLBACK_NODATA_FRAME, |c, base| {
-        c.sw(base, 1);
-        let record = c.g[SP][0];
-        let _ = call_full(
+    lend(c, 4, |c, record| {
+        c.sw(record, 1);
+        call_full(
             c,
             LIBMPEG_DISPATCH_CALLBACK,
-            [mpeg_full, record, 0, 0, 0, 0, 0, 0],
-        )?;
-        Ok(1u64)
-    })
+            [mpeg_full, sx(record), 0, 0, 0, 0, 0, 0],
+        )
+    })?;
+    Ok(1)
 }
 
 fn a_libmpeg_callback_nodata(c: &mut Cpu) {
@@ -773,7 +758,10 @@ mod tests {
         let record_val = c.bus.read32(record);
         c.bus.write32(JOURNAL_CB, record_val);
         c.bus.write64(JOURNAL_CB + 8, c.g[A0][0]);
-        c.bus.write64(JOURNAL_CB + 16, c.g[A1][0]);
+        // A lent stack record is one token, as `fakes::boundary` counts it.
+        let top = crate::difftest::SP;
+        let token = crate::difftest::vectors::value_or_stack(c.g[A1][0], &(top - 0x4000..top));
+        c.bus.write64(JOURNAL_CB + 16, token);
         c.g[V0][0] = c.bus.read64(CFG_DISPATCH_RET);
         if c.bus.read32(CFG_UNWIND) != 0 {
             c.pc = 0xdead_0000;

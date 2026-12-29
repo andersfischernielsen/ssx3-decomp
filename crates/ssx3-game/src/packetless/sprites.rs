@@ -123,6 +123,52 @@ pub fn draw_sprite_3d(c: &mut Cpu) {
     ret(c);
 }
 
+/// The projected centre of a rotated sprite and its two projected half
+/// axes. The projection (virtual method 0x2e4) and `Math_SinCos` take their
+/// inputs and outputs by address: those vectors are lent to them (centre
+/// out, the two axis ends in and out, sine and cosine) and read back right
+/// after each call.
+fn rotated_sprite_axes(c: &mut Cpu, gm: u32, pos: u32, scale: u32, angle: u32) -> (V, V, V) {
+    const CENTRE: u32 = 0x00;
+    const END1: u32 = 0x10;
+    const END2: u32 = 0x20;
+    const OUT1: u32 = 0x30;
+    const OUT2: u32 = 0x40;
+    const SIN: u32 = 0x50;
+    const COS: u32 = 0x54;
+    ssx3_game_base::scratch::lend(c, 0x60, |c, at| {
+        let (this, func) = model::vmethod(c, gm, 0x2e4);
+        guest_call(c, func, &[at + CENTRE, this, pos], 0x0037_8220);
+        let v = qv(c, at + CENTRE);
+        c.f[12] = angle;
+        guest_call(c, 0x0031_be50, &[at + SIN, at + COS], 0x0037_8230);
+        let (a, b) = (f(c, at + SIN), f(c, at + COS));
+        let na = -a;
+        let mt = r32(c, gm + 0x13e4);
+        let mut r0 = [0u32; 4];
+        let mut r1 = [0u32; 4];
+        for i in 0..4u32 {
+            let (m0, m1) = (f(c, mt + 0x10 * i), f(c, mt + 0x10 * i + 4));
+            r0[i as usize] = (b * m0 + a * m1).0;
+            r1[i as usize] = (na * m0 + b * m1).0;
+        }
+        let p = qv(c, pos);
+        let mut p1 = vu0::add(&p, &vu0::mul(&r0, &[r32(c, scale); 4]));
+        p1[3] = vu0::ONE;
+        let mut p2 = vu0::add(&p, &vu0::mul(&r1, &[r32(c, scale + 4); 4]));
+        p2[3] = vu0::ONE;
+        wv(c, at + END1, &p1);
+        wv(c, at + END2, &p2);
+        let (this, func) = model::vmethod(c, gm, 0x2e4);
+        guest_call(c, func, &[at + OUT1, this, at + END1], 0x0037_83b8);
+        let d1 = vu0::sub(&qv(c, at + OUT1), &v);
+        let (this, func) = model::vmethod(c, gm, 0x2e4);
+        guest_call(c, func, &[at + OUT2, this, at + END2], 0x0037_83ec);
+        let d2 = vu0::sub(&qv(c, at + OUT2), &v);
+        (v, d1, d2)
+    })
+}
+
 /// `PS2GraphicsMan_DrawRotatedSprites(f12 angle, gm, pos, scale, st0, st1,
 /// rgba, count)` (slot 79, 0x3781a0): `pos` and its two offsets along the
 /// view matrix's (`gm+0x13e4`) axes rotated by `angle` through the
@@ -137,39 +183,7 @@ pub fn draw_rotated_sprites(c: &mut Cpu) {
     let count = c.g[T2][0] as i64;
     let angle = c.f[12];
     ensure_view_matrices(c, gm, 0x0037_81fc);
-    // The generated frame: the callees write into it.
-    let sp0 = c.g[SP][0];
-    let sp = (sp0 as u32).wrapping_sub(0x170);
-    c.g[SP][0] = sx64(sp);
-    let (this, func) = model::vmethod(c, gm, 0x2e4);
-    guest_call(c, func, &[sp, this, pos], 0x0037_8220);
-    c.f[12] = angle;
-    guest_call(c, 0x0031_be50, &[sp + 0xd0, sp + 0xd4], 0x0037_8230);
-    let (a, b) = (f(c, sp + 0xd0), f(c, sp + 0xd4));
-    let na = -a;
-    let mt = r32(c, gm + 0x13e4);
-    let mut r0 = [0u32; 4];
-    let mut r1 = [0u32; 4];
-    for i in 0..4u32 {
-        let (m0, m1) = (f(c, mt + 0x10 * i), f(c, mt + 0x10 * i + 4));
-        r0[i as usize] = (b * m0 + a * m1).0;
-        r1[i as usize] = (na * m0 + b * m1).0;
-    }
-    let p = qv(c, pos);
-    let mut p1 = vu0::add(&p, &vu0::mul(&r0, &[r32(c, scale); 4]));
-    p1[3] = vu0::ONE;
-    let mut p2 = vu0::add(&p, &vu0::mul(&r1, &[r32(c, scale + 4); 4]));
-    p2[3] = vu0::ONE;
-    wv(c, sp + 0x30, &p1);
-    wv(c, sp + 0x40, &p2);
-    let (this, func) = model::vmethod(c, gm, 0x2e4);
-    guest_call(c, func, &[sp + 0x60, this, sp + 0x30], 0x0037_83b8);
-    let v = qv(c, sp);
-    let d1 = vu0::sub(&qv(c, sp + 0x60), &v);
-    let (this, func) = model::vmethod(c, gm, 0x2e4);
-    guest_call(c, func, &[sp + 0x70, this, sp + 0x40], 0x0037_83ec);
-    let d2 = vu0::sub(&qv(c, sp + 0x70), &v);
-    c.g[SP][0] = sp0;
+    let (v, d1, d2) = rotated_sprite_axes(c, gm, pos, scale, angle);
     let corners = [
         vu0::sub(&vu0::sub(&v, &d1), &d2),
         vu0::sub(&vu0::add(&v, &d1), &d2),

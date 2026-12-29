@@ -6,10 +6,12 @@
 //! state stack stay in guest RAM at their layout, through the named offsets below. Every
 //! temporary the old bodies round-tripped through their stack frames (quaternions, the shadow
 //! centre and up vector, the colours) is a Rust value; only what a register-level callee reads or
-//! writes through a pointer lives in a scratch frame below `sp`, of the size the old frame gave it
-//! (`Rider_UpdateOrientation`: 0x70, buffers up to `sp+0x70`; `Rider_DrawShadow`: 0xa0, the
-//! colours at `sp+0x80`/`sp+0x90`). `Quat_FromTwoVectors` rotates its first argument in place
-//! (`*quat = rotation * *quat`), so the rider's quaternion is copied into the scratch frame first.
+//! writes through a pointer is lent guest memory ([`ssx3_game_base::scratch::lend`]):
+//! `Rider_UpdateOrientation` lends the quaternion `Quat_FromTwoVectors` rotates in place
+//! (`*quat = rotation * *quat`, so the rider's quaternion is copied in first and read back right
+//! after) and the two words of each `Math_SinCos`; `Rider_DrawShadow`'s setup lends one 0xa0 block
+//! for all of its calls (the centre, up, matrix, corner and colour buffers at the old frame's
+//! offsets), since the graphics manager may keep a pointer it was handed until the shadow pass.
 //!
 //! Floats: the FPU code (the quaternion axis, the heading, the angles, the compares) goes through
 //! [`FpuF32`] in the old instruction order; the VU0 macro code (the quaternion products, the
@@ -34,6 +36,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::matrix_math::quat_from_two_vectors_at;
 
 type R<T> = Result<T, Unwound>;
@@ -115,14 +118,7 @@ const HALF: FpuF32 = FpuF32(0x3f00_0000);
 const NEG_HALF: FpuF32 = FpuF32(0xbf00_0000);
 const MINUS_ONE: FpuF32 = FpuF32(0xbf80_0000);
 
-/// The old frame of `Rider_UpdateOrientation` held its buffers up to `sp+0x70`.
-const ORIENT_FRAME: u32 = 0x70;
-const FR_QUAT: u32 = 0x00;
-const FR_SIN: u32 = 0x60;
-const FR_COS: u32 = 0x64;
-const FR_STEP_SIN: u32 = 0x68;
-const FR_STEP_COS: u32 = 0x6c;
-/// The old frame of `Rider_DrawShadow` held its buffers up to `sp+0xa0`.
+/// The block `Rider_DrawShadow`'s setup lends (the old frame held its buffers up to `sp+0xa0`).
 const SHADOW_FRAME: u32 = 0xa0;
 const FR_CENTRE: u32 = 0x00;
 const FR_UP: u32 = 0x10;
@@ -214,17 +210,6 @@ fn qmul(a: V4, b: V4) -> V4 {
     out
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads or writes); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Finish a function that made calls: put the caller's return address back (nothing if a callee
 /// unwound).
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -256,185 +241,181 @@ pub fn rider_update_orientation(
     rate: FpuF32,
     max_turn: FpuF32,
 ) -> R<()> {
-    framed(c, ORIENT_FRAME, |c, buf| {
-        // The rider's local Z axis in world space (w = 0), and the quaternion the callee
-        // rotates in place (in the frame).
-        let rotation = rider_rotation(c, rider);
-        let [x, y, z, w] = rotation.map(fpu);
-        let xx = x * x;
-        let yy = y * y;
-        let zy = z * y;
-        let wx = w * x;
-        let zx = z * x;
-        let wy = w * y;
-        let sq2 = xx + yy;
-        let sq2 = sq2 + sq2;
-        let ay = zy - wx;
-        let ay = ay + ay;
-        let az = FpuF32::ONE - sq2;
-        let ax = zx + wy;
-        let ax = ax + ax;
-        let [qx, qy, qz, qw] = rotation;
-        let current = Vec4 {
-            x: qx,
-            y: qy,
-            z: qz,
-            w: qw,
-        };
-        c.bus.write128(buf.wrapping_add(FR_QUAT), current.to_bits());
-        c.f[12] = rate.0;
-        c.f[13] = max_turn.0;
-        // `Quat_FromTwoVectors` with both directions by value: the axis, and `up`, usually the
-        // rider's own `ground_normal` (typed), else read through its pointer.
-        let from = [ax.0, ay.0, az.0, 0];
-        let to = if up == rider.wrapping_add(R_GROUND_NORMAL) {
-            read_rider(c, rider, |r| r.ground_normal.map(f32::to_bits))
-        } else {
-            c.peek_at(&[up], |c| {
-                let q = c.bus.read128(up);
-                std::array::from_fn(|i| (q >> (32 * i)) as u32)
-            })
-        };
-        let value = quat_from_two_vectors_at(c, buf.wrapping_add(FR_QUAT), from, to)?;
-        // What the old callee left in `v0`.
-        let q = value
-            .iter()
-            .rev()
-            .fold(0u128, |q, &w| (q << 32) | u128::from(w));
-        c.g[V0] = [q as u64, (q >> 64) as u64];
-        let mut target = rdq(c, buf.wrapping_add(FR_QUAT));
+    // The rider's local Z axis in world space (w = 0), and the quaternion the callee
+    // rotates in place (lent).
+    let rotation = rider_rotation(c, rider);
+    let [x, y, z, w] = rotation.map(fpu);
+    let xx = x * x;
+    let yy = y * y;
+    let zy = z * y;
+    let wx = w * x;
+    let zx = z * x;
+    let wy = w * y;
+    let sq2 = xx + yy;
+    let sq2 = sq2 + sq2;
+    let ay = zy - wx;
+    let ay = ay + ay;
+    let az = FpuF32::ONE - sq2;
+    let ax = zx + wy;
+    let ax = ax + ax;
+    let [qx, qy, qz, qw] = rotation;
+    let current = Vec4 {
+        x: qx,
+        y: qy,
+        z: qz,
+        w: qw,
+    };
+    c.f[12] = rate.0;
+    c.f[13] = max_turn.0;
+    // `Quat_FromTwoVectors` with both directions by value: the axis, and `up`, usually the
+    // rider's own `ground_normal` (typed), else read through its pointer.
+    let from = [ax.0, ay.0, az.0, 0];
+    let to = if up == rider.wrapping_add(R_GROUND_NORMAL) {
+        read_rider(c, rider, |r| r.ground_normal.map(f32::to_bits))
+    } else {
+        c.peek_at(&[up], |c| {
+            let q = c.bus.read128(up);
+            std::array::from_fn(|i| (q >> (32 * i)) as u32)
+        })
+    };
+    let (value, mut target) = lend(c, 0x10, |c, at| {
+        c.bus.write128(at, current.to_bits());
+        let value = quat_from_two_vectors_at(c, at, from, to)?;
+        Ok((value, rdq(c, at)))
+    })?;
+    // What the old callee left in `v0`.
+    let q = value
+        .iter()
+        .rev()
+        .fold(0u128, |q, &w| (q << 32) | u128::from(w));
+    c.g[V0] = [q as u64, (q >> 64) as u64];
 
-        // Is `heading` the zero vector? (It may lie inside the air predictor: guess_land_velocity.)
-        let mut differs = false;
-        for i in 0..4u32 {
-            let h = c.peek_at(&[heading], |c| rdf(c, heading.wrapping_add(4 * i)));
-            let k = rdf(c, ZERO_VEC4.wrapping_add(4 * i));
-            if !h.eq_s(k) {
-                differs = true;
-                break;
-            }
+    // Is `heading` the zero vector? (It may lie inside the air predictor: guess_land_velocity.)
+    let mut differs = false;
+    for i in 0..4u32 {
+        let h = c.peek_at(&[heading], |c| rdf(c, heading.wrapping_add(4 * i)));
+        let k = rdf(c, ZERO_VEC4.wrapping_add(4 * i));
+        if !h.eq_s(k) {
+            differs = true;
+            break;
         }
-        if differs {
-            // The heading rotated into the target frame: h - 2 w (q x h) + 2 q x (q x h).
-            let h = c.peek_at(&[heading], |c| rdq(c, heading));
-            let cr = vcross(target, h);
-            let d = vcross(target, cr);
-            let mut rot = [FpuF32::ZERO; 2];
-            for i in 0..2 {
-                let acc = h[i] * VuF32::ONE;
-                let acc = VuF32::msub(acc, cr[i], target[3]);
-                let acc = VuF32::msub(acc, cr[i], target[3]);
-                let acc = VuF32::madd(acc, d[i], VuF32::ONE);
-                rot[i] = fpu(VuF32::madd(acc, d[i], VuF32::ONE));
-            }
-            let (hx, hy) = (rot[0], rot[1]);
-            // The yaw: minus the heading angle in -pi..pi.
-            let yaw = if !hy.eq_s(FpuF32::ZERO) {
-                c.f[12] = hx.div(hy).0;
-                gcall(c, MATH_ATAN, NO_ARGS)?;
-                let mut a = FpuF32(c.f[0]);
-                if hy.lt(FpuF32::ZERO) {
-                    if FpuF32::ZERO.lt(hx) {
-                        let pi = lit(c, LIT_PI_ADD);
-                        a = a + pi;
-                    } else {
-                        let pi = lit(c, LIT_PI_SUB);
-                        a = a - pi;
-                    }
+    }
+    if differs {
+        // The heading rotated into the target frame: h - 2 w (q x h) + 2 q x (q x h).
+        let h = c.peek_at(&[heading], |c| rdq(c, heading));
+        let cr = vcross(target, h);
+        let d = vcross(target, cr);
+        let mut rot = [FpuF32::ZERO; 2];
+        for i in 0..2 {
+            let acc = h[i] * VuF32::ONE;
+            let acc = VuF32::msub(acc, cr[i], target[3]);
+            let acc = VuF32::msub(acc, cr[i], target[3]);
+            let acc = VuF32::madd(acc, d[i], VuF32::ONE);
+            rot[i] = fpu(VuF32::madd(acc, d[i], VuF32::ONE));
+        }
+        let (hx, hy) = (rot[0], rot[1]);
+        // The yaw: minus the heading angle in -pi..pi.
+        let yaw = if !hy.eq_s(FpuF32::ZERO) {
+            c.f[12] = hx.div(hy).0;
+            gcall(c, MATH_ATAN, NO_ARGS)?;
+            let mut a = FpuF32(c.f[0]);
+            if hy.lt(FpuF32::ZERO) {
+                if FpuF32::ZERO.lt(hx) {
+                    let pi = lit(c, LIT_PI_ADD);
+                    a = a + pi;
+                } else {
+                    let pi = lit(c, LIT_PI_SUB);
+                    a = a - pi;
                 }
-                c.f[12] = a.0;
-                -a
-            } else if hx.eq_s(FpuF32::ZERO) {
-                -hx
-            } else if FpuF32::ZERO.le(hx) {
-                let k = lit(c, LIT_HALF_PI_A);
-                -k
-            } else {
-                let k = lit(c, LIT_NEG_HALF_PI);
-                -k
-            };
-
-            // Spin the target about `up` by the yaw.
-            c.f[12] = (yaw * HALF).0;
-            gcall(
-                c,
-                MATH_SIN_COS,
-                [buf.wrapping_add(FR_SIN), buf.wrapping_add(FR_COS)],
-            )?;
-            let [ux, uy, uz] = if up == rider.wrapping_add(R_GROUND_NORMAL) {
-                read_rider(c, rider, |r| {
-                    [0, 1, 2].map(|i| FpuF32::from_f32(r.ground_normal[i]))
-                })
-            } else {
-                c.peek_at(&[up], |c| [0, 4, 8].map(|k| rdf(c, up.wrapping_add(k))))
-            };
-            let sin = rdf(c, buf.wrapping_add(FR_SIN));
-            let cos = rdf(c, buf.wrapping_add(FR_COS));
-            let yaw_quat: V4 = [vu(sin * ux), vu(sin * uy), vu(sin * uz), vu(cos)];
-            target = qmul(yaw_quat, target);
-        }
-
-        // delta = target * conj(current).
-        let cur = rider_rotation(c, rider).map(fpu);
-        let conj: V4 = [vu(-cur[0]), vu(-cur[1]), vu(-cur[2]), vu(cur[3])];
-        let delta = qmul(target, conj);
-        let dw = fpu(delta[3]);
-
-        // Its angle (2 acos |w|) and the half-angle sign.
-        let (angle, half, big) = if FpuF32::ZERO.lt(dw) {
-            c.f[12] = dw.min(FpuF32::ONE).0;
-            gcall(c, MATH_ASIN, NO_ARGS)?;
-            let asin = FpuF32(c.f[0]);
-            let half_pi = lit(c, LIT_HALF_PI_B);
-            let eps = lit(c, LIT_EPS_A);
-            let d = half_pi - asin;
-            let angle = d + d;
-            (angle, HALF, eps.le(angle))
+            }
+            c.f[12] = a.0;
+            -a
+        } else if hx.eq_s(FpuF32::ZERO) {
+            -hx
+        } else if FpuF32::ZERO.le(hx) {
+            let k = lit(c, LIT_HALF_PI_A);
+            -k
         } else {
-            c.f[12] = (-dw.max(MINUS_ONE)).0;
-            gcall(c, MATH_ASIN, NO_ARGS)?;
-            let asin = FpuF32(c.f[0]);
-            let half_pi = lit(c, LIT_HALF_PI_C);
-            let eps = lit(c, LIT_EPS_B);
-            let d = half_pi - asin;
-            let angle = d + d;
-            (angle, NEG_HALF, eps.le(angle))
-        };
-        // The axis: delta.xyz / sin(+-angle / 2), or the reference axis for a tiny rotation.
-        let axis: V4 = if big {
-            c.f[12] = (angle * half).0;
-            gcall(c, MATH_SIN, NO_ARGS)?;
-            let s = FpuF32(c.f[0]);
-            let q = VuF32::div(VuF32::ONE, vu(s));
-            [delta[0] * q, delta[1] * q, delta[2] * q, VuF32::ZERO * q]
-        } else {
-            rdq(c, REF_AXIS)
+            let k = lit(c, LIT_NEG_HALF_PI);
+            -k
         };
 
-        // Turn by min(maxTurn, angle * rate) per second.
-        let step = lit(c, LIT_TICK_STEP);
-        let turn = max_turn.min(angle * rate);
-        let a = turn * step;
-        c.f[12] = (a * HALF).0;
-        gcall(
-            c,
-            MATH_SIN_COS,
-            [buf.wrapping_add(FR_STEP_SIN), buf.wrapping_add(FR_STEP_COS)],
-        )?;
-        let sin = rdf(c, buf.wrapping_add(FR_STEP_SIN));
-        let cos = rdf(c, buf.wrapping_add(FR_STEP_COS));
-        let step_quat: V4 = [
-            vu(sin * fpu(axis[0])),
-            vu(sin * fpu(axis[1])),
-            vu(sin * fpu(axis[2])),
-            vu(cos),
-        ];
-        // orient = step * orient
-        let cur = rider_rotation(c, rider);
-        let new = qmul(step_quat, cur);
-        with_rider(c, rider, |r| r.rotation = floats(new));
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
-        Ok(())
+        // Spin the target about `up` by the yaw.
+        c.f[12] = (yaw * HALF).0;
+        let (sin, cos) = sin_cos(c)?;
+        let [ux, uy, uz] = if up == rider.wrapping_add(R_GROUND_NORMAL) {
+            read_rider(c, rider, |r| {
+                [0, 1, 2].map(|i| FpuF32::from_f32(r.ground_normal[i]))
+            })
+        } else {
+            c.peek_at(&[up], |c| [0, 4, 8].map(|k| rdf(c, up.wrapping_add(k))))
+        };
+        let yaw_quat: V4 = [vu(sin * ux), vu(sin * uy), vu(sin * uz), vu(cos)];
+        target = qmul(yaw_quat, target);
+    }
+
+    // delta = target * conj(current).
+    let cur = rider_rotation(c, rider).map(fpu);
+    let conj: V4 = [vu(-cur[0]), vu(-cur[1]), vu(-cur[2]), vu(cur[3])];
+    let delta = qmul(target, conj);
+    let dw = fpu(delta[3]);
+
+    // Its angle (2 acos |w|) and the half-angle sign.
+    let (angle, half, big) = if FpuF32::ZERO.lt(dw) {
+        c.f[12] = dw.min(FpuF32::ONE).0;
+        gcall(c, MATH_ASIN, NO_ARGS)?;
+        let asin = FpuF32(c.f[0]);
+        let half_pi = lit(c, LIT_HALF_PI_B);
+        let eps = lit(c, LIT_EPS_A);
+        let d = half_pi - asin;
+        let angle = d + d;
+        (angle, HALF, eps.le(angle))
+    } else {
+        c.f[12] = (-dw.max(MINUS_ONE)).0;
+        gcall(c, MATH_ASIN, NO_ARGS)?;
+        let asin = FpuF32(c.f[0]);
+        let half_pi = lit(c, LIT_HALF_PI_C);
+        let eps = lit(c, LIT_EPS_B);
+        let d = half_pi - asin;
+        let angle = d + d;
+        (angle, NEG_HALF, eps.le(angle))
+    };
+    // The axis: delta.xyz / sin(+-angle / 2), or the reference axis for a tiny rotation.
+    let axis: V4 = if big {
+        c.f[12] = (angle * half).0;
+        gcall(c, MATH_SIN, NO_ARGS)?;
+        let s = FpuF32(c.f[0]);
+        let q = VuF32::div(VuF32::ONE, vu(s));
+        [delta[0] * q, delta[1] * q, delta[2] * q, VuF32::ZERO * q]
+    } else {
+        rdq(c, REF_AXIS)
+    };
+
+    // Turn by min(maxTurn, angle * rate) per second.
+    let step = lit(c, LIT_TICK_STEP);
+    let turn = max_turn.min(angle * rate);
+    let a = turn * step;
+    c.f[12] = (a * HALF).0;
+    let (sin, cos) = sin_cos(c)?;
+    let step_quat: V4 = [
+        vu(sin * fpu(axis[0])),
+        vu(sin * fpu(axis[1])),
+        vu(sin * fpu(axis[2])),
+        vu(cos),
+    ];
+    // orient = step * orient
+    let cur = rider_rotation(c, rider);
+    let new = qmul(step_quat, cur);
+    with_rider(c, rider, |r| r.rotation = floats(new));
+    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    Ok(())
+}
+
+/// `Math_SinCos` (the angle already in `f12`) into a lent pair: the sine and the cosine.
+fn sin_cos(c: &mut Cpu) -> R<(FpuF32, FpuF32)> {
+    lend(c, 0x10, |c, at| {
+        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
     })
 }
 
@@ -643,7 +624,7 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
 /// shadow the first time, then submit it for drawing.
 pub fn rider_draw_shadow(c: &mut Cpu, rider: u32) -> R<()> {
     if read_rider(c, rider, |r| r.shadow_rendered) == 0 {
-        framed(c, SHADOW_FRAME, |c, buf| draw_shadow_setup(c, rider, buf))?;
+        lend(c, SHADOW_FRAME, |c, buf| draw_shadow_setup(c, rider, buf))?;
     }
     let shadow = read_rider(c, rider, |r| r.shadow);
     gcall(c, SHADOW_SUBMIT, [shadow])?;

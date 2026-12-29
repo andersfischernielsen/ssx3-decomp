@@ -35,11 +35,12 @@ use crate::call::{JOB_RA, Unwound, VSlot, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, T1, T2, T3, V0};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::wscript_inst;
@@ -262,19 +263,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` below `sp` (restored on normal completion; the frame
-/// stays lowered when a callee unwinds).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- WScriptFn_GetObjectSlot32 (0x003019c8). ---------------------------------------------------
 
 /// `gp+0x25fc`: the default arguments are initialised; the defaults (12 bytes: object id -1,
@@ -405,7 +393,8 @@ const EXC_ARG1: u32 = 0x8;
 const EXC_ARG2: u32 = 0x10;
 const EXC_RETVAL: u32 = 0x18;
 const EXC_ERR: u32 = 0x20;
-const EXC_FRAME: u32 = 0x30;
+/// `struct exception`, lent to `matherr`.
+const EXC_SIZE: u32 = 0x28;
 const EXC_OVERFLOW: u32 = 3;
 const EXC_UNDERFLOW: u32 = 4;
 const ERANGE: u64 = 34;
@@ -453,7 +442,7 @@ pub fn expf(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
     if !posix {
         // `matherr` is handed the record (an ABI view, never read back: the stub answers 0 and
         // writes nothing, so `retval` and `err` stay what was stored).
-        let handled = with_frame(c, EXC_FRAME, |c, exc| {
+        let handled = lend(c, EXC_SIZE, |c, exc| {
             c.sw(exc.wrapping_add(EXC_TYPE), u64::from(kind));
             c.sw(exc.wrapping_add(EXC_NAME), u64::from(EXPF_NAME));
             c.sd(exc.wrapping_add(EXC_ARG1), arg);

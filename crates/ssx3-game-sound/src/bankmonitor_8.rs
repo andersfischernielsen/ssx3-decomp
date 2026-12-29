@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
 use ssx3_game_base::pathfinder::{PathPlayer, PathRequest, read_player, with_player};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -116,18 +117,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 #[inline]
 fn gp(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` when `f` completes.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Copy `count` quadwords from `src` to `dst` (rodata vtable tables into the scratch frame).
@@ -356,7 +345,8 @@ pub fn speech_system_ctor(
     max_streams: u32,
     heap: u32,
 ) -> R<u32> {
-    with_stack(c, 0xc0, |c, local| {
+    // The old frame, for the vtable copies whose addresses the virtual bases keep.
+    lend(c, 0xc0, |c, local| {
         if in_charge != 0 {
             let vsound = this.wrapping_add(SPEECH_SOUNDSYS_BASE);
             let vstream = this.wrapping_add(SPEECH_STREAMSYS_BASE);

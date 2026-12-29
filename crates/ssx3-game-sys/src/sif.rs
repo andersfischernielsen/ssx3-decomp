@@ -32,6 +32,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use crate::abi;
 use crate::call::{Unwound, gcall};
 use crate::waits::{At, pass_scanline};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -525,8 +526,8 @@ fn libmrpc_request_end_a(c: &mut Cpu) {
 // * `sceSifSetDma`, `sceSifDmaStat` and `isceSifSetDChain` stay syscalls (hardware settings of
 //   the SIF DMA channel): one typed helper (`syscall_stub`) sets `v1` and traps at the stub's
 //   own `syscall` address, as the old wrapper did. No cycle charge, no event check.
-// * `sceSifCmdIntrHandler` keeps the packet on the guest stack (the handlers get a pointer to
-//   it) but below the caller's `sp`: it is a scratch buffer, not a frame.
+// * `sceSifCmdIntrHandler` keeps the packet in guest memory lent below the caller's `sp`
+//   (`lend`): the handlers get a pointer to it.
 // * The loader calls reach the IOP through `sceSifCallRpc` (a guest call by address, still
 //   register-level for the nine-argument convention: `t0..t3` and one word at `sp + 0`).
 // * `sceSifLoadFileInit`'s bind loop retried after a busy-wait of 0x100000 iterations when the
@@ -650,19 +651,17 @@ pub fn sce_sif_cmd_intr_handler(c: &mut Cpu) -> R<u32> {
     if size == 0 {
         return Ok(0);
     }
-    // The packet goes to a 256-byte scratch buffer below the stack pointer.
-    let sp0 = c.g[SP][0];
-    let buf = (sp0 as u32).wrapping_sub(0x100) & !0xf;
-    wr8(c, recv, 0);
-    for q in 0..(size + 0xf) >> 4 {
-        let v = c.bus.read128((recv & !0xf).wrapping_add(q * 16));
-        c.bus.write128(buf + q * 16, v);
-    }
-    gcall(c, SET_DCHAIN, [0u32; 0])?;
-    c.g[SP][0] = sx(buf);
-    let r = dispatch_command(c, buf);
-    c.g[SP][0] = sp0;
-    r?;
+    // The packet goes to a 256-byte buffer lent below the stack pointer: the handler gets
+    // its address.
+    lend(c, 0x100, |c, buf| {
+        wr8(c, recv, 0);
+        for q in 0..(size + 0xf) >> 4 {
+            let v = c.bus.read128((recv & !0xf).wrapping_add(q * 16));
+            c.bus.write128(buf + q * 16, v);
+        }
+        gcall(c, SET_DCHAIN, [0u32; 0])?;
+        dispatch_command(c, buf)
+    })?;
     c.ei();
     Ok(0)
 }
@@ -714,13 +713,11 @@ fn call_rpc(
     c.g[T1][0] = sx(recv);
     c.g[T2][0] = sx(recv_size);
     c.g[T3][0] = 0;
-    let sp0 = c.g[SP][0];
-    let sp = (sp0 as u32).wrapping_sub(0x10);
-    c.g[SP][0] = sx(sp);
-    wr32(c, sp, 0);
-    let r = gcall(c, CALL_RPC, [client, fno, 0, a3]);
-    c.g[SP][0] = sp0;
-    r.map(|v| v as i32)
+    lend(c, 0x10, |c, at| {
+        wr32(c, at, 0);
+        gcall(c, CALL_RPC, [client, fno, 0, a3])
+    })
+    .map(|v| v as i32)
 }
 
 /// The loader checks every module call starts with: the loader bound (`sceSifLoadFileInit`)
@@ -1061,9 +1058,8 @@ adapter!(sce_sif_load_iop_heap_a, |c| {
 // What became of the PS2 constructs:
 //
 // * A function that used its own stack frame as storage (the result word the wrappers hand the
-//   workers, the reset packet's DMA descriptor, the reset image path) now takes a scratch block
-//   below the caller's `sp` (`scratch`): `sp` is moved down over the block while guest callees
-//   run, as the old frame did, so their frames do not overlap it. The blocks are scratch only.
+//   workers, the reset packet's DMA descriptor, the reset image path) now borrows the block from
+//   `lend` for the time of the callee that gets its address.
 // * `sceSifMInitRpc`'s wait for SREG 1 spun until the IOP side answered: each round lets a
 //   scanline of time pass and delivers what is due (the IOP side answers then), bounded by
 //   `MINIT_ROUNDS`, then a halt with a message.
@@ -1109,17 +1105,6 @@ const MINIT_ROUNDS: u32 = 0x4000; // about a second of scanlines
 /// The result of a bad value width (`sceSifIopSetVal`/`GetVal`) and of an empty ELF answer.
 const ERR_WIDTH: u32 = 0xfffe_fffe;
 const ERR_ELF: u32 = 0xfffe_fffd;
-
-/// Run `f` with a scratch block of `size` bytes just below `sp` (`sp` moved down over it while
-/// `f` runs, so guest callees keep their frames below it); `f` gets the block's address.
-fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let sp0 = c.g[SP][0];
-    let base = (sp0 as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    c.g[SP][0] = sp0;
-    r
-}
 
 /// The length of the C string at `s`.
 fn cstr_len(c: &mut Cpu, s: u32) -> u32 {
@@ -1356,7 +1341,7 @@ adapter!(sce_sif_load_elf_part_worker_a, |c| {
 /// `int sceSifLoadModuleBuffer_(buf, arg_len, args)` (0x42b800): `sceSifLoadModuleBuffer` with a
 /// scratch word for the module's second answer (the old frame's first word).
 pub fn sce_sif_load_module_buffer_2(c: &mut Cpu, buf: u32, arg_len: u32, args: u32) -> R<u32> {
-    scratch(c, 0x20, |c, base| {
+    lend(c, 0x20, |c, base| {
         gcall(c, LOAD_BUFFER_WORKER, [buf, arg_len, args, base])
     })
 }
@@ -1389,7 +1374,7 @@ adapter!(sce_sif_load_start_module_buffer_a, |c| {
 /// `int sceSifLoadModule(path, arg_len, args)` (0x42ba68): the module worker with function 0
 /// and a scratch word for the second answer.
 pub fn sce_sif_load_module(c: &mut Cpu, path: u32, arg_len: u32, args: u32) -> R<u32> {
-    scratch(c, 0x20, |c, base| {
+    lend(c, 0x20, |c, base| {
         c.g[T0][0] = 0;
         gcall(c, LOAD_MODULE_WORKER, [path, arg_len, args, base])
     })
@@ -1539,7 +1524,7 @@ pub fn sce_sif_reset_iop(c: &mut Cpu, arg: u32, mode: u32) -> R<u32> {
     wr32(c, RESET_PKT + 0x10, len);
     wr32(c, RESET_PKT + 8, 0x8000_0003);
     wr32(c, RESET_PKT, 0x68);
-    scratch(c, 0x40, |c, desc| {
+    lend(c, 0x40, |c, desc| {
         wr32(c, desc, RESET_PKT);
         wr32(c, desc + 4, sreg0);
         wr32(c, desc + 8, 0x68);
@@ -1573,7 +1558,7 @@ pub fn sce_sif_reboot_iop(c: &mut Cpu, img: u32) -> R<u32> {
     }
     gcall(c, INIT_RPC, [0u32; 1])?;
     gcall(c, EXIT_RPC, [0u32; 0])?;
-    scratch(c, 0x80, |c, buf| {
+    lend(c, 0x80, |c, buf| {
         let mut n = 0u32;
         for src in [REBOOT_PREFIX, img] {
             let mut i = 0u32;
@@ -1754,7 +1739,7 @@ pub fn sce_sif_send_cmd_inner(
     if size.wrapping_sub(0x10) >= 0x61 {
         return Ok(0);
     }
-    scratch(c, 0x40, |c, buf| {
+    lend(c, 0x40, |c, buf| {
         let low = rd8(c, pkt) as u32;
         let mut n = 0u32;
         if len <= 0 {
@@ -2189,7 +2174,7 @@ pub fn sce_sif_exec_request(c: &mut Cpu, sd: u32) -> R<u32> {
     }
     wr32(c, reply + 0x18, 0);
     wr32(c, reply + 0x10, 0);
-    scratch(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         let mut n = 0u32;
         if reply_len > 0 {
             let dest = rd32(c, sd + SD_RBUF);
@@ -4124,20 +4109,6 @@ mod tests {
             kernel_map,
             &[],
         );
-    }
-
-    /// The scratch block helper puts `sp` back and hands out a block below it.
-    #[test]
-    fn scratch_restores_sp() {
-        let mut c = crate::difftest::fresh();
-        c.g[ssx3_ee_rt::cpu::reg::SP][0] = 0x0100_0000;
-        let r = scratch(&mut c, 0x40, |c, base| {
-            assert_eq!(base, 0x00ff_ffc0);
-            assert_eq!(c.g[ssx3_ee_rt::cpu::reg::SP][0] as u32, base);
-            Ok(base)
-        });
-        assert_eq!(r.ok(), Some(0x00ff_ffc0));
-        assert_eq!(c.g[ssx3_ee_rt::cpu::reg::SP][0], 0x0100_0000);
     }
 
     // =========================================================================================

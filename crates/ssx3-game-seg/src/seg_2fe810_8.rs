@@ -10,19 +10,18 @@
 //! `motion_vector_value`, `decode_motion_vector_value`); the guest-pointer entries read the words
 //! (the pointers must not alias each other or `dec`), call the core and store them back. Calls into code that is
 //! still register-level go through whole-lane `call_full` calls by address (`a0`..`a3`,
-//! `t0`..`t3`), and the calls with stack arguments write those arguments into the typed
-//! frame's outgoing area at the old offsets. `libmpeg_MotionVectors` keeps its 11-argument ABI:
+//! `t0`..`t3`); the motion-vector helpers are called as typed value cores, so no call passes
+//! stack arguments. `libmpeg_MotionVectors` keeps its 11-argument ABI:
 //! the adapter reads the three stack arguments (`sp+0`, `sp+8`, `sp+0x10`, each an `lw`) before
-//! the body runs. `libmpeg_DecodeMacroblock`'s guest entry keeps a 0xd0-byte frame open (as the
-//! old body's frame was left when a callee unwinds); the core uses none.
+//! the body runs. No function keeps a guest stack frame.
 //!
 //! `libmpeg_NextStartCode` is dispatcher-shaped in the generated body (the event unwind at
-//! `0x0040_7480` resumes the loop there). Its adapter keeps a private 0x30-byte frame below
-//! `sp` holding the sys pointer and caller `ra`, accepts re-entry at `0x0040_7480`, and
-//! restores the caller exactly on normal completion; other re-entry pcs go to `jump_out`.
+//! `0x0040_7480` resumed the loop there). It is a plain Rust loop now: its adapter accepts only
+//! the entry, halts with a message on a resume at the old loop head and sends other pcs to
+//! `jump_out`.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart
-//! from the two scratch frames above), register garbage, event back-edge delivery timing
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, register
+//! garbage, event back-edge delivery timing
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due),
 //! and the dead LO/HI writes of the two `mult` instructions in `libmpeg_DecodeMacroblock`.
 //! `libmpeg_IpuWaitCmd` raises its needs-data callback every 5002 polls and halts with a
@@ -97,13 +96,10 @@ const DEC_RECORD_STRIDE: u32 = 0x140;
 const DEC_CLEAR_OFFSET: u32 = 0x594;
 const DEC_SKIP_OFFSET: u32 = 0x6cc;
 
-/// `libmpeg_NextStartCode` resume frame and loop head.
+/// `libmpeg_NextStartCode` entry, old loop head and end.
 const NEXT_START_CODE_ENTRY: u32 = 0x0040_7438;
 const NEXT_START_CODE_HEAD: u32 = 0x0040_7480;
 const NEXT_START_CODE_END: u32 = 0x0040_74b4;
-const NEXT_START_CODE_FRAME: u32 = 0x30;
-const NEXT_SAVED_SYS: u32 = 0x00;
-const NEXT_SAVED_RA: u32 = 0x20;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -115,19 +111,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- 1. libmpeg_DecodeMacroblock (0x4065d0). ---------------------------------------------------
@@ -147,9 +130,7 @@ pub struct MbHeader {
 /// `int libmpeg_DecodeMacroblock(dec, mbtype, motion_type, dct_type, pmv, mvfs, dmvector)`
 /// (0x4065d0) over the guest's pointers: reads the output words into an [`MbHeader`], runs the
 /// owned core and stores them back (also when a callee unwinds, so a partial result is what the
-/// old body had stored). The frame lent to the old `libmpeg_MotionVectors` calls (their three
-/// stack arguments) is kept open the way an unwinding callee leaves it. The output pointers must
-/// not alias each other or the decoder state.
+/// old body had stored). The output pointers must not alias each other or the decoder state.
 pub fn libmpeg_decode_macroblock(
     c: &mut Cpu,
     dec_full: u64,
@@ -176,9 +157,7 @@ pub fn libmpeg_decode_macroblock(
             dm_vector: read_words(c, dm_ptr),
         },
     };
-    let r = with_frame(c, 0xd0, |c, _frame| {
-        libmpeg_decode_macroblock_value(c, dec_full, &mut io)
-    });
+    let r = libmpeg_decode_macroblock_value(c, dec_full, &mut io);
     // The old body stored the macroblock type first and the vectors through its callees; every
     // word it can touch goes back (unchanged words keep their value).
     c.sw(mbtype_ptr, sx(io.mb_type));
@@ -919,8 +898,7 @@ fn next_start_code_loop(c: &mut Cpu, mpeg_full: u64) -> R<()> {
 
 /// `void libmpeg_NextStartCode(MpegDec* dec)` (0x407438): waits for the IPU, skips to a byte
 /// boundary using `IPU_BP & 7`, then skips a byte at a time until the next 24 bits are the
-/// start-code prefix `1`. The adapter resumes at the loop head `0x0040_7480` after an event
-/// unwind.
+/// start-code prefix `1`.
 pub fn libmpeg_next_start_code(c: &mut Cpu, mpeg_full: u64) -> R<()> {
     call_full(c, LIBMPEG_IPU_WAIT_BUSY, [mpeg_full, 0, 0, 0, 0, 0, 0, 0])?;
     let bp = c.lw(IPU_BP) as u32;
@@ -935,40 +913,21 @@ pub fn libmpeg_next_start_code(c: &mut Cpu, mpeg_full: u64) -> R<()> {
     next_start_code_loop(c, mpeg_full)
 }
 
-fn next_start_code_resume(c: &mut Cpu, mpeg_full: u64) -> R<()> {
-    call_full(c, LIBMPEG_FLUSH_BITS, [mpeg_full, 8, 0, 0, 0, 0, 0, 0])?;
-    next_start_code_loop(c, mpeg_full)
-}
-
 fn a_libmpeg_next_start_code(c: &mut Cpu) {
     match c.pc {
         NEXT_START_CODE_ENTRY => {
             let mpeg_full = arg64(c, 0);
             let ra = c.g[RA][0];
-            let sp0 = c.g[SP][0];
-            let frame = (sp0 as u32).wrapping_sub(NEXT_START_CODE_FRAME);
-            c.g[SP][0] = sx(frame);
-            c.sd(frame.wrapping_add(NEXT_SAVED_SYS), mpeg_full);
-            c.sd(frame.wrapping_add(NEXT_SAVED_RA), ra);
-            let r = libmpeg_next_start_code(c, mpeg_full);
-            if r.is_ok() {
-                let saved_ra = c.ld(frame.wrapping_add(NEXT_SAVED_RA));
-                c.g[RA][0] = saved_ra;
-                c.g[SP][0] = sx(frame.wrapping_add(NEXT_START_CODE_FRAME));
-                c.pc = saved_ra as u32;
+            if libmpeg_next_start_code(c, mpeg_full).is_ok() {
+                c.g[RA][0] = ra;
+                c.pc = ra as u32;
             }
         }
-        NEXT_START_CODE_HEAD => {
-            let frame = c.g[SP][0] as u32;
-            let mpeg_full = c.ld(frame.wrapping_add(NEXT_SAVED_SYS));
-            let r = next_start_code_resume(c, mpeg_full);
-            if r.is_ok() {
-                let saved_ra = c.ld(frame.wrapping_add(NEXT_SAVED_RA));
-                c.g[RA][0] = saved_ra;
-                c.g[SP][0] = sx(frame.wrapping_add(NEXT_START_CODE_FRAME));
-                c.pc = saved_ra as u32;
-            }
-        }
+        NEXT_START_CODE_HEAD => (c.hooks.fatal)(
+            c,
+            NEXT_START_CODE_HEAD,
+            "libmpeg_NextStartCode: resumed at a loop head (nothing resumes a loop now)",
+        ),
         pc => c.jump_out(pc, NEXT_START_CODE_ENTRY, NEXT_START_CODE_END),
     }
 }

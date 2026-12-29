@@ -28,6 +28,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -653,18 +654,15 @@ fn state_load_icon(c: &mut Cpu, this: u32, state: u32) -> R<Exit> {
             Arg::GuestStr(name),
         ],
     );
-    let old_sp = c.g[SP][0];
-    let buf = (old_sp as u32).wrapping_sub(MC_PATH_BYTES.max((text.len() as u32 + 8) & !7));
-    c.g[SP][0] = sx(buf);
-    for (i, byte) in text.iter().enumerate() {
-        c.sb(buf.wrapping_add(i as u32), *byte as u64);
-    }
-    c.sb(buf.wrapping_add(text.len() as u32), 0);
-    let handle = call_full(c, ASYNC_FILE_LOAD, [sx(buf), 0x100, 0, 0, 0, 0, 0, 0]);
-    if handle.is_ok() {
-        c.g[SP][0] = old_sp;
-    }
-    c.sw(this.wrapping_add(MC_HANDLE), handle?);
+    let bytes = MC_PATH_BYTES.max((text.len() as u32 + 8) & !7);
+    let handle = scratch::lend(c, bytes, |c, buf| {
+        for (i, byte) in text.iter().enumerate() {
+            c.sb(buf.wrapping_add(i as u32), *byte as u64);
+        }
+        c.sb(buf.wrapping_add(text.len() as u32), 0);
+        call_full(c, ASYNC_FILE_LOAD, [sx(buf), 0x100, 0, 0, 0, 0, 0, 0])
+    })?;
+    c.sw(this.wrapping_add(MC_HANDLE), handle);
     Ok(Exit::Done)
 }
 

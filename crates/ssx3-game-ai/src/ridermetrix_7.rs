@@ -13,8 +13,8 @@
 //! `FinishTrick` left in `f0` (the old body keeps it in `f20`), the HUD functions return 0.0.
 //! The values the fill table computes are small integers, so plain `f32` is exact.
 //!
-//! Buffers handed to register-level callees keep the old frames' sizes: `GetBonusTrickName`'s
-//! trick id is 0x10 bytes (its lowest register save is at `sp+0x10`).
+//! `GetBonusTrickName`'s trick id, which register-level callees fill and read, is lent guest
+//! memory (`scratch::lend`, 0x10 bytes).
 //!
 //! Not reproduced on purpose: cycle charges, stack frames, callee-saved register saves (`s0`..,
 //! `f20`), the switch's jump table (the five cases are the table's entries, `AwardPoints` matches
@@ -26,10 +26,11 @@ use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameModule, read_metrix, with_metrix};
 use ssx3_game_base::replay::replay_state;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -98,17 +99,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// A `.lit4` constant at `gp - off`.
 fn lit(c: &mut Cpu, off: u32) -> u32 {
     rd32(c, GP_BASE.wrapping_sub(off))
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Return from a void function that made calls: they clobbered `ra`; a callee that unwound
@@ -308,7 +298,7 @@ pub fn get_bonus_trick_name(c: &mut Cpu, buf: u32, trick: u64, size: u32, a3: u3
         if word != trick {
             continue;
         }
-        return framed(c, 0x10, |c, id| {
+        return lend(c, 0x10, |c, id| {
             gcall(c, EA_MEMSET, [id, 0, 8, a3])?;
             let b = |c: &mut Cpu, k: u32| c.lbu(e + k);
             let mut v = c.ld(id);
@@ -405,6 +395,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
 
     const RM_HANDPLANTS: u32 = 0x80;
     const RM_RIDER: u32 = 0x1ac;

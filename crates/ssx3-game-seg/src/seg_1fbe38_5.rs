@@ -7,11 +7,11 @@
 //! at their real addresses and layouts, reached through the named offsets below. Calls into code
 //! that is still register-level stay `call_full` calls by address with whole 64-bit argument lanes
 //! (same-unit calls included), so the call logs match the generated bodies'. The parameter block is
-//! kept in a Rust array; `MEM_copy` is still called with the old frame's stack destination for the
-//! call log, but the typed body reads the default record directly and does not read callee-written
-//! stack scratch. Only the blocks that are passed on to a legacy callee (the collect-items
-//! manager's `args + 1` pointer and the factories' attach/allocate/constructor buffer) are written
-//! into a stack scratch buffer of the old frame's size for that one call.
+//! kept in a Rust array; `MEM_copy` is still called with a lent guest buffer of the record's size
+//! (`scratch::lend`) as its destination for the call log, but the typed body reads the default
+//! record directly and does not read callee-written guest scratch. The lent buffer holds the
+//! record too, for the blocks that are passed on to a legacy callee (the collect-items manager's
+//! `args + 1` pointer and the factories' attach/allocate/constructor buffer).
 //!
 //! Floats: the parameter fill's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`)
 //! and the factories' static initialisers write the exact float bit patterns the generated
@@ -28,6 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::{the_wscript_man, wscript_inst};
 
@@ -79,12 +80,13 @@ const COLLECT_SET_DEFAULTS: u32 = 0x004f_bb68;
 const COLLECT_SET_FLAG_GP: u32 = 0x25bc;
 const COLLECT_SET_TYPES_GP: u32 = 0x0b70;
 const COLLECT_SET_BYTES: u32 = 0x0c;
+/// The 4-word parameter block (the copy fills 3 words; the fill may store the fourth).
+const COLLECT_SET_BLOCK_BYTES: u32 = 0x10;
 const COLLECT_SET_LOOP_HEAD: u32 = 0x0030_0ea8;
 
 /// One world-object factory's constants (they share one body).
 #[derive(Clone, Copy)]
 struct FactorySite {
-    frame: u32,
     flag_gp: u32,
     template: u32,
     copy_len: u32,
@@ -97,7 +99,6 @@ struct FactorySite {
 }
 
 const ANIM_DELTA_SITE: FactorySite = FactorySite {
-    frame: 0xa0,
     flag_gp: 0x24d0,
     template: 0x004f_b390,
     copy_len: 0x2c,
@@ -110,7 +111,6 @@ const ANIM_DELTA_SITE: FactorySite = FactorySite {
 };
 
 const ANIM_COMBO_SITE: FactorySite = FactorySite {
-    frame: 0xb0,
     flag_gp: 0x24d4,
     template: 0x004f_b3c0,
     copy_len: 0x3c,
@@ -123,7 +123,6 @@ const ANIM_COMBO_SITE: FactorySite = FactorySite {
 };
 
 const CONVEYOR_SITE: FactorySite = FactorySite {
-    frame: 0xb0,
     flag_gp: 0x24dc,
     template: 0x004f_b430,
     copy_len: 0x34,
@@ -142,19 +141,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -165,7 +151,7 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Store `buf[0] = -1`, copy the static template into the stack buffer with the old `MEM_copy`
+/// Store `buf[0] = -1`, copy the static template into the lent buffer with the old `MEM_copy`
 /// call, and return the template words as Rust state (the buffer receives them too so a legacy
 /// callee sees the real block).
 fn copy_template(c: &mut Cpu, template: u32, buf: u32, len: u32, block: &mut [u32]) -> R<()> {
@@ -183,7 +169,7 @@ fn copy_template(c: &mut Cpu, template: u32, buf: u32, len: u32, block: &mut [u3
 /// The `(index, value, kind)` parameter loop shared by the script bindings and factories: each
 /// record is 16 bytes; a value is converted with `cvt.s.w` when the table's expected kind is 2
 /// and the record's own kind differs; the destination slot is `buffer[index]` and the same word
-/// is stored into the guest stack block at `buf`.
+/// is stored into the lent guest block at `buf`.
 fn fill_block(
     c: &mut Cpu,
     buffer: &mut [u32],
@@ -264,7 +250,7 @@ fn write_nil(c: &mut Cpu, dst: u32) {
 pub fn w_script_fn_object_slot36(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
+    lend(c, SIGNAL_BYTES, |c, dst| {
         if rd32(c, gp.wrapping_add(SIGNAL_FLAG_GP)) == 0 {
             c.sw(SIGNAL_DEFAULTS, 0xffff_ffff);
             c.sw(SIGNAL_DEFAULTS.wrapping_add(4), 0xffff_ffff);
@@ -272,7 +258,6 @@ pub fn w_script_fn_object_slot36(c: &mut Cpu, out_full: u64, count: u64, params:
             c.sw(gp.wrapping_add(SIGNAL_FLAG_GP), 1);
         }
         let mut block = [0u32; SIGNAL_WORDS];
-        let dst = frame.wrapping_add(0x10);
         copy_template(c, SIGNAL_DEFAULTS, dst, SIGNAL_BYTES, &mut block)?;
         fill_block(
             c,
@@ -312,7 +297,7 @@ pub fn w_script_fn_add_collect_items(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0xc0, |c, frame| {
+    lend(c, COLLECT_ITEMS_BYTES, |c, dst| {
         if rd32(c, gp.wrapping_add(COLLECT_ITEMS_FLAG_GP)) == 0 {
             for off in (0..=0x50u32).step_by(4) {
                 c.sw(COLLECT_ITEMS_DEFAULTS.wrapping_add(off), 0xffff_ffff);
@@ -320,7 +305,6 @@ pub fn w_script_fn_add_collect_items(
             c.sw(gp.wrapping_add(COLLECT_ITEMS_FLAG_GP), 1);
         }
         let mut block = [0u32; COLLECT_ITEMS_WORDS];
-        let dst = frame.wrapping_add(0x10);
         copy_template(
             c,
             COLLECT_ITEMS_DEFAULTS,
@@ -375,14 +359,13 @@ pub fn w_script_fn_define_collect_set(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
+    lend(c, COLLECT_SET_BLOCK_BYTES, |c, dst| {
         if rd32(c, gp.wrapping_add(COLLECT_SET_FLAG_GP)) == 0 {
             c.sw(COLLECT_SET_DEFAULTS, 0xffff_ffff);
             c.sw(COLLECT_SET_DEFAULTS.wrapping_add(4), 1);
             c.sw(gp.wrapping_add(COLLECT_SET_FLAG_GP), 1);
         }
-        let mut block = [0u32; 4];
-        let dst = frame.wrapping_add(0x10);
+        let mut block = [0u32; (COLLECT_SET_BLOCK_BYTES / 4) as usize];
         copy_template(c, COLLECT_SET_DEFAULTS, dst, COLLECT_SET_BYTES, &mut block)?;
         let types = gp.wrapping_add(COLLECT_SET_TYPES_GP);
         fill_block(
@@ -475,13 +458,12 @@ fn factory_body(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, site.frame, |c, frame| {
+    lend(c, site.copy_len, |c, dst| {
         if rd32(c, gp.wrapping_add(site.flag_gp)) == 0 {
             init(c, gp, site);
         }
         let words = (site.copy_len / 4) as usize;
         let mut block = [0u32; 22];
-        let dst = frame.wrapping_add(0x10);
         copy_template(c, site.template, dst, site.copy_len, &mut block)?;
         fill_block(
             c,

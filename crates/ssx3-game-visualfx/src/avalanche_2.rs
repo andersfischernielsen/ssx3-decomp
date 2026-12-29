@@ -11,7 +11,7 @@
 //! three graphics-manager vtable slots (the view manager's current camera and the pointer to its
 //! current view rect come through the typed helpers, `ssx3_game_base::view_man`; its slot loop has
 //! no event back edge); `Avalanche_SaveState` builds its 0x80-byte replay record
-//! in a one-call `with_stack` buffer (the old frame's window) for the stream `Write` slot, and
+//! in Rust and lends it (`scratch::lend`) to the stream `Write` slot, and
 //! `Avalanche_RenderActive` builds the debug line vertices in the old global vertex array.
 //! Floats: `Avalanche_ApplyHistoryData` converts each node's frame count with the PS2 `cvt.w.s`
 //! truncation (`FpuF32::to_i32`); `Avalanche_RenderActive` compares pair values against the slot
@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::{RECT_STRIDE, VIEW_RECT, current_camera, current_view};
 
 type R<T> = Result<T, Unwound>;
@@ -166,18 +167,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch stack frame of `bytes` bytes below `sp`; restored on normal completion.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = old;
-    }
-    result
 }
 
 /// Store an 8-byte value at a possibly unaligned address (the old `sdl`/`sdr` pair).
@@ -467,32 +456,34 @@ pub fn vfx_avalanche_update(c: &mut Cpu) -> R<()> {
 /// `void Avalanche_SaveState(cPbStream* s)` (0x2d9cb0): write the 16 active slots' definition
 /// indices (-1 idle) and playback times (0.0 idle) as one 0x80-byte record through `Write`.
 pub fn avalanche_save_state(c: &mut Cpu, stream: u32) -> R<()> {
-    with_stack(c, 0x90, |c, buffer| -> R<()> {
-        for i in 0..AVALANCHE_SLOT_COUNT {
-            let slot = AVALANCHE_SLOTS.wrapping_add(i.wrapping_mul(AVALANCHE_SLOT_SIZE));
-            let def = c.lw(slot);
-            let index = if def == 0 {
-                0xffff_ffffu32
-            } else {
-                c.lw(def as u32) as u32
-            };
-            c.bus.write32(buffer.wrapping_add(4 * i), index);
-            let def_now = c.lw(slot);
-            let time = if def_now == 0 {
-                0
-            } else {
-                c.bus.read32(slot.wrapping_add(SAVE_SLOT_TIME))
-            };
-            c.bus
-                .write32(buffer.wrapping_add(0x40).wrapping_add(4 * i), time);
-            if i + 1 < AVALANCHE_SLOT_COUNT && event_due(c) {
-                deliver_event_here(c, 0x002d_9ce0);
-            }
+    let mut record = [0u32; 2 * AVALANCHE_SLOT_COUNT as usize];
+    for i in 0..AVALANCHE_SLOT_COUNT {
+        let slot = AVALANCHE_SLOTS.wrapping_add(i.wrapping_mul(AVALANCHE_SLOT_SIZE));
+        let def = c.lw(slot);
+        record[i as usize] = if def == 0 {
+            0xffff_ffffu32
+        } else {
+            c.lw(def as u32) as u32
+        };
+        let def_now = c.lw(slot);
+        record[(AVALANCHE_SLOT_COUNT + i) as usize] = if def_now == 0 {
+            0
+        } else {
+            c.bus.read32(slot.wrapping_add(SAVE_SLOT_TIME))
+        };
+        if i + 1 < AVALANCHE_SLOT_COUNT && event_due(c) {
+            deliver_event_here(c, 0x002d_9ce0);
         }
-        let vt = c.lw(stream) as u32;
-        let delta = c.lh(vt.wrapping_add(STREAM_WRITE_DELTA));
-        let write = c.lw(vt.wrapping_add(STREAM_WRITE_FN)) as u32;
-        let this = sx(stream.wrapping_add(delta as u32));
+    }
+    let vt = c.lw(stream) as u32;
+    let delta = c.lh(vt.wrapping_add(STREAM_WRITE_DELTA));
+    let write = c.lw(vt.wrapping_add(STREAM_WRITE_FN)) as u32;
+    let this = sx(stream.wrapping_add(delta as u32));
+    // `Write` reads the record through its address.
+    lend(c, SAVE_RECORD_BYTES, |c, buffer| -> R<()> {
+        for (i, word) in record.iter().enumerate() {
+            c.bus.write32(buffer.wrapping_add(4 * i as u32), *word);
+        }
         let _ = call_full(
             c,
             write,

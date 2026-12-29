@@ -22,7 +22,7 @@
 //! `cPS2MemCard_RequestListDirW`, `cPS2MemCard_v38` and `cPS2MemCard_v29` are native: the ASCII
 //! text they pass on (the narrowed wide name, the slot's save name) is built as a Rust `Vec<u8>`
 //! by the owned cores `quadtree_9::ustr_to_ascii_bytes` and `quadtree_8::save_name_bytes`, and
-//! lent to the one callee that takes it in a scratch buffer below `sp` (`with_text_buffer`).
+//! lent to the one callee that takes it (`scratch::lend`).
 //! `quad_tree_flatten_node_value` is the owned-count form of the flattener for `QuadTree_Compact`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
@@ -38,6 +38,7 @@ use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
 
@@ -272,27 +273,17 @@ pub fn quad_tree_flatten_node_value(
     counter.0
 }
 
-/// Run `f` with `text` and a terminating NUL laid out in a scratch buffer just below `sp`, lent to
-/// the callee `f` makes (the accepted bridge: typed code fills it and lends it to one call). `sp`
-/// is restored on success and left lowered on an unwind, as the old prologue/epilogue.
-pub(crate) fn with_text_buffer<T>(
-    c: &mut Cpu,
-    text: &[u8],
-    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
-) -> R<T> {
-    let old = c.g[SP][0];
-    let size = (text.len() as u32 + 1 + 15) & !15;
-    let base = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
+/// The bytes to lend for `text` and its terminating NUL (16-byte rounded).
+fn text_bytes(text: &[u8]) -> u32 {
+    (text.len() as u32 + 1 + 15) & !15
+}
+
+/// Lay out `text` and a terminating NUL at `at` (a lent buffer of [`text_bytes`]).
+fn put_text(c: &mut Cpu, at: u32, text: &[u8]) {
     for (i, b) in text.iter().enumerate() {
-        c.sb(base.wrapping_add(i as u32), *b as u64);
+        c.sb(at.wrapping_add(i as u32), *b as u64);
     }
-    c.sb(base.wrapping_add(text.len() as u32), 0);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
+    c.sb(at.wrapping_add(text.len() as u32), 0);
 }
 
 // --- MemCard_AsciiToSjisString (0x2c2210). -----------------------------------------------------
@@ -652,7 +643,8 @@ pub fn c_ps2_mem_card_request_list_dir_w(c: &mut Cpu, self_full: u64, name_full:
     let delta = c.lh(vt.wrapping_add(0x30)) as u32;
     let func = c.lw(vt.wrapping_add(0x34)) as u32;
     let adjusted = sx_add(this, delta);
-    with_text_buffer(c, &text, |c, buf| {
+    scratch::lend(c, text_bytes(&text), |c, buf| -> R<()> {
+        put_text(c, buf, &text);
         call_full(c, func, [adjusted, sx(buf), 0, 0, 0, 0, 0, 0])?;
         Ok(())
     })
@@ -675,7 +667,8 @@ pub fn c_ps2_mem_card_v38(
     let delta = c.lh(vt.wrapping_add(0x120)) as u32;
     let func = c.lw(vt.wrapping_add(0x124)) as u32;
     let adjusted = sx_add(this, delta);
-    with_text_buffer(c, &name, |c, buf| {
+    scratch::lend(c, text_bytes(&name), |c, buf| -> R<()> {
+        put_text(c, buf, &name);
         call_full(c, func, [adjusted, sx(buf), a2_full, a3_full, 0, 0, 0, 0])?;
         Ok(())
     })
@@ -693,7 +686,8 @@ pub fn c_ps2_mem_card_v29(
     a3_full: u64,
 ) -> R<()> {
     let name = crate::quadtree_8::save_name_bytes(c, self_full, slot_full);
-    with_text_buffer(c, &name, |c, buf| {
+    scratch::lend(c, text_bytes(&name), |c, buf| -> R<()> {
+        put_text(c, buf, &name);
         call_full(
             c,
             MEM_CARD_REQUEST_READ_SAVE,

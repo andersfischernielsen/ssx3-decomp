@@ -20,10 +20,10 @@
 //! exact at 60 Hz). Matrix copies (`lqc2`/`sqc2` quadruples) publish VF1..VF4; the update's final
 //! VF3/VF4/VF5 scratch is published too. Raw float bits are copied otherwise.
 //!
-//! `MultiParticleMan_Load` (0x0035_7d28) is typed with a lent 4-byte stack word (accepted Rule 4
-//! bridge, `with_frame`): the stream's slot-2 `Read` is a virtual call of unknown class that
-//! writes the `has` word through its `a1`, and the body reads it back to choose between a null
-//! slot and an allocated, constructed particle.
+//! `MultiParticleMan_Load` (0x0035_7d28) lends a 4-byte word to each of the stream's slot-2
+//! `Read` calls (`scratch::lend`): a virtual call of unknown class that writes the `has` word
+//! through its `a1`; the body reads it right after the call to choose between a null slot and an
+//! allocated, constructed particle.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, incidental GPR/FPU/VU scratch leftovers apart
@@ -43,6 +43,7 @@ use ssx3_game_base::emitter::{PARTICLE_IN_STATIC, read_particle_emitter};
 use ssx3_game_base::obj_node::{
     BLOCK_EFFECTS, MAGNET_BOX_AT, MODIFIER_BOX_AT, adopt_box, mod_link_next,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::mod_state::block_of;
 use ssx3_game_intersect::transform_modifiers::{
     AvaSplineModifier, MagnetModifier, ParentPart, PositionModifier,
@@ -819,7 +820,7 @@ pub fn multi_particle_man_clear(c: &mut Cpu, list_full: u64) -> R<()> {
 /// `void MultiParticleMan_Load(MultiParticle** self, Stream* stream)` (0x357d28): clear the
 /// manager, then for each of the four slots ask the stream (virtual slot 2, `Read(&has, 4)`) whether
 /// a particle is stored; when it is, allocate 0x50 bytes and construct it from the stream
-/// (`MultiParticle_ctor_2`), otherwise store null. The `has` word is a lent stack buffer.
+/// (`MultiParticle_ctor_2`), otherwise store null. The `has` word is lent to each `Read`.
 pub fn multi_particle_man_load(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
     const STREAM_READ_SLOT: u32 = 0x10;
     let stream = stream_full as u32;
@@ -828,49 +829,42 @@ pub fn multi_particle_man_load(c: &mut Cpu, this_full: u64, stream_full: u64) ->
         MULTI_PARTICLE_MAN_CLEAR,
         [this_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    let stack = c.g[SP][0];
-    let has_at = (stack as u32).wrapping_sub(0x10);
-    c.g[SP][0] = sx(has_at);
     let this = this_full as u32;
-    let r = (|| -> R<()> {
-        for index in 0..MANAGER_SLOTS {
+    for index in 0..MANAGER_SLOTS {
+        let has = lend(c, 4, |c, has_at| -> R<u64> {
             let vt = c.lw(stream);
             vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[sx(has_at), 4])?;
-            let has = c.lw(has_at);
-            if has == 0 {
-                c.object::<MultiParticleMan>(this).slots[index] = 0;
-            } else {
-                let alloc = call_full(
-                    c,
-                    MEM_MAN_ALLOC,
-                    [
-                        MP_SLOT_SIZE as u64,
-                        MP_SLOT_TAG,
-                        MP_SLOT_FLAGS,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
-                )?;
-                let created = call_full(
-                    c,
-                    MULTI_PARTICLE_CTOR_2,
-                    [alloc, stream_full, 0, 0, 0, 0, 0, 0],
-                )?;
-                c.object::<MultiParticleMan>(this).slots[index] = created as u32;
-            }
-            if index + 1 < MANAGER_SLOTS && event_due(c) {
-                deliver_event_here(c, MP_MAN_LOAD_LOOP);
-            }
+            Ok(c.lw(has_at))
+        })?;
+        if has == 0 {
+            c.object::<MultiParticleMan>(this).slots[index] = 0;
+        } else {
+            let alloc = call_full(
+                c,
+                MEM_MAN_ALLOC,
+                [
+                    MP_SLOT_SIZE as u64,
+                    MP_SLOT_TAG,
+                    MP_SLOT_FLAGS,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )?;
+            let created = call_full(
+                c,
+                MULTI_PARTICLE_CTOR_2,
+                [alloc, stream_full, 0, 0, 0, 0, 0, 0],
+            )?;
+            c.object::<MultiParticleMan>(this).slots[index] = created as u32;
         }
-        Ok(())
-    })();
-    if r.is_ok() {
-        c.g[SP][0] = stack;
+        if index + 1 < MANAGER_SLOTS && event_due(c) {
+            deliver_event_here(c, MP_MAN_LOAD_LOOP);
+        }
     }
-    r
+    Ok(())
 }
 
 /// `void MultiParticleMan_OnSectionUnload(self, arg)` (0x357b90): call

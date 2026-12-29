@@ -12,22 +12,19 @@
 //! 64-bit argument lanes (including the whole incoming `rider`/`rival`/`event` lanes that the old
 //! bodies compare and forward without narrowing). Floats: none.
 //!
-//! Rule 4 bridge: `BEAggressionInt_SaveState` allocates the old `0xb0`-byte frame window with
-//! `with_frame`, writes the rider count at its base (the old body's `sp+0`) and lends that 4-byte
-//! source word to the stream's `Write` slot; the typed code owns the buffer and the callee only
-//! reads it (`Write`'s source is const). The old body's count reload after the first `Write` is
-//! kept (reading the typed-owned word back), so a fixture that mutates the source would still be
-//! observed identically.
+//! Guest memory lent to callees (`scratch::lend`): `BEAggressionInt_SaveState` writes the rider
+//! count into a word lent to the stream's `Write` slot (the callee reads it through the pointer)
+//! and reads it back once right after the call; `BEAggressionInt_LoadState` (0x001561b0) mirrors
+//! it: the count is read through the stream's virtual `Read` slot into a word lent to that one
+//! call and read back once into a Rust value (the stream's out-pointer contract needs real guest
+//! memory). The loop bounds are those values: the old bodies re-read their frame word after every
+//! rider, which no callee has the address of by then.
 //!
-//! `BEAggressionInt_LoadState` (0x001561b0) mirrors `SaveState`: the rider count is read through
-//! the stream's virtual `Read` slot into a 4-byte word lent to that one call and read back into a
-//! Rust local (the stream's out-pointer contract needs real guest memory).
-//!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the SaveState count buffer), stale argument registers for callees that ignore them, register
-//! scratch/LO/HI leftovers (division is evaluated as signed 32-bit division for its quotient),
-//! and event back-edge timing (native code charges no cycles; the 60 Hz boundary fixtures never
-//! make an event due). Kernel services: none.
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees that ignore them, register scratch/LO/HI leftovers (division
+//! is evaluated as signed 32-bit division for its quotient), and event back-edge timing (native
+//! code charges no cycles; the 60 Hz boundary fixtures never make an event due). Kernel
+//! services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -35,6 +32,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,18 +84,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// `a0 * profile size + a1 * character size + b3 * 3` offset in the aggression table.
@@ -231,52 +217,52 @@ pub fn be_aggression_int_add_aggression(c: &mut Cpu, rider: u64, rival: u64, eve
 /// `Write` vtable slot (`vt+0x0c`, `this = stream + lh(vt+8)`). Returns the old epilogue's `v0`:
 /// `0x4a0000` when the count is not positive, otherwise the final false loop comparison (0).
 pub fn be_aggression_int_save_state(c: &mut Cpu, stream: u32) -> R<u32> {
-    with_frame(c, 0xb0, |c, frame_sp| {
-        let n = c.lw(RIDER_COUNT);
-        let vt = rd32(c, stream);
-        let delta = c.lh(vt.wrapping_add(8)) as u32;
-        let write = c.lw(vt.wrapping_add(0xc)) as u32;
-        c.sw(frame_sp, n);
-        let this = stream.wrapping_add(delta);
-        let _ = call_full(c, write, [sx(this), sx(frame_sp), 4, 0, 0, 0, 0, 0])?;
-        let count = c.lw(frame_sp);
-        if (count as i64) <= 0 {
-            return Ok(0x004a_0000);
-        }
-        let mut i: u32 = 0;
+    let n = c.lw(RIDER_COUNT);
+    let vt = rd32(c, stream);
+    let delta = c.lh(vt.wrapping_add(8)) as u32;
+    let write = c.lw(vt.wrapping_add(0xc)) as u32;
+    let this = stream.wrapping_add(delta);
+    // The count is lent to the stream's `Write` (it takes the address) and read back once.
+    let count = lend(c, 0x10, |c, at| {
+        c.sw(at, n);
+        call_full(c, write, [sx(this), sx(at), 4, 0, 0, 0, 0, 0])?;
+        Ok(c.lw(at))
+    })?;
+    if (count as i64) <= 0 {
+        return Ok(0x004a_0000);
+    }
+    let mut i: u32 = 0;
+    loop {
+        let profile = call_full(c, BE_GET_RIDER_PROFILE, [sx(i), 0, 0, 0, 0, 0, 0, 0])?;
+        let mut j: u32 = 0;
         loop {
-            let profile = call_full(c, BE_GET_RIDER_PROFILE, [sx(i), 0, 0, 0, 0, 0, 0, 0])?;
-            let mut j: u32 = 0;
-            loop {
-                let character = call_full(c, BE_GET_RIDER_CHARACTER, [sx(i), 0, 0, 0, 0, 0, 0, 0])?;
-                let entry = AGGRESSION_RECORDS
-                    .wrapping_add(record_offset(profile, character, 0))
-                    .wrapping_add(AGGRESSION_STATE)
-                    .wrapping_add(j.wrapping_mul(3));
-                let vt = rd32(c, stream);
-                let delta = c.lh(vt.wrapping_add(8)) as u32;
-                let write = c.lw(vt.wrapping_add(0xc)) as u32;
-                let this = stream.wrapping_add(delta);
-                let _ = call_full(c, write, [sx(this), sx(entry), 3, 0, 0, 0, 0, 0])?;
-                if j >= 9 {
-                    break;
-                }
-                j = j.wrapping_add(1);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0015_6130);
-                }
+            let character = call_full(c, BE_GET_RIDER_CHARACTER, [sx(i), 0, 0, 0, 0, 0, 0, 0])?;
+            let entry = AGGRESSION_RECORDS
+                .wrapping_add(record_offset(profile, character, 0))
+                .wrapping_add(AGGRESSION_STATE)
+                .wrapping_add(j.wrapping_mul(3));
+            let vt = rd32(c, stream);
+            let delta = c.lh(vt.wrapping_add(8)) as u32;
+            let write = c.lw(vt.wrapping_add(0xc)) as u32;
+            let this = stream.wrapping_add(delta);
+            let _ = call_full(c, write, [sx(this), sx(entry), 3, 0, 0, 0, 0, 0])?;
+            if j >= 9 {
+                break;
             }
-            i = i.wrapping_add(1);
-            let count = c.lw(frame_sp);
-            if (i as i64) < (count as i64) {
-                if event_due(c) {
-                    deliver_event_here(c, 0x0015_6118);
-                }
-                continue;
+            j = j.wrapping_add(1);
+            if event_due(c) {
+                deliver_event_here(c, 0x0015_6130);
             }
-            return Ok(0);
         }
-    })
+        i = i.wrapping_add(1);
+        if (i as i64) < (count as i64) {
+            if event_due(c) {
+                deliver_event_here(c, 0x0015_6118);
+            }
+            continue;
+        }
+        return Ok(0);
+    }
 }
 
 // --- BEAggressionInt_LoadState (0x1561b0). ---------------------------------------------------
@@ -297,47 +283,46 @@ fn stream_read(c: &mut Cpu, stream: u32, dest: u32, bytes: u64) -> R<()> {
 /// the stream's `Read` slot. The returned value is the old epilogue's `v0` (`0x4a0000` when the
 /// count is not positive, else 0).
 ///
-/// The count is read into a 4-byte word lent to that one virtual `Read` call (the stream's
-/// out-pointer contract needs real guest memory) and read back right after into a Rust local; it is
-/// not used as storage afterwards. The loop bound is the old frame word re-read after every rider,
-/// which the typed code keeps in that word too, so a stream that overwrites it is observed alike.
+/// The count is read into a word lent to that one virtual `Read` call (the stream's out-pointer
+/// contract needs real guest memory) and read back once, right after it, into a Rust value; the
+/// loop bound is that value (the old body re-read its frame word after every rider, which no
+/// callee has the address of by then).
 pub fn be_aggression_int_load_state(c: &mut Cpu, stream: u32) -> R<u32> {
-    with_frame(c, 0xb0, |c, frame_sp| {
-        stream_read(c, stream, frame_sp, 4)?;
-        let count = c.lw(frame_sp);
-        if (count as i64) <= 0 {
-            return Ok(0x004a_0000);
-        }
-        let mut i: u32 = 0;
+    let count = lend(c, 0x10, |c, at| {
+        stream_read(c, stream, at, 4)?;
+        Ok(c.lw(at))
+    })?;
+    if (count as i64) <= 0 {
+        return Ok(0x004a_0000);
+    }
+    let mut i: u32 = 0;
+    loop {
+        let profile = call_full(c, BE_GET_RIDER_PROFILE, [sx(i), 0, 0, 0, 0, 0, 0, 0])?;
+        let mut j: u32 = 0;
         loop {
-            let profile = call_full(c, BE_GET_RIDER_PROFILE, [sx(i), 0, 0, 0, 0, 0, 0, 0])?;
-            let mut j: u32 = 0;
-            loop {
-                let character = call_full(c, BE_GET_RIDER_CHARACTER, [sx(i), 0, 0, 0, 0, 0, 0, 0])?;
-                let entry = AGGRESSION_RECORDS
-                    .wrapping_add(record_offset(profile, character, 0))
-                    .wrapping_add(AGGRESSION_STATE)
-                    .wrapping_add(j.wrapping_mul(3));
-                stream_read(c, stream, entry, 3)?;
-                if j >= 9 {
-                    break;
-                }
-                j = j.wrapping_add(1);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0015_6238);
-                }
+            let character = call_full(c, BE_GET_RIDER_CHARACTER, [sx(i), 0, 0, 0, 0, 0, 0, 0])?;
+            let entry = AGGRESSION_RECORDS
+                .wrapping_add(record_offset(profile, character, 0))
+                .wrapping_add(AGGRESSION_STATE)
+                .wrapping_add(j.wrapping_mul(3));
+            stream_read(c, stream, entry, 3)?;
+            if j >= 9 {
+                break;
             }
-            i = i.wrapping_add(1);
-            let count = c.lw(frame_sp);
-            if (i as i64) < (count as i64) {
-                if event_due(c) {
-                    deliver_event_here(c, 0x0015_6220);
-                }
-                continue;
+            j = j.wrapping_add(1);
+            if event_due(c) {
+                deliver_event_here(c, 0x0015_6238);
             }
-            return Ok(0);
         }
-    })
+        i = i.wrapping_add(1);
+        if (i as i64) < (count as i64) {
+            if event_due(c) {
+                deliver_event_here(c, 0x0015_6220);
+            }
+            continue;
+        }
+        return Ok(0);
+    }
 }
 
 // --- BEAggressionInt_DecayAll (0x155e58). ----------------------------------------------------
@@ -1057,9 +1042,11 @@ mod tests {
                 5 => 4,
                 _ => (r.next_u32() % 5) as i32 - 1,
             };
-            // The uninitialised out-word at sp-0xb0 is what the (fake) stream leaves there.
+            // The uninitialised out-word is what the (fake) stream leaves there: at sp-0xb0 in the
+            // old frame, at sp-0x10 where the typed side lends it (below the old body's saves).
             let sp = c.g[SP][0] as u32;
             put32(c, sp.wrapping_sub(0xb0), n as u32);
+            put32(c, sp.wrapping_sub(0x10), n as u32);
             c.g[A0][0] = full64(&mut r);
             c.g[A1][0] = (STREAM as u64)
                 | if seed % 4 == 0 {

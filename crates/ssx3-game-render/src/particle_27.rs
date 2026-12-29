@@ -23,9 +23,9 @@
 //! Calls into code that is still register-level stay `call_full` calls by address (whole 64-bit
 //! lanes where the old body passed a register unchanged); the three virtual slots
 //! (`ClipTestBox` 0x2e8, the world-matrix setter 0x2f0 and the camera getter 0x118) are read
-//! from the vtable at `gm + 0x10d8` as the old body did. The two stack buffers lent to the clip
-//! test (the box corners, and the matrix with the box in the loop-2 call) are accepted ABI views at
-//! that real virtual boundary.
+//! from the vtable at `gm + 0x10d8` as the old body did. The two buffers the clip test reads (the
+//! box corners, and the matrix with the box in the loop-2 call) are guest memory lent to that
+//! virtual call (`scratch::lend`).
 //!
 //! Not reproduced on purpose: cycle charges, the guest stack frame and saved registers, the
 //! FPU/GPR/VU0 scratch leftovers (VF/ACC/Q/VI1 are not published: the only register-level
@@ -41,6 +41,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -210,18 +211,6 @@ fn vcall_full(c: &mut Cpu, gm: u32, slot: u32, rest: [u64; 7]) -> R<u64> {
     regs[0] = sx(gm.wrapping_add(delta));
     regs[1..].copy_from_slice(&rest);
     call_full(c, f, regs)
-}
-
-/// Lend `bytes` of stack to one call (restored only on success).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn rdq(c: &mut Cpu, a: u32) -> V4 {
@@ -472,7 +461,7 @@ pub fn ps2_graphics_man_draw_model(
 /// The clip test of the instance box against the matrix at `gm + mat`: the two corner records
 /// (`x y z 1.0`) are lent to the virtual call.
 fn clip_test(c: &mut Cpu, gm: u32, inst: u32, mat: u32) -> R<u64> {
-    with_stack(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         let f: [u32; 6] =
             std::array::from_fn(|i| rd(c, inst.wrapping_add(INST_BOX + 4 * i as u32)));
         let one = VuF32::ONE.0;
@@ -832,7 +821,7 @@ fn draw_entry(c: &mut Cpu, d: &Draw, e: i32, pk: u32) -> R<()> {
         let vp = rd_mat(c, gm.wrapping_add(GM_VIEW_PROJ));
         let cur = rd_mat(c, d.cur());
         let m = mat_mul(&vp, &cur);
-        let culled = with_stack(c, 0x60, |c, buf| {
+        let culled = lend(c, 0x60, |c, buf| {
             wr_mat(c, buf, &m);
             let f: [u32; 6] = std::array::from_fn(|i| rd(c, pk.wrapping_add(4 * i as u32)));
             let one = VuF32::ONE.0;

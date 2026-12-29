@@ -9,7 +9,7 @@ hdr = f'''//! Staging module {ocm}: dispatcher-shaped bodies converted from the 
 
 #![allow(unused_imports)]
 
-use crate::call::{{call_ptr, guest, Callee, Frame}};
+use crate::call::{{call_ptr, guest, Callee}};
 use crate::events::{{back_edge_unwinds, deliver_event_here, event_due}};
 use ssx3_ee as ee;
 use ssx3_ee_rt::cpu::{{reg::*, sx}};

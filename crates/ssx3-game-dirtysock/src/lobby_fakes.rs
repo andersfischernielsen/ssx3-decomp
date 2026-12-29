@@ -194,7 +194,6 @@ static SUITE: Suite = Suite {
     produces: |call| PRODUCERS.contains(&(call[0] as u32)),
     // The loops of the raw store, which the typed side does not have, and of the field writers.
     silent: &[0x003e_b1e0..0x003e_b6d8, 0x003e_be40..0x003e_c920],
-    lent_below: &[],
     prepare,
 };
 

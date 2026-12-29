@@ -8,7 +8,7 @@
 //! bridges that prepare exactly the registers the old body prepared (whole 64-bit values where
 //! the old body forwarded a register unchanged). Pointers to scratch words that a legacy callee
 //! reads or writes (the owner words of the page constructors, the `sprintf` and out-parameter
-//! buffers) live in scratch below the stack pointer (`with_stack`), never in a frame of this
+//! buffers) are lent below the stack pointer (`scratch::lend`), never in a frame of this
 //! unit. Nothing here charges cycles, opens guest stack frames or services kernel objects.
 //!
 //! The renderer's font arithmetic goes through the PS2 FPU helpers (`FpuF32`), which are the
@@ -21,10 +21,11 @@ use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 // ---------------------------------------------------------------------------------------------
@@ -99,23 +100,6 @@ fn vcall(
     full[0] = receiver;
     full[1..=args.len()].copy_from_slice(args);
     call(c, target, &full[..=args.len()])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
@@ -425,7 +409,7 @@ pub fn lobby_menu_ctor(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     wr(c, this, lm::VTABLE, VTABLE_DEBUG_LOBBY);
     call(c, callee::MENU_SYS_CTOR, &[ad(this, lm::STACK)])?;
     // Twelve owner words (`sDbgOwner o0..o11`), each holding `this`.
-    with_stack(c, 0x30, |c, owners| {
+    lend(c, 0x30, |c, owners| -> Flow {
         let word = |index: u32| owners.wrapping_add(4 * index);
         let ptr = |index: u32| sx(owners.wrapping_add(4 * index));
         for index in 0..2 {
@@ -942,7 +926,7 @@ pub fn lobby_menu_start_net_race(c: &mut Cpu, this: u64) -> Flow {
     );
     text.push(0);
     let size = (text.len() as u32).max(0x100);
-    let channel = with_stack(c, size, |c, text_address| {
+    let channel = lend(c, size, |c, text_address| {
         for (i, byte) in text.iter().enumerate() {
             c.sb(text_address.wrapping_add(i as u32), u64::from(*byte));
         }
@@ -1276,7 +1260,7 @@ pub fn lobby_menu_render(c: &mut Cpu, this: u64) -> Flow {
             // The message text is a `cBXString` the callee builds in the hidden result slot: a
             // cell lent to the typed `LobbyMan_GetErrorString`, then to the font call and
             // destroyed (the text itself is guest heap for the font's ABI).
-            with_stack(c, 0x10, |c, slot| {
+            lend(c, 0x10, |c, slot| -> Flow {
                 crate::feasyncfile_8::lobby_man_get_error_string(c, sx(slot), net, tag)?;
                 let message = c.lw(slot);
                 draw(

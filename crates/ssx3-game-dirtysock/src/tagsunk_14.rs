@@ -21,7 +21,7 @@ use crate::tags::write_text;
 use crate::tags_3::tag_field_get_address;
 use crate::tags_4::tag_field_get_date;
 use crate::tagsunk::unescaped_string;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use crate::tagsunk_17::{
     C_BX_STRING_ASSIGN_CSTR, EMPTY_STRING, post_plain_event, reply_field, reply_number, reply_text,
     set_string,
@@ -29,6 +29,7 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
@@ -124,16 +125,17 @@ pub fn lobby_man_on_game_start(c: &mut Cpu, this: u64, msg: u32) -> R<u64> {
     const EVENT_GAME_START: u32 = 0xef;
     let lobby = this as u32;
     let state_at = lobby.wrapping_add(L_STATE);
-    request_frame(c, FRAME, |c, sp| {
-        let [name, own, host, opponent, auth] =
-            [KEY_NAME, KEY_SELF, KEY_HOST, KEY_OPPO, KEY_AUTH].map(|key| reply_text(c, msg, key));
-        let when = reply_field(c, msg, KEY_WHEN);
-        let when = tag_field_get_date(c, sx(when), 0)?;
-        c.sw(lobby.wrapping_add(L_START_TIME), when);
-        let track = reply_number(c, msg, KEY_P1, u64::MAX);
-        let event = reply_number(c, msg, KEY_P2, u64::MAX);
-        let track_text = reply_text(c, msg, KEY_P1);
+    let [name, own, host, opponent, auth] =
+        [KEY_NAME, KEY_SELF, KEY_HOST, KEY_OPPO, KEY_AUTH].map(|key| reply_text(c, msg, key));
+    let when = reply_field(c, msg, KEY_WHEN);
+    let when = tag_field_get_date(c, sx(when), 0)?;
+    c.sw(lobby.wrapping_add(L_START_TIME), when);
+    let track = reply_number(c, msg, KEY_P1, u64::MAX);
+    let event = reply_number(c, msg, KEY_P2, u64::MAX);
+    let track_text = reply_text(c, msg, KEY_P1);
 
+    // The texts are lent to the lookups and the assignments, at their old places in the frame.
+    lend(c, FRAME, |c, sp| -> R<()> {
         let host_at = sp.wrapping_add(HOST_AT);
         let opponent_at = sp.wrapping_add(OPPONENT_AT);
         for (key, at, player, address) in [
@@ -164,27 +166,28 @@ pub fn lobby_man_on_game_start(c: &mut Cpu, this: u64, msg: u32) -> R<u64> {
             (host_at, &host)
         };
         assign(c, L_PEER_NAME, peer_at, peer.text())?;
-        let seed = reply_number(c, msg, KEY_SEED, 0);
-        c.sw(lobby.wrapping_add(L_SEED), seed);
+        Ok(())
+    })?;
+    let seed = reply_number(c, msg, KEY_SEED, 0);
+    c.sw(lobby.wrapping_add(L_SEED), seed);
 
-        let state = c.lw(state_at);
-        c.sw(state_at, STATE_GAME_SETUP.into());
-        let waits = state == STATE_CHALLENGE_JOIN.into() || state == STATE_QUICKMATCH_OK.into();
-        let picks_race = !track_text.text().is_empty();
-        if !waits || picks_race && (track >= TRACKS || event >= EVENTS) {
-            c.g[V0][0] = STATE_GAME_SETUP.into();
-            let setup = call_wide(c, NET_GET_GAME_SETUP, [])?;
-            return call_wide(c, NET_ABORT_GAME_SETUP, [setup, 0]);
-        }
-        c.g[V0][0] = track_text.text().len() as u64;
-        if picks_race {
-            choose_race(c, track, event)?;
-        }
+    let state = c.lw(state_at);
+    c.sw(state_at, STATE_GAME_SETUP.into());
+    let waits = state == STATE_CHALLENGE_JOIN.into() || state == STATE_QUICKMATCH_OK.into();
+    let picks_race = !track_text.text().is_empty();
+    if !waits || picks_race && (track >= TRACKS || event >= EVENTS) {
+        c.g[V0][0] = STATE_GAME_SETUP.into();
         let setup = call_wide(c, NET_GET_GAME_SETUP, [])?;
-        let match_type = c.lw(lobby.wrapping_add(L_MATCH_TYPE));
-        call_wide(c, LOBBY_MAN_SETUP_NET_RACE, [setup, match_type, 0])?;
-        post_plain_event(c, lobby, EVENT_GAME_START)
-    })
+        return call_wide(c, NET_ABORT_GAME_SETUP, [setup, 0]);
+    }
+    c.g[V0][0] = track_text.text().len() as u64;
+    if picks_race {
+        choose_race(c, track, event)?;
+    }
+    let setup = call_wide(c, NET_GET_GAME_SETUP, [])?;
+    let match_type = c.lw(lobby.wrapping_add(L_MATCH_TYPE));
+    call_wide(c, LOBBY_MAN_SETUP_NET_RACE, [setup, match_type, 0])?;
+    post_plain_event(c, lobby, EVENT_GAME_START)
 }
 
 /// Give the next race the track and the event the server picked, without computer riders.
@@ -365,10 +368,12 @@ pub fn lobby_man_on_message(c: &mut Cpu, this: u64, msg: u32) -> R<()> {
     const EVENT_IGNORED: u32 = 0xf0;
     const EVENT_BAD_VERSION: u32 = 0xf2;
     let lobby = this as u32;
-    request_frame(c, FRAME, |c, sp| {
-        let name = reply_text(c, msg, KEY_SENDER);
-        let field = reply_field(c, msg, KEY_MESSAGE_TEXT);
-        let text = unescaped_string(c, field, 0x100, EMPTY_STRING);
+    let name = reply_text(c, msg, KEY_SENDER);
+    let field = reply_field(c, msg, KEY_MESSAGE_TEXT);
+    let text = unescaped_string(c, field, 0x100, EMPTY_STRING);
+    // The name, the text and the stack arguments of a challenge are lent to the callees that read
+    // them, at their old places in the frame.
+    lend(c, FRAME, |c, sp| -> R<()> {
         let name_at = sp.wrapping_add(NAME_AT);
         let text_at = sp.wrapping_add(TEXT_AT);
         write_text(c, name_at, name.text());
@@ -1032,7 +1037,9 @@ mod message_tests {
             // The arguments past the eighth, which the recorded calls do not hold.
             let sp = c.g[SP][0] as u32;
             for i in 0..7u32 {
+                // The text's address lies in the lent frame: one stack token.
                 let word = c.bus.read32(sp + 8 * i);
+                let word = crate::tags::sp_token(sx(word)) as u32;
                 c.bus.write32(JOURNAL + 4 * i, word);
             }
             answer(c, 0)

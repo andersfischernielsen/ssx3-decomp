@@ -4,8 +4,9 @@ use crate::abi;
 use crate::call::{Flow, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::scratchpad::call_and_return;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, V0, V1};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::view_man::view_rect_at;
@@ -16,19 +17,6 @@ const SCREEN_HEIGHT: u32 = 0x58;
 const SET_VIEWPORT: u32 = 0xb8;
 /// Scissor x, y, width and height as halfwords.
 const SCISSOR: u32 = 0x5900;
-
-/// Run `body` on a stack frame of `size` bytes and return to the caller. If a
-/// callee unwinds, the frame and return address stay as they were at the call.
-fn with_frame(c: &mut Cpu, size: u32, body: impl FnOnce(&mut Cpu) -> Flow) {
-    let sp = abi::r32(c, SP);
-    let ra = abi::reg(c, RA);
-    abi::set_word(c, SP, sp.wrapping_sub(size));
-    if body(c).is_ok() {
-        abi::set_word(c, SP, sp);
-        abi::set_reg(c, RA, ra);
-        abi::ret(c);
-    }
-}
 
 /// Ask the manager for a screen dimension. The result is left in v0.
 fn screen_size(c: &mut Cpu, manager: u64, slot: u32, resume: u32) -> Flow {
@@ -105,7 +93,7 @@ fn set_scissor(c: &mut Cpu, manager: u64, rect: [FpuF32; 4]) -> Flow {
 fn a_set_scissor(c: &mut Cpu) {
     let manager = abi::arg64(c, 0);
     let rect = [0, 1, 2, 3].map(|i| abi::farg(c, i));
-    with_frame(c, 0x50, |c| set_scissor(c, manager, rect));
+    call_and_return(c, |c| set_scissor(c, manager, rect));
 }
 
 /// Pass a stored rectangle to the manager's viewport method. The rect is usually one of the
@@ -130,7 +118,7 @@ fn a_set_viewport(c: &mut Cpu) {
     let manager = abi::arg64(c, 0);
     let rect = abi::arg64(c, 1);
     let extra = abi::arg64(c, 2);
-    with_frame(c, 0x10, |c| set_viewport(c, manager, rect, extra));
+    call_and_return(c, |c| set_viewport(c, manager, rect, extra));
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -151,7 +139,7 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, RA as CALLER, SP as STACK, elf_image, fakes};
     use crate::ssx3_ee::{s12, s13};
-    use ssx3_ee_rt::cpu::reg::{T2, T3};
+    use ssx3_ee_rt::cpu::reg::{RA, SP, T2, T3};
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6c_0000;
@@ -181,14 +169,17 @@ mod tests {
     const VIEWPORT: u32 = 0x0037_6a70;
     const LANES: [usize; 12] = [A0, A1, A2, A3, T0, T1, T2, T3, V0, V1, SP, RA];
 
-    fn callee(c: &mut Cpu, target: u32, frame: u32) {
-        assert_eq!((c.pc, abi::r32(c, SP)), (target, STACK - frame));
+    fn callee(c: &mut Cpu, target: u32) {
+        // `sp` at the call is at or below the fixture's (the old body's frame, or none).
+        assert_eq!(c.pc, target);
+        assert!(abi::r32(c, SP) <= STACK);
         let call = c.bus.read32(CALLS) + 1;
         assert!(call <= 2);
         c.bus.write32(CALLS, call);
         let at = LOG + 0x100 * call;
         for (i, reg) in LANES.into_iter().enumerate() {
-            c.bus.write128(at + 16 * i as u32, abi::gpr128(c, reg));
+            let value = if reg == SP { 0 } else { abi::gpr128(c, reg) };
+            c.bus.write128(at + 16 * i as u32, value);
         }
         for i in 12..16 {
             c.bus.write32(at + 0xc0 + 4 * i as u32, c.f[i]);
@@ -218,12 +209,12 @@ mod tests {
     }
 
     macro_rules! render_fakes {
-        ($($name:ident $shard:ident $slot:ident $body:ident $target:ident $frame:literal;)*) => {
+        ($($name:ident $shard:ident $slot:ident $body:ident $target:ident;)*) => {
             $(fn $name(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
                     return fakes::fall_back(c, fakes::prev_cell($name), $shard::$body);
                 }
-                callee(c, $target, $frame);
+                callee(c, $target);
             })*
             fn hook_fakes() {
                 $(fakes::hook(addr_of_mut!($shard::$slot), $name, fakes::prev_cell($name));)*
@@ -231,9 +222,9 @@ mod tests {
         };
     }
     render_fakes! {
-        fake_width s13 OVERRIDE_00395330 f_00395330__generated GET_WIDTH 0x50;
-        fake_height s13 OVERRIDE_00395350 f_00395350__generated GET_HEIGHT 0x50;
-        fake_viewport s12 OVERRIDE_00376A70 f_00376a70__generated VIEWPORT 0x10;
+        fake_width s13 OVERRIDE_00395330 f_00395330__generated GET_WIDTH;
+        fake_height s13 OVERRIDE_00395350 f_00395350__generated GET_HEIGHT;
+        fake_viewport s12 OVERRIDE_00376A70 f_00376a70__generated VIEWPORT;
     }
 
     /// Run an entry and store every register it leaves, except the saved ones
@@ -247,7 +238,9 @@ mod tests {
             (0xdead_0000 + 16 * stop, stop)
         };
         assert_eq!((c.pc, c.bus.read32(CALLS)), (pc, made));
-        for i in (0..32).filter(|i| stop == 0 || !(16..24).contains(i)) {
+        // After an unwind: not the saved registers, nor `sp` (the old body left its frame open,
+        // the typed one has none).
+        for i in (0..32).filter(|&i| stop == 0 || !((16..24).contains(&i) || i == SP)) {
             c.bus.write128(RESULT + 16 * i as u32, abi::gpr128(c, i));
         }
         for i in (0..32).filter(|i| stop == 0 || !(20..24).contains(i)) {

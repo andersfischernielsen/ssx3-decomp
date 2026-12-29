@@ -18,10 +18,11 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_2::ICON_BYTES;
 use crate::slogin_5::{dir_path, sjis_text};
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -631,15 +632,18 @@ pub(crate) mod card {
         c.lw(request.wrapping_add(MC_PORT))
     }
 
-    /// Look for the save's directory. `sp` has room for its path, which only the driver reads.
-    pub fn find_dir(c: &mut Cpu, sp: u32) -> R<u64> {
+    /// Look for the save's directory. Its path, which only the driver reads, is lent at the
+    /// bottom of the caller's old `frame`-byte frame (the address the old body gave it).
+    pub fn find_dir(c: &mut Cpu, frame: u32) -> R<u64> {
         let name = field(c, NAME) as u32;
         let path = dir_path(c, name);
-        for (at, byte) in (sp..).zip(path) {
-            c.sb(at, byte as u64);
-        }
-        let device = device(c);
-        start(c, PHASE_FIND_DIR, FIND_DIR, [sx(sp), device])
+        lend(c, frame, |c, sp| {
+            for (at, byte) in (sp..).zip(path) {
+                c.sb(at, byte as u64);
+            }
+            let device = device(c);
+            start(c, PHASE_FIND_DIR, FIND_DIR, [sx(sp), device])
+        })
     }
 
     /// Build the paths of the save's directory and its data file from the save's name.
@@ -685,9 +689,9 @@ pub fn slogin_mc_open_step(c: &mut Cpu, result: u64, out: u64, detail: u64) -> R
     }
     let at = out as u32;
     c.sw(at, WAITING);
-    request_frame(c, FRAME, |c, sp| match phase(c) {
+    match phase(c) {
         PHASE_INFO => match result {
-            0 => find_dir(c, sp),
+            0 => find_dir(c, FRAME),
             NO_CARD if mode(c) == OPEN_ANY => match next_device(c)? {
                 Some(device) => start_device(c, device),
                 None => over(c, at, NO_CARD),
@@ -729,7 +733,7 @@ pub fn slogin_mc_open_step(c: &mut Cpu, result: u64, out: u64, detail: u64) -> R
             over_with_recorded(c, at)
         }
         _ => over(c, at, BAD_STATE),
-    })
+    }
 }
 
 // --- Browser record. ---------------------------------------------------------------------------
@@ -742,13 +746,15 @@ pub fn slogin_setup_icon_sys(c: &mut Cpu, icon: u64) -> R<u64> {
     if icon == 0 {
         return Ok(NO_ICON);
     }
-    request_frame(c, FRAME, |c, sp| {
-        for (at, byte) in (sp..).zip(save_description(c, icon as u32)) {
+    // The description is lent to the store (at the old frame's address).
+    let description = save_description(c, icon as u32);
+    let error = lend(c, FRAME, |c, sp| {
+        for (at, byte) in (sp..).zip(description) {
             c.sb(at, byte as u64);
         }
-        let error = call_wide(c, STORE_SET_ICON_SYS, [sx(sp)])?;
-        call_wide(c, MAP_STORE_ERROR, [error])
-    })
+        call_wide(c, STORE_SET_ICON_SYS, [sx(sp)])
+    })?;
+    call_wide(c, MAP_STORE_ERROR, [error])
 }
 
 /// The save's description: the icon, its size, `icon.sys` and the number of KiB for the icon.

@@ -14,9 +14,9 @@
 //! Floats: the snow-box wrap (`SnowBox_WrapOffset`), the cell info math
 //! (`SnowBox_Render`), the reset comparisons and the streamer update/scroll
 //! arithmetic use `FpuF32`/`VuF32` so every value reaching guest memory or a
-//! comparison has the PS2 results. `SnowBox_Render` writes the cell info into a
-//! `with_stack` buffer the size of the old frame and lends it to the one
-//! v-table draw call. `cSpeedBoostStreamerFX_Update` uses `tick::frame60_due`
+//! comparison has the PS2 results. `SnowBox_Render` writes the cell info into
+//! lent guest memory (`scratch::lend`, the 0x90-byte record) for the one v-table
+//! draw call, which reads it. `cSpeedBoostStreamerFX_Update` uses `tick::frame60_due`
 //! and the per-tick fade factor for the rate-converted 60 Hz record/scroll
 //! path; exact at 60 Hz. The old VU0 register leftovers of
 //! `SnowBox_WrapOffset` and `SnowBox_Render` are restored; the streamer
@@ -38,6 +38,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_speed_boost_fx, with_speed_boost_fx};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -74,6 +75,8 @@ const INFO_IA0: u32 = 0x2c;
 const INFO_LO: u32 = 0x30;
 const INFO_HI: u32 = 0x40;
 const INFO_MAT: u32 = 0x50;
+/// The whole cell info record the draw slot reads (position .. matrix).
+const INFO_BYTES: u32 = INFO_MAT + 0x40;
 
 /// `SnowFall` v-table written by its destructor.
 const SNOW_FALL_VTABLE: u32 = 0x0048_7fd8;
@@ -165,20 +168,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f`
-/// completes normally so an unwound callee leaves the frame open as the old
-/// body did.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0] as u32;
-    let base = old.wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = sx(base.wrapping_add(bytes));
-    }
-    result
 }
 
 /// The FPU `fmodf`-style remainder used by the snow-box wrap: the fractional
@@ -299,7 +288,7 @@ pub fn snow_box_render(
         return Ok(0u64);
     }
     let gp = c.g[GP][0] as u32;
-    with_stack(c, 0x120, |c, info| {
+    lend(c, INFO_BYTES, |c, info| -> R<u64> {
         // info.mat = m * cell->mat in the old row/FMAC order.
         let mut m_rows = [[VuF32::ZERO; 4]; 4];
         for i in 0..4u32 {

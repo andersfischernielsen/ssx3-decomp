@@ -29,10 +29,11 @@ use crate::ps2f::FpuF32;
 use crate::text_layout;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_bytes, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -129,21 +130,6 @@ fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
 /// `StrHash` of a constant string at `address`.
 fn hash_of(c: &mut Cpu, address: u32) -> R<u64> {
     call(c, STR_HASH, &[address as u64])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's buffer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-/// Keep the sum of all scratch of one function under `0xe00` bytes (the boundary oracle
-/// compares RAM below that window).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
@@ -1388,7 +1374,7 @@ mod pda {
 
 /// Lends `text` (NUL-terminated) as read-only scratch below `sp` to one call.
 fn with_text<T>(c: &mut Cpu, text: &str, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    with_stack(c, 0x20, |c, buffer| {
+    lend(c, 0x20, |c, buffer| {
         for (index, byte) in text.bytes().chain([0]).enumerate() {
             c.sb(buffer + index as u32, byte as u64);
         }
@@ -1771,7 +1757,7 @@ macro_rules! void_adapter {
 /// Runs `f` with `text` (UTF-16, NUL-terminated) lent as read-only scratch below `sp`.
 fn with_wide<T>(c: &mut Cpu, text: &[u16], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     let bytes = (((text.len() as u32 + 1) * 2) + 15) & !15;
-    with_stack(c, bytes, |c, buffer| {
+    lend(c, bytes, |c, buffer| {
         for (index, unit) in text.iter().chain([&0u16]).enumerate() {
             c.sh(buffer + 2 * index as u32, *unit as u64);
         }
@@ -1782,7 +1768,7 @@ fn with_wide<T>(c: &mut Cpu, text: &[u16], f: impl FnOnce(&mut Cpu, u32) -> R<T>
 /// Runs `f` with `text` (bytes) and a NUL lent as read-only scratch below `sp`.
 fn with_bytes<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     let bytes = ((text.len() as u32 + 1) + 15) & !15;
-    with_stack(c, bytes, |c, buffer| {
+    lend(c, bytes, |c, buffer| {
         for (index, byte) in text.iter().chain([&0u8]).enumerate() {
             c.sb(buffer + index as u32, *byte as u64);
         }
@@ -1871,7 +1857,7 @@ pub fn ov_screen_profile_save_pda_refresh_card_info(c: &mut Cpu, this: u64) -> R
     }
     let device = rd(c, manager, MC_DEVICE_FIELD);
     // Real boundary: the device's virtual slot fills the lent buffer, the text call reads it.
-    with_stack(c, 0x640, |c, buffer| {
+    lend(c, 0x640, |c, buffer| {
         vcall(c, device, 0, 0x200, &[buffer as u64])?;
         call(c, UI_TEXT_SET_WIDE, &[device_label, buffer as u64])
     })?;
@@ -2472,7 +2458,7 @@ pub fn credits_on_activate(c: &mut Cpu, this: u64, a1: u64) -> R<u64> {
     if scroll != 0 {
         // Real boundary: the vector is filled by the widget's virtual `GetSize` and read by its
         // virtual `SetSize`.
-        with_stack(c, 0x10, |c, size| {
+        lend(c, 0x10, |c, size| {
             wcall(c, scroll, WIDGET_GET_SIZE, &[size as u64])?;
             c.sw(size, CREDITS_SCROLL_WIDTH);
             let widget = rd(c, this, CREDITS_SCROLL);
@@ -2572,7 +2558,7 @@ pub fn credits_render(c: &mut Cpu, this: u64) -> R<u64> {
 fn credits_draw(c: &mut Cpu, this: u64, widget: u64) -> R<()> {
     let position = rd_floats::<3>(c, at(widget, 0x44));
     let size = rd_floats::<3>(c, at(widget, 0x50));
-    let box_height = with_stack(c, 0x10, |c, buffer| {
+    let box_height = lend(c, 0x10, |c, buffer| -> R<_> {
         wcall(c, widget, WIDGET_GET_SIZE, &[buffer as u64])?;
         Ok(rd_float(c, buffer + 4))
     })?;
@@ -2641,7 +2627,7 @@ fn credits_draw(c: &mut Cpu, this: u64, widget: u64) -> R<()> {
                 let marker = rd(c, this, CREDITS_MARKER);
                 if first_char == 0x7e && marker != 0 {
                     marker_seen = true;
-                    let width = with_stack(c, 0x10, |c, buffer| {
+                    let width = lend(c, 0x10, |c, buffer| -> R<_> {
                         wcall(c, marker, WIDGET_GET_SIZE, &[buffer as u64])?;
                         Ok(rd_float(c, buffer))
                     })?;
