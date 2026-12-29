@@ -204,6 +204,8 @@ mod tests {
         } else {
             SND_UNLOCK_HOOK
         };
+        // The harness's caller: each call returns to `RETURN_PC`, the run as a whole to it.
+        let caller = c.g[RA][0];
         for index in 0..2 {
             let before = c.lbu(SND_LOCK_DEPTH) as u8;
             let target = c.bus.read32(slot);
@@ -241,6 +243,8 @@ mod tests {
             assert_eq!(c.pc, RETURN_PC);
         }
         c.bus.write32(OUTCOME, 1);
+        c.g[RA][0] = caller;
+        c.pc = caller as u32;
     }
 
     fn old_lock(c: &mut Cpu) {

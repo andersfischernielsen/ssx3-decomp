@@ -1019,13 +1019,17 @@ mod tests {
             0x001a1574, 0x001a1588, 0x001a15a8, 0x001a15bc, 0x001a15dc, 0x001a15f0, 0x001a1610,
             0x001a1624, 0x001a1644, 0x001a1658, 0x001a1678, 0x001a168c,
         ];
-        SEEN_RETURNS.with(|seen| {
-            let seen = seen.borrow();
-            let missing: Vec<_> = expected
-                .into_iter()
-                .filter(|ret| !seen.contains(ret))
-                .collect();
-            assert!(missing.is_empty(), "uncovered factory calls: {missing:x?}");
-        });
+        // Only the old side makes the dispatcher's calls: record and replay run the typed side
+        // alone.
+        if !crate::difftest::vectors::replay() {
+            SEEN_RETURNS.with(|seen| {
+                let seen = seen.borrow();
+                let missing: Vec<_> = expected
+                    .into_iter()
+                    .filter(|ret| !seen.contains(ret))
+                    .collect();
+                assert!(missing.is_empty(), "uncovered factory calls: {missing:x?}");
+            });
+        }
     }
 }

@@ -2,15 +2,6 @@
 # need data of the real executable, or do not end on the synthetic image. Replay skips them.
 # Fix the fixture, record the test, then delete its line.
 lobbyutil_6::request_tests::ds_timetosecs_boundary
-login_card::a_damaged_save
-login_card::a_full_card_at_every_call
-login_card::a_save_from_create_to_delete
-login_card::an_unknown_error_at_every_call
-login_card::no_card_at_every_call
-login_card::not_found_at_every_call
-login_card::the_power_goes_at_every_call
 tags::writer_tests::searches_on_short_texts
 tags::writer_tests::tag_field_set_number_events
-tags_2::tests::tag_field_set_bytes_lends_the_complete_field
 tagsunk::request_tests::set_string_escaped_matches_pointer
-tagsunk_12::tests::lobby_man_static_init_boundary

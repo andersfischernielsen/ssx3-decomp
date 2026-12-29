@@ -6257,6 +6257,10 @@ mod chat_tests {
             difftest::put_c_str(c, 0x0046_3a60, "PlayerListItem%02d");
             difftest::put_c_str(c, 0x0046_3ea0, "whitebar%02d");
         }
+        if entry == 0x001b_3bf0 {
+            // The rider stats' binary-tag template (`LobbyMan_GetRoomUserStats`: sixteen words).
+            difftest::put_c_str(c, 0x004a_2f30, "l*");
+        }
         put(c, GATE, MAGIC);
         put(c, BUMP, HEAP);
         put(c, COUNT, 0);

@@ -1930,7 +1930,8 @@ mod tests {
 
     /// The executable's data these bodies read beyond `initialize`'s tables: the state's
     /// `UIState_Render` slot (`0x70`, the base render begin), `SetVisible` of the plain object
-    /// table (`0x494bd8 + 0x48`), the menu focus slot of the list table (`0x494798 + 0x38`), the
+    /// table (`0x494bd8 + 0x48`), the focus slot (`0x38`) of the list table (`0x494798`) and of
+    /// the menu table (a copy of the real menu vtable 0x494928 before), the
     /// row-name template `"1"` (`0x4a14f8`: digit, then the terminator), the six event layouts'
     /// rule rows (8 bytes each from `gp - 0x19e0`; own rules 0..8, 8 a row with no items) and the
     /// rule label table (`0x441108`, own names).
@@ -1939,6 +1940,7 @@ mod tests {
         crate::slot(c, STATE_TABLE, 0x70, STATE_RENDER_BEGIN, adjustment);
         crate::slot(c, 0x0049_4bd8, 0x48, OBJECT_SHOW, 0);
         crate::slot(c, 0x0049_4798, 0x38, MENU_FOCUS, 0);
+        crate::slot(c, MENU_TABLE, 0x38, MENU_FOCUS, adjustment);
         difftest::put_c_str(c, 0x004a_14f8, "1");
         for layout in 0..6u32 {
             let rules = global(c, -0x19e0 + 8 * layout as i32);

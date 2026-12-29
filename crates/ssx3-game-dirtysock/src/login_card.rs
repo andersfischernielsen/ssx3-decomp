@@ -408,7 +408,94 @@ fn icon() -> Vec<u8> {
 /// not hold: the two interfaces' method tables, the cipher key, the save's names and title, the
 /// card layer's handler tables, the record store's sentinel and the start values of the login's
 /// small globals. The method and handler tables point at the game's own functions.
+/// The switch tables of the login's steps: the arms of each case, which both sides read (the
+/// typed ones map each arm to its result). Only the oracle's runs lay the real ones over the
+/// image, so a replay would jump to hash words without these.
+fn switch_tables(c: &mut Cpu) {
+    // `SLogin_StepUpdate`: the arm of each step state.
+    let update = [
+        0x003f_7030,
+        0x003f_70a0,
+        0x003f_7134,
+        0x003f_7150,
+        0x003f_6fec,
+        0x003f_7148,
+    ];
+    difftest::put_words(c, 0x0049_7080, &update);
+    // `SLogin_SetStep`: the step's done callback, then its error callback, for steps 0 to 8.
+    let mut done = [0x003f_7b2c; 9];
+    done[6..].copy_from_slice(&[0x003f_7b3c, 0x003f_7b4c, 0x003f_7b3c]);
+    difftest::put_words(c, 0x0049_70c0, &done);
+    let mut error = [0x003f_7b94; 9];
+    error[6..].copy_from_slice(&[0x003f_7ba0, 0x003f_7bac, 0x003f_7ba0]);
+    difftest::put_words(c, 0x0049_70f0, &error);
+    // `SLogin_InitStepFuncs`: the step function of each step.
+    let funcs = [
+        0x003f_7c90,
+        0x003f_7ca4,
+        0x003f_7cb8,
+        0x003f_7ccc,
+        0x003f_7ce0,
+        0x003f_7cf4,
+        0x003f_7d08,
+        0x003f_7d08,
+        0x003f_7d1c,
+    ];
+    difftest::put_words(c, 0x0049_7120, &funcs);
+    // `SLogin_MapStoreError`: 0x73 store errors; those not listed give 0x18 (0x3f81f4).
+    let mut store = [0x003f_81f4; 0x73];
+    for (error, arm) in [
+        (0, 0x003f_819c),
+        (1, 0x003f_81d4),
+        (2, 0x003f_81dc),
+        (3, 0x003f_81c4),
+        (4, 0x003f_81e4),
+        (6, 0x003f_81ec),
+        (7, 0x003f_81c4),
+        (9, 0x003f_81cc),
+        (103, 0x003f_81ac),
+        (104, 0x003f_81a4),
+        (107, 0x003f_81ec),
+        (108, 0x003f_81bc),
+        (110, 0x003f_81c4),
+        (114, 0x003f_81b4),
+    ] {
+        store[error] = arm;
+    }
+    difftest::put_words(c, 0x0049_7150, &store);
+    // `SLoginMc_CreateStep`: the arm of each of its 26 states.
+    let mut create = [0x003f_ae30; 26];
+    create[..17].copy_from_slice(&[
+        0x003f_a978,
+        0x003f_aa28,
+        0x003f_aa78,
+        0x003f_aac8,
+        0x003f_ab4c,
+        0x003f_abe4,
+        0x003f_ac1c,
+        0x003f_ac30,
+        0x003f_ac40,
+        0x003f_ac78,
+        0x003f_acb0,
+        0x003f_ad00,
+        0x003f_ad48,
+        0x003f_ab80,
+        0x003f_ae30,
+        0x003f_abb4,
+        0x003f_abc4,
+    ]);
+    create[25] = 0x003f_ad90;
+    difftest::put_words(c, 0x0049_7430, &create);
+    // `SLoginMc_DeleteStep`: the arm of each of its 26 states.
+    let mut delete = [0x003f_b254; 26];
+    delete[..2].copy_from_slice(&[0x003f_aed0, 0x003f_af98]);
+    delete[17..21].copy_from_slice(&[0x003f_b15c, 0x003f_b00c, 0x003f_b080, 0x003f_b0f0]);
+    delete[25] = 0x003f_b1d4;
+    difftest::put_words(c, 0x0049_74a0, &delete);
+}
+
 fn game_data(c: &mut Cpu) {
+    switch_tables(c);
     // The CRC-32 interface: start, stop, started, reset, update, finish, digest size.
     let crc = [
         0x003f_b3a0,

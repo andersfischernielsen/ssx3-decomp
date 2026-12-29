@@ -4244,6 +4244,10 @@ mod tests {
                 // (the names the typed side documents), the five default option ids and their
                 // caption keys (own ids; each key a string address the fake hash takes as is).
                 // On hash words the ids index the key table outside RAM.
+                // `_impure_ptr`, `MB_CUR_MAX` and the C locale the formatters read (the
+                // fixture's own `OPTION_FORMAT` name below formats too): on hash words the
+                // reent pointer is outside RAM.
+                difftest::c_library(c);
                 for (format, text) in [
                     (TITLE_FORMAT, "%s - %s"),
                     (ROW_RIDER_FORMAT, "rider_%d"),

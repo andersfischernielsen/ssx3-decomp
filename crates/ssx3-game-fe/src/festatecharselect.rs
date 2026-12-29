@@ -2294,6 +2294,13 @@ mod tests {
         // The attribute format the ELF holds, and the C library state the old sprintf reads.
         difftest::put_c_str(c, global(c, ATTRIBUTE_FORMAT), "%.1f");
         difftest::c_library(c);
+        // The widget names (own text): the text template whose byte 7 becomes the digit, the
+        // four-byte bar template whose byte 0 does, and the two total names. The fake hash
+        // reads them up to their terminator.
+        difftest::put_c_str(c, ATTRIBUTE_NAMES, "attrTxt0");
+        difftest::put_c_str(c, ATTRIBUTE_BAR_NAMES, "0br");
+        difftest::put_c_str(c, TOTAL_ATTRIBUTE_NAME, "attrTotal");
+        difftest::put_c_str(c, TOTAL_ATTRIBUTE_BAR, "totBar");
         for i in 0..8 {
             let object = ATTRIBUTE_TEXTS + i * 0x200;
             c.bus.write32(object + WIDGET_VTABLE, TEXT_TABLE);

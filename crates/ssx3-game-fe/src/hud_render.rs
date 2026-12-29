@@ -2444,6 +2444,23 @@ pub(crate) mod tests {
         }
     }
 
+    /// The specifier table `vfprintf` (0x41b658) scans a format with before it picks the float
+    /// or the integer formatter (`0x49a320`, one word per byte 'E'..='g'): 0x41b6e8 (float) for
+    /// 'E', 'G', 'e', 'f', 'g', else 0x41b6fc (continue). Its targets are function starts of the
+    /// generated code, so the oracle does not lay it over the synthetic image, and the typed
+    /// `vfprintf` halts on a hash word ("unknown specifier arm").
+    pub(crate) fn vfprintf_float_table(c: &mut Cpu) {
+        for i in 0..0x23u32 {
+            let spec = 0x45 + i as u8;
+            let arm = if b"EGefg".contains(&spec) {
+                0x0041_b6e8
+            } else {
+                0x0041_b6fc
+            };
+            c.bus.write32(0x0049_a320 + 4 * i, arm);
+        }
+    }
+
     /// Where [`after_items_data`] puts the trick-name parts (six strings of 0x10 bytes).
     const TRICK_PARTS: u32 = AREA + 0xf000;
 
@@ -2454,6 +2471,7 @@ pub(crate) mod tests {
     /// pointers and the old line-break loop over it never ends.
     fn after_items_data(c: &mut Cpu) {
         difftest::c_library(c);
+        vfprintf_float_table(c);
         for (at, fmt) in [
             (0x0046_ebe0, "GOAL %d"),
             (0x0046_ebf0, "%d/%d"),
