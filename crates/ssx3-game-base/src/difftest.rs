@@ -1,15 +1,8 @@
-//! Differential tests: run a generated function and its replacement from the
-//! same state on two fresh machines and compare everything observable
-//! (GPRs, FPU, VU0 VF/VI/Q, pc, cycles, RAM, scratchpad).
+//! Differential tests: run a typed function from a fixture's state and check everything
+//! observable (GPRs, FPU, VU0 VF/VI/Q, pc, cycles, RAM, scratchpad, the calls made) against the
+//! outcome recorded when the generated body still ran beside it ([`vectors`]).
 //!
-//! Run with the game profile so the generated crates are reused:
-//! `cargo test --profile game -p ssx3-game`.
-//!
-//! - [`check`]: the default comparison (hard state must match);
-//!   [`check_lohi`] also requires equal LO/HI (opt in: some replacements,
-//!   e.g. `__muldi3`, legitimately leave different LO/HI);
-//!   [`check_paths`] also requires every listed path (total cycle cost) to
-//!   be taken by some seed.
+//! - [`check`]: every seed's outcome against the recorded one.
 //! - [`fakes`]: fake callees for functions that make calls (log every
 //!   register to RAM, forced results, unwinds at chosen call indices).
 //! - [`events`]: delivering real events inside loops and re-entering
@@ -44,76 +37,14 @@ pub fn set_ports(install: fn() -> usize) {
     let _ = PORTS.set(install);
 }
 
-/// Put every port in its override slot, once per process, as the game does at boot: a function
-/// under test, old or typed, reaches its callees' ports, never their generated bodies. Only the
-/// old body itself is generated code, so the typed side runs the same with or without the oracle
-/// (`vectors`). Called by [`fresh`] and by [`fakes::hook`] (a fake chains onto the port).
+/// Put every port in its slot, once per process, as the game does at boot. Called by [`fresh`] and by [`fakes::hook`] (a fake chains onto the port).
 pub fn install_ports() {
     static DONE: std::sync::Once = std::sync::Once::new();
     DONE.call_once(|| {
         if let Some(install) = PORTS.get() {
             install();
-            if !vectors::replay() {
-                keep_removed_functions();
-            }
         }
     });
-}
-
-/// Functions the game no longer has: their ports halt. The kernel's alarm, thread and semaphore
-/// calls (the `libkernel` stubs), then the walks of the cell tree that `ssx3-game-intersect`
-/// (`overlap_gather`, `cell_walk`) does in Rust.
-const REMOVED_FUNCTIONS: [std::ops::Range<u32>; 18] = [
-    0x0042_3b20..0x0042_3b40,
-    0x0042_3b80..0x0042_3d80,
-    0x0042_3da0..0x0042_3e00,
-    0x0010_1a28..0x0010_1a2c,
-    0x0014_4368..0x0014_436c,
-    0x0017_4848..0x0017_484c,
-    0x0017_6890..0x0017_6894,
-    0x002b_83f8..0x002b_83fc,
-    0x0033_09d8..0x0033_09dc,
-    0x0033_9598..0x0033_959c,
-    0x0033_b748..0x0033_b74c,
-    0x0033_ccf8..0x0033_ccfc,
-    0x0033_dbe8..0x0033_dbec,
-    0x0033_dfd8..0x0033_dfdc,
-    0x0034_0b18..0x0034_0b1c,
-    0x0034_0dc0..0x0034_0dc4,
-    0x0034_0fa0..0x0034_0fa4,
-    0x0034_10c0..0x0034_10c4,
-];
-
-static REMOVED_FUNCTION_PORTS: std::sync::OnceLock<std::collections::BTreeMap<u32, GuestFn>> =
-    std::sync::OnceLock::new();
-
-thread_local! {
-    /// The function under test runs its generated body.
-    static GENERATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Let the old body under test make its calls of [`REMOVED_FUNCTIONS`] (their old bodies run;
-/// `reference_syscall` or the fakes answer the kernel's) instead of halting in their ports at the
-/// first one.
-fn keep_removed_functions() {
-    fn removed(c: &mut Cpu) {
-        let pc = c.pc;
-        if GENERATED.get() {
-            ssx3_ee::generated_body(pc).expect("a removed function")(c)
-        } else {
-            REMOVED_FUNCTION_PORTS.get().expect("installed")[&pc](c)
-        }
-    }
-    let ports = REMOVED_FUNCTIONS
-        .into_iter()
-        .flatten()
-        .step_by(4)
-        .filter_map(|pc| Some((pc, crate::ports::get(pc)?)))
-        .collect();
-    let ports = REMOVED_FUNCTION_PORTS.get_or_init(|| ports);
-    for &pc in ports.keys() {
-        crate::ports::set(pc, removed);
-    }
 }
 
 /// The bits of a host float a fixture computed, with every NaN as one pattern: which NaN an
@@ -328,42 +259,33 @@ fn budget_event(c: &mut Cpu) -> bool {
     (ssx3_ps2::platform::HOOKS.event)(c)
 }
 
-/// Everything compared. `hard` differences fail a test; `soft` ones (VU0
-/// status/MAC/clip flags, caller-saved temporaries) are reported only. The
-/// replay's full RAM comparison is the final check that soft state never
-/// reaches memory. `lohi` (LO/HI of both pipelines) fails only in
-/// [`check_lohi`].
+/// What [`compare`] found: the difference from the recorded outcome, if any.
 #[derive(Debug)]
 pub struct Report {
     pub hard: Vec<String>,
-    pub soft: Vec<String>,
-    pub lohi: Vec<String>,
 }
 
-/// Call a generated function, entering at its start unless `c.pc` is
-/// already an entry inside it (the unwind form dispatches on `pc`).
-pub fn run_generated(c: &mut Cpu, f: GuestFn) {
-    let outer = GENERATED.replace(true);
-    f(c);
-    GENERATED.set(outer);
-}
-
-/// Run the old body `f` with the halting ports of the kernel services the game no longer has:
-/// for a port that still makes such a call and halts there.
-pub fn halting_at_services(c: &mut Cpu, f: GuestFn) {
-    let outer = GENERATED.replace(false);
-    f(c);
-    GENERATED.set(outer);
-}
-
-/// Call a generated function at the `pc` its caller set (no entry lookup).
-pub fn run_generated_at(c: &mut Cpu, f: GuestFn) {
-    run_generated(c, f)
-}
-
-/// Run `generated` and `hand` after the same `setup`, return the differences.
-pub fn compare(generated: GuestFn, hand: GuestFn, setup: &dyn Fn(&mut Cpu)) -> Report {
-    compare_with(generated, hand, setup, |_, _, _| {})
+/// Run `hand` after `setup` and check its outcome against the recorded one (a difference is the
+/// one hard entry).
+pub fn compare(hand: GuestFn, setup: &dyn Fn(&mut Cpu)) -> Report {
+    let mut b = fresh();
+    setup(&mut b);
+    fixture_in_ram(&b);
+    let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
+    ssx3_ee_rt::prof::trace::start();
+    hand(&mut b);
+    b.flush_objects();
+    let mut calls = ssx3_ee_rt::prof::trace::take();
+    if let Some(me) = calls.first().filter(|k| k[1..5] == args).map(|k| k[0]) {
+        calls.retain(|k| k[0] != me);
+    }
+    for k in calls.iter_mut() {
+        clear_unused_args(k);
+    }
+    let mut d = vectors::Digest::default();
+    compare_digest(&mut d, &mut b, &calls);
+    let hard = vectors::outcome(0, &d).err().into_iter().collect();
+    Report { hard }
 }
 
 /// A fixture outside RAM describes nothing: writes there are dropped and reads are zero.
@@ -373,198 +295,6 @@ fn fixture_in_ram(c: &Cpu) {
         "the fixture touches {:#x}, outside RAM",
         c.bus.last_unmapped
     );
-}
-
-/// Compare the two runs and allow the caller to add hard differences from either machine.
-pub fn compare_with(
-    generated: GuestFn,
-    hand: GuestFn,
-    setup: &dyn Fn(&mut Cpu),
-    check_after: impl FnOnce(&Cpu, &Cpu, &mut Vec<String>),
-) -> Report {
-    if vectors::replay() {
-        return replay_compare(hand, setup);
-    }
-    let mut a = fresh();
-    let mut b = fresh();
-    setup(&mut a);
-    fixture_in_ram(&a);
-    setup(&mut b);
-    fixture_in_ram(&b);
-    let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
-    ssx3_ee_rt::prof::trace::start();
-    run_generated(&mut a, generated);
-    a.flush_objects();
-    let mut calls_a = ssx3_ee_rt::prof::trace::take();
-    ssx3_ee_rt::prof::trace::start();
-    hand(&mut b);
-    b.flush_objects();
-    let mut calls_b = ssx3_ee_rt::prof::trace::take();
-    let mut hard = Vec::new();
-    let mut soft = Vec::new();
-    // The calls made, with their arguments. The function's own entry (the
-    // generated body, or a slot wrapper, records it) is left out. When both
-    // call the same functions in the same order, differing arguments are a
-    // likely bug ("call args"); a different sequence ("calls") is expected
-    // where a replacement computes a callee natively. Both are reported
-    // with the scratch registers (`SSX3_DIFF_STRICT` fails on them).
-    let me = [&calls_a, &calls_b]
-        .iter()
-        .find_map(|v| v.first().filter(|k| k[1..5] == args).map(|k| k[0]));
-    if let Some(me) = me {
-        calls_a.retain(|k| k[0] != me);
-        calls_b.retain(|k| k[0] != me);
-    }
-    let show = |k: Option<&ssx3_ee_rt::prof::trace::Call>| {
-        k.map_or("none".to_string(), |k| {
-            format!(
-                "{:#x}(a0-a3 {:x} {:x} {:x} {:x}, f12 {:#x} f13 {:#x})",
-                k[0], k[1], k[2], k[3], k[4], k[5], k[6]
-            )
-        })
-    };
-    for k in calls_a.iter_mut().chain(calls_b.iter_mut()) {
-        clear_unused_args(k);
-    }
-    let same_callees =
-        calls_a.len() == calls_b.len() && calls_a.iter().zip(&calls_b).all(|(x, y)| x[0] == y[0]);
-    if same_callees {
-        if let Some(i) = calls_a.iter().zip(&calls_b).position(|(x, y)| x != y) {
-            soft.push(format!(
-                "call args {i}: {} vs {}",
-                show(calls_a.get(i)),
-                show(calls_b.get(i))
-            ));
-        }
-    } else {
-        let i = calls_a
-            .iter()
-            .zip(&calls_b)
-            .take_while(|(x, y)| x[0] == y[0])
-            .count();
-        soft.push(format!(
-            "calls {i}: {} vs {}",
-            show(calls_a.get(i)),
-            show(calls_b.get(i))
-        ));
-    }
-    for r in 0..32 {
-        // Results, callee-saved and special registers must match; caller-saved
-        // temporaries (at, a0-a3, t0-t9, k0/k1; FPU f2-f19) are reported only:
-        // callers can't rely on them after a call.
-        let gpr_hard = matches!(r, 0 | 2 | 3 | 16..=23 | 28..=31);
-        if a.g[r] != b.g[r] {
-            let msg = format!("gpr {r}: {:x?} vs {:x?}", a.g[r], b.g[r]);
-            if gpr_hard {
-                hard.push(msg)
-            } else {
-                soft.push(msg)
-            }
-        }
-        let fpr_hard = matches!(r, 0 | 1 | 20..=31);
-        if a.f[r] != b.f[r] {
-            let msg = format!("f{r}: {:#x} vs {:#x}", a.f[r], b.f[r]);
-            if fpr_hard {
-                hard.push(msg)
-            } else {
-                soft.push(msg)
-            }
-        }
-        let (va, vb) = (a.bus.plat.vf(r), b.bus.plat.vf(r));
-        if va != vb {
-            hard.push(format!("vf{r}: {va:x?} vs {vb:x?}"));
-        }
-    }
-    let (acc_a, acc_b) = (a.bus.plat.acc(), b.bus.plat.acc());
-    if acc_a != acc_b {
-        hard.push(format!("vu0 acc: {acc_a:x?} vs {acc_b:x?}"));
-    }
-    for reg in 0..23u32 {
-        let (x, y) = (a.bus.plat.read_ctrl(reg), b.bus.plat.read_ctrl(reg));
-        if x != y {
-            let msg = format!("vu0 ctrl {reg}: {x:#x} vs {y:#x}");
-            if (16..=18).contains(&reg) {
-                soft.push(msg);
-            } else {
-                hard.push(msg);
-            }
-        }
-    }
-    for (name, x, y) in [
-        ("fcr31", a.fcr31 as u64, b.fcr31 as u64),
-        ("pc", a.pc as u64, b.pc as u64),
-        ("cycles", a.cycles, b.cycles),
-    ] {
-        if x != y {
-            hard.push(format!("{name}: {x:#x} vs {y:#x}"));
-        }
-    }
-    let mut lohi = Vec::new();
-    for p in 0..2 {
-        for (name, x, y) in [("lo", a.lo[p], b.lo[p]), ("hi", a.hi[p], b.hi[p])] {
-            if x != y {
-                lohi.push(format!("{name}[{p}]: {x:#x} vs {y:#x}"));
-            }
-        }
-    }
-    // RAM: compare only pages written in either machine (`dirty-pages`);
-    // comparing all 32 MiB per seed made the tests memory-bandwidth bound.
-    let dirty: Vec<u64> = a
-        .bus
-        .dirty
-        .iter()
-        .zip(&b.bus.dirty)
-        .map(|(x, y)| x | y)
-        .collect();
-    let pages = dirty.iter().enumerate().flat_map(|(w, bits)| {
-        (0..64)
-            .filter(move |i| bits >> i & 1 != 0)
-            .map(move |i| w * 64 + i)
-    });
-    let mut ram_diffs = 0;
-    for page in pages {
-        let r = page * 4096..page * 4096 + 4096;
-        if a.bus.ram[r.clone()] != b.bus.ram[r.clone()] {
-            for i in r.step_by(4) {
-                if a.bus.ram[i..i + 4] != b.bus.ram[i..i + 4] {
-                    if ram_diffs < 8 {
-                        hard.push(format!(
-                            "ram {i:#x}: {:02x?} vs {:02x?}",
-                            &a.bus.ram[i..i + 4],
-                            &b.bus.ram[i..i + 4]
-                        ));
-                    }
-                    ram_diffs += 1;
-                }
-            }
-        }
-    }
-    if ram_diffs > 8 {
-        hard.push(format!("ram: {ram_diffs} differing words in total"));
-    }
-    for (name, ma, mb) in [("spr", &a.bus.spr, &b.bus.spr)] {
-        if ma == mb {
-            continue;
-        }
-        let mut n = 0;
-        for i in (0..ma.len()).step_by(4) {
-            if ma[i..i + 4] != mb[i..i + 4] {
-                if n < 8 {
-                    hard.push(format!(
-                        "{name} {i:#x}: {:02x?} vs {:02x?}",
-                        &ma[i..i + 4],
-                        &mb[i..i + 4]
-                    ));
-                }
-                n += 1;
-            }
-        }
-        if n > 8 {
-            hard.push(format!("{name}: {n} differing words in total"));
-        }
-    }
-    check_after(&a, &b, &mut hard);
-    Report { hard, soft, lohi }
 }
 
 /// Registers some callees do not take, which callers may leave holding anything (slots: 1-4
@@ -581,7 +311,7 @@ fn clear_unused_args(k: &mut ssx3_ee_rt::prof::trace::Call) {
     }
 }
 
-/// What [`compare_with`] compares, from the replacement's machine alone (`vectors`): the calls
+/// What [`compare`] compares, from the replacement's machine alone (`vectors`): the calls
 /// it made (its own entry left out), the registers compared hard, LO/HI, `fcr31`, `pc`, the
 /// cycles, RAM and the scratchpad.
 fn compare_digest(d: &mut vectors::Digest, b: &mut Cpu, calls: &[ssx3_ee_rt::prof::trace::Call]) {
@@ -636,136 +366,26 @@ fn compare_digest(d: &mut vectors::Digest, b: &mut Cpu, calls: &[ssx3_ee_rt::pro
     d.spr(b);
 }
 
-/// [`compare_with`] without the oracle: run the replacement and check its outcome against the
-/// recorded one (a difference is the one hard entry).
-fn replay_compare(hand: GuestFn, setup: &dyn Fn(&mut Cpu)) -> Report {
-    let mut b = fresh();
-    setup(&mut b);
-    fixture_in_ram(&b);
-    let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
-    ssx3_ee_rt::prof::trace::start();
-    hand(&mut b);
-    b.flush_objects();
-    let mut calls = ssx3_ee_rt::prof::trace::take();
-    if let Some(me) = calls.first().filter(|k| k[1..5] == args).map(|k| k[0]) {
-        calls.retain(|k| k[0] != me);
-    }
-    for k in calls.iter_mut() {
-        clear_unused_args(k);
-    }
-    let mut d = vectors::Digest::default();
-    compare_digest(&mut d, &mut b, &calls);
-    let hard = vectors::outcome(0, &d).err().into_iter().collect();
-    Report {
-        hard,
-        soft: Vec::new(),
-        lohi: Vec::new(),
-    }
-}
-
-/// How many of a test's `seeds` to run: all by default (coverage
-/// assertions in many tests need them; a seed costs ~4 ms).
-/// `SSX3_DIFF_SEEDS=N` caps at N for a quick smoke run.
+/// How many of a test's `seeds` to run: all (the recorded outcomes cover every seed).
 pub fn seed_count(seeds: u32) -> u32 {
-    if vectors::replay() {
-        // The recorded outcomes cover every seed.
-        return seeds;
-    }
-    match ssx3_core::config::var("SSX3_DIFF_SEEDS").as_deref() {
-        Some("all") => seeds,
-        Some(v) => seeds.min(v.parse().unwrap_or(32)),
-        None => seeds,
-    }
+    seeds
 }
 
-/// `SSX3_DIFF_STRICT=1`: the scratch registers and the calls made must
-/// match too (ports keep every register the generated body leaves; a sweep
-/// finds the ones that do not, e.g. a constant without its sign
-/// extension). `SSX3_DIFF_STRICT=args`: only the arguments of the calls
-/// both make (a missing argument setup).
-pub fn strict_ok(soft: &[String]) -> bool {
-    match ssx3_core::config::var("SSX3_DIFF_STRICT").as_deref() {
-        None => true,
-        Some("args") => !soft.iter().any(|m| m.starts_with("call args")),
-        Some(_) => soft.is_empty(),
-    }
-}
-
-/// Assert no hard differences over many `setup(seed)` states.
-pub fn check(generated: GuestFn, hand: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
+/// Assert that `hand` gives the recorded outcome for every `setup(seed)` state.
+pub fn check(hand: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
     for seed in 0..seed_count(seeds) {
-        let r = compare(generated, hand, &|c| setup(c, seed));
+        let r = compare(hand, &|c| setup(c, seed));
         assert!(r.hard.is_empty(), "seed {seed}: {:#?}", r.hard);
-        assert!(strict_ok(&r.soft), "seed {seed} (scratch): {:#?}", r.soft);
     }
 }
 
-/// [`check`], and LO/HI must match too (for replacements of code with
-/// `mult`/`div`, whose LO/HI a later `mflo`/`mfhi` could read).
-pub fn check_lohi(generated: GuestFn, hand: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
-    for seed in 0..seed_count(seeds) {
-        let r = compare(generated, hand, &|c| setup(c, seed));
-        assert!(r.hard.is_empty(), "seed {seed}: {:#?}", r.hard);
-        assert!(r.lohi.is_empty(), "seed {seed} (LO/HI): {:#?}", r.lohi);
-        assert!(strict_ok(&r.soft), "seed {seed} (scratch): {:#?}", r.soft);
-    }
-}
-
-/// Require that the generated function takes every listed path (identified
-/// by its total cycle cost) for some seed, so the seeds really cover them.
-pub fn require_paths(generated: GuestFn, seeds: u32, paths: &[u64], setup: &dyn Fn(&mut Cpu, u32)) {
-    if vectors::replay() {
-        // The oracle's paths were checked when the outcomes were recorded; the fixtures still
-        // have to lie in RAM.
-        for seed in 0..seeds {
-            let mut c = fresh();
-            setup(&mut c, seed);
-            fixture_in_ram(&c);
-        }
-        return;
-    }
-    let mut seen = std::collections::BTreeSet::new();
+/// The fixtures lie in RAM (the paths they take were checked when the outcomes were recorded).
+pub fn require_paths(seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
     for seed in 0..seeds {
         let mut c = fresh();
         setup(&mut c, seed);
         fixture_in_ram(&c);
-        let before = c.cycles;
-        run_generated(&mut c, generated);
-        seen.insert(c.cycles - before);
     }
-    let missing: Vec<u64> = paths
-        .iter()
-        .copied()
-        .filter(|p| !seen.contains(p))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "paths costing {missing:?} cycles never taken (seen {seen:?})"
-    );
-}
-
-/// [`check`] plus [`require_paths`].
-pub fn check_paths(
-    generated: GuestFn,
-    hand: GuestFn,
-    seeds: u32,
-    paths: &[u64],
-    setup: &dyn Fn(&mut Cpu, u32),
-) {
-    check(generated, hand, seeds, setup);
-    require_paths(generated, seeds, paths, setup);
-}
-
-/// [`check_lohi`] plus [`require_paths`].
-pub fn check_paths_lohi(
-    generated: GuestFn,
-    hand: GuestFn,
-    seeds: u32,
-    paths: &[u64],
-    setup: &dyn Fn(&mut Cpu, u32),
-) {
-    check_lohi(generated, hand, seeds, setup);
-    require_paths(generated, seeds, paths, setup);
 }
 
 /// Small deterministic RNG for test inputs.
@@ -848,12 +468,6 @@ pub fn maybe_stale<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, r: &mut Rng, addr: u
 fn backing(c: &mut Cpu, addr: u32, len: u32) -> &mut [u8] {
     let at = addr as usize & (ssx3_ee_rt::bus::RAM_SIZE - 1);
     &mut c.bus.ram[at..at + len as usize]
-}
-
-/// Write every typed object back and drop it: what the generated side of a test starts from.
-pub(crate) fn release_objects(c: &mut Cpu) {
-    c.flush_objects();
-    c.forget_objects(0, u32::MAX);
 }
 
 /// A fake's store to a word that may be typed: into the live object that owns it (the block then
@@ -1110,12 +724,7 @@ fn image_bytes() -> &'static [u8] {
             let o = a as usize - at;
             b[o..o + v.len()].copy_from_slice(&v);
         }
-        if !vectors::replay() {
-            for (a, w) in jump_tables() {
-                let o = a as usize - at;
-                b[o..o + 4].copy_from_slice(&w.to_le_bytes());
-            }
-        }
+
         b
     })
 }
@@ -1274,34 +883,6 @@ pub fn image_word(addr: u32) -> Option<u32> {
     ))
 }
 
-/// The switch jump tables of the old bodies, read from the local `orig/SLUS_207.72` (the
-/// oracle runs need it; it is never in the repository): every aligned word of the load segment
-/// that holds an address inside a function but not its start. The typed code never reads them.
-fn jump_tables() -> Vec<(u32, u32)> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../orig/SLUS_207.72");
-    let d = std::fs::read(path).unwrap_or_else(|e| {
-        panic!("{path}: {e} (the oracle's tests need the executable for its jump tables)")
-    });
-    let u32_at = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
-    let ph = u32_at(0x1c) as usize;
-    let (off, vaddr, size) = (
-        u32_at(ph + 4) as usize,
-        u32_at(ph + 8),
-        u32_at(ph + 16) as usize,
-    );
-    assert_eq!(
-        (vaddr as usize, size),
-        IMAGE,
-        "the executable's load segment moved"
-    );
-    (0..size / 4)
-        .filter_map(|i| {
-            let w = u32_at(off + 4 * i);
-            jump_table_like(w).then_some((vaddr + 4 * i as u32, w))
-        })
-        .collect()
-}
-
 /// Whether `pc` is in the game's code, whatever function table a fixture has registered.
 pub(crate) fn in_game_code(pc: u32) -> bool {
     let code = crate::ports::ranges();
@@ -1365,76 +946,31 @@ pub fn run_job<F: std::future::Future<Output = ()> + 'static>(
     panic!("job did not finish");
 }
 
-/// The boundary oracle for a typed rewrite (`docs/plans/single-loop.md`): run the old
-/// register-level body and the typed function after the same `setup` and compare what the
-/// function does to its surroundings: the guest calls it makes (callee and arguments, in
-/// order), `v0`, and RAM, except the words in `skip` (the stack its frames used). Registers
-/// and stack contents are not compared. Returns the differences.
+/// The boundary oracle for a typed rewrite of a function: what it does to its surroundings (the
+/// guest calls it makes, callee and arguments in order, `v0`, and RAM except the words in `skip`,
+/// the stack its frames used) against the recorded outcome. Returns the differences.
 pub fn compare_boundary(
-    old: GuestFn,
     typed: GuestFn,
     setup: &dyn Fn(&mut Cpu),
     skip: std::ops::Range<u32>,
 ) -> Vec<String> {
-    if vectors::replay() {
-        let mut b = fresh();
-        setup(&mut b);
-        fixture_in_ram(&b);
-        let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
-        ssx3_ee_rt::prof::trace::start_boundary();
-        typed(&mut b);
-        b.flush_objects();
-        let mut calls = ssx3_ee_rt::prof::trace::take_boundary();
-        if let Some(me) = calls
-            .first()
-            .filter(|k| k.args[1..5] == args)
-            .map(|k| k.args[0])
-        {
-            calls.retain(|k| k.args[0] != me);
-        }
-        let d = boundary_digest(&b, &calls, std::slice::from_ref(&skip));
-        return vectors::outcome(0, &d).err().into_iter().collect();
-    }
-    let mut a = fresh();
     let mut b = fresh();
-    setup(&mut a);
-    fixture_in_ram(&a);
     setup(&mut b);
     fixture_in_ram(&b);
-    let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
-    ssx3_ee_rt::prof::trace::start_boundary();
-    old(&mut a);
-    a.flush_objects();
-    let mut calls_a = ssx3_ee_rt::prof::trace::take_boundary();
+    let args = [b.g[4][0], b.g[5][0], b.g[6][0], b.g[7][0]];
     ssx3_ee_rt::prof::trace::start_boundary();
     typed(&mut b);
     b.flush_objects();
-    let mut calls_b = ssx3_ee_rt::prof::trace::take_boundary();
-    let me = [&calls_a, &calls_b].iter().find_map(|v| {
-        v.first()
-            .filter(|k| k.args[1..5] == args)
-            .map(|k| k.args[0])
-    });
-    if let Some(me) = me {
-        calls_a.retain(|k| k.args[0] != me);
-        calls_b.retain(|k| k.args[0] != me);
+    let mut calls = ssx3_ee_rt::prof::trace::take_boundary();
+    if let Some(me) = calls
+        .first()
+        .filter(|k| k.args[1..5] == args)
+        .map(|k| k.args[0])
+    {
+        calls.retain(|k| k.args[0] != me);
     }
-    let mut out = Vec::new();
-    if calls_a.len() != calls_b.len() {
-        out.push(format!("calls: {} vs {}", calls_a.len(), calls_b.len()));
-    }
-    for (i, (x, y)) in calls_a.iter().zip(&calls_b).enumerate() {
-        if x.args != y.args {
-            out.push(format!("call {i}: {x:x?} vs {y:x?}"));
-            break;
-        }
-        audit_extended(x, y, 0, i);
-    }
-    if a.g[2][0] != b.g[2][0] {
-        out.push(format!("v0: {:x} vs {:x}", a.g[2][0], b.g[2][0]));
-    }
-    out.extend(ram_diff(&a, &b, skip.clone()));
-    out
+    let d = boundary_digest(&b, &calls, std::slice::from_ref(&skip));
+    vectors::outcome(0, &d).err().into_iter().collect()
 }
 
 /// What [`compare_boundary`] compares, from the typed machine alone: the calls, `v0` and RAM
@@ -1493,95 +1029,6 @@ pub fn ram_diff_skipping(a: &Cpu, b: &Cpu, skip: &[std::ops::Range<u32>]) -> Vec
     out
 }
 
-/// Two recorded calls `(target, a0..a3, f12, f13)` agree for the boundary oracle when the target
-/// and the float arguments are equal and the integer arguments are equal up to the last one the
-/// typed side passes (nonzero): the old register-level body leaves stale values in the argument
-/// registers a callee does not take, which typed code does not reproduce.
-/// A 32-bit argument (the typed side passes it sign-extended) is compared on its low 32 bits: the
-/// register-level bodies leave stale upper halves the typed code does not reproduce. A genuine
-/// 64-bit argument (a soft double, a `long long`) is compared whole.
-pub fn same_call(old: &[u64; 7], typed: &[u64; 7]) -> bool {
-    let used = (1..=4)
-        .rev()
-        .find(|&i| typed[i] as u32 != 0 || typed[i] != 0)
-        .unwrap_or(0);
-    let ok = old[0] == typed[0]
-        && old[5..] == typed[5..]
-        && (1..=used).all(|i| same_integer(old[i], typed[i]));
-    if ok {
-        audit_dropped_args(old, used);
-    }
-    ok
-}
-
-/// Audit aid: with `SSX3_DIFF_ARGS_AUDIT=<file>`, append `target register old-value` for every
-/// argument register past the typed side's last one that the old body left nonzero. Most are
-/// stale values the callee ignores; the ones it reads are arguments the typed side dropped.
-fn audit_dropped_args(old: &[u64; 7], used: usize) {
-    let Some(path) = std::env::var_os("SSX3_DIFF_ARGS_AUDIT") else {
-        return;
-    };
-    let lines: String = (used + 1..=4)
-        .filter(|&i| old[i] as u32 != 0)
-        .map(|i| format!("{:08x} a{} {:x}\n", old[0] as u32, i - 1, old[i] as u32))
-        .collect();
-    append_audit(path, &lines);
-}
-
-fn append_audit(path: std::ffi::OsString, lines: &str) {
-    if !lines.is_empty() {
-        use std::io::Write;
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .and_then(|mut file| file.write_all(lines.as_bytes()))
-            .expect("write argument audit");
-    }
-}
-
-fn same_integer(old: u64, typed: u64) -> bool {
-    if typed == typed as u32 as i32 as i64 as u64 || typed >> 32 == 0 {
-        old as u32 == typed as u32
-    } else {
-        old == typed
-    }
-}
-
-/// gcall preserves unspecified temporaries and floats. Keep both values (even
-/// zero) and the old return address for the caller/callee check in argreads.py.
-fn audit_extended(old: &BoundaryCall, typed: &BoundaryCall, seed: u32, index: usize) {
-    if old.extra != typed.extra {
-        if let Some(path) = std::env::var_os("SSX3_DIFF_ARGS_AUDIT") {
-            append_audit(path, &extended_rows(old, typed, seed, index));
-        }
-    }
-}
-
-fn extended_rows(old: &BoundaryCall, typed: &BoundaryCall, seed: u32, index: usize) -> String {
-    use std::fmt::Write;
-    let target = old.args[0] as u32;
-    let thread = std::thread::current();
-    let test = thread.name().unwrap_or("-");
-    let mut rows = String::new();
-    for (i, name) in ["t0", "t1", "t2", "t3", "f14", "f15"]
-        .into_iter()
-        .enumerate()
-    {
-        let (x, y) = (old.extra[i], typed.extra[i]);
-        if x == y || (i < 4 && same_integer(x, y)) {
-            continue;
-        }
-        writeln!(
-            rows,
-            "{target:08x} {name} {x:x} {y:x} {:08x} {seed} {index} {test}",
-            old.ra
-        )
-        .unwrap();
-    }
-    rows
-}
-
 #[cfg(test)]
 mod fixture_tests {
     use super::*;
@@ -1601,21 +1048,21 @@ mod fixture_tests {
         }
     }
 
-    /// The typed side's fixture: the second of a live run, the only one of a replay.
+    /// The typed side's fixture (the only run).
     fn typed_fixture() -> u32 {
-        if vectors::replay() { 1 } else { 2 }
+        1
     }
 
     #[test]
     #[should_panic(expected = "the fixture touches 0x2083000")]
     fn compare_checks_the_second_fixture() {
-        compare(back, back, &misses_on(typed_fixture()));
+        compare(back, &misses_on(typed_fixture()));
     }
 
     #[test]
     #[should_panic(expected = "the fixture touches 0x2083000")]
     fn compare_boundary_checks_the_second_fixture() {
-        compare_boundary(back, back, &misses_on(typed_fixture()), 0..0);
+        compare_boundary(back, &misses_on(typed_fixture()), 0..0);
     }
 
     /// `require_paths` runs every seed, also those the comparison leaves out.
@@ -1623,7 +1070,7 @@ mod fixture_tests {
     #[should_panic(expected = "the fixture touches 0x2083000")]
     fn require_paths_checks_every_fixture() {
         let setup = misses_on(3);
-        require_paths(back, 3, &[], &|c, _| setup(c));
+        require_paths(3, &|c, _| setup(c));
     }
 }
 #[cfg(test)]
@@ -1677,13 +1124,6 @@ mod tests {
         c.pc = c.g[31][0] as u32;
     }
 
-    fn raw(c: &mut Cpu) {
-        let ticks = c.bus.read32(RIDER + PENALTY);
-        c.bus.write32(SEEN, ticks);
-        c.bus.write32(RIDER + PENALTY, ticks.wrapping_add(1));
-        done(c);
-    }
-
     fn typed(c: &mut Cpu) {
         let ticks = read_rider(c, RIDER, |r| r.penalty_ticks);
         c.bus.write32(SEEN, ticks as u32);
@@ -1697,7 +1137,7 @@ mod tests {
             rider(c);
             hold_live::<Rider>(c, RIDER);
         };
-        fakes::boundary(raw, new, 1, &setup);
+        fakes::boundary(new, 1, &setup);
     }
 
     /// The register-level side reads the fixture's values, and what it writes stays.
@@ -1711,16 +1151,10 @@ mod tests {
     /// itself is checked.
     #[test]
     fn a_raw_access_on_the_typed_side_fails() {
-        if vectors::replay() {
-            let mut c = fresh();
-            rider(&mut c);
-            hold_live::<Rider>(&mut c, RIDER);
-            let held = read_rider(&mut c, RIDER, |r| r.penalty_ticks);
-            assert_ne!(c.bus.read32(RIDER + PENALTY), held as u32);
-            return;
-        }
-        let caught = std::panic::catch_unwind(|| compare(raw)).unwrap_err();
-        let msg = caught.downcast_ref::<String>().map_or("", String::as_str);
-        assert!(msg.contains("seed 0"), "{msg}");
+        let mut c = fresh();
+        rider(&mut c);
+        hold_live::<Rider>(&mut c, RIDER);
+        let held = read_rider(&mut c, RIDER, |r| r.penalty_ticks);
+        assert_ne!(c.bus.read32(RIDER + PENALTY), held as u32);
     }
 }

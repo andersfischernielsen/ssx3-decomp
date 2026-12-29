@@ -110,7 +110,7 @@ mod tests {
         assert!(event_due(&c));
     }
 
-    /// Without a clock (unit tests, `SSX3_CHARGES`) charges are the time.
+    /// Without a clock (unit tests) charges are the time.
     #[test]
     fn charges_are_time_without_a_clock() {
         let mut c = crate::difftest::fresh();

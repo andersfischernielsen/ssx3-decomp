@@ -46,36 +46,19 @@ thread_local! {
     static MAY_NOT_RETURN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// `check`, and also require that the setups reached the fakes (the
-/// calls were really compared) and made some of them unwind.
-pub fn covered(
-    generated: fn(&mut Cpu),
-    hand: fn(&mut Cpu),
-    seeds: u32,
-    setup: &dyn Fn(&mut Cpu, u32),
-) {
-    STATS.with(|s| s.set((0, 0)));
-    check(generated, hand, seeds, setup);
-    if super::vectors::replay() {
-        // The oracle's reach was checked when the outcomes were recorded.
-        return;
-    }
-    let (calls, unwinds) = STATS.with(|s| s.get());
-    assert!(
-        calls >= seeds / 4 && unwinds > 0,
-        "fake calls {calls}, unwinds {unwinds}"
-    );
+/// `check` (the setups' reach of the fakes was checked when the outcomes were recorded).
+pub fn covered(hand: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
+    check(hand, seeds, setup);
 }
 
 /// The boundary oracle over `seeds` fixtures: a typed rewrite (`typed`, run as a job) must make
-/// the same guest calls with the same arguments, and leave the same RAM, as `old` (the
-/// register-level body), apart from the stack window below the fixture's `sp`. The fakes answer
-/// from the call index alone here (`fake_det`), so the two runs see the same results whatever
-/// the registers and cycles hold. Of the registers only the result is compared: `v0` or `f0`, when
-/// the function at the fixture's `pc` returns one ([`results`]). Both runs must come back, or stop
-/// in the same fake, or, where the fixture allows it ([`may_not_return`]), both stop elsewhere.
-pub fn boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
-    boundary_inner(old, typed, seeds, setup, None, &[], seeds as usize / 4)
+/// the recorded guest calls with the recorded arguments, and leave the recorded RAM, apart from
+/// the stack window below the fixture's `sp`. The fakes answer from the call index alone
+/// (`fake_det`). Of the registers only the result counts: `v0` or `f0`, when the function at the
+/// fixture's `pc` returns one ([`results`]). The run must come back, or stop in a fake, or, where
+/// the fixture allows it ([`may_not_return`]), stop elsewhere.
+pub fn boundary(typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
+    boundary_inner(typed, seeds, setup, None, &[], seeds as usize / 4)
 }
 
 /// For a fixture's setup: the function may end where no fake unwound it (it throws or halts, or a
@@ -182,14 +165,9 @@ fn stack_window(sp: u32) -> std::ops::Range<u32> {
 
 /// [`boundary`] with the unwinds [`machine`] schedules at [`LOG_UNWIND_AT`]: that fake call unwinds
 /// on both sides. The two must stop with the same `pc`, and some seed must unwind.
-pub fn boundary_unwinding(
-    old: fn(&mut Cpu),
-    typed: fn(&mut Cpu),
-    seeds: u32,
-    setup: &dyn Fn(&mut Cpu, u32),
-) {
+pub fn boundary_unwinding(typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
     UNWINDS.with(|u| u.set(Some(0)));
-    boundary_inner(old, typed, seeds, setup, None, &[], seeds as usize / 4);
+    boundary_inner(typed, seeds, setup, None, &[], seeds as usize / 4);
     let unwinds = UNWINDS.with(|u| u.take());
     assert!(unwinds > Some(0), "no fake call unwound");
 }
@@ -213,7 +191,6 @@ thread_local! {
 /// ([`may_unwind`]) count apart from the standard ones: a second pass stops them alone, so that
 /// neither kind's low numbers hide the other's calls.
 pub fn boundary_mapped_unwinding(
-    old: fn(&mut Cpu),
     typed: fn(&mut Cpu),
     seeds: u32,
     calls: u32,
@@ -230,7 +207,7 @@ pub fn boundary_mapped_unwinding(
     for stops in [Stops::Standard, Stops::Own] {
         if stops == Stops::Standard || OWN_CALLS.with(|n| n.get()) > 0 {
             STOPS.with(|s| s.set(stops));
-            boundary_inner(old, typed, seeds, &scheduled, Some(map), skip, 0);
+            boundary_inner(typed, seeds, &scheduled, Some(map), skip, 0);
         }
     }
     STOPS.with(|s| s.set(Stops::Both));
@@ -242,7 +219,6 @@ pub fn boundary_mapped_unwinding(
 /// seeds `0..=calls`, takes it every time): in seed `n` the call `n` unwinds. Each of them must
 /// have, and the last seed, whose call does not exist, must not.
 pub fn boundary_mapped_every_stop(
-    old: fn(&mut Cpu),
     typed: fn(&mut Cpu),
     calls: u32,
     setup: &dyn Fn(&mut Cpu, u32),
@@ -254,11 +230,9 @@ pub fn boundary_mapped_every_stop(
         c.bus.write32(LOG_UNWIND_AT, seed);
     };
     UNWINDS.with(|u| u.set(Some(0)));
-    boundary_inner(old, typed, calls + 1, &scheduled, Some(map), skip, 0);
+    boundary_inner(typed, calls + 1, &scheduled, Some(map), skip, 0);
     let unwinds = UNWINDS.with(|u| u.take());
-    // Once in the old body and once in the typed one (a replay runs the typed one alone).
-    let sides = if super::vectors::replay() { 1 } else { 2 };
-    let all = sides * super::seed_count(calls + 1).min(calls);
+    let all = super::seed_count(calls + 1).min(calls);
     assert_eq!(unwinds, Some(all), "stops that happened");
 }
 
@@ -271,17 +245,6 @@ pub fn late_stop(seed: u32) -> u32 {
         u32::MAX
     } else {
         seed % 61
-    }
-}
-
-/// Run an old body that goes on where the game never does (behind a call that does not return
-/// there, through a jump table entry that is wrong on purpose), so that its end finds the return
-/// address of its own last call. The typed side just returns: so does the old one here.
-pub fn run_past_last_call(c: &mut Cpu, old: fn(&mut Cpu)) {
-    let ra = c.g[RA][0] as u32;
-    old(c);
-    if c.pc == c.g[RA][0] as u32 {
-        c.pc = ra;
     }
 }
 
@@ -301,7 +264,6 @@ pub fn may_unwind(c: &mut Cpu) {
 }
 
 fn boundary_inner(
-    old: fn(&mut Cpu),
     typed: fn(&mut Cpu),
     seeds: u32,
     setup: &dyn Fn(&mut Cpu, u32),
@@ -311,21 +273,18 @@ fn boundary_inner(
 ) {
     let mut total_calls = 0;
     for seed in 0..super::seed_count(seeds) {
-        let run = |f: fn(&mut Cpu), generated: bool| {
+        let run = |f: fn(&mut Cpu)| {
             let mut c = super::fresh();
             MAY_NOT_RETURN.with(|m| m.set(false));
             setup(&mut c, seed);
-            // The results are looked up by it (`End::of`); `tools/fixture_pc.py` checks that it is
-            // the function under test.
+            // The results are looked up by it (`End::of`): it is the address of the function
+            // under test.
             assert!(
                 super::in_game_code(c.pc),
                 "the fixture's `pc` {:08x} is not the address of the function",
                 c.pc
             );
             super::fixture_in_ram(&c);
-            if generated {
-                super::release_objects(&mut c);
-            }
             c.hooks.kick = rec_kick;
             c.hooks.add_handler = rec_add_handler;
             c.hooks.remove_handler = rec_remove_handler;
@@ -343,11 +302,7 @@ fn boundary_inner(
             DET.with(|d| *d.borrow_mut() = Some(Vec::new()));
             MAP.with(|m| m.set(map));
             ssx3_ee_rt::prof::trace::start_boundary();
-            if generated {
-                super::run_generated(&mut c, f);
-            } else {
-                f(&mut c);
-            }
+            f(&mut c);
             c.flush_objects();
             MAP.with(|m| m.set(None));
             let mut log = DET.with(|d| d.borrow_mut().take()).unwrap();
@@ -371,54 +326,9 @@ fn boundary_inner(
             );
             (c, log, sp, end)
         };
-        if super::vectors::replay() {
-            let (b, log_b, sp, end) = run(typed, false);
-            total_calls += log_b.len();
-            super::vectors::check_outcome(seed, &boundary_digest(&b, &log_b, sp, &end, skip));
-            continue;
-        }
-        let (a, log_a, sp, end_a) = run(old, true);
-        // The typed side's register-level callees make kernel calls too: the same map.
-        let (b, log_b, _, end_b) = run(typed, false);
-        total_calls += log_a.len();
-        assert!(
-            log_a.len() == log_b.len(),
-            "seed {seed}: number of calls {} vs {}\nold:   {:x?}\ntyped: {:x?}",
-            log_a.len(),
-            log_b.len(),
-            log_a.iter().map(|k| k.args[0]).collect::<Vec<_>>(),
-            log_b.iter().map(|k| k.args[0]).collect::<Vec<_>>()
-        );
-        let stack = stack_window(sp);
-        let stacky = |v: u64| stack.contains(&(v as u32));
-        for (i, (x, y)) in log_a.iter().zip(&log_b).enumerate() {
-            let mut y = *y;
-            for i in 1..5 {
-                if stacky(x.args[i]) && stacky(y.args[i]) {
-                    y.args[i] = x.args[i];
-                }
-            }
-            for j in 0..4 {
-                if stacky(x.extra[j]) && stacky(y.extra[j]) {
-                    y.extra[j] = x.extra[j];
-                }
-            }
-            assert!(
-                super::same_call(&x.args, &y.args),
-                "seed {seed}: call {i}: {x:x?} vs {y:x?}"
-            );
-            super::audit_extended(x, &y, seed, i);
-        }
-        assert!(
-            end_a == end_b,
-            "seed {seed}: ended with {end_a:x?} vs {end_b:x?} (pc {:08x}, {:08x})",
-            a.pc,
-            b.pc
-        );
-        let mut ranges = vec![sp.wrapping_sub(0x1000)..sp];
-        ranges.extend(skip.iter().cloned());
-        let d = super::ram_diff_skipping(&a, &b, &ranges);
-        assert!(d.is_empty(), "seed {seed}: {d:#?}");
+        let (b, log_b, sp, end) = run(typed);
+        total_calls += log_b.len();
+        super::vectors::check_outcome(seed, &boundary_digest(&b, &log_b, sp, &end, skip));
     }
     assert!(total_calls >= min_calls, "fake calls {total_calls}");
 }
@@ -444,36 +354,6 @@ fn boundary_digest(
     ranges.extend(skip.iter().cloned());
     d.ram(b, &ranges);
     d
-}
-
-/// `check`, and also require that for each address in `rets` some seed's
-/// generated run made a logged call (a fake or a syscall) returning there:
-/// the arm making that call really ran.
-pub fn check_reaching(
-    generated: fn(&mut Cpu),
-    hand: fn(&mut Cpu),
-    seeds: u32,
-    rets: &[u32],
-    setup: &dyn Fn(&mut Cpu, u32),
-) {
-    check(generated, hand, seeds, setup);
-    if super::vectors::replay() {
-        return;
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    for seed in 0..seeds {
-        let mut c = super::fresh();
-        setup(&mut c, seed);
-        super::fixture_in_ram(&c);
-        super::run_generated(&mut c, generated);
-        seen.extend(logged_returns(&mut c));
-    }
-    for ret in rets {
-        assert!(
-            seen.contains(ret),
-            "no seed made the call returning to {ret:#x}"
-        );
-    }
 }
 
 /// Run test `name` of `module` (`module_path!()`) in a child process, this test binary with that one
@@ -532,14 +412,6 @@ macro_rules! child_callees {
     (@fake $addr:literal, $fake:expr) => { $fake };
 }
 pub use crate::child_callees;
-
-/// The return address (`ra`) of every call logged on this machine.
-pub fn logged_returns(c: &mut Cpu) -> Vec<u32> {
-    let n = c.bus.read32(LOG_COUNT);
-    (0..n)
-        .map(|i| c.bus.read64(LOG_START + 0x220 * i + 0x10 + 16 * RA as u32) as u32)
-        .collect()
-}
 
 /// The target of every call logged on this machine.
 pub fn logged_targets(c: &mut Cpu) -> Vec<u32> {
@@ -1075,14 +947,13 @@ pub fn kernel_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
 /// `remove_handler`, `irq_enable`, `start_job`) are recorded as [`hook`] calls, and the RAM in
 /// `skip` (kernel object ids the old body stored, say) is not compared.
 pub fn boundary_mapped(
-    old: fn(&mut Cpu),
     typed: fn(&mut Cpu),
     seeds: u32,
     setup: &dyn Fn(&mut Cpu, u32),
     map: MapFn,
     skip: &[std::ops::Range<u32>],
 ) {
-    boundary_inner(old, typed, seeds, setup, Some(map), skip, 0)
+    boundary_inner(typed, seeds, setup, Some(map), skip, 0)
 }
 
 /// Log the call, set results, clobber temporaries, return to `ret` or unwind.
@@ -1260,14 +1131,11 @@ pub fn vtable(c: &mut Cpu, r: &mut Rng, slots: &[u32]) -> u32 {
     vt
 }
 
-/// What a gated fake runs with its gate off: the body [`hook`] found in the
-/// slot (`prev`), or `generated` if the fake was never hooked.
-pub fn fall_back(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, generated: fn(&mut Cpu)) {
+/// What a gated fake runs with its gate off: the body [`hook`] found in the slot (`prev`).
+pub fn fall_back(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize) {
     let p = prev.load(std::sync::atomic::Ordering::Relaxed);
-    if p == 0 {
-        return generated(c);
-    }
-    // SAFETY: `hook` stored a `fn(&mut Cpu)` read from an override slot.
+    assert!(p != 0, "a fake that was never hooked");
+    // SAFETY: `hook` stored a `fn(&mut Cpu)` read from a slot.
     let f = unsafe { std::mem::transmute::<usize, fn(&mut Cpu)>(p) };
     f(c)
 }
@@ -1276,12 +1144,28 @@ pub fn fall_back(c: &mut Cpu, prev: &std::sync::atomic::AtomicUsize, generated: 
 /// stamps out without naming one): one leaked cell per fake, for [`hook`] to
 /// fill and [`fall_back`] to read. Fakes look it up on every gate-off call,
 /// so the common path is a shared read lock.
-pub fn prev_cell(fake: fn(&mut Cpu)) -> &'static std::sync::atomic::AtomicUsize {
+///
+/// `fake` is the fake itself, not a pointer to it (a pointer fails to build):
+/// the cell is the fake's by its type, and each fake calls its own copy of
+/// this function. Fakes with the same code would otherwise be merged into one
+/// function (rustc merges identical functions), and the second would never be
+/// hooked: [`hook`] skips a fake it has seen.
+pub fn prev_cell<F: Fn(&mut Cpu) + Copy + 'static>(
+    fake: F,
+) -> &'static std::sync::atomic::AtomicUsize {
+    use std::any::TypeId;
     use std::collections::HashMap;
     use std::sync::RwLock;
     use std::sync::atomic::AtomicUsize;
-    static CELLS: RwLock<Option<HashMap<usize, &'static AtomicUsize>>> = RwLock::new(None);
-    let key = fake as usize;
+    const {
+        assert!(
+            std::mem::size_of::<F>() == 0,
+            "prev_cell takes the fake itself, not a pointer to it"
+        )
+    };
+    let _ = fake;
+    static CELLS: RwLock<Option<HashMap<TypeId, &'static AtomicUsize>>> = RwLock::new(None);
+    let key = TypeId::of::<F>();
     if let Some(cell) = CELLS
         .read()
         .unwrap_or_else(|p| p.into_inner())
@@ -1380,101 +1264,5 @@ mod machine_rt_tests {
         let buffers = [0x10, 0x20].map(|at| (back, u64::from(SP - at), 0));
         all_same(ends(RETURNS_V0, &buffers));
         all_same(ends(RETURNS_V0, &[(RETURNS_V0, 0, 0), (0x74f3_c1f2, 0, 0)]));
-    }
-
-    /// `machine_rt` leaves the runtime a real allocating callee needs.
-    #[test]
-    fn machine_rt_sets_up_the_runtime() {
-        let mut c = super::super::fresh();
-        machine_rt(&mut c, 3, 0x77, 0);
-        assert_eq!(c.g[GP][0], GAME_GP as u64);
-        assert_eq!(c.bus.read32(GAME_GP + 0xdd8), 1, "pool allocator enabled");
-        assert_eq!(
-            c.bus.read32(GAME_GP.wrapping_sub(0x1f04)),
-            DATA + 0x30_0000,
-            "BELibrary dummy"
-        );
-        assert_ne!(
-            c.bus.read32(GAME_GP + 0x2a70),
-            0,
-            "size-class pool installed"
-        );
-    }
-
-    #[test]
-    fn extended_arguments_reach_the_audit_from_both_recorders() {
-        use ssx3_ee_rt::prof::enter;
-        use std::{env, fs, process};
-        // A second exact filter marks the child independently of the inherited environment.
-        const CHILD: &str = "__boundary_audit_child__";
-        if !env::args_os().any(|arg| arg == CHILD) {
-            let mut n = 0;
-            let path = loop {
-                let path = env::temp_dir().join(format!("boundary-{}-{n}.audit", process::id()));
-                match fs::File::create_new(&path) {
-                    Ok(_) => break path,
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
-                    Err(e) => panic!("cannot create {}: {e}", path.display()),
-                }
-            };
-            let thread = std::thread::current();
-            let name = thread.name().unwrap();
-            let status = process::Command::new(env::current_exe().unwrap())
-                .args(["--exact", name, CHILD])
-                .env("SSX3_DIFF_ARGS_AUDIT", &path)
-                .status();
-            let rows = fs::read_to_string(&path);
-            fs::remove_file(path).unwrap();
-            assert!(status.unwrap().success());
-            let rows = rows.unwrap();
-            assert_eq!(
-                rows,
-                format!(
-                    "00002000 t0 5 6 00001020 0 0 {name}\n00003000 f14 3f800000 0 00001030 0 0 {name}\n"
-                )
-            );
-            return;
-        }
-        boundary_inner(
-            |c| {
-                c.g[RA][0] = 0x1020;
-                c.g[A0][0] = 1;
-                c.g[T0][0] = 5;
-                c.g[T1][0] = c.g[29][0] - 16;
-                fake_call(c, 0x2000);
-            },
-            |c| {
-                c.g[T0][0] = 6;
-                c.g[T1][0] = c.g[29][0] - 32;
-                enter(c, 0x2000);
-            },
-            1,
-            &|c, _| {
-                may_not_return();
-                c.pc = 0x0010_0008;
-            },
-            Some(|_, args| {
-                let mut mapped = *args;
-                mapped[1] = 0;
-                Map::As(mapped)
-            }),
-            &[],
-            1,
-        );
-        let diffs = super::super::compare_boundary(
-            |c| {
-                c.g[A0][0] = 1;
-                c.g[RA][0] = 0x1030;
-                c.f[14] = 1.0f32.to_bits();
-                enter(c, 0x3000);
-            },
-            |c| {
-                c.g[A0][0] = 1;
-                enter(c, 0x3000);
-            },
-            &|c| c.g[A0][0] = 0,
-            0..0,
-        );
-        assert!(diffs.is_empty(), "{diffs:?}");
     }
 }

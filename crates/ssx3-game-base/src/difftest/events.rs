@@ -10,7 +10,7 @@
 //! `check` that also requires equal temporaries and verifies that the event
 //! seeds really reached an event. The default form also compares schedules.
 
-use super::{RA, Rng, compare_with, fresh};
+use super::{RA, Rng, compare};
 use crate::events::event_due;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -110,101 +110,19 @@ pub fn schedule(c: &mut Cpu, r: &mut Rng, seed: u32, entry: u32) -> Events {
     }
 }
 
-/// Compare the deadlines each run leaves behind to catch missed event checks.
-pub fn compare_schedule(a: &Cpu, b: &Cpu, hard: &mut Vec<String>) {
-    let (ma, mb) = (ssx3_ps2::mr!(a), ssx3_ps2::mr!(b));
-    let (sa, sb) = (&ma.sched, &mb.sched);
-    // A nearer poll can mask a difference in the deadlines it is polling.
-    for (name, generated, hand) in [
-        ("next_event", a.next_event, b.next_event),
-        (
-            "next_vblank",
-            sa.next_vblank.cycles(),
-            sb.next_vblank.cycles(),
-        ),
-        (
-            "next_vblank_end",
-            sa.next_vblank_end.cycles(),
-            sb.next_vblank_end.cycles(),
-        ),
-    ] {
-        if generated != hand {
-            hard.push(format!(
-                "{name} after the run (generated {generated:?}, hand {hand:?})"
-            ));
-        }
-    }
-    for (name, generated, hand) in [(
-        "next_timer",
-        ma.hw.next_timer_event(),
-        mb.hw.next_timer_event(),
-    )] {
-        if generated != hand {
-            hard.push(format!(
-                "{name} after the run (generated {generated:?}, hand {hand:?})"
-            ));
-        }
-    }
-}
-
-/// Like `difftest::check` with equal temporaries and, in the default form,
-/// equal event schedules. Also checks that enough seeds delivered an event.
-/// Returns the resume map: every re-entry `pc` `drive` made, with its count.
-/// Returns the resume map [`drive`] recorded, so a test can prove an unwind
-/// really happened at a given head.
+/// Like `difftest::check` for a function that takes events (the digest holds the schedule).
+/// Returns the resume map [`drive`] recorded, so a test can prove an unwind really happened at a
+/// given head.
 pub fn check_events(
-    generated: GuestFn,
     hand: GuestFn,
     seeds: u32,
     setup: &dyn Fn(&mut Cpu, u32) -> Events,
 ) -> std::collections::BTreeMap<u32, u32> {
-    let (mut evented, mut event_seeds) = (0, 0);
-    let (gen_fn, hand_fn) = (generated, hand);
     for seed in 0..super::seed_count(seeds) {
-        let r = compare_with(
-            gen_fn,
-            hand_fn,
-            &|c| {
-                setup(c, seed);
-            },
-            |a, b, hard| {
-                compare_schedule(a, b, hard);
-            },
-        );
+        let r = compare(hand, &|c| {
+            setup(c, seed);
+        });
         assert!(r.hard.is_empty(), "seed {seed}: {:#?}", r.hard);
-        // Temporaries too: the replacements reproduce every register. VU0
-        // status/MAC/clip flags (ctrl 16-18) stay report-only, as in `check`:
-        // they can't be written through the VU0 interface.
-        let soft: Vec<&String> = r
-            .soft
-            .iter()
-            .filter(|m| !m.starts_with("vu0 ctrl 1"))
-            .collect();
-        assert!(soft.is_empty(), "seed {seed} (soft): {:#?}", soft);
-        if super::vectors::replay() {
-            // The oracle's events were checked when the outcomes were recorded.
-            continue;
-        }
-        let mut c = fresh();
-        let mode = setup(&mut c, seed);
-        crate::difftest::fixture_in_ram(&c);
-        let first = c.next_event;
-        crate::difftest::run_generated(&mut c, generated);
-        if mode != Events::Off {
-            event_seeds += 1;
-            // Delivering an event reschedules the next one.
-            if c.next_event != first {
-                evented += 1;
-            }
-        }
     }
-    assert!(
-        super::vectors::replay() || evented * 4 >= event_seeds,
-        "only {evented} of {event_seeds} event seeds reached an event"
-    );
-    let resumes = RESUMES.with(|r| std::mem::take(&mut *r.borrow_mut()));
-    eprintln!(
-        "{evented} of {event_seeds} event seeds delivered an event; resumes (pc: count): {resumes:x?}"
-    );
-    resumes
+    RESUMES.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }

@@ -480,8 +480,7 @@ pub struct Cpu {
     /// nothing.
     pub cycles: u64,
     /// The time when charges do not count as time: the game ([`Cpu::start_clock`]). `None`:
-    /// charges are the time, for unit tests and for runs of generated code (`SSX3_CHARGES`, with
-    /// `ee-reference`).
+    /// charges are the time, for unit tests.
     pub clock: Option<Time>,
     /// The time of the next event, in EE cycles: when `cycles` reaches it generated code calls
     /// [`Cpu::event`]; typed code compares [`Cpu::now`] ([`Cpu::event_due`]).
