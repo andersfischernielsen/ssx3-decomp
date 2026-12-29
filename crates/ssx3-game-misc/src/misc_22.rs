@@ -1337,39 +1337,89 @@ mod tests {
 
     // --- The throw tails. ----------------------------------------------------------------------
 
+    /// `start`'s slot at every `pc`, as the skeleton build's wrapper runs it. The generated
+    /// wrappers of `0x0041_2d08` / `0x0041_2d88` send entries other than the start (the throw
+    /// entries `0x0041_2d10` / `0x0041_2d90` the `0x0041_2d4c` / `0x0041_2dcc` tails jump to) to
+    /// the generated body, the skeleton's to the port: without this table a record (with the
+    /// oracle) and a replay would run different code after the tail jump.
+    fn throw_tail_via_slot(c: &mut Cpu, start: u32) {
+        ssx3_ee_rt::prof::enter(c, start);
+        let port = ssx3_ee::get_override(start).expect("the throw tail has a slot");
+        port(c);
+    }
+
+    fn bad_cast_tail_via_slot(c: &mut Cpu) {
+        throw_tail_via_slot(c, 0x0041_2d08);
+    }
+
+    fn bad_typeid_tail_via_slot(c: &mut Cpu) {
+        throw_tail_via_slot(c, 0x0041_2d88);
+    }
+
+    /// The game's function table with both throw tails' entries going through their slots
+    /// ([`throw_tail_via_slot`]). Registered by the fixture of a test run in its own process
+    /// (`fakes::in_child`): the function table is the process's.
+    fn throw_tail_table() -> &'static [ssx3_ee_rt::funcs::FnEntry] {
+        static TABLE: std::sync::OnceLock<Vec<ssx3_ee_rt::funcs::FnEntry>> =
+            std::sync::OnceLock::new();
+        TABLE.get_or_init(|| {
+            let mut table = ssx3_ee::FUNCTIONS.to_vec();
+            for (start, entry, f) in [
+                (
+                    0x0041_2d08,
+                    0x0041_2d10,
+                    bad_cast_tail_via_slot as fn(&mut Cpu),
+                ),
+                (0x0041_2d88, 0x0041_2d90, bad_typeid_tail_via_slot),
+            ] {
+                let e = table
+                    .iter_mut()
+                    .find(|e| e.start == start)
+                    .expect("the throw tail is in the function table");
+                assert!(e.start < entry && entry < e.end);
+                e.f = f;
+            }
+            table
+        })
+    }
+
     /// The three entries (base, base+8, base+0x10) plus an unknown entry (`jump_out`); the
     /// type-info getter is the real `0x1406c0` leaf, `__cp_push_exception` and `__throw` are the
     /// gated fakes, and `__throw` returns 0/1/2 times before unwinding (so the common body, the
     /// tail call into `0x412d4c`/`0x412dcc`, the rethrow entry and the unwind propagation all
-    /// run).
+    /// run). In its own process: the tail's jump back into the throw entry reaches the port
+    /// through its slot on both sides and in both builds ([`throw_tail_table`]).
     macro_rules! throw_tail_test {
         ($test:ident, $base:expr, $oldf:path, $newf:path) => {
             #[test]
             fn $test() {
                 pair_v0!(old, new, $oldf, $newf);
-                fakes::boundary_mapped(
-                    old,
-                    new,
-                    48,
-                    &|c, seed| {
-                        prepare(c, seed, $base);
-                        arm(c);
-                        c.bus.write32(CFG_THROW_LIMIT, seed % 3);
-                        c.bus.write32(CNT_THROW, 0);
-                        let obj = F + 0x2000;
-                        let vt = F + 0x2100;
-                        c.bus.write32(obj, vt);
-                        c.bus.write32(obj + 4, 0x1234_5678);
-                        c.bus.write32(vt + 4, 0x0014_06c0);
-                        c.g[S0][0] = sx(obj);
-                        c.g[S1][0] = sx(vt);
-                        c.g[S2][0] = sx(0x004a_0000);
-                        let off = [0u32, 8, 0x10, 0x20][(seed / 3 % 4) as usize];
-                        c.pc = $base + off;
-                    },
-                    fakes::kernel_map,
-                    &[],
-                );
+                fakes::in_child(module_path!(), stringify!($test), || {
+                    fakes::boundary_mapped(
+                        old,
+                        new,
+                        48,
+                        &|c, seed| {
+                            ssx3_ee_rt::funcs::register_functions(throw_tail_table());
+                            prepare(c, seed, $base);
+                            arm(c);
+                            c.bus.write32(CFG_THROW_LIMIT, seed % 3);
+                            c.bus.write32(CNT_THROW, 0);
+                            let obj = F + 0x2000;
+                            let vt = F + 0x2100;
+                            c.bus.write32(obj, vt);
+                            c.bus.write32(obj + 4, 0x1234_5678);
+                            c.bus.write32(vt + 4, 0x0014_06c0);
+                            c.g[S0][0] = sx(obj);
+                            c.g[S1][0] = sx(vt);
+                            c.g[S2][0] = sx(0x004a_0000);
+                            let off = [0u32, 8, 0x10, 0x20][(seed / 3 % 4) as usize];
+                            c.pc = $base + off;
+                        },
+                        fakes::kernel_map,
+                        &[],
+                    );
+                });
             }
         };
     }
