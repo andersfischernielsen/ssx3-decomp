@@ -132,16 +132,20 @@ mod tests {
         };
     }
 
-    fake_callee!(fake_lock, MUTEX_LOCK, ssx3_ee::s14::f_003e5700__generated);
+    fake_callee!(
+        fake_lock,
+        MUTEX_LOCK,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_free,
         MEM_FREE_INTERNAL,
-        ssx3_ee::s10::f_00319b48__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_unlock,
         MUTEX_UNLOCK,
-        ssx3_ee::s14::f_003e5760__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu, unwind_at: u32) {

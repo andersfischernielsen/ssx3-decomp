@@ -1318,7 +1318,7 @@ mod tests {
         // The typed picture loader formats the file name natively: the old side runs the real
         // `sprintf` folded away (its effect is the name bytes, journalled at the file load).
         if target == 0x0041_7828 {
-            return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         let case = c.bus.read32(CASE);
         let update = c.bus.read32(ENTRY) == UPDATE;

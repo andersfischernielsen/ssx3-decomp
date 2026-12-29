@@ -1158,7 +1158,11 @@ mod tests {
     // --- Gated fake callees. -------------------------------------------------------------------
 
     fn fake_get_buffer(c: &mut Cpu) {
-        gated!(c, fake_get_buffer, ssx3_ee::s10::f_003189d0__generated);
+        gated!(
+            c,
+            fake_get_buffer,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let this = c.g[A0][0] as u32;
         let buf = c.bus.read32(CFG_GETBUF);
         c.sw(this, buf as u64);
@@ -1167,7 +1171,11 @@ mod tests {
     }
 
     fn fake_concat_in_place(c: &mut Cpu) {
-        gated!(c, fake_concat_in_place, ssx3_ee::s10::f_00318830__generated);
+        gated!(
+            c,
+            fake_concat_in_place,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A2][0] as u32;
         let b = c.bus.read8(ptr) as u32;
         c.bus.write32(CFG_JOURNAL, b);
@@ -1179,14 +1187,18 @@ mod tests {
         gated!(
             c,
             fake_copy_before_write,
-            ssx3_ee::s10::f_00318120__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_alloc_buffer(c: &mut Cpu) {
-        gated!(c, fake_alloc_buffer, ssx3_ee::s10::f_00318040__generated);
+        gated!(
+            c,
+            fake_alloc_buffer,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let this = c.g[A0][0] as u32;
         let buf = c.bus.read32(CFG_ALLOC);
         c.bus.write32(this, buf);
@@ -1195,7 +1207,11 @@ mod tests {
     }
 
     fn fake_assign_copy(c: &mut Cpu) {
-        gated!(c, fake_assign_copy, ssx3_ee::s10::f_003183d8__generated);
+        gated!(
+            c,
+            fake_assign_copy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A2][0] as u32;
         let b = c.bus.read8(ptr) as u32;
         c.bus.write32(CFG_JOURNAL, b);
@@ -1204,19 +1220,23 @@ mod tests {
     }
 
     fn fake_mid(c: &mut Cpu) {
-        gated!(c, fake_mid, ssx3_ee::s10::f_00318f90__generated);
+        gated!(c, fake_mid, ssx3_game_base::difftest::fakes::deleted_body);
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_left(c: &mut Cpu) {
-        gated!(c, fake_left, ssx3_ee::s10::f_003190a8__generated);
+        gated!(c, fake_left, ssx3_game_base::difftest::fakes::deleted_body);
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_format_v(c: &mut Cpu) {
-        gated!(c, fake_format_v, ssx3_ee::s10::f_003191c0__generated);
+        gated!(
+            c,
+            fake_format_v,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ap = c.g[A2][0] as u32;
         let mut h: u64 = 0;
         for i in 0..6u32 {
@@ -1233,13 +1253,21 @@ mod tests {
     }
 
     fn fake_release_buffer(c: &mut Cpu) {
-        gated!(c, fake_release_buffer, ssx3_ee::s10::f_00318a88__generated);
+        gated!(
+            c,
+            fake_release_buffer,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = c.bus.read32(CFG_FMTV_RET) as u64;
         ret(c);
     }
 
     fn fake_memset(c: &mut Cpu) {
-        gated!(c, fake_memset, ssx3_ee::s15::f_00416210__generated);
+        gated!(
+            c,
+            fake_memset,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let dst = c.g[A0][0] as u32;
         let val = c.g[A1][0] as u8;
         let n = u32::min(c.g[A2][0] as u32, 0x400);
@@ -1251,7 +1279,11 @@ mod tests {
     }
 
     fn fake_memmove(c: &mut Cpu) {
-        gated!(c, fake_memmove, ssx3_ee::s15::f_0041610c__generated);
+        gated!(
+            c,
+            fake_memmove,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         let n = u32::min(c.g[A2][0] as u32, 0x800);
@@ -1264,7 +1296,11 @@ mod tests {
     }
 
     fn fake_strlen(c: &mut Cpu) {
-        gated!(c, fake_strlen, ssx3_ee::s15::f_00416810__generated);
+        gated!(
+            c,
+            fake_strlen,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A0][0] as u32;
         let n = cstr_len(c, ptr);
         c.g[V0][0] = n as u64;
@@ -1272,7 +1308,11 @@ mod tests {
     }
 
     fn fake_strtol(c: &mut Cpu) {
-        gated!(c, fake_strtol, ssx3_ee::s15::f_0041e9e0__generated);
+        gated!(
+            c,
+            fake_strtol,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let start = c.g[A0][0] as u32;
         let endp = c.g[A1][0] as u32;
         let mut p = start;
@@ -1315,7 +1355,11 @@ mod tests {
     }
 
     fn fake_vsprintf(c: &mut Cpu) {
-        gated!(c, fake_vsprintf, ssx3_ee::s15::f_004186c8__generated);
+        gated!(
+            c,
+            fake_vsprintf,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         if c.bus.read32(CFG_COPY_FMT) != 0 {
             let (dst, src) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
             let mut i = 0;
@@ -1333,7 +1377,11 @@ mod tests {
     }
 
     fn fake_strchr(c: &mut Cpu) {
-        gated!(c, fake_strchr, ssx3_ee::s15::f_00416404__generated);
+        gated!(
+            c,
+            fake_strchr,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A0][0] as u32;
         let ch = c.g[A1][0] as u8;
         let mut p = ptr;
@@ -1356,7 +1404,11 @@ mod tests {
     }
 
     fn fake_strpbrk(c: &mut Cpu) {
-        gated!(c, fake_strpbrk, ssx3_ee::s15::f_0041ac40__generated);
+        gated!(
+            c,
+            fake_strpbrk,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let text = c.g[A0][0] as u32;
         let set = c.g[A1][0] as u32;
         let mut p = text;
@@ -1392,7 +1444,11 @@ mod tests {
     }
 
     fn fake_strrchr(c: &mut Cpu) {
-        gated!(c, fake_strrchr, ssx3_ee::s15::f_0041acc0__generated);
+        gated!(
+            c,
+            fake_strrchr,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A0][0] as u32;
         let ch = c.g[A1][0] as u8;
         let mut p = ptr;
@@ -1414,7 +1470,11 @@ mod tests {
     }
 
     fn fake_strstr(c: &mut Cpu) {
-        gated!(c, fake_strstr, ssx3_ee::s15::f_0041ad80__generated);
+        gated!(
+            c,
+            fake_strstr,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let hay = c.g[A0][0] as u32;
         let needle = c.g[A1][0] as u32;
         let mut res = 0u32;
@@ -1449,7 +1509,11 @@ mod tests {
     }
 
     fn fake_strspn(c: &mut Cpu) {
-        gated!(c, fake_strspn, ssx3_ee::s15::f_0041ad10__generated);
+        gated!(
+            c,
+            fake_strspn,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let text = c.g[A0][0] as u32;
         let accept = c.g[A1][0] as u32;
         let mut n = 0u32;
@@ -1483,7 +1547,11 @@ mod tests {
     }
 
     fn fake_strcspn(c: &mut Cpu) {
-        gated!(c, fake_strcspn, ssx3_ee::s15::f_0041ab08__generated);
+        gated!(
+            c,
+            fake_strcspn,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let text = c.g[A0][0] as u32;
         let reject = c.g[A1][0] as u32;
         let mut n = 0u32;

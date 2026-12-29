@@ -282,9 +282,21 @@ mod tests {
         };
     }
 
-    node_fake!(node_flat, NODE_FLAT, ee::s13::f_00397788__generated);
-    node_fake!(group_flat, GROUP_FLAT, ee::s13::f_003a51a0__generated);
-    node_fake!(pair_flat, PAIR_FLAT, ee::s13::f_0039bd38__generated);
+    node_fake!(
+        node_flat,
+        NODE_FLAT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    node_fake!(
+        group_flat,
+        GROUP_FLAT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    node_fake!(
+        pair_flat,
+        PAIR_FLAT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn input_callback(c: &mut Cpu, target: u32) {
         let (_, index) = record(c, target);
@@ -311,13 +323,41 @@ mod tests {
         };
     }
 
-    input_fake!(object_input, 0x003a_4bd8, ee::s13::f_003a4bd8__generated);
-    input_fake!(scroll_input, 0x003a_13e0, ee::s13::f_003a13e0__generated);
-    input_fake!(slider_input, 0x0039_dfe8, ee::s13::f_0039dfe8__generated);
-    input_fake!(list_box_input, 0x0039_9970, ee::s13::f_00399970__generated);
-    input_fake!(pair_input, 0x0039_bed8, ee::s13::f_0039bed8__generated);
-    input_fake!(menu_input, 0x0039_b000, ee::s13::f_0039b000__generated);
-    input_fake!(group_input, 0x0039_8798, ee::s13::f_00398798__generated);
+    input_fake!(
+        object_input,
+        0x003a_4bd8,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        scroll_input,
+        0x003a_13e0,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        slider_input,
+        0x0039_dfe8,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        list_box_input,
+        0x0039_9970,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        pair_input,
+        0x0039_bed8,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        menu_input,
+        0x0039_b000,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    input_fake!(
+        group_input,
+        0x0039_8798,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn slot(c: &mut Cpu, table: u32, offset: u32, delta: i16, target: u32) {
         c.bus.write16(table + offset, delta as u16);

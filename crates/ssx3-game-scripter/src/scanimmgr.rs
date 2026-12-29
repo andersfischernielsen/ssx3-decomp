@@ -525,13 +525,13 @@ mod tests {
     }
 
     gate_fakes! {
-        (fk_new, PV_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
-        (fk_alloc, PV_ALLOC, EA_MEM_ALLOC_NAMED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_ee::s10::f_00317d70__generated),
-        (fk_free, PV_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
-        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
-        (fk_adf_ctor, PV_ADF_CTOR, ADF_CTOR, ssx3_ee::s10::OVERRIDE_00311220, ssx3_ee::s10::f_00311220__generated),
-        (fk_adf_dtor, PV_ADF_DTOR, ADF_DTOR, ssx3_ee::s10::OVERRIDE_003112C8, ssx3_ee::s10::f_003112c8__generated),
-        (fk_purge, PV_PURGE, ANIM_DB_FREE_CHAN_CACHES, ssx3_ee::s10::OVERRIDE_00311110, ssx3_ee::s10::f_00311110__generated),
+        (fk_new, PV_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_alloc, PV_ALLOC, EA_MEM_ALLOC_NAMED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_free, PV_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_adf_ctor, PV_ADF_CTOR, ADF_CTOR, ssx3_ee::s10::OVERRIDE_00311220, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_adf_dtor, PV_ADF_DTOR, ADF_DTOR, ssx3_ee::s10::OVERRIDE_003112C8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_purge, PV_PURGE, ANIM_DB_FREE_CHAN_CACHES, ssx3_ee::s10::OVERRIDE_00311110, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// The manager at `MAN` with `count` entries at `ENTRIES` (ids from a small set, data set or

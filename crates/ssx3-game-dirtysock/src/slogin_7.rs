@@ -1286,67 +1286,67 @@ mod tests {
 
     cell64_fake!(
         fake_get_block_header,
-        ssx3_ee::s15::f_003fb910__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_HEADER
     );
     cell64_fake!(
         fake_calc_alloc,
-        ssx3_ee::s15::f_003fb898__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_ALLOC
     );
     cell64_fake!(
         fake_start_open,
-        ssx3_ee::s14::f_003f99b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_OPEN
     );
     cell64_fake!(
         fake_start_seek,
-        ssx3_ee::s14::f_003f9c48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_SEEK
     );
     cell64_fake!(
         fake_start_read,
-        ssx3_ee::s14::f_003f9dc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_READ
     );
     cell64_fake!(
         fake_start_write,
-        ssx3_ee::s14::f_003f9f00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_WRITE
     );
     cell64_fake!(
         fake_start_create,
-        ssx3_ee::s14::f_003f9818__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_CREATE
     );
     cell64_fake!(
         fake_start_delete,
-        ssx3_ee::s14::f_003f9698__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_DELETE
     );
     cell64_fake!(
         fake_mc_shutdown,
-        ssx3_ee::s14::f_003f9530__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_MCSHUT
     );
     cell64_fake!(
         fake_mc_init,
-        ssx3_ee::s14::f_003f9218__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_MCINIT
     );
     cell64_fake!(
         fake_decrypt,
-        ssx3_ee::s15::f_003fbcd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_DECRYPT
     );
     cell64_fake!(
         fake_add_record,
-        ssx3_ee::s15::f_003fbad0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_ADD
     );
     cell64_fake!(
         fake_free_block,
-        ssx3_ee::s15::f_003fcf00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_FREEBLOCK
     );
 

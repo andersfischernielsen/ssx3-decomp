@@ -276,7 +276,6 @@ mod tests {
     const AUDIO_NEXT_MODE: u32 = 0x6090;
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V0};
     use std::sync::atomic::AtomicUsize;
 
@@ -432,7 +431,7 @@ mod tests {
         fake_stop,
         PREV_STOP,
         MUSIC_STOP,
-        ee::s08::f_002b3ac0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -440,7 +439,7 @@ mod tests {
         fake_fade,
         PREV_FADE,
         MUSIC_FADE_OUT,
-        ee::s08::f_002b3d48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         true
     );
@@ -448,7 +447,7 @@ mod tests {
         fake_mode,
         PREV_MODE,
         AUDIO_SET_MODE,
-        ee::s07::f_00285be0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2,
         false
     );
@@ -456,7 +455,7 @@ mod tests {
         fake_timers,
         PREV_TIMERS,
         MONITOR_KILL_TIMERS,
-        ee::s08::f_002adda0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -464,7 +463,7 @@ mod tests {
         fake_monitor_reset,
         PREV_MONITOR_RESET,
         MONITOR_RESET,
-        ee::s08::f_002adf80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2,
         false
     );
@@ -472,7 +471,7 @@ mod tests {
         fake_unload,
         PREV_UNLOAD,
         BANK_UNLOAD,
-        ee::s07::f_0028bce8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2,
         false
     );
@@ -480,7 +479,7 @@ mod tests {
         fake_pause_sfx,
         PREV_PAUSE_SFX,
         AUDIO_PAUSE_SFX,
-        ee::s08::f_0029ce28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -488,7 +487,7 @@ mod tests {
         fake_music_pause,
         PREV_MUSIC_PAUSE,
         MUSIC_PAUSE,
-        ee::s08::f_002b3a70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -496,7 +495,7 @@ mod tests {
         fake_resume,
         PREV_RESUME,
         MONITOR_RESUME,
-        ee::s08::f_002ad300__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -504,7 +503,7 @@ mod tests {
         fake_distances,
         PREV_DISTANCES,
         MONITOR_RESET_DISTANCES,
-        ee::s08::f_002ad810__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -512,7 +511,7 @@ mod tests {
         fake_triggers,
         PREV_TRIGGERS,
         TRIGGERS_ACTIVATE,
-        ee::s08::f_002b6a68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -520,7 +519,7 @@ mod tests {
         fake_speech_stop,
         PREV_SPEECH_STOP,
         SPEECH_STOP_STREAM,
-        ee::s08::f_002b0320__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -528,7 +527,7 @@ mod tests {
         fake_song_pause,
         PREV_SONG_PAUSE,
         SONG_PAUSE,
-        ee::s08::f_002b2018__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -536,7 +535,7 @@ mod tests {
         fake_song_resume,
         PREV_SONG_RESUME,
         SONG_RESUME,
-        ee::s08::f_002b2070__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         false
     );
@@ -544,7 +543,7 @@ mod tests {
         fake_song_event,
         PREV_SONG_EVENT,
         SONG_POST_EVENT,
-        ee::s08::f_002b20c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         3,
         false
     );
@@ -555,7 +554,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(c, &PREV_PLAYER_EVENT);
         }
-        ee::s08::f_002b3b88__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32, object: u32) {

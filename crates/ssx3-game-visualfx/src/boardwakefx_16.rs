@@ -884,37 +884,37 @@ mod tests {
         fake_rider_ctor,
         0x0011_b698,
         ssx3_ee::s00::OVERRIDE_0011B698,
-        ssx3_ee::s00::f_0011b698__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_operator_new_named,
         0x0031_7e30,
         ssx3_ee::s10::OVERRIDE_00317E30,
-        ssx3_ee::s10::f_00317e30__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_emitter_ctor,
         0x0037_14b8,
         ssx3_ee::s12::OVERRIDE_003714B8,
-        ssx3_ee::s12::f_003714b8__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_configure_for_rider,
         0x002e_26b8,
         ssx3_ee::s09::OVERRIDE_002E26B8,
-        ssx3_ee::s09::f_002e26b8__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_setup_emitters,
         0x002d_f448,
         ssx3_ee::s09::OVERRIDE_002DF448,
-        ssx3_ee::s09::f_002df448__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_spray_reset,
         0x002d_f3b0,
         ssx3_ee::s09::OVERRIDE_002DF3B0,
-        ssx3_ee::s09::f_002df3b0__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
 
     fn arm(c: &mut Cpu) {

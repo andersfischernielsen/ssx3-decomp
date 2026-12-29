@@ -915,7 +915,6 @@ mod tests {
 #[cfg(test)]
 mod request_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         LOBBY, NAMES, answer, boundary, interrupt, name, poke, put32, setup, text,
     };
@@ -932,7 +931,7 @@ mod request_tests {
         const NORMAL: u32 = NAMES + 2;
         const CALLS: u32 = 3;
         boundary(
-            s06::f_0025d428__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_delete_persona,
             NORMAL + 2 * CALLS,
             &|c, seed| {
@@ -956,7 +955,7 @@ mod request_tests {
     fn lobby_man_move_to_room_boundary() {
         const NORMAL: u32 = NAMES * NAMES + 2;
         boundary(
-            s06::f_0025d860__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_move_to_room,
             NORMAL + 4,
             &|c, seed| {
@@ -982,7 +981,7 @@ mod request_tests {
         const NORMAL: u32 = NAMES + 2;
         const CALLS: u32 = 2;
         boundary(
-            s06::f_0025df00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_report_user,
             NORMAL + 2 * CALLS,
             &|c, seed| {
@@ -1006,7 +1005,6 @@ mod request_tests {
 #[cfg(test)]
 mod reply_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         INFO, LIST_HEAD, OLD_LIST, ROUNDS, VALUES, boundary, interrupt, poke, reply, value,
     };
@@ -1031,7 +1029,7 @@ mod reply_tests {
     #[test]
     fn lobby_man_on_move_to_room_reply_boundary() {
         boundary(
-            s06::f_0025d8f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_move_to_room_reply,
             VALUES + 2 + ROUNDS * CALLS + ROUNDS * 3,
             &|c, seed| room_reply(c, seed, 0x0025_d8f8, 3),
@@ -1041,7 +1039,7 @@ mod reply_tests {
     #[test]
     fn lobby_man_on_create_room_reply_boundary() {
         boundary(
-            s06::f_0025db80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_create_room_reply,
             VALUES + 2 + ROUNDS * CALLS + ROUNDS * 2,
             &|c, seed| room_reply(c, seed, 0x0025_db80, 2),
@@ -1060,7 +1058,7 @@ mod reply_tests {
         ];
         const NORMAL: u32 = 2 * VALUES;
         boundary(
-            s06::f_0025dde0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_ping_reply,
             NORMAL + 2 * ROUNDS * CALLS,
             &|c, seed| {

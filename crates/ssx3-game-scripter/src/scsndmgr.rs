@@ -495,13 +495,13 @@ mod tests {
     }
 
     gate_fakes! {
-        (fk_new, PV_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
-        (fk_free, PV_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
-        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
-        (fk_audio, PV_AUDIO, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_ee::s07::f_0028b180__generated),
-        (fk_load, PV_LOAD, LOAD_BANK_FROM_MEMORY, ssx3_ee::s07::OVERRIDE_0028BE60, ssx3_ee::s07::f_0028be60__generated),
-        (fk_unload, PV_UNLOAD, UNLOAD_MEMORY_BANK, ssx3_ee::s07::OVERRIDE_0028BE90, ssx3_ee::s07::f_0028be90__generated),
-        (fk_stop, PV_STOP, MOVIE_STOP, ssx3_ee::s07::OVERRIDE_00283818, ssx3_ee::s07::f_00283818__generated),
+        (fk_new, PV_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_free, PV_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_audio, PV_AUDIO, AUDIO_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_load, PV_LOAD, LOAD_BANK_FROM_MEMORY, ssx3_ee::s07::OVERRIDE_0028BE60, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_unload, PV_UNLOAD, UNLOAD_MEMORY_BANK, ssx3_ee::s07::OVERRIDE_0028BE90, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_stop, PV_STOP, MOVIE_STOP, ssx3_ee::s07::OVERRIDE_00283818, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// The manager at `MAN` with `count` entries at `ENTRIES` (ids from a small set, data set or

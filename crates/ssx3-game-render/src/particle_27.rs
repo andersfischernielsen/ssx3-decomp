@@ -1304,14 +1304,14 @@ mod tests {
         };
     }
 
-    gated_fake!(fake_update, UPDATE_VIEW_MATRICES, ssx3_ee::s12::OVERRIDE_0037D968, ssx3_ee::s12::f_0037d968__generated;);
-    gated_fake!(fake_clip, CLIP_TEST, ssx3_ee::s12::OVERRIDE_0037DE88, ssx3_ee::s12::f_0037de88__generated;);
-    gated_fake!(fake_set_world, SET_WORLD, ssx3_ee::s12::OVERRIDE_0036A2C0, ssx3_ee::s12::f_0036a2c0__generated;);
-    gated_fake!(fake_get_camera, GET_CAMERA, ssx3_ee::s13::OVERRIDE_00395C68, ssx3_ee::s13::f_00395c68__generated;);
-    gated_fake!(fake_light, LIGHT_INSTANCE_CB, ssx3_ee::s09::OVERRIDE_002F5148, ssx3_ee::s09::f_002f5148__generated;);
-    gated_fake!(fake_find, DEFER_FIND_BUCKET, ssx3_ee::s13::OVERRIDE_00395000, ssx3_ee::s13::f_00395000__generated;);
-    gated_fake!(fake_sort, DEFER_COMPUTE_SORT_KEY, ssx3_ee::s12::OVERRIDE_00364240, ssx3_ee::s12::f_00364240__generated;);
-    gated_fake!(fake_append, DEFER_APPEND_PACKET, ssx3_ee::s12::OVERRIDE_00362978, ssx3_ee::s12::f_00362978__generated;);
+    gated_fake!(fake_update, UPDATE_VIEW_MATRICES, ssx3_ee::s12::OVERRIDE_0037D968, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_clip, CLIP_TEST, ssx3_ee::s12::OVERRIDE_0037DE88, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_set_world, SET_WORLD, ssx3_ee::s12::OVERRIDE_0036A2C0, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_get_camera, GET_CAMERA, ssx3_ee::s13::OVERRIDE_00395C68, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_light, LIGHT_INSTANCE_CB, ssx3_ee::s09::OVERRIDE_002F5148, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_find, DEFER_FIND_BUCKET, ssx3_ee::s13::OVERRIDE_00395000, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_sort, DEFER_COMPUTE_SORT_KEY, ssx3_ee::s12::OVERRIDE_00364240, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_append, DEFER_APPEND_PACKET, ssx3_ee::s12::OVERRIDE_00362978, ssx3_game_base::difftest::fakes::deleted_body;);
 
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();

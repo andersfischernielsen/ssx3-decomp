@@ -691,55 +691,55 @@ mod tests {
         fake_rider_ctor,
         0x0011_b698,
         ssx3_ee::s00::OVERRIDE_0011B698,
-        ssx3_ee::s00::f_0011b698__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_player_pulse_reset,
         0x002e_3930,
         ssx3_ee::s09::OVERRIDE_002E3930,
-        ssx3_ee::s09::f_002e3930__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_transition_stop,
         0x002e_4578,
         ssx3_ee::s09::OVERRIDE_002E4578,
-        ssx3_ee::s09::f_002e4578__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_snow_box_ctor,
         0x002e_4d88,
         ssx3_ee::s09::OVERRIDE_002E4D88,
-        ssx3_ee::s09::f_002e4d88__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_speed_boost_reset,
         0x002e_6640,
         ssx3_ee::s09::OVERRIDE_002E6640,
-        ssx3_ee::s09::f_002e6640__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_mem_alloc_named,
         0x0031_7d70,
         ssx3_ee::s10::OVERRIDE_00317D70,
-        ssx3_ee::s10::f_00317d70__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_operator_new_named,
         0x0031_7e30,
         ssx3_ee::s10::OVERRIDE_00317E30,
-        ssx3_ee::s10::f_00317e30__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_mem_report_stats,
         0x0031_9cc8,
         ssx3_ee::s10::OVERRIDE_00319CC8,
-        ssx3_ee::s10::f_00319cc8__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_game_process_ctor,
         0x0035_4648,
         ssx3_ee::s11::OVERRIDE_00354648,
-        ssx3_ee::s11::f_00354648__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
 
     /// Screen-grab virtual method stand-in at the `LensFX_FlareCtorStub` slot: writes a valid

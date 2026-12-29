@@ -688,7 +688,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -808,7 +807,7 @@ mod tests {
                 if c.bus.read32(GATE) != MAGIC {
                     return fall_back(c, prev_cell($name));
                 }
-                fakes::fold(c, ssx3_ee::s12::$generated);
+                fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
         };
     }

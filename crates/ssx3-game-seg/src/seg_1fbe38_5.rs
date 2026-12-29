@@ -735,27 +735,27 @@ mod tests {
     gated_fake!(
         fake_add_collect_items,
         WSCRIPT_MAN_ADD_COLLECT_ITEMS,
-        ssx3_ee::s10::f_0030bac8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_define_collect_set,
         WSCRIPT_MAN_DEFINE_COLLECT_SET,
-        ssx3_ee::s10::f_0030b928__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_ctor_delta,
         0x0035_9228,
-        ssx3_ee::s11::f_00359228__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_ctor_combo,
         0x0035_8c80,
-        ssx3_ee::s11::f_00358c80__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_ctor_conveyor,
         0x0034_3010,
-        ssx3_ee::s11::f_00343010__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// AttachModifier: nonzero answer is high-half-only (`0x1_0000_0000`) so the caller's

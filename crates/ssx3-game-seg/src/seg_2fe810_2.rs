@@ -637,7 +637,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::sync::Once;
@@ -1025,14 +1024,14 @@ mod tests {
         if c.bus.read32(GATE + 4) != MAGIC {
             return fall_back(c, prev_cell(fold_scalbnf));
         }
-        fakes::fold(c, ssx3_ee::s15::f_0040f9f8__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fold_floorf(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
             return fall_back(c, prev_cell(fold_floorf));
         }
-        fakes::fold(c, ssx3_ee::s15::f_0040f8e8__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn install_krem_folds() {

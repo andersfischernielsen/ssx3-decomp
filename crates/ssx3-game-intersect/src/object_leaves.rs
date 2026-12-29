@@ -145,42 +145,42 @@ mod tests {
     boundary!(
         world_obj_matrix_boundary,
         0x0036_0970,
-        ssx3_ee::s12::f_00360970__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_world_obj_matrix,
         true
     );
     boundary!(
         world_obj_has_matrices_boundary,
         0x0036_0990,
-        ssx3_ee::s12::f_00360990__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_world_obj_has_matrices,
         true
     );
     boundary!(
         anim_object_has_matrices_boundary,
         0x0036_1090,
-        ssx3_ee::s12::f_00361090__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_anim_object_has_matrices,
         true
     );
     boundary!(
         transform_modifier_matrix_boundary,
         0x0036_0bb8,
-        ssx3_ee::s12::f_00360bb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_transform_modifier_matrix,
         true
     );
     boundary!(
         roller_modifier_update_transform_boundary,
         0x0035_ed88,
-        ssx3_ee::s11::f_0035ed88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_roller_modifier_update_transform,
         false
     );
     boundary!(
         world_obj_link_instance_boundary,
         0x0034_fc78,
-        ssx3_ee::s11::f_0034fc78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_world_obj_link_instance,
         false
     );

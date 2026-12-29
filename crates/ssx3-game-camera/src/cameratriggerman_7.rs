@@ -427,20 +427,20 @@ mod tests {
         // `Math_SinCos` runs real code on the old side; the typed side uses the pure core, so the
         // call is folded away (neither the entry nor anything inside is compared).
         fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
-            fakes::fold(c, ssx3_ee::s10::f_0031be50__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         // The bounds getters run real code, but their own entry is not compared (the typed side
         // calls the value core; the `Vec3_MaxComponent` call inside is compared).
         fake_sphere_bounds s02 OVERRIDE_001721C0 f_001721c0__generated |c| {
             let _ = ssx3_ee_rt::prof::trace::pop_last();
-            ssx3_ee::s02::f_001721c0__generated(c)
+            ssx3_game_base::difftest::fakes::deleted_body(c)
         };
         fake_box_bounds s02 OVERRIDE_00172840 f_00172840__generated |c| {
             let _ = ssx3_ee_rt::prof::trace::pop_last();
-            ssx3_ee::s02::f_00172840__generated(c)
+            ssx3_game_base::difftest::fakes::deleted_body(c)
         };
         fake_spatial_key s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
-            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         // `SpatialHash_Remove`: journals node, list, item, the whole `t0` (the root) and the
         // four key words the lent buffer holds.

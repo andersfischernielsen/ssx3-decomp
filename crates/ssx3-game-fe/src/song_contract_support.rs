@@ -469,7 +469,7 @@ mod tests {
         fake_select,
         PREV_SELECT,
         SELECT_MAP,
-        ee::s14::f_003d5450__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let case = c.bus.read32(CASE);
             c.g[V0][0] = if arguments[0] == u64::MAX {
@@ -490,7 +490,7 @@ mod tests {
         fake_lock,
         PREV_LOCK,
         SND_LOCK,
-        ee::s13::f_003b58a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0] as u32, SONG);
             assert_eq!(arguments[1], c.bus.read64(FIXTURE_CUTOFF));
@@ -506,7 +506,7 @@ mod tests {
         fake_get_stream,
         PREV_GET_STREAM,
         SONG_GET_STREAM,
-        ee::s08::f_002b2488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0] as u32, SONG);
             if c.bus.read32(MUTATE) != 0 {
@@ -521,7 +521,7 @@ mod tests {
         fake_set_low_pass,
         PREV_SET_LOW_PASS,
         STREAM_SET_LOW_PASS,
-        ee::s13::f_003b80a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], c.bus.read64(STREAM_RESULT));
             assert_eq!(arguments[1], u64::from(c.bus.read32(EXPECTED_LOW_PASS)));
@@ -537,7 +537,7 @@ mod tests {
         fake_unlock,
         PREV_UNLOCK,
         SND_UNLOCK,
-        ee::s13::f_003b58d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, _arguments: [u64; 8], _index: u32| {
             if c.bus.read32(MUTATE) != 0 {
                 c.bus.write32(SONG + SONG_LOW_PASS, 0x9abc);
@@ -549,7 +549,7 @@ mod tests {
         fake_init,
         PREV_INIT,
         PATH_INIT,
-        ee::s14::f_003d2290__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, _arguments: [u64; 8], _index: u32| {
             c.bus.write8(PATH_ENABLED, 1);
             if c.bus.read32(MUTATE) != 0 {
@@ -565,7 +565,7 @@ mod tests {
         fake_memset,
         PREV_MEMSET,
         MEMSET,
-        ee::s15::f_00416210__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[1], 0);
             assert_eq!(arguments[2], u64::from(MAP_SIZE));
@@ -587,7 +587,7 @@ mod tests {
         fake_find,
         PREV_FIND,
         FIND_MAP,
-        ee::s14::f_003d4bb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let case = c.bus.read32(CASE);
             let index = if case == 8 { 2 } else { 0 };
@@ -611,7 +611,7 @@ mod tests {
         fake_copy,
         PREV_COPY,
         COPY_EVENT,
-        ee::s14::f_003d2068__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], sx(SOURCE_DATA + 0x100));
             let case = c.bus.read32(CASE);
@@ -639,7 +639,7 @@ mod tests {
         fake_time,
         PREV_TIME,
         GET_TIME_MS,
-        ee::s08::f_002af370__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, _arguments: [u64; 8], index: u32| {
             if c.bus.read32(MUTATE) != 0 {
                 // The in-progress count is cached; later destinations are live.

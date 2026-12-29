@@ -1174,7 +1174,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1270,21 +1269,21 @@ mod tests {
 
     fn fake_read_u32(c: &mut Cpu) {
         if mode(c, MODE_READERS) {
-            return fakes::fold(c, ssx3_ee::s09::f_002d2510__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         fall_back(c, prev_cell(fake_read_u32));
     }
 
     fn fake_read_u8(c: &mut Cpu) {
         if mode(c, MODE_READERS) {
-            return fakes::fold(c, ssx3_ee::s09::f_002d2790__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         fall_back(c, prev_cell(fake_read_u8));
     }
 
     fn fake_vsprintf(c: &mut Cpu) {
         if mode(c, MODE_MESSAGES) {
-            return fakes::fold(c, ssx3_ee::s15::f_004186c8__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         fall_back(c, prev_cell(fake_vsprintf));
     }

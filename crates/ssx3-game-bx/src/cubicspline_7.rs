@@ -979,7 +979,7 @@ mod tests {
     gated_fake!(
         fake_consolidate,
         0x0031_eee8,
-        ssx3_ee::s10::f_0031eee8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let av = c.bus.read32(CFG + CFG_CONS_AV);
             if av != 0 {
@@ -993,7 +993,7 @@ mod tests {
     gated_fake!(
         fake_malloc,
         0x0031_e818,
-        ssx3_ee::s10::f_0031e818__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             if c.bus.read64(CFG + CFG_JOURNAL_MODE) != 0 {
                 let heap = c.g[A0][0] as u32;
@@ -1008,7 +1008,7 @@ mod tests {
     gated_fake!(
         fake_free,
         0x0031_ed60,
-        ssx3_ee::s10::f_0031ed60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_FREE);
             c.g[V0][0] = ans;
@@ -1017,7 +1017,7 @@ mod tests {
     gated_fake!(
         fake_getreent,
         0x0041_5fb8,
-        ssx3_ee::s15::f_00415fb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_GETREENT);
             c.g[V0][0] = ans;
@@ -1026,7 +1026,7 @@ mod tests {
     gated_fake!(
         fake_memset,
         0x003e_6448,
-        ssx3_ee::s14::f_003e6448__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_MEMSET);
             c.g[V0][0] = ans;
@@ -1035,7 +1035,7 @@ mod tests {
     gated_fake!(
         fake_memalign,
         0x0031_f2c8,
-        ssx3_ee::s10::f_0031f2c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_MEMALIGN);
             c.g[V0][0] = ans;
@@ -1044,7 +1044,7 @@ mod tests {
     gated_fake!(
         fake_systrim,
         0x0031_e6d8,
-        ssx3_ee::s10::f_0031e6d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_SYSTRIM);
             c.g[V0][0] = ans;
@@ -1053,7 +1053,7 @@ mod tests {
     gated_fake!(
         fake_ialloc,
         0x0031_f858,
-        ssx3_ee::s10::f_0031f858__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let chunks = c.g[T0][0];
             c.bus.write64(CFG + CFG_T0J, chunks);
@@ -1067,7 +1067,7 @@ mod tests {
     gated_fake!(
         fake_alloc,
         0x0031_d660,
-        ssx3_ee::s10::f_0031d660__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let spline = c.g[A0][0] as u32;
             let flags = c.bus.read64(CFG + CFG_ALLOC_FLAGS);
@@ -1083,7 +1083,7 @@ mod tests {
     gated_fake!(
         fake_spline_free,
         0x0031_d790,
-        ssx3_ee::s10::f_0031d790__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_SPLINE_FREE);
             c.g[V0][0] = ans;
@@ -1092,7 +1092,7 @@ mod tests {
     gated_fake!(
         fake_delete,
         0x0031_7e50,
-        ssx3_ee::s10::f_00317e50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let ans = c.bus.read64(CFG + CFG_DELETE);
             c.g[V0][0] = ans;
@@ -1101,7 +1101,7 @@ mod tests {
     gated_fake!(
         fake_evaluate,
         0x0031_dee0,
-        ssx3_ee::s10::f_0031dee0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let n = c.bus.read32(CFG + CFG_EVAL_COUNT);
             c.bus.write32(CFG + CFG_EVAL_COUNT, n.wrapping_add(1));

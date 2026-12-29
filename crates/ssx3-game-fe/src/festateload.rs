@@ -540,175 +540,175 @@ mod tests {
         (
             fake_ui_activate,
             ssx3_ee::s13::OVERRIDE_0039E4C0,
-            ssx3_ee::s13::f_0039e4c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_ACTIVATE
         ),
         (
             fake_ui_shutdown,
             ssx3_ee::s13::OVERRIDE_0039E4A0,
-            ssx3_ee::s13::f_0039e4a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_SHUTDOWN
         ),
         (
             fake_ui_update,
             ssx3_ee::s13::OVERRIDE_0039E510,
-            ssx3_ee::s13::f_0039e510__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_UPDATE
         ),
         (
             fake_ui_post_input,
             ssx3_ee::s13::OVERRIDE_0039E508,
-            ssx3_ee::s13::f_0039e508__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_POST_INPUT
         ),
         (
             fake_ui_ctor,
             ssx3_ee::s13::OVERRIDE_0039E2A0,
-            ssx3_ee::s13::f_0039e2a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_CTOR
         ),
         (
             fake_ui_dtor,
             ssx3_ee::s13::OVERRIDE_0039E390,
-            ssx3_ee::s13::f_0039e390__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_DTOR
         ),
         (
             fake_panel_activate,
             ssx3_ee::s05::OVERRIDE_00200AC0,
-            ssx3_ee::s05::f_00200ac0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_ACTIVATE
         ),
         (
             fake_panel_shutdown,
             ssx3_ee::s05::OVERRIDE_00200AF0,
-            ssx3_ee::s05::f_00200af0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_SHUTDOWN
         ),
         (
             fake_panel_action,
             ssx3_ee::s05::OVERRIDE_002018A8,
-            ssx3_ee::s05::f_002018a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_ACTION
         ),
         (
             fake_panel_notify,
             ssx3_ee::s05::OVERRIDE_00202738,
-            ssx3_ee::s05::f_00202738__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_NOTIFY
         ),
         (
             fake_panel_input,
             ssx3_ee::s05::OVERRIDE_00202768,
-            ssx3_ee::s05::f_00202768__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_INPUT
         ),
         (
             fake_panel_post_input,
             ssx3_ee::s05::OVERRIDE_00202770,
-            ssx3_ee::s05::f_00202770__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_POST_INPUT
         ),
         (
             fake_panel_update,
             ssx3_ee::s05::OVERRIDE_00202828,
-            ssx3_ee::s05::f_00202828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_UPDATE
         ),
         (
             fake_panel_ctor,
             ssx3_ee::s05::OVERRIDE_002006B8,
-            ssx3_ee::s05::f_002006b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_CTOR
         ),
         (
             fake_widget_created,
             ssx3_ee::s05::OVERRIDE_002009D0,
-            ssx3_ee::s05::f_002009d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_WIDGET_CREATED
         ),
         (
             fake_transition_in,
             ssx3_ee::s05::OVERRIDE_00200A70,
-            ssx3_ee::s05::f_00200a70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_TRANSITION_IN
         ),
         (
             fake_panel_init,
             ssx3_ee::s05::OVERRIDE_00200700,
-            ssx3_ee::s05::f_00200700__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PANEL_INIT
         ),
         (
             fake_mem_card_base_ctor,
             ssx3_ee::s04::OVERRIDE_001D53B0,
-            ssx3_ee::s04::f_001d53b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MEM_CARD_BASE_CTOR
         ),
         (
             fake_mem_card_base_dtor,
             ssx3_ee::s04::OVERRIDE_001D5428,
-            ssx3_ee::s04::f_001d5428__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MEM_CARD_BASE_DTOR
         ),
         (
             fake_mem_card_manager,
             ssx3_ee::s05::OVERRIDE_00227F80,
-            ssx3_ee::s05::f_00227f80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MEM_CARD_MANAGER
         ),
         (
             fake_hash,
             ssx3_ee::s10::OVERRIDE_00317670,
-            ssx3_ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STR_HASH
         ),
         (
             fake_create_screen,
             ssx3_ee::s13::OVERRIDE_00397CC0,
-            ssx3_ee::s13::f_00397cc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             CREATE_SCREEN
         ),
         (
             fake_lookup_frame,
             ssx3_ee::s13::OVERRIDE_0039C778,
-            ssx3_ee::s13::f_0039c778__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LOOKUP_FRAME
         ),
         (
             fake_play_frame,
             ssx3_ee::s13::OVERRIDE_0039C870,
-            ssx3_ee::s13::f_0039c870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PLAY_FRAME
         ),
         (
             fake_close_states,
             ssx3_ee::s13::OVERRIDE_0039F190,
-            ssx3_ee::s13::f_0039f190__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             CLOSE_STATES
         ),
         (
             fake_switch_state,
             ssx3_ee::s13::OVERRIDE_0039F400,
-            ssx3_ee::s13::f_0039f400__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SWITCH_STATE
         ),
         (
             fake_next_state,
             ssx3_ee::s03::OVERRIDE_001A0830,
-            ssx3_ee::s03::f_001a0830__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             NEXT_METHOD
         ),
         (
             fake_previous_state,
             ssx3_ee::s03::OVERRIDE_001A16C0,
-            ssx3_ee::s03::f_001a16c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PREVIOUS_METHOD
         ),
         (
             fake_leaving_state,
             ssx3_ee::s13::OVERRIDE_003A5B40,
-            ssx3_ee::s13::f_003a5b40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LEAVING_METHOD
         ),
     );

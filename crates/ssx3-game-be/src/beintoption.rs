@@ -667,7 +667,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintoption`).
     const GATE: u32 = DATA + 0x3120;
@@ -820,14 +819,14 @@ mod tests {
         if c.bus.read32(GATE + 4) != MAGIC {
             return fall_back(c, prev_cell(fold_sprintf));
         }
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fold_str_hash(c: &mut Cpu) {
         if c.bus.read32(GATE + 4) != MAGIC {
             return fall_back(c, prev_cell(fold_str_hash));
         }
-        fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn install_folds() {

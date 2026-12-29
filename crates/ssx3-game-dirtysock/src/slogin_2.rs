@@ -1022,88 +1022,92 @@ mod tests {
 
     cell_fake!(
         fake_003f7920,
-        ssx3_ee::s14::f_003f7920__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_FREEACCT
     );
     cell_fake!(
         fake_003f7958,
-        ssx3_ee::s14::f_003f7958__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_FREEPASS
     );
     cell_fake!(
         fake_003fcf00,
-        ssx3_ee::s15::f_003fcf00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_FREEBLOCK
     );
-    cell_fake!(fake_003f8178, ssx3_ee::s14::f_003f8178__generated, RET_MAP);
+    cell_fake!(
+        fake_003f8178,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        RET_MAP
+    );
     cell_fake!(
         fake_003f7bd0,
-        ssx3_ee::s14::f_003f7bd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_ENDSEQ
     );
     cell_fake!(
         fake_003f7c00,
-        ssx3_ee::s14::f_003f7c00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_INITSTEP
     );
     cell_fake!(
         fake_003f7d98,
-        ssx3_ee::s14::f_003f7d98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_CLEAR
     );
     cell_fake!(
         fake_003f7e90,
-        ssx3_ee::s14::f_003f7e90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_STRCOPY
     );
     cell_fake!(
         fake_003f6c50,
-        ssx3_ee::s14::f_003f6c50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_SETACTIVE
     );
     cell_fake!(
         fake_003f6c70,
-        ssx3_ee::s14::f_003f6c70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_ALLOC
     );
     cell_fake!(
         fake_003f6dc8,
-        ssx3_ee::s14::f_003f6dc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_INITSTORE
     );
     cell_fake!(
         fake_003f6e70,
-        ssx3_ee::s14::f_003f6e70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_SHUTDOWNSTORE
     );
     cell_fake!(
         fake_003f6d98,
-        ssx3_ee::s14::f_003f6d98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_FREESTATE
     );
     cell_fake!(
         fake_003f6c60,
-        ssx3_ee::s14::f_003f6c60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_CLEARACTIVE
     );
     cell_fake!(
         fake_003f6e98,
-        ssx3_ee::s14::f_003f6e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_STARTOP
     );
     cell_fake!(
         fake_003f7de0,
-        ssx3_ee::s14::f_003f7de0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_VERIFY
     );
     cell_fake!(
         fake_003f8258,
-        ssx3_ee::s14::f_003f8258__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_SETUP
     );
     cell_fake!(
         fake_003f7a30,
-        ssx3_ee::s14::f_003f7a30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RET_FINISH
     );
 

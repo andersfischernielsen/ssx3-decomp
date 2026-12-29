@@ -1094,31 +1094,31 @@ mod tests {
     power_test!(
         power_curve_one_boundary,
         0x0039_4a44,
-        ssx3_ee::s13::f_00394a44__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_power_curve_one
     );
     power_test!(
         power_curve_linear_boundary,
         0x0039_4a54,
-        ssx3_ee::s13::f_00394a54__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_power_curve_linear
     );
     power_test!(
         power_curve_pow2_boundary,
         0x0039_4a5c,
-        ssx3_ee::s13::f_00394a5c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_power_curve_pow2
     );
     power_test!(
         power_curve_pow3_boundary,
         0x0039_4a64,
-        ssx3_ee::s13::f_00394a64__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_power_curve_pow3
     );
     power_test!(
         power_curve_pow4_boundary,
         0x0039_4a70,
-        ssx3_ee::s13::f_00394a70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_power_curve_pow4
     );
 

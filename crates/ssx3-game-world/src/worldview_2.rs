@@ -781,7 +781,6 @@ mod tests {
     use crate::difftest::hold_live;
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::section_cache::Streamer;
@@ -1246,7 +1245,7 @@ mod tests {
         if c.bus.read32(GATE2) != MAGIC2 {
             return fall_back(c, prev_cell(rs_key));
         }
-        fakes::fold(c, ssx3_ee::s10::f_00328f28__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     macro_rules! hook_slots {

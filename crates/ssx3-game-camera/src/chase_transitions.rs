@@ -213,7 +213,6 @@ mod tests {
     use crate::difftest::{
         DATA, GAME_GP, RA as CALLER, adopt_stale, elf_image, fakes, fill, fresh, put_vec,
     };
-    use crate::ssx3_ee::s01;
     use ssx3_ee_rt::cpu::reg::RA;
     use ssx3_game_base::camera_target::RiderCameraTarget;
 
@@ -424,7 +423,7 @@ mod tests {
         tick::set_for_test(c, 60);
         // Preserve the original getter's scratch lanes in the journal.
         fn normal(c: &mut Cpu) {
-            let body = s01::f_0015f668__generated;
+            let body = ssx3_game_base::difftest::fakes::deleted_body;
             if c.bus.read32(GATE) == MAGIC {
                 body(c)
             } else {

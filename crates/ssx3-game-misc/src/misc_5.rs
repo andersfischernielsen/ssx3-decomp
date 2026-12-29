@@ -1226,7 +1226,6 @@ mod chase_tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_floats, put_vec, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1343,10 +1342,22 @@ mod chase_tests {
             }
         };
     }
-    folded!(fold_find_jump_marker, ssx3_ee::s00::f_0010b980__generated);
-    folded!(fold_get_steer_target, ssx3_ee::s00::f_00100610__generated);
-    folded!(fold_compute_steer, ssx3_ee::s00::f_00100348__generated);
-    folded!(fold_select_target, ssx3_ee::s00::f_0010bd10__generated);
+    folded!(
+        fold_find_jump_marker,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    folded!(
+        fold_get_steer_target,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    folded!(
+        fold_compute_steer,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    folded!(
+        fold_select_target,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn arm(c: &mut Cpu) {
         let slots: [(u32, fn(&mut Cpu), &'static std::sync::atomic::AtomicUsize); 10] = [
@@ -1601,7 +1612,6 @@ mod board_press_tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1623,9 +1633,9 @@ mod board_press_tests {
         }
         if c.bus.read32(IN_FOLD) != 0 {
             // Inside the folded reversed query: plain real code.
-            return ssx3_ee::s07::f_0026aa80__generated(c);
+            return ssx3_game_base::difftest::fakes::deleted_body(c);
         }
-        fakes::fold(c, ssx3_ee::s07::f_0026aa80__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     /// `Path_QueryEventsReversed`, real and folded.
@@ -1634,7 +1644,7 @@ mod board_press_tests {
             return fall_back(c, prev_cell(fake_query_events_reversed));
         }
         c.bus.write32(IN_FOLD, 1);
-        fakes::fold(c, ssx3_ee::s07::f_0026a090__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         c.bus.write32(IN_FOLD, 0);
     }
 
@@ -1778,7 +1788,6 @@ mod slot32_expf_tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, maybe_stale};
-    use crate::ssx3_ee;
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::WScriptMan;
 
@@ -1806,14 +1815,14 @@ mod slot32_expf_tests {
 
     fn fake_mem_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) == MAGIC {
-            return fakes::fold(c, ssx3_ee::s14::f_003e6574__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         fall_back(c, prev_cell(fake_mem_copy));
     }
 
     fn fake_rem_pio2f(c: &mut Cpu) {
         if c.bus.read32(GATE) == MAGIC {
-            return fakes::fold(c, ssx3_ee::s15::f_0040e878__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         fall_back(c, prev_cell(fake_rem_pio2f));
     }

@@ -916,17 +916,17 @@ mod tests {
     }
 
     gate_fakes! {
-        (fk_get_track, PV_GET_TRACK, CHANNEL_GET_TRACK, ssx3_ee::s07::OVERRIDE_002742C8, ssx3_ee::s07::f_002742c8__generated),
-        (fk_remove_all, PV_REMOVE_ALL, REMOVE_ALL_SCRIPT_OBJS, ssx3_ee::s07::OVERRIDE_0027D050, ssx3_ee::s07::f_0027d050__generated),
-        (fk_add_binding, PV_ADD_BINDING, ADD_BINDING, ssx3_ee::s07::OVERRIDE_0027D330, ssx3_ee::s07::f_0027d330__generated),
-        (fk_remove_binding, PV_REMOVE_BINDING, REMOVE_BINDING, ssx3_ee::s07::OVERRIDE_0027D390, ssx3_ee::s07::f_0027d390__generated),
-        (fk_set_filter, PV_SET_FILTER, SET_BINDING_FILTER, ssx3_ee::s07::OVERRIDE_0027D540, ssx3_ee::s07::f_0027d540__generated),
-        (fk_clear_filter, PV_CLEAR_FILTER, CLEAR_BINDING_FILTER, ssx3_ee::s07::OVERRIDE_0027D558, ssx3_ee::s07::f_0027d558__generated),
-        (fk_get_instance, PV_GET_INSTANCE, GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0027D2E8, ssx3_ee::s07::f_0027d2e8__generated),
-        (fk_get_binding_process, PV_GET_BINDING_PROCESS, GET_BINDING_PROCESS, ssx3_ee::s07::OVERRIDE_0027D2F0, ssx3_ee::s07::f_0027d2f0__generated),
-        (fk_clear_listener, PV_CLEAR_LISTENER, BINDING_CLEAR_LISTENER, ssx3_ee::s07::OVERRIDE_00282F90, ssx3_ee::s07::f_00282f90__generated),
-        (fk_obj_ctor, PV_OBJ_CTOR, SCRIPT_OBJ_CTOR, ssx3_ee::s07::OVERRIDE_00283200, ssx3_ee::s07::f_00283200__generated),
-        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
+        (fk_get_track, PV_GET_TRACK, CHANNEL_GET_TRACK, ssx3_ee::s07::OVERRIDE_002742C8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_remove_all, PV_REMOVE_ALL, REMOVE_ALL_SCRIPT_OBJS, ssx3_ee::s07::OVERRIDE_0027D050, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_add_binding, PV_ADD_BINDING, ADD_BINDING, ssx3_ee::s07::OVERRIDE_0027D330, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_remove_binding, PV_REMOVE_BINDING, REMOVE_BINDING, ssx3_ee::s07::OVERRIDE_0027D390, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_filter, PV_SET_FILTER, SET_BINDING_FILTER, ssx3_ee::s07::OVERRIDE_0027D540, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_clear_filter, PV_CLEAR_FILTER, CLEAR_BINDING_FILTER, ssx3_ee::s07::OVERRIDE_0027D558, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_instance, PV_GET_INSTANCE, GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0027D2E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_binding_process, PV_GET_BINDING_PROCESS, GET_BINDING_PROCESS, ssx3_ee::s07::OVERRIDE_0027D2F0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_clear_listener, PV_CLEAR_LISTENER, BINDING_CLEAR_LISTENER, ssx3_ee::s07::OVERRIDE_00282F90, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_obj_ctor, PV_OBJ_CTOR, SCRIPT_OBJ_CTOR, ssx3_ee::s07::OVERRIDE_00283200, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_delete, PV_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------

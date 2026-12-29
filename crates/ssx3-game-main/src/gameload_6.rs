@@ -595,7 +595,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
@@ -771,118 +770,118 @@ mod tests {
 
     gated_zero!(
         fake_playback_man_reset,
-        ssx3_ee::s07::f_0026ca90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0,
         [A0]
     );
     gated_zero!(
         fake_wscript_man_restart,
-        ssx3_ee::s10::f_00309030__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1,
         [A0]
     );
     gated_zero!(
         fake_process_list_merge_pending,
-        ssx3_ee::s11::f_00354c98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2,
         [A0, A1]
     );
     gated_zero!(
         fake_process_list_delete_priority,
-        ssx3_ee::s11::f_00355118__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         3,
         [A0, A1]
     );
     gated_zero!(
         fake_avalanche_destroy_all,
-        ssx3_ee::s09::f_002d9b40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         4,
         []
     );
     gated_zero!(
         fake_game_view_man_reset_cameras,
-        ssx3_ee::s05::f_0022e7c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         5,
         [A0]
     );
     gated_zero!(
         fake_world_reset_sections,
-        ssx3_ee::s13::f_003a6800__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         6,
         [A0]
     );
     gated_zero!(
         fake_replay_reset,
-        ssx3_ee::s07::f_0026f228__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         7,
         [A0]
     );
     gated_zero!(
         fake_script_engine_stop_lists,
-        ssx3_ee::s07::f_002789e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         8,
         [A0]
     );
     gated_zero!(
         fake_game_camera_reset_all,
-        ssx3_ee::s01::f_0015db58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         9,
         []
     );
     gated_zero!(
         fake_crowd_man2d_clear,
-        ssx3_ee::s05::f_00229498__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         10,
         [A0]
     );
     gated_zero!(
         fake_crowd_man3d_reset,
-        ssx3_ee::s11::f_00343bc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         11,
         [A0]
     );
     gated_zero!(
         fake_multi_particle_man_clear,
-        ssx3_ee::s11::f_00357b38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         12,
         [A0]
     );
     gated_ret64!(
         fake_str_hash,
-        ssx3_ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         13,
         [A0],
         CFG_HASH_RET
     );
     gated_ret64!(
         fake_ui_state_mgr_find_state,
-        ssx3_ee::s13::f_0039f9d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         14,
         [A0, A1],
         CFG_FIND_RET
     );
     gated_zero!(
         fake_wscript_man_shutdown,
-        ssx3_ee::s10::f_00309f18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         15,
         [A0]
     );
     gated_zero!(
         fake_wscript_man_spawn_missions,
-        ssx3_ee::s10::f_00308c60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         16,
         [A0]
     );
     gated_ret64!(
         fake_ssx_audio_get_instance,
-        ssx3_ee::s07::f_0028b180__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         17,
         [],
         CFG_AUDIO_RET
     );
     gated_zero!(
         fake_ssx_audio_on_reset_race,
-        ssx3_ee::s07::f_00287108__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         18,
         [A0]
     );
@@ -891,38 +890,38 @@ mod tests {
 
     gated_zero!(
         fake_replay_finish,
-        ssx3_ee::s07::f_002706f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         20,
         [A0]
     );
     gated_zero!(
         fake_game_module_request_state,
-        ssx3_ee::s06::f_00231250__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         21,
         [A0, A1, A2, A3]
     );
     gated_zero!(
         fake_game_comm_quit_race,
-        ssx3_ee::s06::f_00258ae0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         22,
         [A0]
     );
     gated_zero!(
         fake_c_voip_man_stop,
-        ssx3_ee::s07::f_00266df8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         23,
         [A0]
     );
     gated_ret64!(
         fake_ea_mem_alloc_named,
-        ssx3_ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         24,
         [A0, A1, A2, A3],
         CFG_ALLOC_RET
     );
     gated_zero!(
         fake_app_set_next_state,
-        ssx3_ee::s10::f_00316ef8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         27,
         [A0, A1]
     );
@@ -959,19 +958,19 @@ mod tests {
 
     gated_zero!(
         fake_replay_begin_playback,
-        ssx3_ee::s07::f_0026f8a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         28,
         [A0, A1, A2, A3]
     );
     gated_zero!(
         fake_menu_sys_set_active,
-        ssx3_ee::s09::f_002cc0b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         29,
         [A0, A1]
     );
     gated_ret64!(
         fake_script_engine_is_active_list_skippable,
-        ssx3_ee::s07::f_00278da0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         30,
         [A0],
         CFG_QUERY_RET
@@ -981,91 +980,91 @@ mod tests {
 
     gated_zero!(
         fake_game_state_prerace_load,
-        ssx3_ee::s06::f_00234a30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         31,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_prerace_menu,
-        ssx3_ee::s06::f_00236d80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         32,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_countdown,
-        ssx3_ee::s06::f_00234e00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         33,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_race,
-        ssx3_ee::s06::f_00234ed8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         34,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_finish,
-        ssx3_ee::s06::f_00234120__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         35,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_quit,
-        ssx3_ee::s06::f_00233bb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         36,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_results,
-        ssx3_ee::s06::f_00236ee8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         37,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_idle,
-        ssx3_ee::s06::f_00233bf0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         38,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_reset_ai,
-        ssx3_ee::s06::f_00236b90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         39,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_reset,
-        ssx3_ee::s06::f_00235a18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         40,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_event_switch_load,
-        ssx3_ee::s06::f_00236b18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         41,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_finish_cinematic,
-        ssx3_ee::s06::f_00236fc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         42,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_restart_race,
-        ssx3_ee::s06::f_00235fd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         43,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_event_select,
-        ssx3_ee::s06::f_002367c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         44,
         [A0, A1]
     );
     gated_zero!(
         fake_game_state_warp_to_event,
-        ssx3_ee::s06::f_002361e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         45,
         [A0, A1]
     );
@@ -1120,77 +1119,77 @@ mod tests {
         FnEntry {
             start: 0x0023_3bb0,
             end: 0x0023_3bb4,
-            f: ssx3_ee::s06::f_00233bb0,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_3bb0)),
         },
         FnEntry {
             start: 0x0023_3bf0,
             end: 0x0023_3bf4,
-            f: ssx3_ee::s06::f_00233bf0,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_3bf0)),
         },
         FnEntry {
             start: 0x0023_4120,
             end: 0x0023_4124,
-            f: ssx3_ee::s06::f_00234120,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_4120)),
         },
         FnEntry {
             start: 0x0023_4a30,
             end: 0x0023_4a34,
-            f: ssx3_ee::s06::f_00234a30,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_4a30)),
         },
         FnEntry {
             start: 0x0023_4e00,
             end: 0x0023_4e04,
-            f: ssx3_ee::s06::f_00234e00,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_4e00)),
         },
         FnEntry {
             start: 0x0023_4ed8,
             end: 0x0023_4edc,
-            f: ssx3_ee::s06::f_00234ed8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_4ed8)),
         },
         FnEntry {
             start: 0x0023_5a18,
             end: 0x0023_5a1c,
-            f: ssx3_ee::s06::f_00235a18,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_5a18)),
         },
         FnEntry {
             start: 0x0023_5fd0,
             end: 0x0023_5fd4,
-            f: ssx3_ee::s06::f_00235fd0,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_5fd0)),
         },
         FnEntry {
             start: 0x0023_61e8,
             end: 0x0023_61ec,
-            f: ssx3_ee::s06::f_002361e8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_61e8)),
         },
         FnEntry {
             start: 0x0023_67c8,
             end: 0x0023_67cc,
-            f: ssx3_ee::s06::f_002367c8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_67c8)),
         },
         FnEntry {
             start: 0x0023_6b18,
             end: 0x0023_6b1c,
-            f: ssx3_ee::s06::f_00236b18,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_6b18)),
         },
         FnEntry {
             start: 0x0023_6b90,
             end: 0x0023_6b94,
-            f: ssx3_ee::s06::f_00236b90,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_6b90)),
         },
         FnEntry {
             start: 0x0023_6d80,
             end: 0x0023_6d84,
-            f: ssx3_ee::s06::f_00236d80,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_6d80)),
         },
         FnEntry {
             start: 0x0023_6ee8,
             end: 0x0023_6eec,
-            f: ssx3_ee::s06::f_00236ee8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_6ee8)),
         },
         FnEntry {
             start: 0x0023_6fc8,
             end: 0x0023_6fcc,
-            f: ssx3_ee::s06::f_00236fc8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_6fc8)),
         },
     ];
 

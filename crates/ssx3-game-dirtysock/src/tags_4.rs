@@ -981,7 +981,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, elf_image};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1038,8 +1037,8 @@ mod tests {
         };
     }
 
-    gated_script_fake!(fake_003ed378, ssx3_ee::s14::f_003ed378__generated);
-    gated_script_fake!(fake_003edb08, ssx3_ee::s14::f_003edb08__generated);
+    gated_script_fake!(fake_003ed378, ssx3_game_base::difftest::fakes::deleted_body);
+    gated_script_fake!(fake_003edb08, ssx3_game_base::difftest::fakes::deleted_body);
 
     /// Neither clock call is given `t0..t3`, so what they held before has to be there.
     fn log_unused(c: &mut Cpu) {
@@ -1688,7 +1687,7 @@ mod tests {
     #[test]
     fn ds_secstotime_events() {
         use crate::difftest::events::{driven, schedule, take_resumes};
-        driven!(generated, ssx3_ee::s14::f_003eaeb8__generated);
+        driven!(generated, ssx3_game_base::difftest::fakes::deleted_body);
         const DAY: u32 = 86400;
         const SECS: [u32; 13] = [
             0,

@@ -5438,16 +5438,34 @@ mod tests {
         };
     }
 
-    fake_callee!(fake_calc_pitch, ssx3_ee::s13::f_003ba938__generated);
-    fake_callee!(fake_apply_pitch, ssx3_ee::s13::f_003c25e0__generated);
-    fake_callee!(fake_stop, ssx3_ee::s13::f_003b89e0__generated);
-    fake_callee!(fake_calc_volume, ssx3_ee::s13::f_003ba7b0__generated);
-    fake_callee!(fake_apply_volume, ssx3_ee::s13::f_003c2a50__generated);
-    fake_callee!(fake_apply_send, ssx3_ee::s13::f_003c27e0__generated);
-    fake_callee!(fake_release, ssx3_ee::s13::f_003ba550__generated);
-    fake_callee!(fake_handle, ssx3_ee::s13::f_003ba6e8__generated);
-    fake_callee!(fake_ee_pitch, ssx3_ee::s14::f_003c8a88__generated);
-    fake_callee!(fake_ee_volume, ssx3_ee::s14::f_003c8560__generated);
+    fake_callee!(
+        fake_calc_pitch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_apply_pitch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_stop, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_calc_volume,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_apply_volume,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_apply_send,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_release, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_handle, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_ee_pitch, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_ee_volume,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     /// `SND_NextHandleChannel(first, cursor)`: the first `NEXT_K` calls store the next index of
     /// the script at `NEXT_IDX` into `*cursor` and answer 1, then 0.
@@ -6120,24 +6138,54 @@ mod tests {
     /// Scratch area of the fixtures of this list (descriptors, streams, tables).
     const BLOB: u32 = DATA + 0x8000;
 
-    fake_callee!(fake_apply_pan, ssx3_ee::s13::f_003c38e0__generated);
-    fake_callee!(fake_apply_fx, ssx3_ee::s13::f_003c2ec8__generated);
-    fake_callee!(fake_time_stretch, ssx3_ee::s13::f_003c3010__generated);
-    fake_callee!(fake_distortion, ssx3_ee::s13::f_003c30c8__generated);
-    fake_callee!(fake_lowpass, ssx3_ee::s13::f_003c3178__generated);
-    fake_callee!(fake_highpass, ssx3_ee::s13::f_003c3250__generated);
-    fake_callee!(fake_run_service, ssx3_ee::s13::f_003c60e0__generated);
-    fake_callee!(fake_validate, ssx3_ee::s13::f_003b64d8__generated);
-    fake_callee!(fake_get_patch, ssx3_ee::s13::f_003c6540__generated);
-    fake_callee!(fake_play_patch, ssx3_ee::s13::f_003bb588__generated);
-    fake_callee!(fake_pt_header, ssx3_ee::s13::f_003bbda0__generated);
-    fake_callee!(fake_mem_alloc, ssx3_ee::s13::f_003b5c60__generated);
-    fake_callee!(fake_mem_copy, ssx3_ee::s13::f_003c51e8__generated);
-    fake_callee!(fake_init_patch, ssx3_ee::s13::f_003c7218__generated);
-    fake_callee!(fake_ee_start, ssx3_ee::s14::f_003c8158__generated);
-    fake_callee!(fake_ee_activate, ssx3_ee::s14::f_003c83a0__generated);
-    fake_callee!(fake_ee_stop, ssx3_ee::s14::f_003c8468__generated);
-    fake_callee!(fake_ee_aux, ssx3_ee::s14::f_003c8598__generated);
+    fake_callee!(
+        fake_apply_pan,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_apply_fx, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_time_stretch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_distortion,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_lowpass, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_highpass, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_run_service,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_validate, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_get_patch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_play_patch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_pt_header,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_mem_alloc,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_mem_copy, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_init_patch,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_ee_start, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_ee_activate,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_ee_stop, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_ee_aux, ssx3_game_base::difftest::fakes::deleted_body);
 
     /// The fakes of this list, hooked into their override slots (once per process; gated by
     /// the same word as [`arm`]'s). Call it after [`arm`].
@@ -6799,54 +6847,103 @@ mod tests {
         };
     }
 
-    fake_callee!(fake_set_ts, ssx3_ee::s14::f_003c8b40__generated);
-    fake_callee!(fake_set_dist, ssx3_ee::s14::f_003c8b80__generated);
-    fake_callee!(fake_set_lp, ssx3_ee::s14::f_003c8d00__generated);
-    fake_callee!(fake_set_hp, ssx3_ee::s14::f_003c8c30__generated);
-    fake_callee!(fake_synctask_add, ssx3_ee::s14::f_003e57f8__generated);
-    fake_callee!(fake_real_addexit, ssx3_ee::s14::f_003e4a30__generated);
-    fake_callee!(fake_calc_send, ssx3_ee::s13::f_003ba740__generated);
-    fake_callee!(fake_next_serial, ssx3_ee::s13::f_003bb0c8__generated);
-    fake_callee!(fake_fire_events, ssx3_ee::s13::f_003b5f98__generated);
-    fake_callee!(fake_random_seed, ssx3_ee::s13::f_003bc588__generated);
-    fake_callee!(fake_mutex_init, ssx3_ee::s13::f_003c3300__generated);
-    fake_callee!(fake_mutex_delete, ssx3_ee::s13::f_003c3358__generated);
-    fake_callee!(fake_lock, ssx3_ee::s13::f_003b58a0__generated);
-    fake_callee!(fake_unlock, ssx3_ee::s13::f_003b58d8__generated);
-    fake_callee!(fake_iop_shutdown, ssx3_ee::s13::f_003c2268__generated);
-    fake_callee!(fake_init_pan, ssx3_ee::s13::f_003bc0b0__generated);
-    fake_callee!(fake_apply_config, ssx3_ee::s13::f_003c0e28__generated);
-    fake_callee!(fake_relocate, ssx3_ee::s13::f_003b6788__generated);
-    fake_callee!(fake_set_config, ssx3_ee::s13::f_003b4fc0__generated);
+    fake_callee!(fake_set_ts, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_set_dist, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_set_lp, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_set_hp, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_synctask_add,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_real_addexit,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_calc_send,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_next_serial,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_fire_events,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_random_seed,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_mutex_init,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_mutex_delete,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_lock, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(fake_unlock, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_iop_shutdown,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_init_pan, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_apply_config,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(fake_relocate, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee!(
+        fake_set_config,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_word!(
         fake_random_range,
-        ssx3_ee::s13::f_003c72a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RR_ANS
     );
-    fake_word!(fake_random, ssx3_ee::s13::f_003bc5c8__generated, RND_ANS);
-    fake_word!(fake_midi, ssx3_ee::s13::f_003bc570__generated, MIDI_ANS);
+    fake_word!(
+        fake_random,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        RND_ANS
+    );
+    fake_word!(
+        fake_midi,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        MIDI_ANS
+    );
     fake_word!(
         fake_start_voices,
-        ssx3_ee::s13::f_003c3ee0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         START_ANS
     );
-    fake_word!(fake_iop_init, ssx3_ee::s13::f_003c1b80__generated, IOP_ANS);
+    fake_word!(
+        fake_iop_init,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        IOP_ANS
+    );
     fake_word!(
         fake_get_config,
-        ssx3_ee::s13::f_003b4dd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GETCFG_ANS
     );
     fake_word!(
         fake_default_cfg,
-        ssx3_ee::s13::f_003c0c90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         DEFCFG_ANS
     );
     fake_word!(
         fake_find_slot,
-        ssx3_ee::s13::f_003c6500__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SLOT_ANS
     );
-    fake_word!(fake_upload, ssx3_ee::s13::f_003c42d8__generated, UPLOAD_ANS);
+    fake_word!(
+        fake_upload,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        UPLOAD_ANS
+    );
 
     /// `SND_NextVoiceGroup(cursor, patch)`: the first `GROUPS_N` calls answer the next word of
     /// `GROUPS` and step the cursor, then 0.
@@ -7650,23 +7747,56 @@ mod tests {
 
     // The two on slots of older fakes (`arm2`'s) answer from their own words; they are hooked after
     // those (`arm4` runs `arm2` first), so with `GATE4` on they win and with it off they defer.
-    fake_word4!(fake_val4, ssx3_ee::s13::f_003b64d8__generated, VAL_ANS);
-    fake_word4!(fake_gp4, ssx3_ee::s13::f_003c6540__generated, GP_ANS);
-    fake_word4!(fake_size4, ssx3_ee::s13::f_003b6528__generated, SIZE_ANS);
-    fake_callee4!(fake_spu_free4, ssx3_ee::s13::f_003c4d78__generated);
-    fake_callee4!(fake_reloc_cb4, ssx3_ee::s13::f_003c3ea8__generated);
-    fake_callee4!(fake_mixer_mode4, ssx3_ee::s14::f_003c8148__generated);
-    fake_callee4!(fake_set_out4, ssx3_ee::s14::f_003cbc00__generated);
-    fake_callee4!(fake_reverb_mode4, ssx3_ee::s13::f_003c3500__generated);
-    fake_callee4!(fake_iop_effect4, ssx3_ee::s13::f_003c3450__generated);
-    fake_callee4!(fake_fx_load4, ssx3_ee::s14::f_003cc630__generated);
-    fake_callee4!(fake_fx_disable4, ssx3_ee::s14::f_003cc848__generated);
-    fake_callee4!(fake_upload4, ssx3_ee::s13::f_003c4788__generated);
-    fake_callee4!(fake_poll4, ssx3_ee::s13::f_003c4898__generated);
-    fake_callee4!(fake_start_next4, ssx3_ee::s13::f_003c4450__generated);
-    fake_callee4!(fake_kick4, ssx3_ee::s13::f_003c45e8__generated);
-    fake_stat4!(fake_stat_a4, ssx3_ee::s15::f_00424140__generated);
-    fake_stat4!(fake_stat_b4, ssx3_ee::s15::f_00424150__generated);
+    fake_word4!(
+        fake_val4,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        VAL_ANS
+    );
+    fake_word4!(
+        fake_gp4,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        GP_ANS
+    );
+    fake_word4!(
+        fake_size4,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        SIZE_ANS
+    );
+    fake_callee4!(
+        fake_spu_free4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(
+        fake_reloc_cb4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(
+        fake_mixer_mode4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(fake_set_out4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee4!(
+        fake_reverb_mode4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(
+        fake_iop_effect4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(fake_fx_load4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee4!(
+        fake_fx_disable4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(fake_upload4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee4!(fake_poll4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_callee4!(
+        fake_start_next4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee4!(fake_kick4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_stat4!(fake_stat_a4, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_stat4!(fake_stat_b4, ssx3_game_base::difftest::fakes::deleted_body);
 
     /// `SND_CalcPanGains(out, a, b, pos)`: stores the next pair of `PAN_OUT` (by call index) at
     /// `out`.

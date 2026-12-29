@@ -977,7 +977,6 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::difftest::{adopt_stale, hold_live};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use ssx3_game_base::race::{Rider, RiderMetrix};
@@ -1222,12 +1221,12 @@ mod tests {
         FnEntry {
             start: 0x0023_70a0,
             end: 0x0023_7140,
-            f: ssx3_ee::s06::f_002370a0,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0023_70a0)),
         },
         FnEntry {
             start: 0x0024_2518,
             end: 0x0024_253c,
-            f: ssx3_ee::s06::f_00242518,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0024_2518)),
         },
     ];
 

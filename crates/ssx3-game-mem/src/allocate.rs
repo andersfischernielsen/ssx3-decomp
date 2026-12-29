@@ -227,44 +227,44 @@ mod tests {
     fake_callee!(
         fake_lock,
         EA_MUTEX_LOCK,
-        ssx3_ee::s14::f_003e5700__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [A0]
     );
     fake_callee!(
         fake_unlock,
         EA_MUTEX_UNLOCK,
-        ssx3_ee::s14::f_003e5760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [A0]
     );
     fake_callee!(
         fake_alloc_internal,
         MEM_ALLOC_INTERNAL,
-        ssx3_ee::s10::f_00319a90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [A0, A1, A2, A3]
     );
     // The thunk forwards everything it was given, so this fake records all eight.
     fake_callee!(
         fake_alloc_named,
         EA_MEM_ALLOC_NAMED,
-        ssx3_ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [A0, A1, A2, A3, T0, T1, T2, T3]
     );
     fake_callee!(
         fake_is_pool,
         MEM_IS_POOL_POINTER,
-        ssx3_ee::s10::f_0031a088__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [A0]
     );
     fake_callee!(
         fake_pool_free,
         MEM_POOL_FREE,
-        ssx3_ee::s10::f_00319f68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [A0]
     );
     fake_callee!(
         fake_heap_free,
         MEM_HEAP_FREE,
-        ssx3_ee::s10::f_003200c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [A0, A1]
     );
 

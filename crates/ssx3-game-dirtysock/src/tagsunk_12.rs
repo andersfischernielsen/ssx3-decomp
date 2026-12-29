@@ -575,7 +575,6 @@ mod tests {
 #[cfg(test)]
 mod reply_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{as_reply, boundary, setup, text};
     use ssx3_ee_rt::cpu::reg::{A2, A3};
 
@@ -608,8 +607,16 @@ mod reply_tests {
     #[test]
     fn lobby_man_compare_rank_boundary() {
         let desc = a_lobby_man_compare_rank_desc;
-        compare_boundary(s06::f_00259400__generated, desc, 0x0025_9400);
+        compare_boundary(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            desc,
+            0x0025_9400,
+        );
         let asc = a_lobby_man_compare_rank_asc;
-        compare_boundary(s06::f_00259468__generated, asc, 0x0025_9468);
+        compare_boundary(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            asc,
+            0x0025_9468,
+        );
     }
 }

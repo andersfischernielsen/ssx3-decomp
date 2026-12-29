@@ -417,13 +417,13 @@ mod tests {
         fake_ea_mem_free,
         0x0031_7e98,
         UNWIND_FREE,
-        ssx3_ee::s10::f_00317e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_builtin_delete,
         0x0031_7e50,
         UNWIND_DELETE,
-        ssx3_ee::s10::f_00317e50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     /// `WPFile_Relocate(self)`: stores the resolved state 3 into the section's guest halfword, as
     /// the real body does (register level: it needs the section lent).
@@ -444,14 +444,14 @@ mod tests {
         0x003d_f980,
         UNWIND_IS_DONE,
         MAIL_IS_DONE,
-        ssx3_ee::s14::f_003df980__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_ans64!(
         fake_unpacked_size,
         0x003b_4818,
         UNWIND_UNPACKED_SIZE,
         MAIL_UNPACKED,
-        ssx3_ee::s13::f_003b4818__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     /// `operator new` (named): a bump allocation (unrecorded, as the leaf fakes of the `cBXString`
     /// recipe) when `BUMP` is set, else the recorded mailbox answer.
@@ -509,51 +509,51 @@ mod tests {
         fake_from_handle,
         0x003d_ef70,
         0,
-        ssx3_ee::s14::f_003def70__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_async_free,
         0x003d_efc0,
         0,
-        ssx3_ee::s14::f_003defc0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mutex_lock,
         0x003e_5700,
         0,
-        ssx3_ee::s14::f_003e5700__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mutex_unlock,
         0x003e_5760,
         0,
-        ssx3_ee::s14::f_003e5760__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     gated!(
         fake_unpack,
         0x003b_47f8,
         UNWIND_UNPACK,
-        ssx3_ee::s13::f_003b47f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mem_copy,
         0x003e_6574,
         UNWIND_MEM_COPY,
-        ssx3_ee::s14::f_003e6574__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_wp_mem_free,
         0x0025_23a8,
         UNWIND_WP_MEM_FREE,
-        ssx3_ee::s06::f_002523a8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_ans64!(
         fake_async_load,
         0x003d_f690,
         UNWIND_ASYNC_LOAD,
         MAIL_LOAD_HANDLE,
-        ssx3_ee::s14::f_003df690__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `AsyncFile_GetResult(handle, &pack_data, &pack_size)`: writes the two configured out-words

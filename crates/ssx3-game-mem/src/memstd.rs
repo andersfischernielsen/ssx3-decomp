@@ -3013,44 +3013,112 @@ mod tests {
     fake_callee!(
         fake_vsprintf,
         A_VSPRINTF,
-        ssx3_ee::s15::f_004186c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee!(fake_print, A_PRINT, ssx3_ee::s14::f_003e5d30__generated);
-    fake_callee!(fake_valid, A_VALID, ssx3_ee::s14::f_003e6240__generated);
-    fake_callee!(fake_lock, A_LOCK, ssx3_ee::s14::f_003e5700__generated);
-    fake_callee!(fake_unlock, A_UNLOCK, ssx3_ee::s14::f_003e5760__generated);
-    fake_callee!(fake_resize, A_RESIZE, ssx3_ee::s10::f_00319bd8__generated);
-    fake_callee!(fake_alloc, A_ALLOC, ssx3_ee::s06::f_00252980__generated);
-    fake_callee!(fake_resume, A_RESUME, ssx3_ee::s13::f_003ae958__generated);
-    fake_callee!(fake_pause, A_PAUSE, ssx3_ee::s13::f_003ae938__generated);
-    fake_callee!(fake_start, A_START, ssx3_ee::s13::f_003ae450__generated);
+    fake_callee!(
+        fake_print,
+        A_PRINT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_valid,
+        A_VALID,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_lock,
+        A_LOCK,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_unlock,
+        A_UNLOCK,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_resize,
+        A_RESIZE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_alloc,
+        A_ALLOC,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_resume,
+        A_RESUME,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_pause,
+        A_PAUSE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_start,
+        A_START,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_shutdown,
         A_SHUTDOWN,
-        ssx3_ee::s13::f_003ae300__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_frame_due,
         A_FRAME_DUE,
-        ssx3_ee::s13::f_003ae780__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee!(fake_decode, A_DECODE, ssx3_ee::s13::f_003ae6c8__generated);
-    fake_callee!(fake_release, A_RELEASE, ssx3_ee::s13::f_003b0680__generated);
-    fake_callee!(fake_delete, A_DELETE, ssx3_ee::s10::f_00317e50__generated);
+    fake_callee!(
+        fake_decode,
+        A_DECODE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_release,
+        A_RELEASE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_delete,
+        A_DELETE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_mem_free,
         A_MEM_FREE,
-        ssx3_ee::s10::f_00317e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee!(fake_create, A_CREATE, ssx3_ee::s06::f_00254368__generated);
-    fake_callee!(fake_ctor, A_CTOR, ssx3_ee::s06::f_00254410__generated);
-    fake_callee!(fake_hooks, A_HOOKS, ssx3_ee::s06::f_00253aa0__generated);
-    fake_callee!(fake_init, A_INIT, ssx3_ee::s06::f_00253390__generated);
-    fake_callee!(fake_close, A_CLOSE, ssx3_ee::s06::f_002535f8__generated);
+    fake_callee!(
+        fake_create,
+        A_CREATE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_ctor,
+        A_CTOR,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_hooks,
+        A_HOOKS,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_init,
+        A_INIT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_close,
+        A_CLOSE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_start_playback,
         A_START_PLAYBACK,
-        ssx3_ee::s06::f_002536c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `AV_Player_IsAudioDone(player)`: the first `POLL_K` calls answer 0, then the slot's
@@ -3515,17 +3583,37 @@ mod tests {
     fake_callee2!(
         fake_av_file,
         A2_AV_FILE,
-        ssx3_ee::s13::f_003ade08__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee2!(fake_av_mem, A2_AV_MEM, ssx3_ee::s13::f_003addc0__generated);
-    fake_callee2!(fake_filter, A2_FILTER, ssx3_ee::s12::f_0037d090__generated);
-    fake_callee2!(fake_open, A2_OPEN, ssx3_ee::s06::f_002534a8__generated);
-    fake_callee2!(fake_draw, A2_DRAW, ssx3_ee::s06::f_002548d0__generated);
-    fake_callee2!(fake_static, A2_STATIC, ssx3_ee::s06::f_00253b58__generated);
+    fake_callee2!(
+        fake_av_mem,
+        A2_AV_MEM,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee2!(
+        fake_filter,
+        A2_FILTER,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee2!(
+        fake_open,
+        A2_OPEN,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee2!(
+        fake_draw,
+        A2_DRAW,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee2!(
+        fake_static,
+        A2_STATIC,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee2!(
         fake_memman_free,
         A2_MEM_FREE,
-        ssx3_ee::s06::f_002523a8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// Hook the second list's fakes and gate them on for this machine.
@@ -3867,25 +3955,25 @@ mod tests {
         fake_open_params_close,
         PLAYER_CLOSE,
         1,
-        ssx3_ee::s06::f_002535f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_open_params!(
         fake_open_params_alloc,
         HOOK_ALLOC_FN,
         5,
-        ssx3_ee::s06::f_00253ad0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_open_params!(
         fake_open_params_file,
         AV_PLAYER_OPEN_FILE,
         7,
-        ssx3_ee::s13::f_003ade08__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_open_params!(
         fake_open_params_mem,
         AV_PLAYER_OPEN_MEM,
         5,
-        ssx3_ee::s13::f_003addc0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn open_params_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, p: u32) {
@@ -4310,57 +4398,65 @@ mod tests {
         };
     }
 
-    fake_callee3!(fake_link_send, A3_SEND, ssx3_ee::s14::f_003e6c80__generated);
+    fake_callee3!(
+        fake_link_send,
+        A3_SEND,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee3!(
         fake_util_create,
         A3_UTIL_CREATE,
-        ssx3_ee::s14::f_003e6e08__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_util_connect,
         A3_UTIL_CONNECT,
-        ssx3_ee::s14::f_003e6f40__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_link_destroy,
         A3_LINK_DESTROY,
-        ssx3_ee::s14::f_003e67f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_util_destroy,
         A3_UTIL_DESTROY,
-        ssx3_ee::s14::f_003e6e70__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_util_complete,
         A3_UTIL_COMPLETE,
-        ssx3_ee::s14::f_003e6fc8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_link_create,
         A3_LINK_CREATE,
-        ssx3_ee::s14::f_003e66f0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_link_status,
         A3_LINK_STATUS,
-        ssx3_ee::s14::f_003e6958__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_sprintf,
         A3_SPRINTF,
-        ssx3_ee::s15::f_00417828__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee3!(
         fake_vd_static,
         A3_VD_STATIC,
-        ssx3_ee::s06::f_00254e60__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee3!(fake_yield, A3_YIELD, ssx3_ee::s14::f_003e5398__generated);
+    fake_callee3!(
+        fake_yield,
+        A3_YIELD,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee3!(
         fake_service,
         A3_SERVICE,
-        ssx3_ee::s14::f_003e5928__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The packet script of `NetGameLinkRecv`: call `n` reads the 16-byte entry `n` at `PKT`

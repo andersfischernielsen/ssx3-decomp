@@ -5,7 +5,6 @@
 //! `EAThread_Yield`.
 
 use crate::call::{Callee, Flow, JOB_RA, Unwound, call_ptr};
-use ssx3_ee as ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::exec::Ctx;
@@ -17,15 +16,9 @@ pub(crate) const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
 /// The `cCrowdMan2d` and `cGameViewMan` constructors: the two
 /// direct (same-shard) calls of `cGame_load`.
-pub(crate) const CROWD_MAN_2D_CTOR: Callee = Callee {
-    addr: 0x0022_9180,
-    f: ee::s05::CrowdMan2d_ctor,
-};
+pub(crate) const CROWD_MAN_2D_CTOR: Callee = Callee { addr: 0x0022_9180 };
 
-pub(crate) const GAME_VIEW_MAN_CTOR: Callee = Callee {
-    addr: 0x0022_e3b8,
-    f: ee::s05::GameViewMan_ctor,
-};
+pub(crate) const GAME_VIEW_MAN_CTOR: Callee = Callee { addr: 0x0022_e3b8 };
 
 pub(crate) const LOAD_PROGRESS_BEGIN: u32 = 0x0031_7530;
 

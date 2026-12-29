@@ -326,7 +326,7 @@ fn answer(c: &mut Cpu, target: u32, lanes: usize, floats: usize) {
 /// The event hook of [`Mode::events`]. The loops of other functions are for their own rows, but
 /// for the loop heads that a [`check_folded`] names.
 fn loop_event(c: &mut Cpu) -> bool {
-    let function = |pc| ssx3_ee_rt::funcs::lookup(pc).map(|f| f as usize);
+    let function = |pc| ssx3_ee_rt::funcs::lookup(pc).map(|e| e.start);
     let in_folded = is_folded(c.pc);
     if active() && (in_folded || function(c.pc) == function(row().entry)) {
         let (n, effect) = with_script(|s| {
@@ -412,7 +412,7 @@ macro_rules! callees {
             produce(
                 c,
                 prev_cell($producer),
-                ssx3_ee::$pshard::$pgenerated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 $ptarget,
                 $frame,
                 $table,

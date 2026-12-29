@@ -1551,32 +1551,32 @@ mod tests {
     hashed_fake!(
         fake_get_bits,
         0x0040_72e8,
-        ssx3_ee::s15::f_004072e8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     hashed_fake!(
         fake_next_start_code,
         0x0040_7438,
-        ssx3_ee::s15::f_00407438__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     hashed_fake!(
         fake_slice_header_tail,
         0x0040_74b8,
-        ssx3_ee::s15::f_004074b8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     hashed_fake!(
         fake_ipu_from_dma_start,
         0x0040_8af8,
-        ssx3_ee::s15::f_00408af8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     hashed_fake!(
         fake_fetch_ref_blocks,
         0x0040_8988,
-        ssx3_ee::s15::f_00408988__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     hashed_fake!(
         fake_setup_pred_block,
         0x0040_4758,
-        ssx3_ee::s15::f_00404758__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn drop_slice_chain(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {

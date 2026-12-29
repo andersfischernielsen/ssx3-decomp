@@ -343,42 +343,42 @@ mod tests {
     gated!(
         fake_base_ctor,
         0x0034_fb90,
-        ssx3_ee::s11::f_0034fb90__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_springs_load,
         0x0035_3e80,
-        ssx3_ee::s11::f_00353e80__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_build_mesh,
         0x0034_66a0,
-        ssx3_ee::s11::f_003466a0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_update_verts,
         0x0034_75d8,
-        ssx3_ee::s11::f_003475d8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_world_obj_ctor,
         0x0034_fb00,
-        ssx3_ee::s11::f_0034fb00__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_springs_ctor,
         0x0035_3da8,
-        ssx3_ee::s11::f_00353da8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_springs_init,
         0x0035_3e08,
-        ssx3_ee::s11::f_00353e08__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_midpoints,
         0x0034_6d38,
-        ssx3_ee::s11::f_00346d38__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {

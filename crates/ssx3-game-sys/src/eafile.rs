@@ -6614,7 +6614,10 @@ mod tests {
             (1, 5),
             (1, 5),
         ];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dd310__generated, adapt_release_request);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_release_request
+        );
         fakes::boundary_mapped(
             typed,
             66,
@@ -6663,7 +6666,10 @@ mod tests {
             (b"X\0", b"x\0"),
             (b"Zebra\0", b"apple\0"),
         ];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e2490__generated, adapt_str_icmp);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_str_icmp
+        );
         fakes::boundary_mapped(
             typed,
             26,
@@ -6695,7 +6701,10 @@ mod tests {
     /// fields they land in are compared through RAM.
     #[test]
     fn queue_read_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dd648__generated, adapt_queue_read);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_queue_read
+        );
         fakes::boundary_mapped(
             typed,
             120,
@@ -6727,7 +6736,10 @@ mod tests {
     #[test]
     fn alloc_request_matches() {
         const SERIALS: [u32; 4] = [7, 0xf_fffe, 0xf_ffff, 0x10_0001];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003de670__generated, adapt_alloc_request);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_alloc_request
+        );
         fakes::boundary_mapped(
             typed,
             72,
@@ -6756,7 +6768,10 @@ mod tests {
     /// Branches: a file handle available or not (error 2, signal), the name copied either way.
     #[test]
     fn queue_open_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dd4e8__generated, adapt_queue_open);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_queue_open
+        );
         fakes::boundary_mapped(
             typed,
             16,
@@ -6781,7 +6796,10 @@ mod tests {
     /// failure with error 3 and the signal).
     #[test]
     fn queue_close_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dd5a0__generated, adapt_queue_close);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_queue_close
+        );
         fakes::boundary_mapped(
             typed,
             48,
@@ -6820,7 +6838,10 @@ mod tests {
     /// every handle used (the old body spun forever; the typed one halts).
     #[test]
     fn alloc_file_handle_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003de800__generated, adapt_alloc_file_handle);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_alloc_file_handle
+        );
         fakes::boundary_mapped(
             typed,
             12,
@@ -6964,7 +6985,7 @@ mod tests {
     /// Branches: started already (0), not (the allocator called with the sized request).
     #[test]
     fn startup_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dcbd8__generated, adapt_startup);
+        let (_, typed) = with_v0!(ssx3_game_base::difftest::fakes::deleted_body, adapt_startup);
         fakes::boundary_mapped(
             typed,
             12,
@@ -6988,7 +7009,7 @@ mod tests {
     /// enabled or not (the directory table's area after the handle slots).
     #[test]
     fn init_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dcc88__generated, adapt_init);
+        let (_, typed) = with_v0!(ssx3_game_base::difftest::fakes::deleted_body, adapt_init);
         fakes::boundary_mapped(
             typed,
             64,
@@ -7023,7 +7044,10 @@ mod tests {
 
     #[test]
     fn calc_mem_size_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dcd98__generated, adapt_calc_mem_size);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_calc_mem_size
+        );
         fakes::boundary_mapped(
             typed,
             48,
@@ -7072,7 +7096,7 @@ mod tests {
     #[test]
     fn get_request_status_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003dce90__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_get_request_status
         );
         fakes::boundary_mapped(
@@ -7087,7 +7111,7 @@ mod tests {
     #[test]
     fn get_request_result_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003dcf10__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_get_request_result
         );
         fakes::boundary_mapped(
@@ -7101,7 +7125,10 @@ mod tests {
 
     #[test]
     fn get_request_bytes_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dcf40__generated, adapt_get_request_bytes);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_get_request_bytes
+        );
         fakes::boundary_mapped(
             typed,
             12,
@@ -7189,7 +7216,10 @@ mod tests {
     #[test]
     fn cancel_request_matches() {
         const TYPES: [u32; 6] = [3, 10, 4, 2, 9, 0];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dd148__generated, adapt_cancel_request);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_cancel_request
+        );
         fakes::boundary_mapped(
             typed,
             36,
@@ -7220,7 +7250,10 @@ mod tests {
     /// rounds, and a handle that goes stale during a round (-3).
     #[test]
     fn wait_request_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dd1d8__generated, adapt_wait_request);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_wait_request
+        );
         fakes::boundary_mapped(
             typed,
             48,
@@ -7263,7 +7296,10 @@ mod tests {
     /// Branches: a file handle available or not (error 2, signal).
     #[test]
     fn queue_exists_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dd438__generated, adapt_queue_exists);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_queue_exists
+        );
         fakes::boundary_mapped(
             typed,
             16,
@@ -7284,7 +7320,10 @@ mod tests {
     /// Branches: a null file (error 6, signal) or a file.
     #[test]
     fn queue_write_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dd720__generated, adapt_queue_write);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_queue_write
+        );
         fakes::boundary_mapped(
             typed,
             16,
@@ -7305,7 +7344,10 @@ mod tests {
     /// Branches: a file (complete at once with its length) or a null file (error 6, signal).
     #[test]
     fn queue_get_size_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dd7e0__generated, adapt_queue_get_size);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_queue_get_size
+        );
         fakes::boundary_mapped(
             typed,
             16,
@@ -7323,7 +7365,10 @@ mod tests {
 
     #[test]
     fn queue_nop_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dd878__generated, adapt_queue_nop);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_queue_nop
+        );
         fakes::boundary_mapped(
             typed,
             8,
@@ -7510,7 +7555,7 @@ mod tests {
     #[test]
     fn call_with_priority_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003dddf0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_call_with_priority
         );
         fakes::boundary_mapped(
@@ -7581,7 +7626,10 @@ mod tests {
 
     #[test]
     fn get_root_path_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003ddf80__generated, adapt_get_root_path);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_get_root_path
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -7601,7 +7649,10 @@ mod tests {
     /// Close observes the size store and may overwrite it; the adapter must not store it again.
     #[test]
     fn parse_big_path_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003de4d0__generated, adapt_parse_big_path);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_parse_big_path
+        );
         fakes::boundary_mapped(
             typed,
             48,
@@ -7633,7 +7684,10 @@ mod tests {
     /// (cleared first); the use-disc word 0, 1 or all ones.
     #[test]
     fn get_settings_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003de928__generated, adapt_get_settings);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_get_settings
+        );
         fakes::boundary_mapped(
             typed,
             12,
@@ -7811,7 +7865,10 @@ mod tests {
                 (SET_NAMELEN, 0x20),
                 (SET_USE_DISC, 0x25),
             ];
-            let (_, typed) = with_v0!(ssx3_ee::s14::f_003de928__generated, adapt_get_settings);
+            let (_, typed) = with_v0!(
+                ssx3_game_base::difftest::fakes::deleted_body,
+                adapt_get_settings
+            );
             fakes::boundary_mapped(
                 typed,
                 CASES.len() as u32,
@@ -7858,7 +7915,10 @@ mod tests {
     /// or 0x30 bytes.
     #[test]
     fn set_settings_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003de9b8__generated, adapt_set_settings);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_set_settings
+        );
         fakes::boundary_mapped(
             typed,
             8,
@@ -7937,7 +7997,10 @@ mod tests {
     /// function is `EAFile_QueueRead`, so `t0` and `t1` (the job in the frame) are logged.
     #[test]
     fn transfer_chunked_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003deb50__generated, adapt_transfer_chunked);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_transfer_chunked
+        );
         fakes::boundary_mapped(
             typed,
             24,
@@ -7967,7 +8030,7 @@ mod tests {
     /// (both logged).
     #[test]
     fn read_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dec60__generated, adapt_read);
+        let (_, typed) = with_v0!(ssx3_game_base::difftest::fakes::deleted_body, adapt_read);
         fakes::boundary_mapped(
             typed,
             6,
@@ -8007,7 +8070,7 @@ mod tests {
     /// Branches: nothing queued (0 stored), status 1 (success) and others.
     #[test]
     fn open_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003debf0__generated, adapt_open);
+        let (_, typed) = with_v0!(ssx3_game_base::difftest::fakes::deleted_body, adapt_open);
         fakes::boundary_mapped(
             typed,
             12,
@@ -8020,7 +8083,10 @@ mod tests {
     /// As [`open_matches`], through the mount.
     #[test]
     fn mount_big_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003ded50__generated, adapt_mount_big);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_mount_big
+        );
         fakes::boundary_mapped(
             typed,
             12,
@@ -8117,8 +8183,11 @@ mod tests {
     /// the captured handle. Without a request, the queue callback's write must become zero.
     #[test]
     fn queued_status_output_alias_matches() {
-        let open = with_v0!(ssx3_ee::s14::f_003debf0__generated, adapt_open);
-        let mount = with_v0!(ssx3_ee::s14::f_003ded50__generated, adapt_mount_big);
+        let open = with_v0!(ssx3_game_base::difftest::fakes::deleted_body, adapt_open);
+        let mount = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_mount_big
+        );
         for ((_, typed), entry, queue) in [
             (open, 0x003d_ebf0, EA_FILE_QUEUE_OPEN),
             (mount, 0x003d_ed50, EA_FILE_QUEUE_MOUNT_BIG),
@@ -8162,7 +8231,7 @@ mod tests {
     /// Branches: nothing queued (0), released nothing (0), released something (1).
     #[test]
     fn close_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003deca0__generated, adapt_close);
+        let (_, typed) = with_v0!(ssx3_game_base::difftest::fakes::deleted_body, adapt_close);
         fakes::boundary_mapped(
             typed,
             9,
@@ -8174,7 +8243,10 @@ mod tests {
 
     #[test]
     fn unmount_big_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dedc0__generated, adapt_unmount_big);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_unmount_big
+        );
         fakes::boundary_mapped(
             typed,
             9,
@@ -8186,7 +8258,7 @@ mod tests {
 
     #[test]
     fn exists_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dee18__generated, adapt_exists);
+        let (_, typed) = with_v0!(ssx3_game_base::difftest::fakes::deleted_body, adapt_exists);
         fakes::boundary_mapped(
             typed,
             9,
@@ -8199,7 +8271,10 @@ mod tests {
     /// Branches: nothing queued (0), the released size returned as it is (0, 7, -1).
     #[test]
     fn get_size_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003decf8__generated, adapt_get_size);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_get_size
+        );
         fakes::boundary_mapped(
             typed,
             9,
@@ -8213,7 +8288,10 @@ mod tests {
 
     #[test]
     fn exists_default_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1700__generated, adapt_exists_default);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_exists_default
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -8232,7 +8310,7 @@ mod tests {
     #[test]
     fn get_file_size_worker_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e1728__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_get_file_size_worker
         );
         fakes::boundary_mapped(
@@ -8256,7 +8334,10 @@ mod tests {
     /// The request in the frame (path, flag 1) and the worker passed to the priority call.
     #[test]
     fn get_file_size_ex_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1798__generated, adapt_get_file_size_ex);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_get_file_size_ex
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -8272,7 +8353,10 @@ mod tests {
 
     #[test]
     fn get_file_size_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e17d8__generated, adapt_get_file_size);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_get_file_size
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -8293,7 +8377,10 @@ mod tests {
     /// the first's (the operation run on that archive at once, the request returned).
     #[test]
     fn queue_mount_big_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003ddac0__generated, adapt_queue_mount_big);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_queue_mount_big
+        );
         fakes::boundary_mapped(
             typed,
             12,
@@ -8344,7 +8431,10 @@ mod tests {
     /// 5, the null record read at 0).
     #[test]
     fn queue_unmount_big_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003ddc30__generated, adapt_queue_unmount_big);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_queue_unmount_big
+        );
         fakes::boundary_mapped(
             typed,
             24,
@@ -8515,7 +8605,10 @@ mod tests {
     /// stores in the frame is the one sized, read and closed (at priority - 1).
     #[test]
     fn load_file_worker_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1810__generated, adapt_load_file_worker);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_load_file_worker
+        );
         fakes::boundary_mapped(
             typed,
             6,
@@ -8541,7 +8634,7 @@ mod tests {
     #[test]
     fn load_file_get_size_worker_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e1948__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_load_file_get_size_worker
         );
         fakes::boundary_mapped(
@@ -8572,7 +8665,10 @@ mod tests {
     /// which comes back or not.
     #[test]
     fn load_file_ex_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e18c8__generated, adapt_load_file_ex);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_load_file_ex
+        );
         let setup = |c: &mut Cpu, seed: u32| {
             let mut r = base_w3(c, seed, 0x3e18c8, 0x003e_18c8);
             c.bus.write32(OPT_SYNC_PRIORITY, r.next_u32());
@@ -8585,7 +8681,10 @@ mod tests {
 
     #[test]
     fn load_file_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1908__generated, adapt_load_file);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_load_file
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -8624,7 +8723,7 @@ mod tests {
     #[test]
     fn load_file_get_size_ex_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e1a10__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_load_file_get_size_ex
         );
         fakes::boundary_mapped(
@@ -8639,7 +8738,7 @@ mod tests {
     #[test]
     fn load_file_get_size_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e1a70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_load_file_get_size
         );
         fakes::boundary_mapped(
@@ -8681,7 +8780,7 @@ mod tests {
     fn load_file_into_worker_matches() {
         const LIMITS: [u32; 4] = [0, 0xffff_ff00, 0x100, 0x7fff_0000];
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e1ad0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_load_file_into_worker
         );
         fakes::boundary_mapped(
@@ -8704,7 +8803,10 @@ mod tests {
 
     #[test]
     fn load_file_into_ex_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1b68__generated, adapt_load_file_into_ex);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_load_file_into_ex
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -8722,7 +8824,10 @@ mod tests {
 
     #[test]
     fn load_file_into_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1bb8__generated, adapt_load_file_into);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_load_file_into
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -8749,7 +8854,10 @@ mod tests {
     #[test]
     fn load_files_worker_matches() {
         const SCRIPTS: [&[u32]; 3] = [&[BUF_A, BUF_B], &[BUF_A, 0, BUF_B], &[BUF_A, BUF_B, 0]];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1c00__generated, adapt_load_files_worker);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_load_files_worker
+        );
         fakes::boundary_mapped(
             typed,
             18,
@@ -8787,7 +8895,10 @@ mod tests {
 
     #[test]
     fn load_files_ex_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1c98__generated, adapt_load_files_ex);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_load_files_ex
+        );
         fakes::boundary_mapped(
             typed,
             6,
@@ -8799,7 +8910,10 @@ mod tests {
 
     #[test]
     fn load_files_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1d00__generated, adapt_load_files);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_load_files
+        );
         fakes::boundary_mapped(
             typed,
             6,
@@ -8829,7 +8943,7 @@ mod tests {
             (1, BUF_A, 1, 0x2000, 0),
         ];
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e1d68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_load_big_header_worker
         );
         fakes::boundary_mapped(
@@ -8856,7 +8970,7 @@ mod tests {
     #[test]
     fn load_big_header_ex_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e1ec8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_load_big_header_ex
         );
         fakes::boundary_mapped(
@@ -8875,7 +8989,10 @@ mod tests {
 
     #[test]
     fn load_big_header_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1f08__generated, adapt_load_big_header);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_load_big_header
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -8896,7 +9013,10 @@ mod tests {
     /// succeeding (the size read from the buffer in the frame).
     #[test]
     fn get_unpacked_size_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e2130__generated, adapt_get_unpacked_size);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_get_unpacked_size
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -8913,7 +9033,7 @@ mod tests {
     #[test]
     fn read_unpacked_size_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e2168__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_read_unpacked_size
         );
         fakes::boundary_mapped(
@@ -8947,7 +9067,10 @@ mod tests {
             (BUF_A, 0x200, 0x400, &[BUF_A, BUF_B], 0),
             (BUF_A, 0x200, 0x400, &[BUF_A, BUF_B], 1),
         ];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e2190__generated, adapt_load_decompressed);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_load_decompressed
+        );
         fakes::boundary_mapped(
             typed,
             7,
@@ -8990,7 +9113,7 @@ mod tests {
             (BUF_A, 0x200, 0x400, &[BUF_B], 1, 0x400),
         ];
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e2310__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_load_decompressed_into
         );
         fakes::boundary_mapped(
@@ -9018,7 +9141,7 @@ mod tests {
     #[test]
     fn load_decompressed_thunk_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e22f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_load_decompressed_thunk
         );
         fakes::boundary_mapped(
@@ -9037,7 +9160,7 @@ mod tests {
     #[test]
     fn load_decompressed_into_thunk_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e2470__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_load_decompressed_into_thunk
         );
         fakes::boundary_mapped(
@@ -9145,7 +9268,10 @@ mod tests {
     /// with 1; the result is 0.
     #[test]
     fn platform_write_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e3478__generated, adapt_platform_write);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_platform_write
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -9217,7 +9343,10 @@ mod tests {
             0x0300_0001,
             0xff00_0001,
         ];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e3538__generated, adapt_platform_get_lsn);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_platform_get_lsn
+        );
         fakes::boundary_mapped(
             typed,
             6,
@@ -9278,7 +9407,10 @@ mod tests {
     #[test]
     fn hash_name_matches() {
         const LENS: [u32; 8] = [0, 1, 2, 5, 9, 16, 3, 7];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e36f8__generated, adapt_hash_name);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_hash_name
+        );
         fakes::boundary_mapped(
             typed,
             8,
@@ -9306,7 +9438,7 @@ mod tests {
         const NAMELENS: [u32; 3] = [0x20, 0, 0xffff_fff0];
         const COUNTS: [u32; 4] = [0, 1, 3, 0xffff_ffff];
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e39a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_cd_build_hash_table
         );
         fakes::boundary_mapped(
@@ -9343,7 +9475,10 @@ mod tests {
     #[test]
     fn cd_remount_matches() {
         const FLAGS: [u32; 5] = [6, 7, 2, 0xf, 0];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e4000__generated, adapt_cd_remount);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_cd_remount
+        );
         fakes::boundary_mapped(
             typed,
             5,
@@ -9397,7 +9532,10 @@ mod tests {
     /// wrapped-zero stride and whole-register null checks. Output may alias the input/settings.
     #[test]
     fn cd_lookup_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e4508__generated, adapt_cd_lookup);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_cd_lookup
+        );
         fakes::boundary_mapped(
             typed,
             42,
@@ -9452,7 +9590,10 @@ mod tests {
     /// name length setting plus 12).
     #[test]
     fn cd_get_entry_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e48d8__generated, adapt_cd_get_entry);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_cd_get_entry
+        );
         fakes::boundary_mapped(
             typed,
             24,
@@ -9631,8 +9772,8 @@ mod tests {
             return fakes::fall_back(c, fakes::prev_cell(gated_result::<A>));
         }
         match A {
-            EA_FILE_CD_LOOKUP => ssx3_ee::s14::f_003e4508__generated(c),
-            EA_FILE_PARSE_BIG_PATH => ssx3_ee::s14::f_003de4d0__generated(c),
+            EA_FILE_CD_LOOKUP => ssx3_game_base::difftest::fakes::deleted_body(c),
+            EA_FILE_PARSE_BIG_PATH => ssx3_game_base::difftest::fakes::deleted_body(c),
             _ => fake_result_call(c, A),
         }
     }
@@ -9758,7 +9899,10 @@ mod tests {
     /// when the stride wraps to zero, and a non-null whole-register result with a zero low word.
     #[test]
     fn cd_find_entry_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e4968__generated, adapt_cd_find_entry);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_cd_find_entry
+        );
         fakes::boundary_mapped(
             typed,
             42,
@@ -9774,7 +9918,10 @@ mod tests {
     /// nonzero returns; a handle changed by the size call, and a sign-extended size result.
     #[test]
     fn path_exists_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s10::f_00317f38__generated, adapt_path_exists);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_path_exists
+        );
         fakes::boundary_mapped(
             typed,
             32,
@@ -9787,7 +9934,7 @@ mod tests {
     #[test]
     fn get_path_size_checked_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s10::f_00317f60__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_get_path_size_checked
         );
         fakes::boundary_mapped(
@@ -9801,7 +9948,10 @@ mod tests {
 
     #[test]
     fn get_path_size_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s10::f_00317f98__generated, adapt_get_path_size);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_get_path_size
+        );
         fakes::boundary_mapped(
             typed,
             32,
@@ -9845,7 +9995,7 @@ mod tests {
     /// The chunked transfer called with the caller's arguments (the priority in `t0`).
     #[test]
     fn write_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003dec80__generated, adapt_write);
+        let (_, typed) = with_v0!(ssx3_game_base::difftest::fakes::deleted_body, adapt_write);
         fakes::boundary_mapped(
             typed,
             4,
@@ -9871,7 +10021,10 @@ mod tests {
         const ERRORS: [&[u32]; 3] = [&[0], &[1, 0], &[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0]];
         const READS: [&[u32]; 2] = [&[1], &[0, 0, 1]];
         const SYNCS: [&[u32]; 2] = [&[0], &[1, 0]];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e3618__generated, adapt_cd_reset);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_cd_reset
+        );
         fakes::boundary_mapped(
             typed,
             12,
@@ -9966,7 +10119,10 @@ mod tests {
             (0, 0),
             (0x8000_0000, 0x7fff_ffff),
         ];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e3968__generated, adapt_cd_compare_hash);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_cd_compare_hash
+        );
         fakes::boundary_mapped(
             typed,
             6,
@@ -10042,7 +10198,10 @@ mod tests {
     /// buffer advancing) and negative; the open refused (0, nothing else called) or not.
     #[test]
     fn host_write_file_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e1f48__generated, adapt_host_write_file);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_host_write_file
+        );
         fakes::boundary_mapped(
             typed,
             24,
@@ -10057,7 +10216,7 @@ mod tests {
     #[test]
     fn host_write_file_checked_matches() {
         let (_, typed) = with_v0!(
-            ssx3_ee::s14::f_003e2030__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             adapt_host_write_file_checked
         );
         fakes::boundary_mapped(
@@ -10112,7 +10271,10 @@ mod tests {
     /// the others store -1) and extra high bits; other devices (0, 3).
     #[test]
     fn platform_open_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e3208__generated, adapt_platform_open);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_platform_open
+        );
         fakes::boundary_mapped(
             typed,
             20,
@@ -10154,7 +10316,10 @@ mod tests {
             0xff00_0009,
         ];
         const HOST: [u32; 6] = [9, 4, 9, 9, 9, 9];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e32f8__generated, adapt_platform_close);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_platform_close
+        );
         fakes::boundary_mapped(
             typed,
             6,
@@ -10172,7 +10337,10 @@ mod tests {
     #[test]
     fn platform_get_size_matches() {
         const HANDLES: [u32; 4] = [0x0100_0003, 0x0200_0004, 0x0000_0005, 0x0300_0006];
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e34e8__generated, adapt_platform_get_size);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_platform_get_size
+        );
         fakes::boundary_mapped(
             typed,
             4,
@@ -10192,7 +10360,10 @@ mod tests {
     /// with failure).
     #[test]
     fn host_read_service_matches() {
-        let (_, typed) = with_v0!(ssx3_ee::s14::f_003e33b0__generated, adapt_host_read_service);
+        let (_, typed) = with_v0!(
+            ssx3_game_base::difftest::fakes::deleted_body,
+            adapt_host_read_service
+        );
         fakes::boundary_mapped(
             typed,
             7,

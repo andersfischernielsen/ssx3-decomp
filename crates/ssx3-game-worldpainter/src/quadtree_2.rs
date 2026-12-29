@@ -1549,7 +1549,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
@@ -1643,32 +1642,32 @@ mod tests {
     gated_fake!(
         fake_memset,
         SLOT_MEMSET,
-        ssx3_ee::s14::f_003e6448__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_strcpy,
         SLOT_STRCPY,
-        ssx3_ee::s15::f_004166f4__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_set_state,
         SLOT_SET_STATE,
-        ssx3_ee::s08::f_002c48c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_ustr_from_ascii,
         SLOT_USTR_FROM_ASCII,
-        ssx3_ee::s08::f_002c2540__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_clear_dir_cache,
         SLOT_CLEAR_DIR_CACHE,
-        ssx3_ee::s08::f_002c5278__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_clear_dir_entry,
         SLOT_CLEAR_DIR_ENTRY,
-        ssx3_ee::s08::f_002c52d8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fn fake_mc_sync(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
@@ -1686,55 +1685,63 @@ mod tests {
     gated_fake!(
         fake_mc_open,
         SLOT_MC_OPEN,
-        ssx3_ee::s15::f_00409d10__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_mc_close,
         SLOT_MC_CLOSE,
-        ssx3_ee::s15::f_00409e70__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_mc_seek,
         SLOT_MC_SEEK,
-        ssx3_ee::s15::f_00409f28__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_mc_flush,
         SLOT_MC_FLUSH,
-        ssx3_ee::s15::f_0040ab80__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_mc_read,
         SLOT_MC_READ,
-        ssx3_ee::s15::f_0040a090__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_mc_write,
         SLOT_MC_WRITE,
-        ssx3_ee::s15::f_0040a1a8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_mc_mkdir,
         SLOT_MC_MKDIR,
-        ssx3_ee::s15::f_00409e38__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_mc_delete,
         SLOT_MC_DELETE,
-        ssx3_ee::s15::f_0040aa68__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_mem_free,
         SLOT_MEM_FREE,
-        ssx3_ee::s06::f_002523a8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_delete,
         SLOT_DELETE,
-        ssx3_ee::s10::f_00317e50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    gated_fake!(fake_v20, SLOT_V20, ssx3_ee::s08::f_002c5168__generated);
-    gated_fake!(fake_v22, SLOT_V22, ssx3_ee::s08::f_002c5300__generated);
+    gated_fake!(
+        fake_v20,
+        SLOT_V20,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    gated_fake!(
+        fake_v22,
+        SLOT_V22,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn fake_strlen(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
@@ -3571,21 +3578,21 @@ mod tests {
         if !sn_on(c) {
             return fall_back(c, prev_cell(sn_from_ascii));
         }
-        fakes::fold(c, ssx3_ee::s08::f_002c2540__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn sn_sprintf(c: &mut Cpu) {
         if !sn_on(c) {
             return fall_back(c, prev_cell(sn_sprintf));
         }
-        fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn sn_hash(c: &mut Cpu) {
         if !sn_on(c) {
             return fall_back(c, prev_cell(sn_hash));
         }
-        fakes::fold(c, ssx3_ee::s10::f_00317670__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     /// The interface's string lookup (vtable slot 4): answers the fixture's template pointer

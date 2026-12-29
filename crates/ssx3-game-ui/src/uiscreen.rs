@@ -1453,95 +1453,143 @@ mod tests {
         };
     }
 
-    fake_zero!(fake_ea_mem_free, ssx3_ee::s10::f_00317e98__generated);
-    fake_zero!(fake_builtin_delete, ssx3_ee::s10::f_00317e50__generated);
+    fake_zero!(
+        fake_ea_mem_free,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_builtin_delete,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_word!(
         fake_operator_new_named,
         RET_NEWOBJ,
-        ssx3_ee::s10::f_00317e30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_ui_list_delete_all, ssx3_ee::s13::f_00397948__generated);
+    fake_zero!(
+        fake_ui_list_delete_all,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_zero!(
         fake_ui_list_node_dtor_body,
-        ssx3_ee::s13::f_003a4868__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_ui_list_push_back, ssx3_ee::s13::f_00397910__generated);
-    fake_zero!(fake_ui_object_dtor, ssx3_ee::s13::f_0039fc48__generated);
+    fake_zero!(
+        fake_ui_list_push_back,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_ui_object_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_word!(
         fake_eac_get_unpacked_size,
         RET_SIZE,
-        ssx3_ee::s13::f_003b4818__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_eac_unpack, ssx3_ee::s13::f_003b47f8__generated);
+    fake_zero!(
+        fake_eac_unpack,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_zero!(
         fake_ui_screen_start_thread,
-        ssx3_ee::s13::f_0039c870__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_word!(
         fake_ui_screen_find_object,
         RET_FIND_OBJECT,
-        ssx3_ee::s13::f_0039d860__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_word!(
         fake_ui_anim_set_create_anim,
         RET_CREATE_ANIM,
-        ssx3_ee::s13::f_00397140__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_ui_anim_set_play_mode,
-        ssx3_ee::s13::f_00397468__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_ui_object_set_anim, ssx3_ee::s13::f_0039fcc8__generated);
+    fake_zero!(
+        fake_ui_object_set_anim,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_zero!(
         fake_ui_object_clear_anim,
-        ssx3_ee::s13::f_0039fd38__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_c_ui_group_set_focus,
-        ssx3_ee::s13::f_00398638__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_c_ui_group_update_anim,
-        ssx3_ee::s13::f_00398910__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_ui_object_load, ssx3_ee::s13::f_0039fe00__generated);
+    fake_zero!(
+        fake_ui_object_load,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_word!(
         fake_ui_screen_find_keyframe,
         RET_FIND_KEYFRAME,
-        ssx3_ee::s13::f_0039c728__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_word!(
         fake_ui_screen_get_primary_thread,
         RET_GET_PRIMARY,
-        ssx3_ee::s13::f_0039c7c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_ui_screen_run_thread_frame,
-        ssx3_ee::s13::f_0039c978__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_cmd_stop_thread, ssx3_ee::s13::f_0039cbc8__generated);
-    fake_zero!(fake_cmd_goto_label, ssx3_ee::s13::f_0039cbe0__generated);
-    fake_zero!(fake_cmd_start_thread, ssx3_ee::s13::f_0039cc38__generated);
-    fake_zero!(fake_cmd_play_anim, ssx3_ee::s13::f_0039cca8__generated);
+    fake_zero!(
+        fake_cmd_stop_thread,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_goto_label,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_start_thread,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_play_anim,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_zero!(
         fake_cmd_set_object_param,
-        ssx3_ee::s13::f_0039cd30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_zero!(fake_cmd_thread_nop_a, ssx3_ee::s13::f_0039cd90__generated);
-    fake_zero!(fake_cmd_send_event, ssx3_ee::s13::f_0039cda0__generated);
-    fake_zero!(fake_cmd_thread_nop_b, ssx3_ee::s13::f_0039cd98__generated);
-    fake_zero!(fake_cmd_thread_nop_c, ssx3_ee::s13::f_0039ce90__generated);
+    fake_zero!(
+        fake_cmd_thread_nop_a,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_send_event,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_thread_nop_b,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_zero!(
+        fake_cmd_thread_nop_c,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_zero!(
         fake_cmd_end_transition_out,
-        ssx3_ee::s13::f_0039ce98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_cmd_end_transition_in,
-        ssx3_ee::s13::f_0039ce20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_zero!(
         fake_cmd_begin_transition_out,
-        ssx3_ee::s13::f_0039ce48__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {

@@ -303,7 +303,7 @@ mod tests {
     fake!(
         fake_show,
         PREV_SHOW,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SHOW, 2);
             let row = c.bus.read32(ROW);
@@ -338,7 +338,7 @@ mod tests {
     fake!(
         fake_song_title,
         PREV_SONG_TITLE,
-        ee::s03::f_00198a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, GET_SONG_TITLE, 2);
             c.g[V0][0] = 0x1234_5678_0000_0000 | TITLE as u64 | (args[1] & 0x3f);
@@ -355,7 +355,7 @@ mod tests {
     fake!(
         fake_set_string,
         PREV_SET_STRING,
-        ee::s13::f_003a0c50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SET_STRING, 2);
             c.bus.write32(args[0] as u32 + 0x78, u32::MAX);
@@ -372,7 +372,7 @@ mod tests {
     fake!(
         fake_audio,
         PREV_AUDIO,
-        ee::s07::f_0028b180__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, AUDIO_GET, 0);
             let n = c.bus.read32(AUDIO_CALLS);
@@ -388,7 +388,7 @@ mod tests {
     fake!(
         fake_music_title,
         PREV_MUSIC_TITLE,
-        ee::s08::f_002b40f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, MUSIC_SONG_TITLE, 2);
             c.g[V0][0] = c.bus.read64(TITLE_ANSWER);
@@ -398,7 +398,7 @@ mod tests {
     fake!(
         fake_music_artist,
         PREV_MUSIC_ARTIST,
-        ee::s08::f_002b4120__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, MUSIC_SONG_ARTIST, 2);
             c.g[V0][0] = c.bus.read64(ARTIST_ANSWER);
@@ -411,7 +411,7 @@ mod tests {
     fake!(
         fake_strlen,
         PREV_STRLEN,
-        ee::s15::f_00416810__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, STRLEN, 1);
             let text = args[0] as u32;
@@ -434,7 +434,7 @@ mod tests {
     fake!(
         fake_hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, HASH, 1);
             c.g[V0][0] = 0x1234_5678_8123_4000 ^ args[0];
@@ -454,7 +454,7 @@ mod tests {
     fake!(
         fake_lookup,
         PREV_LOOKUP,
-        ee::s02::f_00195eb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, LOOKUP, 2);
             c.g[V0][0] = wide(
@@ -471,7 +471,7 @@ mod tests {
     fake!(
         fake_wide_length,
         PREV_WIDE_LENGTH,
-        ee::s14::f_003dbca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, WIDE_LENGTH, 1);
             assert!([WIDE_FORMAT, OTHER_WIDE_FORMAT].contains(&(args[0] as u32)));
@@ -486,7 +486,7 @@ mod tests {
     fake!(
         fake_allocate,
         PREV_ALLOCATE,
-        ee::s10::f_00317e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, ALLOCATE, 4);
             let n = c.bus.read32(ALLOCATION_CALLS);
@@ -499,7 +499,7 @@ mod tests {
     fake!(
         fake_format,
         PREV_FORMAT,
-        ee::s08::f_002c26d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, FORMAT, 8);
             let output = args[0] as u32;
@@ -519,7 +519,7 @@ mod tests {
     fake!(
         fake_set_wide,
         PREV_SET_WIDE,
-        ee::s13::f_003a0e90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SET_WIDE_STRING, 2);
             let widget = args[0] as u32;
@@ -532,7 +532,7 @@ mod tests {
     fake!(
         fake_free,
         PREV_FREE,
-        ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FREE, 1);
             if c.bus.read32(FLAGS) & MUTATE_PLAYING != 0 {

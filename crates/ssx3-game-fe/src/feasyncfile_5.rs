@@ -3553,7 +3553,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
 
     // This module's private data range, gate word and magic (assignments.json, writer 5).
@@ -4475,12 +4474,12 @@ mod tests {
 
     /// The old copy of the lobby's name into the state, which the typed side does natively.
     fn fold_name_copy(c: &mut Cpu) {
-        fakes::fold(c, ee::s15::f_004166f4__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn real_sprintf(c: &mut Cpu) {
         c.bus.write32(IN_LIBC, 1);
-        fakes::fold(c, ee::s15::f_00417828__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         c.bus.write32(IN_LIBC, 0);
     }
 
@@ -4492,17 +4491,23 @@ mod tests {
         let real = c.bus.read32(REAL_TEXT) != 0;
         let libc = c.bus.read32(IN_LIBC) != 0;
         match target {
-            ALLOCATE_TEXT if !real => Some(ee::s10::f_00317e30__generated),
-            FREE_TEXT_OBJECT if !real => Some(ee::s13::f_003a0b38__generated),
-            COUNT_TEXT_LINES if !real => Some(ee::s13::f_003a0b90__generated),
+            ALLOCATE_TEXT if !real => Some(ssx3_game_base::difftest::fakes::deleted_body),
+            FREE_TEXT_OBJECT if !real => Some(ssx3_game_base::difftest::fakes::deleted_body),
+            COUNT_TEXT_LINES if !real => Some(ssx3_game_base::difftest::fakes::deleted_body),
             SPRINTF if real => Some(real_sprintf),
-            SET_STRING if real && private_stack(a1) => Some(ee::s13::f_003a0c50__generated),
+            SET_STRING if real && private_stack(a1) => {
+                Some(ssx3_game_base::difftest::fakes::deleted_body)
+            }
             0x0041_65a8 if real && (libc || private_stack(a0)) => {
-                Some(ee::s15::f_004165a8__generated)
+                Some(ssx3_game_base::difftest::fakes::deleted_body)
             }
             STRCPY if a0 as u32 == THIS + chat::NAME => Some(fold_name_copy),
-            STRCPY if real && (libc || private_stack(a0)) => Some(ee::s15::f_004166f4__generated),
-            STRLEN if real && (libc || private_stack(a0)) => Some(ee::s15::f_00416810__generated),
+            STRCPY if real && (libc || private_stack(a0)) => {
+                Some(ssx3_game_base::difftest::fakes::deleted_body)
+            }
+            STRLEN if real && (libc || private_stack(a0)) => {
+                Some(ssx3_game_base::difftest::fakes::deleted_body)
+            }
             _ => None,
         }
     }
@@ -5082,7 +5087,7 @@ mod tests {
     boundary_test!(
         challenge_popup_ctor_boundary,
         0x001a_fe08,
-        ee::s03::f_001afe08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_ctor_a,
         48,
         result
@@ -5090,49 +5095,49 @@ mod tests {
     boundary_test!(
         challenge_popup_init_boundary,
         0x001a_fe68,
-        ee::s03::f_001afe68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_init_a,
         2900
     );
     boundary_test!(
         challenge_popup_v32_boundary,
         0x001b_00b8,
-        ee::s03::f_001b00b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_v32_a,
         48
     );
     boundary_test!(
         challenge_popup_update_boundary,
         0x001b_0130,
-        ee::s03::f_001b0130__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_update_a,
         48
     );
     boundary_test!(
         challenge_popup_on_widget_action_boundary,
         0x001b_0538,
-        ee::s03::f_001b0538__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_on_widget_action_a,
         96
     );
     boundary_test!(
         challenge_popup_on_child_event_boundary,
         0x001b_05e0,
-        ee::s03::f_001b05e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_on_child_event_a,
         48
     );
     boundary_test!(
         challenge_popup_v33_boundary,
         0x001b_0628,
-        ee::s03::f_001b0628__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_v33_a,
         48
     );
     boundary_test!(
         challenge_popup_transition_in_boundary,
         0x001b_0670,
-        ee::s03::f_001b0670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_transition_in_a,
         48,
         result
@@ -5140,7 +5145,7 @@ mod tests {
     boundary_test!(
         challenge_popup_on_widget_notify_boundary,
         0x001b_06e0,
-        ee::s03::f_001b06e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_on_widget_notify_a,
         48,
         pure
@@ -5148,7 +5153,7 @@ mod tests {
     boundary_test!(
         challenge_popup_v31_boundary,
         0x001b_0708,
-        ee::s03::f_001b0708__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_v31_a,
         3900,
         result
@@ -5156,28 +5161,28 @@ mod tests {
     boundary_test!(
         challenge_popup_show_waiting_boundary,
         0x001b_0c08,
-        ee::s03::f_001b0c08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_show_waiting_a,
         48
     );
     boundary_test!(
         challenge_popup_show_accept_decline_boundary,
         0x001b_0d30,
-        ee::s03::f_001b0d30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_show_accept_decline_a,
         48
     );
     boundary_test!(
         challenge_popup_accept_boundary,
         0x001b_0e10,
-        ee::s03::f_001b0e10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         challenge_popup_accept_a,
         48
     );
     boundary_test!(
         chat_room_ctor_boundary,
         0x001b_1f88,
-        ee::s03::f_001b1f88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_ctor_a,
         48,
         result
@@ -5197,21 +5202,21 @@ mod tests {
     boundary_test!(
         chat_room_dtor_boundary,
         0x001b_2048,
-        ee::s03::f_001b2048__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_dtor_a,
         48
     );
     boundary_test!(
         chat_room_init_boundary,
         0x001b_2070,
-        ee::s03::f_001b2070__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_init_a,
         96
     );
     boundary_test!(
         chat_room_v32_boundary,
         0x001b_22a0,
-        ee::s03::f_001b22a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_v32_a,
         48
     );
@@ -5226,14 +5231,14 @@ mod tests {
     boundary_test!(
         chat_room_v25_boundary,
         0x001b_2da0,
-        ee::s03::f_001b2da0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_v25_a,
         48
     );
     boundary_test!(
         chat_room_on_widget_created_boundary,
         0x001b_2eb8,
-        ee::s03::f_001b2eb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_on_widget_created_a,
         96,
         mapped
@@ -5241,7 +5246,7 @@ mod tests {
     boundary_test!(
         chat_room_on_widget_action_boundary,
         0x001b_31a0,
-        ee::s03::f_001b31a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_on_widget_action_a,
         3900,
         mapped
@@ -5249,14 +5254,14 @@ mod tests {
     boundary_test!(
         chat_room_on_keyboard_done_boundary,
         0x001b_33d8,
-        ee::s03::f_001b33d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_on_keyboard_done_a,
         48
     );
     boundary_test!(
         chat_room_transition_in_boundary,
         0x001b_3490,
-        ee::s03::f_001b3490__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_transition_in_a,
         48,
         result
@@ -5264,14 +5269,14 @@ mod tests {
     boundary_test!(
         chat_room_on_activate_boundary,
         0x001b_3528,
-        ee::s03::f_001b3528__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_on_activate_a,
         48
     );
     boundary_test!(
         chat_room_on_widget_notify_boundary,
         0x001b_3568,
-        ee::s03::f_001b3568__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_on_widget_notify_a,
         48,
         result
@@ -5279,28 +5284,28 @@ mod tests {
     boundary_test!(
         chat_room_on_go_to_char_select_boundary,
         0x001b_3760,
-        ee::s03::f_001b3760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_on_go_to_char_select_a,
         48
     );
     boundary_test!(
         chat_room_on_go_to_char_select_2_boundary,
         0x001b_37d8,
-        ee::s03::f_001b37d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_on_go_to_char_select_2_a,
         48
     );
     boundary_test!(
         chat_room_on_child_event_boundary,
         0x001b_3850,
-        ee::s03::f_001b3850__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_on_child_event_a,
         48
     );
     boundary_test!(
         chat_room_handle_input_boundary,
         0x001b_38d0,
-        ee::s03::f_001b38d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_handle_input_a,
         48,
         result
@@ -5308,77 +5313,77 @@ mod tests {
     boundary_test!(
         chat_room_select_player_by_name_boundary,
         0x001b_3978,
-        ee::s03::f_001b3978__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_select_player_by_name_a,
         48
     );
     boundary_test!(
         online_main_menu_init_boundary,
         0x001b_fbf8,
-        ee::s03::f_001bfbf8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_init_a,
         48
     );
     boundary_test!(
         online_main_menu_update_boundary,
         0x001b_fca0,
-        ee::s03::f_001bfca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_update_a,
         48
     );
     boundary_test!(
         online_main_menu_on_widget_created_boundary,
         0x001b_fcc0,
-        ee::s03::f_001bfcc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_on_widget_created_a,
         48
     );
     boundary_test!(
         online_main_menu_v25_boundary,
         0x001b_fd98,
-        ee::s03::f_001bfd98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_v25_a,
         48
     );
     boundary_test!(
         online_main_menu_on_widget_action_boundary,
         0x001b_fe70,
-        ee::s03::f_001bfe70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_on_widget_action_a,
         96
     );
     boundary_test!(
         online_main_menu_on_leave_popup_event_boundary,
         0x001c_0138,
-        ee::s03::f_001c0138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_on_leave_popup_event_a,
         48
     );
     boundary_test!(
         online_main_menu_on_child_event_ignore_confirm_boundary,
         0x001c_0218,
-        ee::s03::f_001c0218__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_on_child_event_ignore_confirm_a,
         48
     );
     boundary_test!(
         online_main_menu_on_disconnect_popup_event_boundary,
         0x001c_0240,
-        ee::s03::f_001c0240__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_on_disconnect_popup_event_a,
         48
     );
     boundary_test!(
         online_main_menu_on_child_event_boundary,
         0x001c_02f8,
-        ee::s03::f_001c02f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_on_child_event_a,
         48
     );
     boundary_test!(
         online_main_menu_v31_boundary,
         0x001c_0358,
-        ee::s03::f_001c0358__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_v31_a,
         96,
         result
@@ -5386,7 +5391,7 @@ mod tests {
     boundary_test!(
         quick_play_popup_ctor_boundary,
         0x001c_0f40,
-        ee::s03::f_001c0f40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_ctor_a,
         48,
         result
@@ -5394,7 +5399,7 @@ mod tests {
     boundary_test!(
         quick_play_popup_init_boundary,
         0x001c_0fc0,
-        ee::s03::f_001c0fc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_init_a,
         48
     );
@@ -5434,21 +5439,21 @@ mod tests {
     boundary_test!(
         quick_play_popup_on_widget_created_boundary,
         0x001c_1080,
-        ee::s03::f_001c1080__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_on_widget_created_a,
         96
     );
     boundary_test!(
         quick_play_popup_set_options_hint_visible_boundary,
         0x001c_13e0,
-        ee::s03::f_001c13e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_set_options_hint_visible_a,
         48
     );
     boundary_test!(
         quick_play_popup_v25_boundary,
         0x001c_1488,
-        ee::s03::f_001c1488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_v25_a,
         48
     );
@@ -5463,7 +5468,7 @@ mod tests {
     boundary_test!(
         quick_play_popup_v21_boundary,
         0x001c_17d8,
-        ee::s03::f_001c17d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_v21_a,
         48,
         pure
@@ -5471,7 +5476,7 @@ mod tests {
     boundary_test!(
         quick_play_popup_on_widget_notify_boundary,
         0x001c_17e0,
-        ee::s03::f_001c17e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_on_widget_notify_a,
         48,
         pure
@@ -5479,14 +5484,14 @@ mod tests {
     boundary_test!(
         quick_play_popup_set_options_enabled_boundary,
         0x001c_17f8,
-        ee::s03::f_001c17f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_set_options_enabled_a,
         48
     );
     boundary_test!(
         quick_play_popup_v31_boundary,
         0x001c_19c8,
-        ee::s03::f_001c19c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_v31_a,
         96,
         result
@@ -5494,7 +5499,7 @@ mod tests {
     boundary_test!(
         quick_play_popup_on_child_event_boundary,
         0x001c_1b48,
-        ee::s03::f_001c1b48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_on_child_event_a,
         48,
         result
@@ -5502,7 +5507,7 @@ mod tests {
     boundary_test!(
         quick_play_popup_on_options_popup_event_boundary,
         0x001c_1b88,
-        ee::s03::f_001c1b88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         quick_play_popup_on_options_popup_event_a,
         48,
         result
@@ -5510,7 +5515,7 @@ mod tests {
     boundary_test!(
         sony_codec_init_frame_boundary,
         0x003b_07f8,
-        ee::s13::f_003b07f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         sony_codec_init_frame_a,
         48,
         result
@@ -5545,7 +5550,6 @@ mod tests {
 mod chat_tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3};
 
     const BASE: u32 = 0x011d_0000;
@@ -5715,7 +5719,7 @@ mod chat_tests {
                     if c.bus.read32(GATE) != MAGIC {
                         return fakes::fall_back(c, fakes::prev_cell($name));
                     }
-                    fakes::fold(c, ee::$m::$old);
+                    fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
                 }
             )*
 
@@ -6530,7 +6534,7 @@ mod chat_tests {
     chat_test!(
         chat_room_refresh_player_list_boundary,
         0x001b_2378,
-        ee::s03::f_001b2378__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_refresh_player_list_a,
         160,
         "Branches: screen 0; room counts 0, 1, 3, 6..9, -1 and a wide count (the menu's count byte equal or not); the player offset (reset for fewer than 7 users); rows below and above the count (the blank name); users with the flag bit set (the kick source: none, known room names, other names, no dot; the lobby menu when the kick reason is gone) and clear; short, 31, 32 and 40 character names; `reselect` zero (also in its low half only) and not; the lobby down; unwinds from seed 24."
@@ -6538,7 +6542,7 @@ mod chat_tests {
     chat_test!(
         chat_room_show_player_info_boundary,
         0x001b_27b0,
-        ee::s03::f_001b27b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_show_player_info_a,
         160,
         "Branches: screen 0; index in and out of the room and negative; the card rows absent (title, select, icon, each stat row); the flag bit (the icon and select shown or hidden); `valid` false (blank rows) and true; names of length 0 (blank title) up to 31; stat records with wins below, at and above the games (the percentage 0, a ratio and 100), zero games and a huge count; labels from the locale (empty and non-empty); unwinds from seed 24."
@@ -6596,7 +6600,7 @@ mod chat_tests {
     chat_test!(
         chat_room_add_chat_line_boundary,
         0x001b_2cd0,
-        ee::s03::f_001b2cd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_add_chat_line_a,
         64,
         "Branches: screen 0; no chat scroll (seed 4 of 11); the three list halfwords (the first-line flag when the line count is 0); texts shared (count 1, 2) and static (negative count, copied) for the name and the line; empty texts; unwinds from seed 24."
@@ -6604,7 +6608,7 @@ mod chat_tests {
     chat_test!(
         chat_room_on_buddy_action_event_boundary,
         0x001b_35b0,
-        ee::s03::f_001b35b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_on_buddy_action_event_a,
         96,
         "Branches: kinds 15 (challenge), 16 (message), 17 and 18 (buddy and block toggles: the roster entry found and not, every flag word, the status word 0..3: one shows the full-list popup, the rest forward the event), 19 (clear the action, the abuse popup), 0x14, 0 and a wide kind 0x1_0000_000f (the default); the buddy manager absent (created) and present; unwinds from seed 24."
@@ -6612,7 +6616,7 @@ mod chat_tests {
     chat_test!(
         chat_room_v31_boundary,
         0x001b_3a30,
-        ee::s03::f_001b3a30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_v31_a,
         160,
         "Branches: every case (0xe0 select the stored name after a refresh, 0xdc kick reason gone or not, 0xe8 the friend popup, 0xde chat line with the 6f8 flag clear and set, 0xe1, the action events 0xea..0xf0 and 0x106/0x10a/0x10b), the events in the table's range that fall to the default, the events out of range and a wide event whose low half is 0xe0; stored names empty, short and 31 characters (names of 32 or more overflow the old 32-byte buffer: not reachable here); unwinds from seed 24.",
@@ -6621,7 +6625,7 @@ mod chat_tests {
     chat_test!(
         chat_room_update_player_quality_boundary,
         0x001b_3bf0,
-        ee::s03::f_001b3bf0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_update_player_quality_a,
         96,
         "Branches: the six icons below the count (flagged hides, unflagged shows the rank icon from the user's stats) and above it (hidden), the player offset from 0 to 8, negative and huge, the room counts of the table; unwinds from seed 24."
@@ -6629,7 +6633,7 @@ mod chat_tests {
     chat_test!(
         chat_room_highlight_player_boundary,
         0x001b_3d20,
-        ee::s03::f_001b3d20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         chat_room_highlight_player_a,
         160,
         "Branches: screen 0; slots 0..5 (row present), 6, 7, -1 and a wide 2 (row absent: return only for slots 0..5 with the row missing); the highlight bar absent, hidden (`on` zero) and shown at the white bar's world position (parents added) with the white bar absent; the card refreshed for the row's id and the row coloured; unwinds from seed 24."

@@ -1180,55 +1180,73 @@ mod tests {
         };
     }
 
-    void_fake!(fake_flush_buffer32, ssx3_ee::s13::f_003b1340__generated);
-    void_fake!(fake_next_start_code, ssx3_ee::s13::f_003b1498__generated);
-    void_fake!(fake_sequence_header, ssx3_ee::s13::f_003b14f0__generated);
+    void_fake!(
+        fake_flush_buffer32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    void_fake!(
+        fake_next_start_code,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    void_fake!(
+        fake_sequence_header,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     void_fake!(
         fake_group_of_pictures_header,
-        ssx3_ee::s13::f_003b16e0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    void_fake!(fake_picture_header, ssx3_ee::s13::f_003b17a8__generated);
+    void_fake!(
+        fake_picture_header,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     void_fake!(
         fake_extension_and_user_data,
-        ssx3_ee::s13::f_003b1988__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    void_fake!(fake_sequence_extension, ssx3_ee::s13::f_003b1ab0__generated);
+    void_fake!(
+        fake_sequence_extension,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     void_fake!(
         fake_sequence_display_extension,
-        ssx3_ee::s13::f_003b1cc0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_fake!(
         fake_quant_matrix_extension,
-        ssx3_ee::s13::f_003b1d58__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_fake!(
         fake_sequence_scalable_extension,
-        ssx3_ee::s13::f_003b1ee0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_fake!(
         fake_picture_display_extension,
-        ssx3_ee::s13::f_003b1fc8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_fake!(
         fake_picture_coding_extension,
-        ssx3_ee::s13::f_003b20b8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_fake!(
         fake_picture_spatial_scalable_extension,
-        ssx3_ee::s13::f_003b2230__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_fake!(
         fake_picture_temporal_scalable_extension,
-        ssx3_ee::s13::f_003b22f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_fake!(
         fake_extra_bit_information,
-        ssx3_ee::s13::f_003b2318__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    void_fake!(fake_user_data, ssx3_ee::s13::f_003b2380__generated);
+    void_fake!(
+        fake_user_data,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     void_fake!(
         fake_update_temporal_reference,
-        ssx3_ee::s13::f_003b2440__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {

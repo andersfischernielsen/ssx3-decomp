@@ -230,7 +230,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
@@ -307,7 +306,7 @@ mod tests {
         sf_azimuth s09 OVERRIDE_002EE0B8 f_002ee0b8__generated |c| angle_answer(c, 0x002e_e0b8, 0);
         sf_elevation s09 OVERRIDE_002EE070 f_002ee070__generated |c| angle_answer(c, 0x002e_e070, 1);
         // The owned `sin_cos` core replaces the old body's two calls: run it for real, unrecorded.
-        sf_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| fakes::fold(c, ssx3_ee::s10::f_0031be50__generated);
+        sf_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         sf_off_screen s09 OVERRIDE_002EE100 f_002ee100__generated |c| {
             let sun = c.g[A1][0] as u32;
             journal_sun(c, 0, sun);

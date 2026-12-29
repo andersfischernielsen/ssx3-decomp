@@ -1505,26 +1505,38 @@ mod tests {
         gated!(
             c,
             fake_operator_new_named,
-            ssx3_ee::s10::f_00317e30__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         c.g[V0][0] = c.bus.read32(CFG_NEW_RET) as u64;
         ret(c);
     }
 
     fn fake_builtin_delete(c: &mut Cpu) {
-        gated!(c, fake_builtin_delete, ssx3_ee::s10::f_00317e50__generated);
+        gated!(
+            c,
+            fake_builtin_delete,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_ea_mem_free(c: &mut Cpu) {
-        gated!(c, fake_ea_mem_free, ssx3_ee::s10::f_00317e98__generated);
+        gated!(
+            c,
+            fake_ea_mem_free,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_alloc_buffer(c: &mut Cpu) {
-        gated!(c, fake_alloc_buffer, ssx3_ee::s10::f_00318040__generated);
+        gated!(
+            c,
+            fake_alloc_buffer,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let this = c.g[A0][0] as u32;
         let buf = c.bus.read32(CFG_ALLOC_BUF);
         c.bus.write32(this, buf);
@@ -1533,7 +1545,11 @@ mod tests {
     }
 
     fn fake_release(c: &mut Cpu) {
-        gated!(c, fake_release, ssx3_ee::s10::f_003180b8__generated);
+        gated!(
+            c,
+            fake_release,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let this = c.g[A0][0] as u32;
         c.bus.write32(this, EMPTY_STRING);
         c.g[V0][0] = 0;
@@ -1544,7 +1560,7 @@ mod tests {
         gated!(
             c,
             fake_copy_before_write,
-            ssx3_ee::s10::f_00318120__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         c.g[V0][0] = 0;
         ret(c);
@@ -1554,32 +1570,48 @@ mod tests {
         gated!(
             c,
             fake_alloc_before_write,
-            ssx3_ee::s10::f_00318188__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_assign_copy(c: &mut Cpu) {
-        gated!(c, fake_assign_copy, ssx3_ee::s10::f_003183d8__generated);
+        gated!(
+            c,
+            fake_assign_copy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_assign_cstr(c: &mut Cpu) {
-        gated!(c, fake_assign_cstr, ssx3_ee::s10::f_003184e8__generated);
+        gated!(
+            c,
+            fake_assign_cstr,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_concat_in_place(c: &mut Cpu) {
-        gated!(c, fake_concat_in_place, ssx3_ee::s10::f_00318830__generated);
+        gated!(
+            c,
+            fake_concat_in_place,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn fake_memcpy(c: &mut Cpu) {
-        gated!(c, fake_memcpy, ssx3_ee::s15::f_0041605c__generated);
+        gated!(
+            c,
+            fake_memcpy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         let n = u32::min(c.g[A2][0] as u32, 0x400);
@@ -1592,7 +1624,11 @@ mod tests {
     }
 
     fn fake_strlen(c: &mut Cpu) {
-        gated!(c, fake_strlen, ssx3_ee::s15::f_00416810__generated);
+        gated!(
+            c,
+            fake_strlen,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
         while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
@@ -2316,19 +2352,27 @@ mod tests {
     }
 
     fn p_fake_new(c: &mut Cpu) {
-        gated_p!(c, p_fake_new, ssx3_ee::s10::f_00317e30__generated);
+        gated_p!(c, p_fake_new, ssx3_game_base::difftest::fakes::deleted_body);
         c.g[V0][0] = c.bus.read32(P_NEW) as u64;
         ret(c);
     }
 
     fn p_fake_free(c: &mut Cpu) {
-        gated_p!(c, p_fake_free, ssx3_ee::s10::f_00317e98__generated);
+        gated_p!(
+            c,
+            p_fake_free,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = 0;
         ret(c);
     }
 
     fn p_fake_memcpy(c: &mut Cpu) {
-        gated_p!(c, p_fake_memcpy, ssx3_ee::s15::f_0041605c__generated);
+        gated_p!(
+            c,
+            p_fake_memcpy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         let n = u32::min(c.g[A2][0] as u32, 0x400);
@@ -2341,7 +2385,11 @@ mod tests {
     }
 
     fn p_fake_strlen(c: &mut Cpu) {
-        gated_p!(c, p_fake_strlen, ssx3_ee::s15::f_00416810__generated);
+        gated_p!(
+            c,
+            p_fake_strlen,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
         while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {

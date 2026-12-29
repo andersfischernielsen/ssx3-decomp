@@ -7,10 +7,6 @@
 //! handlers are routed by `Hooks::add_handler`. Each unit lists its replacements in `TYPED`
 //! (address, register adapter, name); `ssx3-game` installs them over the register-level bodies.
 
-// The generated EE code.
-#[cfg(feature = "ee-threads")]
-extern crate ssx3_ee_threads as ssx3_ee;
-
 #[cfg(test)]
 pub use ssx3_game_base::difftest;
 pub use ssx3_game_base::{abi, call, events, guest, mmi, ps2f, waits};

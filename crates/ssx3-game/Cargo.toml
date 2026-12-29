@@ -10,9 +10,6 @@ license.workspace = true
 # they never depend on this crate, so editing it only rebuilds it and relinks.
 [dependencies]
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
-# The EE function table and slots (the crate root aliases it as `ssx3_ee`):
-# a skeleton, or with `ee-reference` the real generated code.
-ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
 ssx3-core = { path = "../ssx3-core" }
 ssx3-game-base = { path = "../ssx3-game-base" }
 ssx3-game-sys = { path = "../ssx3-game-sys" }
@@ -56,9 +53,8 @@ png = "0.18.1"
 # module behind a feature so packages can be developed in parallel without
 # breaking each other's builds; reviewed packages are added to `default`.
 [features]
-default = ["packages", "ee-threads"]
+default = ["packages"]
 packages = ["camera", "render", "ui", "audio", "rider_logic", "streaming", "audio_system"]
-ee-threads = ["dep:ssx3-ee-threads"]
 camera = []
 render = []
 ui = []

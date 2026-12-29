@@ -445,97 +445,97 @@ mod tests {
     gated_zero!(
         fake_delete,
         0x0031_7e50,
-        ssx3_ee::s10::f_00317e50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_u64!(
         fake_28b1c8,
         0x0028_b1c8,
-        ssx3_ee::s07::f_0028b1c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_MODULE
     );
     gated_zero!(
         fake_2b6b30,
         0x002b_6b30,
-        ssx3_ee::s08::f_002b6b30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_16cf18,
         0x0016_cf18,
-        ssx3_ee::s02::f_0016cf18__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_2bb5a8,
         0x002b_b5a8,
-        ssx3_ee::s08::f_002bb5a8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_278a58,
         0x0027_8a58,
-        ssx3_ee::s07::f_00278a58__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_u64!(
         fake_28b180,
         0x0028_b180,
-        ssx3_ee::s07::f_0028b180__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_AUDIO
     );
     gated_zero!(
         fake_286d18,
         0x0028_6d18,
-        ssx3_ee::s07::f_00286d18__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_u64!(
         fake_14dc80,
         0x0014_dc80,
-        ssx3_ee::s01::f_0014dc80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_BE
     );
     gated_u64!(
         fake_14dd58,
         0x0014_dd58,
-        ssx3_ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_IFACE
     );
     gated_zero!(
         fake_1547e0,
         0x0015_47e0,
-        ssx3_ee::s01::f_001547e0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_210608,
         0x0021_0608,
-        ssx3_ee::s05::f_00210608__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_u64!(
         fake_3ad198,
         0x003a_d198,
-        ssx3_ee::s13::f_003ad198__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_OCC
     );
     gated_zero!(
         fake_242570,
         0x0024_2570,
-        ssx3_ee::s06::f_00242570__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_12a490,
         0x0012_a490,
-        ssx3_ee::s00::f_0012a490__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_2d9b40,
         0x002d_9b40,
-        ssx3_ee::s09::f_002d9b40__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_zero!(
         fake_virt_mgr,
         0x003a_bf20,
-        ssx3_ee::s13::f_003abf20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_u64!(
         fake_virt6,
         0x003a_bf50,
-        ssx3_ee::s13::f_003abf50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_VIRT6
     );
 

@@ -1576,7 +1576,6 @@ mod natural_air_tests {
     use crate::difftest::fakes::{self, FAKE, Map};
     use crate::difftest::fakes::{fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill, put_words};
-    use crate::ssx3_ee;
 
     const RESULT: u32 = DATA + 0x7_0000;
     const GATE: u32 = DATA + 0x4a80;
@@ -1589,7 +1588,7 @@ mod natural_air_tests {
             return fall_back(c, prev_cell(fake_get_steer_target));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s00::f_00100610__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn fake_compute_steer(c: &mut Cpu) {
@@ -1597,7 +1596,7 @@ mod natural_air_tests {
             return fall_back(c, prev_cell(fake_compute_steer));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s00::f_00100348__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn arm(c: &mut Cpu) {

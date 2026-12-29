@@ -1691,7 +1691,6 @@ mod request_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::net_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const API: u32 = OTHER;
 
@@ -1718,7 +1717,10 @@ mod request_tests {
 
     #[test]
     fn proto_ping_create_boundary() {
-        let old = (0x003e_7340, s14::f_003e7340__generated as GuestFn);
+        let old = (
+            0x003e_7340,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(
             TYPED,
             old,
@@ -1730,13 +1732,19 @@ mod request_tests {
 
     #[test]
     fn proto_ping_destroy_boundary() {
-        let old = (0x003e_73e0, s14::f_003e73e0__generated as GuestFn);
+        let old = (
+            0x003e_73e0,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 18, ping, &[(&[SEND, BLOCK_FREE], None)]));
     }
 
     #[test]
     fn proto_ping_request_boundary() {
-        let old = (0x003e_7450, s14::f_003e7450__generated as GuestFn);
+        let old = (
+            0x003e_7450,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 24, ping, &[(&[SEND], Some(0))]));
     }
 
@@ -1771,7 +1779,10 @@ mod request_tests {
             };
             args(c, &[rand64(r), name, rand64(r), rand64(r)]);
         }
-        let old = (0x003e_72a0, s14::f_003e72a0__generated as GuestFn);
+        let old = (
+            0x003e_72a0,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 24, query, &[(&[SEND], Some(0))]));
     }
 
@@ -1797,7 +1808,10 @@ mod request_tests {
             let out = LOBBY + 0x800 + ROOM + 0x10;
             args(c, &[OBJECT, LOBBY + 0x800, OBJECT + 0x100, out].map(sx));
         }
-        let old = (0x003e_7500, s14::f_003e7500__generated as GuestFn);
+        let old = (
+            0x003e_7500,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         let row = row(TYPED, old, SIZES.len() as u32, reply, &[]);
         for (seed, size) in (0..).zip(SIZES) {
             let (outcome, mut c) = alone(row, seed);
@@ -1827,7 +1841,10 @@ mod request_tests {
             ping(c, r, s, 5);
             dirty_stack(c);
         }
-        let old = (0x003e_7450, s14::f_003e7450__generated as GuestFn);
+        let old = (
+            0x003e_7450,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         let (outcome, _) = alone(row(TYPED, old, 1, lost, &[]), 0);
         assert_eq!((outcome.calls.len(), outcome.v0), (1, 0));
     }

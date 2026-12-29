@@ -1386,7 +1386,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{FAKE, Map, boundary_mapped, kernel_map, machine, mix, stub_name};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee as ee;
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
 
     /// Child-process switch (the stub table and override slots are process-global).
@@ -1498,8 +1497,7 @@ mod tests {
 
     macro_rules! slots {
         ($($slot:ident),* $(,)?) => {
-            // SAFETY: the child process runs this one test, single-threaded.
-            unsafe { $(ee::s15::$slot = slot_stub;)* }
+            $(ssx3_game_base::ports::set(ssx3_game_base::ports::named(stringify!($slot)), slot_stub);)*
         };
     }
 

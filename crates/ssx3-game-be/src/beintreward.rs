@@ -1334,32 +1334,74 @@ mod tests {
         };
     }
 
-    answer_fake!(fake_poster_unlocked, ssx3_ee::s01::f_00157d60__generated);
+    answer_fake!(
+        fake_poster_unlocked,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     answer_fake!(
         fake_trading_card_unlocked,
-        ssx3_ee::s01::f_00157da0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     answer_fake!(
         fake_concept_art_unlocked,
-        ssx3_ee::s01::f_00157de0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    answer_fake!(fake_video_unlocked, ssx3_ee::s01::f_00157e60__generated);
-    answer_fake!(fake_toy_unlocked, ssx3_ee::s01::f_00157e20__generated);
+    answer_fake!(
+        fake_video_unlocked,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_toy_unlocked,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     answer_fake!(
         fake_rider_item_unlocked,
-        ssx3_ee::s01::f_00157ee0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    answer_fake!(fake_count_posters, ssx3_ee::s01::f_001575c0__generated);
-    answer_fake!(fake_count_trading, ssx3_ee::s01::f_00157620__generated);
-    answer_fake!(fake_count_concept, ssx3_ee::s01::f_00157680__generated);
-    answer_fake!(fake_count_videos, ssx3_ee::s01::f_00157740__generated);
-    answer_fake!(fake_count_toys, ssx3_ee::s01::f_001576e0__generated);
-    answer_fake!(fake_count_rider_items, ssx3_ee::s01::f_001577a0__generated);
-    answer_fake!(fake_poster_count, ssx3_ee::s01::f_001572b0__generated);
-    answer_fake!(fake_trading_count, ssx3_ee::s01::f_001572d0__generated);
-    answer_fake!(fake_concept_count, ssx3_ee::s01::f_001572f0__generated);
-    answer_fake!(fake_video_count, ssx3_ee::s01::f_00157330__generated);
-    answer_fake!(fake_toy_count, ssx3_ee::s01::f_00157310__generated);
+    answer_fake!(
+        fake_count_posters,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_count_trading,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_count_concept,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_count_videos,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_count_toys,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_count_rider_items,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_poster_count,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_trading_count,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_concept_count,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_video_count,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    answer_fake!(
+        fake_toy_count,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn fake_alloc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {

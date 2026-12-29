@@ -546,7 +546,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod reply_tests {
     use super::*;
     use crate::difftest::GAME_GP;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         Clock, EVENT, Field, LIST, LOBBY, NODE, ROOM, ROUNDS, VALUES, answer, boundary, calls,
         clock, interrupt, poke, put32, reply, run_abort, value,
@@ -605,7 +604,7 @@ mod reply_tests {
         const ADDRESSES: [Option<&[u8]>; 3] = [None, Some(b"10.0.0.255"), Some(b"200.1.2.3")];
         const SEEDS: [Option<&[u8]>; 4] = [None, Some(b"-1"), Some(b"$ffffffff"), Some(b"99")];
         boundary(
-            s06::f_0025a1d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_game_start,
             5 * VALUES,
             &|c, seed| {
@@ -652,7 +651,7 @@ mod reply_tests {
             Clock::Unwinds,
         ];
         boundary(
-            s06::f_0025a1d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_game_start,
             (TIMES.len() * CLOCKS.len()) as u32,
             &|c, seed| {
@@ -715,7 +714,7 @@ mod reply_tests {
         const ABORT_CALLS: u32 = 9;
         const STOPS: u32 = 2 * ROUNDS * (CALLS[0] + CALLS[1]);
         boundary(
-            s06::f_0025a1d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_game_start,
             SETUPS + STOPS + 2 * ROUNDS * ABORT_CALLS,
             &|c, seed| {
@@ -794,7 +793,7 @@ mod reply_tests {
         boundary(
             |c| {
                 put32(c, LOBBY + L_STATE, 1);
-                s06::f_0025a1d0__generated(c)
+                ssx3_game_base::difftest::fakes::deleted_body(c)
             },
             a_lobby_man_on_game_start,
             2 * 2 * CASES,
@@ -919,7 +918,6 @@ mod message_tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use std::cell::Cell;
 
     const GATE: u32 = DATA + 0x2cc0;
@@ -993,11 +991,11 @@ mod message_tests {
     }
 
     gated_fakes! {
-        fake_find s14 OVERRIDE_003EB6D8 f_003eb6d8__generated |c| produce(c, ssx3_ee::s14::f_003eb6d8__generated);
-        fake_get_string s14 OVERRIDE_003ED378 f_003ed378__generated |c| produce(c, ssx3_ee::s14::f_003ed378__generated);
-        fake_unescaped s06 OVERRIDE_00259310 f_00259310__generated |c| produce(c, ssx3_ee::s06::f_00259310__generated);
-        fake_sscanf s15 OVERRIDE_004178B0 f_004178b0__generated |c| produce(c, ssx3_ee::s15::f_004178b0__generated);
-        fake_strcmp s15 OVERRIDE_004165A8 f_004165a8__generated |c| produce(c, ssx3_ee::s15::f_004165a8__generated);
+        fake_find s14 OVERRIDE_003EB6D8 f_003eb6d8__generated |c| produce(c, ssx3_game_base::difftest::fakes::deleted_body);
+        fake_get_string s14 OVERRIDE_003ED378 f_003ed378__generated |c| produce(c, ssx3_game_base::difftest::fakes::deleted_body);
+        fake_unescaped s06 OVERRIDE_00259310 f_00259310__generated |c| produce(c, ssx3_game_base::difftest::fakes::deleted_body);
+        fake_sscanf s15 OVERRIDE_004178B0 f_004178b0__generated |c| produce(c, ssx3_game_base::difftest::fakes::deleted_body);
+        fake_strcmp s15 OVERRIDE_004165A8 f_004165a8__generated |c| produce(c, ssx3_game_base::difftest::fakes::deleted_body);
         fake_version_tag s06 OVERRIDE_00255A10 f_00255a10__generated |c| {
             let v = cfg(c, CFG_TAG);
             answer(c, v)

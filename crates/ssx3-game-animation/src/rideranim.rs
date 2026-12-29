@@ -2292,7 +2292,7 @@ mod tests {
     // arbitrary) into the faked blend; the log checks `a0..a3`, `f12`, `f13` and `t0..t3`.
     type_test!(
         update_seq_type03_boundary,
-        ssx3_ee::s00::f_00104110__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type03,
         0x0010_4110,
         &[7, 0xa, 3, 0],
@@ -2300,7 +2300,7 @@ mod tests {
     );
     type_test!(
         update_seq_type04_boundary,
-        ssx3_ee::s00::f_00104178__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type04,
         0x0010_4178,
         &[6, 8, 0xe, 0xf, 1],
@@ -2308,7 +2308,7 @@ mod tests {
     );
     type_test!(
         update_seq_type05_boundary,
-        ssx3_ee::s00::f_00104238__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type05,
         0x0010_4238,
         &[0x12, 0x13, 0],
@@ -2316,7 +2316,7 @@ mod tests {
     );
     type_test!(
         update_seq_type06_boundary,
-        ssx3_ee::s00::f_001042a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type06,
         0x0010_42a8,
         &[0],
@@ -2324,7 +2324,7 @@ mod tests {
     );
     type_test!(
         update_seq_type0a_boundary,
-        ssx3_ee::s00::f_001042e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type0a,
         0x0010_42e0,
         &[0xda, 0xe2, 0xea, 0],
@@ -2332,7 +2332,7 @@ mod tests {
     );
     type_test!(
         update_seq_type0c_boundary,
-        ssx3_ee::s00::f_001045b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type0c,
         0x0010_45b8,
         &[0],
@@ -2340,7 +2340,7 @@ mod tests {
     );
     type_test!(
         update_seq_type09_boundary,
-        ssx3_ee::s00::f_00104660__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_update_seq_type09,
         0x0010_4660,
         &[0x2d, 0, 5],
@@ -2462,21 +2462,21 @@ mod tests {
     // track ended (no fade, removed), not ended and faded (removed), not ended and not faded.
     one_shot_test!(
         seq_type02_update_boundary,
-        ssx3_ee::s00::f_001049c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_type02_update,
         0x0010_49c0,
         "The one-shot update of type 02 (step entry `gp - 0x7f3c`)."
     );
     one_shot_test!(
         seq_type00_update_boundary,
-        ssx3_ee::s00::f_001048c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_type00_update,
         0x0010_48c0,
         "The one-shot update of type 00 (step entry `gp - 0x7f44`)."
     );
     one_shot_test!(
         seq_type01_update_boundary,
-        ssx3_ee::s00::f_00104940__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_type01_update,
         0x0010_4940,
         "The one-shot update of type 01 (step entry `gp - 0x7f40`)."
@@ -2941,70 +2941,70 @@ mod tests {
 
     end_test!(
         seq_end_type00_boundary,
-        ssx3_ee::s00::f_00104ca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type00,
         0x0010_4ca0,
         "The one path: the list removal with `a2 = seq` and the stale `a3`; result 0x1b6."
     );
     end_test!(
         seq_end_type01_boundary,
-        ssx3_ee::s00::f_00104a40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type01,
         0x0010_4a40,
         "The one path (animation 0x11f)."
     );
     end_test!(
         seq_end_type03_boundary,
-        ssx3_ee::s00::f_00104b78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type03,
         0x0010_4b78,
         "The one path (animation 5)."
     );
     end_test!(
         seq_end_type04_boundary,
-        ssx3_ee::s00::f_00104c18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type04,
         0x0010_4c18,
         "The one path (animation 5, clear and play)."
     );
     end_test!(
         seq_end_type05_boundary,
-        ssx3_ee::s00::f_00104b48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type05,
         0x0010_4b48,
         "With and without the actor link (animation 0x1b4 / 0x11f)."
     );
     end_test!(
         seq_end_type06_boundary,
-        ssx3_ee::s00::f_00104c38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type06,
         0x0010_4c38,
         "States 0x45, 0x46 and others (animations 0x14, 0x13, 0x12)."
     );
     end_test!(
         seq_end_type07_boundary,
-        ssx3_ee::s00::f_00104b98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type07,
         0x0010_4b98,
         "The one path (animation 3)."
     );
     end_test!(
         seq_end_type08_boundary,
-        ssx3_ee::s00::f_00104bb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type08,
         0x0010_4bb8,
         "The one path (animation 0x13)."
     );
     end_test!(
         seq_end_type09_boundary,
-        ssx3_ee::s00::f_00104bd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type09,
         0x0010_4bd8,
         "The rider's mode 1 (animation 0x1c) and others (0x24)."
     );
     end_test!(
         seq_end_type0a_boundary,
-        ssx3_ee::s00::f_00104c80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_seq_end_type0a,
         0x0010_4c80,
         "The one path (animation 0x1b2)."

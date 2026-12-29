@@ -837,7 +837,11 @@ mod tests {
     // --- Gated fake callees. -------------------------------------------------------------------
 
     fn fake_malloc(c: &mut Cpu) {
-        gated!(c, fake_malloc, ssx3_ee::s10::f_00317d70__generated);
+        gated!(
+            c,
+            fake_malloc,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let size = c.g[A0][0] as u32;
         let p = match size {
             0x1c00 => F + 0x3000,
@@ -852,7 +856,7 @@ mod tests {
         gated!(
             c,
             fake_world_cache_ctor,
-            ssx3_ee::s13::f_003a7dd0__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, c.g[A0][0]);
     }
@@ -861,18 +865,26 @@ mod tests {
         gated!(
             c,
             fake_wscript_cache_ctor,
-            ssx3_ee::s13::f_003ac7c8__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, c.g[A0][0]);
     }
 
     fn fake_painter_ctor(c: &mut Cpu) {
-        gated!(c, fake_painter_ctor, ssx3_ee::s08::f_002bb130__generated);
+        gated!(
+            c,
+            fake_painter_ctor,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         answer(c, c.g[A0][0]);
     }
 
     fn fake_world_path_init(c: &mut Cpu) {
-        gated!(c, fake_world_path_init, ssx3_ee::s11::f_0032dc10__generated);
+        gated!(
+            c,
+            fake_world_path_init,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         answer(c, 0);
     }
 
@@ -880,7 +892,7 @@ mod tests {
         gated!(
             c,
             fake_world_cache_dtor,
-            ssx3_ee::s13::f_003a7e38__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, 0);
     }
@@ -889,13 +901,17 @@ mod tests {
         gated!(
             c,
             fake_wscript_cache_dtor,
-            ssx3_ee::s13::f_003ac8f0__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, 0);
     }
 
     fn fake_painter_dtor(c: &mut Cpu) {
-        gated!(c, fake_painter_dtor, ssx3_ee::s08::f_002bb140__generated);
+        gated!(
+            c,
+            fake_painter_dtor,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         answer(c, 0);
     }
 
@@ -903,13 +919,17 @@ mod tests {
         gated!(
             c,
             fake_free_sphere_tree_cache,
-            ssx3_ee::s11::f_0032de20__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, 0);
     }
 
     fn fake_builtin_delete(c: &mut Cpu) {
-        gated!(c, fake_builtin_delete, ssx3_ee::s10::f_00317e50__generated);
+        gated!(
+            c,
+            fake_builtin_delete,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         answer(c, 0);
     }
 
@@ -917,7 +937,7 @@ mod tests {
         gated!(
             c,
             fake_world_reset_sections,
-            ssx3_ee::s13::f_003a6800__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         answer(c, 0);
     }
@@ -933,7 +953,7 @@ mod tests {
         gated!(
             c,
             fake_get_section_count,
-            ssx3_ee::s13::f_003a9800__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         let count = c.bus.read32(CFG_COUNT);
         let step = c.bus.read32(CFG_COUNT_STEP);
@@ -948,7 +968,7 @@ mod tests {
         gated!(
             c,
             fake_is_section_resident,
-            ssx3_ee::s13::f_003a9858__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         let index = c.g[A1][0] as u32;
         let mask = c.bus.read32(CFG_RESIDENT);
@@ -1665,19 +1685,27 @@ mod tests {
     const GP_EMPTY_STRING: u32 = 0xda0;
 
     fn fake_alloc_named(c: &mut Cpu) {
-        gated!(c, fake_alloc_named, ssx3_ee::s10::f_00317e30__generated);
+        gated!(
+            c,
+            fake_alloc_named,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let p = c.bus.read32(LD_NEXT);
         c.bus.write32(LD_NEXT, p.wrapping_add(0x80));
         answer(c, p as u64);
     }
 
     fn fake_free(c: &mut Cpu) {
-        gated!(c, fake_free, ssx3_ee::s10::f_00317e98__generated);
+        gated!(c, fake_free, ssx3_game_base::difftest::fakes::deleted_body);
         answer(c, 0);
     }
 
     fn fake_memcpy(c: &mut Cpu) {
-        gated!(c, fake_memcpy, ssx3_ee::s15::f_0041605c__generated);
+        gated!(
+            c,
+            fake_memcpy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         let n = u32::min(c.g[A2][0] as u32, 0x400);
@@ -1689,7 +1717,11 @@ mod tests {
     }
 
     fn fake_strlen(c: &mut Cpu) {
-        gated!(c, fake_strlen, ssx3_ee::s15::f_00416810__generated);
+        gated!(
+            c,
+            fake_strlen,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let ptr = c.g[A0][0] as u32;
         let mut n = 0u32;
         while n < 0x400 && c.bus.read8(ptr.wrapping_add(n)) != 0 {
@@ -1700,7 +1732,11 @@ mod tests {
 
     /// `FILE_loadz` (0x3e1908): answers the fixture block (`CFG + 0x20`), and records its path.
     fn fake_file_loadz(c: &mut Cpu) {
-        gated!(c, fake_file_loadz, ssx3_ee::s14::f_003e1908__generated);
+        gated!(
+            c,
+            fake_file_loadz,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let path = c.g[A0][0] as u32;
         let mut n = 0u32;
         while n < 0x40 {
@@ -1718,25 +1754,41 @@ mod tests {
     }
 
     fn fake_cache_reset(c: &mut Cpu) {
-        gated!(c, fake_cache_reset, ssx3_ee::s13::f_003a7f90__generated);
+        gated!(
+            c,
+            fake_cache_reset,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         answer(c, 0);
     }
 
     /// Records its chunk argument (the boundary comparison stops at the last nonzero argument).
     fn fake_cache_load(c: &mut Cpu) {
-        gated!(c, fake_cache_load, ssx3_ee::s13::f_003a7fc0__generated);
+        gated!(
+            c,
+            fake_cache_load,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.bus.write64(LD_CHUNK, c.g[A2][0]);
         answer(c, 0);
     }
 
     fn fake_wscript_alloc(c: &mut Cpu) {
-        gated!(c, fake_wscript_alloc, ssx3_ee::s13::f_003ac800__generated);
+        gated!(
+            c,
+            fake_wscript_alloc,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.bus.write64(LD_WSC_COUNT, c.g[A1][0]);
         answer(c, 0);
     }
 
     fn fake_painter_resize(c: &mut Cpu) {
-        gated!(c, fake_painter_resize, ssx3_ee::s08::f_002bb1d0__generated);
+        gated!(
+            c,
+            fake_painter_resize,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.bus.write64(LD_PAINTER_COUNT, c.g[A1][0]);
         answer(c, 0);
     }

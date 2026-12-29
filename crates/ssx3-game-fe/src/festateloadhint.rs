@@ -1258,25 +1258,40 @@ mod tests {
         };
     }
 
-    fake!(get_be, PREV_BE, ee::s01::f_0014dc80__generated, GET_BE);
+    fake!(
+        get_be,
+        PREV_BE,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        GET_BE
+    );
     fake!(
         get_interface,
         PREV_INTERFACE,
-        ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_INTERFACE
     );
-    fake!(hash, PREV_HASH, ee::s10::f_00317670__generated, HASH);
+    fake!(
+        hash,
+        PREV_HASH,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        HASH
+    );
     fake!(
         create,
         PREV_CREATE,
-        ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CREATE_SCREEN
     );
-    fake!(play, PREV_PLAY, ee::s13::f_0039c870__generated, PLAY_SCREEN);
+    fake!(
+        play,
+        PREV_PLAY,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        PLAY_SCREEN
+    );
     fake!(
         find_object,
         PREV_FIND,
-        ee::s13::f_0039d860__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         FIND_OBJECT
     );
     // `UIText_SetString` is a plain fake, except while `REAL_STRING` is set: the widget tests of
@@ -1292,194 +1307,214 @@ mod tests {
         }
         fake_body(c, SET_STRING);
     }
-    fake!(set_id, PREV_ID, ee::s13::f_003a1000__generated, SET_TEXT_ID);
+    fake!(
+        set_id,
+        PREV_ID,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        SET_TEXT_ID
+    );
     fake!(
         state_dtor,
         PREV_DTOR,
-        ee::s13::f_0039e390__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STATE_DTOR
     );
     fake!(
         state_update,
         PREV_UPDATE,
-        ee::s13::f_0039e510__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STATE_UPDATE
     );
-    fake!(delete, PREV_DELETE, ee::s10::f_00317e50__generated, DELETE);
+    fake!(
+        delete,
+        PREV_DELETE,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        DELETE
+    );
     fake!(
         allocate,
         PREV_ALLOCATE,
-        ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ALLOCATE
     );
     fake!(
         memcard,
         PREV_MEMCARD,
-        ee::s02::f_00186a08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         MEM_CARD_CTOR
     );
     fake!(
         switch,
         PREV_SWITCH,
-        ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SWITCH_STATE
     );
     fake!(
         visible,
         PREV_VISIBLE,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         VISIBLE
     );
     fake!(
         enabled,
         PREV_ENABLED,
-        ee::s13::f_003a4a68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ENABLED
     );
     fake!(
         graphics_enable,
         PREV_GRAPHICS,
-        ee::s12::f_00376578__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GRAPHICS_ENABLE
     );
-    fake!(dirty, PREV_DIRTY, ee::s13::f_003a4a08__generated, DIRTY);
-    fake!(style, PREV_STYLE, ee::s13::f_003a5e88__generated, STYLE);
+    fake!(
+        dirty,
+        PREV_DIRTY,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        DIRTY
+    );
+    fake!(
+        style,
+        PREV_STYLE,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        STYLE
+    );
     fake!(
         free_allocation,
         PREV_FREE_ALLOCATION,
-        ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         EA_MEM_FREE
     );
     fake!(
         count_lines,
         PREV_COUNT_LINES,
-        ee::s13::f_003a0b90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         COUNT_LINES
     );
     fake!(
         text_allocate,
         PREV_TEXT_ALLOCATE,
-        ee::s10::f_00317e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         TEXT_ALLOCATE
     );
     fake!(
         get_peak,
         PREV_GET_PEAK,
-        ee::s01::f_00144c98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_TRACK_PEAK
     );
     fake!(
         get_track_name,
         PREV_GET_TRACK_NAME,
-        ee::s01::f_00144bf0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_TRACK_NAME
     );
     fake!(
         get_locale,
         PREV_GET_LOCALE,
-        ee::s02::f_00195eb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         LOCALE_GET
     );
     fake!(
         get_rider,
         PREV_GET_RIDER,
-        ee::s01::f_00146e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_HUMAN_RIDER
     );
     fake!(
         get_track,
         PREV_GET_TRACK,
-        ee::s01::f_00144be0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_TRACK
     );
     fake!(
         get_kind,
         PREV_GET_KIND,
-        ee::s01::f_00144d18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_TRACK_KIND
     );
     fake!(
         get_rank,
         PREV_GET_RANK,
-        ee::s01::f_00148950__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_RANK
     );
     fake!(
         stats_record,
         PREV_STATS_RECORD,
-        ee::s01::f_00155270__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_STATS_RECORD
     );
     fake!(
         rider_name,
         PREV_RIDER_NAME,
-        ee::s01::f_0014ee58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_RIDER_NAME
     );
     fake!(
         set_bar,
         PREV_SET_BAR,
-        ee::s13::f_0039c428__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SET_BAR_VALUE
     );
     fake!(
         game_mode_man,
         PREV_GAME_MODE_MAN,
-        ee::s06::f_00237cf8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GAME_MODE_MAN
     );
     fake!(
         fix_unsigned,
         PREV_FIX_UNSIGNED,
-        ee::s15::f_004139f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         FIX_UNSIGNED
     );
     fake!(
         min_sec,
         PREV_MIN_SEC,
-        ee::s05::f_0020a1a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         FORMAT_MIN_SEC
     );
     fake!(
         stat0,
         PREV_STAT0,
-        ee::s01::f_001484e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STAT_GETTERS[0]
     );
     fake!(
         stat1,
         PREV_STAT1,
-        ee::s01::f_00148680__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STAT_GETTERS[1]
     );
     fake!(
         stat2,
         PREV_STAT2,
-        ee::s01::f_00148410__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STAT_GETTERS[2]
     );
     fake!(
         stat3,
         PREV_STAT3,
-        ee::s01::f_00148750__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STAT_GETTERS[3]
     );
     fake!(
         stat4,
         PREV_STAT4,
-        ee::s01::f_001488f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STAT_GETTERS[4]
     );
     fake!(
         stat5,
         PREV_STAT5,
-        ee::s01::f_00148820__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STAT_GETTERS[5]
     );
     fake!(
         stat6,
         PREV_STAT6,
-        ee::s01::f_001485b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STAT_GETTERS[6]
     );
 
@@ -1498,51 +1533,67 @@ mod tests {
     real!(
         real_format,
         PREV_REAL_FORMAT,
-        ee::s08::f_002c27c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_vformat,
         PREV_REAL_VFORMAT,
-        ee::s14::f_003dc450__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_number,
         PREV_REAL_NUMBER,
-        ee::s14::f_003dc148__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    real!(real_int, PREV_REAL_INT, ee::s14::f_003dc038__generated);
-    real!(real_uint, PREV_REAL_UINT, ee::s14::f_003dbfd8__generated);
+    real!(
+        real_int,
+        PREV_REAL_INT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    real!(
+        real_uint,
+        PREV_REAL_UINT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     real!(
         real_from_ascii,
         PREV_REAL_FROM_ASCII,
-        ee::s14::f_003dbe90__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_length_ascii,
         PREV_REAL_ASCII_LENGTH,
-        ee::s15::f_00416810__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_length,
         PREV_REAL_LENGTH,
-        ee::s14::f_003dbca0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    real!(real_copy, PREV_REAL_COPY, ee::s14::f_003dbe20__generated);
-    real!(real_ncopy, PREV_REAL_NCOPY, ee::s14::f_003dbe40__generated);
+    real!(
+        real_copy,
+        PREV_REAL_COPY,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    real!(
+        real_ncopy,
+        PREV_REAL_NCOPY,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     real!(
         real_free_text,
         PREV_REAL_FREE_TEXT,
-        ee::s13::f_003a0b38__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_set_wide,
         PREV_REAL_SET_WIDE,
-        ee::s13::f_003a0e90__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_set_internal,
         PREV_REAL_SET_INTERNAL,
-        ee::s13::f_003a0eb0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     // `sprintf` runs real (its port) on the old side; the widget tests (`REAL_STRING` set) fold
     // it, as the typed side formats natively, so its subtree stays out of the comparison.
@@ -1559,37 +1610,37 @@ mod tests {
     real!(
         real_hash_elf,
         PREV_REAL_HASH_ELF,
-        ee::s10::f_00317618__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_memset,
         PREV_REAL_MEMSET,
-        ee::s15::f_00416210__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_ustr_copy,
         PREV_REAL_USTR_COPY,
-        ee::s08::f_002c2508__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_ustr_from_ascii,
         PREV_REAL_USTR_FROM_ASCII,
-        ee::s08::f_002c2540__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_ustr_sprintf,
         PREV_REAL_USTR_SPRINTF,
-        ee::s08::f_002c26d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_strcpy,
         PREV_REAL_STRCPY,
-        ee::s15::f_004166f4__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     real!(
         real_extend,
         PREV_REAL_EXTEND,
-        ee::s15::f_00413af8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn fake_body(c: &mut Cpu, target: u32) {
@@ -2091,19 +2142,19 @@ mod tests {
     // and early unwind (including each of the two persistent frees).
     transition_boundary!(
         hint_transition_in_boundary,
-        ee::s06::f_00245ae0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         crate::festatesmisc::load_hint_transition_in_a,
         0x0024_5ae0
     );
     transition_boundary!(
         load_transition_in_boundary,
-        ee::s06::f_00245c60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_transition_in_a,
         0x0024_5c60
     );
     transition_boundary!(
         lodge_transition_in_boundary,
-        ee::s06::f_00245dc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lodge_transition_in_a,
         0x0024_5dc0
     );
@@ -2128,7 +2179,7 @@ mod tests {
 
     boundary!(
         lodge_init_boundary,
-        ee::s06::f_00245d50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lodge_init_a,
         0x0024_5d50
     );
@@ -2169,21 +2220,21 @@ mod tests {
     // and aliased index pointers. The whole returned v0 is compared.
     result_boundary!(
         compare_by_score_boundary,
-        ee::s06::f_00245e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         compare_by_score_a,
         0x0024_5e30,
         compare_setup
     );
     result_boundary!(
         compare_by_time_boundary,
-        ee::s06::f_00245e78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         compare_by_time_a,
         0x0024_5e78,
         compare_setup
     );
     result_boundary!(
         compare_standings_boundary,
-        ee::s06::f_00245ec0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         compare_standings_a,
         0x0024_5ec0,
         compare_setup
@@ -2290,7 +2341,7 @@ mod tests {
 
     result_boundary!(
         progressive_on_widget_notify_boundary,
-        ee::s06::f_00246268__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         progressive_on_widget_notify_a,
         0x0024_6268,
         setup

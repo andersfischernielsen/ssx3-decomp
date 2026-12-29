@@ -118,7 +118,7 @@ mod tests {
     }
 
     gates! {
-        (fake_mem_set, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_ee::s14::f_003e6448__generated),
+        (fake_mem_set, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {

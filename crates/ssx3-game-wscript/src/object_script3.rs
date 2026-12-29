@@ -171,8 +171,8 @@ mod tests {
     }
 
     gates! {
-        (fake_script_func, GET_OBJECT_SCRIPT_FUNC, ssx3_ee::s13::OVERRIDE_003A6B78, ssx3_ee::s13::f_003a6b78__generated),
-        (fake_call_func, CALL_FUNC, ssx3_ee::s10::OVERRIDE_00309C88, ssx3_ee::s10::f_00309c88__generated),
+        (fake_script_func, GET_OBJECT_SCRIPT_FUNC, ssx3_ee::s13::OVERRIDE_003A6B78, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_call_func, CALL_FUNC, ssx3_ee::s10::OVERRIDE_00309C88, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {

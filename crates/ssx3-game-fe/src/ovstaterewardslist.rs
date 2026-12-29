@@ -386,7 +386,7 @@ mod tests {
 
     gated!(
         fake_hash,
-        ssx3_ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, HASH_ARGS, &[A0]);
             c.bus.write32(OBJECT + STATE_ENGINE, ENGINE_AFTER_HASH);
@@ -399,7 +399,7 @@ mod tests {
 
     gated!(
         fake_create,
-        ssx3_ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CREATE_ARGS, &[A0, A1, A2, A3]);
             c.bus.write32(OBJECT + STATE_ENGINE, ENGINE);
@@ -412,7 +412,7 @@ mod tests {
 
     gated!(
         fake_play,
-        ssx3_ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, PLAY_ARGS, &[A0, A1, A2]);
             let published = c.bus.read32(OBJECT + STATE_SCREEN);
@@ -425,7 +425,7 @@ mod tests {
 
     gated!(
         fake_overlay,
-        ssx3_ee::s05::f_0020a380__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, OVERLAY_ARGS, &[A0]);
             let published = c.bus.read32(OBJECT + STATE_SCREEN);
@@ -437,7 +437,7 @@ mod tests {
 
     gated!(
         fake_be_instance,
-        ssx3_ee::s01::f_0014dc80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let answer = c.bus.read64(LIBRARY_RESULT);
             fakes::fake_call(c, BE_INSTANCE);
@@ -448,7 +448,7 @@ mod tests {
 
     gated!(
         fake_be_interface,
-        ssx3_ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, BE_ARGS, &[A0, A1]);
             let answer = c.bus.read64(INTERFACE_RESULT);
@@ -460,7 +460,7 @@ mod tests {
 
     gated!(
         fake_be_location,
-        ssx3_ee::s01::f_00144bc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, BE_ARGS + 16, &[A0]);
             let answer = c.bus.read64(LOCATION_RESULT);
@@ -472,17 +472,17 @@ mod tests {
 
     gated!(
         old_object_color,
-        ssx3_ee::s13::f_003a4af8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ssx3_ee::s13::f_003a4af8__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
 
     gated!(
         old_vector_color,
-        ssx3_ee::s13::f_003a3398__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ssx3_ee::s13::f_003a3398__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
 
@@ -504,7 +504,7 @@ mod tests {
 
     gated!(
         fake_custom_create,
-        ssx3_ee::s03::f_001a0830__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             custom_call(c, CREATE_STATE);
         }
@@ -512,7 +512,7 @@ mod tests {
 
     gated!(
         fake_custom_previous,
-        ssx3_ee::s03::f_001a16c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             custom_call(c, PREVIOUS_STATE);
         }
@@ -520,7 +520,7 @@ mod tests {
 
     gated!(
         fake_switch,
-        ssx3_ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SWITCH_ARGS, &[A0, A1]);
             fakes::fake_call(c, SWITCH_STATE);
@@ -533,7 +533,7 @@ mod tests {
 
     gated!(
         fake_ctor,
-        ssx3_ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CTOR_ARGS, &[A0, A1]);
             let this = c.g[A0][0];
@@ -557,7 +557,7 @@ mod tests {
 
     gated!(
         fake_dtor,
-        ssx3_ee::s13::f_0039e390__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, DTOR_ARGS, &[A0, A1]);
             let this = c.g[A0][0];

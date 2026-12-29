@@ -112,7 +112,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
     use crate::difftest::{DATA, Rng, fresh};
-    use ssx3_ee::s15;
     use ssx3_ee_rt::cpu::reg::V0;
 
     const MAGIC: u64 = 0x5e0a_4c07;
@@ -126,11 +125,31 @@ mod tests {
     }
 
     const CASES: [(GuestFn, GuestFn, Answer); 5] = [
-        (s15::f_0040f8a0__generated, a_fabsf, Answer::Float),
-        (s15::f_0040f8c0__generated, a_finitef, Answer::Word),
-        (s15::f_0040f8e8__generated, a_floorf, Answer::Float),
-        (s15::f_0040f9d0__generated, a_isnanf, Answer::Word),
-        (s15::f_0040fb58__generated, a_copysignf, Answer::Float),
+        (
+            ssx3_game_base::difftest::fakes::deleted_body,
+            a_fabsf,
+            Answer::Float,
+        ),
+        (
+            ssx3_game_base::difftest::fakes::deleted_body,
+            a_finitef,
+            Answer::Word,
+        ),
+        (
+            ssx3_game_base::difftest::fakes::deleted_body,
+            a_floorf,
+            Answer::Float,
+        ),
+        (
+            ssx3_game_base::difftest::fakes::deleted_body,
+            a_isnanf,
+            Answer::Word,
+        ),
+        (
+            ssx3_game_base::difftest::fakes::deleted_body,
+            a_copysignf,
+            Answer::Float,
+        ),
     ];
 
     /// Every function over every exponent and sign with each single fraction bit, the fractions

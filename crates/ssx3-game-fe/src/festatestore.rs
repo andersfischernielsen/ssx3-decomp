@@ -1684,7 +1684,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, &P_CAMERA);
         }
-        ssx3_ee::s01::f_0015e050__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     static P_COLOR: AtomicUsize = AtomicUsize::new(0);
@@ -1692,7 +1692,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, &P_COLOR);
         }
-        ssx3_ee::s13::f_003a4af8__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     static P_SIN_COS: AtomicUsize = AtomicUsize::new(0);
@@ -1700,7 +1700,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, &P_SIN_COS);
         }
-        ssx3_ee::s10::f_0031be50__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     static P_TRANSFORM: AtomicUsize = AtomicUsize::new(0);
@@ -1708,7 +1708,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, &P_TRANSFORM);
         }
-        ssx3_ee::s03::f_0019f3e8__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn internal_calls(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {

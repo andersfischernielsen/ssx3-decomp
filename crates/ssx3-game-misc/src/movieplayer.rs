@@ -725,7 +725,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -925,7 +924,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_get_save_type_tag));
         }
         // The typed side owns this producer: the old side runs it for real, unrecorded.
-        fold_real(c, ssx3_ee::s06::f_00241d40__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_get_product_code(c: &mut Cpu) {
@@ -933,7 +932,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_get_product_code));
         }
         // The typed side owns this producer: the old side runs it for real, unrecorded.
-        fold_real(c, ssx3_ee::s06::f_00241aa0__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_ustr_from_ascii(c: &mut Cpu) {
@@ -941,7 +940,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_ustr_from_ascii));
         }
         // The typed side owns this producer: the old side runs it for real, unrecorded.
-        fold_real(c, ssx3_ee::s08::f_002c2540__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_ustr_sprintf(c: &mut Cpu) {
@@ -949,7 +948,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_ustr_sprintf));
         }
         // The typed side owns this producer: the old side runs it for real, unrecorded.
-        fold_real(c, ssx3_ee::s08::f_002c26d0__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_ustr_cmp(c: &mut Cpu) {
@@ -957,7 +956,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_ustr_cmp));
         }
         // The typed side owns this producer: the old side runs it for real, unrecorded.
-        fold_real(c, ssx3_ee::s14::f_003dbdb0__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm(c: &mut Cpu) {

@@ -564,141 +564,141 @@ mod tests {
         (
             fake_ui_ctor,
             ssx3_ee::s13::OVERRIDE_0039E318,
-            ssx3_ee::s13::f_0039e318__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_CTOR
         ),
         (
             fake_ui_ctor_2,
             ssx3_ee::s13::OVERRIDE_0039E2A0,
-            ssx3_ee::s13::f_0039e2a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UI_CTOR_2
         ),
         (
             fake_hash,
             ssx3_ee::s10::OVERRIDE_00317670,
-            ssx3_ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STR_HASH
         ),
         (
             fake_texture,
             ssx3_ee::s13::OVERRIDE_00398380,
-            ssx3_ee::s13::f_00398380__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FIND_TEXTURE
         ),
         (
             fake_be,
             ssx3_ee::s01::OVERRIDE_0014DC80,
-            ssx3_ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_BE
         ),
         (
             fake_interface,
             ssx3_ee::s01::OVERRIDE_0014DD58,
-            ssx3_ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_INTERFACE
         ),
         (
             fake_rewards,
             ssx3_ee::s01::OVERRIDE_0015A478,
-            ssx3_ee::s01::f_0015a478__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_REWARDS
         ),
         (
             fake_unlocked,
             ssx3_ee::s01::OVERRIDE_00157EE0,
-            ssx3_ee::s01::f_00157ee0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ITEM_UNLOCKED
         ),
         (
             fake_name,
             ssx3_ee::s01::OVERRIDE_0014EEC8,
-            ssx3_ee::s01::f_0014eec8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_CHAR_NAME
         ),
         (
             fake_pad_mask,
             ssx3_ee::s03::OVERRIDE_001A1CD0,
-            ssx3_ee::s03::f_001a1cd0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_PAD_MASK
         ),
         (
             fake_selection,
             ssx3_ee::s03::OVERRIDE_001A0708,
-            ssx3_ee::s03::f_001a0708__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_SELECTION
         ),
         (
             fake_release_string,
             ssx3_ee::s10::OVERRIDE_003180B8,
-            ssx3_ee::s10::f_003180b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             RELEASE_STRING
         ),
         (
             fake_build_keys,
             ssx3_ee::s04::OVERRIDE_001CE2A8,
-            ssx3_ee::s04::f_001ce2a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             BUILD_KEYS
         ),
         (
             fake_strcpy,
             ssx3_ee::s15::OVERRIDE_004166F4,
-            ssx3_ee::s15::f_004166f4__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STRCPY
         ),
         (
             fake_strlen,
             ssx3_ee::s15::OVERRIDE_00416810,
-            ssx3_ee::s15::f_00416810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STRLEN
         ),
         (
             fake_set_key,
             ssx3_ee::s04::OVERRIDE_001CE3C8,
-            ssx3_ee::s04::f_001ce3c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_KEY
         ),
         (
             fake_refresh_keys,
             ssx3_ee::s04::OVERRIDE_001CD708,
-            ssx3_ee::s04::f_001cd708__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             REFRESH_KEYS
         ),
         (
             fake_refresh_entry,
             ssx3_ee::s04::OVERRIDE_001CC848,
-            ssx3_ee::s04::f_001cc848__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             REFRESH_ENTRY
         ),
         (
             fake_static,
             ssx3_ee::s13::OVERRIDE_003A4A68,
-            ssx3_ee::s13::f_003a4a68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STATIC_METHOD
         ),
         (
             fake_color,
             ssx3_ee::s13::OVERRIDE_003A4AF8,
-            ssx3_ee::s13::f_003a4af8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             COLOR_METHOD
         ),
         (
             fake_vector_color,
             ssx3_ee::s13::OVERRIDE_003A3398,
-            ssx3_ee::s13::f_003a3398__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             VECTOR_COLOR_METHOD
         ),
         (
             fake_music,
             ssx3_ee::s08::OVERRIDE_002B3BC0,
-            ssx3_ee::s08::f_002b3bc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MUSIC_METHOD
         ),
     );
 
     fn old_color_producer(c: &mut Cpu, target: u32) {
         match target {
-            COLOR_METHOD => ssx3_ee::s13::f_003a4af8__generated(c),
-            VECTOR_COLOR_METHOD => ssx3_ee::s13::f_003a3398__generated(c),
+            COLOR_METHOD => ssx3_game_base::difftest::fakes::deleted_body(c),
+            VECTOR_COLOR_METHOD => ssx3_game_base::difftest::fakes::deleted_body(c),
             _ => unreachable!("not a native color producer"),
         }
     }

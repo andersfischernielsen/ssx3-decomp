@@ -957,20 +957,35 @@ mod tests {
         };
     }
 
-    gated_fake!(fake_spline_alloc, ssx3_ee::s10::f_0031d660__generated, c, {
-        put64(c, CFG_J0, c.g[A0][0]);
-        put64(c, CFG_J1, c.g[A1][0]);
-        c.g[V0][0] = c.bus.read64(CFG_RET);
-    });
-    gated_fake!(fake_ea_mem_free, ssx3_ee::s10::f_00317e98__generated, c, {
-        put64(c, CFG_J0, c.g[A0][0]);
-        c.g[V0][0] = c.bus.read64(CFG_RET);
-    });
-    gated_fake!(fake_pool_alloc, ssx3_ee::s10::f_00319e48__generated, c, {
-        put64(c, CFG_J0, c.g[A0][0]);
-        put64(c, CFG_J1, c.g[A1][0]);
-        c.g[V0][0] = c.bus.read64(CFG_RET);
-    });
+    gated_fake!(
+        fake_spline_alloc,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        c,
+        {
+            put64(c, CFG_J0, c.g[A0][0]);
+            put64(c, CFG_J1, c.g[A1][0]);
+            c.g[V0][0] = c.bus.read64(CFG_RET);
+        }
+    );
+    gated_fake!(
+        fake_ea_mem_free,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        c,
+        {
+            put64(c, CFG_J0, c.g[A0][0]);
+            c.g[V0][0] = c.bus.read64(CFG_RET);
+        }
+    );
+    gated_fake!(
+        fake_pool_alloc,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        c,
+        {
+            put64(c, CFG_J0, c.g[A0][0]);
+            put64(c, CFG_J1, c.g[A1][0]);
+            c.g[V0][0] = c.bus.read64(CFG_RET);
+        }
+    );
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();

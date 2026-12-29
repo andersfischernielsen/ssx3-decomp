@@ -278,7 +278,10 @@ pub fn run_nested(c: &mut Cpu, stop: u32) {
         c.depth = 0;
         let pc = c.pc;
         match lookup(pc) {
-            Some(f) => f(c),
+            Some(e) => {
+                c.entered = e.start;
+                (e.f)(c)
+            }
             None => miss(c, pc),
         }
     }

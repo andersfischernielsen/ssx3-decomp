@@ -1223,28 +1223,28 @@ mod tests {
     }
 
     gate_fakes! {
-        (fk_list_type, PV_LIST_TYPE, LIST_GET_ENTRY_TYPE, ssx3_ee::s07::OVERRIDE_00279148, ssx3_ee::s07::f_00279148__generated),
-        (fk_list_skip, PV_LIST_SKIP, LIST_SKIP, ssx3_ee::s07::OVERRIDE_00279070, ssx3_ee::s07::f_00279070__generated),
-        (fk_find_channel, PV_FIND_CHANNEL, FIND_CHANNEL_DATA, ssx3_ee::s07::OVERRIDE_00274D90, ssx3_ee::s07::f_00274d90__generated),
-        (fk_block_payload, PV_BLOCK_PAYLOAD, GET_BLOCK_PAYLOAD, ssx3_ee::s07::OVERRIDE_00274318, ssx3_ee::s07::f_00274318__generated),
-        (fk_channel_payload, PV_CHANNEL_PAYLOAD, CHANNEL_GET_BLOCK_PAYLOAD, ssx3_ee::s07::OVERRIDE_002742E0, ssx3_ee::s07::f_002742e0__generated),
-        (fk_atan, PV_ATAN, MATH_ATAN, ssx3_ee::s10::OVERRIDE_0031C228, ssx3_ee::s10::f_0031c228__generated),
-        (fk_read_fields, PV_READ_FIELDS, READ_FIELDS, ssx3_ee::s07::OVERRIDE_0027CC28, ssx3_ee::s07::f_0027cc28__generated),
-        (fk_get_be, PV_GET_BE, GET_BE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_ee::s01::f_0014dc80__generated),
-        (fk_get_interface, PV_GET_INTERFACE, GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_ee::s01::f_0014dd58__generated),
-        (fk_data_info, PV_DATA_INFO, SCRIPT_DATA_INFO, ssx3_ee::s07::OVERRIDE_0027C070, ssx3_ee::s07::f_0027c070__generated),
-        (fk_world_section, PV_WORLD_SECTION, ENGINE_WORLD_SECTION, ssx3_ee::s07::OVERRIDE_0027A688, ssx3_ee::s07::f_0027a688__generated),
-        (fk_track_info, PV_TRACK_INFO, BE_TRACK_INFO, ssx3_ee::s01::OVERRIDE_00144BC0, ssx3_ee::s01::f_00144bc0__generated),
-        (fk_section_owner, PV_SECTION_OWNER, SECTION_OWNER, ssx3_ee::s05::OVERRIDE_0022E098, ssx3_ee::s05::f_0022e098__generated),
-        (fk_wscript, PV_WSCRIPT, WSCRIPT_CALL, ssx3_ee::s10::OVERRIDE_00309E50, ssx3_ee::s10::f_00309e50__generated),
-        (fk_audio_instance, PV_AUDIO_INSTANCE, AUDIO_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_ee::s07::f_0028b180__generated),
-        (fk_music, PV_MUSIC, MUSIC_EVENT, ssx3_ee::s07::OVERRIDE_0028E8C0, ssx3_ee::s07::f_0028e8c0__generated),
-        (fk_speech, PV_SPEECH, SPEECH_EVENT, ssx3_ee::s08::OVERRIDE_002A19D8, ssx3_ee::s08::f_002a19d8__generated),
-        (fk_bank_stop, PV_BANK_STOP, BANK_MONITOR_STOP, ssx3_ee::s08::OVERRIDE_002AD5F0, ssx3_ee::s08::f_002ad5f0__generated),
-        (fk_memset, PV_MEMSET, MEMSET, ssx3_ee::s15::OVERRIDE_00416210, ssx3_ee::s15::f_00416210__generated),
-        (fk_bank_entry, PV_BANK_ENTRY, SOUND_BANK_ENTRY, ssx3_ee::s07::OVERRIDE_00281000, ssx3_ee::s07::f_00281000__generated),
-        (fk_gain, PV_GAIN, CHANNEL_GAIN, ssx3_ee::s07::OVERRIDE_00287968, ssx3_ee::s07::f_00287968__generated),
-        (fk_push, PV_PUSH, PLAY_PUSHED_SOUND, ssx3_ee::s07::OVERRIDE_002906B8, ssx3_ee::s07::f_002906b8__generated),
+        (fk_list_type, PV_LIST_TYPE, LIST_GET_ENTRY_TYPE, ssx3_ee::s07::OVERRIDE_00279148, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_list_skip, PV_LIST_SKIP, LIST_SKIP, ssx3_ee::s07::OVERRIDE_00279070, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_find_channel, PV_FIND_CHANNEL, FIND_CHANNEL_DATA, ssx3_ee::s07::OVERRIDE_00274D90, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_block_payload, PV_BLOCK_PAYLOAD, GET_BLOCK_PAYLOAD, ssx3_ee::s07::OVERRIDE_00274318, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_channel_payload, PV_CHANNEL_PAYLOAD, CHANNEL_GET_BLOCK_PAYLOAD, ssx3_ee::s07::OVERRIDE_002742E0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_atan, PV_ATAN, MATH_ATAN, ssx3_ee::s10::OVERRIDE_0031C228, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_read_fields, PV_READ_FIELDS, READ_FIELDS, ssx3_ee::s07::OVERRIDE_0027CC28, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_be, PV_GET_BE, GET_BE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_interface, PV_GET_INTERFACE, GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_data_info, PV_DATA_INFO, SCRIPT_DATA_INFO, ssx3_ee::s07::OVERRIDE_0027C070, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_world_section, PV_WORLD_SECTION, ENGINE_WORLD_SECTION, ssx3_ee::s07::OVERRIDE_0027A688, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_track_info, PV_TRACK_INFO, BE_TRACK_INFO, ssx3_ee::s01::OVERRIDE_00144BC0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_section_owner, PV_SECTION_OWNER, SECTION_OWNER, ssx3_ee::s05::OVERRIDE_0022E098, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_wscript, PV_WSCRIPT, WSCRIPT_CALL, ssx3_ee::s10::OVERRIDE_00309E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_audio_instance, PV_AUDIO_INSTANCE, AUDIO_INSTANCE, ssx3_ee::s07::OVERRIDE_0028B180, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_music, PV_MUSIC, MUSIC_EVENT, ssx3_ee::s07::OVERRIDE_0028E8C0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_speech, PV_SPEECH, SPEECH_EVENT, ssx3_ee::s08::OVERRIDE_002A19D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_bank_stop, PV_BANK_STOP, BANK_MONITOR_STOP, ssx3_ee::s08::OVERRIDE_002AD5F0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_memset, PV_MEMSET, MEMSET, ssx3_ee::s15::OVERRIDE_00416210, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_bank_entry, PV_BANK_ENTRY, SOUND_BANK_ENTRY, ssx3_ee::s07::OVERRIDE_00281000, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_gain, PV_GAIN, CHANNEL_GAIN, ssx3_ee::s07::OVERRIDE_00287968, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_push, PV_PUSH, PLAY_PUSHED_SOUND, ssx3_ee::s07::OVERRIDE_002906B8, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Skip. ----------------------------------------------------------------------------------
@@ -1386,12 +1386,12 @@ mod tests {
     #[test]
     fn get_key_block_boundary() {
         let all: [(u32, fn(&mut Cpu)); 6] = [
-            (0x0027_c0a0, ssx3_ee::s07::f_0027c0a0__generated),
-            (0x0027_c2b0, ssx3_ee::s07::f_0027c2b0__generated),
-            (0x0027_c4c0, ssx3_ee::s07::f_0027c4c0__generated),
-            (0x0027_c6a8, ssx3_ee::s07::f_0027c6a8__generated),
-            (0x0027_c890, ssx3_ee::s07::f_0027c890__generated),
-            (0x0027_c960, ssx3_ee::s07::f_0027c960__generated),
+            (0x0027_c0a0, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c2b0, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c4c0, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c6a8, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c890, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c960, ssx3_game_base::difftest::fakes::deleted_body),
         ];
         for (entry, old) in all {
             getter(entry, old, a_get_key_block, &|c, r, _| {
@@ -1407,12 +1407,12 @@ mod tests {
     #[test]
     fn get_track_block_boundary() {
         let all: [(u32, fn(&mut Cpu)); 6] = [
-            (0x0027_c0c0, ssx3_ee::s07::f_0027c0c0__generated),
-            (0x0027_c2d0, ssx3_ee::s07::f_0027c2d0__generated),
-            (0x0027_c4e0, ssx3_ee::s07::f_0027c4e0__generated),
-            (0x0027_c6c8, ssx3_ee::s07::f_0027c6c8__generated),
-            (0x0027_c8b0, ssx3_ee::s07::f_0027c8b0__generated),
-            (0x0027_c980, ssx3_ee::s07::f_0027c980__generated),
+            (0x0027_c0c0, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c2d0, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c4e0, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c6c8, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c8b0, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c980, ssx3_game_base::difftest::fakes::deleted_body),
         ];
         for (entry, old) in all {
             getter(entry, old, a_get_track_block, &|c, r, _| {
@@ -1428,8 +1428,8 @@ mod tests {
     #[test]
     fn cam_get_params_boundary() {
         let all: [(u32, fn(&mut Cpu)); 2] = [
-            (0x0027_c4b8, ssx3_ee::s07::f_0027c4b8__generated),
-            (0x0027_c6a0, ssx3_ee::s07::f_0027c6a0__generated),
+            (0x0027_c4b8, ssx3_game_base::difftest::fakes::deleted_body),
+            (0x0027_c6a0, ssx3_game_base::difftest::fakes::deleted_body),
         ];
         for (entry, old) in all {
             getter(entry, old, a_cam_get_params, &|c, r, seed| {

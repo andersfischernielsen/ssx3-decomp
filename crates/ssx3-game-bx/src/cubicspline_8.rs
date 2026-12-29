@@ -338,28 +338,28 @@ mod tests {
     gated_fake!(
         fake_block_man,
         BLOCK_MAN_CTOR,
-        ssx3_ee::s10::f_00316a00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RET_BLOCK,
         no_counter
     );
     gated_fake!(
         fake_rand,
         RAND_GET_DEFAULT_STATE,
-        ssx3_ee::s10::f_00317930__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RET_RAND,
         rand_counter
     );
     gated_fake!(
         fake_core_ctor,
         EACORE_GLOBAL_CTOR,
-        ssx3_ee::s10::f_0031ff20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RET_CTOR,
         no_counter
     );
     gated_fake!(
         fake_core_dtor,
         EACORE_GLOBAL_DTOR,
-        ssx3_ee::s10::f_0031ff38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RET_DTOR,
         no_counter
     );

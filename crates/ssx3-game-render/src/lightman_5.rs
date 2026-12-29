@@ -207,7 +207,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x3880;
@@ -225,14 +224,14 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_memset));
         }
-        fakes::fold(c, ssx3_ee::s15::f_00416210__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn fake_memcpy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_memcpy));
         }
-        fakes::fold(c, ssx3_ee::s15::f_0041605c__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     /// The page swizzlers are boundary-tested against their generated bodies in `lightman_4`;

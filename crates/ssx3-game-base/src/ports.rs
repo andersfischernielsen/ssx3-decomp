@@ -6,32 +6,39 @@
 //! change without touching the callers.
 
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::funcs::FnEntry;
+use ssx3_ee_rt::funcs::{self, FnEntry};
 
 /// What a slot holds: a function over the register file.
 pub type Port = fn(&mut Cpu);
 
 /// Put `port` in the slot of the function at `addr`. False when no function starts there.
 pub fn set(addr: u32, port: Port) -> bool {
-    crate::ssx3_ee::set_override(addr, port)
+    funcs::set_port(addr, port)
 }
 
-/// The port in the slot of the function at `addr`, if a function starts there.
+/// The port in the slot of the function at `addr`, if a function starts there (a stand-in that
+/// panics with "no port" while the slot is empty).
 pub fn get(addr: u32) -> Option<Port> {
-    crate::ssx3_ee::get_override(addr)
+    funcs::port(addr)
 }
 
 /// Every function's `[start, end)` and its entry (which runs the slot).
 pub fn ranges() -> &'static [FnEntry] {
-    &crate::ssx3_ee::FUNCTIONS
+    funcs::game_functions()
 }
 
-/// The table entry of the function that starts at `addr`: the function a guest call to it runs
-/// (it records the call, then runs the slot).
+/// The table entry of the function that starts at `addr`, for a table of functions that a test
+/// registers: called through that table ([`funcs::call_indirect`]) it records the call, then
+/// runs the slot. To call the function directly, use [`call`].
 pub fn entry(addr: u32) -> Option<Port> {
     let table = ranges();
     let i = table.partition_point(|f| f.start < addr);
     table.get(i).filter(|f| f.start == addr).map(|f| f.f)
+}
+
+/// Run the function at `addr` as a guest call to it does: the call recorded, then its slot.
+pub fn call(c: &mut Cpu, addr: u32) {
+    funcs::call_function(c, addr)
 }
 
 /// The address a slot's name stands for: `OVERRIDE_0039B000` is the function at `0x39b000`.

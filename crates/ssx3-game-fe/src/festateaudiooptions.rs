@@ -710,7 +710,7 @@ mod tests {
     fake!(
         show,
         PREV_SHOW,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SHOW, 2);
             if c.bus.read32(FLAGS) & MUTATE_SCROLL != 0 {
@@ -723,7 +723,7 @@ mod tests {
     fake!(
         hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, HASH, 1);
             c.g[V0][0] = sx((args[0] as u32) ^ 0x8123_4000);
@@ -749,7 +749,7 @@ mod tests {
     fake!(
         find_state,
         PREV_FIND_STATE,
-        ee::s13::f_0039f9d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_STATE, 2);
             c.g[V0][0] = c.bus.read64(FOUND_STATE);
@@ -758,7 +758,7 @@ mod tests {
     fake!(
         net_event,
         PREV_NET_EVENT,
-        ee::s13::f_003a5b40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, NET_EVENT, 4);
         }
@@ -775,35 +775,35 @@ mod tests {
     simple_fake!(
         song_names,
         PREV_SONG_NAMES,
-        ee::s02::f_00197bc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SONG_NAMES,
         1
     );
     simple_fake!(
         song_icons,
         PREV_SONG_ICONS,
-        ee::s02::f_00197ca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SONG_ICONS,
         1
     );
     simple_fake!(
         scroll,
         PREV_SCROLL,
-        ee::s02::f_00197db8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SCROLL_ARROWS,
         1
     );
     simple_fake!(
         song_count,
         PREV_SONG_COUNT,
-        ee::s02::f_00198118__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SONG_COUNT,
         1
     );
     fake!(
         refresh,
         PREV_REFRESH,
-        ee::s02::f_00197b88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, REFRESH_LIST, 1);
             let first = c.bus.read32(field(args[0], REQUEST_FIRST));
@@ -813,28 +813,28 @@ mod tests {
     simple_fake!(
         now_playing,
         PREV_NOW_PLAYING,
-        ee::s02::f_00197e70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         NOW_PLAYING,
         1
     );
     simple_fake!(
         buttons,
         PREV_BUTTONS,
-        ee::s03::f_00198340__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         BUTTON_TEXT,
         2
     );
     simple_fake!(
         help,
         PREV_HELP,
-        ee::s02::f_001981f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         HELP_TEXT,
         2
     );
     fake!(
         base_activate,
         PREV_BASE_ACTIVATE,
-        ee::s02::f_00186518__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, BASE_ACTIVATE, 2);
             let first = c.bus.read32(field(args[0], REQUEST_FIRST));
@@ -844,56 +844,56 @@ mod tests {
     simple_fake!(
         base_shutdown,
         PREV_BASE_SHUTDOWN,
-        ee::s13::f_0039e4a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         STATE_SHUTDOWN,
         1
     );
     simple_fake!(
         be_get,
         PREV_BE_GET,
-        ee::s01::f_0014dc80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         BE_GET,
         0
     );
     simple_fake!(
         be_interface,
         PREV_BE_INTERFACE,
-        ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         BE_INTERFACE,
         2
     );
     simple_fake!(
         set_audio_mode,
         PREV_SET_AUDIO_MODE,
-        ee::s01::f_001587f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SET_AUDIO_MODE,
         4
     );
     simple_fake!(
         push_special,
         PREV_PUSH_SPECIAL,
-        ee::s13::f_0039f320__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         PUSH_SPECIAL,
         4
     );
     simple_fake!(
         switch_state,
         PREV_SWITCH_STATE,
-        ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         SWITCH_STATE,
         2
     );
     simple_fake!(
         pop_state,
         PREV_POP_STATE,
-        ee::s13::f_0039f190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         POP_STATE,
         2
     );
     fake!(
         audio_get,
         PREV_AUDIO_GET,
-        ee::s07::f_0028b180__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, AUDIO_GET, 0);
             c.g[V0][0] = AUDIO as u64;
@@ -905,7 +905,7 @@ mod tests {
     fake!(
         audio_set_mode,
         PREV_AUDIO_SET_MODE,
-        ee::s07::f_0028bf78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, AUDIO_SET_MODE, 2);
             if c.bus.read32(FLAGS) & MUTATE_ACTION != 0 {
@@ -917,7 +917,7 @@ mod tests {
     fake!(
         allocate,
         PREV_ALLOCATE,
-        ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, ALLOC, 4);
             c.g[V0][0] = wide(1, REQUEST);
@@ -931,7 +931,7 @@ mod tests {
     fake!(
         request_ctor,
         PREV_REQUEST_CTOR,
-        ee::s02::f_00196b90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, REQUEST_CTOR, 4);
             c.g[V0][0] = wide(2, REQUEST);
@@ -943,7 +943,7 @@ mod tests {
     fake!(
         find_widget,
         PREV_FIND_WIDGET,
-        ee::s13::f_0039d860__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_WIDGET, 2);
             c.g[V0][0] = c.bus.read64(FOUND_WIDGET);
@@ -952,7 +952,7 @@ mod tests {
     fake!(
         set_text,
         PREV_SET_TEXT,
-        ee::s13::f_003a1000__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SET_TEXT, 2);
             if c.bus.read32(FLAGS) & CHANGE_RACE != 0 {
@@ -964,7 +964,7 @@ mod tests {
     fake!(
         enable,
         PREV_ENABLE,
-        ee::s13::f_003a4a28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, ENABLE, 2);
             if c.bus.read32(FLAGS) & MUTATE_ACTION != 0 {
@@ -976,7 +976,7 @@ mod tests {
     fake!(
         next_state,
         PREV_NEXT_STATE,
-        ee::s03::f_001a16c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, NEXT_STATE, 4);
             c.g[V0][0] = c.bus.read64(NEXT_ANSWER);
@@ -988,7 +988,7 @@ mod tests {
     fake!(
         state_ctor,
         PREV_STATE_CTOR,
-        ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, STATE_CTOR, 2);
             for offset in 0..0x48 {
@@ -1000,14 +1000,14 @@ mod tests {
     simple_fake!(
         control_mask,
         PREV_CONTROL_MASK,
-        ee::s03::f_001a1cd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         PLAYER_CONTROL_MASK,
         2
     );
     fake!(
         fill,
         PREV_FILL,
-        ee::s14::f_003e6448__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, FILL, 3);
             assert_eq!(args[2], 0x100);
@@ -1019,7 +1019,7 @@ mod tests {
     fake!(
         find_resource,
         PREV_FIND_RESOURCE,
-        ee::s13::f_00398380__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_RESOURCE, 2);
             if c.bus.read32(FLAGS) & MUTATE_CTOR != 0 {
@@ -1035,7 +1035,7 @@ mod tests {
     fake!(
         get_character,
         PREV_GET_CHARACTER,
-        ee::s01::f_00147488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, GET_CHARACTER, 2);
             c.g[V0][0] = 0x1234_5678_8123_abcd;
@@ -1047,14 +1047,14 @@ mod tests {
     simple_fake!(
         get_money,
         PREV_GET_MONEY,
-        ee::s01::f_00150928__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GET_MONEY,
         3
     );
     fake!(
         get_owned,
         PREV_GET_OWNED,
-        ee::s01::f_00158728__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, GET_OWNED_SONGS, 3);
             c.g[V0][0] = 0xfedc_ba98_7654_3210;
@@ -1067,7 +1067,7 @@ mod tests {
     fake!(
         get_playlist,
         PREV_GET_PLAYLIST,
-        ee::s01::f_00158750__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, GET_PLAYLIST, 3);
             c.g[V0][0] = 0x0123_4567_89ab_cdef;
@@ -1076,14 +1076,14 @@ mod tests {
     simple_fake!(
         generate_playlist,
         PREV_GENERATE_PLAYLIST,
-        ee::s02::f_00197ad8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         GENERATE_PLAYLIST,
         1
     );
     fake!(
         create_screen,
         PREV_CREATE_SCREEN,
-        ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CREATE_SCREEN, 4);
             c.g[V0][0] = c.bus.read64(SCREEN_ANSWER);
@@ -1094,7 +1094,7 @@ mod tests {
     fake!(
         start_screen,
         PREV_START_SCREEN,
-        ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, START_SCREEN, 3);
             c.bus.write32(SELF + REQUEST_MENU, WIDGET);
@@ -1104,7 +1104,7 @@ mod tests {
     simple_fake!(
         reset_scroll,
         PREV_RESET_SCROLL,
-        ee::s13::f_0039b760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         RESET_SCROLL,
         2
     );

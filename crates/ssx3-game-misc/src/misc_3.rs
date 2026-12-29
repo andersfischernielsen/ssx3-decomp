@@ -835,7 +835,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_3`).
     const GATE: u32 = DATA + 0x4930;
@@ -1411,24 +1410,24 @@ mod tests {
         spd_be_interface s01 OVERRIDE_0014DD58 f_0014dd58__generated |c| fakes::fake_call(c, 0x0014_dd58);
         spd_draw_text s12 OVERRIDE_00391CB0 f_00391cb0__generated |c| fakes::fake_call(c, 0x0039_1cb0);
         spd_draw_centered s12 OVERRIDE_00392908 f_00392908__generated |c| fakes::fake_call(c, 0x0039_2908);
-        spd_get_colour s04 OVERRIDE_001E91A8 f_001e91a8__generated |c| fakes::fold(c, ssx3_ee::s04::f_001e91a8__generated);
-        spd_get_pos s04 OVERRIDE_001E91F8 f_001e91f8__generated |c| fakes::fold(c, ssx3_ee::s04::f_001e91f8__generated);
-        spd_get_scale s04 OVERRIDE_001E9290 f_001e9290__generated |c| fakes::fold(c, ssx3_ee::s04::f_001e9290__generated);
-        spd_measure s12 OVERRIDE_00391FB0 f_00391fb0__generated |c| fakes::fold(c, ssx3_ee::s12::f_00391fb0__generated);
-        spd_align s04 OVERRIDE_001F10F8 f_001f10f8__generated |c| ssx3_ee::s04::f_001f10f8__generated(c);
+        spd_get_colour s04 OVERRIDE_001E91A8 f_001e91a8__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        spd_get_pos s04 OVERRIDE_001E91F8 f_001e91f8__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        spd_get_scale s04 OVERRIDE_001E9290 f_001e9290__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        spd_measure s12 OVERRIDE_00391FB0 f_00391fb0__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        spd_align s04 OVERRIDE_001F10F8 f_001f10f8__generated |c| ssx3_game_base::difftest::fakes::deleted_body(c);
         spd_align_x s05 OVERRIDE_0021E750 f_0021e750__generated |c| align_answer(c, 0x0021_e750);
         spd_align_y s05 OVERRIDE_0021E7A8 f_0021e7a8__generated |c| align_answer(c, 0x0021_e7a8);
         spd_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
             // `sprintf` calls `strlen` inside: that one runs plain, inside this fold.
             c.bus.write32(SPD_GATE + 4, 1);
-            fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             c.bus.write32(SPD_GATE + 4, 0);
         };
         spd_strlen s15 OVERRIDE_00416810 f_00416810__generated |c| {
             if c.bus.read32(SPD_GATE + 4) != 0 {
-                ssx3_ee::s15::f_00416810__generated(c)
+                ssx3_game_base::difftest::fakes::deleted_body(c)
             } else {
-                fakes::fold(c, ssx3_ee::s15::f_00416810__generated)
+                fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
             }
         };
     }
@@ -1608,7 +1607,7 @@ mod tests {
 
     sf_fakes! {
         // The old side's validation runs for real, unrecorded (the typed side owns the core).
-        sf_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
+        sf_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         sf_mutex_lock s14 OVERRIDE_003E5700 f_003e5700__generated |c| fakes::fake_call(c, 0x003e_5700);
         sf_mutex_unlock s14 OVERRIDE_003E5760 f_003e5760__generated |c| fakes::fake_call(c, 0x003e_5760);
     }

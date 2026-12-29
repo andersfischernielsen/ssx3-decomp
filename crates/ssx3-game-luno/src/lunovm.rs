@@ -2135,10 +2135,16 @@ mod tests {
         };
     }
 
-    fake_alloc!(fake_alloc_named, ssx3_ee::s10::f_00317d70__generated);
-    fake_alloc!(fake_new_named, ssx3_ee::s10::f_00317e30__generated);
-    fake_free!(fake_delete, ssx3_ee::s10::f_00317e50__generated);
-    fake_free!(fake_mem_free, ssx3_ee::s10::f_00317e98__generated);
+    fake_alloc!(
+        fake_alloc_named,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_alloc!(
+        fake_new_named,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_free!(fake_delete, ssx3_game_base::difftest::fakes::deleted_body);
+    fake_free!(fake_mem_free, ssx3_game_base::difftest::fakes::deleted_body);
 
     /// `cLunoTable_Read`, answered 0 and logged while `GATE_READ` is on.
     fn fake_table_read(c: &mut Cpu) {

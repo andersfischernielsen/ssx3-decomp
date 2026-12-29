@@ -3264,7 +3264,7 @@ mod tests {
     // progress), a full table (nothing added); adds in progress 0 to 3.
     typed_test!(
         timer_add_callback_matches,
-        ssx3_ee::s14::f_003e57f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_add_callback,
         96,
         false,
@@ -3314,7 +3314,7 @@ mod tests {
     // EAFile_FreeRequest: the mutex, the clear and the unlock, in order.
     typed_test!(
         file_free_request_matches,
-        ssx3_ee::s14::f_003de7b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_file_free_request,
         4,
         false,
@@ -3334,7 +3334,7 @@ mod tests {
     // and only the size pointer set.
     typed_test!(
         big_find_entry_matches,
-        ssx3_ee::s14::f_003e2768__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_big_find_entry,
         384,
         true,
@@ -3420,7 +3420,7 @@ mod tests {
     // absent (null), the terminator itself (`ch` 0), a character above 0x7f, `ch` with high bits.
     typed_test!(
         strchr_matches,
-        ssx3_ee::s15::f_00416404__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_strchr,
         192,
         true,
@@ -3450,7 +3450,7 @@ mod tests {
     // StreamFile_OnClose: the open queued with and without a request.
     typed_test!(
         on_close_matches,
-        ssx3_ee::s14::f_003e0118__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_on_close,
         8,
         false,
@@ -3476,7 +3476,7 @@ mod tests {
     // one (state 1) or one the ring has left (freed, then kept).
     typed_test!(
         issue_read_matches,
-        ssx3_ee::s14::f_003e03d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_issue_read,
         288,
         false,
@@ -3561,7 +3561,7 @@ mod tests {
     // hit, index bits above the low byte.
     typed_test!(
         lookup_request_matches,
-        ssx3_ee::s14::f_003dfdd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_lookup_request,
         78,
         true,
@@ -3592,7 +3592,7 @@ mod tests {
     // StreamFile_CalcMemSize: small and large counts (the multiplications wrap).
     typed_test!(
         calc_mem_size_matches,
-        ssx3_ee::s14::f_003e06b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_calc_mem_size,
         24,
         true,
@@ -3631,7 +3631,7 @@ mod tests {
     // with each of the five smallest-read classes (room just under and over each boundary).
     typed_test!(
         create_matches,
-        ssx3_ee::s14::f_003e06d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_create,
         90,
         true,
@@ -3656,7 +3656,7 @@ mod tests {
     // and success.
     typed_test!(
         set_channel_filter_matches,
-        ssx3_ee::s14::f_003e0948__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_channel_filter,
         240,
         true,
@@ -3682,7 +3682,7 @@ mod tests {
     // current-thread check true and false), with a file (closed) or without.
     typed_test!(
         destroy_matches,
-        ssx3_ee::s14::f_003e0a28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_destroy,
         48,
         true,
@@ -3706,7 +3706,7 @@ mod tests {
     // StreamFile_SetPriority: valid and invalid handles.
     typed_test!(
         set_priority_matches,
-        ssx3_ee::s14::f_003e0ad8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_priority,
         8,
         true,
@@ -3724,7 +3724,7 @@ mod tests {
     // and new level (below both, above both) or between them (starved re-armed, both ways).
     typed_test!(
         set_low_water_matches,
-        ssx3_ee::s14::f_003e0b28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_low_water,
         40,
         true,
@@ -3744,7 +3744,7 @@ mod tests {
     // priority re-armed) and while not reading (any other state).
     typed_test!(
         set_starved_matches,
-        ssx3_ee::s14::f_003e0b98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_set_starved,
         36,
         true,
@@ -3762,7 +3762,7 @@ mod tests {
     // valid one.
     typed_test!(
         get_channel_matches,
-        ssx3_ee::s14::f_003e0bf8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_channel,
         28,
         true,
@@ -3780,7 +3780,7 @@ mod tests {
     // StreamFile_GetChannelId: valid and invalid handles.
     typed_test!(
         get_channel_id_matches,
-        ssx3_ee::s14::f_003e0c58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_channel_id,
         6,
         true,
@@ -3798,7 +3798,7 @@ mod tests {
     // idle (state set and started) or busy.
     typed_test!(
         queue_file_matches,
-        ssx3_ee::s14::f_003e0d80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_queue_file,
         72,
         true,
@@ -3832,7 +3832,7 @@ mod tests {
     // StreamFile_GetReadState, GetBufferSize, GetBufferedBytes: valid and invalid handles.
     typed_test!(
         get_read_state_matches,
-        ssx3_ee::s14::f_003e14f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_read_state,
         6,
         true,
@@ -3846,7 +3846,7 @@ mod tests {
 
     typed_test!(
         get_buffer_size_matches,
-        ssx3_ee::s14::f_003e1580__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_buffer_size,
         6,
         true,
@@ -3862,7 +3862,7 @@ mod tests {
 
     typed_test!(
         get_buffered_bytes_matches,
-        ssx3_ee::s14::f_003e15b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_buffered_bytes,
         6,
         true,
@@ -3877,7 +3877,7 @@ mod tests {
     // StreamFile_GetRequestStatus: an invalid handle, no request found, a request found.
     typed_test!(
         get_request_status_matches,
-        ssx3_ee::s14::f_003e16b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_request_status,
         9,
         true,
@@ -3897,7 +3897,7 @@ mod tests {
     // (after 0 to 2 requests the ring has not reached).
     typed_test!(
         get_chunk_request_matches,
-        ssx3_ee::s14::f_003e15e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_get_chunk_request,
         120,
         true,
@@ -3948,7 +3948,7 @@ mod tests {
     // channel consumed or not, a wrap marker or none); one or two entries.
     typed_test!(
         cancel_request_matches,
-        ssx3_ee::s14::f_003e0e90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_cancel_request,
         480,
         false,
@@ -4012,7 +4012,7 @@ mod tests {
     // target, or moved back with padding, and the aligned case without) or another state.
     typed_test!(
         cancel_all_matches,
-        ssx3_ee::s14::f_003e1110__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_cancel_all,
         432,
         false,
@@ -4197,7 +4197,7 @@ mod tests {
     // EATimer_GetDelta: the tick count before and after, a counter that wrapped.
     typed_test!(
         timer_get_delta_matches,
-        ssx3_ee::s14::f_003e4ea8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_get_delta,
         24,
         true,
@@ -4213,7 +4213,7 @@ mod tests {
     // EATimer_SetDeadline: a small and a wrapping delay.
     typed_test!(
         timer_set_deadline_matches,
-        ssx3_ee::s14::f_003e4f08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_set_deadline,
         24,
         true,
@@ -4233,7 +4233,7 @@ mod tests {
     // EATimer_DeadlinePassed: now before, at and after the deadline, across the wrap.
     typed_test!(
         timer_deadline_passed_matches,
-        ssx3_ee::s14::f_003e4f80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_deadline_passed,
         40,
         true,
@@ -4255,7 +4255,7 @@ mod tests {
     // EATimer_WaitDeadline: due at once, or after one to four rounds of callbacks and yields.
     typed_test!(
         timer_wait_deadline_matches,
-        ssx3_ee::s14::f_003e4f40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_wait_deadline,
         20,
         false,
@@ -4272,7 +4272,7 @@ mod tests {
     // wraps for some seeds.
     typed_test!(
         timer_delay_matches,
-        ssx3_ee::s14::f_003e4fb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_delay,
         32,
         false,
@@ -4297,7 +4297,7 @@ mod tests {
     // EATimer_GetTickRate.
     typed_test!(
         timer_get_tick_rate_matches,
-        ssx3_ee::s14::f_003e5008__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_get_tick_rate,
         6,
         true,
@@ -4310,7 +4310,7 @@ mod tests {
     // EAThread_DestroyThunk: the thread goes through to EAThread_Destroy, its result comes back.
     typed_test!(
         thread_destroy_thunk_matches,
-        ssx3_ee::s14::f_003e5268__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_thread_destroy_thunk,
         8,
         true,
@@ -4325,7 +4325,7 @@ mod tests {
     // EATimer_ClearCallbacks: the sixteen records (filled with a pattern) go through EA_MemSet.
     typed_test!(
         timer_clear_callbacks_matches,
-        ssx3_ee::s14::f_003e57d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_clear_callbacks,
         4,
         false,
@@ -4339,7 +4339,7 @@ mod tests {
     // twice (the first goes), null (matches the first free record or none).
     typed_test!(
         timer_remove_callback_matches,
-        ssx3_ee::s14::f_003e58c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_remove_callback,
         96,
         false,
@@ -4372,7 +4372,7 @@ mod tests {
     // returns nonzero, two passes then time up; ticks 0, small and a wrapped end.
     typed_test!(
         timer_service_for_matches,
-        ssx3_ee::s14::f_003e5a10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_service_for,
         64,
         true,
@@ -4397,7 +4397,7 @@ mod tests {
     // EATimer_SetVideoMode: every mode from -2 to 5 (1, 2, 3 store; the rest leave it).
     typed_test!(
         timer_set_video_mode_matches,
-        ssx3_ee::s14::f_003e6690__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_timer_set_video_mode,
         16,
         false,
@@ -4412,7 +4412,7 @@ mod tests {
     // and clear.
     typed_test!(
         debug_set_channel_flag_matches,
-        ssx3_ee::s14::f_003e5a78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_set_channel_flag,
         40,
         false,
@@ -4428,7 +4428,7 @@ mod tests {
     // table), enable zero and nonzero.
     typed_test!(
         debug_set_channel_state_matches,
-        ssx3_ee::s14::f_003e5aa8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_set_channel_state,
         72,
         false,
@@ -4444,7 +4444,7 @@ mod tests {
     // flag set: nothing).
     typed_test!(
         debug_init_channels_matches,
-        ssx3_ee::s14::f_003e5b60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_init_channels,
         16,
         false,
@@ -4460,7 +4460,7 @@ mod tests {
     // past 63.
     typed_test!(
         debug_v_printf_matches,
-        ssx3_ee::s14::f_003e5c78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_v_printf,
         96,
         false,
@@ -4490,7 +4490,7 @@ mod tests {
     // VPrintf copies (the spill area is compared).
     typed_test!(
         debug_printf_matches,
-        ssx3_ee::s14::f_003e5d30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_printf,
         12,
         false,
@@ -4515,7 +4515,7 @@ mod tests {
     // Debug_PrintfChannel2: as above, from a1 on, on channel 2.
     typed_test!(
         debug_printf_channel2_matches,
-        ssx3_ee::s14::f_003e5d78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_printf_channel2,
         12,
         false,
@@ -4540,7 +4540,7 @@ mod tests {
     // one without (nothing).
     typed_test!(
         debug_enable_output_matches,
-        ssx3_ee::s14::f_003e5dc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_enable_output,
         48,
         false,
@@ -4559,7 +4559,7 @@ mod tests {
     // Debug_IsOutputEnabled: tables set up or not; the enabled bit set and clear.
     typed_test!(
         debug_is_output_enabled_matches,
-        ssx3_ee::s14::f_003e5e38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_is_output_enabled,
         40,
         true,
@@ -4573,7 +4573,7 @@ mod tests {
     // Debug_SetOutput: name and function stored, tables set up or not.
     typed_test!(
         debug_set_output_matches,
-        ssx3_ee::s14::f_003e5e88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_set_output,
         40,
         false,
@@ -4590,7 +4590,7 @@ mod tests {
     // Debug_EnableChannel: tables set up or not, then SetChannelState (a fake).
     typed_test!(
         debug_enable_channel_matches,
-        ssx3_ee::s14::f_003e5ef8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_enable_channel,
         24,
         false,
@@ -4605,7 +4605,7 @@ mod tests {
     // Debug_IsChannelEnabled.
     typed_test!(
         debug_is_channel_enabled_matches,
-        ssx3_ee::s14::f_003e5f48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_is_channel_enabled,
         40,
         true,
@@ -4619,7 +4619,7 @@ mod tests {
     // Debug_SetChannelName.
     typed_test!(
         debug_set_channel_name_matches,
-        ssx3_ee::s14::f_003e5f98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_set_channel_name,
         40,
         false,
@@ -4636,7 +4636,7 @@ mod tests {
     // and without.
     typed_test!(
         debug_output_direct_matches,
-        ssx3_ee::s14::f_003e5ff0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_output_direct,
         48,
         false,
@@ -4657,7 +4657,7 @@ mod tests {
     // Debug_ConsoleOutput: printf(text).
     typed_test!(
         debug_console_output_matches,
-        ssx3_ee::s14::f_003e6428__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_debug_console_output,
         6,
         false,
@@ -4724,7 +4724,7 @@ mod tests {
     // EAC_Unpack: RefPack_Unpack with the four argument registers, its result.
     typed_test!(
         eac_unpack_matches,
-        ssx3_ee::s13::f_003b47f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_eac_unpack,
         4,
         true,
@@ -4742,7 +4742,7 @@ mod tests {
     // random fields; the note voices of the slot with live and dead handles, other slots' ones.
     typed_test!(
         midi_update_fade_matches,
-        ssx3_ee::s13::f_003b8de8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_update_fade,
         128,
         true,
@@ -4772,7 +4772,7 @@ mod tests {
     // sounding after two ended ones; voices of the slot and of others, live and dead handles.
     typed_test!(
         midi_notes_finished_matches,
-        ssx3_ee::s13::f_003b8ee8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_notes_finished,
         48,
         true,
@@ -4796,7 +4796,7 @@ mod tests {
     // negative or not (the voice remembers sequence, channel and key only when it is not).
     typed_test!(
         midi_note_on_matches,
-        ssx3_ee::s13::f_003b8f78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_note_on,
         120,
         false,
@@ -4838,7 +4838,7 @@ mod tests {
     // negative velocity skipped, none matching (all of another sequence).
     typed_test!(
         midi_note_off_matches,
-        ssx3_ee::s13::f_003b9140__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_note_off,
         64,
         false,
@@ -4862,7 +4862,7 @@ mod tests {
     // 0x7f, count 5, count 0, 0xff), 7, 10 (pan result positive and negative), another one.
     typed_test!(
         midi_control_change_matches,
-        ssx3_ee::s13::f_003b91e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_control_change,
         224,
         false,
@@ -4894,7 +4894,7 @@ mod tests {
     // toward zero), random song bytes.
     typed_test!(
         midi_pitch_bend_matches,
-        ssx3_ee::s13::f_003b93c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_pitch_bend,
         64,
         false,
@@ -4913,7 +4913,7 @@ mod tests {
     // SNDMIDI_Init: random tables, random hook word.
     typed_test!(
         midi_init_matches,
-        ssx3_ee::s13::f_003b97d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_init,
         3,
         true,
@@ -4928,7 +4928,7 @@ mod tests {
     // SNDMIDI_StopAll: SNDMIDI_Stop on each of the sixteen handles.
     typed_test!(
         midi_stop_all_matches,
-        ssx3_ee::s13::f_003b98c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_stop_all,
         4,
         true,
@@ -4949,7 +4949,7 @@ mod tests {
     // SNDMIDI_Stop: a bad handle, an idle slot, a stopped one with live and dead voice handles.
     typed_test!(
         midi_stop_matches,
-        ssx3_ee::s13::f_003b9920__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_stop,
         64,
         true,
@@ -4967,7 +4967,7 @@ mod tests {
     // one (pitch with bits above 16: stored truncated).
     typed_test!(
         midi_set_pitch_matches,
-        ssx3_ee::s13::f_003b9b68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_set_pitch,
         64,
         true,
@@ -4990,7 +4990,7 @@ mod tests {
     // SNDMIDI_SetPan: as SetPitch, with the voices' channel pans added to the azimuth.
     typed_test!(
         midi_set_pan_matches,
-        ssx3_ee::s13::f_003b9c20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_set_pan,
         64,
         true,
@@ -5014,7 +5014,7 @@ mod tests {
     // the status call and the unlock in order.
     typed_test!(
         midi_resume_matches,
-        ssx3_ee::s13::f_003b9dc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_resume,
         24,
         true,
@@ -5033,7 +5033,7 @@ mod tests {
     // playing one (the voices' channel volumes scaled).
     typed_test!(
         midi_set_volume_matches,
-        ssx3_ee::s13::f_003b9e48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_set_volume,
         64,
         true,
@@ -5056,7 +5056,7 @@ mod tests {
     // frames 5, 1, 0 and negative.
     typed_test!(
         midi_fade_volume_matches,
-        ssx3_ee::s13::f_003b9f38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_fade_volume,
         64,
         true,
@@ -5077,7 +5077,7 @@ mod tests {
     // fade step 0 (3) and nonzero (6).
     typed_test!(
         midi_get_status_matches,
-        ssx3_ee::s13::f_003b9fc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_midi_get_status,
         32,
         true,
@@ -5105,7 +5105,7 @@ mod tests {
     // event does not fit, with the debug flags set (message) and not.
     typed_test!(
         path_copy_event_matches,
-        ssx3_ee::s14::f_003d2068__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_path_copy_event,
         64,
         true,
@@ -5152,7 +5152,7 @@ mod tests {
     // other numbers.
     typed_test!(
         pending_item_flag_matches,
-        ssx3_ee::s14::f_003d2138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         adapt_pending_item_flag,
         96,
         true,

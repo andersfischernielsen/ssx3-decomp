@@ -7,10 +7,6 @@
 //! boundary oracles ([`difftest`], feature `difftest`). Split out of `ssx3-game` so the units
 //! can live in several crates.
 
-// The generated EE code.
-#[cfg(feature = "ee-threads")]
-extern crate ssx3_ee_threads as ssx3_ee;
-
 pub mod abi;
 pub mod anim;
 pub mod anim_model;
@@ -54,7 +50,6 @@ pub mod nash;
 pub mod obj_node;
 pub mod object_calls;
 pub mod pathfinder;
-#[cfg(feature = "ee-threads")]
 pub mod ports;
 pub mod profile_bolts;
 pub mod ps2f;

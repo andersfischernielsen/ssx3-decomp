@@ -702,14 +702,14 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_script_obj_dtor, 0x0028_3228, ssx3_ee::s07::OVERRIDE_00283228, ssx3_ee::s07::f_00283228__generated;
-        fake_reset_head, 0x002d_e368, ssx3_ee::s09::OVERRIDE_002DE368, ssx3_ee::s09::f_002de368__generated;
-        fake_get_bone_index, 0x0031_0c48, ssx3_ee::s10::OVERRIDE_00310C48, ssx3_ee::s10::f_00310c48__generated;
-        fake_rider_ctor, 0x0011_b698, ssx3_ee::s00::OVERRIDE_0011B698, ssx3_ee::s00::f_0011b698__generated;
-        fake_operator_new_named, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated;
-        fake_board_wake_reset, 0x002d_cf28, ssx3_ee::s09::OVERRIDE_002DCF28, ssx3_ee::s09::f_002dcf28__generated;
-        fake_flare_ctor_stub, 0x002e_2860, ssx3_ee::s09::OVERRIDE_002E2860, ssx3_ee::s09::f_002e2860__generated;
-        fake_init_flare_set, 0x002f_4380, ssx3_ee::s09::OVERRIDE_002F4380, ssx3_ee::s09::f_002f4380__generated;
+        fake_script_obj_dtor, 0x0028_3228, ssx3_ee::s07::OVERRIDE_00283228, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_reset_head, 0x002d_e368, ssx3_ee::s09::OVERRIDE_002DE368, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_get_bone_index, 0x0031_0c48, ssx3_ee::s10::OVERRIDE_00310C48, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_rider_ctor, 0x0011_b698, ssx3_ee::s00::OVERRIDE_0011B698, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_operator_new_named, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_board_wake_reset, 0x002d_cf28, ssx3_ee::s09::OVERRIDE_002DCF28, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_flare_ctor_stub, 0x002e_2860, ssx3_ee::s09::OVERRIDE_002E2860, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_init_flare_set, 0x002f_4380, ssx3_ee::s09::OVERRIDE_002F4380, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     macro_rules! pair_void {

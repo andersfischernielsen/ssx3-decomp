@@ -334,13 +334,13 @@ mod tests {
     }
 
     gates! {
-        (fake_seek, RUN_LIST_SEEK, ssx3_ee::s07::OVERRIDE_0026D4D8, ssx3_ee::s07::f_0026d4d8__generated),
-        (fake_reset, STREAM_RESET, ssx3_ee::s07::OVERRIDE_0026D628, ssx3_ee::s07::f_0026d628__generated),
-        (fake_push_back, LIST_PUSH_BACK, ssx3_ee::s07::OVERRIDE_0026E5D0, ssx3_ee::s07::f_0026e5d0__generated),
-        (fake_remove, LIST_REMOVE, ssx3_ee::s07::OVERRIDE_0026E608, ssx3_ee::s07::f_0026e608__generated),
-        (fake_find, LIST_FIND_BY_FRAME, ssx3_ee::s07::OVERRIDE_0026E6A0, ssx3_ee::s07::f_0026e6a0__generated),
-        (fake_set_state, SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_ee::s07::f_0026f4a0__generated),
-        (fake_end_playback, END_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F980, ssx3_ee::s07::f_0026f980__generated),
+        (fake_seek, RUN_LIST_SEEK, ssx3_ee::s07::OVERRIDE_0026D4D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_reset, STREAM_RESET, ssx3_ee::s07::OVERRIDE_0026D628, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_push_back, LIST_PUSH_BACK, ssx3_ee::s07::OVERRIDE_0026E5D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_remove, LIST_REMOVE, ssx3_ee::s07::OVERRIDE_0026E608, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_find, LIST_FIND_BY_FRAME, ssx3_ee::s07::OVERRIDE_0026E6A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_set_state, SET_STATE, ssx3_ee::s07::OVERRIDE_0026F4A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_end_playback, END_PLAYBACK, ssx3_ee::s07::OVERRIDE_0026F980, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {

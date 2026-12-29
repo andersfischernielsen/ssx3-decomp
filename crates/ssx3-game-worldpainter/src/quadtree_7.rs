@@ -564,43 +564,43 @@ mod tests {
         fake_mutex_destroy,
         MUTEX_DESTROY,
         UNWIND_MUTEX_DESTROY,
-        ssx3_ee::s14::f_003e56e0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_game_link_free,
         GAME_LINK_FREE,
         UNWIND_FREE,
-        ssx3_ee::s08::f_002c28f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mutex_lock,
         MUTEX_LOCK,
         UNWIND_LOCK,
-        ssx3_ee::s14::f_003e5700__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mutex_unlock,
         MUTEX_UNLOCK,
         UNWIND_UNLOCK,
-        ssx3_ee::s14::f_003e5760__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_strcpy,
         STRCPY,
         UNWIND_STRCPY,
-        ssx3_ee::s15::f_004166f4__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_sprintf,
         SPRINTF,
         UNWIND_SPRINTF,
-        ssx3_ee::s15::f_00417828__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_set_state,
         SET_STATE,
         UNWIND_SET_STATE,
-        ssx3_ee::s08::f_002c48c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `EA_MemSet`: logs the call and unwinds at the configured call index (0..7; `u32::MAX`

@@ -1156,21 +1156,21 @@ mod tests {
     }
 
     log_fakes! {
-        fake_002d9a80, 0x002d_9a80, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_ee::s09::f_002d9a80__generated;
-        fake_002d9660, 0x002d_9660, ssx3_ee::s09::OVERRIDE_002D9660, ssx3_ee::s09::f_002d9660__generated;
-        fake_002d8258, 0x002d_8258, ssx3_ee::s09::OVERRIDE_002D8258, ssx3_ee::s09::f_002d8258__generated;
-        fake_002d87d0, 0x002d_87d0, ssx3_ee::s09::OVERRIDE_002D87D0, ssx3_ee::s09::f_002d87d0__generated;
-        fake_002da028, 0x002d_a028, ssx3_ee::s09::OVERRIDE_002DA028, ssx3_ee::s09::f_002da028__generated;
-        fake_002d7e60, 0x002d_7e60, ssx3_ee::s09::OVERRIDE_002D7E60, ssx3_ee::s09::f_002d7e60__generated;
-        fake_002d7c00, 0x002d_7c00, ssx3_ee::s09::OVERRIDE_002D7C00, ssx3_ee::s09::f_002d7c00__generated;
-        fake_00371600, 0x0037_1600, ssx3_ee::s12::OVERRIDE_00371600, ssx3_ee::s12::f_00371600__generated;
-        fake_00370dc8, 0x0037_0dc8, ssx3_ee::s12::OVERRIDE_00370DC8, ssx3_ee::s12::f_00370dc8__generated;
-        fake_0029def0, 0x0029_def0, ssx3_ee::s08::OVERRIDE_0029DEF0, ssx3_ee::s08::f_0029def0__generated;
-        fake_003dec80, 0x003d_ec80, ssx3_ee::s14::OVERRIDE_003DEC80, ssx3_ee::s14::f_003dec80__generated;
-        fake_00317e98, 0x0031_7e98, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated;
-        fake_003717c0, 0x0037_17c0, ssx3_ee::s12::OVERRIDE_003717C0, ssx3_ee::s12::f_003717c0__generated;
-        fake_002d81b0, 0x002d_81b0, ssx3_ee::s09::OVERRIDE_002D81B0, ssx3_ee::s09::f_002d81b0__generated;
-        fake_002d7dd8, 0x002d_7dd8, ssx3_ee::s09::OVERRIDE_002D7DD8, ssx3_ee::s09::f_002d7dd8__generated;
+        fake_002d9a80, 0x002d_9a80, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d9660, 0x002d_9660, ssx3_ee::s09::OVERRIDE_002D9660, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d8258, 0x002d_8258, ssx3_ee::s09::OVERRIDE_002D8258, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d87d0, 0x002d_87d0, ssx3_ee::s09::OVERRIDE_002D87D0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002da028, 0x002d_a028, ssx3_ee::s09::OVERRIDE_002DA028, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d7e60, 0x002d_7e60, ssx3_ee::s09::OVERRIDE_002D7E60, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d7c00, 0x002d_7c00, ssx3_ee::s09::OVERRIDE_002D7C00, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00371600, 0x0037_1600, ssx3_ee::s12::OVERRIDE_00371600, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00370dc8, 0x0037_0dc8, ssx3_ee::s12::OVERRIDE_00370DC8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_0029def0, 0x0029_def0, ssx3_ee::s08::OVERRIDE_0029DEF0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_003dec80, 0x003d_ec80, ssx3_ee::s14::OVERRIDE_003DEC80, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00317e98, 0x0031_7e98, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_003717c0, 0x0037_17c0, ssx3_ee::s12::OVERRIDE_003717C0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d81b0, 0x002d_81b0, ssx3_ee::s09::OVERRIDE_002D81B0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d7dd8, 0x002d_7dd8, ssx3_ee::s09::OVERRIDE_002D7DD8, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     /// The stream's `Read` (a stand-in at `0x317e50`): copies the fixture's 0x80-byte record

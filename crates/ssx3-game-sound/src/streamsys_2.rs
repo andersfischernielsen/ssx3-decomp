@@ -909,154 +909,154 @@ mod tests {
             fk_snd_lock,
             PREV_SND_LOCK,
             ssx3_ee::s13::OVERRIDE_003B58A0,
-            ssx3_ee::s13::f_003b58a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_snd_unlock,
             PREV_SND_UNLOCK,
             ssx3_ee::s13::OVERRIDE_003B58D8,
-            ssx3_ee::s13::f_003b58d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_memset,
             PREV_MEMSET,
             ssx3_ee::s15::OVERRIDE_00416210,
-            ssx3_ee::s15::f_00416210__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_memset
         ),
         (
             fk_play_patch,
             PREV_PLAY_PATCH,
             ssx3_ee::s13::OVERRIDE_003B6820,
-            ssx3_ee::s13::f_003b6820__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
         (
             fk_midi_play,
             PREV_MIDI_PLAY,
             ssx3_ee::s13::OVERRIDE_003B9A00,
-            ssx3_ee::s13::f_003b9a00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
         (
             fk_snd_vol,
             PREV_SND_VOL,
             ssx3_ee::s13::OVERRIDE_003B85F0,
-            ssx3_ee::s13::f_003b85f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_snd_autovol,
             PREV_SND_AUTOVOL,
             ssx3_ee::s13::OVERRIDE_003B8530,
-            ssx3_ee::s13::f_003b8530__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_snd_seq_vol,
             PREV_SND_SEQ_VOL,
             ssx3_ee::s13::OVERRIDE_003B9E48,
-            ssx3_ee::s13::f_003b9e48__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_snd_seq_autovol,
             PREV_SND_SEQ_AUTOVOL,
             ssx3_ee::s13::OVERRIDE_003B9F38,
-            ssx3_ee::s13::f_003b9f38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_stream_stop,
             PREV_STREAM_STOP,
             ssx3_ee::s08::OVERRIDE_002AA408,
-            ssx3_ee::s08::f_002aa408__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_set_base_volume,
             PREV_SET_BASE_VOLUME,
             ssx3_ee::s08::OVERRIDE_002A9F30,
-            ssx3_ee::s08::f_002a9f30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_get_current_request,
             PREV_GET_CURRENT_REQUEST,
             ssx3_ee::s08::OVERRIDE_002AA210,
-            ssx3_ee::s08::f_002aa210__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
         (
             fk_set3d_pos,
             PREV_SET3D_POS,
             ssx3_ee::s13::OVERRIDE_003B7F60,
-            ssx3_ee::s13::f_003b7f60__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_stream_queue,
             PREV_STREAM_QUEUE,
             ssx3_ee::s08::OVERRIDE_002AA320,
-            ssx3_ee::s08::f_002aa320__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
         (
             fk_pitchmult,
             PREV_PITCHMULT,
             ssx3_ee::s13::OVERRIDE_003B7FB8,
-            ssx3_ee::s13::f_003b7fb8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_strm_queue,
             PREV_STRM_QUEUE,
             ssx3_ee::s13::OVERRIDE_003B78D8,
-            ssx3_ee::s13::f_003b78d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
         (
             fk_strcpy,
             PREV_STRCPY,
             ssx3_ee::s15::OVERRIDE_004166F4,
-            ssx3_ee::s15::f_004166f4__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_strcpy
         ),
         (
             fk_set_prebuffer,
             PREV_SET_PREBUFFER,
             ssx3_ee::s13::OVERRIDE_003B7D80,
-            ssx3_ee::s13::f_003b7d80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_zero
         ),
         (
             fk_overhead,
             PREV_OVERHEAD,
             ssx3_ee::s13::OVERRIDE_003B7B00,
-            ssx3_ee::s13::f_003b7b00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_overhead
         ),
         (
             fk_new,
             PREV_NEW,
             ssx3_ee::s10::OVERRIDE_00317E30,
-            ssx3_ee::s10::f_00317e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_new
         ),
         (
             fk_create,
             PREV_CREATE,
             ssx3_ee::s13::OVERRIDE_003B7818,
-            ssx3_ee::s13::f_003b7818__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_create
         ),
         (
             fk_purge,
             PREV_PURGE,
             ssx3_ee::s13::OVERRIDE_003B78F8,
-            ssx3_ee::s13::f_003b78f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ans_script
         ),
     );

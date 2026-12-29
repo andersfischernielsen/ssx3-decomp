@@ -736,14 +736,14 @@ mod tests {
         // (the typed side calls the value core in Rust; the `Vec3_MaxComponent` call inside is).
         fake_sphere_bounds s02 OVERRIDE_001721C0 f_001721c0__generated |c| {
             let _ = ssx3_ee_rt::prof::trace::pop_last();
-            ssx3_ee::s02::f_001721c0__generated(c)
+            ssx3_game_base::difftest::fakes::deleted_body(c)
         };
         fake_box_bounds s02 OVERRIDE_00172840 f_00172840__generated |c| {
             let _ = ssx3_ee_rt::prof::trace::pop_last();
-            ssx3_ee::s02::f_00172840__generated(c)
+            ssx3_game_base::difftest::fakes::deleted_body(c)
         };
         fake_key s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
-            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         fake_hash_insert s10 OVERRIDE_00328C20 f_00328c20__generated |c| {
             log_hash_call(c, false);

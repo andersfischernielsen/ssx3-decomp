@@ -1009,7 +1009,6 @@ mod tests {
     use crate::difftest;
     use crate::difftest::DATA;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T3};
 
     const GATE: u32 = DATA + 0x3f170;
@@ -1526,7 +1525,7 @@ mod tests {
             return fall_back(c, prev_cell(ascii_f));
         }
         if c.bus.read32(ENTRY) == UPDATE_ATTRIBUTES {
-            return ee::s13::f_003a0c50__generated(c);
+            return ssx3_game_base::difftest::fakes::deleted_body(c);
         }
         let (_, at) = record(c, SET_STRING, 2);
         c.bus.write32(WIDGET + WIDGET_VTABLE, WIDGET_TABLE2);
@@ -1539,7 +1538,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(old_sprintf));
         }
-        fakes::fold(c, ee::s15::f_00417828__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     macro_rules! composed {
@@ -1549,7 +1548,7 @@ mod tests {
                     if c.bus.read32(GATE) != MAGIC {
                         return fall_back(c, prev_cell($name));
                     }
-                    ee::$shard::$generated(c);
+                    ssx3_game_base::difftest::fakes::deleted_body(c);
                 }
             )*
             fn install_producers() {
@@ -1581,14 +1580,14 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(camera_old));
         }
-        ee::s01::f_0015e050__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn size_old(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(size_old));
         }
-        ee::s13::f_003a4cb0__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn internal(_c: &mut Cpu, record: &[u64; 7]) -> Map {

@@ -746,7 +746,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -956,7 +955,7 @@ mod tests {
             return fall_back(c, prev_cell(fold_str_hash));
         }
         put32(c, GATE + 8, 1);
-        fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         put32(c, GATE + 8, 0);
     }
 
@@ -965,7 +964,7 @@ mod tests {
             return fall_back(c, prev_cell(fold_to_ascii));
         }
         put32(c, GATE + 8, 1);
-        fakes::fold(c, ssx3_ee::s08::f_002c2580__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         put32(c, GATE + 8, 0);
     }
 
@@ -974,7 +973,7 @@ mod tests {
             return fall_back(c, prev_cell(fold_sprintf));
         }
         put32(c, GATE + 8, 1);
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         put32(c, GATE + 8, 0);
     }
 

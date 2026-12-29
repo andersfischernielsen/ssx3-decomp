@@ -3547,7 +3547,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use ssx3_game_base::wscript_state::{
@@ -5131,14 +5130,14 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(c, fakes::prev_cell(fake_irradiance_clear));
         }
-        fold_real(c, ee::s12::f_00389260__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_irradiance_add_scaled(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(c, fakes::prev_cell(fake_irradiance_add_scaled));
         }
-        fold_real(c, ee::s12::f_00389590__generated);
+        fold_real(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_irradiance_camera_light(c: &mut Cpu) {
@@ -5314,7 +5313,7 @@ mod tests {
     boundary_test!(
         find_bones_boundary,
         0x0019_e680,
-        ee::s03::f_0019e680__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_find_bones_a,
         24,
         |c, seed, _rng| rider(c, seed)
@@ -5322,7 +5321,7 @@ mod tests {
     boundary_test!(
         unload_boundary,
         0x0019_eba0,
-        ee::s03::f_0019eba0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_unload_a,
         120,
         |c, seed, _rng| rider(c, seed)
@@ -5330,7 +5329,7 @@ mod tests {
     boundary_test!(
         release_bolt_files_boundary,
         0x0019_ec68,
-        ee::s03::f_0019ec68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_release_bolt_files_a,
         160,
         |c, seed, _rng| rider(c, seed)
@@ -5338,7 +5337,7 @@ mod tests {
     boundary_test!(
         setup_model_boundary,
         0x0019_ed80,
-        ee::s03::f_0019ed80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_setup_model_a,
         48,
         |c, seed, _rng| rider(c, seed)
@@ -5346,7 +5345,7 @@ mod tests {
     boundary_test!(
         apply_transform_boundary,
         0x0019_f2d0,
-        ee::s03::f_0019f2d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_apply_transform_a,
         120,
         |c, seed, _rng| {
@@ -5368,7 +5367,7 @@ mod tests {
     boundary_test!(
         render_boundary,
         0x0019_ee88,
-        ee::s03::f_0019ee88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_render_a,
         400,
         |c, seed, rng| {
@@ -5437,7 +5436,7 @@ mod tests {
     boundary_test!(
         get_anim_id_boundary,
         0x0019_f740,
-        ee::s03::f_0019f740__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_get_anim_id_a,
         24,
         |c, seed, _rng| rider(c, seed)
@@ -5445,7 +5444,7 @@ mod tests {
     boundary_test!(
         get_anim_progress_boundary,
         0x0019_f760,
-        ee::s03::f_0019f760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_get_anim_progress_a,
         24,
         |c, seed, _rng| rider(c, seed)
@@ -5453,7 +5452,7 @@ mod tests {
     boundary_test!(
         apply_bolt_materials_boundary,
         0x0019_f780,
-        ee::s03::f_0019f780__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_apply_bolt_materials_a,
         160,
         |c, seed, _rng| rider(c, seed)
@@ -5461,7 +5460,7 @@ mod tests {
     boundary_test!(
         find_texture_boundary,
         0x0019_f878,
-        ee::s03::f_0019f878__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_find_texture_a,
         120,
         |c, seed, _rng| {
@@ -5480,7 +5479,7 @@ mod tests {
     boundary_test!(
         release_bolt_textures_boundary,
         0x0019_fa78,
-        ee::s03::f_0019fa78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_release_bolt_textures_a,
         200,
         |c, seed, _rng| {
@@ -5492,7 +5491,7 @@ mod tests {
     boundary_test!(
         poll_textures_boundary,
         0x0019_fd58,
-        ee::s03::f_0019fd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_poll_textures_a,
         240,
         |c, seed, _rng| {
@@ -5503,7 +5502,7 @@ mod tests {
     boundary_test!(
         request_bolt_models_boundary,
         0x0019_ff00,
-        ee::s03::f_0019ff00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_request_bolt_models_a,
         240,
         |c, seed, rng| {
@@ -5560,7 +5559,7 @@ mod tests {
     boundary_test!(
         request_extra_textures_boundary,
         0x0019_e7f0,
-        ee::s03::f_0019e7f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_request_extra_textures_a,
         240,
         |c, seed, _rng| {
@@ -5576,7 +5575,7 @@ mod tests {
     boundary_test!(
         request_bolt_textures_boundary,
         0x0019_fbe0,
-        ee::s03::f_0019fbe0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_request_bolt_textures_a,
         240,
         |c, seed, _rng| {
@@ -5610,7 +5609,7 @@ mod tests {
     boundary_test!(
         load_shape_textures_boundary,
         0x0019_f908,
-        ee::s03::f_0019f908__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_load_shape_textures_a,
         240,
         |c, seed, _rng| {
@@ -5676,7 +5675,7 @@ mod tests {
     boundary_test!(
         poll_models_boundary,
         0x001a_0100,
-        ee::s03::f_001a0100__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_poll_models_a,
         240,
         |c, seed, _rng| {
@@ -5689,7 +5688,7 @@ mod tests {
     boundary_test!(
         play_pending_speech_boundary,
         0x001a_0358,
-        ee::s03::f_001a0358__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_play_pending_speech_a,
         64,
         |c, seed, _rng| rider(c, seed)
@@ -5697,7 +5696,7 @@ mod tests {
     boundary_test!(
         set_rider_preview_indices_boundary,
         0x001a_0498,
-        ee::s03::f_001a0498__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         set_rider_preview_indices_a,
         16,
         |c, seed, _rng| rider(c, seed)
@@ -5705,7 +5704,7 @@ mod tests {
     boundary_test!(
         render_rider_previews_boundary,
         0x001a_0598,
-        ee::s03::f_001a0598__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         render_rider_previews_a,
         48,
         |c, seed, _rng| {
@@ -5717,21 +5716,21 @@ mod tests {
     boundary_test!(
         get_rider_preview_2_thunk_boundary,
         0x001d_cb70,
-        ee::s04::f_001dcb70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         get_rider_preview_2_thunk_a,
         16
     );
     boundary_test!(
         get_rider_preview_thunk_boundary,
         0x001d_cb90,
-        ee::s04::f_001dcb90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         get_rider_preview_thunk_a,
         16
     );
     boundary_test!(
         update_boundary,
         0x0019_f138,
-        ee::s03::f_0019f138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_update_a,
         400,
         |c, seed, _rng| rider(c, seed)
@@ -5739,7 +5738,7 @@ mod tests {
     boundary_test!(
         load_char_boundary,
         0x0019_e960,
-        ee::s03::f_0019e960__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rider_preview_load_char_a,
         240,
         |c, seed, _rng| {
@@ -5816,7 +5815,7 @@ mod tests {
     boundary_test!(
         fe_module_dtor_boundary,
         0x001a_1d50,
-        ee::s03::f_001a1d50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         fe_module_dtor_a,
         24,
         |c, seed, rng| module(c, seed, rng)
@@ -5824,7 +5823,7 @@ mod tests {
     boundary_test!(
         fe_module_enter_boundary,
         0x001a_1dc0,
-        ee::s03::f_001a1dc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         fe_module_enter_a,
         120,
         |c, seed, rng| {
@@ -5835,7 +5834,7 @@ mod tests {
     boundary_test!(
         fe_module_try_exit_boundary,
         0x001a_2128,
-        ee::s03::f_001a2128__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         fe_module_try_exit_a,
         120,
         |c, seed, rng| module(c, seed, rng)
@@ -5843,7 +5842,7 @@ mod tests {
     boundary_test!(
         fe_module_unload_boundary,
         0x001a_2190,
-        ee::s03::f_001a2190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         fe_module_unload_a,
         64,
         |c, seed, rng| module(c, seed, rng)
@@ -5851,7 +5850,7 @@ mod tests {
     boundary_test!(
         fe_module_unload_anim_data_boundary,
         0x001a_2bc0,
-        ee::s03::f_001a2bc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         fe_module_unload_anim_data_a,
         96,
         |c, seed, rng| {
@@ -5865,7 +5864,7 @@ mod tests {
     boundary_test!(
         fe_module_load_start_state_boundary,
         0x001a_2c40,
-        ee::s03::f_001a2c40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         fe_module_load_start_state_a,
         200,
         |c, seed, rng| {
@@ -5884,7 +5883,7 @@ mod tests {
     boundary_test!(
         rewards_room_ctor_boundary,
         0x001d_4bc8,
-        ee::s04::f_001d4bc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rewards_room_ctor_a,
         120,
         |c, seed, _rng| {
@@ -5896,7 +5895,7 @@ mod tests {
     boundary_test!(
         rewards_room_init_boundary,
         0x001d_4c60,
-        ee::s04::f_001d4c60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rewards_room_init_a,
         96,
         |c, seed, _rng| state(c, seed)
@@ -5904,7 +5903,7 @@ mod tests {
     boundary_test!(
         rewards_room_on_widget_action_boundary,
         0x001d_4ea8,
-        ee::s04::f_001d4ea8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rewards_room_on_widget_action_a,
         200,
         |c, seed, _rng| {
@@ -5920,7 +5919,7 @@ mod tests {
     boundary_test!(
         rewards_room_on_widget_created_boundary,
         0x001d_4cd8,
-        ee::s04::f_001d4cd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rewards_room_on_widget_created_a,
         260,
         |c, seed, _rng| {
@@ -5953,7 +5952,7 @@ mod tests {
     boundary_test!(
         rewards_room_set_count_text_boundary,
         0x001d_4f90,
-        ee::s04::f_001d4f90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         rewards_room_set_count_text_a,
         160,
         |c, seed, _rng| {
@@ -5985,7 +5984,7 @@ mod tests {
     boundary_test!(
         lodge_init_boundary,
         0x001f_3790,
-        ee::s04::f_001f3790__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lodge_init_a,
         120,
         |c, seed, _rng| state(c, seed)
@@ -5993,7 +5992,7 @@ mod tests {
     boundary_test!(
         bcstart_transition_in_boundary,
         0x001f_7418,
-        ee::s04::f_001f7418__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         bcstart_transition_in_a,
         160,
         |c, seed, _rng| {
@@ -6004,7 +6003,7 @@ mod tests {
     boundary_test!(
         bcstart_on_widget_action_boundary,
         0x001f_75a0,
-        ee::s04::f_001f75a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         bcstart_on_widget_action_a,
         300,
         |c, seed, _rng| {
@@ -6030,7 +6029,7 @@ mod tests {
     boundary_test!(
         top_times_on_widget_action_boundary,
         0x001f_80d8,
-        ee::s04::f_001f80d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         top_times_on_widget_action_a,
         120,
         |c, seed, _rng| {
@@ -6046,7 +6045,7 @@ mod tests {
     boundary_test!(
         top_times_on_activate_boundary,
         0x001f_7f08,
-        ee::s04::f_001f7f08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         top_times_on_activate_a,
         200,
         |c, seed, _rng| {
@@ -6077,7 +6076,7 @@ mod tests {
     boundary_test!(
         load_hint_init_boundary,
         0x0024_5950,
-        ee::s06::f_00245950__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_hint_init_a,
         200,
         |c, seed, _rng| {
@@ -6095,7 +6094,7 @@ mod tests {
     boundary_test!(
         load_hint_transition_in_boundary,
         0x0024_5ae0,
-        ee::s06::f_00245ae0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         load_hint_transition_in_a,
         200,
         |c, seed, rng| {
@@ -6114,7 +6113,7 @@ mod tests {
     boundary_test!(
         wscript_is_mission_type2_active_boundary,
         0x0030_b8c0,
-        ee::s10::f_0030b8c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         wscript_is_mission_type2_active_a,
         200,
         |c, seed, _rng| {
@@ -6165,7 +6164,7 @@ mod tests {
     boundary_test!(
         create_account_page_boundary,
         0x001d_a648,
-        ee::s04::f_001da648__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lobby_init_create_account_page_a,
         60,
         |c, seed, _rng| page(c, seed)
@@ -6173,7 +6172,7 @@ mod tests {
     boundary_test!(
         login_page_boundary,
         0x001d_a7e8,
-        ee::s04::f_001da7e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lobby_init_login_page_a,
         60,
         |c, seed, _rng| page(c, seed)
@@ -6181,7 +6180,7 @@ mod tests {
     boundary_test!(
         login_method_page_boundary,
         0x001d_a988,
-        ee::s04::f_001da988__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lobby_init_login_method_page_a,
         60,
         |c, seed, _rng| page(c, seed)
@@ -6189,7 +6188,7 @@ mod tests {
     boundary_test!(
         create_persona_page_boundary,
         0x001d_aac8,
-        ee::s04::f_001daac8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lobby_init_create_persona_page_a,
         60,
         |c, seed, _rng| page(c, seed)
@@ -6197,7 +6196,7 @@ mod tests {
     boundary_test!(
         delete_persona_page_boundary,
         0x001d_abd0,
-        ee::s04::f_001dabd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lobby_init_delete_persona_page_a,
         60,
         |c, seed, _rng| page(c, seed)
@@ -6205,7 +6204,7 @@ mod tests {
     boundary_test!(
         select_persona_page_boundary,
         0x001d_acb8,
-        ee::s04::f_001dacb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lobby_init_select_persona_page_a,
         60,
         |c, seed, _rng| page(c, seed)
@@ -6213,7 +6212,7 @@ mod tests {
     boundary_test!(
         select_room_page_boundary,
         0x001d_ae20,
-        ee::s04::f_001dae20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lobby_init_select_room_page_a,
         60,
         |c, seed, _rng| page(c, seed)
@@ -6221,7 +6220,7 @@ mod tests {
     boundary_test!(
         room_occupants_page_boundary,
         0x001d_af08,
-        ee::s04::f_001daf08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lobby_init_room_occupants_page_a,
         60,
         |c, seed, _rng| page(c, seed)
@@ -6229,7 +6228,7 @@ mod tests {
     boundary_test!(
         chat_page_boundary,
         0x001d_b028,
-        ee::s04::f_001db028__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lobby_init_chat_page_a,
         60,
         |c, seed, _rng| page(c, seed)

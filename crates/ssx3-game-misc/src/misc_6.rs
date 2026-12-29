@@ -1566,7 +1566,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_6`).
@@ -2433,21 +2432,21 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(mb_get_pos));
         }
-        fakes::fold(c, ssx3_ee::s04::f_001e91f8__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn mb_get_size(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(mb_get_size));
         }
-        fakes::fold(c, ssx3_ee::s04::f_001e9220__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn mb_get_scale(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(mb_get_scale));
         }
-        fakes::fold(c, ssx3_ee::s04::f_001e9290__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     /// The old body's `HUD_AlignElemPos` runs for real (its entry is dropped by the map, the
@@ -2456,7 +2455,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(mb_align));
         }
-        ssx3_ee::s04::f_001f10f8__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     /// An alignment helper answers a coordinate in `f0` that depends on its real arguments (the
@@ -2698,7 +2697,6 @@ mod approach_jump_tests {
     const CAJ_RIDER_HEIGHT: u32 = 0x4c8;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_words};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -2831,7 +2829,7 @@ mod approach_jump_tests {
             return fall_back(c, prev_cell(fake_find_jump_marker));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s00::f_0010b980__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn fake_get_steer_target(c: &mut Cpu) {
@@ -2839,7 +2837,7 @@ mod approach_jump_tests {
             return fall_back(c, prev_cell(fake_get_steer_target));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s00::f_00100610__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn fake_compute_steer(c: &mut Cpu) {
@@ -2847,7 +2845,7 @@ mod approach_jump_tests {
             return fall_back(c, prev_cell(fake_compute_steer));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s00::f_00100348__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn new_approach(c: &mut Cpu) {
@@ -2979,7 +2977,6 @@ mod probe_rail_tests {
     const PR_OVERLAP: u32 = 0x860;
     use crate::difftest::fakes;
     use crate::difftest::{DATA, elf_image, put_vec};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -2994,7 +2991,7 @@ mod probe_rail_tests {
             return fakes::fall_back(c, fakes::prev_cell(fold_nearest_rail));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s11::f_00334680__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn new_probe(c: &mut Cpu) {
@@ -3109,7 +3106,6 @@ mod release_chunk_tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
 
     /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
     const GATE: u32 = DATA + 0x4e80;
@@ -3151,7 +3147,7 @@ mod release_chunk_tests {
     }
 
     release_fakes! {
-        fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
+        fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         fake_consume s14 OVERRIDE_003DFC48 f_003dfc48__generated |c| fakes::fake_call(c, 0x003d_fc48);
         fake_lock s14 OVERRIDE_003E5700 f_003e5700__generated |c| fakes::fake_call(c, 0x003e_5700);
         fake_unlock s14 OVERRIDE_003E5760 f_003e5760__generated |c| fakes::fake_call(c, 0x003e_5760);

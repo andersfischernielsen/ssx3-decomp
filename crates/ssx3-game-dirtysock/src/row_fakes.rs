@@ -358,7 +358,7 @@ macro_rules! callees {
                 // BuddyMan_Connect returns the second destructor's v0.
                 // Run its original body, the installed destructor is void.
                 if $starget == 0x0031_8260 && $crate::row_fakes::row().entry == 0x0026_1248 {
-                    stand_in(c, ssx3_ee::$sshard::$sgenerated, $stores);
+                    stand_in(c, ssx3_game_base::difftest::fakes::deleted_body, $stores);
                 } else {
                     stand_in(c, body, $stores);
                 }

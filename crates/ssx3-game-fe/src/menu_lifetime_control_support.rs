@@ -382,70 +382,70 @@ mod tests {
         fake_list_ctor,
         PREV_LIST_CTOR,
         LIST_CTOR,
-        ee::s13::f_003977e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         &[0]
     );
     fake!(
         fake_interface,
         PREV_INTERFACE,
         BE_INTERFACE,
-        ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         &[1]
     );
     fake!(
         fake_index,
         PREV_INDEX,
         PLAYER_INDEX,
-        ee::s01::f_00147318__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         &[0, 1]
     );
     fake!(
         fake_lock,
         PREV_LOCK,
         MUTEX_LOCK,
-        ee::s14::f_003e5700__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         &[0]
     );
     fake!(
         fake_free,
         PREV_FREE,
         FREE_INTERNAL,
-        ee::s10::f_00319b48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         &[0]
     );
     fake!(
         fake_unlock,
         PREV_UNLOCK,
         MUTEX_UNLOCK,
-        ee::s14::f_003e5760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         &[0]
     );
     fake!(
         fake_allocate,
         PREV_ALLOCATE,
         ALLOCATE,
-        ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         &[0, 1, 2, 3]
     );
     fake!(
         fake_push_back,
         PREV_PUSH_BACK,
         PUSH_BACK,
-        ee::s13::f_00397910__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         &[0, 1]
     );
     fake!(
         fake_set_port,
         PREV_SET_PORT,
         SET_PORT,
-        ee::s02::f_00180478__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         &[0, 1]
     );
     fake!(
         fake_binding,
         PREV_BINDING,
         HAS_BINDING,
-        ee::s02::f_00180498__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         &[0]
     );
 
@@ -470,22 +470,36 @@ mod tests {
         };
     }
 
-    owned!(owned_ctor, PREV_CTOR, ee::s13::f_0039e2a0__generated, |c| {
-        let (state, engine) = (abi::arg64(c, 0), abi::arg64(c, 1));
-        crate::ui_boundaries::ui_state_ctor(c, state, engine).map(Some)
-    });
-    owned!(owned_be, PREV_BE, ee::s01::f_0014dc80__generated, |c| {
-        crate::profile_support::be_library_get_instance(c).map(Some)
-    });
-    owned!(owned_mask, PREV_MASK, ee::s03::f_001a1cb8__generated, |c| {
-        let (module, player, mask) = (abi::arg(c, 0), abi::arg(c, 1) as i8, abi::arg(c, 2) as u8);
-        crate::fereal::fe_module_set_player_pad_mask(c, module, player, mask);
-        Ok(None)
-    });
+    owned!(
+        owned_ctor,
+        PREV_CTOR,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let (state, engine) = (abi::arg64(c, 0), abi::arg64(c, 1));
+            crate::ui_boundaries::ui_state_ctor(c, state, engine).map(Some)
+        }
+    );
+    owned!(
+        owned_be,
+        PREV_BE,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { crate::profile_support::be_library_get_instance(c).map(Some) }
+    );
+    owned!(
+        owned_mask,
+        PREV_MASK,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let (module, player, mask) =
+                (abi::arg(c, 0), abi::arg(c, 1) as i8, abi::arg(c, 2) as u8);
+            crate::fereal::fe_module_set_player_pad_mask(c, module, player, mask);
+            Ok(None)
+        }
+    );
     owned!(
         owned_update,
         PREV_UPDATE,
-        ee::s13::f_0039e510__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let state = abi::arg64(c, 0);
             crate::widget_support::ui_state_update(c, state).map(|()| None)
@@ -494,7 +508,7 @@ mod tests {
     owned!(
         owned_delete,
         PREV_DELETE,
-        ee::s10::f_00317e50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let block = abi::arg64(c, 0);
             ssx3_game_mem::delete::builtin_delete(c, block).map(|()| None)
@@ -503,19 +517,22 @@ mod tests {
     owned!(
         owned_free,
         PREV_MEM_FREE,
-        ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let block = abi::arg64(c, 0);
             ssx3_game_mem::delete::ea_mem_free(c, block).map(|()| None)
         }
     );
-    owned!(owned_fix, PREV_FIX, ee::s15::f_004139f8__generated, |c| {
-        Ok(Some(sx(ssx3_game_sys::softfp::fixunssfsi(c.f[12]))))
-    });
+    owned!(
+        owned_fix,
+        PREV_FIX,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { Ok(Some(sx(ssx3_game_sys::softfp::fixunssfsi(c.f[12])))) }
+    );
     owned!(
         owned_playback,
         PREV_PLAYBACK,
-        ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let (screen, frame, flags) =
                 (abi::arg64(c, 0), abi::arg(c, 1) as u16, abi::arg64(c, 2));

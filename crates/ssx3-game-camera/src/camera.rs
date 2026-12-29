@@ -6094,7 +6094,7 @@ mod tests {
         fake_d_reset_default s01 OVERRIDE_0015E030 f_0015e030__generated |c| answer(c, 0);
         fake_d_streamer_set s13 OVERRIDE_003A9658 f_003a9658__generated |c| {
             if c.bus.read32(K_REAL_SET_VIEW) != 0 {
-                fakes::fold(c, ssx3_ee::s13::f_003a9658__generated)
+                fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
             } else {
                 answer(c, 0)
             }

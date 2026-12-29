@@ -1740,58 +1740,58 @@ mod tests {
     /// Text widths, with ties.
     const WIDTHS: [f32; 7] = [0.0, 10.0, 10.0, 20.0, 5.0, 30.5, 10.0];
 
-    gated!(f_in, ssx3_ee::s09::f_002ca2b0__generated, c => {
+    gated!(f_in, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 1, 1);
         let v = c.bus.read32(ANS_IN);
         answer(c, v);
     });
-    gated!(f_dis, ssx3_ee::s09::f_002ca3b0__generated, c => {
+    gated!(f_dis, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 2, 1);
         let v = c.bus.read32(ANS_DIS);
         answer(c, v);
     });
-    gated!(f_key, ssx3_ee::s09::f_002ca3e8__generated, c => {
+    gated!(f_key, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 3, 1);
         let v = c.bus.read32(ANS_KEY);
         answer(c, v);
     });
-    gated!(f_rax, ssx3_ee::s09::f_002ca428__generated, c => {
+    gated!(f_rax, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log(c, 4, 1);
         c.f[0] = pickf(c, 4, n, &AXIS);
         answer(c, 0x77);
     });
-    gated!(f_lax, ssx3_ee::s09::f_002ca408__generated, c => {
+    gated!(f_lax, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log(c, 5, 1);
         c.f[0] = pickf(c, 5, n, &AXIS);
         answer(c, 0x78);
     });
-    gated!(f_slow, ssx3_ee::s09::f_002ca488__generated, c => {
+    gated!(f_slow, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log(c, 6, 1);
         let v = hash_bit(c, 6, n);
         answer(c, v);
     });
-    gated!(f_fine, ssx3_ee::s09::f_002ca4a8__generated, c => {
+    gated!(f_fine, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log(c, 7, 1);
         let v = hash_bit(c, 7, n);
         answer(c, v);
     });
-    gated!(f_kc, ssx3_ee::s09::f_002cc250__generated, c => {
+    gated!(f_kc, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 8, 1);
         let v = c.bus.read32(ANS_KC);
         answer(c, v);
     });
-    gated!(f_kch, ssx3_ee::s09::f_002cc258__generated, c => {
+    gated!(f_kch, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 9, 1);
         let v = c.bus.read32(ANS_KCH);
         answer(c, v);
     });
-    gated!(f_gsi, ssx3_ee::s09::f_002cbf30__generated, c => {
+    gated!(f_gsi, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 10, 1);
         let v = c.bus.read32(ANS_GSI);
         answer(c, v);
     });
     // `MenuSysItem_MeasureRow`: writes a rectangle (of the call index) at `a0`, answers `a0`.
-    gated!(f_mrow, ssx3_ee::s09::f_002ca4c8__generated, c => {
+    gated!(f_mrow, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let out = c.g[A0][0] as u32;
         let n = log(c, 11, 3);
         for k in 0..4u32 {
@@ -1800,7 +1800,7 @@ mod tests {
         }
         answer(c, out);
     });
-    gated!(f_strlen, ssx3_ee::s15::f_00416810__generated, c => {
+    gated!(f_strlen, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let s = c.g[A0][0] as u32;
         log(c, 12, 1);
         let mut n = 0u32;
@@ -1809,7 +1809,7 @@ mod tests {
         }
         answer(c, n);
     });
-    gated!(f_strcpy, ssx3_ee::s15::f_004166f4__generated, c => {
+    gated!(f_strcpy, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let (d, s) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
         let mut i = 0u32;
         loop {
@@ -1823,7 +1823,7 @@ mod tests {
         log(c, 13, 2);
         answer(c, d);
     });
-    gated!(f_strcat, ssx3_ee::s15::f_004162d0__generated, c => {
+    gated!(f_strcat, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let (d, s) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
         let mut e = 0u32;
         while e < 0x40 && c.bus.read8(d + e) != 0 {
@@ -1842,7 +1842,7 @@ mod tests {
         answer(c, d);
     });
     // `logf`: 2.3026 for 10.0, else a log from a list (every format class).
-    gated!(f_logf, ssx3_ee::s15::f_0040da10__generated, c => {
+    gated!(f_logf, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let f12 = c.f[12];
         let n = log(c, 15, 0);
         c.f[0] = if f12 == F_TEN.0 {
@@ -1853,56 +1853,56 @@ mod tests {
         answer(c, 0x11);
     });
     // `__extendsfdf2`: a 64-bit "double" of the call index and `f12`.
-    gated!(f_ext, ssx3_ee::s15::f_00413af8__generated, c => {
+    gated!(f_ext, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let f12 = c.f[12] as u64;
         let n = log(c, 16, 0);
         let v = fakes::mix((n as u64) << 32 ^ f12 ^ 0xe7e7) | 0x4000_0000_0000_0000;
         c.g[V0][0] = v;
         c.pc = c.g[RA][0] as u32;
     });
-    gated!(f_spf, ssx3_ee::s15::f_00417828__generated, c => {
+    gated!(f_spf, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = c.bus.read32(SPF_N) as usize;
         log(c, 17, n);
         answer(c, 0x11);
     });
-    gated!(f_cbxfmt, ssx3_ee::s10::f_003194a8__generated, c => {
+    gated!(f_cbxfmt, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 18, 3);
         answer(c, 0x12);
     });
-    gated!(f_cbxcopy, ssx3_ee::s10::f_00317fe8__generated, c => {
+    gated!(f_cbxcopy, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 19, 2);
         answer(c, 0x13);
     });
-    gated!(f_cbxdtor, ssx3_ee::s10::f_00318260__generated, c => {
+    gated!(f_cbxdtor, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 20, 2);
         answer(c, 0x14);
     });
     // `Font_MeasureText`: a width in `f0`.
-    gated!(f_fmeas, ssx3_ee::s12::f_00391fb0__generated, c => {
+    gated!(f_fmeas, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log(c, 21, 2);
         c.f[0] = pickf(c, 21, n, &WIDTHS);
         answer(c, 0x55);
     });
-    gated!(f_fdraw, ssx3_ee::s12::f_00391cb0__generated, c => {
+    gated!(f_fdraw, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 22, 2);
         answer(c, 0x56);
     });
-    gated!(f_pctor, ssx3_ee::s09::f_002caa58__generated, c => {
+    gated!(f_pctor, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 23, 1);
         answer(c, 0x57);
     });
-    gated!(f_pins, ssx3_ee::s09::f_002cbcc8__generated, c => {
+    gated!(f_pins, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 24, 3);
         answer(c, 0x58);
     });
-    gated!(f_gadd, ssx3_ee::s09::f_002cf908__generated, c => {
+    gated!(f_gadd, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log(c, 25, 3);
         answer(c, 0x59);
     });
     // The triangle strip: the count and every word of the vertices (0x30 bytes each) are kept,
     // but the fourth header word, a stack word nobody writes (the two sides lend their buffers at
     // different addresses), is logged as 0.
-    gated!(f_strip, ssx3_ee::s09::f_002cad48__generated, c => {
+    gated!(f_strip, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let (count, verts) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
         let n = log(c, 26, 2);
         let at = VLOG + 0xc0 * (n % 4);

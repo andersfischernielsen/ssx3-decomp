@@ -98,7 +98,6 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, fakes};
     use fakes::{Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use ssx3_game_base::input::Input;
 
@@ -197,18 +196,26 @@ mod tests {
         };
     }
 
-    gated!(map_bool, ee::s10::f_00321108__generated, |c| {
-        map_input(c, INPUT_MAP_BOOL)
-    });
-    gated!(map_float, ee::s10::f_00320fa8__generated, |c| {
-        map_input(c, INPUT_MAP_FLOAT)
-    });
-    gated!(old_bool_producer, ee::s10::f_00320c48__generated, |c| {
-        ee::s10::f_00320c48__generated(c)
-    });
-    gated!(old_float_producer, ee::s10::f_00320bf0__generated, |c| {
-        ee::s10::f_00320bf0__generated(c)
-    });
+    gated!(
+        map_bool,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { map_input(c, INPUT_MAP_BOOL) }
+    );
+    gated!(
+        map_float,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { map_input(c, INPUT_MAP_FLOAT) }
+    );
+    gated!(
+        old_bool_producer,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { ssx3_game_base::difftest::fakes::deleted_body(c) }
+    );
+    gated!(
+        old_float_producer,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { ssx3_game_base::difftest::fakes::deleted_body(c) }
+    );
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         fakes::machine(c, seed, u64::from(MAGIC ^ entry), 0);

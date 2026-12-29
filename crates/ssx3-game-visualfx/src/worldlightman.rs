@@ -797,10 +797,10 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_002d9a80, 0x002d_9a80, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_ee::s09::f_002d9a80__generated;
-        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated;
-        fake_00317e98, 0x0031_7e98, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated;
-        fake_00416210, 0x0041_6210, ssx3_ee::s15::OVERRIDE_00416210, ssx3_ee::s15::f_00416210__generated;
+        fake_002d9a80, 0x002d_9a80, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00317e98, 0x0031_7e98, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00416210, 0x0041_6210, ssx3_ee::s15::OVERRIDE_00416210, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     /// `operator new` fake: returns distinct buffers in the fixture arena, one per call.

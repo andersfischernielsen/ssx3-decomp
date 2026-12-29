@@ -993,22 +993,22 @@ mod tests {
     gated_fake!(
         fake_menu_sys_item_dtor,
         0x01,
-        ssx3_ee::s09::f_002ca280__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_menu_sys_page_dtor,
         0x02,
-        ssx3_ee::s09::f_002caa80__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_menu_sys_page_on_activate,
         0x03,
-        ssx3_ee::s09::f_002cbf60__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_menu_sys_page_on_deactivate,
         0x04,
-        ssx3_ee::s09::f_002cbfd0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {

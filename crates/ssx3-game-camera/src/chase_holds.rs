@@ -557,7 +557,6 @@ mod tests {
     use super::*;
     use crate::chase_view::tests::{ALGO, RAIL, STATE, apply_boundary, apply_machine, target_slot};
     use crate::difftest::{GAME_GP, fresh, put_vec};
-    use crate::ssx3_ee::s01;
     use ssx3_game_base::tick;
 
     fn put(c: &mut Cpu, addr: u32, value: [f32; 4]) {
@@ -621,7 +620,7 @@ mod tests {
     fn apply_handplant_hold() {
         apply_boundary(
             0x0016_3450,
-            s01::f_00163450__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_handplant_hold,
             12,
             plant_setup,
@@ -697,7 +696,7 @@ mod tests {
         // Both flags, including non-unit true, with zero and nonzero cross.
         apply_boundary(
             0x0016_41c0,
-            s01::f_001641c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_rail_pullback,
             14,
             pull_setup,
@@ -791,7 +790,7 @@ mod tests {
     fn apply_low_speed_hold() {
         apply_boundary(
             0x0016_43a8,
-            s01::f_001643a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_low_speed_hold,
             37,
             low_setup,
@@ -867,7 +866,7 @@ mod tests {
         // zero direction and an input alias of the retained offset.
         apply_boundary(
             0x0016_46a0,
-            s01::f_001646a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_rail_align,
             16,
             align_setup,

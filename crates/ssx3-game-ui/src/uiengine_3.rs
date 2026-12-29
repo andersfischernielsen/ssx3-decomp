@@ -647,7 +647,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (`target/gate/native/n28/gates.tsv` row `uiengine_3`).
@@ -1007,7 +1006,7 @@ mod tests {
         if c.bus.read32(GATE_TEX) != MAGIC_TEX {
             return fall_back(c, prev_cell(tex_fold_sprintf));
         }
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn arm_tex() {
@@ -1114,14 +1113,14 @@ mod tests {
         if c.bus.read32(GATE_LB) != MAGIC_LB {
             return fall_back(c, prev_cell(lb_fold_measure));
         }
-        fakes::fold(c, ssx3_ee::s12::f_003921f0__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn lb_fold_align(c: &mut Cpu) {
         if c.bus.read32(GATE_LB) != MAGIC_LB {
             return fall_back(c, prev_cell(lb_fold_align));
         }
-        fakes::fold(c, ssx3_ee::s13::f_0039feb8__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn arm_lb() {

@@ -346,7 +346,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod request_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         Clock, LOBBY, ROOM, answer, boundary, clock, interrupt, poke, put32, setup, text,
     };
@@ -517,7 +516,7 @@ mod request_tests {
             Clock::Unwinds,
         ];
         boundary(
-            s06::f_0025fd50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_send_race_report,
             UNDATED + 2 * CLOCKS.len() as u32,
             &|c, seed| {

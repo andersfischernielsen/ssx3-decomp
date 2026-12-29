@@ -678,7 +678,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
 
     /// This module's gate word and magic (the fakes are hooked once per process; other tests'
@@ -793,14 +792,14 @@ mod tests {
     }
 
     logged_fakes! {
-        fake_new, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated;
-        fake_rand, 0x0031_77f0, ssx3_ee::s10::OVERRIDE_003177F0, ssx3_ee::s10::f_003177f0__generated;
-        fake_ctor, 0x0032_fb48, ssx3_ee::s11::OVERRIDE_0032FB48, ssx3_ee::s11::f_0032fb48__generated;
-        fake_find_object, 0x0033_78c0, ssx3_ee::s11::OVERRIDE_003378C0, ssx3_ee::s11::f_003378c0__generated;
-        fake_has_anim, 0x0035_0698, ssx3_ee::s11::OVERRIDE_00350698, ssx3_ee::s11::f_00350698__generated;
-        fake_find_contact, 0x0033_6850, ssx3_ee::s11::OVERRIDE_00336850, ssx3_ee::s11::f_00336850__generated;
-        fake_qsort, 0x0041_8ef8, ssx3_ee::s15::OVERRIDE_00418EF8, ssx3_ee::s15::f_00418ef8__generated;
-        fake_memset, 0x0041_6210, ssx3_ee::s15::OVERRIDE_00416210, ssx3_ee::s15::f_00416210__generated;
+        fake_new, 0x0031_7e30, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_rand, 0x0031_77f0, ssx3_ee::s10::OVERRIDE_003177F0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_ctor, 0x0032_fb48, ssx3_ee::s11::OVERRIDE_0032FB48, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_find_object, 0x0033_78c0, ssx3_ee::s11::OVERRIDE_003378C0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_has_anim, 0x0035_0698, ssx3_ee::s11::OVERRIDE_00350698, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_find_contact, 0x0033_6850, ssx3_ee::s11::OVERRIDE_00336850, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_qsort, 0x0041_8ef8, ssx3_ee::s15::OVERRIDE_00418EF8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_memset, 0x0041_6210, ssx3_ee::s15::OVERRIDE_00416210, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     /// The callees the typed side runs as Rust (cores and direct calls): on the old side the real
@@ -823,12 +822,12 @@ mod tests {
     }
 
     folded! {
-        fold_clamp, ssx3_ee::s09::OVERRIDE_002D64D8, ssx3_ee::s09::f_002d64d8__generated;
-        fold_event, ssx3_ee::s09::OVERRIDE_002D9738, ssx3_ee::s09::f_002d9738__generated;
-        fold_sample, ssx3_ee::s09::OVERRIDE_002EDB20, ssx3_ee::s09::f_002edb20__generated;
-        fold_pack_clamped, ssx3_ee::s09::OVERRIDE_002D55C0, ssx3_ee::s09::f_002d55c0__generated;
-        fold_pack_snorm, ssx3_ee::s09::OVERRIDE_002D5658, ssx3_ee::s09::f_002d5658__generated;
-        fold_pack_bytes, ssx3_ee::s09::OVERRIDE_002D5598, ssx3_ee::s09::f_002d5598__generated;
+        fold_clamp, ssx3_ee::s09::OVERRIDE_002D64D8, ssx3_game_base::difftest::fakes::deleted_body;
+        fold_event, ssx3_ee::s09::OVERRIDE_002D9738, ssx3_game_base::difftest::fakes::deleted_body;
+        fold_sample, ssx3_ee::s09::OVERRIDE_002EDB20, ssx3_game_base::difftest::fakes::deleted_body;
+        fold_pack_clamped, ssx3_ee::s09::OVERRIDE_002D55C0, ssx3_game_base::difftest::fakes::deleted_body;
+        fold_pack_snorm, ssx3_ee::s09::OVERRIDE_002D5658, ssx3_game_base::difftest::fakes::deleted_body;
+        fold_pack_bytes, ssx3_ee::s09::OVERRIDE_002D5598, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     fn arm(c: &mut Cpu) {

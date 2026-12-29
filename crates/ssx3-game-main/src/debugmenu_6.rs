@@ -567,32 +567,32 @@ mod tests {
     gated!(
         fake_page_ctor,
         PAGE_CTOR,
-        ssx3_ee::s09::f_002caa58__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_label_item_ctor,
         LABEL_ITEM_CTOR,
-        ssx3_ee::s09::f_002cd2a0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_spacer_item_ctor,
         SPACER_ITEM_CTOR,
-        ssx3_ee::s09::f_002cd350__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_int_item_ctor,
         INT_ITEM_CTOR,
-        ssx3_ee::s09::f_002cd8f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_float_item_ctor,
         FLOAT_ITEM_CTOR,
-        ssx3_ee::s09::f_002cdce8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_page_insert_item,
         PAGE_INSERT_ITEM,
-        ssx3_ee::s09::f_002cbcc8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {

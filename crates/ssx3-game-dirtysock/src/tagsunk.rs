@@ -1750,7 +1750,6 @@ mod tests {
 #[cfg(test)]
 mod request_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         INFO, LOBBY, NAMES, alone, boundary, disarm, interrupt, name, put32, setup, text,
     };
@@ -1767,7 +1766,7 @@ mod request_tests {
         const NORMAL: u32 = NAMES + 2;
         const LONGEST: u32 = NORMAL + 2;
         boundary(
-            s06::f_0025aae0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_send_chat,
             LONGEST + 2,
             &|c, seed| {
@@ -1829,7 +1828,7 @@ mod request_tests {
         const NORMAL: u32 = 44;
         const CALLS: u32 = 3;
         boundary(
-            s06::f_0025bf18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_edit_account,
             // Interrupt it with the mail unchanged, then changed.
             NORMAL + 4 * CALLS,
@@ -1946,7 +1945,6 @@ mod request_tests {
 mod reply_tests {
     use super::*;
     use crate::difftest::fresh;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         LOBBY, ROOM, ROUNDS, as_reply, boundary, interrupt, poke, reply, setup, text,
     };
@@ -1972,7 +1970,7 @@ mod reply_tests {
             (128..=150).collect(),
         ];
         boundary(
-            s06::f_00259310__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_tag_field_get_string_unescaped,
             2 * texts.len() as u32,
             &|c, seed| {
@@ -2076,7 +2074,7 @@ mod reply_tests {
         const CALLS: u32 = 4;
         let normal = lists.len() as u32;
         boundary(
-            s06::f_0025bc48__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_parse_name_suggestions,
             normal + COUNTS.len() as u32 + ROUNDS * CALLS,
             &|c, seed| {

@@ -977,22 +977,22 @@ mod tests {
     fake_simple!(
         fake_relocate_parts,
         CFG_RET,
-        ssx3_ee::s13::f_003abf50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_relocate_part,
         CFG_RET,
-        ssx3_ee::s13::f_003abfc0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_patch_chain,
         CFG_RET,
-        ssx3_ee::s13::f_003ac048__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_is_hull_resident,
         CFG_RESIDENT,
-        ssx3_ee::s13::f_003a8618__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn fake_check_node_box(c: &mut Cpu) {

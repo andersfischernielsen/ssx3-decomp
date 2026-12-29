@@ -484,15 +484,21 @@ mod tests {
     }
 
     // The menu item/base constructors (s09) and the two AvalancheMenu constructors (s06).
-    gated_fake!(fake_menu_item_ctor, ssx3_ee::s09::f_002ca280__generated);
-    gated_fake!(fake_menu_ctor, ssx3_ee::s09::f_002caa80__generated);
+    gated_fake!(
+        fake_menu_item_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    gated_fake!(
+        fake_menu_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated_fake!(
         fake_avalanche_menu_ctor,
-        ssx3_ee::s06::f_002501e8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_avalanche_menu_ctor_flags,
-        ssx3_ee::s06::f_00250ae0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {

@@ -1125,32 +1125,56 @@ mod tests {
         };
     }
 
-    fake_callee!(fake_handle, K_HANDLE, ssx3_ee::s13::f_003ba6e8__generated);
+    fake_callee!(
+        fake_handle,
+        K_HANDLE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_stop_voices,
         K_STOP_VOICES,
-        ssx3_ee::s13::f_003c2440__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_calc_send,
         K_CALC_SEND,
-        ssx3_ee::s13::f_003ba740__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_apply_send,
         K_APPLY_SEND,
-        ssx3_ee::s13::f_003c27e0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee!(fake_get_pos, K_GET_POS, ssx3_ee::s13::f_003c4318__generated);
-    fake_callee!(fake_lock, K_LOCK, ssx3_ee::s13::f_003b58a0__generated);
-    fake_callee!(fake_unlock, K_UNLOCK, ssx3_ee::s13::f_003b58d8__generated);
+    fake_callee!(
+        fake_get_pos,
+        K_GET_POS,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_lock,
+        K_LOCK,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_unlock,
+        K_UNLOCK,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_bank_validate,
         K_BANK_VALIDATE,
-        ssx3_ee::s13::f_003b64d8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee!(fake_is_done, K_IS_DONE, ssx3_ee::s13::f_003b8ab8__generated);
-    fake_callee!(fake_patch, K_PATCH, ssx3_ee::s13::f_003c6540__generated);
+    fake_callee!(
+        fake_is_done,
+        K_IS_DONE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_patch,
+        K_PATCH,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     /// `SND_ParseStreamHeader`. On request it fills the header, the patch parameters and the extra
     /// info, each to its full size, as the real one does.
@@ -1171,28 +1195,60 @@ mod tests {
         scripted_parse(c)
     }
 
-    fake_callee!(scripted_parse, K_PARSE, ssx3_ee::s13::f_003bb820__generated);
-    fake_callee!(fake_free, K_FREE, ssx3_ee::s13::f_003b5e98__generated);
+    fake_callee!(
+        scripted_parse,
+        K_PARSE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_free,
+        K_FREE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_shutdown,
         K_SHUTDOWN,
-        ssx3_ee::s13::f_003b5320__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_stop_all,
         K_STOP_ALL,
-        ssx3_ee::s13::f_003b98c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    fake_callee!(fake_rm_tick, K_RM_TICK, ssx3_ee::s13::f_003b5948__generated);
-    fake_callee!(fake_slot, K_SLOT, ssx3_ee::s13::f_003b8d98__generated);
-    fake_callee!(fake_stop, K_STOP, ssx3_ee::s13::f_003b89e0__generated);
-    fake_callee!(fake_status, K_STATUS, ssx3_ee::s13::f_003b9fc8__generated);
-    fake_callee!(fake_copy, K_COPY, ssx3_ee::s13::f_003c51e8__generated);
-    fake_callee!(fake_check, K_CHECK, ssx3_ee::s15::f_00426f08__generated);
+    fake_callee!(
+        fake_rm_tick,
+        K_RM_TICK,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_slot,
+        K_SLOT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_stop,
+        K_STOP,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_status,
+        K_STATUS,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_copy,
+        K_COPY,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_callee!(
+        fake_check,
+        K_CHECK,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_callee!(
         fake_call_rpc,
         K_CALL_RPC,
-        ssx3_ee::s15::f_00426d18__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `SND_NextHandleChannel(first, cursor)`: the first `NEXT_K` calls store the next index of

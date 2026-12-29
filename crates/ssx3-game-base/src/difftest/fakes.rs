@@ -516,6 +516,14 @@ pub fn change_words(c: &mut Cpu, list: u32) {
     }
 }
 
+/// What a test passes where it once passed a generated body (deleted with `ssx3-ee`): it panics
+/// as that body did in replay, so a branch that hands it on never runs. Each use marks a dead
+/// branch left to delete.
+#[cold]
+pub fn deleted_body(c: &mut Cpu) {
+    panic!("the generated body is deleted (pc {:#x})", c.pc)
+}
+
 /// Run a producer the typed side folds into Rust (`sprintf`, `StrHash` on private text,
 /// `strcat`, ...) for real, from a test's fake on the old side, and leave its whole call subtree
 /// out of the boundary comparison: neither its own entry (recorded just before the override ran,
@@ -1098,7 +1106,7 @@ pub fn test_allocator(c: &mut Cpu) {
     c.g[A2][0] = 0x4_0000;
     c.g[RA][0] = super::RA as u64;
     c.pc = 0x0031_ff60;
-    crate::ports::entry(0x0031_ff60).expect("DLHeap_InitArena")(c);
+    crate::ports::call(c, 0x0031_ff60); // DLHeap_InitArena
     let mut patch = Vec::new();
     let mut i = 0;
     while i < len {

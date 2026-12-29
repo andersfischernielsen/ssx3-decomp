@@ -3038,91 +3038,91 @@ mod tests {
     boundary_test!(
         charselect_init_boundary,
         0x0018_1148,
-        ee::s02::f_00181148__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         charselect_init_a,
         48
     );
     boundary_test!(
         charselect_shutdown_boundary,
         0x0018_1238,
-        ee::s02::f_00181238__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         charselect_shutdown_a,
         64
     );
     boundary_test!(
         charselect_on_activate_boundary,
         0x0018_1308,
-        ee::s02::f_00181308__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         charselect_on_activate_a,
         84
     );
     boundary_test!(
         charselect_update_boundary,
         0x0018_1420,
-        ee::s02::f_00181420__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         charselect_update_a,
         24
     );
     boundary_test!(
         charselect_on_widget_created_boundary,
         0x0018_1620,
-        ee::s02::f_00181620__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         charselect_on_widget_created_a,
         90
     );
     boundary_test!(
         select_profile_on_widget_action_boundary,
         0x0018_eb40,
-        ee::s02::f_0018eb40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         select_profile_on_widget_action_a,
         72
     );
     boundary_test!(
         lodge_rider_detail_on_widget_created_boundary,
         0x001f_4218,
-        ee::s04::f_001f4218__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         lodge_rider_detail_on_widget_created_a,
         60
     );
     boundary_test!(
         hud1p_load_meter_assets_boundary,
         0x0020_eb50,
-        ee::s05::f_0020eb50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         hud1p_load_meter_assets_a,
         32
     );
     boundary_test!(
         hud1p_update_race_progress_boundary,
         0x0020_ed20,
-        ee::s05::f_0020ed20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         hud1p_update_race_progress_a,
         80
     );
     boundary_test!(
         race_progress_reset_rider_boundary,
         0x0021_05b0,
-        ee::s05::f_002105b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         race_progress_reset_rider_a,
         36
     );
     boundary_test!(
         race_progress_set_path_data_boundary,
         0x0021_05d0,
-        ee::s05::f_002105d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         race_progress_set_path_data_a,
         32
     );
     boundary_test!(
         race_progress_clear_path_data_boundary,
         0x0021_0608,
-        ee::s05::f_00210608__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         race_progress_clear_path_data_a,
         8
     );
     boundary_test!(
         race_progress_update_rider_boundary,
         0x0021_0618,
-        ee::s05::f_00210618__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         race_progress_update_rider_a,
         180
     );
@@ -3139,91 +3139,91 @@ mod tests {
     boundary_test!(
         race_progress_reset_all_boundary,
         0x0021_08f8,
-        ee::s05::f_002108f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         race_progress_reset_all_a,
         8
     );
     boundary_test!(
         autosave_ctor_boundary,
         0x0021_2138,
-        ee::s05::f_00212138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_ctor_a,
         24
     );
     boundary_test!(
         autosave_init_boundary,
         0x0021_2198,
-        ee::s05::f_00212198__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_init_a,
         32
     );
     boundary_test!(
         autosave_update_boundary,
         0x0021_2208,
-        ee::s05::f_00212208__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_update_a,
         100
     );
     boundary_test!(
         autosave_handle_input_boundary,
         0x0021_22e0,
-        ee::s05::f_002122e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_handle_input_a,
         8
     );
     boundary_test!(
         autosave_v26_boundary,
         0x0021_22e8,
-        ee::s05::f_002122e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_v26_a,
         36
     );
     boundary_test!(
         autosave_update_icon_boundary,
         0x0021_2360,
-        ee::s05::f_00212360__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_update_icon_a,
         96
     );
     boundary_test!(
         autosave_v33_boundary,
         0x0021_24c8,
-        ee::s05::f_002124c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_v33_a,
         24
     );
     boundary_test!(
         autosave_shutdown_boundary,
         0x0021_2508,
-        ee::s05::f_00212508__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_shutdown_a,
         84
     );
     boundary_test!(
         autosave_dtor_boundary,
         0x0022_2280,
-        ee::s05::f_00222280__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_dtor_a,
         24
     );
     boundary_test!(
         autosave_on_widget_action_boundary,
         0x0022_22a8,
-        ee::s05::f_002222a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_nop_a,
         8
     );
     boundary_test!(
         autosave_v37_boundary,
         0x0022_22b0,
-        ee::s05::f_002222b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_nop_a,
         8
     );
     boundary_test!(
         autosave_ctor_2_boundary,
         0x0022_22b8,
-        ee::s05::f_002222b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         autosave_ctor_2_a,
         24
     );
@@ -3364,17 +3364,17 @@ mod meter_tests {
     simple_fakes!(
         (
             fake_push_matrix,
-            ssx3_ee::s13::f_003956e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PUSH_MATRIX
         ),
         (
             fake_pop_matrix,
-            ssx3_ee::s13::f_00395730__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             POP_MATRIX
         ),
         (
             fake_load_matrix,
-            ssx3_ee::s13::f_00395c38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LOAD_MATRIX
         ),
     );
@@ -3426,7 +3426,7 @@ mod meter_tests {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(c, fakes::prev_cell(fake_sprintf));
         }
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     /// Journals the text (up to 31 bytes) the draw reads at `a1`.

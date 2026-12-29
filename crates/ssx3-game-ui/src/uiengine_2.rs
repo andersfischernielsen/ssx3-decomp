@@ -358,7 +358,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
 
     /// Private fixture range: DATA + 0x174_0000 .. DATA + 0x178_0000.
     const FIX: u32 = DATA + 0x174_0000;
@@ -405,9 +404,15 @@ mod tests {
         };
     }
 
-    fold_fake!(fold_swap_words, ssx3_ee::s13::f_00398a60__generated);
-    fold_fake!(fold_apply_alignment, ssx3_ee::s13::f_0039feb8__generated);
-    fold_fake!(fold_sin_cos, ssx3_ee::s10::f_0031be50__generated);
+    fold_fake!(
+        fold_swap_words,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fold_fake!(
+        fold_apply_alignment,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fold_fake!(fold_sin_cos, ssx3_game_base::difftest::fakes::deleted_body);
 
     fn arm() {
         hook(0x0039_8a60, fold_swap_words, prev_cell(fold_swap_words));

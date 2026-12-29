@@ -606,7 +606,7 @@ mod tests {
     fake!(
         fake_list_count,
         PREV_LIST_COUNT,
-        ee::s13::f_003979c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, LIST_COUNT, 1);
             assert_eq!(args[0], sx(SELF + MENU_ITEMS));
@@ -624,7 +624,7 @@ mod tests {
     fake!(
         fake_show,
         PREV_SHOW,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SHOW, 8);
             if c.bus.read32(FLAGS) & MUTATE_ICONS != 0 {
@@ -671,7 +671,7 @@ mod tests {
     fake!(
         fake_string,
         PREV_STRING,
-        ee::s13::f_003a0c50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SET_STRING, 8);
             assert_eq!(args[1], EMPTY_STRING);
@@ -685,7 +685,7 @@ mod tests {
     fake!(
         fake_hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, HASH, 8);
             assert!([DISABLE_KEY, ENABLE_KEY, BUY_KEY].contains(&args[0]));
@@ -702,7 +702,7 @@ mod tests {
     fake!(
         fake_text_id,
         PREV_TEXT_ID,
-        ee::s13::f_003a1000__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SET_TEXT_ID, 8);
             c.bus.write64(args[0] as u32 + WIDGET_COLOR, args[1]);
@@ -715,7 +715,7 @@ mod tests {
     fake!(
         fake_price,
         PREV_PRICE,
-        ee::s03::f_00198ae8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SONG_PRICE, 2);
             c.g[V0][0] = c.bus.read64(PRICE_ANSWER);
@@ -731,7 +731,7 @@ mod tests {
     fake!(
         fake_set_playlist,
         PREV_SET_PLAYLIST,
-        ee::s08::f_002b4070__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SET_PLAYLIST, 8);
             if c.bus.read32(FLAGS) & MUTATE_MODE != 0 {
@@ -745,7 +745,7 @@ mod tests {
     fake!(
         fake_be,
         PREV_BE,
-        ee::s01::f_0014dc80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, BE_GET, 0);
             c.g[V0][0] = 0x1234_5678_8123_4567;
@@ -755,7 +755,7 @@ mod tests {
     fake!(
         fake_interface,
         PREV_INTERFACE,
-        ee::s01::f_0014dd58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, BE_INTERFACE, 8);
             assert_eq!(args[1], 4);
@@ -774,7 +774,7 @@ mod tests {
     fake!(
         fake_set_channel,
         PREV_SET_CHANNEL,
-        ee::s07::f_00287558__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SET_CHANNEL_ENABLED, 8);
             if c.bus.read32(FLAGS) & MUTATE_MODE != 0 {
@@ -787,7 +787,7 @@ mod tests {
     fake!(
         fake_in_game,
         PREV_IN_GAME,
-        ee::s07::f_0028b1b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, IS_IN_GAME, 0);
             c.g[V0][0] = c.bus.read64(IN_GAME_ANSWER);
@@ -801,7 +801,7 @@ mod tests {
     fake!(
         fake_tag,
         PREV_TAG,
-        ee::s08::f_002b49e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SONG_TAG, 1);
             c.g[V0][0] = c.bus.read64(TAG_ANSWER);
@@ -814,7 +814,7 @@ mod tests {
     fake!(
         fake_current,
         PREV_CURRENT,
-        ee::s08::f_002b4af0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CURRENT_SONG_ENABLED, 1);
             c.g[V0][0] = c.bus.read64(CURRENT_ANSWER);
@@ -824,7 +824,7 @@ mod tests {
     fake!(
         fake_select,
         PREV_SELECT,
-        ee::s07::f_0028d488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SELECT_SONG, 1);
             c.bus.write32(AUDIO + AUDIO_FADE_STATE, 0x7654_3210);
@@ -834,7 +834,7 @@ mod tests {
     fake!(
         fake_play,
         PREV_PLAY,
-        ee::s07::f_0028cf98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, PLAY_MUSIC, 5);
             assert_eq!(args[4], 0);
@@ -844,7 +844,7 @@ mod tests {
     fake!(
         fake_get_volume,
         PREV_GET_VOLUME,
-        ee::s07::f_00287920__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, GET_CHANNEL_VOLUME, 8);
             assert_eq!(args[1], 1);
@@ -859,7 +859,7 @@ mod tests {
     fake!(
         fake_set_volume,
         PREV_SET_VOLUME,
-        ee::s07::f_00287700__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, SET_CHANNEL_VOLUME, 8);
             assert_eq!(args[1], 2);
@@ -873,7 +873,7 @@ mod tests {
     fake!(
         fake_clear,
         PREV_CLEAR,
-        ee::s08::f_002b3eb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CLEAR_PLAYLIST, 8);
             if c.bus.read32(FLAGS) & MUTATE_CLEAR != 0 {
@@ -887,7 +887,7 @@ mod tests {
     fake!(
         fake_enable,
         PREV_ENABLE,
-        ee::s08::f_002b3fe8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, ENABLE_SONG, 8);
             assert!((args[1] as i64) >= 0 && args[1] < 66);
@@ -906,7 +906,7 @@ mod tests {
     fake!(
         fake_empty,
         PREV_EMPTY,
-        ee::s08::f_002b4060__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, EMPTY_PLAYLIST_HOOK, 8);
         }

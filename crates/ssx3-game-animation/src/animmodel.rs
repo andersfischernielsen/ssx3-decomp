@@ -2233,7 +2233,7 @@ mod tests {
     // index and `first` (so a wrong first curve shows in RAM).
     gated!(
         fake_sample_channel,
-        ssx3_ee::s10::f_00311318__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let n = c.bus.read32(SC_N);
             c.bus.write32(SC_N, n + 1);
@@ -2248,28 +2248,42 @@ mod tests {
     );
 
     // `AllocChanCache(bank, curves)`: a node of the bank's pool, picked by the curve count.
-    gated!(fake_alloc, ssx3_ee::s10::f_00310f18__generated, |c| {
-        let bank = c.g[A0][0] as u32;
-        let curves = c.g[A1][0] as u32;
-        let pool = c.bus.read32(CHAN_CACHE + 4 * bank);
-        answer(c, pool + CN_SIZE * (curves & 3));
-    });
+    gated!(
+        fake_alloc,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let bank = c.g[A0][0] as u32;
+            let curves = c.g[A1][0] as u32;
+            let pool = c.bus.read32(CHAN_CACHE + 4 * bank);
+            answer(c, pool + CN_SIZE * (curves & 3));
+        }
+    );
 
-    gated!(fake_decode, ssx3_ee::s10::f_003130a8__generated, |c| {
-        answer(c, 0)
-    });
-    gated!(fake_eval, ssx3_ee::s10::f_00312c20__generated, |c| {
-        answer(c, 0)
-    });
-    gated!(fake_free_caches, ssx3_ee::s10::f_00311110__generated, |c| {
-        answer(c, 0)
-    });
-    gated!(fake_ea_free, ssx3_ee::s10::f_00317e98__generated, |c| {
-        answer(c, 0)
-    });
-    gated!(fake_delete, ssx3_ee::s10::f_00317e50__generated, |c| {
-        answer(c, 0)
-    });
+    gated!(
+        fake_decode,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
+    gated!(
+        fake_eval,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
+    gated!(
+        fake_free_caches,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
+    gated!(
+        fake_ea_free,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
+    gated!(
+        fake_delete,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
 
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
@@ -2927,20 +2941,28 @@ mod tests {
 
     // `operator new`: a block of the test heap by call index (nothing is written into it by the
     // fake; the typed side and the old body see the same pointers).
-    gated!(fake_new, ssx3_ee::s10::f_00317e30__generated, |c| {
-        let n = c.bus.read32(NEW_N);
-        c.bus.write32(NEW_N, n + 1);
-        // A tagged block, as the allocator notes it.
-        let size = c.g[A0][0] as u32;
-        c.note_block(DATA + 0xa000 + n * 0x400, size);
-        answer(c, DATA + 0xa000 + n * 0x400)
-    });
-    gated!(fake_mem_fill, ssx3_ee::s14::f_003e6448__generated, |c| {
-        answer(c, 0)
-    });
-    gated!(fake_load_pack, ssx3_ee::s14::f_003e22f0__generated, |c| {
-        answer(c, PACK)
-    });
+    gated!(
+        fake_new,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let n = c.bus.read32(NEW_N);
+            c.bus.write32(NEW_N, n + 1);
+            // A tagged block, as the allocator notes it.
+            let size = c.g[A0][0] as u32;
+            c.note_block(DATA + 0xa000 + n * 0x400, size);
+            answer(c, DATA + 0xa000 + n * 0x400)
+        }
+    );
+    gated!(
+        fake_mem_fill,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, 0) }
+    );
+    gated!(
+        fake_load_pack,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| { answer(c, PACK) }
+    );
 
     /// [`arm`] and the fakes of list 2.
     fn arm2(c: &mut Cpu) {

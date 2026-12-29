@@ -1807,7 +1807,6 @@ mod queue_range_tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
-    use crate::ssx3_ee;
 
     /// Gate word, magic and fixture block (inside `DATA + 0x174_0000 .. + 0x178_0000`).
     const GATE: u32 = DATA + 0x4e90;
@@ -1850,7 +1849,7 @@ mod queue_range_tests {
     }
 
     queue_fakes! {
-        fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
+        fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         fake_alloc s14 OVERRIDE_003DFCD8 f_003dfcd8__generated |c| {
             fakes::fake_call(c, 0x003d_fcd8);
             c.g[V0][0] = c.bus.read32(ALLOC_ANSWER) as u64;

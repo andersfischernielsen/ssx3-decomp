@@ -388,7 +388,7 @@ mod tests {
         fake_path_post_event,
         PREV_PATH_POST_EVENT,
         PATH_POST_EVENT,
-        ee::s14::f_003d16f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], u64::MAX);
             assert_eq!(arguments[1], arguments[1] as i16 as i64 as u64);
@@ -431,7 +431,7 @@ mod tests {
         fake_is_data_loaded,
         PREV_IS_DATA_LOADED,
         MUSIC_IS_DATA_LOADED,
-        ee::s08::f_002b4aa0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], sx(PLAYER_ONE));
             if c.bus.read32(CALLBACK_MODE) != 0 {
@@ -446,7 +446,7 @@ mod tests {
         fake_get_data_buffer,
         PREV_GET_DATA_BUFFER,
         MUSIC_GET_DATA_BUFFER,
-        ee::s08::f_002b4ae8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let player = if c.bus.read32(CALLBACK_MODE) == 0 {
                 PLAYER_ONE
@@ -468,7 +468,7 @@ mod tests {
         fake_add_map,
         PREV_ADD_MAP,
         PATH_ADD_MAP,
-        ee::s14::f_003d2350__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], c.bus.read64(DATA_RESULT));
             if c.bus.read32(CALLBACK_MODE) != 0 {
@@ -483,7 +483,7 @@ mod tests {
         fake_sprintf,
         PREV_SPRINTF,
         SPRINTF,
-        ee::s15::f_00417828__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[1], TRACK_NAME_FORMAT);
             assert_eq!(arguments[2], sx(SONG + SONG_PATH));
@@ -512,7 +512,7 @@ mod tests {
         fake_add_track,
         PREV_ADD_TRACK,
         PATH_ADD_TRACK,
-        ee::s14::f_003d25f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let index = c.bus.read32(TRACK_CALLS);
             assert!(index < 2);
@@ -549,7 +549,7 @@ mod tests {
         fake_song_post_event,
         PREV_SONG_POST_EVENT,
         SONG_POST_EVENT,
-        ee::s08::f_002b20c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let seed = c.bus.read32(FIXTURE_SEED);
             assert_eq!(arguments[0], wide(seed, SONG));
@@ -583,7 +583,7 @@ mod tests {
         fake_set_low_pass,
         PREV_SET_LOW_PASS,
         SONG_SET_LOW_PASS,
-        ee::s08::f_002b2160__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let seed = c.bus.read32(FIXTURE_SEED);
             assert_eq!(arguments[0], wide(seed, SONG));
@@ -599,7 +599,7 @@ mod tests {
         fake_lock,
         PREV_LOCK,
         SND_LOCK,
-        ee::s13::f_003b58a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let control = c.bus.read32(SONG + SONG_VOLUME_CONTROL);
             assert_eq!(arguments[0], sx(control));
@@ -642,7 +642,7 @@ mod tests {
         fake_get_stream,
         PREV_GET_STREAM,
         SONG_GET_STREAM_HANDLE,
-        ee::s08::f_002b2488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             let seed = c.bus.read32(FIXTURE_SEED);
             assert_eq!(arguments[0], wide(seed, SONG));
@@ -654,7 +654,7 @@ mod tests {
         fake_stream_set_volume,
         PREV_STREAM_SET_VOLUME,
         STREAM_SET_VOLUME,
-        ee::s13::f_003b7e70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], c.bus.read64(STREAM_RESULT));
             assert_eq!(arguments[1], sx(c.bus.read32(EXPECTED_VOLUME)));
@@ -665,7 +665,7 @@ mod tests {
         fake_unlock,
         PREV_UNLOCK,
         SND_UNLOCK,
-        ee::s13::f_003b58d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |_c: &mut Cpu, _arguments: [u64; 8], _index: u32| {}
     );
 

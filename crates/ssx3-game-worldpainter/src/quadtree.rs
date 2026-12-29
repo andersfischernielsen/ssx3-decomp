@@ -1312,7 +1312,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
 
@@ -1441,7 +1440,7 @@ mod tests {
         }
         if c.bus.read32(REAL_TEXT) != 0 {
             // The typed side builds the text itself: the real copy runs unrecorded.
-            return fakes::fold(c, ssx3_ee::s15::f_004166f4__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         fakes::fake_call(c, 0x0041_66f4);
     }
@@ -1499,7 +1498,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_ustr_to_ascii));
         }
         if c.bus.read32(REAL_TEXT) != 0 {
-            return fakes::fold(c, ssx3_ee::s08::f_002c2580__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         fakes::fake_call(c, 0x002c_2580);
     }

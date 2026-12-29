@@ -950,15 +950,33 @@ mod tests {
         };
     }
 
-    simple_fake!(fake_free_part1, ssx3_ee::s09::f_002f8ff8__generated);
-    simple_fake!(fake_free_part2, ssx3_ee::s10::f_002fa5f8__generated);
-    simple_fake!(fake_mem_free, ssx3_ee::s10::f_00317e98__generated);
-    simple_fake!(fake_init, ssx3_ee::s09::f_002f18d8__generated);
-    simple_fake!(fake_reset, ssx3_ee::s09::f_002f1a00__generated);
-    simple_fake!(fake_find_bones, ssx3_ee::s09::f_002f22c8__generated);
-    simple_fake!(fake_render_emitter, ssx3_ee::s12::f_00371380__generated);
-    simple_fake!(fake_init_part1, ssx3_ee::s09::f_002f83b0__generated);
-    simple_fake!(fake_init_part2, ssx3_ee::s09::f_002f9838__generated);
+    simple_fake!(
+        fake_free_part1,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    simple_fake!(
+        fake_free_part2,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    simple_fake!(fake_mem_free, ssx3_game_base::difftest::fakes::deleted_body);
+    simple_fake!(fake_init, ssx3_game_base::difftest::fakes::deleted_body);
+    simple_fake!(fake_reset, ssx3_game_base::difftest::fakes::deleted_body);
+    simple_fake!(
+        fake_find_bones,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    simple_fake!(
+        fake_render_emitter,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    simple_fake!(
+        fake_init_part1,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    simple_fake!(
+        fake_init_part2,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn fake_load_type_data(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {

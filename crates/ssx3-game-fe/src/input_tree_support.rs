@@ -442,8 +442,16 @@ mod tests {
         };
     }
 
-    operator_fake!(input_operator, 0x003a_4d00, ee::s13::f_003a4d00__generated);
-    operator_fake!(focus_operator, 0x003a_4d70, ee::s13::f_003a4d70__generated);
+    operator_fake!(
+        input_operator,
+        0x003a_4d00,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    operator_fake!(
+        focus_operator,
+        0x003a_4d70,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn slot(c: &mut Cpu, table: u32, offset: u32, delta: i16, target: u32) {
         c.bus.write16(table + offset, delta as u16);
@@ -689,49 +697,133 @@ mod tests {
     menu_fake!(
         input_state_base,
         0x001e_1138,
-        ee::s04::f_001e1138__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     menu_fake!(
         input_select_base,
         0x001e_1148,
-        ee::s04::f_001e1148__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    menu_fake!(input_next_base, 0x001e_1150, ee::s04::f_001e1150__generated);
+    menu_fake!(
+        input_next_base,
+        0x001e_1150,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     menu_fake!(
         input_previous_base,
         0x001e_1158,
-        ee::s04::f_001e1158__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     menu_fake!(
         input_option_base,
         0x001e_1160,
-        ee::s04::f_001e1160__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    menu_fake!(input_misc_base, 0x001e_1168, ee::s04::f_001e1168__generated);
-    menu_fake!(input_state_fe, 0x0017_fdf0, ee::s02::f_0017fdf0__generated);
-    menu_fake!(input_select_fe, 0x0017_fea0, ee::s02::f_0017fea0__generated);
-    menu_fake!(input_next_fe, 0x0017_fec0, ee::s02::f_0017fec0__generated);
+    menu_fake!(
+        input_misc_base,
+        0x001e_1168,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        input_state_fe,
+        0x0017_fdf0,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        input_select_fe,
+        0x0017_fea0,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        input_next_fe,
+        0x0017_fec0,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     menu_fake!(
         input_previous_fe,
         0x0017_fee0,
-        ee::s02::f_0017fee0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    menu_fake!(input_option_fe, 0x0017_ff00, ee::s02::f_0017ff00__generated);
-    menu_fake!(input_misc_fe, 0x0017_ff20, ee::s02::f_0017ff20__generated);
-    menu_fake!(selected_object, 0x003a_4bd8, ee::s13::f_003a4bd8__generated);
-    menu_fake!(selected_scroll, 0x003a_13e0, ee::s13::f_003a13e0__generated);
-    menu_fake!(get_event, GET_EVENT, ee::s13::f_0039ff78__generated);
-    menu_fake!(play_frame, PLAY_FRAME, ee::s13::f_0039c870__generated);
-    menu_fake!(find_next, FIND_NEXT, ee::s13::f_0039ab50__generated);
-    menu_fake!(find_previous, FIND_PREVIOUS, ee::s13::f_0039ac48__generated);
-    menu_fake!(select_index, SELECT_INDEX, ee::s13::f_0039ae98__generated);
-    menu_fake!(get_at, LIST_GET_AT, ee::s13::f_00397870__generated);
-    menu_fake!(widget_event, 0x003a_5b18, ee::s13::f_003a5b18__generated);
-    menu_fake!(widget_menu, 0x003a_5b20, ee::s13::f_003a5b20__generated);
-    menu_fake!(get_user_data, GET_USER_DATA, ee::s13::f_003a0318__generated);
-    menu_fake!(get_state, GET_STATE, ee::s13::f_0039ff50__generated);
-    menu_fake!(sound_base, 0x001e_1078, ee::s04::f_001e1078__generated);
-    menu_fake!(sound_fe, 0x001a_2e58, ee::s03::f_001a2e58__generated);
+    menu_fake!(
+        input_option_fe,
+        0x0017_ff00,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        input_misc_fe,
+        0x0017_ff20,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        selected_object,
+        0x003a_4bd8,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        selected_scroll,
+        0x003a_13e0,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        get_event,
+        GET_EVENT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        play_frame,
+        PLAY_FRAME,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        find_next,
+        FIND_NEXT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        find_previous,
+        FIND_PREVIOUS,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        select_index,
+        SELECT_INDEX,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        get_at,
+        LIST_GET_AT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        widget_event,
+        0x003a_5b18,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        widget_menu,
+        0x003a_5b20,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        get_user_data,
+        GET_USER_DATA,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        get_state,
+        GET_STATE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        sound_base,
+        0x001e_1078,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    menu_fake!(
+        sound_fe,
+        0x001a_2e58,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn install_menu_fakes() {
         for (target, fake, prev) in [

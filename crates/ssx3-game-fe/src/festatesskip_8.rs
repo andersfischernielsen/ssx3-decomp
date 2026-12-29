@@ -1626,108 +1626,192 @@ mod update_tests {
         };
     }
 
-    fake!(fake_instance, ssx3_ee::s01::f_0014dc80__generated, |c| {
-        log_call(c, 0x0014_dc80, false);
-        c.g[V0][0] = sx(INSTANCE);
-    });
-    fake!(fake_interface, ssx3_ee::s01::f_0014dd58__generated, |c| {
-        log_call(c, 0x0014_dd58, false);
-    });
-    fake!(fake_profile, ssx3_ee::s01::f_00145e68__generated, |c| {
-        let n = log_call(c, 0x0014_5e68, false);
-        c.g[V0][0] = chance(c, n, 0x45, 40);
-    });
-    fake!(fake_get_ai, ssx3_ee::s01::f_001406c0__generated, |c| {
-        let n = log_call(c, GET_AI_INDEX, false);
-        let seed = c.bus.read32(SEED) as u64;
-        c.g[V0][0] = fakes::mix(seed << 16 ^ n as u64) % 5;
-    });
-    fake!(fake_message, ssx3_ee::s00::f_00117400__generated, |c| {
-        let id = c.g[A1][0];
-        let n = log_call(c, 0x0011_7400, false);
-        let percent = if id == 0x31 { 60 } else { 35 };
-        c.g[V0][0] = chance(c, n, 0x1000 + id, percent);
-    });
-    fake!(fake_finished, ssx3_ee::s00::f_0012a250__generated, |c| {
-        let n = log_call(c, 0x0012_a250, false);
-        c.g[V0][0] = chance(c, n, 0x12, 25);
-    });
-    fake!(fake_icon_text, ssx3_ee::s04::f_001e94e0__generated, |c| {
-        log_call(c, 0x001e_94e0, false);
-    });
-    fake!(fake_progress, ssx3_ee::s05::f_0020ed20__generated, |c| {
-        log_call(c, 0x0020_ed20, false);
-    });
-    fake!(fake_handler, ssx3_ee::s06::f_00238590__generated, |c| {
-        let n = log_call(c, 0x0023_8590, false);
-        let seed = c.bus.read32(SEED) as u64;
-        c.g[V0][0] = fakes::mix(seed << 16 ^ (n as u64) << 4 ^ 9) % 400;
-    });
-    fake!(fake_allowed, ssx3_ee::s07::f_002792e0__generated, |c| {
-        let n = log_call(c, 0x0027_92e0, false);
-        c.g[V0][0] = chance(c, n, 0x27, 80);
-    });
-    fake!(fake_audio, ssx3_ee::s07::f_0028b180__generated, |c| {
-        log_call(c, 0x0028_b180, false);
-        c.g[V0][0] = sx(AUDIO);
-    });
-    fake!(fake_title, ssx3_ee::s08::f_002b40f0__generated, |c| {
-        log_call(c, 0x002b_40f0, false);
-        c.g[V0][0] = sx(TITLE);
-    });
-    fake!(fake_artist, ssx3_ee::s08::f_002b4120__generated, |c| {
-        log_call(c, 0x002b_4120, false);
-        c.g[V0][0] = sx(ARTIST);
-    });
-    fake!(fake_album, ssx3_ee::s08::f_002b4150__generated, |c| {
-        log_call(c, 0x002b_4150, false);
-        c.g[V0][0] = sx(ALBUM);
-    });
-    fake!(fake_mission, ssx3_ee::s10::f_0030b8c0__generated, |c| {
-        let n = log_call(c, 0x0030_b8c0, false);
-        c.g[V0][0] = chance(c, n, 0x30, 65);
-    });
+    fake!(
+        fake_instance,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            log_call(c, 0x0014_dc80, false);
+            c.g[V0][0] = sx(INSTANCE);
+        }
+    );
+    fake!(
+        fake_interface,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            log_call(c, 0x0014_dd58, false);
+        }
+    );
+    fake!(
+        fake_profile,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let n = log_call(c, 0x0014_5e68, false);
+            c.g[V0][0] = chance(c, n, 0x45, 40);
+        }
+    );
+    fake!(
+        fake_get_ai,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let n = log_call(c, GET_AI_INDEX, false);
+            let seed = c.bus.read32(SEED) as u64;
+            c.g[V0][0] = fakes::mix(seed << 16 ^ n as u64) % 5;
+        }
+    );
+    fake!(
+        fake_message,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let id = c.g[A1][0];
+            let n = log_call(c, 0x0011_7400, false);
+            let percent = if id == 0x31 { 60 } else { 35 };
+            c.g[V0][0] = chance(c, n, 0x1000 + id, percent);
+        }
+    );
+    fake!(
+        fake_finished,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let n = log_call(c, 0x0012_a250, false);
+            c.g[V0][0] = chance(c, n, 0x12, 25);
+        }
+    );
+    fake!(
+        fake_icon_text,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            log_call(c, 0x001e_94e0, false);
+        }
+    );
+    fake!(
+        fake_progress,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            log_call(c, 0x0020_ed20, false);
+        }
+    );
+    fake!(
+        fake_handler,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let n = log_call(c, 0x0023_8590, false);
+            let seed = c.bus.read32(SEED) as u64;
+            c.g[V0][0] = fakes::mix(seed << 16 ^ (n as u64) << 4 ^ 9) % 400;
+        }
+    );
+    fake!(
+        fake_allowed,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let n = log_call(c, 0x0027_92e0, false);
+            c.g[V0][0] = chance(c, n, 0x27, 80);
+        }
+    );
+    fake!(
+        fake_audio,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            log_call(c, 0x0028_b180, false);
+            c.g[V0][0] = sx(AUDIO);
+        }
+    );
+    fake!(
+        fake_title,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            log_call(c, 0x002b_40f0, false);
+            c.g[V0][0] = sx(TITLE);
+        }
+    );
+    fake!(
+        fake_artist,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            log_call(c, 0x002b_4120, false);
+            c.g[V0][0] = sx(ARTIST);
+        }
+    );
+    fake!(
+        fake_album,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            log_call(c, 0x002b_4150, false);
+            c.g[V0][0] = sx(ALBUM);
+        }
+    );
+    fake!(
+        fake_mission,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let n = log_call(c, 0x0030_b8c0, false);
+            c.g[V0][0] = chance(c, n, 0x30, 65);
+        }
+    );
 
     // `Font_FindLineBreak`: writes a short NUL-terminated line to `a2`; the first `seed % 2`
     // calls return a rest of the text, so the title wraps onto at most two lines.
-    fake!(fake_line_break, ssx3_ee::s12::f_00392430__generated, |c| {
-        let line = c.g[A2][0] as u32;
-        log_call(c, 0x0039_2430, true);
-        let n = c.bus.read32(LINE_N);
-        c.bus.write32(LINE_N, n + 1);
-        let seed = c.bus.read32(SEED);
-        let text: &[u8] = [&b"Ab Cd"[..], &b"xy"[..]][(seed as usize / 2) % 2];
-        put_text(c, line, text);
-        c.g[V0][0] = if n < seed % 2 { sx(BREAK_TEXT) } else { 0 };
-    });
+    fake!(
+        fake_line_break,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let line = c.g[A2][0] as u32;
+            log_call(c, 0x0039_2430, true);
+            let n = c.bus.read32(LINE_N);
+            c.bus.write32(LINE_N, n + 1);
+            let seed = c.bus.read32(SEED);
+            let text: &[u8] = [&b"Ab Cd"[..], &b"xy"[..]][(seed as usize / 2) % 2];
+            put_text(c, line, text);
+            c.g[V0][0] = if n < seed % 2 { sx(BREAK_TEXT) } else { 0 };
+        }
+    );
 
     // `strcpy`: copies the source and its NUL.
-    fake!(fake_strcpy, ssx3_ee::s15::f_004166f4__generated, |c| {
-        let (dest, source) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
-        log_call(c, 0x0041_66f4, false);
-        for k in 0..0x60u32 {
-            let b = c.bus.read8(source.wrapping_add(k));
-            c.bus.write8(dest.wrapping_add(k), b);
-            if b == 0 {
-                break;
+    fake!(
+        fake_strcpy,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let (dest, source) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
+            log_call(c, 0x0041_66f4, false);
+            for k in 0..0x60u32 {
+                let b = c.bus.read8(source.wrapping_add(k));
+                c.bus.write8(dest.wrapping_add(k), b);
+                if b == 0 {
+                    break;
+                }
             }
+            c.g[V0][0] = sx(dest);
         }
-        c.g[V0][0] = sx(dest);
-    });
+    );
 
     // The producers the typed body does natively: real code, nothing recorded.
-    fake!(fake_scale, ssx3_ee::s04::f_001e9290__generated, |c| {
-        fakes::fold(c, ssx3_ee::s04::f_001e9290__generated);
-    });
-    fake!(fake_measure, ssx3_ee::s12::f_00391fb0__generated, |c| {
-        fakes::fold(c, ssx3_ee::s12::f_00391fb0__generated);
-    });
-    fake!(fake_sprintf, ssx3_ee::s15::f_00417828__generated, |c| {
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
-    });
-    fake!(fake_fixuns, ssx3_ee::s15::f_004139f8__generated, |c| {
-        fakes::fold(c, ssx3_ee::s15::f_004139f8__generated);
-    });
+    fake!(
+        fake_scale,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        }
+    );
+    fake!(
+        fake_measure,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        }
+    );
+    fake!(
+        fake_sprintf,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        }
+    );
+    fake!(
+        fake_fixuns,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
+        }
+    );
 
     thread_local! {
         static INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

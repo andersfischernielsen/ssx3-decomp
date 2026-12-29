@@ -1083,49 +1083,49 @@ mod tests {
     boundary_test!(
         ov_state_overlay_render_boundary,
         0x0020_e8e0,
-        ee::s05::f_0020e8e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_render_a,
         24
     );
     boundary_test!(
         ov_state_overlay_update_boundary,
         0x0020_e900,
-        ee::s05::f_0020e900__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_update_a,
         48
     );
     boundary_test!(
         ov_state_overlay_ctor_boundary,
         0x0021_c640,
-        ee::s05::f_0021c640__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_ctor_a,
         32
     );
     boundary_test!(
         ov_state_overlay_ctor_2_boundary,
         0x0021_c678,
-        ee::s05::f_0021c678__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_ctor_2_a,
         48
     );
     boundary_test!(
         ov_state_overlay_dtor_boundary,
         0x0021_c6d8,
-        ee::s05::f_0021c6d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_dtor_a,
         32
     );
     boundary_test!(
         ov_state_overlay_v25_boundary,
         0x0021_c700,
-        ee::s05::f_0021c700__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_v25_a,
         24
     );
     boundary_test!(
         ov_state_overlay_global_ctors_boundary,
         0x0022_2428,
-        ee::s05::f_00222428__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_state_overlay_global_ctors_a,
         24
     );

@@ -286,24 +286,40 @@ mod tests {
         };
     }
 
-    fake_push!(fake8, MEM_POOL8_FREE, ssx3_ee::s10::f_00320488__generated);
-    fake_push!(fake16, MEM_POOL16_FREE, ssx3_ee::s10::f_00320498__generated);
-    fake_push!(fake32, MEM_POOL32_FREE, ssx3_ee::s10::f_003204a8__generated);
-    fake_push!(fake64, MEM_POOL64_FREE, ssx3_ee::s10::f_003204b8__generated);
+    fake_push!(
+        fake8,
+        MEM_POOL8_FREE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_push!(
+        fake16,
+        MEM_POOL16_FREE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_push!(
+        fake32,
+        MEM_POOL32_FREE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    fake_push!(
+        fake64,
+        MEM_POOL64_FREE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     fake_push!(
         fake128,
         MEM_POOL128_FREE,
-        ssx3_ee::s10::f_003204d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_push!(
         fake256,
         MEM_POOL256_FREE,
-        ssx3_ee::s10::f_003204e8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_push!(
         fake512,
         MEM_POOL512_FREE,
-        ssx3_ee::s10::f_00320500__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// Hooks the fakes, opens the gate and names the call that unwinds.
@@ -718,49 +734,49 @@ mod tests {
 
     push_boundary!(
         mem_pool8_free_boundary,
-        ssx3_ee::s10::f_00320488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool8_free_a,
         MEM_POOL8_FREE,
         POOL8_SIZE
     );
     push_boundary!(
         mem_pool16_free_boundary,
-        ssx3_ee::s10::f_00320498__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool16_free_a,
         MEM_POOL16_FREE,
         POOL16_SIZE
     );
     push_boundary!(
         mem_pool32_free_boundary,
-        ssx3_ee::s10::f_003204a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool32_free_a,
         MEM_POOL32_FREE,
         POOL32_SIZE
     );
     push_boundary!(
         mem_pool64_free_boundary,
-        ssx3_ee::s10::f_003204b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool64_free_a,
         MEM_POOL64_FREE,
         POOL64_SIZE
     );
     push_boundary!(
         mem_pool128_free_boundary,
-        ssx3_ee::s10::f_003204d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool128_free_a,
         MEM_POOL128_FREE,
         POOL128_SIZE
     );
     push_boundary!(
         mem_pool256_free_boundary,
-        ssx3_ee::s10::f_003204e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool256_free_a,
         MEM_POOL256_FREE,
         POOL256_SIZE
     );
     push_boundary!(
         mem_pool512_free_boundary,
-        ssx3_ee::s10::f_00320500__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         mem_pool512_free_a,
         MEM_POOL512_FREE,
         POOL512_SIZE

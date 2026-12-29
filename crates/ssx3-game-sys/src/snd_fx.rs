@@ -988,29 +988,101 @@ mod tests {
         };
     }
 
-    fake_word!(fake_mask, ssx3_ee::s13::f_003b8290__generated, ANS_MASK);
-    fake_word!(fake_wrapper, ssx3_ee::s13::f_003c36a8__generated, ANSWER);
-    fake_word!(fake_send, ssx3_ee::s13::f_003b83a0__generated, ANSWER);
-    fake_word!(fake_lock, ssx3_ee::s13::f_003b58a0__generated, ANSWER);
-    fake_word!(fake_unlock, ssx3_ee::s13::f_003b58d8__generated, ANSWER);
-    fake_word!(fake_spu_volume, ssx3_ee::s13::f_003c36c8__generated, ANSWER);
-    fake_word!(fake_aux, ssx3_ee::s13::f_003b88c8__generated, ANSWER);
-    fake_word!(fake_handle, ssx3_ee::s13::f_003ba6e8__generated, ANS_HANDLE);
-    fake_word!(fake_fx_enable, ssx3_ee::s13::f_003c2ec8__generated, ANSWER);
-    fake_word!(fake_stop, ssx3_ee::s13::f_003b89e0__generated, ANSWER);
-    fake_word!(fake_lowpass, ssx3_ee::s13::f_003c3178__generated, ANSWER);
-    fake_word!(fake_group, ssx3_ee::s13::f_003c35f8__generated, ANSWER);
-    fake_word!(fake_set_dma, ssx3_ee::s13::f_003c43c0__generated, ANSWER);
-    fake_word!(fake_from_spr, ssx3_ee::s13::f_003c4a38__generated, ANSWER);
-    fake_word!(fake_to_spr, ssx3_ee::s13::f_003c4978__generated, ANSWER);
-    fake_word!(fake_rpc, ssx3_ee::s13::f_003c0b10__generated, ANSWER);
+    fake_word!(
+        fake_mask,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANS_MASK
+    );
+    fake_word!(
+        fake_wrapper,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_send,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_lock,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_unlock,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_spu_volume,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_aux,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_handle,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANS_HANDLE
+    );
+    fake_word!(
+        fake_fx_enable,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_stop,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_lowpass,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_group,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_set_dma,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_from_spr,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_to_spr,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_rpc,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
     fake_word!(
         fake_big_endian,
-        ssx3_ee::s13::f_003c72f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ANS_RBE
     );
-    fake_word!(fake_send_cmd, ssx3_ee::s15::f_004261b0__generated, ANSWER);
-    fake_word!(fake_isend_cmd, ssx3_ee::s15::f_004261f0__generated, ANSWER);
+    fake_word!(
+        fake_send_cmd,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
+    fake_word!(
+        fake_isend_cmd,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        ANSWER
+    );
 
     /// `SND_GetFxParams(bus, kind)`: a record of its own per kind (`RECS + (kind << 4)`).
     fn fake_get_fx(c: &mut Cpu) {

@@ -743,9 +743,9 @@ mod tests {
     // Branches: none; the hooks make no call, touch no memory and return to `ra`, whatever the
     // scrambled registers hold.
     hook_tests! {
-        boost_v49_boundary 0x0036_0af0 ssx3_ee::s12::f_00360af0__generated;
-        boost_v50_boundary 0x0036_0af8 ssx3_ee::s12::f_00360af8__generated;
-        boost_modifier_v09_boundary 0x0036_14c0 ssx3_ee::s12::f_003614c0__generated;
-        boost_modifier_v10_boundary 0x0036_14c8 ssx3_ee::s12::f_003614c8__generated;
+        boost_v49_boundary 0x0036_0af0 ssx3_game_base::difftest::fakes::deleted_body;
+        boost_v50_boundary 0x0036_0af8 ssx3_game_base::difftest::fakes::deleted_body;
+        boost_modifier_v09_boundary 0x0036_14c0 ssx3_game_base::difftest::fakes::deleted_body;
+        boost_modifier_v10_boundary 0x0036_14c8 ssx3_game_base::difftest::fakes::deleted_body;
     }
 }

@@ -564,17 +564,17 @@ mod tests {
         for (entry, _, new) in [
             (
                 COLLIDE_VOLUME,
-                ssx3_ee::s11::f_00335d78__generated as GuestFn,
+                ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
                 a_nash_collide_volume as GuestFn,
             ),
             (
                 COLLIDE_OBJECTS,
-                ssx3_ee::s11::f_00336f30__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_nash_collide_objects,
             ),
             (
                 PROBE_VERTICAL,
-                ssx3_ee::s11::f_003369d8__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 probe_vertical(),
             ),
         ] {

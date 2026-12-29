@@ -599,147 +599,147 @@ mod tests {
             hash,
             PREV_HASH,
             ssx3_ee::s10::OVERRIDE_00317670,
-            ssx3_ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STR_HASH
         ),
         (
             create_screen,
             PREV_CREATE,
             ssx3_ee::s13::OVERRIDE_00397CC0,
-            ssx3_ee::s13::f_00397cc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             CREATE_SCREEN
         ),
         (
             start_frame,
             PREV_START,
             ssx3_ee::s13::OVERRIDE_0039C870,
-            ssx3_ee::s13::f_0039c870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             START_FRAME
         ),
         (
             find_object,
             PREV_FIND,
             ssx3_ee::s13::OVERRIDE_0039D860,
-            ssx3_ee::s13::f_0039d860__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FIND_OBJECT
         ),
         (
             selected_data,
             PREV_SELECTED,
             ssx3_ee::s13::OVERRIDE_0039A708,
-            ssx3_ee::s13::f_0039a708__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SELECTED_DATA
         ),
         (
             lookup_frame,
             PREV_LOOKUP,
             ssx3_ee::s13::OVERRIDE_0039C778,
-            ssx3_ee::s13::f_0039c778__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LOOKUP_FRAME
         ),
         (
             base_activate,
             PREV_ACTIVATE,
             ssx3_ee::s13::OVERRIDE_0039E4C0,
-            ssx3_ee::s13::f_0039e4c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             BASE_ACTIVATE
         ),
         (
             push_state,
             PREV_PUSH,
             ssx3_ee::s13::OVERRIDE_0039F400,
-            ssx3_ee::s13::f_0039f400__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PUSH_STATE
         ),
         (
             empty_init,
             PREV_EMPTY_INIT,
             ssx3_ee::s03::OVERRIDE_001A34A0,
-            ssx3_ee::s03::f_001a34a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             EMPTY_INIT_HOOK
         ),
         (
             empty,
             PREV_EMPTY,
             ssx3_ee::s03::OVERRIDE_001A34A8,
-            ssx3_ee::s03::f_001a34a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             EMPTY_HOOK
         ),
         (
             path_exists,
             PREV_EXISTS,
             ssx3_ee::s10::OVERRIDE_00317F38,
-            ssx3_ee::s10::f_00317f38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PATH_EXISTS
         ),
         (
             mount,
             PREV_MOUNT,
             ssx3_ee::s14::OVERRIDE_003DED50,
-            ssx3_ee::s14::f_003ded50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             MOUNT_ARCHIVE
         ),
         (
             unmount,
             PREV_UNMOUNT,
             ssx3_ee::s14::OVERRIDE_003DEDC0,
-            ssx3_ee::s14::f_003dedc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             UNMOUNT_ARCHIVE
         ),
         (
             delete,
             PREV_DELETE,
             ssx3_ee::s10::OVERRIDE_00317E50,
-            ssx3_ee::s10::f_00317e50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             DELETE
         ),
         (
             get_be,
             PREV_BE,
             ssx3_ee::s01::OVERRIDE_0014DC80,
-            ssx3_ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_BE
         ),
         (
             get_interface,
             PREV_INTERFACE,
             ssx3_ee::s01::OVERRIDE_0014DD58,
-            ssx3_ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_INTERFACE
         ),
         (
             get_human,
             PREV_HUMAN,
             ssx3_ee::s01::OVERRIDE_00146E98,
-            ssx3_ee::s01::f_00146e98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_HUMAN_RIDER
         ),
         (
             peak_locked,
             PREV_PEAK,
             ssx3_ee::s01::OVERRIDE_00146008,
-            ssx3_ee::s01::f_00146008__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             IS_PEAK_LOCKED
         ),
         (
             cancel,
             PREV_CANCEL,
             ssx3_ee::s03::OVERRIDE_001A38C0,
-            ssx3_ee::s03::f_001a38c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             CANCEL_FILE
         ),
         (
             next_state,
             PREV_NEXT,
             ssx3_ee::s03::OVERRIDE_001A0830,
-            ssx3_ee::s03::f_001a0830__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FE_NEXT_STATE
         ),
         (
             previous_state,
             PREV_PREVIOUS,
             ssx3_ee::s03::OVERRIDE_001A16C0,
-            ssx3_ee::s03::f_001a16c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FE_PREVIOUS_STATE
         ),
     );

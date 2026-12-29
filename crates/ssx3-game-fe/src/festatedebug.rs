@@ -361,29 +361,37 @@ mod tests {
         c.f[15] = 0xc000_0000;
     }
 
-    gated!(fake_ctor, ssx3_ee::s13::f_0039e2a0__generated, |c| {
-        let this = c.g[A0][0];
-        let owner = c.g[A1][0];
-        record(c, UI_STATE_CTOR, &[this, owner]);
-        c.bus.write32(field(this, STATE_ENGINE), owner as u32);
-        c.bus.write32(field(this, STATE_VTABLE), 0xfeed_1234);
-        c.bus.write32(field(this, STATE_KIND), 0xdead_5678);
-        c.bus.write32(field(this, CHAR_ENABLED), 0xaaaa_5555);
-        c.bus.write32(ENGINE + ENGINE_MODULE, MODULE);
-        clobber(c);
-        c.g[V0][0] = 0x1234_5678_dead_beef;
-    });
+    gated!(
+        fake_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let this = c.g[A0][0];
+            let owner = c.g[A1][0];
+            record(c, UI_STATE_CTOR, &[this, owner]);
+            c.bus.write32(field(this, STATE_ENGINE), owner as u32);
+            c.bus.write32(field(this, STATE_VTABLE), 0xfeed_1234);
+            c.bus.write32(field(this, STATE_KIND), 0xdead_5678);
+            c.bus.write32(field(this, CHAR_ENABLED), 0xaaaa_5555);
+            c.bus.write32(ENGINE + ENGINE_MODULE, MODULE);
+            clobber(c);
+            c.g[V0][0] = 0x1234_5678_dead_beef;
+        }
+    );
 
-    gated!(fake_mask, ssx3_ee::s03::f_001a1cd0__generated, |c| {
-        let module = c.g[A0][0];
-        let player = c.g[A1][0];
-        let seed = c.bus.read32(SEED);
-        record(c, MODULE_PLAYER_MASK, &[module, player]);
-        c.bus.write32(STATE + STATE_ENGINE, OTHER_ENGINE);
-        c.bus.write32(ENGINE + ENGINE_MODULE, OTHER_MODULE);
-        clobber(c);
-        c.g[V0][0] = (seed.rotate_left(player as u32) as u8) as u64;
-    });
+    gated!(
+        fake_mask,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let module = c.g[A0][0];
+            let player = c.g[A1][0];
+            let seed = c.bus.read32(SEED);
+            record(c, MODULE_PLAYER_MASK, &[module, player]);
+            c.bus.write32(STATE + STATE_ENGINE, OTHER_ENGINE);
+            c.bus.write32(ENGINE + ENGINE_MODULE, OTHER_MODULE);
+            clobber(c);
+            c.g[V0][0] = (seed.rotate_left(player as u32) as u8) as u64;
+        }
+    );
 
     fn string_bytes(c: &mut Cpu, address: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -410,47 +418,59 @@ mod tests {
         c.bus.write16(field(this, TEXT_ARRAY_CAPACITY), 0);
     }
 
-    gated!(fake_find, ssx3_ee::s13::f_0039d860__generated, |c| {
-        let screen = c.g[A0][0];
-        let hash = c.g[A1][0];
-        let seed = c.bus.read32(SEED);
-        let n = c.bus.read32(FIND_COUNT);
-        record(c, FIND_OBJECT, &[screen, hash]);
-        c.bus.write32(FIND_COUNT, n + 1);
-        let present = match seed % 4 {
-            0 => false,
-            1 => true,
-            2 => n % 2 == 0,
-            _ => n % 2 != 0,
-        };
-        let object = if n % 2 == 0 { WIDGET } else { OTHER_WIDGET };
-        let table = if (n + seed) % 2 == 0 {
-            VISIBLE_TABLE
-        } else {
-            OTHER_VISIBLE_TABLE
-        };
-        c.bus.write32(object + UI_VTABLE, table);
-        c.bus.write32(object + TEXT_ID, 0xface_0000 | n);
-        clear_text(c, object as u64);
-        c.bus.write32(CURRENT_OBJECT, object);
-        if c.bus.read32(MODE) == 2 {
-            c.bus
-                .write32(STATE + KEYBOARD_SELECTION, (seed + n * 11) % 40);
+    gated!(
+        fake_find,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let screen = c.g[A0][0];
+            let hash = c.g[A1][0];
+            let seed = c.bus.read32(SEED);
+            let n = c.bus.read32(FIND_COUNT);
+            record(c, FIND_OBJECT, &[screen, hash]);
+            c.bus.write32(FIND_COUNT, n + 1);
+            let present = match seed % 4 {
+                0 => false,
+                1 => true,
+                2 => n % 2 == 0,
+                _ => n % 2 != 0,
+            };
+            let object = if n % 2 == 0 { WIDGET } else { OTHER_WIDGET };
+            let table = if (n + seed) % 2 == 0 {
+                VISIBLE_TABLE
+            } else {
+                OTHER_VISIBLE_TABLE
+            };
+            c.bus.write32(object + UI_VTABLE, table);
+            c.bus.write32(object + TEXT_ID, 0xface_0000 | n);
+            clear_text(c, object as u64);
+            c.bus.write32(CURRENT_OBJECT, object);
+            if c.bus.read32(MODE) == 2 {
+                c.bus
+                    .write32(STATE + KEYBOARD_SELECTION, (seed + n * 11) % 40);
+            }
+            clobber(c);
+            c.g[V0][0] = if present {
+                wide_pointer(seed / 4, object)
+            } else {
+                0
+            };
         }
-        clobber(c);
-        c.g[V0][0] = if present {
-            wide_pointer(seed / 4, object)
-        } else {
-            0
-        };
-    });
+    );
 
-    gated!(real_hash, ssx3_ee::s10::f_00317670__generated, |c| {
-        ssx3_ee::s10::f_00317670__generated(c);
-    });
-    gated!(real_hash_elf, ssx3_ee::s10::f_00317618__generated, |c| {
-        ssx3_ee::s10::f_00317618__generated(c);
-    });
+    gated!(
+        real_hash,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
+        }
+    );
+    gated!(
+        real_hash_elf,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
+        }
+    );
 
     struct NameScope(bool);
 
@@ -491,177 +511,249 @@ mod tests {
         })
     }
 
-    gated!(real_key_name, ssx3_ee::s02::f_001809b0__generated, |c| {
-        compose_name(c, ssx3_ee::s02::f_001809b0__generated);
-    });
-    gated!(real_cursor_name, ssx3_ee::s02::f_00180a90__generated, |c| {
-        compose_name(c, ssx3_ee::s02::f_00180a90__generated);
-    });
-    gated!(real_strcat, ssx3_ee::s15::f_004162d0__generated, |c| {
-        ssx3_ee::s15::f_004162d0__generated(c);
-    });
-    gated!(real_set_string, ssx3_ee::s13::f_003a0c50__generated, |c| {
-        ssx3_ee::s13::f_003a0c50__generated(c);
-    });
-    gated!(real_set_ascii, ssx3_ee::s13::f_003a0c70__generated, |c| {
-        ssx3_ee::s13::f_003a0c70__generated(c);
-    });
-    gated!(real_set_text, ssx3_ee::s02::f_001805d8__generated, |c| {
-        ssx3_ee::s02::f_001805d8__generated(c);
-    });
-
-    gated!(fake_visible, ssx3_ee::s13::f_003a4a88__generated, |c| {
-        let object = c.g[A0][0];
-        let visible = c.g[A1][0];
-        record(c, SET_VISIBLE, &[object, visible]);
-        c.bus.write32(field(object, 0x14), u32::from(visible != 0));
-        c.bus.write32(STATE + STATE_ENGINE, OTHER_ENGINE);
-        if c.bus.read32(MODE) == 2 {
-            c.bus.write32(INPUT + UI_VTABLE, OTHER_INPUT_TABLE);
-            let selected = c.bus.read32(STATE + KEYBOARD_SELECTION);
-            c.bus
-                .write32(STATE + KEYBOARD_SELECTION, (selected + 3) % 40);
-        }
-        clobber(c);
-    });
-
-    gated!(fake_dirty, ssx3_ee::s13::f_003a4a08__generated, |c| {
-        let this = c.g[A0][0];
-        let enabled = c.g[A1][0];
-        let object = c.bus.read32(CURRENT_OBJECT);
-        let id = c.bus.read32(object + TEXT_ID);
-        record(c, TEXT_DIRTY, &[this, enabled, id as u64]);
-        let previous = c.bus.read32(object + UI_VTABLE);
-        c.bus.write32(
-            object + UI_VTABLE,
-            if previous == VISIBLE_TABLE {
-                OTHER_VISIBLE_TABLE
-            } else {
-                VISIBLE_TABLE
-            },
-        );
-        if c.bus.read32(MODE) == 1 && c.bus.read32(FIND_COUNT) == 80 {
-            // The final pointer setter must read this field after its callbacks, not snapshot it.
-            let seed = c.bus.read32(SEED);
-            c.bus.write8(
-                STATE + KEYBOARD_TEXT,
-                if seed & 1 == 0 { 0x80 } else { 0xff },
-            );
-            c.bus.write8(STATE + KEYBOARD_TEXT + 1, b'Z');
-            c.bus.write8(STATE + KEYBOARD_TEXT + 2, 0);
-        }
-        clobber(c);
-    });
-
-    gated!(fake_style, ssx3_ee::s13::f_003a5e88__generated, |c| {
-        let this = c.g[A0][0];
-        let enabled = c.g[A1][0];
-        record(c, TEXT_STYLE, &[this, enabled]);
-        clobber(c);
-    });
-
-    gated!(fake_strlen, ssx3_ee::s15::f_00416810__generated, |c| {
-        let address = c.g[A0][0] as u32;
-        if c.bus.read32(MODE) == 1
-            && (crate::difftest::SP - 0x4000..crate::difftest::SP).contains(&address)
-        {
-            // Only InitKeys' old one-byte stack value became a Rust-owned input.
-            capture_composed_call(c, STRLEN);
-            ssx3_ee::s15::f_00416810__generated(c);
-            return;
-        }
-        let bytes = string_bytes(c, address);
-        record(c, STRLEN, &[digest(&bytes) as u64, bytes.len() as u64]);
-        clobber(c);
-        c.g[V0][0] = bytes.len() as u64;
-    });
-
-    gated!(fake_strcpy, ssx3_ee::s15::f_004166f4__generated, |c| {
-        if NAME_ACTIVE.with(Cell::get) {
-            // strcat's copy belongs to the composed pure name producer, not SetText's ABI.
-            capture_composed_call(c, STRCPY);
-            ssx3_ee::s15::f_004166f4__generated(c);
-            return;
-        }
-        let destination = c.g[A0][0];
-        let source = c.g[A1][0];
-        let bytes = string_bytes(c, source as u32);
-        record(
-            c,
-            STRCPY,
-            &[destination, digest(&bytes) as u64, bytes.len() as u64],
-        );
-        for (i, &byte) in bytes.iter().chain(std::iter::once(&0)).enumerate() {
-            c.bus.write8(field(destination, i as u32), byte);
-        }
-        clobber(c);
-        c.g[V0][0] = destination;
-    });
-
     gated!(
-        real_ascii_to_wide,
-        ssx3_ee::s13::f_00397ad8__generated,
+        real_key_name,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
-            ssx3_ee::s13::f_00397ad8__generated(c);
+            compose_name(c, ssx3_game_base::difftest::fakes::deleted_body);
+        }
+    );
+    gated!(
+        real_cursor_name,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            compose_name(c, ssx3_game_base::difftest::fakes::deleted_body);
+        }
+    );
+    gated!(
+        real_strcat,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
+        }
+    );
+    gated!(
+        real_set_string,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
+        }
+    );
+    gated!(
+        real_set_ascii,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
+        }
+    );
+    gated!(
+        real_set_text,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
 
-    gated!(real_set_wide, ssx3_ee::s13::f_003a0eb0__generated, |c| {
-        ssx3_ee::s13::f_003a0eb0__generated(c);
-    });
-    gated!(real_wide_length, ssx3_ee::s14::f_003dbca0__generated, |c| {
-        ssx3_ee::s14::f_003dbca0__generated(c);
-    });
-    gated!(real_wide_copy, ssx3_ee::s14::f_003dbe20__generated, |c| {
-        ssx3_ee::s14::f_003dbe20__generated(c);
-    });
-    gated!(real_wide_ncopy, ssx3_ee::s14::f_003dbe40__generated, |c| {
-        ssx3_ee::s14::f_003dbe40__generated(c);
-    });
+    gated!(
+        fake_visible,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let object = c.g[A0][0];
+            let visible = c.g[A1][0];
+            record(c, SET_VISIBLE, &[object, visible]);
+            c.bus.write32(field(object, 0x14), u32::from(visible != 0));
+            c.bus.write32(STATE + STATE_ENGINE, OTHER_ENGINE);
+            if c.bus.read32(MODE) == 2 {
+                c.bus.write32(INPUT + UI_VTABLE, OTHER_INPUT_TABLE);
+                let selected = c.bus.read32(STATE + KEYBOARD_SELECTION);
+                c.bus
+                    .write32(STATE + KEYBOARD_SELECTION, (selected + 3) % 40);
+            }
+            clobber(c);
+        }
+    );
 
-    gated!(fake_free_text, ssx3_ee::s13::f_003a0b38__generated, |c| {
-        let this = c.g[A0][0];
-        record(c, FREE_TEXT, &[this]);
-        clear_text(c, this);
-        clobber(c);
-    });
-
-    gated!(fake_allocate, ssx3_ee::s10::f_00317e30__generated, |c| {
-        let bytes = c.g[A0][0];
-        let label = c.g[A1][0];
-        let flags = c.g[A2][0];
-        assert!(bytes > 0 && bytes <= 0x40);
-        assert_eq!(label, 0x0049_4088);
-        assert_eq!(flags, 0x100);
-        assert_eq!(c.g[A3][0], 0);
-        // All four consumed registers are also retained by the shared fake-call journal.
-        record(c, ALLOCATE, &[bytes, label, flags]);
-        let answer = wide_pointer(c.bus.read32(SEED) / 4, TEXT_COPY);
-        clobber(c);
-        c.g[V0][0] = answer;
-    });
-
-    gated!(fake_count_lines, ssx3_ee::s13::f_003a0b90__generated, |c| {
-        let this = c.g[A0][0];
-        let input = c.bus.read32(field(this, TEXT_WIDE_STRING));
-        assert_eq!(input, TEXT_COPY);
-        let mut bytes = Vec::new();
-        for i in 0..32 {
-            let word = c.bus.read16(input.wrapping_add(i * 2));
-            bytes.extend_from_slice(&word.to_le_bytes());
-            if word == 0 {
-                record(
-                    c,
-                    COUNT_LINES,
-                    &[this, digest(&bytes) as u64, bytes.len() as u64],
+    gated!(
+        fake_dirty,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let this = c.g[A0][0];
+            let enabled = c.g[A1][0];
+            let object = c.bus.read32(CURRENT_OBJECT);
+            let id = c.bus.read32(object + TEXT_ID);
+            record(c, TEXT_DIRTY, &[this, enabled, id as u64]);
+            let previous = c.bus.read32(object + UI_VTABLE);
+            c.bus.write32(
+                object + UI_VTABLE,
+                if previous == VISIBLE_TABLE {
+                    OTHER_VISIBLE_TABLE
+                } else {
+                    VISIBLE_TABLE
+                },
+            );
+            if c.bus.read32(MODE) == 1 && c.bus.read32(FIND_COUNT) == 80 {
+                // The final pointer setter must read this field after its callbacks, not snapshot it.
+                let seed = c.bus.read32(SEED);
+                c.bus.write8(
+                    STATE + KEYBOARD_TEXT,
+                    if seed & 1 == 0 { 0x80 } else { 0xff },
                 );
-                clobber(c);
-                c.g[V0][0] = 1;
+                c.bus.write8(STATE + KEYBOARD_TEXT + 1, b'Z');
+                c.bus.write8(STATE + KEYBOARD_TEXT + 2, 0);
+            }
+            clobber(c);
+        }
+    );
+
+    gated!(
+        fake_style,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let this = c.g[A0][0];
+            let enabled = c.g[A1][0];
+            record(c, TEXT_STYLE, &[this, enabled]);
+            clobber(c);
+        }
+    );
+
+    gated!(
+        fake_strlen,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let address = c.g[A0][0] as u32;
+            if c.bus.read32(MODE) == 1
+                && (crate::difftest::SP - 0x4000..crate::difftest::SP).contains(&address)
+            {
+                // Only InitKeys' old one-byte stack value became a Rust-owned input.
+                capture_composed_call(c, STRLEN);
+                ssx3_game_base::difftest::fakes::deleted_body(c);
                 return;
             }
+            let bytes = string_bytes(c, address);
+            record(c, STRLEN, &[digest(&bytes) as u64, bytes.len() as u64]);
+            clobber(c);
+            c.g[V0][0] = bytes.len() as u64;
         }
-        panic!("unterminated persistent wide string at {input:#x}");
-    });
+    );
+
+    gated!(
+        fake_strcpy,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            if NAME_ACTIVE.with(Cell::get) {
+                // strcat's copy belongs to the composed pure name producer, not SetText's ABI.
+                capture_composed_call(c, STRCPY);
+                ssx3_game_base::difftest::fakes::deleted_body(c);
+                return;
+            }
+            let destination = c.g[A0][0];
+            let source = c.g[A1][0];
+            let bytes = string_bytes(c, source as u32);
+            record(
+                c,
+                STRCPY,
+                &[destination, digest(&bytes) as u64, bytes.len() as u64],
+            );
+            for (i, &byte) in bytes.iter().chain(std::iter::once(&0)).enumerate() {
+                c.bus.write8(field(destination, i as u32), byte);
+            }
+            clobber(c);
+            c.g[V0][0] = destination;
+        }
+    );
+
+    gated!(
+        real_ascii_to_wide,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
+        }
+    );
+
+    gated!(
+        real_set_wide,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
+        }
+    );
+    gated!(
+        real_wide_length,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
+        }
+    );
+    gated!(
+        real_wide_copy,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
+        }
+    );
+    gated!(
+        real_wide_ncopy,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            ssx3_game_base::difftest::fakes::deleted_body(c);
+        }
+    );
+
+    gated!(
+        fake_free_text,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let this = c.g[A0][0];
+            record(c, FREE_TEXT, &[this]);
+            clear_text(c, this);
+            clobber(c);
+        }
+    );
+
+    gated!(
+        fake_allocate,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let bytes = c.g[A0][0];
+            let label = c.g[A1][0];
+            let flags = c.g[A2][0];
+            assert!(bytes > 0 && bytes <= 0x40);
+            assert_eq!(label, 0x0049_4088);
+            assert_eq!(flags, 0x100);
+            assert_eq!(c.g[A3][0], 0);
+            // All four consumed registers are also retained by the shared fake-call journal.
+            record(c, ALLOCATE, &[bytes, label, flags]);
+            let answer = wide_pointer(c.bus.read32(SEED) / 4, TEXT_COPY);
+            clobber(c);
+            c.g[V0][0] = answer;
+        }
+    );
+
+    gated!(
+        fake_count_lines,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let this = c.g[A0][0];
+            let input = c.bus.read32(field(this, TEXT_WIDE_STRING));
+            assert_eq!(input, TEXT_COPY);
+            let mut bytes = Vec::new();
+            for i in 0..32 {
+                let word = c.bus.read16(input.wrapping_add(i * 2));
+                bytes.extend_from_slice(&word.to_le_bytes());
+                if word == 0 {
+                    record(
+                        c,
+                        COUNT_LINES,
+                        &[this, digest(&bytes) as u64, bytes.len() as u64],
+                    );
+                    clobber(c);
+                    c.g[V0][0] = 1;
+                    return;
+                }
+            }
+            panic!("unterminated persistent wide string at {input:#x}");
+        }
+    );
 
     fn internal_calls(_: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
         match call[0] as u32 {
@@ -714,42 +806,90 @@ mod tests {
         clobber(c);
     }
 
-    gated!(fake_left_query, ssx3_ee::s02::f_00180080__generated, |c| {
-        query(c, 0);
-    });
-    gated!(fake_right_query, ssx3_ee::s02::f_001800a0__generated, |c| {
-        query(c, 1);
-    });
-    gated!(fake_up_query, ssx3_ee::s02::f_00180040__generated, |c| {
-        query(c, 2);
-    });
-    gated!(fake_down_query, ssx3_ee::s02::f_00180060__generated, |c| {
-        query(c, 3);
-    });
-    gated!(fake_next_query, ssx3_ee::s02::f_0017fec0__generated, |c| {
-        query(c, 4);
-    });
-    gated!(fake_shift_query, ssx3_ee::s02::f_00180160__generated, |c| {
-        query(c, 5);
-    });
-    gated!(fake_left, ssx3_ee::s02::f_00180618__generated, |c| {
-        action(c, CURSOR_LEFT);
-    });
-    gated!(fake_right, ssx3_ee::s02::f_00180678__generated, |c| {
-        action(c, CURSOR_RIGHT);
-    });
-    gated!(fake_up, ssx3_ee::s02::f_001806d8__generated, |c| {
-        action(c, CURSOR_UP);
-    });
-    gated!(fake_down, ssx3_ee::s02::f_00180768__generated, |c| {
-        action(c, CURSOR_DOWN);
-    });
-    gated!(fake_type, ssx3_ee::s02::f_00180840__generated, |c| {
-        action(c, TYPE_KEY);
-    });
-    gated!(fake_caps, ssx3_ee::s02::f_001807c8__generated, |c| {
-        action(c, TOGGLE_CAPS);
-    });
+    gated!(
+        fake_left_query,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            query(c, 0);
+        }
+    );
+    gated!(
+        fake_right_query,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            query(c, 1);
+        }
+    );
+    gated!(
+        fake_up_query,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            query(c, 2);
+        }
+    );
+    gated!(
+        fake_down_query,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            query(c, 3);
+        }
+    );
+    gated!(
+        fake_next_query,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            query(c, 4);
+        }
+    );
+    gated!(
+        fake_shift_query,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            query(c, 5);
+        }
+    );
+    gated!(
+        fake_left,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            action(c, CURSOR_LEFT);
+        }
+    );
+    gated!(
+        fake_right,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            action(c, CURSOR_RIGHT);
+        }
+    );
+    gated!(
+        fake_up,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            action(c, CURSOR_UP);
+        }
+    );
+    gated!(
+        fake_down,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            action(c, CURSOR_DOWN);
+        }
+    );
+    gated!(
+        fake_type,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            action(c, TYPE_KEY);
+        }
+    );
+    gated!(
+        fake_caps,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            action(c, TOGGLE_CAPS);
+        }
+    );
 
     fn arm(c: &mut Cpu, seed: u32) {
         NAME_ACTIVE.with(|active| active.set(false));

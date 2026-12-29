@@ -1625,117 +1625,117 @@ mod tests {
     gated!(
         fake_base_ctor,
         0x0034_5798,
-        ssx3_ee::s11::f_00345798__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_base_dtor,
         0x0034_5828,
-        ssx3_ee::s11::f_00345828__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_unlink,
         0x0034_5760,
-        ssx3_ee::s11::f_00345760__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_base_save,
         0x0034_5890,
-        ssx3_ee::s11::f_00345890__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_base_ctor_2,
         0x0034_57c8,
-        ssx3_ee::s11::f_003457c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_transform_points,
         0x0034_5ef8,
-        ssx3_ee::s11::f_00345ef8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_emitter_ctor,
         0x0037_0018,
-        ssx3_ee::s12::f_00370018__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_emitter_setup,
         0x0037_05e0,
-        ssx3_ee::s12::f_003705e0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_emitter_save_af8,
         0x0037_0af8,
-        ssx3_ee::s12::f_00370af8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_emitter_read_1318,
         0x0037_1318,
-        ssx3_ee::s12::f_00371318__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_emitter_update_0788,
         0x0037_0788,
-        ssx3_ee::s12::f_00370788__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_emitter_update_10d0,
         0x0037_10d0,
-        ssx3_ee::s12::f_003710d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_emitter_submit_08c0,
         0x0037_08c0,
-        ssx3_ee::s12::f_003708c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_emitter_dtor_0758,
         0x0037_0758,
-        ssx3_ee::s12::f_00370758__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_emitter_dtor_0c08,
         0x0037_0c08,
-        ssx3_ee::s12::f_00370c08__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_emitter_save_0aa8,
         0x0037_0aa8,
-        ssx3_ee::s12::f_00370aa8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_dynamic_emitter_ctor,
         0x0037_0b60,
-        ssx3_ee::s12::f_00370b60__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_dynamic_emitter_setup,
         0x0037_0dc8,
-        ssx3_ee::s12::f_00370dc8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_dynamic_emitter_save,
         0x0037_12b8,
-        ssx3_ee::s12::f_003712b8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_dynamic_emitter_render,
         0x0037_1380,
-        ssx3_ee::s12::f_00371380__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_alloc_named,
         0x0031_7d20,
-        ssx3_ee::s10::f_00317d20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_delete,
         0x0031_7e50,
-        ssx3_ee::s10::f_00317e50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_halo_draw_quad,
         0x002d_1d10,
-        ssx3_ee::s09::f_002d1d10__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// Gated `Instance_GetNodeMatrix`: writes a deterministic full 0x40-byte matrix at `a2` and

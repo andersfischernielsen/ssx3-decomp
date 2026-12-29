@@ -960,32 +960,32 @@ mod tests {
 
     callee_fake!(
         fake_mem_report,
-        ssx3_ee::s10::f_00319cc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_MEM_RET,
     );
     callee_fake!(
         fake_snow_box_dtor,
-        ssx3_ee::s09::f_002e4f28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_SNOW_DTOR_RET,
     );
     callee_fake!(
         fake_game_process_dtor,
-        ssx3_ee::s11::f_003546c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_GAME_DTOR_RET,
     );
     callee_fake!(
         fake_snow_box_reset,
-        ssx3_ee::s09::f_002e4f10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RESET_RET,
     );
     callee_fake!(
         fake_rider_main_state,
-        ssx3_ee::s00::f_0011fe98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RIDER_RET,
     );
     callee_fake!(
         fake_update_points,
-        ssx3_ee::s09::f_002e6c08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_UPDATE_RET,
     );
 

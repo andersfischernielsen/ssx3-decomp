@@ -1224,67 +1224,67 @@ mod tests {
 
     callee_fake!(
         fake_transition_stop,
-        ssx3_ee::s09::f_002e4578__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_STOP_RET,
         CFG_STOP_UNWIND,
     );
     callee_fake!(
         fake_start_captured,
-        ssx3_ee::s09::f_002e4540__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_CAPTURED_RET,
         CFG_CAPTURED_UNWIND,
     );
     callee_fake!(
         fake_update_screen_rect,
-        ssx3_ee::s09::f_002eb8f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_RECT_RET,
         CFG_RECT_UNWIND,
     );
     callee_fake!(
         fake_world_painter,
-        ssx3_ee::s08::f_002c03e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_PAINT_RET,
         CFG_PAINT_UNWIND,
     );
     callee_fake!(
         fake_operator_delete,
-        ssx3_ee::s10::f_00317e50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_DEL_RET,
         CFG_DEL_UNWIND,
     );
     callee_fake!(
         fake_game_process_ctor,
-        ssx3_ee::s11::f_00354648__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_GPCTOR_RET,
         CFG_GPCTOR_UNWIND,
     );
     callee_fake!(
         fake_game_process_dtor,
-        ssx3_ee::s11::f_003546c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_GPDTOR_RET,
         CFG_GPDTOR_UNWIND,
     );
     callee_fake!(
         fake_script_obj_ctor,
-        ssx3_ee::s07::f_00282cd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_SC_CTOR_RET,
         CFG_SC_CTOR_UNWIND,
     );
     callee_fake!(
         fake_script_obj_ctor2,
-        ssx3_ee::s07::f_00283298__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_SC_CTOR2_RET,
         CFG_SC_CTOR2_UNWIND,
     );
     callee_fake!(
         fake_script_obj_unregister,
-        ssx3_ee::s07::f_002832d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_UNREG_RET,
         CFG_UNREG_UNWIND,
     );
     callee_fake!(
         fake_script_obj_dtor,
-        ssx3_ee::s07::f_00283228__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         CFG_SDTOR_RET,
         CFG_SDTOR_UNWIND,
     );

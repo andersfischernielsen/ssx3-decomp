@@ -733,7 +733,7 @@ pub(crate) mod scripted {
         (@entry $address:literal $shard:ident $old:ident $typed:ident $seeds:literal $fixture:expr) => {
             $crate::rider_frame::scripted::Entry {
                 address: $address,
-                old: ssx3_ee::$shard::$old,
+                old: ssx3_game_base::difftest::fakes::deleted_body,
                 typed: $typed,
                 seeds: $seeds,
                 fixture: $fixture,
@@ -1026,7 +1026,7 @@ mod tests {
 
     const FIND_NEARBY_LIGHTS: Entry = Entry {
         address: 0x0012_2088,
-        old: ssx3_ee::s00::f_00122088__generated,
+        old: ssx3_game_base::difftest::fakes::deleted_body,
         typed: rider_find_nearby_lights,
         seeds: 8,
         fixture: lights,

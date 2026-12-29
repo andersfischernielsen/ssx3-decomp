@@ -915,7 +915,6 @@ mod tests {
     const RIDER_FLAG_PTR: u32 = 0x88c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec, store32};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -1381,7 +1380,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_scatter_fold));
         }
-        fakes::fold(c, ssx3_ee::s09::f_002de398__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn arm_emitters(c: &mut Cpu) {

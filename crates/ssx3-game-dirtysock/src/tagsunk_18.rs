@@ -729,7 +729,6 @@ mod tests {
 #[cfg(test)]
 mod request_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         LOBBY, NAMES, answer, boundary, interrupt, name, poke, put32, setup, text,
     };
@@ -740,7 +739,7 @@ mod request_tests {
         const NORMAL: u32 = 2 * NAMES;
         const CALLS: u32 = 5;
         boundary(
-            s06::f_0025cd50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_select_persona,
             NORMAL + 4 * CALLS,
             &|c, seed| {
@@ -768,7 +767,7 @@ mod request_tests {
         const NORMAL: u32 = NAMES + 2;
         const CALLS: u32 = 4;
         boundary(
-            s06::f_0025d1b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_create_persona,
             NORMAL + 2 * CALLS,
             &|c, seed| {
@@ -795,7 +794,6 @@ mod request_tests {
 mod reply_tests {
     use super::*;
     use crate::difftest::{SP as STACK, fresh};
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         INFO, LIST_HEAD, LOBBY, OLD_LIST, ROUNDS, VALUES, boundary, interrupt, poke, put32, reply,
         value,
@@ -825,7 +823,7 @@ mod reply_tests {
         // Four names.
         const CALLS: u32 = 11;
         boundary(
-            s06::f_0025c8a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_login_reply,
             NORMAL + ROUNDS * CALLS,
             &|c, seed| {
@@ -871,7 +869,7 @@ mod reply_tests {
         // Two calls, and a status that changes.
         const OTHER: u32 = ROUNDS * 2 + 1;
         boundary(
-            s06::f_0025c8a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_login_reply,
             TEXTS + ROUNDS * CALLS + 2 * OTHER,
             &|c, seed| {
@@ -943,7 +941,7 @@ mod reply_tests {
         ];
         const NORMAL: u32 = 50;
         boundary(
-            s06::f_0025d048__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_own_stats_reply,
             NORMAL + ROUNDS + 2 + ROUNDS * 2,
             &|c, seed| {

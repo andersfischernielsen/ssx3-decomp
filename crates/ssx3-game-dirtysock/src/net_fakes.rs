@@ -3,7 +3,6 @@
 
 use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
 use crate::row_fakes::{self, Look, active, answer, callees, heap, stand_in};
-use crate::ssx3_ee;
 use Look::*;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;

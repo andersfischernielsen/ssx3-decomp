@@ -3,7 +3,6 @@
 use crate::difftest::GAME_GP;
 use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
 use crate::row_fakes::{self, Look, active, answer, callees, heap, on_stack, stand_in};
-use crate::ssx3_ee;
 use Look::*;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -121,7 +120,7 @@ fn hash_directory(c: &mut Cpu) {
 // The installed key and hash producers are frameless. Use the original
 // frames for the reference caller at the injected unwind sites.
 fn key_char_frame(c: &mut Cpu) {
-    let body = ssx3_ee::s14::f_003f65f8__generated;
+    let body = ssx3_game_base::difftest::fakes::deleted_body;
     if active("login") && row_fakes::row().entry == 0x003f_6838 {
         body(c)
     } else {
@@ -130,7 +129,7 @@ fn key_char_frame(c: &mut Cpu) {
 }
 
 fn hash_frame(c: &mut Cpu) {
-    let body = ssx3_ee::s15::f_003fbb50__generated;
+    let body = ssx3_game_base::difftest::fakes::deleted_body;
     if active("login")
         && matches!(
             row_fakes::row().entry,

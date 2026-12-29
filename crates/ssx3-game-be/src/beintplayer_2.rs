@@ -1020,37 +1020,37 @@ mod tests {
     void_target_fake!(
         fake_set_attrib0,
         0xD000_0000 ^ 0x0014_83a0,
-        ssx3_ee::s01::f_001483a0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib1,
         0xD000_0000 ^ 0x0014_8470,
-        ssx3_ee::s01::f_00148470__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib2,
         0xD000_0000 ^ 0x0014_8540,
-        ssx3_ee::s01::f_00148540__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib3,
         0xD000_0000 ^ 0x0014_8610,
-        ssx3_ee::s01::f_00148610__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib4,
         0xD000_0000 ^ 0x0014_86e0,
-        ssx3_ee::s01::f_001486e0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib5,
         0xD000_0000 ^ 0x0014_87b0,
-        ssx3_ee::s01::f_001487b0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     void_target_fake!(
         fake_set_attrib6,
         0xD000_0000 ^ 0x0014_8880,
-        ssx3_ee::s01::f_00148880__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     macro_rules! getter_fake {
@@ -1069,13 +1069,41 @@ mod tests {
         };
     }
 
-    getter_fake!(fake_get_attrib1, 0u32, ssx3_ee::s01::f_001484e0__generated);
-    getter_fake!(fake_get_attrib3, 1u32, ssx3_ee::s01::f_00148680__generated);
-    getter_fake!(fake_get_attrib0, 2u32, ssx3_ee::s01::f_00148410__generated);
-    getter_fake!(fake_get_attrib4, 3u32, ssx3_ee::s01::f_00148750__generated);
-    getter_fake!(fake_get_attrib5, 4u32, ssx3_ee::s01::f_00148820__generated);
-    getter_fake!(fake_get_attrib6, 5u32, ssx3_ee::s01::f_001488f0__generated);
-    getter_fake!(fake_get_attrib2, 6u32, ssx3_ee::s01::f_001485b0__generated);
+    getter_fake!(
+        fake_get_attrib1,
+        0u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib3,
+        1u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib0,
+        2u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib4,
+        3u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib5,
+        4u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib6,
+        5u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    getter_fake!(
+        fake_get_attrib2,
+        6u32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn arm() {
         hook(0x0014_a0e0, fake_profile, prev_cell(fake_profile));

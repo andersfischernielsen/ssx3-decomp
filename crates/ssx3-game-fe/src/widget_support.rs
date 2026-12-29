@@ -805,7 +805,7 @@ mod tests {
                     if matches!($target, LEGACY_GET_SIZE | LEGACY_SET_SIZE)
                         && $c.bus.read32(LEGACY_BRIDGE_GATE) != MAGIC
                     {
-                        return ssx3_ee::$shard::$generated($c);
+                        return ssx3_game_base::difftest::fakes::deleted_body($c);
                     }
                     let $record = record($c, $target, &[$($argument),*], &[$($float),*]);
                     let result: Option<u64> = $body;

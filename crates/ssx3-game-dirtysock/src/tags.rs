@@ -2082,7 +2082,6 @@ mod writer_tests {
         fakes::{self, fall_back, hook, prev_cell},
         fresh,
     };
-    use crate::ssx3_ee::s14;
 
     const GATE: u32 = DATA + 0x2ba0;
     const RECORD: u32 = DATA + 0x34138;
@@ -2881,25 +2880,25 @@ mod writer_tests {
         let pairs: &[(u32, GuestFn, GuestFn, u64)] = &[
             (
                 0x003e_be40,
-                s14::f_003ebe40__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_tag_field_set_number,
                 10000,
             ),
             (
                 0x003e_be40,
-                s14::f_003ebe40__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_tag_field_set_number,
                 0,
             ),
             (
                 0x003e_bf28,
-                s14::f_003ebf28__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_tag_field_set_flags,
                 u64::MAX,
             ),
             (
                 0x003e_bfc8,
-                s14::f_003ebfc8__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_tag_field_set_address,
                 0x2112_2334,
             ),

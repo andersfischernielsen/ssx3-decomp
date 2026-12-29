@@ -163,7 +163,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use fakes::{Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use ssx3_ee_rt::funcs::call_indirect;
 
@@ -337,7 +336,7 @@ mod tests {
             $(
                 fn $name(c: &mut Cpu) {
                     if INPUT_FRAGMENTS.with(|on| on.get()) {
-                        ee::s02::$generated(c)
+                        ssx3_game_base::difftest::fakes::deleted_body(c)
                     } else {
                         fall_back(c, prev_cell($name))
                     }

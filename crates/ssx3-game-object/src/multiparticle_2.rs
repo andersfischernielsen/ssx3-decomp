@@ -864,7 +864,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1062,7 +1061,7 @@ mod tests {
         fake_findkey s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
             // The real `SpatialKey_FromAABB`, folded: the typed side takes the key from its
             // owned-result core (proven against the generated body in the intersect crate).
-            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         fake_hash_remove s10 OVERRIDE_003284B8 f_003284b8__generated |c| {
             fakes::sum_lent(c, c.g[A3][0] as u32, 4, KEY_SUMS);

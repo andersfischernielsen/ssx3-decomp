@@ -892,7 +892,7 @@ mod tests {
     #[test]
     fn pop_spare_node_boundary() {
         boundary!(
-            s12::f_00365fe8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_pop_spare_node,
             value,
             64,
@@ -910,7 +910,7 @@ mod tests {
     #[test]
     fn remove_node_boundary() {
         boundary!(
-            s12::f_00366008__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_remove_node,
             void,
             200,
@@ -943,7 +943,7 @@ mod tests {
     #[test]
     fn link_block_boundary() {
         boundary!(
-            s12::f_003660a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_link_block,
             void,
             600,
@@ -1006,7 +1006,7 @@ mod tests {
     #[test]
     fn unlink_size_list_boundary() {
         boundary!(
-            s12::f_00366238__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_unlink_size_list,
             void,
             200,
@@ -1023,7 +1023,7 @@ mod tests {
     #[test]
     fn split_block_boundary() {
         boundary!(
-            s12::f_003662d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_split_block,
             void,
             400,
@@ -1051,7 +1051,7 @@ mod tests {
     #[test]
     fn free_block_boundary() {
         boundary!(
-            s12::f_003663d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_free_block,
             void,
             600,
@@ -1096,7 +1096,7 @@ mod tests {
     #[test]
     fn find_free_block_boundary() {
         boundary!(
-            s12::f_003667f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_find_free_block,
             value,
             600,
@@ -1124,7 +1124,7 @@ mod tests {
     #[test]
     fn evict_cheapest_block_boundary() {
         boundary!(
-            s12::f_003668f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_evict_cheapest_block,
             value,
             800,
@@ -1198,7 +1198,7 @@ mod tests {
     fn alloc_boundary() {
         hook_evict_range();
         boundary!(
-            s12::f_00366ce0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_alloc,
             value,
             800,

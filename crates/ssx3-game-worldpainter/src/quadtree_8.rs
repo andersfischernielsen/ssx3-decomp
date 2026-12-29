@@ -986,7 +986,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row `quadtree_8`).
     const GATE: u32 = DATA + 0x3ba0;
@@ -1055,12 +1054,12 @@ mod tests {
     gated_fake!(
         fake_get_port_error,
         MAIL_PORT_ERROR,
-        ssx3_ee::s08::f_002c51d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_get_free_space_for_port,
         MAIL_FREE_SPACE,
-        ssx3_ee::s08::f_002c5320__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     /// Set by the status-string test: the old side's `UStr_FromAscii_2` runs real, unrecorded.
     const REAL_ASCII: u32 = CFG + 0x38;
@@ -1070,7 +1069,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_ustr_from_ascii));
         }
         if c.bus.read32(REAL_ASCII) != 0 {
-            return fakes::fold(c, ssx3_ee::s08::f_002c2540__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         c.g[V0][0] = c.bus.read64(MAIL_FROM_ASCII);
         c.pc = c.g[RA][0] as u32;
@@ -1078,22 +1077,22 @@ mod tests {
     gated_fake!(
         fake_ustr_sprintf,
         MAIL_SPRINTF,
-        ssx3_ee::s08::f_002c26d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_ustr_to_ascii,
         MAIL_TO_ASCII,
-        ssx3_ee::s08::f_002c2580__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_strcpy,
         MAIL_STRCPY,
-        ssx3_ee::s15::f_004166f4__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_str_hash,
         MAIL_STR_HASH,
-        ssx3_ee::s10::f_00317670__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {
@@ -1521,23 +1520,91 @@ mod tests {
         };
     }
 
-    mc_fake!(fake_mc_get_info, 0, ssx3_ee::s08::f_002c50e0__generated);
-    mc_fake!(fake_mc_mark_invalid, 1, ssx3_ee::s08::f_002c5570__generated);
-    mc_fake!(fake_mc_sjis, 2, ssx3_ee::s08::f_002c2210__generated);
-    mc_fake!(fake_mc_open, 3, ssx3_ee::s15::f_00409d10__generated);
-    mc_fake!(fake_mc_close, 4, ssx3_ee::s15::f_00409e70__generated);
-    mc_fake!(fake_mc_read, 5, ssx3_ee::s15::f_0040a090__generated);
-    mc_fake!(fake_mc_write, 6, ssx3_ee::s15::f_0040a1a8__generated);
-    mc_fake!(fake_mc_mkdir, 7, ssx3_ee::s15::f_00409e38__generated);
-    mc_fake!(fake_mc_delete, 8, ssx3_ee::s15::f_0040aa68__generated);
-    mc_fake!(fake_mc_get_dir, 9, ssx3_ee::s15::f_0040a688__generated);
-    mc_fake!(fake_mc_free, 10, ssx3_ee::s06::f_002523a8__generated);
-    mc_fake!(fake_mc_fill, 11, ssx3_ee::s14::f_003e6448__generated);
-    mc_fake!(fake_mc_copy, 12, ssx3_ee::s14::f_003e6574__generated);
-    mc_fake!(fake_mc_strlen, 13, ssx3_ee::s15::f_00416810__generated);
-    mc_fake!(fake_mc_strcpy, 14, ssx3_ee::s15::f_004166f4__generated);
-    mc_fake!(fake_mc_async, 15, ssx3_ee::s14::f_003df690__generated);
-    mc_fake!(fake_mc_has_slot, 16, ssx3_ee::s08::f_002c5320__generated);
+    mc_fake!(
+        fake_mc_get_info,
+        0,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_mark_invalid,
+        1,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_sjis,
+        2,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_open,
+        3,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_close,
+        4,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_read,
+        5,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_write,
+        6,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_mkdir,
+        7,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_delete,
+        8,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_get_dir,
+        9,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_free,
+        10,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_fill,
+        11,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_copy,
+        12,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_strlen,
+        13,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_strcpy,
+        14,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_async,
+        15,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    mc_fake!(
+        fake_mc_has_slot,
+        16,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     /// `sprintf(dst, fmt, a, b)` (0x417828) for the old side: both `%s` arguments through the owned
     /// formatter, so the old body does not run the real printf chain (which calls the faked

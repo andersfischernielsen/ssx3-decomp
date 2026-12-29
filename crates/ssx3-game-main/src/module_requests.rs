@@ -195,9 +195,9 @@ mod tests {
     }
 
     gates! {
-        (fake_process_state_change, PROCESS_STATE_CHANGE, ssx3_ee::s06::OVERRIDE_00230F40, ssx3_ee::s06::f_00230f40__generated),
-        (fake_state_done, STATE_DONE, ssx3_ee::s06::OVERRIDE_00243CE0, ssx3_ee::s06::f_00243ce0__generated),
-        (fake_reset_done, RESET_DONE, ssx3_ee::s06::OVERRIDE_002355B0, ssx3_ee::s06::f_002355b0__generated),
+        (fake_process_state_change, PROCESS_STATE_CHANGE, ssx3_ee::s06::OVERRIDE_00230F40, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_state_done, STATE_DONE, ssx3_ee::s06::OVERRIDE_00243CE0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_reset_done, RESET_DONE, ssx3_ee::s06::OVERRIDE_002355B0, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {

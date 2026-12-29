@@ -987,7 +987,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1169,7 +1168,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_00328f28));
         }
-        fakes::fold(c, ssx3_ee::s10::f_00328f28__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     gated_fake!(fake_00328c20, s10, f_00328c20__generated, |c| {
@@ -1185,7 +1184,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_002b6f40));
         }
-        fakes::fold(c, ssx3_ee::s08::f_002b6f40__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     gated_fake!(fake_00317d70, s10, f_00317d70__generated, |c| {
@@ -1274,7 +1273,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_002b63d0));
         }
-        fakes::fold(c, ssx3_ee::s08::f_002b63d0__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm(c: &mut Cpu) {

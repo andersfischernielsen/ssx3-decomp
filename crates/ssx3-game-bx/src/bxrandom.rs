@@ -347,13 +347,21 @@ mod tests {
     // --- Gated fake callees. -------------------------------------------------------------------
 
     fn fake_rand_next(c: &mut Cpu) {
-        gated!(c, fake_rand_next, ssx3_ee::s10::f_00317a08__generated);
+        gated!(
+            c,
+            fake_rand_next,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = c.bus.read64(CFG_NEXT);
         ret(c);
     }
 
     fn fake_rand_seed(c: &mut Cpu) {
-        gated!(c, fake_rand_seed, ssx3_ee::s10::f_00317958__generated);
+        gated!(
+            c,
+            fake_rand_seed,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let state = c.g[A0][0] as u32;
         let seed = c.g[A1][0] as u32;
         for i in 0..6u32 {
@@ -364,7 +372,11 @@ mod tests {
     }
 
     fn fake_rand_next_game(c: &mut Cpu) {
-        gated!(c, fake_rand_next_game, ssx3_ee::s10::f_00317810__generated);
+        gated!(
+            c,
+            fake_rand_next_game,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         c.g[V0][0] = c.bus.read64(CFG_NEXT_GAME);
         ret(c);
     }
@@ -373,14 +385,18 @@ mod tests {
         gated!(
             c,
             fake_rand_float_range,
-            ssx3_ee::s10::f_00317830__generated
+            ssx3_game_base::difftest::fakes::deleted_body
         );
         c.f[0] = c.bus.read32(CFG_FLOAT_RANGE);
         ret(c);
     }
 
     fn fake_ea_mem_copy(c: &mut Cpu) {
-        gated!(c, fake_ea_mem_copy, ssx3_ee::s14::f_003e6574__generated);
+        gated!(
+            c,
+            fake_ea_mem_copy,
+            ssx3_game_base::difftest::fakes::deleted_body
+        );
         let dst = c.g[A0][0] as u32;
         let src = c.g[A1][0] as u32;
         let n = u32::min(c.g[A2][0] as u32, 0x40);

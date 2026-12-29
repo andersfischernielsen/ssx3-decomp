@@ -524,7 +524,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_eye_entry));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s02::f_001785f0__generated(c)
+        ssx3_game_base::difftest::fakes::deleted_body(c)
     }
 
     fn fake_look_at_entry(c: &mut Cpu) {
@@ -532,7 +532,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_look_at_entry));
         }
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s02::f_00178758__generated(c)
+        ssx3_game_base::difftest::fakes::deleted_body(c)
     }
 
     fn arm(c: &mut Cpu) {

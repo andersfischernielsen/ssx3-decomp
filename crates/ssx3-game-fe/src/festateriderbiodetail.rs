@@ -366,7 +366,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -445,10 +444,10 @@ mod tests {
                 .expect("missing producer entry")
         };
         match target {
-            SPRINTF => ee::s15::f_00417828__generated(c),
-            STR_HASH => ee::s10::f_00317670__generated(c),
-            SHOW_OBJECT => ee::s13::f_0039e948__generated(c),
-            HIDE_OBJECT => ee::s13::f_0039e8b8__generated(c),
+            SPRINTF => ssx3_game_base::difftest::fakes::deleted_body(c),
+            STR_HASH => ssx3_game_base::difftest::fakes::deleted_body(c),
+            SHOW_OBJECT => ssx3_game_base::difftest::fakes::deleted_body(c),
+            HIDE_OBJECT => ssx3_game_base::difftest::fakes::deleted_body(c),
             _ => unreachable!(),
         }
         let nested = ssx3_ee_rt::prof::trace::take_cycles().len();
@@ -546,8 +545,8 @@ mod tests {
         if matches!(target, HASH_ELF | VFPRINTF) {
             assert!(c.state::<ProducerTrace>().depth > 0);
             match target {
-                HASH_ELF => ee::s10::f_00317618__generated(c),
-                VFPRINTF => ee::s15::f_0041b658__generated(c),
+                HASH_ELF => ssx3_game_base::difftest::fakes::deleted_body(c),
+                VFPRINTF => ssx3_game_base::difftest::fakes::deleted_body(c),
                 _ => unreachable!(),
             }
             return;
@@ -743,217 +742,217 @@ mod tests {
             hash,
             P_HASH,
             ee::s10::OVERRIDE_00317670,
-            ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STR_HASH
         ),
         (
             hash_elf,
             P_HASH_ELF,
             ee::s10::OVERRIDE_00317618,
-            ee::s10::f_00317618__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             HASH_ELF
         ),
         (
             vfprintf,
             P_VFPRINTF,
             ee::s15::OVERRIDE_0041B658,
-            ee::s15::f_0041b658__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             VFPRINTF
         ),
         (
             first,
             P_FIRST,
             ee::s13::OVERRIDE_00397840,
-            ee::s13::f_00397840__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LIST_FIRST
         ),
         (
             sentinel,
             P_SENTINEL,
             ee::s13::OVERRIDE_00397718,
-            ee::s13::f_00397718__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             IS_SENTINEL
         ),
         (
             visible,
             P_VISIBLE,
             ee::s13::OVERRIDE_003A4A88,
-            ee::s13::f_003a4a88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_VISIBLE
         ),
         (
             find,
             P_FIND,
             ee::s13::OVERRIDE_0039D860,
-            ee::s13::f_0039d860__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FIND_OBJECT
         ),
         (
             backend,
             P_BACKEND,
             ee::s01::OVERRIDE_0014DC80,
-            ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_BE
         ),
         (
             interface,
             P_INTERFACE,
             ee::s01::OVERRIDE_0014DD58,
-            ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_INTERFACE
         ),
         (
             name,
             P_NAME,
             ee::s01::OVERRIDE_0014EEC8,
-            ee::s01::f_0014eec8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             CHARACTER_NAME
         ),
         (
             format,
             P_FORMAT,
             ee::s15::OVERRIDE_00417828,
-            ee::s15::f_00417828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SPRINTF
         ),
         (
             clear,
             P_CLEAR,
             ee::s13::OVERRIDE_003A18C0,
-            ee::s13::f_003a18c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SCROLL_CLEAR
         ),
         (
             scroll_text,
             P_SCROLL_TEXT,
             ee::s13::OVERRIDE_003A1F18,
-            ee::s13::f_003a1f18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SCROLL_SET_TEXT
         ),
         (
             ctor,
             P_CTOR,
             ee::s13::OVERRIDE_0039E2A0,
-            ee::s13::f_0039e2a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             STATE_CTOR
         ),
         (
             pad,
             P_PAD,
             ee::s03::OVERRIDE_001A1CD0,
-            ee::s03::f_001a1cd0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PLAYER_PAD_MASK
         ),
         (
             switch,
             P_SWITCH,
             ee::s13::OVERRIDE_0039F400,
-            ee::s13::f_0039f400__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SWITCH_STATE
         ),
         (
             add_screen,
             P_ADD_SCREEN,
             ee::s13::OVERRIDE_00397CC0,
-            ee::s13::f_00397cc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ADD_SCREEN
         ),
         (
             play,
             P_PLAY,
             ee::s13::OVERRIDE_0039C870,
-            ee::s13::f_0039c870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PLAY_FRAME
         ),
         (
             add_entry,
             P_ADD_ENTRY,
             ee::s13::OVERRIDE_0039A568,
-            ee::s13::f_0039a568__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ADD_ENTRY
         ),
         (
             character,
             P_CHARACTER,
             ee::s01::OVERRIDE_00147488,
-            ee::s01::f_00147488__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             GET_CHARACTER
         ),
         (
             text,
             P_TEXT,
             ee::s13::OVERRIDE_003A1000,
-            ee::s13::f_003a1000__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_TEXT
         ),
         (
             previous,
             P_PREVIOUS,
             ee::s03::OVERRIDE_001A16C0,
-            ee::s03::f_001a16c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PREVIOUS_STATE
         ),
         (
             reset,
             P_RESET,
             ee::s01::OVERRIDE_00145B20,
-            ee::s01::f_00145b20__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             RESET_SLOTS
         ),
         (
             show,
             P_SHOW,
             ee::s13::OVERRIDE_0039E948,
-            ee::s13::f_0039e948__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SHOW_OBJECT
         ),
         (
             hide,
             P_HIDE,
             ee::s13::OVERRIDE_0039E8B8,
-            ee::s13::f_0039e8b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             HIDE_OBJECT
         ),
         (
             page,
             P_PAGE,
             ee::s02::OVERRIDE_00190A08,
-            ee::s02::f_00190a08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SHOW_PAGE
         ),
         (
             image,
             P_IMAGE,
             ee::s02::OVERRIDE_00190CD8,
-            ee::s02::f_00190cd8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SHOW_RIDER_IMAGE
         ),
         (
             dna,
             P_DNA,
             ee::s02::OVERRIDE_00190DE0,
-            ee::s02::f_00190de0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FILL_DNA
         ),
         (
             faves,
             P_FAVES,
             ee::s02::OVERRIDE_00190F48,
-            ee::s02::f_00190f48__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FILL_FAVES
         ),
         (
             qna,
             P_QNA,
             ee::s02::OVERRIDE_001910C0,
-            ee::s02::f_001910c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FILL_QNA
         ),
         (
             bio,
             P_BIO,
             ee::s02::OVERRIDE_00191228,
-            ee::s02::f_00191228__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             FILL_BIO
         ),
     );

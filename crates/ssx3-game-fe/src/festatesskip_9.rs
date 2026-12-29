@@ -1192,48 +1192,52 @@ mod tests {
     simple_fakes!(
         (
             fake_update_drop,
-            ssx3_ee::s09::f_002f2810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002f_2810
         ),
         (
             fake_update_crystal,
-            ssx3_ee::s09::f_002f3030__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002f_3030
         ),
         (
             fake_add_drop,
-            ssx3_ee::s09::f_002f37a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002f_37a8
         ),
         (
             fake_emit_pending,
-            ssx3_ee::s09::f_002f3810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002f_3810
         ),
         (
             fake_push_view,
-            ssx3_ee::s12::f_003765b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PUSH_VIEW
         ),
-        (fake_pop_view, ssx3_ee::s12::f_00376768__generated, POP_VIEW),
+        (
+            fake_pop_view,
+            ssx3_game_base::difftest::fakes::deleted_body,
+            POP_VIEW
+        ),
         (
             fake_set_ortho,
-            ssx3_ee::s12::f_00377458__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             SET_ORTHO
         ),
         (
             fake_push_matrix,
-            ssx3_ee::s13::f_003956e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             PUSH_MATRIX
         ),
         (
             fake_pop_matrix,
-            ssx3_ee::s13::f_00395730__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             POP_MATRIX
         ),
         (
             fake_load_matrix,
-            ssx3_ee::s13::f_00395c38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             LOAD_MATRIX
         ),
     );
@@ -1276,7 +1280,7 @@ mod tests {
         }
         // The typed body calls the owned-result core directly: run the real getter folded, so
         // both sides do the same work and the RAM diff checks its effects.
-        fakes::fold(c, ssx3_ee::s12::f_00376b90__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_draw_tri_strip(c: &mut Cpu) {
@@ -1520,7 +1524,7 @@ mod tests {
 
     boundary_test!(
         draw_progress_meter_mp_boundary,
-        ssx3_ee::s05::f_0020fb40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         draw_progress_meter_mp_a,
         96,
         setup_draw_mp
@@ -1545,7 +1549,7 @@ mod tests {
 
     boundary_test!(
         draw_progress_meter_mp_in_a_typed_hud,
-        ssx3_ee::s05::f_0020fb40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         draw_progress_meter_mp_a,
         96,
         setup_draw_mp_typed
@@ -1673,7 +1677,7 @@ mod tests {
 
     boundary_test!(
         splash_update_boundary,
-        ssx3_ee::s09::f_002f39e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_update_a,
         120,
         setup_splash_update
@@ -1757,7 +1761,7 @@ mod tests {
 
     boundary_test!(
         splash_render_boundary,
-        ssx3_ee::s09::f_002f3e28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         splash_render_a,
         96,
         setup_splash_render

@@ -489,7 +489,6 @@ mod tests {
 #[cfg(test)]
 mod request_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{LOBBY, answer, boundary, interrupt, poke, setup, text};
 
     // The API field changes at every callback, and each call is interrupted in turn. Long languages
@@ -501,7 +500,7 @@ mod request_tests {
         const INTERRUPTED: u32 = NORMAL + 2 * CALLS;
         const LONG: u32 = 12;
         boundary(
-            s06::f_0025a948__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_create_lobby_api,
             INTERRUPTED + LONG,
             &|c, seed| {

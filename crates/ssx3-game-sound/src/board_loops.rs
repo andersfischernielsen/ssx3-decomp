@@ -1203,7 +1203,7 @@ mod tests {
                         floats: $floats,
                         effect: Effect::$effect,
                     };
-                    fake_common(c, ssx3_ee::$shard::$generated, prev_cell($fake), fake);
+                    fake_common(c, ssx3_game_base::difftest::fakes::deleted_body, prev_cell($fake), fake);
                 }
             )*
             fn arm(c: &mut Cpu) {

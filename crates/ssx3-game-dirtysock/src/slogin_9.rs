@@ -1290,7 +1290,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -2337,21 +2336,21 @@ mod tests {
         if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
             return fall_back(c, prev_cell(fake_load_elf_open));
         }
-        fakes::fold(c, ssx3_ee::s15::f_003fd558__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_load_find_symbol(c: &mut Cpu) {
         if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
             return fall_back(c, prev_cell(fake_load_find_symbol));
         }
-        fakes::fold(c, ssx3_ee::s15::f_003fd758__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_load_relocate_all(c: &mut Cpu) {
         if c.bus.read32(LOAD_GATE) != LOAD_MAGIC {
             return fall_back(c, prev_cell(fake_load_relocate_all));
         }
-        fakes::fold(c, ssx3_ee::s15::f_003fd660__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm_load(c: &mut Cpu) {

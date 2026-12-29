@@ -314,8 +314,8 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_002f53b0, 0x002f_53b0, ssx3_ee::s09::OVERRIDE_002F53B0, ssx3_ee::s09::f_002f53b0__generated;
-        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated;
+        fake_002f53b0, 0x002f_53b0, ssx3_ee::s09::OVERRIDE_002F53B0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     macro_rules! pair_v0 {

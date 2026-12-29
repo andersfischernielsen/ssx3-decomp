@@ -4582,70 +4582,70 @@ mod tests {
     boundary_test!(
         online_main_menu_ctor_boundary,
         0x001b_fbb8,
-        ee::s03::f_001bfbb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         online_main_menu_ctor_a,
         24
     );
     boundary_test!(
         relogin_ctor_boundary,
         0x001d_5038,
-        ee::s04::f_001d5038__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         relogin_ctor_a,
         24
     );
     boundary_test!(
         session_ctor_boundary,
         0x0022_12c8,
-        ee::s05::f_002212c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_ctor_a,
         24
     );
     boundary_test!(
         session_ctor_2_boundary,
         0x0022_1350,
-        ee::s05::f_00221350__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_ctor_2_a,
         24
     );
     boundary_test!(
         session_dtor_boundary,
         0x0022_13d8,
-        ee::s05::f_002213d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_dtor_a,
         24
     );
     boundary_test!(
         session_v13_boundary,
         0x0022_1400,
-        ee::s05::f_00221400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_v13_a,
         8
     );
     boundary_test!(
         read_message_ctor_boundary,
         0x0022_1408,
-        ee::s05::f_00221408__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_ctor_a,
         24
     );
     boundary_test!(
         read_message_ctor_2_boundary,
         0x0022_1468,
-        ee::s05::f_00221468__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_ctor_2_a,
         24
     );
     boundary_test!(
         read_message_dtor_boundary,
         0x0022_14d0,
-        ee::s05::f_002214d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_dtor_a,
         24
     );
     boundary_test!(
         session_on_widget_created_boundary,
         0x0020_87e8,
-        ee::s05::f_002087e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_on_widget_created_a,
         8
     );
@@ -4661,14 +4661,14 @@ mod tests {
     boundary_test!(
         relogin_init_boundary,
         0x001d_5078,
-        ee::s04::f_001d5078__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         relogin_init_a,
         64
     );
     boundary_test!(
         relogin_on_widget_created_boundary,
         0x001d_50e0,
-        ee::s04::f_001d50e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         relogin_on_widget_created_a,
         48,
         |c, seed, rng| {
@@ -4685,7 +4685,7 @@ mod tests {
     boundary_test!(
         relogin_v31_boundary,
         0x001d_5138,
-        ee::s04::f_001d5138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         relogin_v31_a,
         200,
         |c, seed, _rng| {
@@ -4713,7 +4713,7 @@ mod tests {
     boundary_test!(
         relogin_on_child_event_boundary,
         0x001d_5240,
-        ee::s04::f_001d5240__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         relogin_on_child_event_a,
         64,
         |c, seed, _rng| {
@@ -4730,7 +4730,7 @@ mod tests {
     boundary_test!(
         relogin_v33_boundary,
         0x001d_5280,
-        ee::s04::f_001d5280__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         relogin_v33_a,
         160,
         |c, seed, _rng| {
@@ -4747,7 +4747,7 @@ mod tests {
     boundary_test!(
         uber_trick_init_boundary,
         0x0018_49b0,
-        ee::s02::f_001849b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         uber_trick_init_a,
         96,
         |c, seed, _rng| {
@@ -4762,7 +4762,7 @@ mod tests {
     boundary_test!(
         uber_trick_shutdown_boundary,
         0x0018_4b70,
-        ee::s02::f_00184b70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         uber_trick_shutdown_a,
         48,
         |c, seed, _rng| {
@@ -4777,7 +4777,7 @@ mod tests {
     boundary_test!(
         uber_trick_on_activate_boundary,
         0x0018_4be0,
-        ee::s02::f_00184be0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         uber_trick_on_activate_a,
         64,
         |c, seed, _rng| {
@@ -4788,14 +4788,14 @@ mod tests {
     boundary_test!(
         enter_lodge_on_activate_boundary,
         0x001f_7210,
-        ee::s04::f_001f7210__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         enter_lodge_on_activate_a,
         64
     );
     boundary_test!(
         enter_lodge_shutdown_boundary,
         0x001f_7298,
-        ee::s04::f_001f7298__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         enter_lodge_shutdown_a,
         24
     );
@@ -4810,28 +4810,28 @@ mod tests {
     boundary_test!(
         session_init_boundary,
         0x0020_86a8,
-        ee::s05::f_002086a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_init_a,
         96
     );
     boundary_test!(
         session_on_activate_boundary,
         0x0020_8b00,
-        ee::s05::f_00208b00__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_on_activate_a,
         64
     );
     boundary_test!(
         session_shutdown_boundary,
         0x0020_8b78,
-        ee::s05::f_00208b78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_shutdown_a,
         48
     );
     boundary_test!(
         session_hide_map_pic_boundary,
         0x0020_8bb8,
-        ee::s05::f_00208bb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_hide_map_pic_a,
         64,
         |c, seed, _rng| {
@@ -4847,7 +4847,7 @@ mod tests {
     boundary_test!(
         session_on_widget_notify_boundary,
         0x0020_8ef8,
-        ee::s05::f_00208ef8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_on_widget_notify_a,
         48,
         |c, seed, _rng| {
@@ -4868,14 +4868,14 @@ mod tests {
     boundary_test!(
         session_load_map_image_boundary,
         0x0020_8f10,
-        ee::s05::f_00208f10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_load_map_image_a,
         48
     );
     boundary_test!(
         session_post_input_boundary,
         0x0020_9300,
-        ee::s05::f_00209300__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_post_input_a,
         64,
         |c, seed, _rng| {
@@ -4888,7 +4888,7 @@ mod tests {
     boundary_test!(
         session_set_highlight_color_boundary,
         0x0020_95e8,
-        ee::s05::f_002095e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_set_highlight_color_a,
         48,
         |c, seed, _rng| {
@@ -4899,7 +4899,7 @@ mod tests {
     boundary_test!(
         session_set_unlocked_color_boundary,
         0x0020_9648,
-        ee::s05::f_00209648__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_set_unlocked_color_a,
         48,
         |c, seed, _rng| {
@@ -4937,7 +4937,7 @@ mod tests {
     boundary_test!(
         session_hide_indicators_boundary,
         0x0020_9fd0,
-        ee::s05::f_00209fd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_hide_indicators_a,
         160,
         |c, seed, _rng| indicators(c, seed)
@@ -4945,7 +4945,7 @@ mod tests {
     boundary_test!(
         session_destroy_indicators_boundary,
         0x0020_a088,
-        ee::s05::f_0020a088__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_destroy_indicators_a,
         160,
         |c, seed, _rng| indicators(c, seed)
@@ -4956,7 +4956,7 @@ mod tests {
     boundary_test!(
         ov_list_clear_boundary,
         0x0021_2788,
-        ee::s05::f_00212788__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         ov_list_clear_a,
         40,
         |c, seed, _rng| {
@@ -4985,14 +4985,14 @@ mod tests {
     boundary_test!(
         read_message_init_boundary,
         0x0021_0940,
-        ee::s05::f_00210940__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_init_a,
         240
     );
     boundary_test!(
         read_message_transition_in_boundary,
         0x0021_0b58,
-        ee::s05::f_00210b58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_transition_in_a,
         64,
         |c, seed, _rng| {
@@ -5003,7 +5003,7 @@ mod tests {
     boundary_test!(
         read_message_update_boundary,
         0x0021_0d20,
-        ee::s05::f_00210d20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_update_a,
         240,
         |c, seed, _rng| {
@@ -5029,7 +5029,7 @@ mod tests {
     boundary_test!(
         read_message_on_child_event_boundary,
         0x0021_0dd0,
-        ee::s05::f_00210dd0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_on_child_event_a,
         64,
         |c, seed, _rng| {
@@ -5051,7 +5051,7 @@ mod tests {
     boundary_test!(
         read_message_on_widget_action_boundary,
         0x0021_0df0,
-        ee::s05::f_00210df0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_on_widget_action_a,
         320,
         |c, seed, _rng| {
@@ -5080,14 +5080,14 @@ mod tests {
     boundary_test!(
         read_message_open_keyboard_boundary,
         0x0021_0f40,
-        ee::s05::f_00210f40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_open_keyboard_a,
         48
     );
     boundary_test!(
         read_message_create_keyboard_boundary,
         0x0021_0fa0,
-        ee::s05::f_00210fa0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_create_keyboard_a,
         48
     );
@@ -5214,7 +5214,7 @@ mod tests {
     n37_test!(
         session_transition_in_boundary,
         0x0020_87f0,
-        ee::s05::f_002087f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_transition_in_a,
         480,
         |c, seed| {
@@ -5230,7 +5230,7 @@ mod tests {
     n37_test!(
         session_update_confirm_popup_boundary,
         0x0020_8f88,
-        ee::s05::f_00208f88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_update_confirm_popup_a,
         480,
         |_c, _seed| {}
@@ -5239,7 +5239,7 @@ mod tests {
     boundary_test!(
         session_update_indicators_boundary,
         0x0020_9e78,
-        ee::s05::f_00209e78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_update_indicators_a,
         200,
         |c, seed, _rng| {
@@ -5250,7 +5250,7 @@ mod tests {
     boundary_test!(
         session_on_widget_action_boundary,
         0x0020_8c28,
-        ee::s05::f_00208c28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_on_widget_action_a,
         480,
         |c, seed, _rng| {
@@ -5314,7 +5314,7 @@ mod tests {
     boundary_test!(
         replay_menu_init_boundary,
         0x0020_dc68,
-        ee::s05::f_0020dc68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         replay_menu_init_a,
         160,
         |c, seed, _rng| {
@@ -5334,7 +5334,7 @@ mod tests {
     boundary_test!(
         profile_load_refresh_slots_boundary,
         0x0018_f9d8,
-        ee::s02::f_0018f9d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         profile_load_refresh_slots_a,
         160,
         |c, _seed, _rng| {
@@ -5346,7 +5346,7 @@ mod tests {
     boundary_test!(
         profile_load_setup_titles_boundary,
         0x0019_02c0,
-        ee::s02::f_001902c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         profile_load_setup_titles_a,
         24,
         |c, _seed, _rng| {
@@ -5456,7 +5456,7 @@ mod tests {
     n47_test!(
         uber_trick_set_button_icon_boundary,
         0x0018_3d08,
-        ee::s02::f_00183d08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         uber_trick_set_button_icon_a,
         160,
         |c, seed, _rng| button_icon_element(c, seed)
@@ -5467,7 +5467,7 @@ mod tests {
     n47_test!(
         uber_trick_set_button_icon_typed_element,
         0x0018_3d08,
-        ee::s02::f_00183d08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         uber_trick_set_button_icon_a,
         160,
         |c, seed, _rng| {
@@ -5486,7 +5486,7 @@ mod tests {
     n47_test!(
         session_update_boundary,
         0x0020_9370,
-        ee::s05::f_00209370__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_update_a,
         360,
         |c, seed, _rng| {
@@ -5561,7 +5561,7 @@ mod tests {
     n47_test!(
         session_create_player_indicator_boundary,
         0x0020_96a8,
-        ee::s05::f_002096a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_create_player_indicator_a,
         240,
         |c, seed, _rng| {
@@ -5611,7 +5611,7 @@ mod tests {
     n47_test!(
         session_create_map_indicators_boundary,
         0x0020_9970,
-        ee::s05::f_00209970__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         session_create_map_indicators_a,
         320,
         |c, seed, _rng| {
@@ -5638,7 +5638,7 @@ mod tests {
     n47_test!(
         read_message_set_text_boundary,
         0x0021_0bd8,
-        ee::s05::f_00210bd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         read_message_set_text_a,
         240,
         |c, seed, _rng| {

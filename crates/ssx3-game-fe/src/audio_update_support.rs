@@ -307,7 +307,7 @@ mod tests {
         fake_post_event,
         PREV_POST_EVENT,
         SONG_POST_EVENT,
-        ee::s08::f_002b20c8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], sx(SONG));
             assert_eq!(arguments[2], 0);
@@ -322,7 +322,7 @@ mod tests {
         fake_get_track_stream,
         PREV_GET_TRACK_STREAM,
         PATH_GET_TRACK_STREAM,
-        ee::s14::f_003d3030__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], MUSIC_TRACK);
             c.g[V0][0] = c.bus.read64(STREAM_RESULT);
@@ -333,7 +333,7 @@ mod tests {
         fake_get_track_data,
         PREV_GET_TRACK_DATA,
         PATH_GET_TRACK_DATA,
-        ee::s08::f_002adfb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], c.bus.read64(STREAM_RESULT));
             let data = c.bus.read64(DATA_RESULT);
@@ -347,7 +347,7 @@ mod tests {
         fake_song_update,
         PREV_SONG_UPDATE,
         SONG_UPDATE,
-        ee::s08::f_002b21e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], _index: u32| {
             assert_eq!(arguments[0], sx(SONG));
             assert_eq!(arguments[1], 0);
@@ -363,7 +363,7 @@ mod tests {
         fake_attach_loop_bank,
         PREV_ATTACH_LOOP_BANK,
         ATTACH_LOOP_BANK,
-        ee::s08::f_002b4620__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, _arguments: [u64; 8], _index: u32| {
             c.bus.write32(PLAYER + PLAYER_SONG, 0);
             c.bus.write32(SONG + SONG_PENDING_LOOP_BANK, 0);
@@ -375,7 +375,7 @@ mod tests {
         fake_load_queue,
         PREV_LOAD_QUEUE,
         LOAD_QUEUE_UPDATE,
-        ee::s07::f_0028aaf8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 0);
             assert_eq!(arguments[0], sx(SOUND_ONE));
@@ -390,7 +390,7 @@ mod tests {
         fake_crowd_update,
         PREV_CROWD_UPDATE,
         CROWD_UPDATE,
-        ee::s08::f_002a6d18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 1);
             assert_eq!(arguments[0] as u32, AUDIO);
@@ -405,7 +405,7 @@ mod tests {
         fake_monitor_update,
         PREV_MONITOR_UPDATE,
         BANK_MONITOR_TICK,
-        ee::s08::f_002adc10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 2);
             assert_eq!(arguments[1], sx(BANK_MONITOR_TICK));
@@ -422,7 +422,7 @@ mod tests {
         fake_music_update,
         PREV_MUSIC_UPDATE,
         MUSIC_UPDATE,
-        ee::s08::f_002b4388__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 3);
             assert_eq!(arguments[0], sx(AUDIO + AUDIO_ROOT));
@@ -437,7 +437,7 @@ mod tests {
         fake_speech_update,
         PREV_SPEECH_UPDATE,
         SPEECH_UPDATE,
-        ee::s08::f_002b0c78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 4);
             assert_eq!(arguments[0], sx(AUDIO + AUDIO_SPEECH));
@@ -453,7 +453,7 @@ mod tests {
         fake_streams_update,
         PREV_STREAMS_UPDATE,
         STREAMS_UPDATE,
-        ee::s08::f_002aac28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu, arguments: [u64; 8], index: u32| {
             assert_eq!(index, 5);
             let root = if c.bus.read32(MUTATE) == 2 {

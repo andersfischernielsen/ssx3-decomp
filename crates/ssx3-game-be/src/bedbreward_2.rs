@@ -680,18 +680,42 @@ mod tests {
         };
     }
 
-    callee_fake!(fake_assign_cstr, ssx3_ee::s10::f_003184e8__generated);
-    callee_fake!(fake_bx_copy, ssx3_ee::s10::f_00317fe8__generated);
-    callee_fake!(fake_strcpy, ssx3_ee::s15::f_004166f4__generated);
-    callee_fake!(fake_bx_ctor, ssx3_ee::s10::f_003182d8__generated);
-    callee_fake!(fake_bolts_init, ssx3_ee::s01::f_0014c620__generated);
-    callee_fake!(fake_rewards_ctor, ssx3_ee::s01::f_0015a778__generated);
-    callee_fake!(fake_rewards_new_ctor, ssx3_ee::s01::f_0015a488__generated);
-    callee_fake!(fake_clear_option, ssx3_ee::s01::f_0015c228__generated);
-    callee_fake!(fake_profile_dtor, ssx3_ee::s01::f_00151368__generated);
-    callee_fake!(fake_rewards_dtor, ssx3_ee::s01::f_0015a7d0__generated);
-    callee_fake!(fake_bolts_destroy, ssx3_ee::s01::f_0014c658__generated);
-    callee_fake!(fake_bx_dtor, ssx3_ee::s10::f_00318260__generated);
+    callee_fake!(
+        fake_assign_cstr,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(fake_bx_copy, ssx3_game_base::difftest::fakes::deleted_body);
+    callee_fake!(fake_strcpy, ssx3_game_base::difftest::fakes::deleted_body);
+    callee_fake!(fake_bx_ctor, ssx3_game_base::difftest::fakes::deleted_body);
+    callee_fake!(
+        fake_bolts_init,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_rewards_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_rewards_new_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_clear_option,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_profile_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_rewards_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(
+        fake_bolts_destroy,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    callee_fake!(fake_bx_dtor, ssx3_game_base::difftest::fakes::deleted_body);
 
     fn arm(c: &mut Cpu) {
         hook(0x0031_84e8, fake_assign_cstr, prev_cell(fake_assign_cstr));
@@ -863,19 +887,19 @@ mod tests {
 
     string_wrapper_test!(
         be_set_string_534d48_boundary,
-        ssx3_ee::s01::f_0015c338__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_be_set_string_534d48,
         0x0015_c338
     );
     string_wrapper_test!(
         be_set_string_534dc0_boundary,
-        ssx3_ee::s01::f_0015c368__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_be_set_string_534dc0,
         0x0015_c368
     );
     string_wrapper_test!(
         be_set_string_534e38_boundary,
-        ssx3_ee::s01::f_0015c398__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_be_set_string_534e38,
         0x0015_c398
     );

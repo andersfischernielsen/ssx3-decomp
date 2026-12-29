@@ -487,6 +487,9 @@ pub struct Cpu {
     pub next_event: u64,
     /// Host call depth; capped so deep guest recursion unwinds to the trampoline.
     pub depth: u32,
+    /// The start of the function the last table call entered ([`crate::funcs::call_indirect`]):
+    /// the game's table entries run the slot of the function it names.
+    pub entered: u32,
     /// RAM, scratchpad, and the hardware model (`bus.plat`).
     pub bus: Bus,
     pub hooks: Hooks,
@@ -513,6 +516,7 @@ impl Cpu {
             clock: None,
             next_event: 0,
             depth: 0,
+            entered: 0,
             bus: Bus::new(plat),
             hooks,
             state: Default::default(),

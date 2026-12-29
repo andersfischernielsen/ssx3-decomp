@@ -232,7 +232,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A2, A3, T0, T1, T2, T3, V1};
     use std::sync::atomic::AtomicUsize;
 
@@ -307,19 +306,19 @@ mod tests {
         fake_audio_done,
         PREVIOUS_AUDIO_DONE,
         AUDIO_IS_DONE,
-        ee::s13::f_003aefa8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_set_rate,
         PREVIOUS_SET_RATE,
         PLAYER_SET_RATE,
-        ee::s13::f_003ae888__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_release_frame,
         PREVIOUS_RELEASE_FRAME,
         SONY_RELEASE_FRAME,
-        ee::s13::f_003b1140__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
@@ -574,14 +573,14 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 1 {
             return fakes::fall_back(c, fakes::prev_cell(real_shutdown_settings));
         }
-        ee::s14::f_003de928__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn real_shutdown_copy(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(MODE) != 1 {
             return fakes::fall_back(c, fakes::prev_cell(real_shutdown_copy));
         }
-        ee::s14::f_003e6574__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn shutdown_map(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {

@@ -309,7 +309,7 @@ pub fn tables(c: &mut Cpu, at: u32, count: u32, slots: u32) {
 macro_rules! journaled {
     ($old:ident, $new:ident, $shard:ident::$generated:ident, $typed:path, $answer:ident) => {
         fn $old(c: &mut Cpu) {
-            ssx3_ee::$shard::$generated(c);
+            crate::difftest::fakes::deleted_body(c);
             let answer = $crate::object_calls::testing::Answer::$answer;
             $crate::object_calls::testing::journal(c, answer);
         }

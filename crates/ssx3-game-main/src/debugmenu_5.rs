@@ -712,102 +712,120 @@ mod tests {
     // destructors (s09).
     gated_fake!(
         fake_render_toggles_menu_ctor,
-        ssx3_ee::s06::f_00247e60__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_visual_effects_test_menu_ctor,
-        ssx3_ee::s06::f_00248970__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_light_glow_menu_ctor,
-        ssx3_ee::s06::f_00249148__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    gated_fake!(fake_plants_menu_ctor, ssx3_ee::s06::f_00248dc8__generated);
+    gated_fake!(
+        fake_plants_menu_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated_fake!(
         fake_depth_fog_menu_ctor,
-        ssx3_ee::s06::f_002498a0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_height_fog_menu_ctor,
-        ssx3_ee::s06::f_00249b28__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_detail_system_menu_ctor,
-        ssx3_ee::s06::f_00249c68__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_screen_tint_menu_ctor,
-        ssx3_ee::s06::f_0024a228__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    gated_fake!(fake_shadow_menu_ctor, ssx3_ee::s06::f_0024abb8__generated);
+    gated_fake!(
+        fake_shadow_menu_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated_fake!(
         fake_snow_surface_menu_ctor,
-        ssx3_ee::s06::f_0024ae90__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_board_trail_menu_ctor,
-        ssx3_ee::s06::f_0024b0e8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    gated_fake!(fake_flags_menu_ctor, ssx3_ee::s06::f_0024b6d0__generated);
+    gated_fake!(
+        fake_flags_menu_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated_fake!(
         fake_power_up_fx_toggles_menu_ctor,
-        ssx3_ee::s06::f_0024b7d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_snowfall_toggles_menu_ctor,
-        ssx3_ee::s06::f_0024bbe8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_splash_toggles_menu_ctor,
-        ssx3_ee::s06::f_0024bf60__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    gated_fake!(fake_tube_menu_ctor, ssx3_ee::s06::f_0024cca0__generated);
+    gated_fake!(
+        fake_tube_menu_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated_fake!(
         fake_path_arrow_menu_ctor,
-        ssx3_ee::s06::f_0024ceb0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_path_arrow_menu_dtor,
-        ssx3_ee::s06::f_0024e7c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_splash_toggles_menu_dtor,
-        ssx3_ee::s06::f_0024e388__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_snowfall_toggles_menu_dtor,
-        ssx3_ee::s06::f_0024e200__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_power_up_fx_toggles_menu_dtor,
-        ssx3_ee::s06::f_0024e0f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_board_trail_menu_dtor,
-        ssx3_ee::s06::f_0024dfa0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_screen_tint_menu_dtor,
-        ssx3_ee::s06::f_0024dd70__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_depth_fog_menu_dtor,
-        ssx3_ee::s06::f_0024dc68__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_light_glow_menu_dtor,
-        ssx3_ee::s06::f_0024dab8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_visual_effects_test_menu_dtor,
-        ssx3_ee::s06::f_0024d998__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_render_toggles_menu_dtor,
-        ssx3_ee::s06::f_0024d710__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    gated_fake!(fake_menu_item_dtor, ssx3_ee::s09::f_002ca280__generated);
-    gated_fake!(fake_menu_base_dtor, ssx3_ee::s09::f_002caa80__generated);
+    gated_fake!(
+        fake_menu_item_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    gated_fake!(
+        fake_menu_base_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();

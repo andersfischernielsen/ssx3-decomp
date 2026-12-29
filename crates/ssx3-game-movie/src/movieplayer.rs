@@ -4177,48 +4177,52 @@ mod tests {
     gated!(
         fake_end_operation,
         END_OPERATION,
-        ssx3_ee::s06::f_0023ea30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_end_progress,
         END_PROGRESS,
-        ssx3_ee::s06::f_00241180__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_on_done,
         ON_OPERATION_DONE,
-        ssx3_ee::s06::f_0023ea90__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_scanned,
         ON_CARD_SCANNED,
-        ssx3_ee::s06::f_00241fd0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_return_slot,
         RETURN_TO_SLOT_STATE,
-        ssx3_ee::s06::f_00242050__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    gated!(fake_set_slot, SET_SLOT, ssx3_ee::s06::f_0023fb18__generated);
+    gated!(
+        fake_set_slot,
+        SET_SLOT,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated!(
         fake_refresh_slot,
         REFRESH_SLOT,
-        ssx3_ee::s06::f_0023fae0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_update_mode1,
         UPDATE_MODE1,
-        ssx3_ee::s06::f_0023d660__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_card_create,
         PS2_MEMCARD_CREATE,
-        ssx3_ee::s08::f_002c22c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_card_destroy,
         PS2_MEMCARD_DESTROY,
-        ssx3_ee::s08::f_002c2300__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `UpdateStates`, counting its calls.
@@ -4511,11 +4515,15 @@ mod tests {
 
     // --- List 2. -------------------------------------------------------------------------------
 
-    gated!(fake_set_mode, SET_MODE, ssx3_ee::s06::f_0023d570__generated);
+    gated!(
+        fake_set_mode,
+        SET_MODE,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated!(
         fake_request_card_info,
         REQUEST_CARD_INFO,
-        ssx3_ee::s06::f_0023fb20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The fakes of the callees of this list (`SetMode`, `RequestCardInfo`), hooked once.
@@ -5009,67 +5017,67 @@ mod tests {
     gated!(
         fake_be_instance,
         BE_GET_INSTANCE,
-        ssx3_ee::s01::f_0014dc80__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_be_interface,
         BE_GET_INTERFACE,
-        ssx3_ee::s01::f_0014dd58__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_build_system_save,
         BE_BUILD_SYSTEM_SAVE,
-        ssx3_ee::s01::f_00152758__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_system_save_size,
         BE_SYSTEM_SAVE_SIZE,
-        ssx3_ee::s01::f_00152948__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_ustr_from_ascii,
         USTR_FROM_ASCII,
-        ssx3_ee::s08::f_002c2540__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_ustr_sprintf,
         USTR_SPRINTF,
-        ssx3_ee::s08::f_002c26d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_get_save_type_tag,
         GET_SAVE_TYPE_TAG,
-        ssx3_ee::s06::f_00241d40__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_get_product_code,
         GET_PRODUCT_CODE,
-        ssx3_ee::s06::f_00241aa0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_write_save_by_name_w,
         WRITE_SAVE_BY_NAME_W,
-        ssx3_ee::s06::f_00241000__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_read_card_status,
         READ_CARD_STATUS,
-        ssx3_ee::s06::f_00241b20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_operator_delete,
         OPERATOR_DELETE,
-        ssx3_ee::s10::f_00317e50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mem_alloc_named,
         MEM_ALLOC_NAMED,
-        ssx3_ee::s10::f_00317d70__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mc_manager_ctor,
         MC_MANAGER_CTOR,
-        ssx3_ee::s06::f_00242288__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     /// Not zero: [`fake_qsort`] runs the game's own sort.
     const REAL_SORT: u32 = DATA + 0x5900;
@@ -5091,12 +5099,12 @@ mod tests {
     gated!(
         fake_build_occluder_planes,
         BUILD_OCCLUDER_PLANES,
-        ssx3_ee::s06::f_002429b0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_upload_occluder,
         UPLOAD_OCCLUDER,
-        ssx3_ee::s05::f_00229f88__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The fakes of the callees of this list, hooked once.
@@ -5718,48 +5726,48 @@ mod tests {
     gated!(
         fake_be_profile_size,
         BE_PROFILE_SAVE_SIZE,
-        ssx3_ee::s01::f_00152ba8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_be_player_name,
         BE_NEW_PLAYER_NAME,
-        ssx3_ee::s01::f_00147170__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_ustr_copy,
         USTR_COPY,
-        ssx3_ee::s08::f_002c2508__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_hash,
         GET_HASH_VALUE_32,
-        ssx3_ee::s10::f_00317670__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_next_slot,
         NEXT_SLOT,
-        ssx3_ee::s06::f_00241400__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_prev_slot,
         PREV_SLOT,
-        ssx3_ee::s06::f_00241540__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_read_dir_info,
         READ_DIR_INFO,
-        ssx3_ee::s06::f_002420c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_format_save_desc,
         FORMAT_SAVE_DESC,
-        ssx3_ee::s06::f_0023cc78__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The state handlers the switch calls, all faked (each answers from its call index).
     macro_rules! handler_fakes {
         ($(($addr:literal, $slot:ident, $gen:ident, $fake:ident)),* $(,)?) => {
-            $( gated!($fake, $addr, ssx3_ee::s06::$gen); )*
+            $( gated!($fake, $addr, ssx3_game_base::difftest::fakes::deleted_body); )*
             fn arm_handlers() {
                 $( hook(ssx3_game_base::ports::named(stringify!(ssx3_ee::s06::$slot)), $fake, prev_cell($fake)); )*
             }
@@ -6245,41 +6253,45 @@ mod tests {
 
     // --- List 6. -------------------------------------------------------------------------------
 
-    gated!(fake_reset, RESET, ssx3_ee::s06::f_0023fb58__generated);
+    gated!(
+        fake_reset,
+        RESET,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     gated!(
         fake_poll,
         POLL_CARD_STATUS,
-        ssx3_ee::s06::f_00241cd8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_no_card,
         SET_STATE_NO_CARD,
-        ssx3_ee::s06::f_0023eb50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_cur_dir,
         READ_CURRENT_DIR_INFO,
-        ssx3_ee::s06::f_00241fb0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_finish_load,
         FINISH_LOAD,
-        ssx3_ee::s06::f_00241240__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_ustr_len,
         USTR_LENGTH,
-        ssx3_ee::s08::f_002c24d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_set_1e,
         CARD_SET_STATE_1E,
-        ssx3_ee::s06::f_0023ca70__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_clamp,
         CLAMP_FILE_INDEX,
-        ssx3_ee::s06::f_002410d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// The fakes of the callees of this list, hooked once.

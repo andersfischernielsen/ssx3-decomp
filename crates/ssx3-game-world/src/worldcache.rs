@@ -1423,82 +1423,82 @@ mod tests {
     fake_simple!(
         fake_world_block_pool_init,
         CFG_WORLD_BLOCK_POOL_INIT,
-        ssx3_ee::s13::f_003a7598__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_block_pool_dtor,
         CFG_WORLD_BLOCK_POOL_DTOR,
-        ssx3_ee::s13::f_003a76c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_section_allocator_ctor,
         CFG_SECTION_ALLOCATOR_CTOR,
-        ssx3_ee::s13::f_003a77b0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_section_allocator_dtor,
         CFG_SECTION_ALLOCATOR_DTOR,
-        ssx3_ee::s13::f_003a77d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_section_allocator_free_all,
         CFG_SECTION_ALLOCATOR_FREE_ALL,
-        ssx3_ee::s13::f_003a7818__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_memman_create_section_allocator,
         CFG_WORLD_MEMMAN_CREATE,
-        ssx3_ee::s13::f_003a7b18__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_hull_page_dtor,
         CFG_HULL_PAGE_DTOR,
-        ssx3_ee::s13::f_003a7c30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_section_table_ctor,
         CFG_SECTION_TABLE_CTOR,
-        ssx3_ee::s13::f_003a7c88__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_free,
         CFG_WORLD_CACHE_FREE,
-        ssx3_ee::s13::f_003a7e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_stream_man_dtor,
         CFG_STREAM_MAN_DTOR,
-        ssx3_ee::s13::f_003a6e20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_release_resource,
         CFG_RELEASE_RESOURCE,
-        ssx3_ee::s13::f_003a8e20__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_streamer_dtor,
         CFG_STREAMER_DTOR,
-        ssx3_ee::s13::f_003a8fb8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_streamer_get_hull_count,
         CFG_GET_HULL_COUNT,
-        ssx3_ee::s13::f_003a9ab0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_streamer_set_view,
         CFG_SET_VIEW,
-        ssx3_ee::s13::f_003a9658__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_expire_hull,
         CFG_EXPIRE_HULL,
-        ssx3_ee::s13::f_003a84c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_simple!(
         fake_world_cache_streamer_release_node_hulls,
         CFG_RELEASE_NODE_HULLS,
-        ssx3_ee::s13::f_003a9558__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {

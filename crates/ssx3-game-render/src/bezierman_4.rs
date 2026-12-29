@@ -1035,18 +1035,18 @@ mod tests {
         c.bus.write32(out_cos, COSES[idx] ^ mantissa);
     }
 
-    gated_fake!(fake_update_view, UPDATE_VIEW_MATRICES, ssx3_ee::s12::OVERRIDE_0037D968, ssx3_ee::s12::f_0037d968__generated;);
-    gated_fake!(fake_mark_used, MARK_USED, ssx3_ee::s12::OVERRIDE_00374A88, ssx3_ee::s12::f_00374a88__generated;);
-    gated_fake!(fake_mark_used_mixed, MARK_USED_MIXED, ssx3_ee::s12::OVERRIDE_00374AE0, ssx3_ee::s12::f_00374ae0__generated;);
-    gated_fake!(fake_release_unused, RELEASE_UNUSED, ssx3_ee::s12::OVERRIDE_00374B38, ssx3_ee::s12::f_00374b38__generated;);
-    gated_fake!(fake_defer_find, DEFER_FIND, ssx3_ee::s13::OVERRIDE_00394ED0, ssx3_ee::s13::f_00394ed0__generated;);
-    gated_fake!(fake_defer_find1, DEFER_FIND1, ssx3_ee::s13::OVERRIDE_00395000, ssx3_ee::s13::f_00395000__generated;);
-    gated_fake!(fake_cache_patch, CACHE_PATCH, ssx3_ee::s12::OVERRIDE_003747A0, ssx3_ee::s12::f_003747a0__generated;);
-    gated_fake!(fake_emit_type1, EMIT_PATCH_TYPE1, ssx3_ee::s12::OVERRIDE_0038CA70, ssx3_ee::s12::f_0038ca70__generated;);
-    gated_fake!(fake_emit_type2, EMIT_PATCH_TYPE2, ssx3_ee::s12::OVERRIDE_0038CE20, ssx3_ee::s12::f_0038ce20__generated;);
-    gated_fake!(fake_compute_sort, COMPUTE_SORT_KEY, ssx3_ee::s12::OVERRIDE_00364240, ssx3_ee::s12::f_00364240__generated;);
-    gated_fake!(fake_append_packet, APPEND_PACKET, ssx3_ee::s12::OVERRIDE_00362978, ssx3_ee::s12::f_00362978__generated;);
-    gated_fake!(fake_render_patch_fx, RENDER_PATCH_FX, ssx3_ee::s12::OVERRIDE_0038D968, ssx3_ee::s12::f_0038d968__generated;);
+    gated_fake!(fake_update_view, UPDATE_VIEW_MATRICES, ssx3_ee::s12::OVERRIDE_0037D968, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_mark_used, MARK_USED, ssx3_ee::s12::OVERRIDE_00374A88, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_mark_used_mixed, MARK_USED_MIXED, ssx3_ee::s12::OVERRIDE_00374AE0, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_release_unused, RELEASE_UNUSED, ssx3_ee::s12::OVERRIDE_00374B38, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_defer_find, DEFER_FIND, ssx3_ee::s13::OVERRIDE_00394ED0, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_defer_find1, DEFER_FIND1, ssx3_ee::s13::OVERRIDE_00395000, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_cache_patch, CACHE_PATCH, ssx3_ee::s12::OVERRIDE_003747A0, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_emit_type1, EMIT_PATCH_TYPE1, ssx3_ee::s12::OVERRIDE_0038CA70, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_emit_type2, EMIT_PATCH_TYPE2, ssx3_ee::s12::OVERRIDE_0038CE20, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_compute_sort, COMPUTE_SORT_KEY, ssx3_ee::s12::OVERRIDE_00364240, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_append_packet, APPEND_PACKET, ssx3_ee::s12::OVERRIDE_00362978, ssx3_game_base::difftest::fakes::deleted_body;);
+    gated_fake!(fake_render_patch_fx, RENDER_PATCH_FX, ssx3_ee::s12::OVERRIDE_0038D968, ssx3_game_base::difftest::fakes::deleted_body;);
 
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();

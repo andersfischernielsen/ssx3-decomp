@@ -612,18 +612,30 @@ mod tests {
         };
     }
 
-    gated_fake!(fake_free, ssx3_ee::s10::f_0031d790__generated, |c| {
-        let this = c.g[A0][0] as u32;
-        let value = c.bus.read32(CFG_FREE_MUT);
-        c.bus.write32(this, value);
-        c.g[V0][0] = c.bus.read64(CFG_RET);
-    });
-    gated_fake!(fake_new, ssx3_ee::s10::f_00317e30__generated, |c| {
-        c.g[V0][0] = c.bus.read64(CFG_RET);
-    });
-    gated_fake!(fake_pool_alloc, ssx3_ee::s10::f_00319e48__generated, |c| {
-        c.g[V0][0] = c.bus.read64(CFG_RET);
-    });
+    gated_fake!(
+        fake_free,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let this = c.g[A0][0] as u32;
+            let value = c.bus.read32(CFG_FREE_MUT);
+            c.bus.write32(this, value);
+            c.g[V0][0] = c.bus.read64(CFG_RET);
+        }
+    );
+    gated_fake!(
+        fake_new,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            c.g[V0][0] = c.bus.read64(CFG_RET);
+        }
+    );
+    gated_fake!(
+        fake_pool_alloc,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            c.g[V0][0] = c.bus.read64(CFG_RET);
+        }
+    );
 
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();

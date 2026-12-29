@@ -782,53 +782,73 @@ mod tests {
     }
 
     // strlen: empty or not by the first byte.
-    gated!(fake_strlen, ssx3_ee::s15::f_00416810__generated, |c| {
-        let first = c.bus.read8(c.g[A0][0] as u32);
-        answer(c, (first != 0) as u64);
-    });
+    gated!(
+        fake_strlen,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let first = c.bus.read8(c.g[A0][0] as u32);
+            answer(c, (first != 0) as u64);
+        }
+    );
 
     // GetHashValue32: a salted mix of the string address.
-    gated!(fake_hash, ssx3_ee::s10::f_00317670__generated, |c| {
-        let salt = c.bus.read32(SALT) as u64;
-        let h = fakes::mix(c.g[A0][0] ^ (salt << 32)) & 0xffff_ffff;
-        answer(c, h);
-    });
+    gated!(
+        fake_hash,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let salt = c.bus.read32(SALT) as u64;
+            let h = fakes::mix(c.g[A0][0] ^ (salt << 32)) & 0xffff_ffff;
+            answer(c, h);
+        }
+    );
 
     // cUIScreen_GetFrameByLabel: "no frame" (0xffff) or a frame number from the hash.
-    gated!(fake_get_frame, ssx3_ee::s13::f_0039c778__generated, |c| {
-        let h = c.g[A1][0];
-        answer(c, if h & 1 == 0 { 0xffff } else { h & 0x7fff });
-    });
+    gated!(
+        fake_get_frame,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let h = c.g[A1][0];
+            answer(c, if h & 1 == 0 { 0xffff } else { h & 0x7fff });
+        }
+    );
 
     gated!(
         fake_parts_visible,
-        ssx3_ee::s13::f_0039de68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             answer(c, 0);
         }
     );
 
     // The legacy virtual size getter: writes the next fixture size record to `a1`.
-    gated!(fake_get_size, ssx3_ee::s13::f_0039fe00__generated, |c| {
-        let n = c.bus.read32(SIZE_CNT);
-        c.bus.write32(SIZE_CNT, n + 1);
-        let out = c.g[A1][0] as u32;
-        for i in 0..4u32 {
-            let w = c.bus.read32(SIZE_REC + 0x10 * (n % 4) + 4 * i);
-            c.bus.write32(out + 4 * i, w);
+    gated!(
+        fake_get_size,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let n = c.bus.read32(SIZE_CNT);
+            c.bus.write32(SIZE_CNT, n + 1);
+            let out = c.g[A1][0] as u32;
+            for i in 0..4u32 {
+                let w = c.bus.read32(SIZE_REC + 0x10 * (n % 4) + 4 * i);
+                c.bus.write32(out + 4 * i, w);
+            }
+            answer(c, 0);
         }
-        answer(c, 0);
-    });
+    );
 
     // The virtual size setter: copies the 16 bytes it was lent to the fixture.
-    gated!(fake_set_size, ssx3_ee::s13::f_003a0000__generated, |c| {
-        let src = c.g[A1][0] as u32;
-        for i in 0..4u32 {
-            let w = c.bus.read32(src + 4 * i);
-            c.bus.write32(SET_OUT + 4 * i, w);
+    gated!(
+        fake_set_size,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let src = c.g[A1][0] as u32;
+            for i in 0..4u32 {
+                let w = c.bus.read32(src + 4 * i);
+                c.bus.write32(SET_OUT + 4 * i, w);
+            }
+            answer(c, 0);
         }
-        answer(c, 0);
-    });
+    );
 
     /// The two state queries of the slider input object answer from the fixture words.
     fn handle_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {

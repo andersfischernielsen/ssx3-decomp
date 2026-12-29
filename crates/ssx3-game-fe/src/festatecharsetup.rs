@@ -524,7 +524,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, GAME_GP, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -653,47 +652,47 @@ mod tests {
 
     fake_callees! {
         base_update_f, PREV_BASE_UPDATE, ee::s13::OVERRIDE_0039E510,
-        ee::s13::f_0039e510__generated, BASE_UPDATE, 1, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, BASE_UPDATE, 1, |c, args, n| {
             c.bus.write32(SELF + 0x24, args[0] as u32);
         };
         preview_update_f, PREV_PREVIEW_UPDATE, ee::s02::OVERRIDE_00182EC0,
-        ee::s02::f_00182ec0__generated, UPDATE_PREVIEW, 1, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, UPDATE_PREVIEW, 1, |c, args, n| {
             snapshot(c, n, 0x10, args[0] as u32 + PREVIEW_FIRST_FRAME, 2);
         };
         active_f, PREV_ACTIVE, ee::s02::OVERRIDE_001831D0,
-        ee::s02::f_001831d0__generated, SET_PREVIEW_ACTIVE, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, SET_PREVIEW_ACTIVE, 2, |c, args, n| {
             c.bus.write32(args[0] as u32 + PREVIEW_ACTIVE, args[1] as u32);
             c.bus.write32(args[0] as u32 + PREVIEW_FIRST_FRAME, 0xfeed);
         };
         base_ctor_f, PREV_BASE_CTOR, ee::s02::OVERRIDE_001828C0,
-        ee::s02::f_001828c0__generated, CHAR_SETUP_CTOR, 3, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, CHAR_SETUP_CTOR, 3, |c, args, n| {
             let engine = if mutating(c) { ENGINE2 } else { args[1] as u32 };
             c.bus.write32(args[0] as u32 + STATE_ENGINE, engine);
             c.bus.write32(args[0] as u32 + PREVIEW_ACTIVE, 0xface);
             c.g[V0][0] = args[0];
         };
         pad_f, PREV_PAD, ee::s03::OVERRIDE_001A1CD0,
-        ee::s03::f_001a1cd0__generated, GET_PAD_MASK, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, GET_PAD_MASK, 2, |c, args, n| {
             c.g[V0][0] = fakes::mix(args[0] ^ args[1]) & 0xffff;
         };
         dtor_f, PREV_DTOR, ee::s13::OVERRIDE_0039E390,
-        ee::s13::f_0039e390__generated, BASE_DTOR, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, BASE_DTOR, 2, |c, args, n| {
             snapshot(c, n, 0x10, args[0] as u32 + STATE_VTABLE, 1);
         };
         rider_f, PREV_RIDER, ee::s03::OVERRIDE_001A0548,
-        ee::s03::f_001a0548__generated, GET_PREVIEW, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, GET_PREVIEW, 2, |c, args, n| {
             let s = seed(c);
             c.g[V0][0] = wide(s, RIDER);
         };
         visible_f, PREV_VISIBLE, ee::s03::OVERRIDE_0019E538,
-        ee::s03::f_0019e538__generated, SET_VISIBLE, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, SET_VISIBLE, 2, |c, args, n| {
             if mutating(c) {
                 c.bus.write32(SELF + PREVIEW_ACTIVE, 0x4567);
                 c.bus.write32(SELF + PREVIEW_FIRST_FRAME, 0x89ab);
             }
         };
         apply_transform_f, PREV_APPLY_TRANSFORM, ee::s03::OVERRIDE_0019F2D0,
-        ee::s03::f_0019f2d0__generated, APPLY_TRANSFORM, 1, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, APPLY_TRANSFORM, 1, |c, args, n| {
             let index = c.bus.read32(TRANSFORM_CALLS);
             assert!(index < 2);
             c.bus.write32(TRANSFORM_CALLS, index + 1);
@@ -712,20 +711,20 @@ mod tests {
             }
         };
         reset_animation_f, PREV_RESET_ANIMATION, ee::s10::OVERRIDE_00311A50,
-        ee::s10::f_00311a50__generated, RESET_ANIMATION, 1, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, RESET_ANIMATION, 1, |c, args, n| {
             c.bus.write32(RIDER + RIDER_ANIMATION, ANIMATION);
         };
         play_animation_f, PREV_PLAY_ANIMATION, ee::s10::OVERRIDE_003128E8,
-        ee::s10::f_003128e8__generated, PLAY_ANIMATION, 3, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, PLAY_ANIMATION, 3, |c, args, n| {
             c.bus.write32(RIDER + RIDER_ANIMATION_PENDING, 0x3456);
         };
         speak_f, PREV_SPEAK, ee::s03::OVERRIDE_001A0358,
-        ee::s03::f_001a0358__generated, PREVIEW_SPEAK, 1, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, PREVIEW_SPEAK, 1, |c, args, n| {
             snapshot(c, n, 0x10, SELF + PREVIEW_FIRST_FRAME, 1);
             snapshot(c, n, 0x14, RIDER + RIDER_ANIMATION_PENDING, 1);
         };
         hash_f, PREV_HASH, ee::s10::OVERRIDE_00317670,
-        ee::s10::f_00317670__generated, HASH, 1, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, HASH, 1, |c, args, n| {
             let s = seed(c);
             c.g[V0][0] = wide(s, args[0] as u32 ^ 0x1234_5678);
             if mutating(c) {
@@ -733,28 +732,28 @@ mod tests {
             }
         };
         create_screen_f, PREV_CREATE_SCREEN, ee::s13::OVERRIDE_00397CC0,
-        ee::s13::f_00397cc0__generated, CREATE_SCREEN, 4, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, CREATE_SCREEN, 4, |c, args, n| {
             let s = seed(c);
             c.g[V0][0] = if s % 4 == 0 { 0 } else { wide(s, SCREEN) };
         };
         start_screen_f, PREV_START_SCREEN, ee::s13::OVERRIDE_0039C870,
-        ee::s13::f_0039c870__generated, START_SCREEN, 3, |c, args, n| {};
+        ssx3_game_base::difftest::fakes::deleted_body, START_SCREEN, 3, |c, args, n| {};
         init_preview_f, PREV_INIT_PREVIEW, ee::s02::OVERRIDE_00182DB8,
-        ee::s02::f_00182db8__generated, INIT_PREVIEW, 1, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, INIT_PREVIEW, 1, |c, args, n| {
             c.bus.write32(SELF + STATE_SCREEN, SCREEN2);
         };
         library_f, PREV_LIBRARY, ee::s01::OVERRIDE_0014DC80,
-        ee::s01::f_0014dc80__generated, GET_LIBRARY, 0, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, GET_LIBRARY, 0, |c, args, n| {
             let s = seed(c);
             c.g[V0][0] = wide(s, LIBRARY);
         };
         interface_f, PREV_INTERFACE, ee::s01::OVERRIDE_0014DD58,
-        ee::s01::f_0014dd58__generated, GET_INTERFACE, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, GET_INTERFACE, 2, |c, args, n| {
             let s = seed(c);
             c.g[V0][0] = wide(s, if args[1] == 1 { INTERFACE } else { OTHER_INTERFACE });
         };
         character_f, PREV_CHARACTER, ee::s01::OVERRIDE_00147488,
-        ee::s01::f_00147488__generated, GET_CHARACTER, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, GET_CHARACTER, 2, |c, args, n| {
             let s = seed(c);
             c.g[V0][0] = wide(s, [0, 7, 0x80, 0xff][s as usize % 4]);
             if mutating(c) {
@@ -762,29 +761,29 @@ mod tests {
             }
         };
         interface_reset_f, PREV_INTERFACE_RESET, ee::s01::OVERRIDE_00145B20,
-        ee::s01::f_00145b20__generated, RESET_INTERFACE, 1, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, RESET_INTERFACE, 1, |c, args, n| {
             if mutating(c) {
                 c.bus.write32(APP + APP_FRONT_END, MANAGER2);
             }
         };
         hide_preview_f, PREV_HIDE_PREVIEW, ee::s03::OVERRIDE_001A0570,
-        ee::s03::f_001a0570__generated, HIDE_PREVIEW, 3, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, HIDE_PREVIEW, 3, |c, args, n| {
             if mutating(c) {
                 c.bus.write32(APP + APP_FRONT_END, MANAGER);
                 c.bus.write8(SELF + STATE_PLAYER, 1);
             }
         };
         request_character_f, PREV_REQUEST_CHARACTER, ee::s03::OVERRIDE_001A0508,
-        ee::s03::f_001a0508__generated, REQUEST_CHARACTER, 4, |c, args, n| {};
+        ssx3_game_base::difftest::fakes::deleted_body, REQUEST_CHARACTER, 4, |c, args, n| {};
         audio_f, PREV_AUDIO, ee::s07::OVERRIDE_0028B180,
-        ee::s07::f_0028b180__generated, GET_AUDIO, 0, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, GET_AUDIO, 0, |c, args, n| {
             let s = seed(c);
             c.g[V0][0] = wide(s, AUDIO);
         };
         audio_mode_f, PREV_AUDIO_MODE, ee::s07::OVERRIDE_0028F140,
-        ee::s07::f_0028f140__generated, SET_AUDIO_MODE, 2, |c, args, n| {};
+        ssx3_game_base::difftest::fakes::deleted_body, SET_AUDIO_MODE, 2, |c, args, n| {};
         widget_f, PREV_WIDGET, ee::s13::OVERRIDE_0039D860,
-        ee::s13::f_0039d860__generated, FIND_WIDGET, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, FIND_WIDGET, 2, |c, args, n| {
             let name = args[1] as u32 ^ 0x1234_5678;
             let index = if name == TITLE_NAME {
                 0
@@ -804,29 +803,29 @@ mod tests {
             }
         };
         unicode_f, PREV_UNICODE, ee::s13::OVERRIDE_003A1000,
-        ee::s13::f_003a1000__generated, SET_UNICODE, 2, |c, args, n| {};
+        ssx3_game_base::difftest::fakes::deleted_body, SET_UNICODE, 2, |c, args, n| {};
         widget_visible_f, PREV_WIDGET_VISIBLE, ee::s13::OVERRIDE_003A4A88,
-        ee::s13::f_003a4a88__generated, WIDGET_VISIBLE, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, WIDGET_VISIBLE, 2, |c, args, n| {
             if mutating(c) {
                 c.bus.write32(WIDGETS + 0x500 + WIDGET_VTABLE, WIDGET_TABLE2);
             }
         };
         widget_enabled_f, PREV_WIDGET_ENABLED, ee::s13::OVERRIDE_003A4A68,
-        ee::s13::f_003a4a68__generated, WIDGET_ENABLED, 2, |c, args, n| {};
+        ssx3_game_base::difftest::fakes::deleted_body, WIDGET_ENABLED, 2, |c, args, n| {};
         shutdown_f, PREV_SHUTDOWN, ee::s13::OVERRIDE_0039E4A0,
-        ee::s13::f_0039e4a0__generated, BASE_SHUTDOWN, 1, |c, args, n| {};
+        ssx3_game_base::difftest::fakes::deleted_body, BASE_SHUTDOWN, 1, |c, args, n| {};
         next_f, PREV_NEXT, ee::s03::OVERRIDE_001A0830,
-        ee::s03::f_001a0830__generated, FACTORY_NEXT, 4, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, FACTORY_NEXT, 4, |c, args, n| {
             factory_result(c);
         };
         previous_f, PREV_PREVIOUS, ee::s03::OVERRIDE_001A16C0,
-        ee::s03::f_001a16c0__generated, FACTORY_PREVIOUS, 4, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, FACTORY_PREVIOUS, 4, |c, args, n| {
             factory_result(c);
         };
         switch_f, PREV_SWITCH, ee::s13::OVERRIDE_0039F400,
-        ee::s13::f_0039f400__generated, SWITCH_STATE, 2, |c, args, n| {};
+        ssx3_game_base::difftest::fakes::deleted_body, SWITCH_STATE, 2, |c, args, n| {};
         alloc_f, PREV_ALLOC, ee::s10::OVERRIDE_00317D70,
-        ee::s10::f_00317d70__generated, ALLOC, 4, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, ALLOC, 4, |c, args, n| {
             let s = seed(c);
             c.g[V0][0] = if s / 12 % 2 == 0 { 0 } else { wide(s, OPTIONS) };
             if mutating(c) {
@@ -834,7 +833,7 @@ mod tests {
             }
         };
         options_ctor_f, PREV_OPTIONS_CTOR, ee::s02::OVERRIDE_001887A0,
-        ee::s02::f_001887a0__generated, OPTIONS_CTOR, 3, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, OPTIONS_CTOR, 3, |c, args, n| {
             let s = seed(c);
             c.g[V0][0] = wide(s, OPTIONS);
             c.bus.write32(OPTIONS + STATE_FLAGS, fakes::mix(s as u64) as u32);
@@ -843,35 +842,35 @@ mod tests {
             }
         };
         push_f, PREV_PUSH, ee::s13::OVERRIDE_0039F320,
-        ee::s13::f_0039f320__generated, PUSH_OPTIONS, 4, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, PUSH_OPTIONS, 4, |c, args, n| {
             snapshot(c, n, 0x10, OPTIONS + STATE_FLAGS, 1);
         };
         character_name_f, PREV_CHARACTER_NAME, ee::s01::OVERRIDE_0014EEC8,
-        ee::s01::f_0014eec8__generated, GET_CHARACTER_NAME, 3, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, GET_CHARACTER_NAME, 3, |c, args, n| {
             let s = seed(c);
             c.g[V0][0] = wide(s, NAME);
         };
         ascii_f, PREV_ASCII, ee::s13::OVERRIDE_003A0C50,
-        ee::s13::f_003a0c50__generated, SET_ASCII, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, SET_ASCII, 2, |c, args, n| {
             if mutating(c) {
                 c.bus.write32(APP + APP_FRONT_END, MANAGER2);
             }
         };
         camera_ctor_f, PREV_CAMERA_CTOR, ee::s02::OVERRIDE_00176D68,
-        ee::s02::f_00176d68__generated, CAMERA_ALGORITHM_CTOR, 1, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, CAMERA_ALGORITHM_CTOR, 1, |c, args, n| {
             for offset in (0..0x390).step_by(4) {
                 c.bus.write32(args[0] as u32 + offset, 0);
             }
         };
         camera_angles_f, PREV_CAMERA_ANGLES, ee::s02::OVERRIDE_00166640,
-        ee::s02::f_00166640__generated, CAMERA_COMPUTE_ANGLES, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, CAMERA_COMPUTE_ANGLES, 2, |c, args, n| {
             snapshot(c, n, 0x10, field(args[0], ALGORITHM_LOOK), 4);
             snapshot(c, n, 0x20, field(args[0], ALGORITHM_POSITION), 4);
         };
         camera_build_f, PREV_CAMERA_BUILD, ee::s02::OVERRIDE_00166F90,
-        ee::s02::f_00166f90__generated, CAMERA_BUILD_VIEW, 1, |c, args, n| {};
+        ssx3_game_base::difftest::fakes::deleted_body, CAMERA_BUILD_VIEW, 1, |c, args, n| {};
         camera_get_view_f, PREV_CAMERA_GET_VIEW, ee::s02::OVERRIDE_001673A0,
-        ee::s02::f_001673a0__generated, CAMERA_GET_VIEW, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, CAMERA_GET_VIEW, 2, |c, args, n| {
             let s = seed(c);
             let rotation = [
                 ((s % 3) as f32 * 0.125).to_bits(),
@@ -886,7 +885,7 @@ mod tests {
             }
         };
         camera_dtor_f, PREV_CAMERA_DTOR, ee::s02::OVERRIDE_00176DA8,
-        ee::s02::f_00176da8__generated, CAMERA_ALGORITHM_DTOR, 2, |c, args, n| {
+        ssx3_game_base::difftest::fakes::deleted_body, CAMERA_ALGORITHM_DTOR, 2, |c, args, n| {
             if mutating(c) {
                 c.bus.write32(APP + APP_FRONT_END, MANAGER);
                 c.bus.write32(GAME_GP.wrapping_add(PREVIEW_FOV as u32), 0x3f10_0000);
@@ -917,15 +916,23 @@ mod tests {
     compose_old!(
         transform_old,
         PREV_TRANSFORM,
-        ee::s03::f_0019f3e8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     compose_old!(
         board_transform_old,
         PREV_BOARD_TRANSFORM,
-        ee::s03::f_0019f548__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
-    compose_old!(sin_cos_old, PREV_SIN_COS, ee::s10::f_0031be50__generated);
-    compose_old!(camera_old, PREV_CAMERA, ee::s01::f_0015e050__generated);
+    compose_old!(
+        sin_cos_old,
+        PREV_SIN_COS,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    compose_old!(
+        camera_old,
+        PREV_CAMERA,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn preview_internal_call(_c: &mut Cpu, record: &[u64; 7]) -> fakes::Map {
         // Compose real old setters, trigonometry and camera snap. Only their now-internal

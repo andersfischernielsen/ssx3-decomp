@@ -4410,7 +4410,7 @@ pub mod harness {
                     }
                     // `UStr_Sprintf`, which the typed side does natively.
                     if $target == 0x002c_26d0 {
-                        return fakes::fold(c, ssx3_ee::$shard::$generated);
+                        return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
                     }
                     gated(c, $target, $ordinal);
                 }
@@ -5466,7 +5466,7 @@ mod t1 {
     /// owned-result core, so the same callees run inside it.
     fn real_show_net_error_popup(c: &mut Cpu) {
         if c.bus.read32(HANDLE_GATE) == MAGIC {
-            ssx3_ee::s03::f_001a9cc0__generated(c)
+            ssx3_game_base::difftest::fakes::deleted_body(c)
         } else {
             fakes::fall_back(c, fakes::prev_cell(real_show_net_error_popup))
         }
@@ -8027,28 +8027,28 @@ mod t5 {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
             return fakes::fall_back(c, &PREV_TERMS_STRLEN);
         }
-        ssx3_ee::s15::f_00416810__generated(c)
+        ssx3_game_base::difftest::fakes::deleted_body(c)
     }
 
     fn terms_copy(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
             return fakes::fall_back(c, &PREV_TERMS_COPY);
         }
-        ssx3_ee::s15::f_004166f4__generated(c)
+        ssx3_game_base::difftest::fakes::deleted_body(c)
     }
 
     fn terms_hash(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
             return fakes::fall_back(c, &PREV_TERMS_HASH);
         }
-        fakes::fold(c, ssx3_ee::s10::f_00317670__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn terms_sprintf(c: &mut Cpu) {
         if c.bus.read32(TERMS_GATE) != TERMS_MAGIC {
             return fakes::fall_back(c, &PREV_TERMS_SPRINTF);
         }
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn terms_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
@@ -8483,7 +8483,7 @@ mod t6 {
     /// `SND_SpuMemGetFree` for real on the old side while [`REAL_GATE`] holds the magic.
     fn real_get_free(c: &mut Cpu) {
         if c.bus.read32(REAL_GATE) == MAGIC {
-            ssx3_ee::s13::f_003b5b68__generated(c)
+            ssx3_game_base::difftest::fakes::deleted_body(c)
         } else {
             fakes::fall_back(c, fakes::prev_cell(real_get_free))
         }

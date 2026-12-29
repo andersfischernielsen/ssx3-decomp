@@ -55,7 +55,6 @@ const HOST_READ_SERVICE: u32 = 0x003e_33b0;
 /// `EAFile_CompleteRequest(ok)`, through its slot (so the read log sees it).
 const CALL_COMPLETE_REQUEST: Callee = Callee {
     addr: COMPLETE_REQUEST,
-    f: ssx3_ee::s14::f_003de420,
 };
 /// Where `EAFile_PlatformRead` returns from its `EAFile_CdRead` call: the
 /// native read's completion call returns to the same address.

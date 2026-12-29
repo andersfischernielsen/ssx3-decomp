@@ -692,7 +692,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1052,21 +1051,21 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_memset));
         }
-        fakes::fold(c, ssx3_ee::s15::f_00416210__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn fake_t4_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_t4_block));
         }
-        fakes::fold(c, ssx3_ee::s12::f_0038f820__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn fake_t8_block(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_t8_block));
         }
-        fakes::fold(c, ssx3_ee::s12::f_0038f930__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     fn install_page_fakes() {

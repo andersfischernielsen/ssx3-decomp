@@ -4039,13 +4039,13 @@ mod tests {
     /// The string-library callees the old body of a text entry runs as their generated bodies.
     fn real_string_body(target: u32) -> Option<fn(&mut Cpu)> {
         Some(match target {
-            0x0031_7fe8 => ssx3_ee::s10::f_00317fe8__generated,
-            0x0031_80b8 => ssx3_ee::s10::f_003180b8__generated,
-            0x0031_8260 => ssx3_ee::s10::f_00318260__generated,
-            0x0031_82d8 => ssx3_ee::s10::f_003182d8__generated,
-            0x0031_8448 => ssx3_ee::s10::f_00318448__generated,
-            0x0031_84e8 => ssx3_ee::s10::f_003184e8__generated,
-            0x0031_8910 => ssx3_ee::s10::f_00318910__generated,
+            0x0031_7fe8 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_80b8 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_8260 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_82d8 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_8448 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_84e8 => ssx3_game_base::difftest::fakes::deleted_body,
+            0x0031_8910 => ssx3_game_base::difftest::fakes::deleted_body,
             _ => return None,
         })
     }
@@ -4088,9 +4088,9 @@ mod tests {
                 c.g[V0][0] = length as u64;
                 c.pc = ra;
             }
-            OPERATOR_NEW_NAMED => ssx3_ee::s10::f_00317e30__generated(c),
-            EA_MEM_FREE => ssx3_ee::s10::f_00317e98__generated(c),
-            MEMCPY => ssx3_ee::s15::f_0041605c__generated(c),
+            OPERATOR_NEW_NAMED => ssx3_game_base::difftest::fakes::deleted_body(c),
+            EA_MEM_FREE => ssx3_game_base::difftest::fakes::deleted_body(c),
+            MEMCPY => ssx3_game_base::difftest::fakes::deleted_body(c),
             // `strlen`'s port (the slot's body before the hook): the text fittings' typed side
             // calls it, and the typed side runs no generated code (replay has none).
             STRLEN => fakes::fall_back(c, fakes::prev_cell(fake_00416810)),
@@ -4107,7 +4107,7 @@ mod tests {
             // `Format` is folded (the typed side formats natively); the other string-library
             // callees run as generated bodies, their entries dropped by the test's map.
             if target == BX_STRING_FORMAT {
-                return fakes::fold(c, ssx3_ee::s10::f_003194a8__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
             if target == BX_STRING_CTOR_CSTR && r32(c, ENTRY_WORD) == 0x0026_0e50 {
                 // Both sides call the same public constructor for the two named errors.
@@ -4120,17 +4120,17 @@ mod tests {
         // The old body of `RefreshMessage` formats the row label with `sprintf`; the typed side
         // formats natively.
         if r32(c, ENTRY_WORD) == 0x001c_2468 && target == SPRINTF {
-            return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         // `OnWidgetCreated` formats each row name privately and hashes it: the old body's
         // `sprintf` and the `StrHash` of that stack text run as the real generated bodies (they
         // take no call index, answer or unwind point; the typed side formats and hashes natively).
         if r32(c, ENTRY_WORD) == 0x001c_2298 {
             if target == SPRINTF {
-                return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
             if target == STR_HASH && private_stack(c.g[A0][0] as u32) {
-                return fakes::fold(c, ssx3_ee::s10::f_00317670__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
         }
         // The validators' popup configuration object is gone from the typed bodies: the old
@@ -4138,29 +4138,29 @@ mod tests {
         // their calls out of the comparison.
         if matches!(r32(c, ENTRY_WORD), 0x001b_9b18 | 0x001b_9d68 | 0x001b_9fa0) {
             if target == POPUP_CONFIRM_CFG_CTOR {
-                return fakes::fold(c, ssx3_ee::s03::f_001c55f8__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
             if target == POPUP_CONFIRM_CFG_DTOR {
-                return fakes::fold(c, ssx3_ee::s03::f_001c5750__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
         }
         // The fitting loop measures natively: the old body's `Font_MeasureText` runs for real
         // (folded) on the planted font.
         if matches!(r32(c, ENTRY_WORD), 0x001b_9950 | 0x001c_2578) && target == FONT_MEASURE_TEXT {
-            return fakes::fold(c, ssx3_ee::s12::f_00391fb0__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         // The default quick message is escaped natively by the typed side.
         if matches!(r32(c, ENTRY_WORD), 0x001c_2740 | 0x001c_2468)
             && target == USTR_TO_ESCAPED_ASCII
         {
-            return fakes::fold(c, ssx3_ee::s14::f_003dcb20__generated);
+            return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         }
         if r32(c, OWN_TEXT) != 0 {
             if target == USTR_SPRINTF {
-                return fakes::fold(c, ssx3_ee::s08::f_002c26d0__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
             if target == USTR_SPRINTF_ASCII_FMT {
-                return fakes::fold(c, ssx3_ee::s08::f_002c2718__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
         }
         let n = r32(c, CALL_COUNT);
@@ -4271,811 +4271,811 @@ mod tests {
         (
             fake_00317e30,
             ssx3_ee::s10::OVERRIDE_00317E30,
-            ssx3_ee::s10::f_00317e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7e30
         ), // operator_new_named
         (
             fake_00317e98,
             ssx3_ee::s10::OVERRIDE_00317E98,
-            ssx3_ee::s10::f_00317e98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7e98
         ), // EA_MemFree
         (
             fake_0041605c,
             ssx3_ee::s15::OVERRIDE_0041605C,
-            ssx3_ee::s15::f_0041605c__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_605c
         ), // memcpy
         (
             fake_00416810,
             ssx3_ee::s15::OVERRIDE_00416810,
-            ssx3_ee::s15::f_00416810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_6810
         ), // strlen
         (
             fake_0014dc80,
             ssx3_ee::s01::OVERRIDE_0014DC80,
-            ssx3_ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_dc80
         ), // BELibrary_GetInstance
         (
             fake_0014dd58,
             ssx3_ee::s01::OVERRIDE_0014DD58,
-            ssx3_ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_dd58
         ), // BELibrary_GetInterface
         (
             fake_0014f678,
             ssx3_ee::s01::OVERRIDE_0014F678,
-            ssx3_ee::s01::f_0014f678__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_f678
         ), // BEOptionInt_GetQuickMessageKey
         (
             fake_0014f6a8,
             ssx3_ee::s01::OVERRIDE_0014F6A8,
-            ssx3_ee::s01::f_0014f6a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_f6a8
         ), // BEOptionInt_GetQuickMessage
         (
             fake_0014f6e8,
             ssx3_ee::s01::OVERRIDE_0014F6E8,
-            ssx3_ee::s01::f_0014f6e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_f6e8
         ), // BEOptionInt_ResetQuickMessage
         (
             fake_0014f758,
             ssx3_ee::s01::OVERRIDE_0014F758,
-            ssx3_ee::s01::f_0014f758__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0014_f758
         ), // BEOptionInt_ResetQuickMessages
         (
             fake_001887a0,
             ssx3_ee::s02::OVERRIDE_001887A0,
-            ssx3_ee::s02::f_001887a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0018_87a0
         ), // cFEStateOptions_ctor
         (
             fake_0018d7f0,
             ssx3_ee::s02::OVERRIDE_0018D7F0,
-            ssx3_ee::s02::f_0018d7f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0018_d7f0
         ), // cFEStateOptionsDeviceSelect_ctor
         (
             fake_001a8500,
             ssx3_ee::s03::OVERRIDE_001A8500,
-            ssx3_ee::s03::f_001a8500__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8500
         ), // NetFEState_ctor
         (
             fake_001a85d0,
             ssx3_ee::s03::OVERRIDE_001A85D0,
-            ssx3_ee::s03::f_001a85d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_85d0
         ), // NetFEState_dtor
         (
             fake_001a8768,
             ssx3_ee::s03::OVERRIDE_001A8768,
-            ssx3_ee::s03::f_001a8768__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8768
         ), // NetFEState_Init
         (
             fake_001a8770,
             ssx3_ee::s03::OVERRIDE_001A8770,
-            ssx3_ee::s03::f_001a8770__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8770
         ), // NetFEState_Update
         (
             fake_001a8918,
             ssx3_ee::s03::OVERRIDE_001A8918,
-            ssx3_ee::s03::f_001a8918__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8918
         ), // NetFEState_OnWidgetAction
         (
             fake_001a8a40,
             ssx3_ee::s03::OVERRIDE_001A8A40,
-            ssx3_ee::s03::f_001a8a40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8a40
         ), // NetFEState_GotoNextState
         (
             fake_001a8e40,
             ssx3_ee::s03::OVERRIDE_001A8E40,
-            ssx3_ee::s03::f_001a8e40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_8e40
         ), // NetFEState_HandleNetEvent
         (
             fake_001a9150,
             ssx3_ee::s03::OVERRIDE_001A9150,
-            ssx3_ee::s03::f_001a9150__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9150
         ), // NetFEState_OpenKeyboardTextId
         (
             fake_001a97b8,
             ssx3_ee::s03::OVERRIDE_001A97B8,
-            ssx3_ee::s03::f_001a97b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_97b8
         ), // NetFEState_OnChildEvent
         (
             fake_001a98b8,
             ssx3_ee::s03::OVERRIDE_001A98B8,
-            ssx3_ee::s03::f_001a98b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_98b8
         ), // NetFEState_MakePasswordMask
         (
             fake_001a9930,
             ssx3_ee::s03::OVERRIDE_001A9930,
-            ssx3_ee::s03::f_001a9930__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9930
         ), // NetFEState_ShowDisconnectedPopup
         (
             fake_001a9a18,
             ssx3_ee::s03::OVERRIDE_001A9A18,
-            ssx3_ee::s03::f_001a9a18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9a18
         ), // NetFEState_FillYesNoList
         (
             fake_001a9b58,
             ssx3_ee::s03::OVERRIDE_001A9B58,
-            ssx3_ee::s03::f_001a9b58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9b58
         ), // NetFEState_OpenMessenger
         (
             fake_001a9bc0,
             ssx3_ee::s03::OVERRIDE_001A9BC0,
-            ssx3_ee::s03::f_001a9bc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9bc0
         ), // NetFEState_ShowPopup
         (
             fake_001a9c50,
             ssx3_ee::s03::OVERRIDE_001A9C50,
-            ssx3_ee::s03::f_001a9c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_9c50
         ), // NetFEState_GetPopup
         (
             fake_001abf70,
             ssx3_ee::s03::OVERRIDE_001ABF70,
-            ssx3_ee::s03::f_001abf70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_bf70
         ), // FEScreenBlank_ctor
         (
             fake_001abfa8,
             ssx3_ee::s03::OVERRIDE_001ABFA8,
-            ssx3_ee::s03::f_001abfa8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_bfa8
         ), // FEScreenBlank_Init
         (
             fake_001ad130,
             ssx3_ee::s03::OVERRIDE_001AD130,
-            ssx3_ee::s03::f_001ad130__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001a_d130
         ), // cFEStateSelectPersona_ctor
         (
             fake_001b6ed0,
             ssx3_ee::s03::OVERRIDE_001B6ED0,
-            ssx3_ee::s03::f_001b6ed0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_6ed0
         ), // cFEStateNetAccountMem_ctor
         (
             fake_001b70a8,
             ssx3_ee::s03::OVERRIDE_001B70A8,
-            ssx3_ee::s03::f_001b70a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_70a8
         ), // cFEStateNetAccountMem_ClearAccountStrings
         (
             fake_001b70d0,
             ssx3_ee::s03::OVERRIDE_001B70D0,
-            ssx3_ee::s03::f_001b70d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_70d0
         ), // cFEStateNetAccountMem_SetState
         (
             fake_001b7650,
             ssx3_ee::s03::OVERRIDE_001B7650,
-            ssx3_ee::s03::f_001b7650__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7650
         ), // cFEStateNetAccountMem_ShowPopup
         (
             fake_001b7778,
             ssx3_ee::s03::OVERRIDE_001B7778,
-            ssx3_ee::s03::f_001b7778__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7778
         ), // cFEStateNetAccountMem_StoreAccountStrings
         (
             fake_001b77a8,
             ssx3_ee::s03::OVERRIDE_001B77A8,
-            ssx3_ee::s03::f_001b77a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_77a8
         ), // cFEStateNetAccountMem_UpdateState01
         (
             fake_001b77c8,
             ssx3_ee::s03::OVERRIDE_001B77C8,
-            ssx3_ee::s03::f_001b77c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_77c8
         ), // cFEStateNetAccountMem_UpdateState02
         (
             fake_001b7820,
             ssx3_ee::s03::OVERRIDE_001B7820,
-            ssx3_ee::s03::f_001b7820__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7820
         ), // cFEStateNetAccountMem_UpdateState06
         (
             fake_001b78f0,
             ssx3_ee::s03::OVERRIDE_001B78F0,
-            ssx3_ee::s03::f_001b78f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_78f0
         ), // cFEStateNetAccountMem_UpdateState08
         (
             fake_001b7938,
             ssx3_ee::s03::OVERRIDE_001B7938,
-            ssx3_ee::s03::f_001b7938__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7938
         ), // cFEStateNetAccountMem_UpdateState0C
         (
             fake_001b7a08,
             ssx3_ee::s03::OVERRIDE_001B7A08,
-            ssx3_ee::s03::f_001b7a08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7a08
         ), // cFEStateNetAccountMem_UpdateState0E
         (
             fake_001b7a50,
             ssx3_ee::s03::OVERRIDE_001B7A50,
-            ssx3_ee::s03::f_001b7a50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7a50
         ), // cFEStateNetAccountMem_UpdateState10
         (
             fake_001b7a98,
             ssx3_ee::s03::OVERRIDE_001B7A98,
-            ssx3_ee::s03::f_001b7a98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7a98
         ), // cFEStateNetAccountMem_UpdateState14
         (
             fake_001b7bc0,
             ssx3_ee::s03::OVERRIDE_001B7BC0,
-            ssx3_ee::s03::f_001b7bc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7bc0
         ), // cFEStateNetAccountMem_UpdateState16
         (
             fake_001b7c28,
             ssx3_ee::s03::OVERRIDE_001B7C28,
-            ssx3_ee::s03::f_001b7c28__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7c28
         ), // cFEStateNetAccountMem_UpdateState1A
         (
             fake_001b7c70,
             ssx3_ee::s03::OVERRIDE_001B7C70,
-            ssx3_ee::s03::f_001b7c70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7c70
         ), // cFEStateNetAccountMem_UpdateState1B
         (
             fake_001b7e40,
             ssx3_ee::s03::OVERRIDE_001B7E40,
-            ssx3_ee::s03::f_001b7e40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_7e40
         ), // cFEStateNetAccountMem_ShowErrorPopup
         (
             fake_001b8238,
             ssx3_ee::s03::OVERRIDE_001B8238,
-            ssx3_ee::s03::f_001b8238__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_8238
         ), // cFEStateNetAccountMem_FormatNotDetectedText
         (
             fake_001b83c0,
             ssx3_ee::s03::OVERRIDE_001B83C0,
-            ssx3_ee::s03::f_001b83c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_83c0
         ), // cFEStateNetAccountMem_FormatFailedText
         (
             fake_001b8890,
             ssx3_ee::s03::OVERRIDE_001B8890,
-            ssx3_ee::s03::f_001b8890__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_8890
         ), // cFEStateNetAccountMem_PopupIdToState
         (
             fake_001b91c8,
             ssx3_ee::s03::OVERRIDE_001B91C8,
-            ssx3_ee::s03::f_001b91c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_91c8
         ), // cFEStateCreateStep1_OnSaveAccountAnswer
         (
             fake_001b92c8,
             ssx3_ee::s03::OVERRIDE_001B92C8,
-            ssx3_ee::s03::f_001b92c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_92c8
         ), // cFEStateCreateStep1_OnEditDonePopupEvent
         (
             fake_001b9558,
             ssx3_ee::s03::OVERRIDE_001B9558,
-            ssx3_ee::s03::f_001b9558__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9558
         ), // cFEStateCreateStep1_AllFieldsFilled
         (
             fake_001b95c0,
             ssx3_ee::s03::OVERRIDE_001B95C0,
-            ssx3_ee::s03::f_001b95c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_95c0
         ), // cFEStateCreateStep1_SetAccountNameText
         (
             fake_001b9610,
             ssx3_ee::s03::OVERRIDE_001B9610,
-            ssx3_ee::s03::f_001b9610__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9610
         ), // cFEStateCreateStep1_SetPasswordText
         (
             fake_001b9678,
             ssx3_ee::s03::OVERRIDE_001B9678,
-            ssx3_ee::s03::f_001b9678__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9678
         ), // cFEStateCreateStep1_SetConfirmPasswordText
         (
             fake_001b96e0,
             ssx3_ee::s03::OVERRIDE_001B96E0,
-            ssx3_ee::s03::f_001b96e0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_96e0
         ), // cFEStateCreateStep1_SetEmailText
         (
             fake_001b9740,
             ssx3_ee::s03::OVERRIDE_001B9740,
-            ssx3_ee::s03::f_001b9740__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9740
         ), // cFEStateCreateStep1_SetInformSelection
         (
             fake_001b97b0,
             ssx3_ee::s03::OVERRIDE_001B97B0,
-            ssx3_ee::s03::f_001b97b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_97b0
         ), // cFEStateCreateStep1_SetShareInfoSelection
         (
             fake_001b9820,
             ssx3_ee::s03::OVERRIDE_001B9820,
-            ssx3_ee::s03::f_001b9820__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9820
         ), // cFEStateCreateStep1_OnKeyboardDone
         (
             fake_001b9950,
             ssx3_ee::s03::OVERRIDE_001B9950,
-            ssx3_ee::s03::f_001b9950__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9950
         ), // cFEStateCreateStep1_SetTruncatedText
         (
             fake_001b9b18,
             ssx3_ee::s03::OVERRIDE_001B9B18,
-            ssx3_ee::s03::f_001b9b18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9b18
         ), // cFEStateCreateStep1_ValidateEmail
         (
             fake_001b9cd8,
             ssx3_ee::s03::OVERRIDE_001B9CD8,
-            ssx3_ee::s03::f_001b9cd8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9cd8
         ), // cFEStateCreateStep1_IsEmailFormatValid
         (
             fake_001b9d68,
             ssx3_ee::s03::OVERRIDE_001B9D68,
-            ssx3_ee::s03::f_001b9d68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9d68
         ), // cFEStateCreateStep1_ValidateAccountName
         (
             fake_001b9f68,
             ssx3_ee::s03::OVERRIDE_001B9F68,
-            ssx3_ee::s03::f_001b9f68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9f68
         ), // cFEStateCreateStep1_CharInRange
         (
             fake_001b9fa0,
             ssx3_ee::s03::OVERRIDE_001B9FA0,
-            ssx3_ee::s03::f_001b9fa0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_9fa0
         ), // cFEStateCreateStep1_ValidatePassword
         (
             fake_001ba110,
             ssx3_ee::s03::OVERRIDE_001BA110,
-            ssx3_ee::s03::f_001ba110__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a110
         ), // cFEStateCreateStep1_ValidateFields
         (
             fake_001ba178,
             ssx3_ee::s03::OVERRIDE_001BA178,
-            ssx3_ee::s03::f_001ba178__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a178
         ), // cFEStateCreateStep1_BackupAccountInfo
         (
             fake_001ba218,
             ssx3_ee::s03::OVERRIDE_001BA218,
-            ssx3_ee::s03::f_001ba218__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a218
         ), // cFEStateCreateStep1_RestoreAccountInfo
         (
             fake_001ba280,
             ssx3_ee::s03::OVERRIDE_001BA280,
-            ssx3_ee::s03::f_001ba280__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a280
         ), // cFEStateCreateStep1_SubmitEdits
         (
             fake_001ba358,
             ssx3_ee::s03::OVERRIDE_001BA358,
-            ssx3_ee::s03::f_001ba358__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a358
         ), // cFEStateCreateStep1_DetectChanges
         (
             fake_001ba3e0,
             ssx3_ee::s03::OVERRIDE_001BA3E0,
-            ssx3_ee::s03::f_001ba3e0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_a3e0
         ), // cFEStateCreateStep2_ctor
         (
             fake_001bfbb8,
             ssx3_ee::s03::OVERRIDE_001BFBB8,
-            ssx3_ee::s03::f_001bfbb8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001b_fbb8
         ), // cFEStateOnlineMainMenu_ctor
         (
             fake_001c0418,
             ssx3_ee::s03::OVERRIDE_001C0418,
-            ssx3_ee::s03::f_001c0418__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_0418
         ), // cFEStateOnlineAgreement_ctor
         (
             fake_001c1c50,
             ssx3_ee::s03::OVERRIDE_001C1C50,
-            ssx3_ee::s03::f_001c1c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_1c50
         ), // cFEStateNetSSXWorld_ctor
         (
             fake_001c20f8,
             ssx3_ee::s03::OVERRIDE_001C20F8,
-            ssx3_ee::s03::f_001c20f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_20f8
         ), // cFEStateNetQuickMessages_ctor
         (
             fake_001c2418,
             ssx3_ee::s03::OVERRIDE_001C2418,
-            ssx3_ee::s03::f_001c2418__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2418
         ), // cFEStateNetQuickMessages_RefreshAll
         (
             fake_001c2468,
             ssx3_ee::s03::OVERRIDE_001C2468,
-            ssx3_ee::s03::f_001c2468__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2468
         ), // cFEStateNetQuickMessages_RefreshMessage
         (
             fake_001c2578,
             ssx3_ee::s03::OVERRIDE_001C2578,
-            ssx3_ee::s03::f_001c2578__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2578
         ), // cFEStateNetQuickMessages_SetTextEllipsized
         (
             fake_001c2a18,
             ssx3_ee::s03::OVERRIDE_001C2A18,
-            ssx3_ee::s03::f_001c2a18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2a18
         ), // cFEStateNetQuickMessages_StoreEditedMessage
         (
             fake_001c2ba8,
             ssx3_ee::s03::OVERRIDE_001C2BA8,
-            ssx3_ee::s03::f_001c2ba8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2ba8
         ), // cFEStateNetQuickMessages_OnResetPopupEvent
         (
             fake_001c2c50,
             ssx3_ee::s03::OVERRIDE_001C2C50,
-            ssx3_ee::s03::f_001c2c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_2c50
         ), // cFEStateNetQuickMessages_OnSavePopupEvent
         (
             fake_001c5018,
             ssx3_ee::s03::OVERRIDE_001C5018,
-            ssx3_ee::s03::f_001c5018__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_5018
         ), // cFEStateNetNews_ctor
         (
             fake_001c55f8,
             ssx3_ee::s03::OVERRIDE_001C55F8,
-            ssx3_ee::s03::f_001c55f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_55f8
         ), // cFEPopupConfirm_CfgCtor
         (
             fake_001c5750,
             ssx3_ee::s03::OVERRIDE_001C5750,
-            ssx3_ee::s03::f_001c5750__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_5750
         ), // cFEPopupConfirm_CfgDtor
         (
             fake_001c57c0,
             ssx3_ee::s03::OVERRIDE_001C57C0,
-            ssx3_ee::s03::f_001c57c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_57c0
         ), // cFEPopupConfirm_CfgSetOptionTextId
         (
             fake_001ce3c8,
             ssx3_ee::s04::OVERRIDE_001CE3C8,
-            ssx3_ee::s04::f_001ce3c8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001c_e3c8
         ), // cKeyboardPopup_SetKeyEnabled
         (
             fake_001da510,
             ssx3_ee::s04::OVERRIDE_001DA510,
-            ssx3_ee::s04::f_001da510__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001d_a510
         ), // cFEStateNetHelpPopup_SetButtonHelp
         (
             fake_001da528,
             ssx3_ee::s04::OVERRIDE_001DA528,
-            ssx3_ee::s04::f_001da528__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001d_a528
         ), // cFEStateNetHelpPopup_SetNumButtons
         (
             fake_001da530,
             ssx3_ee::s04::OVERRIDE_001DA530,
-            ssx3_ee::s04::f_001da530__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x001d_a530
         ), // cFEStateNetHelpPopup_SetBodyText
         (
             fake_0025bf18,
             ssx3_ee::s06::OVERRIDE_0025BF18,
-            ssx3_ee::s06::f_0025bf18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0025_bf18
         ), // LobbyMan_EditAccount
         (
             fake_00265880,
             ssx3_ee::s07::OVERRIDE_00265880,
-            ssx3_ee::s07::f_00265880__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5880
         ), // cSharedLoginMan_Create
         (
             fake_002658b8,
             ssx3_ee::s07::OVERRIDE_002658B8,
-            ssx3_ee::s07::f_002658b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_58b8
         ), // cSharedLoginMan_Destroy
         (
             fake_002659e8,
             ssx3_ee::s07::OVERRIDE_002659E8,
-            ssx3_ee::s07::f_002659e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_59e8
         ), // cSharedLoginMan_RequestCardInfoIfIdle
         (
             fake_00265a38,
             ssx3_ee::s07::OVERRIDE_00265A38,
-            ssx3_ee::s07::f_00265a38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5a38
         ), // cSharedLoginMan_CardSlot20
         (
             fake_00265a68,
             ssx3_ee::s07::OVERRIDE_00265A68,
-            ssx3_ee::s07::f_00265a68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5a68
         ), // cSharedLoginMan_Update
         (
             fake_00265cb0,
             ssx3_ee::s07::OVERRIDE_00265CB0,
-            ssx3_ee::s07::f_00265cb0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5cb0
         ), // cSharedLoginMan_IsCardUnformatted
         (
             fake_00265d08,
             ssx3_ee::s07::OVERRIDE_00265D08,
-            ssx3_ee::s07::f_00265d08__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5d08
         ), // cSharedLoginMan_CardSlot47
         (
             fake_00265d38,
             ssx3_ee::s07::OVERRIDE_00265D38,
-            ssx3_ee::s07::f_00265d38__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5d38
         ), // cSharedLoginMan_CardSlot63
         (
             fake_00265d68,
             ssx3_ee::s07::OVERRIDE_00265D68,
-            ssx3_ee::s07::f_00265d68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5d68
         ), // cSharedLoginMan_IsCardMissing
         (
             fake_00265df0,
             ssx3_ee::s07::OVERRIDE_00265DF0,
-            ssx3_ee::s07::f_00265df0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5df0
         ), // cSharedLoginMan_RequestLoad
         (
             fake_00265e00,
             ssx3_ee::s07::OVERRIDE_00265E00,
-            ssx3_ee::s07::f_00265e00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5e00
         ), // cSharedLoginMan_RequestUpdate
         (
             fake_00265e10,
             ssx3_ee::s07::OVERRIDE_00265E10,
-            ssx3_ee::s07::f_00265e10__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5e10
         ), // cSharedLoginMan_RequestCreate
         (
             fake_00265e20,
             ssx3_ee::s07::OVERRIDE_00265E20,
-            ssx3_ee::s07::f_00265e20__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5e20
         ), // cSharedLoginMan_RequestDelete
         (
             fake_00265e30,
             ssx3_ee::s07::OVERRIDE_00265E30,
-            ssx3_ee::s07::f_00265e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5e30
         ), // cSharedLoginMan_RequestFinish
         (
             fake_00265f18,
             ssx3_ee::s07::OVERRIDE_00265F18,
-            ssx3_ee::s07::f_00265f18__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5f18
         ), // cSharedLoginMan_SetAccountName
         (
             fake_00265f68,
             ssx3_ee::s07::OVERRIDE_00265F68,
-            ssx3_ee::s07::f_00265f68__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0026_5f68
         ), // cSharedLoginMan_SetAccountPassword
         (
             fake_002c2508,
             ssx3_ee::s08::OVERRIDE_002C2508,
-            ssx3_ee::s08::f_002c2508__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002c_2508
         ), // UStr_Copy
         (
             fake_002c26d0,
             ssx3_ee::s08::OVERRIDE_002C26D0,
-            ssx3_ee::s08::f_002c26d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002c_26d0
         ), // UStr_Sprintf
         (
             fake_002c2718,
             ssx3_ee::s08::OVERRIDE_002C2718,
-            ssx3_ee::s08::f_002c2718__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x002c_2718
         ), // UStr_SprintfAsciiFmt
         (
             fake_00317670,
             ssx3_ee::s10::OVERRIDE_00317670,
-            ssx3_ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7670
         ), // StrHash
         (
             fake_00317d70,
             ssx3_ee::s10::OVERRIDE_00317D70,
-            ssx3_ee::s10::f_00317d70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7d70
         ), // EA_MemAllocNamed
         (
             fake_00317fe8,
             ssx3_ee::s10::OVERRIDE_00317FE8,
-            ssx3_ee::s10::f_00317fe8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_7fe8
         ), // cBXString_ctor_copy
         (
             fake_003180b8,
             ssx3_ee::s10::OVERRIDE_003180B8,
-            ssx3_ee::s10::f_003180b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_80b8
         ), // cBXString_Release
         (
             fake_00318260,
             ssx3_ee::s10::OVERRIDE_00318260,
-            ssx3_ee::s10::f_00318260__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_8260
         ), // cBXString_dtor
         (
             fake_003182d8,
             ssx3_ee::s10::OVERRIDE_003182D8,
-            ssx3_ee::s10::f_003182d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_82d8
         ), // cBXString_ctor_cstr
         (
             fake_00318448,
             ssx3_ee::s10::OVERRIDE_00318448,
-            ssx3_ee::s10::f_00318448__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_8448
         ), // cBXString_assign
         (
             fake_003184e8,
             ssx3_ee::s10::OVERRIDE_003184E8,
-            ssx3_ee::s10::f_003184e8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_84e8
         ), // cBXString_assign_cstr
         (
             fake_00318910,
             ssx3_ee::s10::OVERRIDE_00318910,
-            ssx3_ee::s10::f_00318910__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_8910
         ), // cBXString_AppendCStr
         (
             fake_003194a8,
             ssx3_ee::s10::OVERRIDE_003194A8,
-            ssx3_ee::s10::f_003194a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0031_94a8
         ), // cBXString_Format
         (
             fake_00391fb0,
             ssx3_ee::s12::OVERRIDE_00391FB0,
-            ssx3_ee::s12::f_00391fb0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_1fb0
         ), // Font_MeasureText
         (
             fake_00397cc0,
             ssx3_ee::s13::OVERRIDE_00397CC0,
-            ssx3_ee::s13::f_00397cc0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_7cc0
         ), // UIEngine_CreateScreen
         (
             fake_0039a738,
             ssx3_ee::s13::OVERRIDE_0039A738,
-            ssx3_ee::s13::f_0039a738__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a738
         ), // UIListBox_GetSelectedValue
         (
             fake_0039a768,
             ssx3_ee::s13::OVERRIDE_0039A768,
-            ssx3_ee::s13::f_0039a768__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a768
         ), // UIListBox_FindItemByValue
         (
             fake_0039a7a8,
             ssx3_ee::s13::OVERRIDE_0039A7A8,
-            ssx3_ee::s13::f_0039a7a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_a7a8
         ), // UIListBox_SetSelection
         (
             fake_0039c870,
             ssx3_ee::s13::OVERRIDE_0039C870,
-            ssx3_ee::s13::f_0039c870__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_c870
         ), // UIScreen_StartThread
         (
             fake_0039d860,
             ssx3_ee::s13::OVERRIDE_0039D860,
-            ssx3_ee::s13::f_0039d860__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_d860
         ), // UIScreen_FindObject
         (
             fake_0039f190,
             ssx3_ee::s13::OVERRIDE_0039F190,
-            ssx3_ee::s13::f_0039f190__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_f190
         ), // UIStateMgr_CloseTopStates
         (
             fake_0039f290,
             ssx3_ee::s13::OVERRIDE_0039F290,
-            ssx3_ee::s13::f_0039f290__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_f290
         ), // UIStateMgr_PushPopup
         (
             fake_0039f320,
             ssx3_ee::s13::OVERRIDE_0039F320,
-            ssx3_ee::s13::f_0039f320__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0039_f320
         ), // UIStateMgr_SwitchStateImmediate
         (
             fake_003a04f0,
             ssx3_ee::s13::OVERRIDE_003A04F0,
-            ssx3_ee::s13::f_003a04f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_04f0
         ), // UIText_GetFont
         (
             fake_003a0c50,
             ssx3_ee::s13::OVERRIDE_003A0C50,
-            ssx3_ee::s13::f_003a0c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_0c50
         ), // UIText_SetString
         (
             fake_003a1000,
             ssx3_ee::s13::OVERRIDE_003A1000,
-            ssx3_ee::s13::f_003a1000__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003a_1000
         ), // UIText_SetTextId
         (
             fake_003dcb20,
             ssx3_ee::s14::OVERRIDE_003DCB20,
-            ssx3_ee::s14::f_003dcb20__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x003d_cb20
         ), // UStr_ToEscapedAscii
         (
             fake_00417828,
             ssx3_ee::s15::OVERRIDE_00417828,
-            ssx3_ee::s15::f_00417828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             0x0041_7828
         ), // sprintf
     );

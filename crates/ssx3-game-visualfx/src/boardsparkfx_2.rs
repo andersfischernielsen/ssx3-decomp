@@ -686,37 +686,37 @@ mod tests {
     gated_fake!(
         fake_rider_ctor,
         0x0011_b698,
-        ssx3_ee::s00::f_0011b698__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_gfx_config,
         0x0036_ccb8,
-        ssx3_ee::s12::f_0036ccb8__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_gfx_setup,
         0x0036_d008,
-        ssx3_ee::s12::f_0036d008__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_memset,
         0x0041_6210,
-        ssx3_ee::s15::f_00416210__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_reset,
         0x002d_aa78,
-        ssx3_ee::s09::f_002daa78__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_delete,
         0x0031_7e50,
-        ssx3_ee::s10::f_00317e50__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
     gated_fake!(
         fake_rider_dtor,
         0x0011_b978,
-        ssx3_ee::s00::f_0011b978__generated;
+        ssx3_game_base::difftest::fakes::deleted_body;
     );
 
     /// `cMemMan_alloc` fake: returns distinct fixture buffers, one per call.

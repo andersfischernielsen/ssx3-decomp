@@ -487,7 +487,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -994,14 +993,14 @@ mod tests {
         if c.bus.read32(GATE_R) != MAGIC_R {
             return fall_back(c, prev_cell(fold_measure));
         }
-        fakes::fold(c, ssx3_ee::s12::f_003921f0__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fold_align(c: &mut Cpu) {
         if c.bus.read32(GATE_R) != MAGIC_R {
             return fall_back(c, prev_cell(fold_align));
         }
-        fakes::fold(c, ssx3_ee::s13::f_0039feb8__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn arm_render(c: &mut Cpu) {

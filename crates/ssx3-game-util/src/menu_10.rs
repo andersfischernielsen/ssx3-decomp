@@ -387,7 +387,7 @@ mod tests {
     #[test]
     fn menu_sys_item_reset_value_002d39f8_matches() {
         dtor_case(
-            ssx3_ee::s09::f_002d39f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_reset_value,
             0x002d_39f8,
         );
@@ -398,7 +398,7 @@ mod tests {
             $(
                 #[test]
                 fn $test() {
-                    dtor_case(ssx3_ee::s09::$gen, $adapter, $entry);
+                    dtor_case(ssx3_game_base::difftest::fakes::deleted_body, $adapter, $entry);
                 }
             )*
         };

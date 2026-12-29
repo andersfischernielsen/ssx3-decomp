@@ -443,7 +443,7 @@ mod tests {
 
     bloom_fake!(
         fake_blur_downsample,
-        ssx3_ee::s12::f_0036b9d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0036_b9d8,
         4,
         5,
@@ -451,7 +451,7 @@ mod tests {
     );
     bloom_fake!(
         fake_blended_fill,
-        ssx3_ee::s12::f_0036c188__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0036_c188,
         3,
         0,
@@ -459,7 +459,7 @@ mod tests {
     );
     bloom_fake!(
         fake_bloom_composite,
-        ssx3_ee::s12::f_0036c398__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0036_c398,
         4,
         4,
@@ -467,7 +467,7 @@ mod tests {
     );
     bloom_fake!(
         fake_path3_window,
-        ssx3_ee::s12::f_00368138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0x0036_8138,
         0,
         0,

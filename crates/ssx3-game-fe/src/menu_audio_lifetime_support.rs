@@ -499,112 +499,112 @@ mod tests {
         fake_remove,
         PREV_REMOVE,
         BANK_REMOVE,
-        ee::s13::f_003b6300__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_free,
         PREV_FREE,
         MEMMAN_FREE,
-        ee::s06::f_002523a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_stream,
         PREV_STREAM,
         STREAM_BUFFER_STOP,
-        ee::s08::f_002aa408__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_poll,
         PREV_POLL,
         INSTANCE_POLL_FREE,
-        ee::s08::f_002abb80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_pitch,
         PREV_PITCH,
         INSTANCE_SET_PITCH,
-        ee::s08::f_002abe78__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2
     );
     fake!(
         fake_midi,
         PREV_MIDI,
         MIDI_RESUME,
-        ee::s13::f_003b9dc8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_pause,
         PREV_PAUSE,
         INSTANCE_PAUSE,
-        ee::s08::f_002acac8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_timer,
         PREV_TIMER,
         TIMER_KILL,
-        ee::s08::f_002ad940__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_cancel,
         PREV_CANCEL,
         CANCEL_BANK,
-        ee::s07::f_0028a728__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         2
     );
     fake!(
         fake_tracks,
         PREV_TRACKS,
         PATH_STOP_TRACKS,
-        ee::s14::f_003d2a68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_ea_free,
         PREV_EA_FREE,
         EA_MEM_FREE,
-        ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_delete,
         PREV_DELETE,
         BUILTIN_DELETE,
-        ee::s10::f_00317e50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         1
     );
     fake!(
         fake_lock,
         PREV_LOCK,
         SND_LOCK,
-        ee::s13::f_003b58a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0
     );
     fake!(
         fake_handle,
         PREV_HANDLE,
         STREAM_HANDLE,
-        ee::s08::f_002b2488__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0
     );
     fake!(
         fake_fade,
         PREV_FADE,
         STREAM_FADE_VOLUME,
-        ee::s13::f_003b7eb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         3
     );
     fake!(
         fake_unlock,
         PREV_UNLOCK,
         SND_UNLOCK,
-        ee::s13::f_003b58d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         0
     );
 

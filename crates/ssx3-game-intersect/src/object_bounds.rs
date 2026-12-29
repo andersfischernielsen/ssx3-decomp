@@ -743,35 +743,35 @@ mod tests {
     // methods ignore).
     leaf_test!(
         world_obj_v44_boundary,
-        ssx3_ee::s12::f_00360a10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_world_obj_v44,
         0x0036_0a10,
         false
     );
     leaf_test!(
         world_obj_v45_boundary,
-        ssx3_ee::s12::f_00360a18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_world_obj_v45,
         0x0036_0a18,
         false
     );
     leaf_test!(
         transform_modifier_get_transform_bounds_boundary,
-        ssx3_ee::s12::f_00360b80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_transform_modifier_get_transform_bounds,
         0x0036_0b80,
         false
     );
     leaf_test!(
         flex_bridge_v44_boundary,
-        ssx3_ee::s12::f_00361568__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_flex_bridge_v44,
         0x0036_1568,
         false
     );
     leaf_test!(
         floating_v44_boundary,
-        ssx3_ee::s12::f_00361770__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_floating_v44,
         0x0036_1770,
         false
@@ -781,42 +781,42 @@ mod tests {
     // sum wraps and is sign-extended), `a0` with a random upper half on one seed in four.
     leaf_test!(
         flex_bridge_v45_boundary,
-        ssx3_ee::s12::f_00361570__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_flex_bridge_v45,
         0x0036_1570,
         false
     );
     leaf_test!(
         position_modifier_get_transform_bounds_boundary,
-        ssx3_ee::s12::f_00361910__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_position_modifier_get_transform_bounds,
         0x0036_1910,
         false
     );
     leaf_test!(
         magnet_modifier_get_transform_bounds_boundary,
-        ssx3_ee::s12::f_00361a28__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_magnet_modifier_get_transform_bounds,
         0x0036_1a28,
         false
     );
     leaf_test!(
         ava_spline_modifier_get_transform_bounds_boundary,
-        ssx3_ee::s12::f_00361ad8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_ava_spline_modifier_get_transform_bounds,
         0x0036_1ad8,
         false
     );
     leaf_test!(
         spline_modifier_get_transform_bounds_boundary,
-        ssx3_ee::s12::f_00361b58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_spline_modifier_get_transform_bounds,
         0x0036_1b58,
         false
     );
     leaf_test!(
         roller_modifier_get_transform_bounds_boundary,
-        ssx3_ee::s12::f_00361d18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_roller_modifier_get_transform_bounds,
         0x0036_1d18,
         false
@@ -826,7 +826,7 @@ mod tests {
     // (the sum wraps), with the high bit, or random; the object's other words random.
     leaf_test!(
         multi_spline_modifier_get_transform_bounds_boundary,
-        ssx3_ee::s12::f_00361be0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         a_multi_spline_modifier_get_transform_bounds,
         0x0036_1be0,
         true

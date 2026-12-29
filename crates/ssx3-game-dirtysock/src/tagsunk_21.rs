@@ -1025,7 +1025,6 @@ mod tests {
 #[cfg(test)]
 mod request_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         INFO, LOBBY, NAMES, alone, answer, boundary, interrupt, name, poke, put32, setup, text,
     };
@@ -1038,7 +1037,7 @@ mod request_tests {
         const NORMAL: u32 = 3 * STATES;
         const CALLS: u32 = 3;
         boundary(
-            s06::f_0025f740__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_clear_challenge_lock,
             NORMAL + 2 * CALLS,
             &|c, seed| {
@@ -1068,7 +1067,7 @@ mod request_tests {
         const ABORT_CALLS: u32 = 5;
         const SEND_CALLS: u32 = 3;
         boundary(
-            s06::f_0025eed8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_cancel_quick_play,
             NORMAL + 2 * ABORT_CALLS + 2 * SEND_CALLS,
             &|c, seed| {
@@ -1185,7 +1184,7 @@ mod request_tests {
         const FITS: u32 = NORMAL + 2 * CALLS;
         const VERSION: u32 = 1;
         boundary(
-            s06::f_0025f4c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_send_challenge,
             FITS + 1,
             &|c, seed| {
@@ -1238,7 +1237,6 @@ mod request_tests {
 #[cfg(test)]
 mod reply_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         INFO, LOBBY, ROOM, ROUNDS, VALUES, answer, as_reply, boundary, event_at, interrupt, poke,
         put32, reply, setup, text, value,
@@ -1267,7 +1265,7 @@ mod reply_tests {
         const FAILED: u32 = NORMAL + ROUNDS * 2;
         const STATUSES: [u32; 2] = [0x7575_7372, 0x8000_0003];
         boundary(
-            s06::f_0025eb00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_user_stats_reply,
             FAILED + 2 + ROUNDS * 2,
             &|c, seed| {
@@ -1310,7 +1308,7 @@ mod reply_tests {
         const ENTRIES: [u64; 3] = [0, 0xffff_ffff_ffff_ffc8, 1 << 32];
         const NORMAL: u32 = 2 + (ENTRIES.len() + RECORDS.len()) as u32;
         boundary(
-            s06::f_0025f288__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_get_room_user_stats,
             NORMAL + ROUNDS * 2,
             &|c, seed| {
@@ -1375,7 +1373,7 @@ mod reply_tests {
         const NORMAL: u32 = 2 * (MODES.len() * STATES.len()) as u32;
         const LOCKS: u32 = NORMAL + ROUNDS;
         boundary(
-            s06::f_0025f8a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_chal_reply,
             LOCKS + ROUNDS * 3,
             &|c, seed| {

@@ -2184,13 +2184,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ssx3-ee"
-version = "0.1.0"
-dependencies = [
- "ssx3-ee-rt",
-]
-
-[[package]]
 name = "ssx3-ee-rt"
 version = "0.1.0"
 
@@ -2200,7 +2193,6 @@ version = "0.1.0"
 dependencies = [
  "ssx3-audio",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2220,7 +2212,6 @@ dependencies = [
  "ctor",
  "png",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game-ai",
  "ssx3-game-animation",
@@ -2265,7 +2256,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-animation",
@@ -2281,7 +2271,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2295,7 +2284,6 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-ps2",
 ]
@@ -2306,7 +2294,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2320,7 +2307,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2334,7 +2320,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2351,7 +2336,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2366,7 +2350,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-animation",
@@ -2394,7 +2377,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2407,7 +2389,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-animation",
@@ -2422,7 +2403,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2435,7 +2415,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2448,7 +2427,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2467,7 +2445,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2480,7 +2457,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-ai",
@@ -2503,7 +2479,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2516,7 +2491,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2530,7 +2504,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2543,7 +2516,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-animation",
@@ -2558,7 +2530,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2572,7 +2543,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2586,7 +2556,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2600,7 +2569,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2617,7 +2585,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2631,7 +2598,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2646,7 +2612,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2661,7 +2626,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-animation",
@@ -2679,7 +2643,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2695,7 +2658,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
@@ -2710,7 +2672,6 @@ version = "0.1.0"
 dependencies = [
  "ctor",
  "ssx3-core",
- "ssx3-ee",
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",

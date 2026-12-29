@@ -511,7 +511,7 @@ mod tests {
                 c.f[13] as u64,
             ];
             INTERNAL_NAME_COPIES.with(|copies| copies.borrow_mut().push(call));
-            ssx3_ee::s15::f_004166f4__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
             return;
         }
         finish_call(c, STRCPY);
@@ -523,7 +523,7 @@ mod tests {
         }
         // Compose the real old internal producer, not a fake string formatter.
         let _scope = NameProducerScope::enter();
-        ssx3_ee::s15::f_004162d0__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fake_callees! {

@@ -131,8 +131,7 @@ mod tests {
     fn call(addr: u32, this: u32) -> u64 {
         let mut c = fresh();
         c.g[A0][0] = this as u64;
-        let f = ssx3_ee_rt::funcs::lookup(addr).expect("function table");
-        f(&mut c);
+        ssx3_ee_rt::funcs::call_indirect(&mut c, addr);
         c.g[V0][0]
     }
 
@@ -253,7 +252,7 @@ mod tests {
             for (i, a) in args.into_iter().enumerate() {
                 c.g[A0 + i][0] = u64::from(a);
             }
-            ssx3_ee_rt::funcs::lookup(addr).expect("function table")(c);
+            ssx3_ee_rt::funcs::call_indirect(c, addr);
         };
         // The live objects, as the load makes them: no frame in between.
         ssx3_game_base::race::GameModule::set_world(&mut c, MODULE, WORLD);
@@ -318,7 +317,7 @@ mod tests {
                 c.g[reg][0] = u64::from(value);
             }
             c.pc = SECTION_ALLOC;
-            ssx3_ee_rt::funcs::lookup(SECTION_ALLOC).expect("function table")(&mut c);
+            ssx3_ee_rt::funcs::call_indirect(&mut c, SECTION_ALLOC);
             assert_eq!(c.g[V0][0] as u32, data);
         }
         ACTIVE.set(false);

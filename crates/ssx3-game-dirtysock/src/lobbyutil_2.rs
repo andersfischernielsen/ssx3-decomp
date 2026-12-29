@@ -1414,14 +1414,13 @@ mod sort_tests {
     use super::*;
     use crate::difftest::Rng;
     use crate::net_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const SORT: u32 = 0x003e_f210;
     const ITEMS: u32 = OBJECT + 0x3000;
 
     /// The function returns nothing; the original leaves an address of its frame.
     fn old(c: &mut Cpu) {
-        s14::f_003ef210__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
         c.g[V0][0] = 0;
     }
 

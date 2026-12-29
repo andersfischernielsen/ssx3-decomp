@@ -5035,9 +5035,9 @@ mod tests {
     store_v0!(n3_t_sfp, a_sfp);
     store_v0!(n3_t_fread, a_fread);
     store_v0!(n3_t_ungetc, a_ungetc);
-    store_v0!(n3_o_write, ssx3_ee::s15::f_00424368__generated);
+    store_v0!(n3_o_write, ssx3_game_base::difftest::fakes::deleted_body);
     store_v0!(n3_t_write, a_sys_write);
-    store_v0!(n3_o_read, ssx3_ee::s15::f_004243e8__generated);
+    store_v0!(n3_o_read, ssx3_game_base::difftest::fakes::deleted_body);
     store_v0!(n3_t_read, a_sys_read);
     store_v0!(n3_t_open, a_sys_open);
     store_v0!(n3_t_close, a_sys_fail);

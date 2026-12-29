@@ -381,7 +381,7 @@ mod tests {
         hash,
         PREV_HASH,
         ee::s10::OVERRIDE_00317670,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, STR_HASH, 1);
             let n = c.bus.read32(HASH_INDEX);
@@ -402,7 +402,7 @@ mod tests {
         create_screen,
         PREV_CREATE_SCREEN,
         ee::s13::OVERRIDE_00397CC0,
-        ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CREATE_SCREEN, 4);
             c.g[V0][0] = c.bus.read64(SCREEN_ANSWER);
@@ -413,7 +413,7 @@ mod tests {
         start_screen,
         PREV_START_SCREEN,
         ee::s13::OVERRIDE_0039C870,
-        ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, START_SCREEN, 3);
         }
@@ -439,21 +439,21 @@ mod tests {
         state_ctor,
         PREV_STATE_CTOR,
         ee::s13::OVERRIDE_0039E2A0,
-        ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| base_ctor(c, false)
     );
     fake!(
         state_ctor_with_owner,
         PREV_STATE_CTOR_WITH_OWNER,
         ee::s13::OVERRIDE_0039E318,
-        ee::s13::f_0039e318__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| base_ctor(c, true)
     );
     fake!(
         open_params,
         PREV_OPEN_PARAMS,
         ee::s06::OVERRIDE_00253390,
-        ee::s06::f_00253390__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             // The caller explicitly supplies the state kind even though this leaf ignores it.
             let args = record(c, INIT_OPEN_PARAMS, 2);
@@ -467,7 +467,7 @@ mod tests {
         copy_string,
         PREV_COPY_STRING,
         ee::s15::OVERRIDE_004166F4,
-        ee::s15::f_004166f4__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, STRCPY, 2);
             for i in 0..0x100 {
@@ -484,7 +484,7 @@ mod tests {
         state_dtor,
         PREV_STATE_DTOR,
         ee::s13::OVERRIDE_0039E390,
-        ee::s13::f_0039e390__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, STATE_DTOR, 2);
             let vtable = c.bus.read32(field(args[0], STATE_VTABLE));
@@ -495,7 +495,7 @@ mod tests {
         activate,
         PREV_ACTIVATE,
         ee::s13::OVERRIDE_0039E4C0,
-        ee::s13::f_0039e4c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, STATE_ACTIVATE, 1);
         }
@@ -504,7 +504,7 @@ mod tests {
         allocate,
         PREV_ALLOCATE,
         ee::s10::OVERRIDE_00317D70,
-        ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, ALLOC, 4);
             if c.bus.read32(FLAGS) & MUTATE_ACTION != 0 {
@@ -518,7 +518,7 @@ mod tests {
         video_ctor,
         PREV_VIDEO_CTOR,
         ee::s04::OVERRIDE_001D22F0,
-        ee::s04::f_001d22f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, VIDEO_CTOR, 4);
             if c.bus.read32(FLAGS) & MUTATE_ACTION != 0 {
@@ -532,7 +532,7 @@ mod tests {
         set_movie,
         PREV_SET_MOVIE,
         ee::s04::OVERRIDE_001D2598,
-        ee::s04::f_001d2598__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, VIDEO_SET_MOVIE, 3);
             if c.bus.read32(FLAGS) & MUTATE_ACTION != 0 {
@@ -544,7 +544,7 @@ mod tests {
         push_popup,
         PREV_PUSH_POPUP,
         ee::s13::OVERRIDE_0039F290,
-        ee::s13::f_0039f290__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, PUSH_POPUP, 2);
         }
@@ -553,7 +553,7 @@ mod tests {
         switch_state,
         PREV_SWITCH_STATE,
         ee::s13::OVERRIDE_0039F400,
-        ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SWITCH_STATE, 2);
         }
@@ -571,14 +571,14 @@ mod tests {
         fe_next_state,
         PREV_FE_NEXT_STATE,
         ee::s03::OVERRIDE_001A16C0,
-        ee::s03::f_001a16c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| next_state(c, FE_NEXT_STATE)
     );
     fake!(
         base_next_state,
         PREV_BASE_NEXT_STATE,
         ee::s04::OVERRIDE_001E1100,
-        ee::s04::f_001e1100__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| next_state(c, BASE_NEXT_STATE)
     );
 

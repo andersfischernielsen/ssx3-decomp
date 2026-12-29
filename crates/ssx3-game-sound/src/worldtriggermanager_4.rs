@@ -737,7 +737,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -816,7 +815,7 @@ mod tests {
         fake_get_trigger_info s08 OVERRIDE_002B63D0 f_002b63d0__generated |c| {
             // The real `GetTriggerInfo`, folded: the typed side runs its core in Rust. The
             // fixtures keep to the types that call nothing (banked, unresolved, out of range).
-            fakes::fold(c, ssx3_ee::s08::f_002b63d0__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         fake_get_instance s07 OVERRIDE_0028B180 f_0028b180__generated |c| {
             let v = c.bus.read32(CFG + CFG_AUDIO);

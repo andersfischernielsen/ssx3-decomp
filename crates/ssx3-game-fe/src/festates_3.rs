@@ -6851,7 +6851,7 @@ mod tests {
         boundary_test!(
             init_boundary,
             0x0020_0700,
-            ee::s05::f_00200700__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::init_a,
             96,
             setup_init
@@ -6859,7 +6859,7 @@ mod tests {
         boundary_test!(
             on_widget_created_boundary,
             0x0020_09d0,
-            ee::s05::f_002009d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::on_widget_created_a,
             64,
             setup_widget_created
@@ -6867,7 +6867,7 @@ mod tests {
         boundary_test!(
             transition_in_boundary,
             0x0020_0a70,
-            ee::s05::f_00200a70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::transition_in_a,
             64,
             setup_transition_in
@@ -6875,7 +6875,7 @@ mod tests {
         boundary_test!(
             on_activate_boundary,
             0x0020_0ac0,
-            ee::s05::f_00200ac0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::on_activate_a,
             48,
             plain
@@ -6883,7 +6883,7 @@ mod tests {
         boundary_test!(
             shutdown_boundary,
             0x0020_0af0,
-            ee::s05::f_00200af0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::shutdown_a,
             64,
             plain
@@ -6891,7 +6891,7 @@ mod tests {
         boundary_test!(
             is_event_completed_boundary,
             0x0020_0b50,
-            ee::s05::f_00200b50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::is_event_completed_a,
             160,
             setup_completed
@@ -6899,7 +6899,7 @@ mod tests {
         boundary_test!(
             is_event_unlocked_boundary,
             0x0020_0d00,
-            ee::s05::f_00200d00__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::is_event_unlocked_a,
             96,
             setup_unlocked
@@ -6907,7 +6907,7 @@ mod tests {
         boundary_test!(
             reset_flags_boundary,
             0x0020_1720,
-            ee::s05::f_00201720__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::reset_flags_a,
             32,
             plain
@@ -6915,7 +6915,7 @@ mod tests {
         boundary_test!(
             init_peak_locks_boundary,
             0x0020_1750,
-            ee::s05::f_00201750__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::init_peak_locks_a,
             96,
             setup_peak_locks
@@ -6923,7 +6923,7 @@ mod tests {
         boundary_test!(
             hide_map_pic_boundary,
             0x0020_1868,
-            ee::s05::f_00201868__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::hide_map_pic_a,
             48,
             plain
@@ -6931,7 +6931,7 @@ mod tests {
         boundary_test!(
             on_widget_notify_boundary,
             0x0020_2738,
-            ee::s05::f_00202738__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::on_widget_notify_a,
             32,
             setup_notify
@@ -6939,7 +6939,7 @@ mod tests {
         boundary_test!(
             handle_input_boundary,
             0x0020_2768,
-            ee::s05::f_00202768__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::handle_input_a,
             8,
             plain
@@ -6947,7 +6947,7 @@ mod tests {
         boundary_test!(
             post_input_boundary,
             0x0020_2770,
-            ee::s05::f_00202770__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::post_input_a,
             128,
             setup_post_input
@@ -6955,7 +6955,7 @@ mod tests {
         boundary_test!(
             update_boundary,
             0x0020_2828,
-            ee::s05::f_00202828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::update_a,
             160,
             plain
@@ -6963,7 +6963,7 @@ mod tests {
         boundary_test!(
             load_map_image_boundary,
             0x0020_3990,
-            ee::s05::f_00203990__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::load_map_image_a,
             96,
             setup_load_map_image
@@ -6971,7 +6971,7 @@ mod tests {
         boundary_test!(
             update_confirm_popup_boundary,
             0x0020_3a58,
-            ee::s05::f_00203a58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::update_confirm_popup_a,
             96,
             plain
@@ -6979,7 +6979,7 @@ mod tests {
         boundary_test!(
             set_map_tab_mode_boundary,
             0x0020_3cb8,
-            ee::s05::f_00203cb8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::set_map_tab_mode_a,
             48,
             setup_tab_mode
@@ -6987,7 +6987,7 @@ mod tests {
         boundary_test!(
             set_highlight_color_boundary,
             0x0020_83d8,
-            ee::s05::f_002083d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::set_highlight_color_a,
             48,
             setup_color
@@ -6995,7 +6995,7 @@ mod tests {
         boundary_test!(
             set_unlocked_color_boundary,
             0x0020_8438,
-            ee::s05::f_00208438__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             small::set_unlocked_color_a,
             48,
             setup_color
@@ -7087,7 +7087,7 @@ mod tests {
         boundary_test!(
             setup_peak_texts_boundary,
             0x0020_0de8,
-            ee::s05::f_00200de8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             peaktexts::setup_peak_texts_a,
             SEEDS,
             setup,
@@ -7247,7 +7247,7 @@ mod tests {
         boundary_test!(
             widget_action_boundary,
             0x0020_18a8,
-            ee::s05::f_002018a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             widgetaction::widget_action_a,
             384,
             setup
@@ -7297,7 +7297,7 @@ mod tests {
         boundary_test!(
             refresh_peak_list_boundary,
             0x0020_3d40,
-            ee::s05::f_00203d40__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             peaklist::refresh_peak_list_a,
             256,
             setup
@@ -7579,7 +7579,7 @@ mod tests {
         boundary_test!(
             refresh_peak_goals_boundary,
             0x0020_5098,
-            ee::s05::f_00205098__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             peakgoals::refresh_peak_goals_a,
             294,
             setup
@@ -7898,7 +7898,7 @@ mod tests {
         boundary_test!(
             get_medal_text_boundary,
             0x0020_4ff0,
-            ee::s05::f_00204ff0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             eventpaths::get_medal_text_a,
             64,
             setup_medal
@@ -7906,7 +7906,7 @@ mod tests {
         boundary_test!(
             show_event_paths_boundary,
             0x0020_6690,
-            ee::s05::f_00206690__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             eventpaths::show_event_paths_a,
             176,
             setup_paths
@@ -7956,7 +7956,7 @@ mod tests {
         boundary_test!(
             refresh_event_list_boundary,
             0x0020_7430,
-            ee::s05::f_00207430__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             eventlist::refresh_event_list_a,
             2560,
             setup
@@ -8066,7 +8066,7 @@ mod tests {
         boundary_test!(
             set_mode_boundary,
             0x0020_30a0,
-            ee::s05::f_002030a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             mode::set_mode_a,
             256,
             setup_set_mode
@@ -8074,7 +8074,7 @@ mod tests {
         boundary_test!(
             update_mode_panels_boundary,
             0x0020_2ad8,
-            ee::s05::f_00202ad8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             mode::update_mode_panels_a,
             192,
             setup_panels

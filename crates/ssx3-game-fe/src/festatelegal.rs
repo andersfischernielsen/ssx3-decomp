@@ -222,7 +222,7 @@ mod tests {
     fake!(
         update,
         PREV_UPDATE,
-        ee::s13::f_0039e510__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, STATE_UPDATE, 1);
             if c.bus.read32(MODE) & 1 != 0 {
@@ -233,7 +233,7 @@ mod tests {
     fake!(
         hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, HASH, 1);
             c.g[V0][0] = wide(1, 0x1234);
@@ -244,7 +244,7 @@ mod tests {
     fake!(
         find_frame,
         PREV_FIND_FRAME,
-        ee::s13::f_0039c778__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_FRAME, 2);
             c.g[V0][0] = c.bus.read64(ANSWER);
@@ -255,7 +255,7 @@ mod tests {
     fake!(
         play_frame,
         PREV_PLAY_FRAME,
-        ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, PLAY_FRAME, 3);
             c.bus.write32(SELF + STATE_ENGINE, ENGINE);
@@ -264,7 +264,7 @@ mod tests {
     fake!(
         close_states,
         PREV_CLOSE_STATES,
-        ee::s13::f_0039f190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CLOSE_STATES, 2);
         }
@@ -272,7 +272,7 @@ mod tests {
     fake!(
         state_ctor,
         PREV_STATE_CTOR,
-        ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, STATE_CTOR, 2);
             for offset in 0..0x4c {
@@ -283,7 +283,7 @@ mod tests {
     fake!(
         state_dtor,
         PREV_STATE_DTOR,
-        ee::s13::f_0039e390__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, STATE_DTOR, 2);
             let table = c.bus.read32(field(args[0], STATE_VTABLE));
@@ -293,7 +293,7 @@ mod tests {
     fake!(
         create_screen,
         PREV_CREATE_SCREEN,
-        ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CREATE_SCREEN, 4);
             c.g[V0][0] = c.bus.read64(ANSWER);

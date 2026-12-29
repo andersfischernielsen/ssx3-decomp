@@ -11,10 +11,6 @@
 //! ([`call`]), event checks in loops ([`events`]), and the same EE cycle cost, so that runs stay
 //! byte-identical. [`install`] puts them into the generated crates' slots.
 
-// The generated EE code.
-#[cfg(feature = "ee-threads")]
-extern crate ssx3_ee_threads as ssx3_ee;
-
 use ssx3_ee_rt::funcs::GuestFn;
 
 pub use ssx3_game_base::abi;

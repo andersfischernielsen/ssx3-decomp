@@ -1080,7 +1080,6 @@ mod tests {
     use crate::difftest::hold_live;
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1260,7 +1259,7 @@ mod tests {
         fake_validate s14 OVERRIDE_003DFBD0 f_003dfbd0__generated |c| {
             // The typed side takes the stream and channel from the owned core: run the real
             // `StreamFile_Validate` and leave it out of the comparison.
-            fakes::fold(c, ssx3_ee::s14::f_003dfbd0__generated);
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         };
         fake_attach s10 OVERRIDE_002FAE38 f_002fae38__generated |c| {
             c.bus.write64(J_ATTACH, c.g[A0][0]);

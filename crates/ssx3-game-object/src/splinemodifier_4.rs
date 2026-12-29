@@ -496,7 +496,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
     use crate::splinemodifier_3::nash_fx;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_intersect::object_call_helpers::make_cursor_live;
@@ -689,7 +688,7 @@ mod tests {
             nash_fx::fake_world_instance(c)
         };
         fake_spatial_key s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
-            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         fake_hash_insert s10 OVERRIDE_00328C20 f_00328c20__generated |c| {
             nash_fx::fake_hash(c, false)

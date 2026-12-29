@@ -372,7 +372,7 @@ mod tests {
     fake!(
         update,
         PREV_UPDATE,
-        ee::s13::f_0039e510__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, UPDATE_STATE, 2);
             let scroll = c.bus.read32(field(args[0], CREDITS_SCROLL));
@@ -383,7 +383,7 @@ mod tests {
     fake!(
         create,
         PREV_CREATE,
-        ee::s13::f_00397cc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, CREATE_SCREEN, 4);
             c.g[V0][0] = c.bus.read64(SCREEN_ANSWER);
@@ -395,7 +395,7 @@ mod tests {
     fake!(
         start,
         PREV_START,
-        ee::s13::f_0039c870__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, START_SCREEN, 3);
             let stored_screen = c.bus.read32(STATE + STATE_SCREEN);
@@ -408,7 +408,7 @@ mod tests {
     fake!(
         visible,
         PREV_VISIBLE,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SET_VISIBLE, 3);
             let marker = c.bus.read32(STATE + CREDITS_MARKER);
@@ -424,7 +424,7 @@ mod tests {
     fake!(
         hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, HASH, 1);
             c.g[V0][0] = 0x9876_5432_0000_0000 | args[0].wrapping_mul(3) as u32 as u64;
@@ -437,7 +437,7 @@ mod tests {
     fake!(
         first,
         PREV_FIRST,
-        ee::s13::f_00397840__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIRST_SCREEN, 1);
             c.g[V0][0] = c.bus.read64(FIRST_ANSWER);
@@ -446,7 +446,7 @@ mod tests {
     fake!(
         lookup,
         PREV_LOOKUP,
-        ee::s13::f_0039d860__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_WIDGET, 2);
             let n = c.bus.read32(LOOKUP_INDEX);
@@ -463,7 +463,7 @@ mod tests {
     fake!(
         selection,
         PREV_SELECTION,
-        ee::s03::f_001a0708__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SET_SELECTION, 3);
         }
@@ -471,7 +471,7 @@ mod tests {
     fake!(
         base_ctor,
         PREV_BASE_CTOR,
-        ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, STATE_CTOR, 2);
             let this = args[0] as u32;
@@ -484,7 +484,7 @@ mod tests {
     fake!(
         embedded_ctor,
         PREV_EMBEDDED_CTOR,
-        ee::s05::f_002006b8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             // This currently ignores its object argument, but the caller supplies it.
             record(c, EVENT_SELECT_CTOR, 1);
@@ -498,7 +498,7 @@ mod tests {
     fake!(
         next_state,
         PREV_NEXT_STATE,
-        ee::s03::f_001a16c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, NEXT_STATE, 4);
             c.g[V0][0] = c.bus.read64(NEXT_ANSWER);
@@ -510,7 +510,7 @@ mod tests {
     fake!(
         switch,
         PREV_SWITCH,
-        ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SWITCH_STATE, 2);
         }
@@ -519,7 +519,7 @@ mod tests {
     fake!(
         up,
         PREV_UP,
-        ee::s02::f_00180040__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, UP, 1);
             c.g[V0][0] = c.bus.read64(UP_ANSWER);
@@ -533,7 +533,7 @@ mod tests {
     fake!(
         down,
         PREV_DOWN,
-        ee::s02::f_00180060__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, DOWN, 1);
             c.g[V0][0] = c.bus.read64(DOWN_ANSWER);

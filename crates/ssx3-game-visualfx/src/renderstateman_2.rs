@@ -1482,7 +1482,7 @@ mod tests {
                 $test,
                 WpWeather,
                 entry $entry,
-                old ssx3_ee::s09::$old,
+                old ssx3_game_base::difftest::fakes::deleted_body,
                 typed $typed,
                 holder WP_WEATHER_HOLDER,
                 slot $slot,

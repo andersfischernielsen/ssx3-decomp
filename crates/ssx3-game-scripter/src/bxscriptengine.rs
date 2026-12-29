@@ -2264,21 +2264,21 @@ mod tests {
     }
 
     gate_fakes! {
-        (fk_start_seq, PV_START_SEQ, IN_SEQ_START_SEQUENCE, ssx3_ee::s07::OVERRIDE_00272938, ssx3_ee::s07::f_00272938__generated),
-        (fk_play, PV_PLAY, IN_SEQ_PLAY, ssx3_ee::s07::OVERRIDE_00272AD0, ssx3_ee::s07::f_00272ad0__generated),
-        (fk_stop, PV_STOP, IN_SEQ_STOP, ssx3_ee::s07::OVERRIDE_00272B58, ssx3_ee::s07::f_00272b58__generated),
-        (fk_get_instance, PV_GET_INSTANCE, IN_SEQ_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_00272CC0, ssx3_ee::s07::f_00272cc0__generated),
-        (fk_set_speed, PV_SET_SPEED, IN_SEQ_INSTANCE_SET_SPEED, ssx3_ee::s07::OVERRIDE_00274808, ssx3_ee::s07::f_00274808__generated),
-        (fk_pause, PV_PAUSE, IN_SEQ_INSTANCE_PAUSE, ssx3_ee::s07::OVERRIDE_002749E8, ssx3_ee::s07::f_002749e8__generated),
-        (fk_resume, PV_RESUME, IN_SEQ_INSTANCE_RESUME, ssx3_ee::s07::OVERRIDE_00274A08, ssx3_ee::s07::f_00274a08__generated),
-        (fk_update, PV_UPDATE, IN_SEQ_INSTANCE_UPDATE, ssx3_ee::s07::OVERRIDE_00274A30, ssx3_ee::s07::f_00274a30__generated),
-        (fk_user_data, PV_USER_DATA, IN_SEQ_INSTANCE_SET_USER_DATA, ssx3_ee::s07::OVERRIDE_00274C10, ssx3_ee::s07::f_00274c10__generated),
-        (fk_kill, PV_KILL, KILL_PROCESS, ssx3_ee::s07::OVERRIDE_00282540, ssx3_ee::s07::f_00282540__generated),
-        (fk_stop_seq, PV_STOP_SEQ, STOP_PROCESS_SEQ, ssx3_ee::s07::OVERRIDE_00282338, ssx3_ee::s07::f_00282338__generated),
-        (fk_launch, PV_LAUNCH, LAUNCH_PENDING_PROCESS, ssx3_ee::s07::OVERRIDE_00282908, ssx3_ee::s07::f_00282908__generated),
-        (fk_alloc, PV_ALLOC, ALLOC_PROCESS, ssx3_ee::s07::OVERRIDE_00282C38, ssx3_ee::s07::f_00282c38__generated),
-        (fk_clear, PV_CLEAR, CLEAR_PROCESS, ssx3_ee::s07::OVERRIDE_00282C88, ssx3_ee::s07::f_00282c88__generated),
-        (fk_get_process, PV_GET_PROCESS, GET_PROCESS, ssx3_ee::s07::OVERRIDE_00282CB0, ssx3_ee::s07::f_00282cb0__generated),
+        (fk_start_seq, PV_START_SEQ, IN_SEQ_START_SEQUENCE, ssx3_ee::s07::OVERRIDE_00272938, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_play, PV_PLAY, IN_SEQ_PLAY, ssx3_ee::s07::OVERRIDE_00272AD0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_stop, PV_STOP, IN_SEQ_STOP, ssx3_ee::s07::OVERRIDE_00272B58, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_instance, PV_GET_INSTANCE, IN_SEQ_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_00272CC0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_speed, PV_SET_SPEED, IN_SEQ_INSTANCE_SET_SPEED, ssx3_ee::s07::OVERRIDE_00274808, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_pause, PV_PAUSE, IN_SEQ_INSTANCE_PAUSE, ssx3_ee::s07::OVERRIDE_002749E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_resume, PV_RESUME, IN_SEQ_INSTANCE_RESUME, ssx3_ee::s07::OVERRIDE_00274A08, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_update, PV_UPDATE, IN_SEQ_INSTANCE_UPDATE, ssx3_ee::s07::OVERRIDE_00274A30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_user_data, PV_USER_DATA, IN_SEQ_INSTANCE_SET_USER_DATA, ssx3_ee::s07::OVERRIDE_00274C10, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_kill, PV_KILL, KILL_PROCESS, ssx3_ee::s07::OVERRIDE_00282540, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_stop_seq, PV_STOP_SEQ, STOP_PROCESS_SEQ, ssx3_ee::s07::OVERRIDE_00282338, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_launch, PV_LAUNCH, LAUNCH_PENDING_PROCESS, ssx3_ee::s07::OVERRIDE_00282908, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_alloc, PV_ALLOC, ALLOC_PROCESS, ssx3_ee::s07::OVERRIDE_00282C38, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_clear, PV_CLEAR, CLEAR_PROCESS, ssx3_ee::s07::OVERRIDE_00282C88, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_get_process, PV_GET_PROCESS, GET_PROCESS, ssx3_ee::s07::OVERRIDE_00282CB0, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------
@@ -2727,20 +2727,20 @@ mod tests {
     }
 
     gate_fakes2! {
-        (fk2_get_instance, PV2_GET_INSTANCE, SCRIPT_ENGINE_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0027D2E8, ssx3_ee::s07::f_0027d2e8__generated),
-        (fk2_activate, PV2_ACTIVATE, ACTIVATE_BINDING, ssx3_ee::s07::OVERRIDE_0027D400, ssx3_ee::s07::f_0027d400__generated),
-        (fk2_deactivate, PV2_DEACTIVATE, DEACTIVATE_BINDING, ssx3_ee::s07::OVERRIDE_0027D4A0, ssx3_ee::s07::f_0027d4a0__generated),
-        (fk2_set_listener, PV2_SET_LISTENER, IN_SEQ_CHANNEL_SET_LISTENER, ssx3_ee::s07::OVERRIDE_00274240, ssx3_ee::s07::f_00274240__generated),
-        (fk2_get_id, PV2_GET_ID, IN_SEQ_CHANNEL_GET_ID, ssx3_ee::s07::OVERRIDE_002743C8, ssx3_ee::s07::f_002743c8__generated),
-        (fk2_manual, PV2_MANUAL, CAM_MANUAL_PARAMS, ssx3_ee::s07::OVERRIDE_0027C098, ssx3_ee::s07::f_0027c098__generated),
-        (fk2_target, PV2_TARGET, CAM_TARGET_PARAMS, ssx3_ee::s07::OVERRIDE_0027C2A8, ssx3_ee::s07::f_0027c2a8__generated),
-        (fk2_subject, PV2_SUBJECT, CAM_SUBJECT_PARAMS, ssx3_ee::s07::OVERRIDE_0027C4B8, ssx3_ee::s07::f_0027c4b8__generated),
-        (fk2_algorithmic, PV2_ALGORITHMIC, CAM_ALGORITHMIC_PARAMS, ssx3_ee::s07::OVERRIDE_0027C6A0, ssx3_ee::s07::f_0027c6a0__generated),
-        (fk2_instance_script, PV2_INSTANCE_SCRIPT, GET_INSTANCE_SCRIPT, ssx3_ee::s07::OVERRIDE_0027A668, ssx3_ee::s07::f_0027a668__generated),
-        (fk2_binding_bind, PV2_BINDING_BIND, SCRIPT_BINDING_BIND, ssx3_ee::s07::OVERRIDE_00282FB8, ssx3_ee::s07::f_00282fb8__generated),
-        (fk2_unregister, PV2_UNREGISTER, SCRIPT_OBJ_UNREGISTER, ssx3_ee::s07::OVERRIDE_002832D8, ssx3_ee::s07::f_002832d8__generated),
-        (fk2_stop_transition, PV2_STOP_TRANSITION, STOP_TRANSITION, ssx3_ee::s07::OVERRIDE_00282DB0, ssx3_ee::s07::f_00282db0__generated),
-        (fk2_delete, PV2_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
+        (fk2_get_instance, PV2_GET_INSTANCE, SCRIPT_ENGINE_GET_INSTANCE, ssx3_ee::s07::OVERRIDE_0027D2E8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_activate, PV2_ACTIVATE, ACTIVATE_BINDING, ssx3_ee::s07::OVERRIDE_0027D400, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_deactivate, PV2_DEACTIVATE, DEACTIVATE_BINDING, ssx3_ee::s07::OVERRIDE_0027D4A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_set_listener, PV2_SET_LISTENER, IN_SEQ_CHANNEL_SET_LISTENER, ssx3_ee::s07::OVERRIDE_00274240, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_get_id, PV2_GET_ID, IN_SEQ_CHANNEL_GET_ID, ssx3_ee::s07::OVERRIDE_002743C8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_manual, PV2_MANUAL, CAM_MANUAL_PARAMS, ssx3_ee::s07::OVERRIDE_0027C098, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_target, PV2_TARGET, CAM_TARGET_PARAMS, ssx3_ee::s07::OVERRIDE_0027C2A8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_subject, PV2_SUBJECT, CAM_SUBJECT_PARAMS, ssx3_ee::s07::OVERRIDE_0027C4B8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_algorithmic, PV2_ALGORITHMIC, CAM_ALGORITHMIC_PARAMS, ssx3_ee::s07::OVERRIDE_0027C6A0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_instance_script, PV2_INSTANCE_SCRIPT, GET_INSTANCE_SCRIPT, ssx3_ee::s07::OVERRIDE_0027A668, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_binding_bind, PV2_BINDING_BIND, SCRIPT_BINDING_BIND, ssx3_ee::s07::OVERRIDE_00282FB8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_unregister, PV2_UNREGISTER, SCRIPT_OBJ_UNREGISTER, ssx3_ee::s07::OVERRIDE_002832D8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_stop_transition, PV2_STOP_TRANSITION, STOP_TRANSITION, ssx3_ee::s07::OVERRIDE_00282DB0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk2_delete, PV2_DELETE, BUILTIN_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// Both gates on (the first list's fakes and this list's).
@@ -3097,22 +3097,22 @@ mod tests {
     }
 
     gate_fakes3! {
-        (fk3_update_all, PV3_UPDATE_ALL, IN_SEQ_UPDATE_ALL, ssx3_ee::s07::OVERRIDE_002728F8, ssx3_ee::s07::f_002728f8__generated),
-        (fk3_free_sequence, PV3_FREE_SEQUENCE, IN_SEQ_FREE_SEQUENCE, ssx3_ee::s07::OVERRIDE_002729A8, ssx3_ee::s07::f_002729a8__generated),
-        (fk3_pause_all, PV3_PAUSE_ALL, IN_SEQ_PAUSE_ALL, ssx3_ee::s07::OVERRIDE_00272BF8, ssx3_ee::s07::f_00272bf8__generated),
-        (fk3_seq_ctor, PV3_SEQ_CTOR, IN_SEQ_CTOR, ssx3_ee::s07::OVERRIDE_00272788, ssx3_ee::s07::f_00272788__generated),
-        (fk3_seq_dtor, PV3_SEQ_DTOR, IN_SEQ_DTOR, ssx3_ee::s07::OVERRIDE_002728D0, ssx3_ee::s07::f_002728d0__generated),
-        (fk3_new, PV3_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_ee::s10::f_00317e30__generated),
-        (fk3_alloc, PV3_ALLOC, MEM_ALLOC_NAMED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_ee::s10::f_00317d70__generated),
-        (fk3_free, PV3_FREE, MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
-        (fk3_stop_all, PV3_STOP_ALL, STOP_ALL_PROCESS_SEQS, ssx3_ee::s07::OVERRIDE_00282390, ssx3_ee::s07::f_00282390__generated),
-        (fk3_kill_all, PV3_KILL_ALL, KILL_ALL_PROCESSES, ssx3_ee::s07::OVERRIDE_002823F0, ssx3_ee::s07::f_002823f0__generated),
-        (fk3_remove_all, PV3_REMOVE_ALL, REMOVE_ALL_SCRIPT_OBJS, ssx3_ee::s07::OVERRIDE_0027D050, ssx3_ee::s07::f_0027d050__generated),
-        (fk3_reset_table, PV3_RESET_TABLE, RESET_PROCESS_TABLE, ssx3_ee::s07::OVERRIDE_002828B8, ssx3_ee::s07::f_002828b8__generated),
-        (fk3_start_transition, PV3_START_TRANSITION, START_TRANSITION, ssx3_ee::s07::OVERRIDE_00282DD0, ssx3_ee::s07::f_00282dd0__generated),
-        (fk3_unbind, PV3_UNBIND, SCRIPT_BINDING_UNBIND, ssx3_ee::s07::OVERRIDE_00283000, ssx3_ee::s07::f_00283000__generated),
-        (fk3_pause_seq, PV3_PAUSE_SEQ, SCRIPT_BINDING_PAUSE_SEQ, ssx3_ee::s07::OVERRIDE_00283038, ssx3_ee::s07::f_00283038__generated),
-        (fk3_resume_seq, PV3_RESUME_SEQ, SCRIPT_BINDING_RESUME_SEQ, ssx3_ee::s07::OVERRIDE_00283060, ssx3_ee::s07::f_00283060__generated),
+        (fk3_update_all, PV3_UPDATE_ALL, IN_SEQ_UPDATE_ALL, ssx3_ee::s07::OVERRIDE_002728F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_free_sequence, PV3_FREE_SEQUENCE, IN_SEQ_FREE_SEQUENCE, ssx3_ee::s07::OVERRIDE_002729A8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_pause_all, PV3_PAUSE_ALL, IN_SEQ_PAUSE_ALL, ssx3_ee::s07::OVERRIDE_00272BF8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_seq_ctor, PV3_SEQ_CTOR, IN_SEQ_CTOR, ssx3_ee::s07::OVERRIDE_00272788, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_seq_dtor, PV3_SEQ_DTOR, IN_SEQ_DTOR, ssx3_ee::s07::OVERRIDE_002728D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_new, PV3_NEW, OPERATOR_NEW_NAMED, ssx3_ee::s10::OVERRIDE_00317E30, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_alloc, PV3_ALLOC, MEM_ALLOC_NAMED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_free, PV3_FREE, MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_stop_all, PV3_STOP_ALL, STOP_ALL_PROCESS_SEQS, ssx3_ee::s07::OVERRIDE_00282390, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_kill_all, PV3_KILL_ALL, KILL_ALL_PROCESSES, ssx3_ee::s07::OVERRIDE_002823F0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_remove_all, PV3_REMOVE_ALL, REMOVE_ALL_SCRIPT_OBJS, ssx3_ee::s07::OVERRIDE_0027D050, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_reset_table, PV3_RESET_TABLE, RESET_PROCESS_TABLE, ssx3_ee::s07::OVERRIDE_002828B8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_start_transition, PV3_START_TRANSITION, START_TRANSITION, ssx3_ee::s07::OVERRIDE_00282DD0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_unbind, PV3_UNBIND, SCRIPT_BINDING_UNBIND, ssx3_ee::s07::OVERRIDE_00283000, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_pause_seq, PV3_PAUSE_SEQ, SCRIPT_BINDING_PAUSE_SEQ, ssx3_ee::s07::OVERRIDE_00283038, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk3_resume_seq, PV3_RESUME_SEQ, SCRIPT_BINDING_RESUME_SEQ, ssx3_ee::s07::OVERRIDE_00283060, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// All three gates on.
@@ -3517,8 +3517,8 @@ mod tests {
     }
 
     gate_fakes4! {
-        (fk4_resume_all, PV4_RESUME_ALL, IN_SEQ_RESUME_ALL, ssx3_ee::s07::OVERRIDE_00272C70, ssx3_ee::s07::f_00272c70__generated),
-        (fk4_collect, PV4_COLLECT, COLLECT_FREE_BINDINGS, ssx3_ee::s07::OVERRIDE_0027D578, ssx3_ee::s07::f_0027d578__generated),
+        (fk4_resume_all, PV4_RESUME_ALL, IN_SEQ_RESUME_ALL, ssx3_ee::s07::OVERRIDE_00272C70, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk4_collect, PV4_COLLECT, COLLECT_FREE_BINDINGS, ssx3_ee::s07::OVERRIDE_0027D578, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     /// The first gate's fakes (`GetProcess`) and this list's.

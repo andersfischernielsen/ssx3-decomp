@@ -1291,7 +1291,6 @@ mod request_tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng};
     use crate::net_fakes::*;
-    use crate::ssx3_ee::s14;
 
     const WORDS: [u32; 6] = [0, 1, 0x0123_4567, 0x7fff_ffff, 0x8000_0000, u32::MAX];
     const OPEN: u32 = GAME_GP + NET_CONN_OPEN_GP;
@@ -1331,7 +1330,7 @@ mod request_tests {
     fn net_conn_startup_boundary() {
         check(row(
             TYPED,
-            (0x003f_3b18, s14::f_003f3b18__generated),
+            (0x003f_3b18, ssx3_game_base::difftest::fakes::deleted_body),
             70,
             startup,
             &[
@@ -1352,19 +1351,28 @@ mod request_tests {
             let count = [8, 0, 1, 0x1_0000_0002][(seed / 3 % 4) as usize];
             c.g[A2][0] = count;
         }
-        let old = (0x003f_3bc8, s14::f_003f3bc8__generated as GuestFn);
+        let old = (
+            0x003f_3bc8,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 48, query, &[(&[SEND], Some(0))]));
     }
 
     #[test]
     fn net_conn_connect_boundary() {
-        let old = (0x003f_3c50, s14::f_003f3c50__generated as GuestFn);
+        let old = (
+            0x003f_3c50,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 24, conn, &[(&[SEND], Some(0))]));
     }
 
     #[test]
     fn net_conn_disconnect_boundary() {
-        let old = (0x003f_40b8, s14::f_003f40b8__generated as GuestFn);
+        let old = (
+            0x003f_40b8,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         check(row(TYPED, old, 16, conn, &[(&[SEND], Some(0))]));
     }
 
@@ -1377,7 +1385,10 @@ mod request_tests {
 
     #[test]
     fn net_conn_shutdown_boundary() {
-        let old = (0x003f_4118, s14::f_003f4118__generated as GuestFn);
+        let old = (
+            0x003f_4118,
+            ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+        );
         let exits: Exits = &[(&[], Some(u64::MAX)), (&[SEND, SEND], Some(0))];
         check(row(TYPED, old, 40, shutdown, exits));
     }
@@ -1454,8 +1465,11 @@ mod request_tests {
             assert_eq!((outcome.calls.len(), outcome.v0), (1, 0), "kind {kind}");
         }
         for old in [
-            (0x003f_3bc8, s14::f_003f3bc8__generated as GuestFn),
-            (0x003f_3c50, s14::f_003f3c50__generated),
+            (
+                0x003f_3bc8,
+                ssx3_game_base::difftest::fakes::deleted_body as GuestFn,
+            ),
+            (0x003f_3c50, ssx3_game_base::difftest::fakes::deleted_body),
         ] {
             let (outcome, _) = alone(row(TYPED, old, 1, lost, &[]), 1);
             assert_eq!((outcome.calls.len(), outcome.v0), (1, 0), "{:#x}", old.0);
@@ -1560,7 +1574,7 @@ mod request_tests {
     fn ds_timetosecs_boundary() {
         check(row(
             TYPED,
-            (0x003e_b090, s14::f_003eb090__generated),
+            (0x003e_b090, ssx3_game_base::difftest::fakes::deleted_body),
             80,
             date,
             &[(&[], Some(0)), (&[], Some(59)), (&[], Some(0x7fff_ffff))],

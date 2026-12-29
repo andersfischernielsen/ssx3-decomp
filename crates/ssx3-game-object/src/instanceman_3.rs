@@ -281,12 +281,12 @@ mod tests {
     gated!(
         fake_world_obj_ctor_2,
         0x0034_fb90,
-        ssx3_ee::s11::f_0034fb90__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_replace_dead,
         0x0034_fe28,
-        ssx3_ee::s11::f_0034fe28__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn arm(c: &mut Cpu) {

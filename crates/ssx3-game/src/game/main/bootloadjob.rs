@@ -446,12 +446,8 @@ mod tests {
             v
         });
         register_functions(t);
-        // SAFETY: the child process runs this one test, single-threaded.
-        unsafe {
-            ssx3_ee::s05::OVERRIDE_00228EE0 = slot_stub;
-            ssx3_ee::s05::OVERRIDE_00228C08 = slot_stub;
-            ssx3_ee::s05::OVERRIDE_00228A78 = slot_stub;
-            ssx3_ee::s05::OVERRIDE_00226B60 = slot_stub;
+        for addr in [0x0022_8ee0, 0x0022_8c08, 0x0022_8a78, 0x0022_6b60] {
+            ssx3_game_base::ports::set(addr, slot_stub);
         }
     }
 

@@ -813,7 +813,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
 
     const GATE: u32 = DATA + 0x3f130;
@@ -877,10 +876,10 @@ mod tests {
         }
         c.state::<ProducerTrace>().depth += 1;
         match target {
-            SPRINTF => ee::s15::f_00417828__generated(c),
-            HASH => ee::s10::f_00317670__generated(c),
-            MEMSET => ee::s15::f_00416210__generated(c),
-            SET_COLOR => ee::s13::f_003a4af8__generated(c),
+            SPRINTF => ssx3_game_base::difftest::fakes::deleted_body(c),
+            HASH => ssx3_game_base::difftest::fakes::deleted_body(c),
+            MEMSET => ssx3_game_base::difftest::fakes::deleted_body(c),
+            SET_COLOR => ssx3_game_base::difftest::fakes::deleted_body(c),
             _ => unreachable!(),
         }
         c.state::<ProducerTrace>().depth -= 1;
@@ -970,11 +969,11 @@ mod tests {
             return;
         }
         if target == HASH_ELF {
-            ee::s10::f_00317618__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
             return;
         }
         if target == VFPRINTF {
-            ee::s15::f_0041b658__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
             return;
         }
         let args = [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]];

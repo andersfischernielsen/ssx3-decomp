@@ -1494,7 +1494,7 @@ mod tests {
     // --- Rider_BuildLightSet. ------------------------------------------------------------------
 
     fn old_lights(c: &mut Cpu) {
-        ssx3_ee::s00::f_001220d8__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn new_lights(c: &mut Cpu) {

@@ -2729,37 +2729,37 @@ mod tests {
     gated!(
         fake_mem_alloc,
         0x003b_5c60,
-        ssx3_ee::s13::f_003b5c60__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mem_free,
         0x003b_5e98,
-        ssx3_ee::s13::f_003b5e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_release,
         0x003c_7010,
-        ssx3_ee::s13::f_003c7010__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_utk_set_state,
         0x003c_e0b8,
-        ssx3_ee::s14::f_003ce0b8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_utk_set_input,
         0x003c_dde8,
-        ssx3_ee::s14::f_003cdde8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_eaxa_set_history,
         0x003c_d190,
-        ssx3_ee::s14::f_003cd190__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_eaxa_set_input,
         0x003c_cf60,
-        ssx3_ee::s14::f_003ccf60__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `SND_UtkDecode`: answers the scripted counts in turn.

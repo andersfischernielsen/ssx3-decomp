@@ -845,7 +845,6 @@ mod tests {
 #[cfg(test)]
 mod request_tests {
     use super::*;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         LOBBY, NAMES, answer, boundary, interrupt, name, poke, put32, setup,
     };
@@ -867,7 +866,7 @@ mod request_tests {
         const NORMAL: u32 = N * N + 2;
         const CALLS: u32 = 3;
         boundary(
-            s06::f_0025e420__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_send_snapshot,
             NORMAL + 2 * CALLS,
             &|c, seed| {
@@ -910,7 +909,7 @@ mod request_tests {
         const OWN_CALLS: u32 = 3;
         const OTHER_CALLS: u32 = 2;
         boundary(
-            s06::f_0025e6d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_lookup_user,
             NORMAL + 2 * OWN_CALLS + 2 * OTHER_CALLS,
             &|c, seed| {
@@ -949,7 +948,7 @@ mod request_tests {
     #[test]
     fn lobby_man_query_user_stats_boundary() {
         boundary(
-            s06::f_0025eaa0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_query_user_stats,
             NAMES + 3,
             &|c, seed| {
@@ -972,7 +971,6 @@ mod request_tests {
 mod reply_tests {
     use super::*;
     use crate::difftest::GAME_GP;
-    use crate::ssx3_ee::s06;
     use crate::tagsunk_17::lobby_fixture::{
         INFO, LIST_HEAD, LOBBY, OLD_LIST, ROOM, ROUNDS, VALUES, answer, boundary, interrupt, poke,
         put32, reply, value,
@@ -1003,7 +1001,7 @@ mod reply_tests {
         ];
         const NORMAL: u32 = SERVERS + OTHERS.len() as u32;
         boundary(
-            s06::f_0025e138__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_news_reply,
             NORMAL + ROUNDS * CALLS + 2 * ROUNDS * SHORT_CALLS,
             &|c, seed| {
@@ -1069,7 +1067,7 @@ mod reply_tests {
         const CALLS: u32 = 4;
         const FAILED: u32 = NORMAL + ROUNDS * CALLS;
         boundary(
-            s06::f_0025e7f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_lobby_man_on_lookup_user_reply,
             FAILED + ROUNDS * 2 + 2,
             &|c, seed| {

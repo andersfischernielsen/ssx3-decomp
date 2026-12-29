@@ -344,7 +344,6 @@ mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
     use fakes::{Map, fall_back, hook, prev_cell};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T3};
 
     const DATA: u32 = 0x00f0_0000;
@@ -553,7 +552,7 @@ mod tests {
                         return fall_back(c, prev_cell($fake));
                     }
                     if c.bus.read32(QUERY_NATIVE) == 0 {
-                        ee::s01::$generated(c);
+                        ssx3_game_base::difftest::fakes::deleted_body(c);
                     } else {
                         $adapter(c);
                     }
@@ -724,7 +723,7 @@ mod tests {
         c.bus.write32(QUERY_NATIVE, 1);
         // The library's port (its slot, without the wrapper's call record): the typed
         // side runs no generated code, so it replays without the oracle.
-        ee::get_override(LIBRARY_QUERY).expect("BELibrary_GetInterface has a slot")(c);
+        ssx3_game_base::ports::get(LIBRARY_QUERY).expect("BELibrary_GetInterface has a slot")(c);
         observe_query(c);
     }
 

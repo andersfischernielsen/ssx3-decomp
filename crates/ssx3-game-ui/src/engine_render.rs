@@ -165,7 +165,6 @@ mod tests {
     use super::*;
     use crate::difftest::GAME_GP;
     use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
-    use ssx3_ee::s13;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 
@@ -245,7 +244,7 @@ mod tests {
             c.bus.write64(FIFTH_MASK, v);
             match c.bus.read32(PASS) {
                 0 => (),
-                1 => return s13::f_0039ebe0__generated(c),
+                1 => return ssx3_game_base::difftest::fakes::deleted_body(c),
                 _ => {
                     let mut typed = crate::state_passes::TYPED.iter();
                     return typed.find(|t| t.0 == RENDER_STATES).unwrap().1(c);

@@ -240,41 +240,53 @@ mod tests {
         c.f[15] = 0xc000_0000;
     }
 
-    gated!(fake_hash, ssx3_ee::s10::f_00317670__generated, |c| {
-        let name = c.g[A0][0] as u32;
-        let answer = c.bus.read64(if name == SECOND_PLAYER_WIDGET_NAME {
-            SECOND_HASH_ANSWER
-        } else {
-            HASH_ANSWER
-        });
-        record(c, STR_HASH, &[A0]);
-        if name == MULTIPLAYER_SCREEN_NAME {
-            c.bus.write32(STATE + STATE_ENGINE, OTHER_ENGINE);
-        } else {
-            assert!(name == FIRST_PLAYER_WIDGET_NAME || name == SECOND_PLAYER_WIDGET_NAME);
-            let hash = c.bus.read32(if name == FIRST_PLAYER_WIDGET_NAME {
-                NEXT_WIDGET_HASH
+    gated!(
+        fake_hash,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let name = c.g[A0][0] as u32;
+            let answer = c.bus.read64(if name == SECOND_PLAYER_WIDGET_NAME {
+                SECOND_HASH_ANSWER
             } else {
-                FINAL_WIDGET_HASH
+                HASH_ANSWER
             });
-            c.bus.write32(ITEM + WIDGET_HASH, hash);
+            record(c, STR_HASH, &[A0]);
+            if name == MULTIPLAYER_SCREEN_NAME {
+                c.bus.write32(STATE + STATE_ENGINE, OTHER_ENGINE);
+            } else {
+                assert!(name == FIRST_PLAYER_WIDGET_NAME || name == SECOND_PLAYER_WIDGET_NAME);
+                let hash = c.bus.read32(if name == FIRST_PLAYER_WIDGET_NAME {
+                    NEXT_WIDGET_HASH
+                } else {
+                    FINAL_WIDGET_HASH
+                });
+                c.bus.write32(ITEM + WIDGET_HASH, hash);
+            }
+            clobber(c);
+            c.g[V0][0] = answer;
         }
-        clobber(c);
-        c.g[V0][0] = answer;
-    });
+    );
 
-    gated!(fake_add_screen, ssx3_ee::s13::f_00397cc0__generated, |c| {
-        let answer = c.bus.read64(SCREEN_ANSWER);
-        record(c, ADD_SCREEN, &[A0, A1, A2, A3]);
-        c.bus.write32(STATE + STATE_SCREEN, 0xfeed_1234);
-        clobber(c);
-        c.g[V0][0] = answer;
-    });
+    gated!(
+        fake_add_screen,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let answer = c.bus.read64(SCREEN_ANSWER);
+            record(c, ADD_SCREEN, &[A0, A1, A2, A3]);
+            c.bus.write32(STATE + STATE_SCREEN, 0xfeed_1234);
+            clobber(c);
+            c.g[V0][0] = answer;
+        }
+    );
 
-    gated!(fake_play_frame, ssx3_ee::s13::f_0039c870__generated, |c| {
-        record(c, PLAY_FRAME, &[A0, A1, A2]);
-        clobber(c);
-    });
+    gated!(
+        fake_play_frame,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            record(c, PLAY_FRAME, &[A0, A1, A2]);
+            clobber(c);
+        }
+    );
 
     fn custom_state(c: &mut Cpu, target: u32) {
         let answer = c.bus.read64(STATE_ANSWER);
@@ -288,19 +300,23 @@ mod tests {
 
     gated!(
         fake_create_state,
-        ssx3_ee::s03::f_001a0830__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             custom_state(c, CREATE_STATE);
         }
     );
 
-    gated!(fake_back_state, ssx3_ee::s03::f_001a16c0__generated, |c| {
-        custom_state(c, BACK_STATE);
-    });
+    gated!(
+        fake_back_state,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            custom_state(c, BACK_STATE);
+        }
+    );
 
     gated!(
         fake_switch_state,
-        ssx3_ee::s13::f_0039f400__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let stack = c.g[A0][0] as u32;
             let next = c.g[A1][0];
@@ -312,7 +328,7 @@ mod tests {
 
     gated!(
         fake_ui_state_ctor,
-        ssx3_ee::s13::f_0039e2a0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let this = c.g[A0][0] as u32;
             let owner = c.g[A1][0];

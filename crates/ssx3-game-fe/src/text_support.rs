@@ -393,7 +393,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -562,7 +561,7 @@ mod tests {
     fake!(
         dirty,
         PREV_DIRTY,
-        ee::s13::f_003a4a08__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, DIRTY, 2);
             if c.bus.read32(FLAGS) & CHANGE_TABLE != 0 {
@@ -573,7 +572,7 @@ mod tests {
     fake!(
         style,
         PREV_STYLE,
-        ee::s13::f_003a5e88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, STYLE, 2);
             if c.bus.read32(FLAGS) & CHANGE_ASCII != 0 {
@@ -585,7 +584,7 @@ mod tests {
     fake!(
         refresh,
         PREV_REFRESH,
-        ee::s13::f_003a0528__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, REFRESH, 1);
             if c.bus.read32(FLAGS) & CHANGE_TEXT != 0 {
@@ -597,7 +596,7 @@ mod tests {
     fake!(
         font,
         PREV_FONT,
-        ee::s13::f_003a04f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, GET_FONT, 1);
             c.g[V0][0] = c.bus.read64(FONT_ANSWER);
@@ -610,7 +609,7 @@ mod tests {
     fake!(
         get_string,
         PREV_GET_STRING,
-        ee::s02::f_00195eb8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, GET_STRING, 2);
             c.g[V0][0] = c.bus.read64(STRING_ANSWER);
@@ -619,7 +618,7 @@ mod tests {
     fake!(
         scroll_string,
         PREV_SCROLL_STRING,
-        ee::s13::f_003a1d30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SCROLL_SET_WIDE_STRING, 2);
             c.bus.write32(SELF + OBJECT_VTABLE, TABLE2);
@@ -628,7 +627,7 @@ mod tests {
     fake!(
         free,
         PREV_FREE,
-        ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FREE, 1);
             let n = c.bus.read32(FREE_INDEX);
@@ -648,10 +647,10 @@ mod tests {
     fake!(
         wide_length,
         PREV_WIDE_LENGTH,
-        ee::s14::f_003dbca0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             if c.bus.read32(FLAGS) & COMPOSE_TEXT != 0 {
-                return ee::s14::f_003dbca0__generated(c);
+                return ssx3_game_base::difftest::fakes::deleted_body(c);
             }
             let args = record(c, WIDE_LENGTH, 1);
             let bytes = wide_bytes(c, args[0]);
@@ -665,7 +664,7 @@ mod tests {
     fake!(
         allocate,
         PREV_ALLOCATE,
-        ee::s10::f_00317e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, ALLOCATE, 4);
             let flags = c.bus.read32(FLAGS);
@@ -686,10 +685,10 @@ mod tests {
     fake!(
         copy_wide,
         PREV_COPY_WIDE,
-        ee::s14::f_003dbe20__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             if c.bus.read32(FLAGS) & COMPOSE_TEXT != 0 {
-                return ee::s14::f_003dbe20__generated(c);
+                return ssx3_game_base::difftest::fakes::deleted_body(c);
             }
             let args = record(c, WIDE_COPY, 2);
             let bytes = wide_bytes(c, args[1]);
@@ -702,7 +701,7 @@ mod tests {
     fake!(
         first,
         PREV_FIRST,
-        ee::s13::f_00397840__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, LIST_FIRST, 1);
             c.g[V0][0] = c.bus.read64(FIRST_ANSWER);
@@ -711,10 +710,10 @@ mod tests {
     fake!(
         hash,
         PREV_HASH,
-        ee::s10::f_00317670__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             if c.bus.read32(FLAGS) & COMPOSE_HASH != 0 {
-                return ee::s10::f_00317670__generated(c);
+                return ssx3_game_base::difftest::fakes::deleted_body(c);
             }
             let args = record(c, HASH, 1);
             let bytes = ascii_bytes(c, args[0]);
@@ -725,7 +724,7 @@ mod tests {
     fake!(
         find,
         PREV_FIND,
-        ee::s13::f_0039d860__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, FIND_OBJECT, 2);
             let n = c.bus.read32(FIND_INDEX);
@@ -744,7 +743,7 @@ mod tests {
     fake!(
         sentinel,
         PREV_SENTINEL,
-        ee::s13::f_00397718__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, IS_SENTINEL, 1);
             c.g[V0][0] = if args[0] as u32 == SENTINEL {
@@ -757,7 +756,7 @@ mod tests {
     fake!(
         show,
         PREV_SHOW,
-        ee::s13::f_003a4a88__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             record(c, SHOW, 2);
         }
@@ -765,10 +764,10 @@ mod tests {
     fake!(
         ascii_length,
         PREV_ASCII_LENGTH,
-        ee::s15::f_00416810__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             if c.bus.read32(FLAGS) & OWNED_INPUT != 0 {
-                return ee::s15::f_00416810__generated(c);
+                return ssx3_game_base::difftest::fakes::deleted_body(c);
             }
             let args = record(c, ASCII_LENGTH, 1);
             let bytes = ascii_bytes(c, args[0]);
@@ -788,31 +787,31 @@ mod tests {
     fake!(
         ascii_to_wide,
         PREV_ASCII_TO_WIDE,
-        ee::s13::f_00397ad8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s13::f_00397ad8__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
     fake!(
         set_wide,
         PREV_SET_WIDE,
-        ee::s13::f_003a0eb0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s13::f_003a0eb0__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
     fake!(
         copy_wide_n,
         PREV_COPY_WIDE_N,
-        ee::s14::f_003dbe40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s14::f_003dbe40__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
     fake!(
         free_text,
         PREV_FREE_TEXT,
-        ee::s13::f_003a0b38__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, FREE_TEXT, 1);
             c.bus.write32(field(args[0], TEXT_WIDE_STRING), 0);
@@ -824,7 +823,7 @@ mod tests {
     fake!(
         count_lines,
         PREV_COUNT_LINES,
-        ee::s13::f_003a0b90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
             let args = record(c, COUNT_LINES, 1);
             let text = c.bus.read32(field(args[0], TEXT_WIDE_STRING));
@@ -838,25 +837,25 @@ mod tests {
     fake!(
         composed_ascii,
         PREV_COMPOSED_ASCII,
-        ee::s13::f_003a0c70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s13::f_003a0c70__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
     fake!(
         composed_measure,
         PREV_COMPOSED_MEASURE,
-        ee::s12::f_003921f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s12::f_003921f0__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
     fake!(
         composed_hash_elf,
         PREV_COMPOSED_HASH_ELF,
-        ee::s10::f_00317618__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| {
-            ee::s10::f_00317618__generated(c);
+            ssx3_game_base::difftest::fakes::deleted_body(c);
         }
     );
 

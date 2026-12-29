@@ -1267,7 +1267,6 @@ mod tests {
 pub(crate) mod lobby_fixture {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
-    use crate::ssx3_ee::{s06, s14, s15};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_ee_rt::funcs::GuestFn;
@@ -1561,9 +1560,9 @@ pub(crate) mod lobby_fixture {
         ($c:ident, $($shard:ident $slot:ident $original:ident;)*) => {
             $(intercept!($c, $shard $slot $original, |c| {
                 if c.bus.read32(REPLY) == 0 {
-                    $shard::$original(c)
+                    ssx3_game_base::difftest::fakes::deleted_body(c)
                 } else {
-                    produce(c, $shard::$original)
+                    produce(c, ssx3_game_base::difftest::fakes::deleted_body)
                 }
             });)*
         };
@@ -1667,21 +1666,21 @@ pub(crate) mod lobby_fixture {
         });
         intercept!(c, s06 OVERRIDE_0025F740 f_0025f740__generated, |c| {
             if c.bus.read32(REAL_ABORT) == 0 {
-                s06::f_0025f740__generated(c)
+                ssx3_game_base::difftest::fakes::deleted_body(c)
             } else {
                 installed(crate::tagsunk_21::TYPED, 0x0025_f740)(c)
             }
         });
         reply_hooks();
         intercept!(c, s06 OVERRIDE_00259288 f_00259288__generated, |c| {
-            fakes::fold(c, s06::f_00259288__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         });
         intercept!(c, s15 OVERRIDE_004139F8 f_004139f8__generated, |c| {
-            fakes::fold(c, s15::f_004139f8__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         });
         intercept!(c, s14 OVERRIDE_003EC7E0 f_003ec7e0__generated, |c| {
             put32(c, IN_FOLD, 1);
-            fakes::fold(c, s14::f_003ec7e0__generated);
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             put32(c, IN_FOLD, 0);
         });
         intercept!(c, s15 OVERRIDE_00417828 f_00417828__generated, |c| {

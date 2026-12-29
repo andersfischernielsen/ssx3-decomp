@@ -1280,7 +1280,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
 
     const DATA: u32 = 0x010c_0000;
@@ -2001,7 +2000,7 @@ mod tests {
                     if c.bus.read32(GATE) != MAGIC {
                         return fakes::fall_back(c, fakes::prev_cell($name));
                     }
-                    ee::$module::$old(c);
+                    ssx3_game_base::difftest::fakes::deleted_body(c);
                 }
             )*
             fn install_real() {

@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn vector_label_item_dtor_boundary() {
         dtor_case(
-            ssx3_ee::s09::f_002d3ea8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_vector_label_item_dtor,
             0x002d_3ea8,
         );
@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn vector_item_dtor_boundary() {
         dtor_case(
-            ssx3_ee::s09::f_002d3ed0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_vector_item_dtor,
             0x002d_3ed0,
         );
@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn point2d_item_dtor_boundary() {
         dtor_case(
-            ssx3_ee::s09::f_002d3f50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_point2d_item_dtor,
             0x002d_3f50,
         );
@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn message_page_dtor_boundary() {
         dtor_case(
-            ssx3_ee::s09::f_002d3f78__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_message_page_dtor,
             0x002d_3f78,
         );

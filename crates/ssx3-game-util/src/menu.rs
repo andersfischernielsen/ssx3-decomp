@@ -5159,7 +5159,7 @@ mod tests {
     #[test]
     fn back_item_measure_boundary() {
         measure_case!(
-            ssx3_ee::s09::f_002ccea8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_back_item_measure,
             0x002c_cea8
         );
@@ -5168,7 +5168,7 @@ mod tests {
     #[test]
     fn label_item_measure_boundary() {
         measure_case!(
-            ssx3_ee::s09::f_002cd2f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_label_item_measure,
             0x002c_d2f0
         );
@@ -5177,7 +5177,7 @@ mod tests {
     #[test]
     fn callback_item_measure_boundary() {
         measure_case!(
-            ssx3_ee::s09::f_002cd240__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_callback_item_measure,
             0x002c_d240
         );
@@ -5186,7 +5186,7 @@ mod tests {
     #[test]
     fn int8_item_measure_boundary() {
         measure_case!(
-            ssx3_ee::s09::f_002cd7b8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_int8_item_measure,
             0x002c_d7b8
         );
@@ -5195,7 +5195,7 @@ mod tests {
     #[test]
     fn int_item_measure_boundary() {
         measure_case!(
-            ssx3_ee::s09::f_002cdbf0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_int_item_measure,
             0x002c_dbf0
         );
@@ -5204,7 +5204,7 @@ mod tests {
     #[test]
     fn float_item_measure_boundary() {
         measure_case!(
-            ssx3_ee::s09::f_002cdfa0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_float_item_measure,
             0x002c_dfa0
         );
@@ -5496,7 +5496,7 @@ mod tests {
 
     // `MenuSys_FormatFloat`: records `f12`, writes a text pointer (of the call index and `f12`)
     // into the string object, answers it.
-    gated4!(fake_fmt4, ssx3_ee::s09::f_002cdfd8__generated, c => {
+    gated4!(fake_fmt4, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let buf = c.g[A0][0] as u32;
         let f12 = c.f[12] as u64;
         let n = log_regs(c, 1, 0);
@@ -5506,14 +5506,14 @@ mod tests {
     });
 
     // `MenuSysItem_DrawRow`: records its five arguments, answers a number of its call index.
-    gated4!(fake_row4, ssx3_ee::s09::f_002ca988__generated, c => {
+    gated4!(fake_row4, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 2, 5);
         answer(c, 0xd000 + n);
     });
 
     // `MenuSysItem_MeasureRow`: records its five arguments, writes a rectangle (of the call
     // index) at `a0`, answers `a0`.
-    gated4!(fake_mrow4, ssx3_ee::s09::f_002ca4c8__generated, c => {
+    gated4!(fake_mrow4, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let out = c.g[A0][0] as u32;
         let n = log_regs(c, 3, 5);
         let h = fakes::mix((n as u64) << 32 ^ 0x4d52);
@@ -5527,7 +5527,7 @@ mod tests {
 
     // `sprintf`: records the format and the 64-bit values (not the buffer: a stack address),
     // writes the first value into the buffer.
-    gated4!(fake_spf4, ssx3_ee::s15::f_00417828__generated, c => {
+    gated4!(fake_spf4, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let nd = if c.bus.read32(SPF_MODE) == 0 { 2 } else { 4 };
         let buf = c.g[A0][0] as u32;
         let regs = [A1, A2, A3, T0];
@@ -5544,7 +5544,7 @@ mod tests {
     });
 
     // `__extendsfdf2`: records `f12`, answers a 64-bit "double" of the call index and `f12`.
-    gated4!(fake_ext4, ssx3_ee::s15::f_00413af8__generated, c => {
+    gated4!(fake_ext4, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let f12 = c.f[12] as u64;
         let n = log_regs(c, 5, 0);
         let v = fakes::mix((n as u64) << 32 ^ f12 ^ 0xe7e7) | 0x4000_0000_0000_0000;
@@ -5553,14 +5553,14 @@ mod tests {
     });
 
     // `cBXString::~cBXString`: records its two arguments.
-    gated4!(fake_dtor4, ssx3_ee::s10::f_00318260__generated, c => {
+    gated4!(fake_dtor4, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 6, 2);
         answer(c, 0x2200 + n);
     });
 
     // `Font_MeasureText`: records its arguments (`f12`, `f13` too), answers a width in `f0` (of the
     // call index and the arguments).
-    gated4!(fake_font4, ssx3_ee::s12::f_00391fb0__generated, c => {
+    gated4!(fake_font4, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let (a1, f12, f13) = (c.g[A1][0], c.f[12] as u64, c.f[13] as u64);
         let n = log_regs(c, 7, 4);
         c.f[0] = fl(fakes::mix((n as u64) << 32 ^ a1 ^ f12.rotate_left(7) ^ f13.rotate_left(19)));
@@ -5568,14 +5568,14 @@ mod tests {
     });
 
     // `WScriptMan_OnObjectTrigger`.
-    gated4!(fake_w060, ssx3_ee::s10::f_0030a060__generated, c => {
+    gated4!(fake_w060, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 8, 4);
         answer(c, 0x4000 + (fakes::mix(n as u64) as u32 & 0xff0));
     });
 
     // `WScriptMan_HasObjScript3`: answers the scripted word, and moves the manager (so a second
     // read of the global shows).
-    gated4!(fake_w2e8, ssx3_ee::s10::f_0030a2e8__generated, c => {
+    gated4!(fake_w2e8, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let man = c.g[A0][0] as u32;
         log_regs(c, 9, 2);
         c.bus.write32(GAME_GP + GP_WSCRIPT_MAN, man ^ 0x40);
@@ -5584,13 +5584,13 @@ mod tests {
     });
 
     // `WScriptMan_RunObjScript3`.
-    gated4!(fake_w548, ssx3_ee::s10::f_0030a548__generated, c => {
+    gated4!(fake_w548, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 10, 2);
         answer(c, 0x5000 + n);
     });
 
     // `WScriptMan_RunObjScript5`.
-    gated4!(fake_w688, ssx3_ee::s10::f_0030a688__generated, c => {
+    gated4!(fake_w688, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 11, 2);
         answer(c, 0x6000 + n);
     });
@@ -5639,7 +5639,7 @@ mod tests {
     #[test]
     fn float_range_item_measure_boundary() {
         measure_case!(
-            ssx3_ee::s09::f_002ce368__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_float_range_item_measure,
             0x002c_e368
         );
@@ -6005,54 +6005,74 @@ mod tests {
         };
     }
 
-    gated5!(fake_inst5, ssx3_ee::s01::f_0014dc80__generated, c => {
+    gated5!(fake_inst5, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 20, 0);
         answer(c, 0x00a0_1000 + 0x10 * (n & 0xff));
     });
-    gated5!(fake_iface5, ssx3_ee::s01::f_0014dd58__generated, c => {
+    gated5!(fake_iface5, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 21, 2);
         answer(c, 0x00a0_2000 + 0x10 * (n & 0xff));
     });
-    gated5!(fake_peak5, ssx3_ee::s01::f_00144c98__generated, c => {
+    gated5!(fake_peak5, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log_regs(c, 22, 1);
         let v = c.bus.read32(PEAK5);
         answer(c, v);
     });
     // `WScriptMan_HasKillScript`: answers the scripted word and moves the manager (so a second
     // read of the global shows).
-    gated5!(fake_has_kill5, ssx3_ee::s10::f_0030a598__generated, c => {
+    gated5!(fake_has_kill5, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let man = c.g[A0][0] as u32;
         log_regs(c, 23, 2);
         c.bus.write32(GAME_GP + GP_WSCRIPT_MAN, man ^ 0x40);
         let v = c.bus.read32(ANS5);
         answer(c, v);
     });
-    gated5!(fake_run_kill5, ssx3_ee::s10::f_0030a5c0__generated, c => {
+    gated5!(fake_run_kill5, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 24, 2);
         answer(c, 0x7000 + n);
     });
-    gated5!(fake_init5, ssx3_ee::s10::f_0030a610__generated, c => {
+    gated5!(fake_init5, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 25, 2);
         answer(c, 0x7100 + n);
     });
-    gated5!(fake_focus5, ssx3_ee::s00::f_001032c0__generated, c => {
+    gated5!(fake_focus5, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 26, 2);
         answer(c, 0x7200 + n);
     });
-    axis_fake!(fake_left5, 27, ssx3_ee::s09::f_002cc260__generated);
-    axis_fake!(fake_right5, 28, ssx3_ee::s09::f_002cc280__generated);
-    axis_fake!(fake_up5, 29, ssx3_ee::s09::f_002cc2a0__generated);
-    axis_fake!(fake_down5, 30, ssx3_ee::s09::f_002cc2c0__generated);
-    axis_fake!(fake_slow5, 31, ssx3_ee::s09::f_002cc2e0__generated);
-    axis_fake!(fake_fine5, 32, ssx3_ee::s09::f_002cc318__generated);
+    axis_fake!(
+        fake_left5,
+        27,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    axis_fake!(
+        fake_right5,
+        28,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    axis_fake!(fake_up5, 29, ssx3_game_base::difftest::fakes::deleted_body);
+    axis_fake!(
+        fake_down5,
+        30,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    axis_fake!(
+        fake_slow5,
+        31,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    axis_fake!(
+        fake_fine5,
+        32,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
     // `Font_DrawText`: records the font, the text and the position.
-    gated5!(fake_text5, ssx3_ee::s12::f_00391cb0__generated, c => {
+    gated5!(fake_text5, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let n = log_regs(c, 33, 2);
         answer(c, 0x4400 + n);
     });
     // `MenuSysItem_DrawRowText`: records its five register arguments, then the style (`t1`) and
     // the four colour words `t2` points at.
-    gated5!(fake_drt5, ssx3_ee::s09::f_002ca768__generated, c => {
+    gated5!(fake_drt5, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let (t1, t2) = (c.g[T1][0] as u32, c.g[T2][0] as u32);
         let mut v = [0u64; 8];
         v[0] = t1 as u64;
@@ -6064,7 +6084,7 @@ mod tests {
         answer(c, 0x66);
     });
     // `MenuSysPage_GetSelectedItem`: the scripted word.
-    gated5!(fake_sel5, ssx3_ee::s09::f_002cbf30__generated, c => {
+    gated5!(fake_sel5, ssx3_game_base::difftest::fakes::deleted_body, c => {
         log_regs(c, 36, 1);
         let v = c.bus.read32(SEL5);
         answer(c, v);
@@ -6272,7 +6292,7 @@ mod tests {
     #[test]
     fn item_get_left_axis_boundary() {
         axis_case!(
-            ssx3_ee::s09::f_002ca408__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_item_get_left_axis,
             0x002c_a408
         );
@@ -6281,7 +6301,7 @@ mod tests {
     #[test]
     fn item_get_right_axis_boundary() {
         axis_case!(
-            ssx3_ee::s09::f_002ca428__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_item_get_right_axis,
             0x002c_a428
         );
@@ -6290,7 +6310,7 @@ mod tests {
     #[test]
     fn item_get_up_axis_boundary() {
         axis_case!(
-            ssx3_ee::s09::f_002ca448__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_item_get_up_axis,
             0x002c_a448
         );
@@ -6299,7 +6319,7 @@ mod tests {
     #[test]
     fn item_get_down_axis_boundary() {
         axis_case!(
-            ssx3_ee::s09::f_002ca468__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_item_get_down_axis,
             0x002c_a468
         );
@@ -6308,7 +6328,7 @@ mod tests {
     #[test]
     fn item_is_slow_mod_held_boundary() {
         axis_case!(
-            ssx3_ee::s09::f_002ca488__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_item_is_slow_mod_held,
             0x002c_a488
         );
@@ -6317,7 +6337,7 @@ mod tests {
     #[test]
     fn item_is_fine_mod_held_boundary() {
         axis_case!(
-            ssx3_ee::s09::f_002ca4a8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_item_is_fine_mod_held,
             0x002c_a4a8
         );
@@ -6397,7 +6417,7 @@ mod tests {
 
     // The items' draw method: records `this`, the item (`a2`), the distance of `a3` from the
     // rectangle pointer `a1` (they point into the draw's frame) and the rectangle's four words.
-    gated6!(fake_item_draw6, ssx3_ee::s09::f_002ca370__generated, c => {
+    gated6!(fake_item_draw6, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let (a0, a1, a2, a3) = (
             c.g[A0][0] as u32,
             c.g[A1][0] as u32,
@@ -6430,13 +6450,21 @@ mod tests {
             });
         };
     }
-    arrow_fake6!(fake_above6, 41, ssx3_ee::s09::f_002cb8c8__generated);
-    arrow_fake6!(fake_below6, 42, ssx3_ee::s09::f_002cbac8__generated);
+    arrow_fake6!(
+        fake_above6,
+        41,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    arrow_fake6!(
+        fake_below6,
+        42,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     // `MenuSys_BuildQuad`: records the rectangle and the texture window, then the words the box
     // draw puts in the vertices (vertex 0's `+8`, `+0x10`, `+0x14`, `+0x18`, `+0x1c`, vertex 3's
     // `+0x1c`, `+0x10`, `+8`).
-    gated6!(fake_quad6, ssx3_ee::s09::f_002cb350__generated, c => {
+    gated6!(fake_quad6, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let (v0, r, t) = (
             c.g[A0][0] as u32,
             c.g[A1][0] as u32,
@@ -6459,7 +6487,7 @@ mod tests {
 
     // The graphics manager's tri-strip method: records the count and copies the vertices' words
     // to `VLOG6` (the words the callers set; `+0xc` is not set by anyone).
-    gated6!(fake_strip6, ssx3_ee::s09::f_002ca368__generated, c => {
+    gated6!(fake_strip6, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let (cnt, v) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
         let mut w = [0u64; 8];
         w[0] = cnt as u64;
@@ -6475,7 +6503,7 @@ mod tests {
     });
 
     // `qsort`: records its four arguments and the sort key global.
-    gated6!(fake_qsort6, ssx3_ee::s15::f_00418ef8__generated, c => {
+    gated6!(fake_qsort6, ssx3_game_base::difftest::fakes::deleted_body, c => {
         let mut v = [0u64; 8];
         for (i, reg) in [A0, A1, A2, A3].iter().enumerate() {
             v[i] = c.g[*reg][0] as u32 as u64;
@@ -6689,7 +6717,7 @@ mod tests {
     #[test]
     fn sys_get_input_code_boundary() {
         sys_get_case!(
-            ssx3_ee::s09::f_002cc248__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_sys_get_input_code,
             0x002c_c248
         );
@@ -6698,7 +6726,7 @@ mod tests {
     #[test]
     fn sys_get_key_code_boundary() {
         sys_get_case!(
-            ssx3_ee::s09::f_002cc250__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_sys_get_key_code,
             0x002c_c250
         );
@@ -6707,7 +6735,7 @@ mod tests {
     #[test]
     fn sys_get_key_char_boundary() {
         sys_get_case!(
-            ssx3_ee::s09::f_002cc258__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_sys_get_key_char,
             0x002c_c258
         );
@@ -6735,7 +6763,7 @@ mod tests {
     #[test]
     fn sys_get_left_axis_boundary() {
         sys_query_case!(
-            ssx3_ee::s09::f_002cc260__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_sys_get_left_axis,
             0x002c_c260
         );
@@ -6744,7 +6772,7 @@ mod tests {
     #[test]
     fn sys_get_right_axis_boundary() {
         sys_query_case!(
-            ssx3_ee::s09::f_002cc280__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_sys_get_right_axis,
             0x002c_c280
         );
@@ -6753,7 +6781,7 @@ mod tests {
     #[test]
     fn sys_get_up_axis_boundary() {
         sys_query_case!(
-            ssx3_ee::s09::f_002cc2a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_sys_get_up_axis,
             0x002c_c2a0
         );
@@ -6762,7 +6790,7 @@ mod tests {
     #[test]
     fn sys_get_down_axis_boundary() {
         sys_query_case!(
-            ssx3_ee::s09::f_002cc2c0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_sys_get_down_axis,
             0x002c_c2c0
         );
@@ -6771,7 +6799,7 @@ mod tests {
     #[test]
     fn sys_is_slow_mod_held_boundary() {
         sys_query_case!(
-            ssx3_ee::s09::f_002cc2e0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_sys_is_slow_mod_held,
             0x002c_c2e0
         );
@@ -6780,7 +6808,7 @@ mod tests {
     #[test]
     fn sys_is_fine_mod_held_boundary() {
         sys_query_case!(
-            ssx3_ee::s09::f_002cc318__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_sys_is_fine_mod_held,
             0x002c_c318
         );
@@ -6842,7 +6870,7 @@ mod tests {
     #[test]
     fn enum_item_ctor_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002cc7b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_enum_item_ctor,
             0x002c_c7b0,
             1
@@ -6852,7 +6880,7 @@ mod tests {
     #[test]
     fn enum_item_ctor_2_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002cc7f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_enum_item_ctor_2,
             0x002c_c7f8,
             2
@@ -6862,7 +6890,7 @@ mod tests {
     #[test]
     fn enum_item_ctor_3_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002cc838__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_enum_item_ctor_3,
             0x002c_c838,
             6
@@ -6872,7 +6900,7 @@ mod tests {
     #[test]
     fn action_item_ctor_2_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002ccf50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_action_item_ctor_2,
             0x002c_cf50,
             2
@@ -6882,7 +6910,7 @@ mod tests {
     #[test]
     fn callback_item_ctor_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002cd128__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_callback_item_ctor,
             0x002c_d128,
             1
@@ -6892,7 +6920,7 @@ mod tests {
     #[test]
     fn callback_item_ctor_2_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002cd168__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_callback_item_ctor_2,
             0x002c_d168,
             4
@@ -6902,7 +6930,7 @@ mod tests {
     #[test]
     fn label_item_ctor_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002cd2a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_label_item_ctor,
             0x002c_d2a0,
             2
@@ -6912,7 +6940,7 @@ mod tests {
     #[test]
     fn spacer_item_ctor_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002cd350__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_spacer_item_ctor,
             0x002c_d350,
             2
@@ -6922,7 +6950,7 @@ mod tests {
     #[test]
     fn int8_item_ctor_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002cd3f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_int8_item_ctor,
             0x002c_d3f8,
             1
@@ -6932,7 +6960,7 @@ mod tests {
     #[test]
     fn int8_item_ctor_2_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002cd450__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_int8_item_ctor_2,
             0x002c_d450,
             2
@@ -6943,7 +6971,7 @@ mod tests {
     #[test]
     fn int8_item_ctor_3_boundary() {
         ctor7!(
-            ssx3_ee::s09::f_002cd4a0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_int8_item_ctor_3,
             0x002c_d4a0,
             6
@@ -6968,7 +6996,7 @@ mod tests {
     #[test]
     fn submenu_item_draw_boundary() {
         draw7!(
-            ssx3_ee::s09::f_002ccdc8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_submenu_item_draw,
             0x002c_cdc8
         );
@@ -6977,7 +7005,7 @@ mod tests {
     #[test]
     fn back_item_draw_boundary() {
         draw7!(
-            ssx3_ee::s09::f_002ccee0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_back_item_draw,
             0x002c_cee0
         );
@@ -6986,7 +7014,7 @@ mod tests {
     #[test]
     fn callback_item_draw_boundary() {
         draw7!(
-            ssx3_ee::s09::f_002cd278__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_callback_item_draw,
             0x002c_d278
         );
@@ -6995,7 +7023,7 @@ mod tests {
     #[test]
     fn label_item_draw_boundary() {
         draw7!(
-            ssx3_ee::s09::f_002cd328__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_label_item_draw,
             0x002c_d328
         );

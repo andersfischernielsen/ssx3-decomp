@@ -966,7 +966,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
@@ -1042,7 +1041,7 @@ mod tests {
     /// The real `SpatialKey_FromAABB`, folded: the typed side takes the key from its
     /// owned-result core (proven against the generated body in the intersect crate).
     fn fake_findkey_body(c: &mut Cpu) {
-        fakes::fold(c, ssx3_ee::s10::f_00328f28__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     fn fake_node_matrix_body(c: &mut Cpu) {

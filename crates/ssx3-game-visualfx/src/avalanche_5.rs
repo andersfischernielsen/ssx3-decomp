@@ -716,7 +716,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -778,19 +777,19 @@ mod tests {
     }
 
     log_fakes! {
-        fake_00317e98, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated;
-        fake_002d7dd8, AVALANCHE_RELEASE_INSTANCE, ssx3_ee::s09::OVERRIDE_002D7DD8, ssx3_ee::s09::f_002d7dd8__generated;
-        fake_0029def0, SSX_AUDIO_AVALANCHE, ssx3_ee::s08::OVERRIDE_0029DEF0, ssx3_ee::s08::f_0029def0__generated;
-        fake_002d83b8, AVALANCHE_WRITE_HISTORY_FILE, ssx3_ee::s09::OVERRIDE_002D83B8, ssx3_ee::s09::f_002d83b8__generated;
-        fake_0014dc80, CBE_GET_BE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_ee::s01::f_0014dc80__generated;
-        fake_0014dd58, CBE_GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_ee::s01::f_0014dd58__generated;
-        fake_00144be0, LOCATION_GET_ID, ssx3_ee::s01::OVERRIDE_00144BE0, ssx3_ee::s01::f_00144be0__generated;
-        fake_002d9a80, AVALANCHE_FREE_HISTORIES, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_ee::s09::f_002d9a80__generated;
-        fake_002da028, AVALANCHE_APPLY_HISTORY_DATA, ssx3_ee::s09::OVERRIDE_002DA028, ssx3_ee::s09::f_002da028__generated;
-        fake_003dd4e8, QUEUE_OPEN, ssx3_ee::s14::OVERRIDE_003DD4E8, ssx3_ee::s14::f_003dd4e8__generated;
-        fake_003dd5a0, QUEUE_CLOSE, ssx3_ee::s14::OVERRIDE_003DD5A0, ssx3_ee::s14::f_003dd5a0__generated;
-        fake_003dd1d8, WAIT_REQUEST, ssx3_ee::s14::OVERRIDE_003DD1D8, ssx3_ee::s14::f_003dd1d8__generated;
-        fake_003dd310, RELEASE_REQUEST, ssx3_ee::s14::OVERRIDE_003DD310, ssx3_ee::s14::f_003dd310__generated;
+        fake_00317e98, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d7dd8, AVALANCHE_RELEASE_INSTANCE, ssx3_ee::s09::OVERRIDE_002D7DD8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_0029def0, SSX_AUDIO_AVALANCHE, ssx3_ee::s08::OVERRIDE_0029DEF0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d83b8, AVALANCHE_WRITE_HISTORY_FILE, ssx3_ee::s09::OVERRIDE_002D83B8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_0014dc80, CBE_GET_BE, ssx3_ee::s01::OVERRIDE_0014DC80, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_0014dd58, CBE_GET_INTERFACE, ssx3_ee::s01::OVERRIDE_0014DD58, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00144be0, LOCATION_GET_ID, ssx3_ee::s01::OVERRIDE_00144BE0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002d9a80, AVALANCHE_FREE_HISTORIES, ssx3_ee::s09::OVERRIDE_002D9A80, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002da028, AVALANCHE_APPLY_HISTORY_DATA, ssx3_ee::s09::OVERRIDE_002DA028, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_003dd4e8, QUEUE_OPEN, ssx3_ee::s14::OVERRIDE_003DD4E8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_003dd5a0, QUEUE_CLOSE, ssx3_ee::s14::OVERRIDE_003DD5A0, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_003dd1d8, WAIT_REQUEST, ssx3_ee::s14::OVERRIDE_003DD1D8, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_003dd310, RELEASE_REQUEST, ssx3_ee::s14::OVERRIDE_003DD310, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     /// `cBENewRaceInterface_getLocationFile`: the fixture's location file name.
@@ -856,7 +855,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_00417828));
         }
-        fakes::fold(c, ssx3_ee::s15::f_00417828__generated)
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
     }
 
     /// The file layer's own entries run real code on the old side (their queue calls are the

@@ -792,7 +792,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(real_entry_name));
         }
-        ssx3_ee::s13::f_003b3d00__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn compare_names(c: &mut Cpu) {
@@ -802,7 +802,7 @@ mod tests {
         if stack_name(c.g[A0][0]) {
             // Compose the actual old strcmp for the removed short-name ABI
             // buffer, not a fake answer. Its internal call alone is mapped.
-            return ssx3_ee::s15::f_004165a8__generated(c);
+            return ssx3_game_base::difftest::fakes::deleted_body(c);
         }
         let at = record(c, STRCMP, &[0, 1]);
         let left = c.g[A0][0] as u32;

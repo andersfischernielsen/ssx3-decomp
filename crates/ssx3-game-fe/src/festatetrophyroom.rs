@@ -2543,7 +2543,6 @@ mod tests {
 mod n37_tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1};
 
     const BASE: u32 = 0x0118_0000;
@@ -2642,7 +2641,7 @@ mod n37_tests {
                 if c.bus.read32(GATE) != MAGIC {
                     return fakes::fall_back(c, fakes::prev_cell($name));
                 }
-                fakes::fold(c, ee::$shard::$generated);
+                fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
         };
     }

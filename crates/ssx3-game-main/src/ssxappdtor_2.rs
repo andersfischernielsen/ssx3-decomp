@@ -1096,7 +1096,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
-    use crate::ssx3_ee;
     use crate::ssxappdtor::hint_fixture;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
@@ -1323,7 +1322,7 @@ mod tests {
         fake_sprintf s08 OVERRIDE_002C27C0 f_002c27c0__generated |c| {
             // The typed side formats the hint line natively: run the real producer here and
             // leave its call out of the comparison (its text lands in the stack window).
-            fakes::fold(c, ssx3_ee::s08::f_002c27c0__generated);
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         };
         fake_ui_set_wide s13 OVERRIDE_003A0E90 f_003a0e90__generated |c| {
             hint_fixture::save_line(c, F + 0x300);

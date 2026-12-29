@@ -913,73 +913,109 @@ mod tests {
         };
     }
 
-    gated_fake!(fake_bolt_this, ssx3_ee::s01::f_0014abe0__generated, |c| {
-        c.g[V0][0] = c.bus.read64(CFG + CFG_BOLT_THIS);
-        c.pc = c.g[RA][0] as u32;
-    });
-
-    gated_fake!(fake_bolt_ad50, ssx3_ee::s01::f_0014ad50__generated, |c| {
-        let a0 = c.g[A0][0];
-        let a1 = c.g[A1][0];
-        journal(c, &[a0, a1]);
-        let addr = c.bus.read32(CFG + CFG_MUT_ADDR);
-        if addr != 0 {
-            let v = c.bus.read32(CFG + CFG_MUT_VAL);
-            c.bus.write32(addr, v);
+    gated_fake!(
+        fake_bolt_this,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_BOLT_THIS);
+            c.pc = c.g[RA][0] as u32;
         }
-        c.g[V0][0] = c.bus.read64(CFG + CFG_AD50);
-        c.pc = c.g[RA][0] as u32;
-    });
+    );
 
-    gated_fake!(fake_identity, ssx3_ee::s00::f_00123168__generated, |c| {
-        journal(c, &[c.g[A0][0] as u32 as u64]);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ID1);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_bolt_ad50,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0];
+            let a1 = c.g[A1][0];
+            journal(c, &[a0, a1]);
+            let addr = c.bus.read32(CFG + CFG_MUT_ADDR);
+            if addr != 0 {
+                let v = c.bus.read32(CFG + CFG_MUT_VAL);
+                c.bus.write32(addr, v);
+            }
+            c.g[V0][0] = c.bus.read64(CFG + CFG_AD50);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_character, ssx3_ee::s00::f_00123128__generated, |c| {
-        journal(c, &[c.g[A0][0] as u32 as u64]);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ID2);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_identity,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            journal(c, &[c.g[A0][0] as u32 as u64]);
+            c.g[V0][0] = c.bus.read64(CFG + CFG_ID1);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_ui_state, ssx3_ee::s13::f_0039fa88__generated, |c| {
-        c.g[V0][0] = c.bus.read64(CFG + CFG_UI);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_character,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            journal(c, &[c.g[A0][0] as u32 as u64]);
+            c.g[V0][0] = c.bus.read64(CFG + CFG_ID2);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_bolt_ad28, ssx3_ee::s01::f_0014ad28__generated, |c| {
-        let a1 = c.g[A1][0] as u32 as u64;
-        let a2 = c.g[A2][0] as u32 as u64;
-        journal(c, &[a1, a2]);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_AD28);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_ui_state,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_UI);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_bolt_bdb8, ssx3_ee::s01::f_0014bdb8__generated, |c| {
-        c.g[V0][0] = c.bus.read64(CFG + CFG_DB);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_bolt_ad28,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a1 = c.g[A1][0] as u32 as u64;
+            let a2 = c.g[A2][0] as u32 as u64;
+            journal(c, &[a1, a2]);
+            c.g[V0][0] = c.bus.read64(CFG + CFG_AD28);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_bolt_d988, ssx3_ee::s01::f_0014d988__generated, |c| {
-        let a0 = c.g[A0][0] as u32 as u64;
-        let a1 = c.g[A1][0] as u32 as u64;
-        journal(c, &[a0, a1]);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_COUNT);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_bolt_bdb8,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            c.g[V0][0] = c.bus.read64(CFG + CFG_DB);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_bolt_d998, ssx3_ee::s01::f_0014d998__generated, |c| {
-        let a0 = c.g[A0][0] as u32 as u64;
-        let a1 = c.g[A1][0] as u32 as u64;
-        journal(c, &[a0, a1]);
-        c.g[V0][0] = c.bus.read64(CFG + CFG_ENTRIES);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_bolt_d988,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0] as u32 as u64;
+            let a1 = c.g[A1][0] as u32 as u64;
+            journal(c, &[a0, a1]);
+            c.g[V0][0] = c.bus.read64(CFG + CFG_COUNT);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
+
+    gated_fake!(
+        fake_bolt_d998,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0] as u32 as u64;
+            let a1 = c.g[A1][0] as u32 as u64;
+            journal(c, &[a0, a1]);
+            c.g[V0][0] = c.bus.read64(CFG + CFG_ENTRIES);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
     gated_fake!(
         fake_find_emitter,
-        ssx3_ee::s09::f_002ecbc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0];
             let a1 = c.g[A1][0];
@@ -996,7 +1032,7 @@ mod tests {
 
     gated_fake!(
         fake_destroy_emitter,
-        ssx3_ee::s09::f_002f2218__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0] as u32 as u64;
             let a1 = c.g[A1][0] as u32 as u64;
@@ -1006,17 +1042,21 @@ mod tests {
         }
     );
 
-    gated_fake!(fake_lensfx_ctor, ssx3_ee::s09::f_002ec418__generated, |c| {
-        let a0 = c.g[A0][0];
-        journal(c, &[a0]);
-        let xor = c.bus.read64(CFG + CFG_CTOR_XOR);
-        c.g[V0][0] = a0 ^ xor;
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_lensfx_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0];
+            journal(c, &[a0]);
+            let xor = c.bus.read64(CFG + CFG_CTOR_XOR);
+            c.g[V0][0] = a0 ^ xor;
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
     gated_fake!(
         fake_operator_new,
-        ssx3_ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0] as u32 as u64;
             let a1 = c.g[A1][0] as u32 as u64;
@@ -1029,7 +1069,7 @@ mod tests {
 
     gated_fake!(
         fake_lensfx_base_ctor,
-        ssx3_ee::s09::f_002e2e18__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0];
             journal(c, &[a0]);
@@ -1043,7 +1083,7 @@ mod tests {
 
     gated_fake!(
         fake_lensfx_base_dtor,
-        ssx3_ee::s09::f_002e3060__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0];
             let a1 = c.g[A1][0];
@@ -1056,7 +1096,7 @@ mod tests {
 
     gated_fake!(
         fake_query_create,
-        ssx3_ee::s08::f_002c0a58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             journal(c, &[c.g[A1][0] as u32 as u64]);
             let n = c.bus.read32(CFG + CFG_QUERY_N);
@@ -1069,7 +1109,7 @@ mod tests {
 
     gated_fake!(
         fake_irradiance_name3,
-        ssx3_ee::s09::f_002ef1f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0] as u32 as u64;
             journal(c, &[a0]);
@@ -1081,7 +1121,7 @@ mod tests {
 
     gated_fake!(
         fake_irradiance_entry,
-        ssx3_ee::s09::f_002ee010__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0];
             journal(c, &[a0]);
@@ -1090,25 +1130,37 @@ mod tests {
         }
     );
 
-    gated_fake!(fake_fixunssfsi, ssx3_ee::s15::f_004139f8__generated, |c| {
-        let v = FpuF32(c.f[12]).to_i32() as u32;
-        c.g[V0][0] = sx(v);
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_fixunssfsi,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let v = FpuF32(c.f[12]).to_i32() as u32;
+            c.g[V0][0] = sx(v);
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_flush_cache, ssx3_ee::s15::f_00424020__generated, |c| {
-        journal(c, &[c.g[A0][0] as u32 as u64]);
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_flush_cache,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            journal(c, &[c.g[A0][0] as u32 as u64]);
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
-    gated_fake!(fake_sync_path, ssx3_ee::s15::f_003fdb18__generated, |c| {
-        let a0 = c.g[A0][0] as u32 as u64;
-        let a1 = c.g[A1][0] as u32 as u64;
-        journal(c, &[a0, a1]);
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    });
+    gated_fake!(
+        fake_sync_path,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0] as u32 as u64;
+            let a1 = c.g[A1][0] as u32 as u64;
+            journal(c, &[a0, a1]);
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
+        }
+    );
 
     fn vif1_fifo_busy(c: &mut Cpu) {
         let direct = 0x5000_0002u128 | 0x11u128 << 32 | 0x22u128 << 64 | 0x33u128 << 96;
@@ -1116,27 +1168,31 @@ mod tests {
         c.next_event = c.next_event.min(c.cycles.saturating_add(30));
     }
 
-    gated_fake!(fake_send_gif, ssx3_ee::s12::f_00371940__generated, |c| {
-        let a0 = c.g[A0][0] as u32 as u64;
-        let a1 = c.g[A1][0] as u32 as u64;
-        let a2 = c.g[A2][0] as u32 as u64;
-        journal(c, &[a0, a1, a2]);
-        let options = c.bus.read32(CFG + CFG_V4_OPT);
-        if a1 == 2 {
-            if options & OPT_FINISH_EARLY != 0 {
-                ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-                    .hw
-                    .gs
-                    .raise_event(2);
-            } else {
-                c.next_event = c.next_event.min(c.cycles.saturating_add(30));
+    gated_fake!(
+        fake_send_gif,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let a0 = c.g[A0][0] as u32 as u64;
+            let a1 = c.g[A1][0] as u32 as u64;
+            let a2 = c.g[A2][0] as u32 as u64;
+            journal(c, &[a0, a1, a2]);
+            let options = c.bus.read32(CFG + CFG_V4_OPT);
+            if a1 == 2 {
+                if options & OPT_FINISH_EARLY != 0 {
+                    ssx3_ps2::platform::machine_of(&mut c.bus.plat)
+                        .hw
+                        .gs
+                        .raise_event(2);
+                } else {
+                    c.next_event = c.next_event.min(c.cycles.saturating_add(30));
+                }
+            } else if a1 == 5 && options & OPT_FIFO_BUSY_AFTER_DMA != 0 {
+                vif1_fifo_busy(c);
             }
-        } else if a1 == 5 && options & OPT_FIFO_BUSY_AFTER_DMA != 0 {
-            vif1_fifo_busy(c);
+            c.g[V0][0] = 0;
+            c.pc = c.g[RA][0] as u32;
         }
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    });
+    );
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();

@@ -621,7 +621,6 @@ pub(crate) mod tests {
         DATA, GAME_GP, RA as CALLER, SP as STACK, adopt_stale, elf_image, fakes, fill, fresh,
         put_vec,
     };
-    use crate::ssx3_ee::{s00, s01, s02};
     use ssx3_ee_rt::cpu::reg::{A3, RA, SP, T0, T1, T2, T3};
     use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
     use ssx3_game_base::camera_target::RiderCameraTarget;
@@ -839,7 +838,7 @@ pub(crate) mod tests {
         macro_rules! getter {
             ($name:ident,$shard:ident,$slot:ident,$generated:ident) => {
                 fn $name(c: &mut Cpu) {
-                    let body = $shard::$generated;
+                    let body = ssx3_game_base::difftest::fakes::deleted_body;
                     if c.bus.read32(GATE) == MAGIC {
                         body(c)
                     } else {
@@ -1153,7 +1152,7 @@ pub(crate) mod tests {
     fn check_distance_inclusive_limits_and_snap() {
         boundary(
             CHECK_DISTANCE,
-            s02::f_00168150__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_check_distance,
             8,
             |_| 0,
@@ -1183,7 +1182,7 @@ pub(crate) mod tests {
     fn init_heading_and_zero_length() {
         boundary(
             0x166550,
-            s02::f_00166550__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_init_from_rider,
             5,
             |_| 0,
@@ -1206,7 +1205,7 @@ pub(crate) mod tests {
     fn pitch_axis_and_asin() {
         boundary(
             0x15d880,
-            s01::f_0015d880__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_get_pitch,
             4,
             |_| 1,
@@ -1226,7 +1225,7 @@ pub(crate) mod tests {
     fn reset_embedded_algorithm() {
         boundary(
             0x15e030,
-            s01::f_0015e030__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_reset_default_chase,
             1,
             |_| 1,
@@ -1238,7 +1237,7 @@ pub(crate) mod tests {
     fn angles_vertical_epsilon_and_both_half_circles() {
         boundary(
             0x166640,
-            s02::f_00166640__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_compute_angles,
             13,
             |shape| if shape < 3 { 1 } else { 2 },
@@ -1281,7 +1280,7 @@ pub(crate) mod tests {
     fn shake_thresholds_and_request_reloads() {
         boundary(
             0x15e460,
-            s01::f_0015e460__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_update_shake,
             10,
             |shape| match shape {

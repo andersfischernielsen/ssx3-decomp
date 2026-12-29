@@ -613,7 +613,7 @@ mod tests {
         fake_spatial_key s10 OVERRIDE_00328F28 f_00328f28__generated |c| {
             // The typed body takes the key from `spatial_key_from_aabb_value` (proven against
             // this body in the intersect crate): the old body's call runs for real, folded.
-            fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
+            fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body)
         };
         fake_spatial_hash_remove s10 OVERRIDE_003284B8 f_003284b8__generated |c| {
             let t0 = c.g[T0][0] as u32;

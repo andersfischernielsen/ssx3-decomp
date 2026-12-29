@@ -703,7 +703,6 @@ mod tests {
     const AI_SECOND_PLAYER: u32 = 0x44;
     const AI_COMPUTERS_ALLOCATED: u32 = 0x80;
     const AI_ACTORS_ACTIVE: u32 = 0x8c;
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
@@ -764,12 +763,12 @@ mod tests {
         FnEntry {
             start: 0x0022_9180,
             end: 0x0022_9278,
-            f: ssx3_ee::s05::f_00229180,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0022_9180)),
         },
         FnEntry {
             start: 0x0022_e3b8,
             end: 0x0022_e54c,
-            f: ssx3_ee::s05::f_0022e3b8,
+            f: (|c: &mut ssx3_ee_rt::Cpu| ssx3_game_base::ports::call(c, 0x0022_e3b8)),
         },
     ];
 

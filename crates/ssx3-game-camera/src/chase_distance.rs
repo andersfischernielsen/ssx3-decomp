@@ -409,7 +409,6 @@ mod tests {
     use super::*;
     use crate::chase_view::tests::{ALGO, STATE, apply_boundary, apply_machine};
     use crate::difftest::{GAME_GP, fresh, put_vec};
-    use crate::ssx3_ee::s01;
     use ssx3_ee_rt::cpu::reg::{A0, A1};
     use ssx3_game_base::tick;
 
@@ -474,7 +473,7 @@ mod tests {
     fn apply_target_height_boundary() {
         apply_boundary(
             0x0016_2b90,
-            s01::f_00162b90__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_target_height,
             9,
             target_inputs,
@@ -502,7 +501,7 @@ mod tests {
     fn apply_camera_height_boundary() {
         apply_boundary(
             0x0016_3270,
-            s01::f_00163270__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_camera_height,
             9,
             camera_inputs,
@@ -564,7 +563,7 @@ mod tests {
     fn apply_follow_distance_boundary() {
         apply_boundary(
             0x0016_3010,
-            s01::f_00163010__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_follow_distance,
             9,
             follow_inputs,
@@ -601,7 +600,7 @@ mod tests {
     fn apply_side_offset_boundary() {
         apply_boundary(
             0x0016_3158,
-            s01::f_00163158__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_side_offset,
             5,
             side_inputs,
@@ -634,7 +633,7 @@ mod tests {
     fn apply_fov_boundary() {
         apply_boundary(
             0x0016_33b0,
-            s01::f_001633b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             a_apply_fov,
             6,
             fov_inputs,

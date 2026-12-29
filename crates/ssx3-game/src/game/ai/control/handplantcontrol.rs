@@ -229,8 +229,6 @@ pub(crate) mod tests {
     use crate::difftest::GAME_GP;
     use crate::difftest::Rng;
 
-    use ssx3_ee::s00;
-
     // -----------------------------------------------------------------
     // Ground probe.
 
@@ -302,7 +300,7 @@ pub(crate) mod tests {
                 c.g[RA][0] = crate::difftest::RA as u64;
                 c.f[12] = air_last_turn_fraction(&mut c, FpuF32::ONE, fallback).0;
                 c.f[13] = cap.to_bits();
-                s00::f_00121aa0(&mut c);
+                ssx3_game_base::ports::call(&mut c, 0x0012_1aa0);
                 assert_eq!(c.pc, crate::difftest::RA);
             }
             // The up row of the world matrix (`+0x1c0`), through the typed rider.
@@ -365,7 +363,7 @@ pub(crate) mod tests {
             $(
                 fn $fake(c: &mut Cpu) {
                     if c.bus.read32(OC425_CTRL) != OC425_MAGIC {
-                        return fakes::fall_back(c, fakes::prev_cell($fake), ee::$shard::$gen);
+                        return fakes::fall_back(c, fakes::prev_cell($fake), ssx3_game_base::difftest::fakes::deleted_body);
                     }
                     $( $pre(c); )?
                     oc425_fake_body(c, $addr);

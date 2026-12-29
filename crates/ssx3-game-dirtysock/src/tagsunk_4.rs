@@ -1274,7 +1274,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
-    use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n21/gates.tsv` row `tagsunk_4`).
     const GATE: u32 = DATA + 0x2a80;
@@ -1555,7 +1554,7 @@ mod tests {
         };
         fake_sprintf s15 OVERRIDE_00417828 f_00417828__generated |c| {
             if c.bus.read32(CFG + CFG_SPLIT) != 0 {
-                return fakes::fold(c, ssx3_ee::s15::f_00417828__generated);
+                return fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
             }
             answer(c, 0);
         };

@@ -1069,7 +1069,7 @@ mod tests {
     gated_fake!(
         fake_lock,
         0x003e_5700,
-        ssx3_ee::s14::f_003e5700__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_LOCK);
         }
@@ -1077,7 +1077,7 @@ mod tests {
     gated_fake!(
         fake_unlock,
         0x003e_5760,
-        ssx3_ee::s14::f_003e5760__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_UNLOCK);
         }
@@ -1085,7 +1085,7 @@ mod tests {
     gated_fake!(
         fake_name,
         0x0025_2658,
-        ssx3_ee::s06::f_00252658__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_NAME);
         }
@@ -1093,7 +1093,7 @@ mod tests {
     gated_fake!(
         fake_overhead,
         0x0025_2960,
-        ssx3_ee::s06::f_00252960__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_OVERHEAD);
         }
@@ -1101,7 +1101,7 @@ mod tests {
     gated_fake!(
         fake_get_size,
         0x0031_9b98,
-        ssx3_ee::s10::f_00319b98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_GET_SIZE);
         }
@@ -1109,7 +1109,7 @@ mod tests {
     gated_fake!(
         fake_move,
         0x003e_6188,
-        ssx3_ee::s14::f_003e6188__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_MOVE);
         }
@@ -1117,7 +1117,7 @@ mod tests {
     gated_fake!(
         fake_init_block_header,
         0x0025_16d0,
-        ssx3_ee::s06::f_002516d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             let a0 = c.g[A0][0] as u32;
             c.g[V0][0] = BLK_TAG_HEADER as u64;
@@ -1132,7 +1132,7 @@ mod tests {
     gated_fake!(
         fake_ceil_log2,
         0x0032_0b68,
-        ssx3_ee::s10::f_00320b68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_CEIL);
         }
@@ -1140,7 +1140,7 @@ mod tests {
     gated_fake!(
         fake_operator_new,
         0x0031_7e30,
-        ssx3_ee::s10::f_00317e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_NEW);
         }
@@ -1148,7 +1148,7 @@ mod tests {
     gated_fake!(
         fake_alloc_named,
         0x0025_2980,
-        ssx3_ee::s06::f_00252980__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.bus.write64(CFG + CFG_T0J, c.g[T0][0]);
             c.bus.write64(CFG + CFG_T1J, c.g[T1][0]);
@@ -1158,7 +1158,7 @@ mod tests {
     gated_fake!(
         fake_alloc_heap,
         0x0025_2a10,
-        ssx3_ee::s06::f_00252a10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.bus.write64(CFG + CFG_T0J, c.g[T0][0]);
             c.bus.write64(CFG + CFG_T1J, c.g[T1][0]);
@@ -1168,7 +1168,7 @@ mod tests {
     gated_fake!(
         fake_free_internal,
         0x0031_9b48,
-        ssx3_ee::s10::f_00319b48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_FREE_INTERNAL);
         }
@@ -1176,7 +1176,7 @@ mod tests {
     gated_fake!(
         fake_memcpy,
         0x0041_605c,
-        ssx3_ee::s15::f_0041605c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_MEMCPY);
         }
@@ -1184,7 +1184,7 @@ mod tests {
     gated_fake!(
         fake_ea_alloc,
         0x0031_7d70,
-        ssx3_ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_EA_ALLOC);
         }
@@ -1192,7 +1192,7 @@ mod tests {
     gated_fake!(
         fake_pool8_init,
         0x0032_00e8,
-        ssx3_ee::s10::f_003200e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL8);
         }
@@ -1200,7 +1200,7 @@ mod tests {
     gated_fake!(
         fake_pool16_init,
         0x0032_0120,
-        ssx3_ee::s10::f_00320120__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL16);
         }
@@ -1208,7 +1208,7 @@ mod tests {
     gated_fake!(
         fake_pool32_init,
         0x0032_0158,
-        ssx3_ee::s10::f_00320158__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL32);
         }
@@ -1216,7 +1216,7 @@ mod tests {
     gated_fake!(
         fake_pool64_init,
         0x0032_0190,
-        ssx3_ee::s10::f_00320190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL64);
         }
@@ -1224,7 +1224,7 @@ mod tests {
     gated_fake!(
         fake_pool128_init,
         0x0032_01d8,
-        ssx3_ee::s10::f_003201d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL128);
         }
@@ -1232,7 +1232,7 @@ mod tests {
     gated_fake!(
         fake_pool256_init,
         0x0032_0220,
-        ssx3_ee::s10::f_00320220__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL256);
         }
@@ -1240,7 +1240,7 @@ mod tests {
     gated_fake!(
         fake_pool512_init,
         0x0032_0270,
-        ssx3_ee::s10::f_00320270__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOL512);
         }
@@ -1248,7 +1248,7 @@ mod tests {
     gated_fake!(
         fake_memalign,
         0x0031_f4e8,
-        ssx3_ee::s10::f_0031f4e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.g[V0][0] = c.bus.read64(CFG + CFG_MEMALIGN);
         }
@@ -1256,7 +1256,7 @@ mod tests {
     gated_fake!(
         fake_pool_alloc,
         0x0031_9e48,
-        ssx3_ee::s10::f_00319e48__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c| {
             c.bus.write64(CFG + CFG_A1J, c.g[A1][0]);
             c.g[V0][0] = c.bus.read64(CFG + CFG_POOLALLOC);

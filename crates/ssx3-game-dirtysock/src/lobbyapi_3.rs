@@ -882,7 +882,6 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -1016,9 +1015,9 @@ mod tests {
                     return fall_back(c, prev_cell($name));
                 }
                 if c.bus.read32(FOLD_FLAG) != 0 {
-                    fakes::fold(c, ssx3_ee::$module::$gen);
+                    fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
                 } else {
-                    ssx3_ee::$module::$gen(c);
+                    ssx3_game_base::difftest::fakes::deleted_body(c);
                 }
             }
         };

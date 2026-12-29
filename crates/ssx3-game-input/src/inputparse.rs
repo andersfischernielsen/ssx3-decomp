@@ -5212,202 +5212,202 @@ mod tests {
 
     fake2!(
         f2_alloc_named,
-        ssx3_ee::s10::f_00317d70__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_ALLOC_NAMED)
     );
     fake2!(
         f2_free,
-        ssx3_ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_FREE)
     );
     fake2!(
         f2_delete,
-        ssx3_ee::s10::f_00317e50__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_DELETE)
     );
     fake2!(
         f2_ctor,
-        ssx3_ee::s10::f_00326df0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_CTOR)
     );
     fake2!(
         f2_error,
-        ssx3_ee::s10::f_00321500__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_ERROR)
     );
     fake2!(
         f2_lookup_button,
-        ssx3_ee::s10::f_003216e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_LOOKUP_BUTTON)
     );
     fake2!(
         f2_lookup_modifier,
-        ssx3_ee::s10::f_003217d0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_LOOKUP_MODIFIER)
     );
     fake2!(
         f2_lookup_builtin,
-        ssx3_ee::s10::f_00321880__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_LOOKUP_BUILTIN)
     );
     fake2!(
         f2_find_identifier,
-        ssx3_ee::s10::f_00321a40__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_FIND_IDENTIFIER)
     );
     fake2!(
         f2_parse_conditional,
-        ssx3_ee::s10::f_00323268__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_CONDITIONAL)
     );
     fake2!(
         f2_parse_additive,
-        ssx3_ee::s10::f_00323900__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_ADDITIVE)
     );
     fake2!(
         f2_parse_mult,
-        ssx3_ee::s10::f_00323a68__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_MULT)
     );
     fake2!(
         f2_parse_unary,
-        ssx3_ee::s10::f_00323bd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_UNARY)
     );
     fake2!(
         f2_parse_func2,
-        ssx3_ee::s10::f_00324138__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_FUNC2)
     );
     fake2!(
         f2_parse_func1,
-        ssx3_ee::s10::f_00324398__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PARSE_FUNC1)
     );
     fake2!(
         f2_emit_binary,
-        ssx3_ee::s10::f_00324ec8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_EMIT_BINARY)
     );
     fake2!(
         f2_emit_unary,
-        ssx3_ee::s10::f_003250d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_EMIT_UNARY)
     );
     fake2!(
         f2_skip_statement,
-        ssx3_ee::s10::f_00321590__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_SKIP_STATEMENT)
     );
     fake2!(
         f2_free_node,
-        ssx3_ee::s10::f_00321638__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_FREE_NODE)
     );
     fake2!(
         f2_next_token,
-        ssx3_ee::s10::f_00321af0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_next_token_body(c)
     );
     fake2!(
         f2_alloc_node,
-        ssx3_ee::s10::f_003215f8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_alloc_node_body(c)
     );
     fake2!(
         f2_emit_node,
-        ssx3_ee::s10::f_00324678__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_emit_node_body(c)
     );
     fake2!(
         f2_port_close,
-        ssx3_ee::s15::f_003ff8f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PORT_CLOSE)
     );
     fake2!(
         f2_strcpy,
-        ssx3_ee::s15::f_004166f4__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_strcpy_body(c)
     );
     fake2!(
         f2_sscanf,
-        ssx3_ee::s15::f_004178b0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_sscanf_body(c)
     );
     fake2!(
         f2_dintr,
-        ssx3_ee::s15::f_0042c078__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_DINTR)
     );
     fake2!(
         f2_eintr,
-        ssx3_ee::s15::f_0042c0c0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_EINTR)
     );
     fake2!(
         f2_dma_buffer,
-        ssx3_ee::s15::f_003ff9a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_DMA_BUFFER)
     );
     fake2!(
         f2_memcpy,
-        ssx3_ee::s15::f_0041605c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_memcpy_body(c)
     );
     fake2!(
         f2_port_open,
-        ssx3_ee::s15::f_003ff708__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_PORT_OPEN)
     );
     fake2!(
         f2_get_state,
-        ssx3_ee::s15::f_003ffbc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_GET_STATE)
     );
     fake2!(
         f2_get_req_state,
-        ssx3_ee::s15::f_003ffcd8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_GET_REQ_STATE)
     );
     fake2!(
         f2_info_act,
-        ssx3_ee::s15::f_003ffd60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_INFO_ACT)
     );
     fake2!(
         f2_info_mode,
-        ssx3_ee::s15::f_003fffa0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_INFO_MODE)
     );
     fake2!(
         f2_set_main_mode,
-        ssx3_ee::s15::f_004000d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_SET_MAIN_MODE)
     );
     fake2!(
         f2_set_act_direct,
-        ssx3_ee::s15::f_00400190__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_SET_ACT_DIRECT)
     );
     fake2!(
         f2_set_act_align,
-        ssx3_ee::s15::f_00400250__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_SET_ACT_ALIGN)
     );
     fake2!(
         f2_info_press_mode,
-        ssx3_ee::s15::f_00400490__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_INFO_PRESS_MODE)
     );
     fake2!(
         f2_enter_press_mode,
-        ssx3_ee::s15::f_004004f0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted(c, F2_ENTER_PRESS_MODE)
     );
     fake2!(
         f2_pad_read,
-        ssx3_ee::s15::f_003ffa58__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_pad_read_body(c)
     );
 
@@ -6383,117 +6383,119 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    fake3!(f3_or, ssx3_ee::s10::f_003233b8__generated, |c: &mut Cpu| {
-        scripted3(c, F3_OR)
-    });
+    fake3!(
+        f3_or,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c: &mut Cpu| { scripted3(c, F3_OR) }
+    );
     fake3!(
         f3_and,
-        ssx3_ee::s10::f_00323540__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted3(c, F3_AND)
     );
     fake3!(
         f3_cmp,
-        ssx3_ee::s10::f_003236d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted3(c, F3_CMP)
     );
     fake3!(
         f3_statement,
-        ssx3_ee::s10::f_003230e0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| fake_next_token_body(c)
     );
     fake3!(
         f3_directive,
-        ssx3_ee::s10::f_003266e8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_directive_body(c)
     );
     fake3!(
         f3_process_file,
-        ssx3_ee::s10::f_00326078__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_process_file_body(c)
     );
     fake3!(
         f3_process_text,
-        ssx3_ee::s10::f_00326150__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted3(c, F3_PROCESS_TEXT)
     );
     fake3!(
         f3_marker,
-        ssx3_ee::s10::f_00326430__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| answer(c, 0)
     );
     fake3!(
         f3_new,
-        ssx3_ee::s10::f_00317e30__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| scripted3(c, F3_NEW)
     );
     fake3!(
         f3_free,
-        ssx3_ee::s10::f_00317e98__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| answer(c, 0)
     );
     fake3!(
         f3_stop,
-        ssx3_ee::s10::f_00326cf0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_stop_body(c)
     );
     fake3!(
         f3_load,
-        ssx3_ee::s14::f_003e1a10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_load_body(c)
     );
     fake3!(
         f3_sprintf,
-        ssx3_ee::s15::f_00417828__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_sprintf_body(c)
     );
     fake3!(
         f3_strcmp,
-        ssx3_ee::s15::f_004165a8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_strcmp_body(c)
     );
     fake3!(
         f3_strrchr,
-        ssx3_ee::s15::f_0041acc0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_strrchr_body(c)
     );
     fake3!(
         f3_strncpy,
-        ssx3_ee::s15::f_00416ce0__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_strncpy_body(c)
     );
     fake3!(
         f3_strcpy,
-        ssx3_ee::s15::f_004166f4__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_strcpy_body(c)
     );
     fake3!(
         f3_memcpy,
-        ssx3_ee::s15::f_0041605c__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_memcpy_body(c)
     );
     fake3!(
         f3_atan,
-        ssx3_ee::s10::f_0031c228__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_math(c, 0x1111_1111)
     );
     fake3!(
         f3_sin,
-        ssx3_ee::s10::f_0031bf60__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_math(c, 0x2222_2222)
     );
     fake3!(
         f3_cos,
-        ssx3_ee::s10::f_0031c040__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_math(c, 0x0444_4444)
     );
     fake3!(
         f3_log,
-        ssx3_ee::s15::f_0040da10__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_math(c, 0x0555_5555)
     );
     fake3!(
         f3_exp,
-        ssx3_ee::s15::f_0040d758__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         |c: &mut Cpu| f3_math(c, 0x0666_6666)
     );
 

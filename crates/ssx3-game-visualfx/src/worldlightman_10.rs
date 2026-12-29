@@ -503,11 +503,11 @@ mod tests {
     }
 
     gated_fakes! {
-        fake_0011b698, 0x0011_b698, ssx3_ee::s00::OVERRIDE_0011B698, ssx3_ee::s00::f_0011b698__generated;
-        fake_0011b978, 0x0011_b978, ssx3_ee::s00::OVERRIDE_0011B978, ssx3_ee::s00::f_0011b978__generated;
-        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated;
-        fake_002f1148, 0x002f_1148, ssx3_ee::s09::OVERRIDE_002F1148, ssx3_ee::s09::f_002f1148__generated;
-        fake_002c0a58, 0x002c_0a58, ssx3_ee::s08::OVERRIDE_002C0A58, ssx3_ee::s08::f_002c0a58__generated;
+        fake_0011b698, 0x0011_b698, ssx3_ee::s00::OVERRIDE_0011B698, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_0011b978, 0x0011_b978, ssx3_ee::s00::OVERRIDE_0011B978, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002f1148, 0x002f_1148, ssx3_ee::s09::OVERRIDE_002F1148, ssx3_game_base::difftest::fakes::deleted_body;
+        fake_002c0a58, 0x002c_0a58, ssx3_ee::s08::OVERRIDE_002C0A58, ssx3_game_base::difftest::fakes::deleted_body;
     }
 
     macro_rules! pair_u32 {

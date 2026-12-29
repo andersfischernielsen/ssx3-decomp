@@ -626,11 +626,27 @@ mod tests {
         };
     }
 
-    script_fake!(fake_spdif, ssx3_ee::s15::f_0040baa8__generated, 0);
-    script_fake!(fake_language, ssx3_ee::s15::f_0040b9e8__generated, 1);
-    script_fake!(fake_date_format, ssx3_ee::s15::f_0040bb38__generated, 2);
-    script_fake!(fake_notation, ssx3_ee::s15::f_0040bc08__generated, 3);
-    script_fake!(fake_local_time, ssx3_ee::s15::f_0040bfe0__generated, 5);
+    script_fake!(fake_spdif, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    script_fake!(
+        fake_language,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        1
+    );
+    script_fake!(
+        fake_date_format,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        2
+    );
+    script_fake!(
+        fake_notation,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        3
+    );
+    script_fake!(
+        fake_local_time,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        5
+    );
 
     /// `sceCdReadClock(buf)`: writes the two scripted words into the buffer, answers the script.
     fn fake_read_clock(c: &mut Cpu) {

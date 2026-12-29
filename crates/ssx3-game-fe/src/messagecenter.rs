@@ -926,7 +926,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::sync::atomic::AtomicUsize;
 
@@ -1068,8 +1067,8 @@ mod tests {
                 .expect("missing producer entry")
         };
         match target {
-            SPRINTF => ee::s15::f_00417828__generated(c),
-            STRLEN => ee::s15::f_00416810__generated(c),
+            SPRINTF => ssx3_game_base::difftest::fakes::deleted_body(c),
+            STRLEN => ssx3_game_base::difftest::fakes::deleted_body(c),
             _ => unreachable!(),
         }
         let nested = ssx3_ee_rt::prof::trace::take_cycles().len();
@@ -1119,7 +1118,7 @@ mod tests {
         }
         if target == VFPRINTF {
             assert!(c.state::<ProducerTrace>().depth > 0);
-            return ee::s15::f_0041b658__generated(c);
+            return ssx3_game_base::difftest::fakes::deleted_body(c);
         }
         let seed = c.bus.read32(SEED);
         let flags = c.bus.read32(FLAGS);
@@ -1345,336 +1344,336 @@ mod tests {
         (
             fake_show,
             P_SHOW,
-            ee::s13::f_003a4a88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_003A4A88,
             SHOW
         ),
         (
             fake_lookup,
             P_LOOKUP,
-            ee::s02::f_00195eb8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00195EB8,
             LOOKUP
         ),
         (
             fake_hash,
             P_HASH,
-            ee::s10::f_00317670__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s10::OVERRIDE_00317670,
             HASH
         ),
         (
             fake_wide_length,
             P_WIDE_LENGTH,
-            ee::s14::f_003dbca0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s14::OVERRIDE_003DBCA0,
             WIDE_LENGTH
         ),
         (
             fake_allocate,
             P_ALLOCATE,
-            ee::s10::f_00317e30__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s10::OVERRIDE_00317E30,
             ALLOCATE
         ),
         (
             fake_format,
             P_FORMAT,
-            ee::s08::f_002c26d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s08::OVERRIDE_002C26D0,
             FORMAT_WIDE
         ),
         (
             fake_set_wide,
             P_SET_WIDE,
-            ee::s13::f_003a0e90__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_003A0E90,
             SET_WIDE
         ),
         (
             fake_free,
             P_FREE,
-            ee::s10::f_00317e98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s10::OVERRIDE_00317E98,
             FREE
         ),
         (
             fake_money,
             P_MONEY,
-            ee::s03::f_00198af0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198AF0,
             FORMAT_MONEY
         ),
         (
             fake_string,
             P_STRING,
-            ee::s13::f_003a0c50__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_003A0C50,
             SET_STRING
         ),
         (
             fake_buy_song,
             P_BUY_SONG,
-            ee::s03::f_001988d8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_001988D8,
             BUY_SONG
         ),
         (
             fake_refresh,
             P_REFRESH,
-            ee::s02::f_00197b88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00197B88,
             REFRESH
         ),
         (
             fake_info,
             P_INFO,
-            ee::s03::f_001986d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_001986D0,
             SONG_INFO
         ),
         (
             fake_update_money,
             P_UPDATE_MONEY,
-            ee::s03::f_001985b0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_001985B0,
             UPDATE_MONEY
         ),
         (
             fake_slots,
             P_SLOTS,
-            ee::s03::f_001985f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_001985F0,
             SLOT_ICONS
         ),
         (
             fake_buttons,
             P_BUTTONS,
-            ee::s03::f_00198340__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198340,
             BUTTON_TEXT
         ),
         (
             fake_help,
             P_HELP,
-            ee::s02::f_001981f8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_001981F8,
             HELP_TEXT
         ),
         (
             fake_backend,
             P_BACKEND,
-            ee::s01::f_0014dc80__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s01::OVERRIDE_0014DC80,
             BE_GET
         ),
         (
             fake_interface,
             P_INTERFACE,
-            ee::s01::f_0014dd58__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s01::OVERRIDE_0014DD58,
             BE_INTERFACE
         ),
         (
             fake_buy,
             P_BUY,
-            ee::s01::f_00158558__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s01::OVERRIDE_00158558,
             BUY
         ),
         (
             fake_named_alloc,
             P_NAMED_ALLOC,
-            ee::s10::f_00317d70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s10::OVERRIDE_00317D70,
             ALLOCATE_NAMED
         ),
         (
             fake_popup_ctor,
             P_POPUP_CTOR,
-            ee::s04::f_001caba8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s04::OVERRIDE_001CABA8,
             POPUP_CTOR
         ),
         (
             fake_title,
             P_TITLE,
-            ee::s03::f_00198a88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198A88,
             SONG_TITLE
         ),
         (
             fake_price,
             P_PRICE,
-            ee::s03::f_00198ae8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198AE8,
             SONG_PRICE
         ),
         (
             fake_popup_free,
             P_POPUP_FREE,
-            ee::s04::f_001ca900__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s04::OVERRIDE_001CA900,
             POPUP_FREE
         ),
         (
             fake_popup_price,
             P_POPUP_PRICE,
-            ee::s04::f_001ca980__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s04::OVERRIDE_001CA980,
             POPUP_PRICE
         ),
         (
             fake_push,
             P_PUSH,
-            ee::s13::f_0039f290__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_0039F290,
             PUSH_POPUP
         ),
         (
             fake_icons,
             P_ICONS,
-            ee::s02::f_00197ca0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00197CA0,
             SONG_ICONS
         ),
         (
             fake_count,
             P_COUNT,
-            ee::s02::f_00198118__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00198118,
             SONG_COUNT
         ),
         (
             fake_popup,
             P_POPUP,
-            ee::s03::f_00198988__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198988,
             OPEN_POPUP
         ),
         (
             fake_playlist,
             P_PLAYLIST,
-            ee::s01::f_00158848__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s01::OVERRIDE_00158848,
             SET_PLAYLIST
         ),
         (
             fake_owned,
             P_OWNED,
-            ee::s01::f_00158820__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s01::OVERRIDE_00158820,
             SET_OWNED
         ),
         (
             fake_audio,
             P_AUDIO,
-            ee::s07::f_0028b180__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s07::OVERRIDE_0028B180,
             AUDIO_GET
         ),
         (
             fake_audio_playlist,
             P_AUDIO_PLAYLIST,
-            ee::s07::f_0028c2d0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s07::OVERRIDE_0028C2D0,
             AUDIO_SET_PLAYLIST
         ),
         (
             fake_post_event,
             P_POST_EVENT,
-            ee::s08::f_002b3b88__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s08::OVERRIDE_002B3B88,
             MUSIC_POST_EVENT
         ),
         (
             fake_pop,
             P_POP,
-            ee::s13::f_0039f190__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_0039F190,
             POP_STATE
         ),
         (
             fake_audio_options,
             P_AUDIO_OPTIONS,
-            ee::s02::f_00195ff0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00195FF0,
             AUDIO_OPTIONS_CTOR
         ),
         (
             fake_switch,
             P_SWITCH,
-            ee::s13::f_0039f400__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_0039F400,
             SWITCH_STATE
         ),
         (
             fake_audio_play,
             P_AUDIO_PLAY,
-            ee::s07::f_0028cf98__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s07::OVERRIDE_0028CF98,
             AUDIO_PLAY
         ),
         (
             fake_now_playing,
             P_NOW_PLAYING,
-            ee::s02::f_00197e70__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s02::OVERRIDE_00197E70,
             NOW_PLAYING
         ),
         (
             fake_music_play,
             P_MUSIC_PLAY,
-            ee::s08::f_002b4978__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s08::OVERRIDE_002B4978,
             MUSIC_PLAY
         ),
         (
             fake_text_id,
             P_TEXT_ID,
-            ee::s13::f_003a1000__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s13::OVERRIDE_003A1000,
             SET_TEXT_ID
         ),
         (
             fake_artist,
             P_ARTIST,
-            ee::s03::f_00198ab8__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s03::OVERRIDE_00198AB8,
             SONG_ARTIST
         ),
         (
             fake_strlen,
             P_STRLEN,
-            ee::s15::f_00416810__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s15::OVERRIDE_00416810,
             STRLEN
         ),
         (
             fake_music_title,
             P_MUSIC_TITLE,
-            ee::s08::f_002b40f0__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s08::OVERRIDE_002B40F0,
             MUSIC_TITLE
         ),
         (
             fake_music_artist,
             P_MUSIC_ARTIST,
-            ee::s08::f_002b4120__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s08::OVERRIDE_002B4120,
             MUSIC_ARTIST
         ),
         (
             fake_sprintf,
             P_SPRINTF,
-            ee::s15::f_00417828__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s15::OVERRIDE_00417828,
             SPRINTF
         ),
         (
             fake_vfprintf,
             P_VFPRINTF,
-            ee::s15::f_0041b658__generated,
+            ssx3_game_base::difftest::fakes::deleted_body,
             ee::s15::OVERRIDE_0041B658,
             VFPRINTF
         ),

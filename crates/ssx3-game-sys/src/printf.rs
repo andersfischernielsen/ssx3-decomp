@@ -675,7 +675,7 @@ mod tests {
         c.g[A1][0] = FORMAT as u64;
         c.g[RA][0] = difftest::RA as u64;
         c.pc = SPRINTF;
-        difftest::events::drive(c, ssx3_ee::s15::f_00417828__generated);
+        difftest::events::drive(c, ssx3_game_base::difftest::fakes::deleted_body);
         c.g[V0][0]
     }
 
@@ -1577,9 +1577,9 @@ mod tests {
 
         fn twin(self) -> GuestFn {
             match self {
-                Entry::SprintfR => ssx3_ee::s15::f_004177b0__generated,
-                Entry::Vsprintf => ssx3_ee::s15::f_004186c8__generated,
-                Entry::Vsnprintf(_) => ssx3_ee::s15::f_00418720__generated,
+                Entry::SprintfR => ssx3_game_base::difftest::fakes::deleted_body,
+                Entry::Vsprintf => ssx3_game_base::difftest::fakes::deleted_body,
+                Entry::Vsnprintf(_) => ssx3_game_base::difftest::fakes::deleted_body,
             }
         }
 

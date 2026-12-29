@@ -11,8 +11,6 @@ use crate::{
     ps2f::FpuF32,
 };
 #[cfg(test)]
-use ssx3_ee as ee;
-#[cfg(test)]
 use ssx3_ee_rt::{
     Cpu,
     cpu::{reg::*, sx},
@@ -28,22 +26,14 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 pub(crate) mod callee {
     #[cfg(test)]
     use super::Callee;
-    #[cfg(test)]
-    use super::ee;
 
     // Cross-shard direct calls the generator emitted as `call_indirect`.
 
     #[cfg(test)]
-    pub const AI_GET_FRAME_COUNTER_2: Callee = Callee {
-        addr: 0x0012_98c8,
-        f: ee::s00::AI_GetFrameCounter,
-    };
+    pub const AI_GET_FRAME_COUNTER_2: Callee = Callee { addr: 0x0012_98c8 };
 
     #[cfg(test)]
-    pub const RESOLVE_RIDER_COLLISION: Callee = Callee {
-        addr: 0x0010_7e70,
-        f: ee::s00::Rider_ResolveRiderCollision,
-    };
+    pub const RESOLVE_RIDER_COLLISION: Callee = Callee { addr: 0x0010_7e70 };
 
     // Cross-shard direct calls the generator emitted as `call_indirect`.
 

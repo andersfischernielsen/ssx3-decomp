@@ -1075,15 +1075,35 @@ mod tests {
 
     // Answer slots: 0 default, 1 handle lookup, 2 notes finished, 3 initialised, 4 free percent,
     // 5 memory check, 6 clamp limit (0x10, 0x11: the settings words).
-    fake_ans!(f_htc, ssx3_ee::s13::f_003ba6e8__generated, 1);
-    fake_ans!(f_time_stretch, ssx3_ee::s13::f_003c3010__generated, 0);
-    fake_ans!(f_calc_pitch, ssx3_ee::s13::f_003ba938__generated, 0);
-    fake_ans!(f_apply_pitch, ssx3_ee::s13::f_003c25e0__generated, 0);
-    fake_ans!(f_add_dsp, ssx3_ee::s13::f_003c5068__generated, 0);
-    fake_ans!(f_remove_dsp, ssx3_ee::s13::f_003c5128__generated, 0);
-    fake_ans!(f_ee_pos, ssx3_ee::s14::f_003c8a40__generated, 0);
-    fake_ans!(f_ee_add, ssx3_ee::s14::f_003c8e28__generated, 0);
-    fake_ans!(f_ee_remove, ssx3_ee::s14::f_003c8ec0__generated, 0);
+    fake_ans!(f_htc, ssx3_game_base::difftest::fakes::deleted_body, 1);
+    fake_ans!(
+        f_time_stretch,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        0
+    );
+    fake_ans!(
+        f_calc_pitch,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        0
+    );
+    fake_ans!(
+        f_apply_pitch,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        0
+    );
+    fake_ans!(f_add_dsp, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(
+        f_remove_dsp,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        0
+    );
+    fake_ans!(f_ee_pos, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(f_ee_add, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(
+        f_ee_remove,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        0
+    );
     /// `SND_Sinf` / `SND_Cosf`: the result in `f0` is a function of the argument `f12`.
     fn f_sinf(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
@@ -1100,26 +1120,50 @@ mod tests {
         c.f[0] = c.f[12].wrapping_add(0x0f0f_0f0f);
         c.pc = c.g[RA][0] as u32;
     }
-    fake_ans!(f_finished, ssx3_ee::s13::f_003b8ee8__generated, 2);
-    fake_ans!(f_stop, ssx3_ee::s13::f_003b9920__generated, 0);
-    fake_ans!(f_note_on, ssx3_ee::s13::f_003b8f78__generated, 0);
-    fake_ans!(f_note_off, ssx3_ee::s13::f_003b9140__generated, 0);
-    fake_ans!(f_cc, ssx3_ee::s13::f_003b91e0__generated, 0);
-    fake_ans!(f_bend, ssx3_ee::s13::f_003b93c8__generated, 0);
-    fake_ans!(f_init_patch, ssx3_ee::s13::f_003c7218__generated, 0);
-    fake_ans!(f_is_init, ssx3_ee::s13::f_003b5440__generated, 3);
-    fake_ans!(f_set_fx, ssx3_ee::s13::f_003b82b8__generated, 0);
-    fake_ans!(f_free_pan, ssx3_ee::s13::f_003bc530__generated, 0);
-    fake_ans!(f_stop_all, ssx3_ee::s13::f_003b8a38__generated, 0);
-    fake_ans!(f_iop_shutdown, ssx3_ee::s13::f_003c2268__generated, 0);
-    fake_ans!(f_lock, ssx3_ee::s13::f_003b58a0__generated, 0);
-    fake_ans!(f_unlock, ssx3_ee::s13::f_003b58d8__generated, 0);
-    fake_ans!(f_mem_free, ssx3_ee::s13::f_003b5e98__generated, 0);
-    fake_ans!(f_check_free, ssx3_ee::s13::f_003b5c40__generated, 5);
-    fake_ans!(f_free_percent, ssx3_ee::s13::f_003c6240__generated, 4);
-    fake_ans!(f_mutex_delete, ssx3_ee::s13::f_003c3358__generated, 0);
-    fake_ans!(f_shutdown_clear, ssx3_ee::s13::f_003c5e08__generated, 0);
-    fake_ans!(f_latency, ssx3_ee::s13::f_003c51e0__generated, 0);
+    fake_ans!(f_finished, ssx3_game_base::difftest::fakes::deleted_body, 2);
+    fake_ans!(f_stop, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(f_note_on, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(f_note_off, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(f_cc, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(f_bend, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(
+        f_init_patch,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        0
+    );
+    fake_ans!(f_is_init, ssx3_game_base::difftest::fakes::deleted_body, 3);
+    fake_ans!(f_set_fx, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(f_free_pan, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(f_stop_all, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(
+        f_iop_shutdown,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        0
+    );
+    fake_ans!(f_lock, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(f_unlock, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(f_mem_free, ssx3_game_base::difftest::fakes::deleted_body, 0);
+    fake_ans!(
+        f_check_free,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        5
+    );
+    fake_ans!(
+        f_free_percent,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        4
+    );
+    fake_ans!(
+        f_mutex_delete,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        0
+    );
+    fake_ans!(
+        f_shutdown_clear,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        0
+    );
+    fake_ans!(f_latency, ssx3_game_base::difftest::fakes::deleted_body, 0);
 
     /// `SND_NextHandleChannel(handle, cursor)`: the first `NEXT_K` calls store the next index of
     /// the script into `*cursor` and answer 1, then 0 (the cursor is left as it was).

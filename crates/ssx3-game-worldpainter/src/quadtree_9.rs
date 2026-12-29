@@ -1566,61 +1566,61 @@ mod tests {
         fake_set_state,
         SET_STATE,
         M_SET_STATE,
-        ssx3_ee::s08::f_002c48c0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_delete,
         BUILTIN_DELETE_317E50,
         M_DELETE,
-        ssx3_ee::s10::f_00317e50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_changed,
         GET_PORT_CHANGED_FLAG,
         M_CHANGED,
-        ssx3_ee::s08::f_002c53c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_free_space_str,
         GET_FREE_SPACE_STRING,
         M_FREE_SPACE_STR,
-        ssx3_ee::s08::f_002c53e0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_port_error,
         GET_PORT_ERROR,
         M_PORT_ERROR,
-        ssx3_ee::s08::f_002c51d0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_resolve,
         LOC_STRING_TABLE_RESOLVE,
         M_RESOLVE,
-        ssx3_ee::s08::f_002c6dc0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_get_ptr,
         LOC_STRING_TABLE_GET_PTR,
         M_GET_PTR,
-        ssx3_ee::s14::f_003dbb68__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_file_load,
         FILE_LOAD,
         M_FILE_LOAD,
-        ssx3_ee::s14::f_003e18c8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_get_info,
         FILE_GET_INFO,
         M_GET_INFO,
-        ssx3_ee::s14::f_003db9d8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_compare,
         MEMCMP,
         M_COMPARE,
-        ssx3_ee::s15::f_00416b18__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     /// `operator new` (named): answers `M_ALLOC`, then advances it by `M_ALLOC_STEP` (zero for
     /// every test but `QuadTree_Compact`'s, which allocates two blocks).
@@ -1666,19 +1666,19 @@ mod tests {
         fake_memcpy,
         MEM_CPY_41605C,
         M_MEMCPY,
-        ssx3_ee::s15::f_0041605c__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_free,
         MEM_FREE_317E98,
         M_FREE,
-        ssx3_ee::s10::f_00317e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_insert_rec,
         QUAD_TREE_INSERT_RECURSIVE,
         M_INSERT_REC,
-        ssx3_ee::s08::f_002c1a00__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     // Virtual-method role fakes, placed at real function addresses so their override slots
@@ -1687,55 +1687,55 @@ mod tests {
         fake_v55,
         0x002c_6700,
         M_V55,
-        ssx3_ee::s08::f_002c6700__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_v23,
         0x002c_4400,
         M_V23,
-        ssx3_ee::s08::f_002c4400__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_v62,
         0x002c_4408,
         M_V62,
-        ssx3_ee::s08::f_002c4408__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_v51,
         0x002c_4758,
         M_V51,
-        ssx3_ee::s08::f_002c4758__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_v52,
         0x002c_3fa0,
         M_V52,
-        ssx3_ee::s08::f_002c3fa0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_not_ps2,
         0x002c_6710,
         M_NOT_PS2,
-        ssx3_ee::s08::f_002c6710__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_v50,
         0x002c_6748,
         M_V50,
-        ssx3_ee::s08::f_002c6748__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_formatted,
         0x002c_6750,
         M_FORMATTED,
-        ssx3_ee::s08::f_002c6750__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated_fake!(
         fake_slot_name,
         0x002c_4890,
         M_GET_SLOT_NAME,
-        ssx3_ee::s08::f_002c4890__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     fn fake_has_name(c: &mut Cpu) {

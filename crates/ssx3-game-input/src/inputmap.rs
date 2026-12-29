@@ -1055,14 +1055,26 @@ mod tests {
         };
     }
 
-    gfake!(fake_new, ssx3_ee::s10::f_00317e30__generated, |c| c
-        .bus
-        .read32(ANS_NEW));
-    gfake!(fake_delete, ssx3_ee::s10::f_00317e50__generated, |_c| 0);
-    gfake!(fake_free, ssx3_ee::s10::f_00317e98__generated, |_c| 0);
-    gfake!(fake_alloc, ssx3_ee::s10::f_00317d70__generated, |c| c
-        .bus
-        .read32(ANS_ALLOC));
+    gfake!(
+        fake_new,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| c.bus.read32(ANS_NEW)
+    );
+    gfake!(
+        fake_delete,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |_c| 0
+    );
+    gfake!(
+        fake_free,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |_c| 0
+    );
+    gfake!(
+        fake_alloc,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| c.bus.read32(ANS_ALLOC)
+    );
     /// `EA_MemCopy(dst, src, n)`: copies the guest bytes, as the real one does (it reads no
     /// typed object), for a count the fixtures can hold; nothing for a wild one.
     fn fake_copy(c: &mut Cpu) {
@@ -1099,21 +1111,29 @@ mod tests {
         }
         answer(c, dst);
     }
-    gfake!(fake_sprintf, ssx3_ee::s15::f_00417828__generated, |c| c
-        .bus
-        .read32(ANS_SPRINTF));
-    gfake!(fake_vsprintf, ssx3_ee::s15::f_004186c8__generated, |_c| 0);
+    gfake!(
+        fake_sprintf,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| c.bus.read32(ANS_SPRINTF)
+    );
+    gfake!(
+        fake_vsprintf,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |_c| 0
+    );
     /// `strncasecmp`: the typed side compares natively, so the old side runs the real one, folded
     /// (neither it nor its `tolower` calls are in the log).
     fn fake_strcmp(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_strcmp));
         }
-        fakes::fold(c, ssx3_ee::s15::f_0041ab78__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
-    gfake!(fake_compile, ssx3_ee::s10::f_003245a8__generated, |c| c
-        .bus
-        .read32(ANS_COMPILE));
+    gfake!(
+        fake_compile,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| c.bus.read32(ANS_COMPILE)
+    );
     /// `cInputMapParser(file, length)`: writes `File`, `FileLength`, `FilePointer` and
     /// `LineNumber` through `store32` (into the typed parser once it is adopted) and answers
     /// `this`, as the real constructor does.
@@ -1128,8 +1148,16 @@ mod tests {
         store32(c, p + PR_LINE, 1);
         answer(c, p);
     }
-    gfake!(fake_parse_all, ssx3_ee::s10::f_00323098__generated, |_c| 0);
-    gfake!(fake_create, ssx3_ee::s10::f_00320db0__generated, |_c| 0);
+    gfake!(
+        fake_parse_all,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |_c| 0
+    );
+    gfake!(
+        fake_create,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |_c| 0
+    );
 
     /// `readToken`: the current token becomes the next of the script.
     fn fake_next_token(c: &mut Cpu) {

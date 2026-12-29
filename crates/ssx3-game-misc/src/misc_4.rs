@@ -894,7 +894,6 @@ mod tests {
     const RIDER_ANIM_CTL: u32 = 0x784;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale, put_vec};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
 
@@ -969,7 +968,7 @@ mod tests {
         // Only the getter's own record is dropped; the behaviour-engine calls it makes stay
         // in the trace, like the typed core's.
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s01::f_00135cb0__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn fake_spin_progress(c: &mut Cpu) {
@@ -979,7 +978,7 @@ mod tests {
         // Only the getter's own record is dropped; the behaviour-engine calls it makes stay
         // in the trace, like the typed core's.
         let _ = ssx3_ee_rt::prof::trace::pop_last();
-        ssx3_ee::s01::f_00135db0__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     // The behaviour engine under the getters, answered the same on both sides (the trace records
@@ -1026,9 +1025,9 @@ mod tests {
         }
         if c.bus.read32(IN_FOLD) != 0 {
             // Reached from inside the folded reversed query: plain real code.
-            return ssx3_ee::s07::f_0026aa80__generated(c);
+            return ssx3_game_base::difftest::fakes::deleted_body(c);
         }
-        fakes::fold(c, ssx3_ee::s07::f_0026aa80__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
     }
 
     /// `Path_QueryEventsReversed`, real and folded (its inner `Path_QueryEvents` runs unfolded
@@ -1038,7 +1037,7 @@ mod tests {
             return fall_back(c, prev_cell(fake_path_query_events_reversed));
         }
         c.bus.write32(IN_FOLD, 1);
-        fakes::fold(c, ssx3_ee::s07::f_0026a090__generated);
+        fakes::fold(c, ssx3_game_base::difftest::fakes::deleted_body);
         c.bus.write32(IN_FOLD, 0);
     }
 

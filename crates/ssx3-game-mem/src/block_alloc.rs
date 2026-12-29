@@ -207,11 +207,11 @@ mod tests {
     }
 
     gates! {
-        (fake_pool_alloc, MEM_POOL_ALLOC, ssx3_ee::s10::OVERRIDE_00319E48, ssx3_ee::s10::f_00319e48__generated),
-        (fake_memalign, MEM_HEAP_MEMALIGN, ssx3_ee::s10::OVERRIDE_00320058, ssx3_ee::s10::f_00320058__generated),
-        (fake_memalign_offset, MEM_HEAP_MEMALIGN_OFFSET, ssx3_ee::s10::OVERRIDE_00320078, ssx3_ee::s10::f_00320078__generated),
-        (fake_mem_zero, EA_MEM_ZERO, ssx3_ee::s14::OVERRIDE_003E6220, ssx3_ee::s14::f_003e6220__generated),
-        (fake_mem_free, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
+        (fake_pool_alloc, MEM_POOL_ALLOC, ssx3_ee::s10::OVERRIDE_00319E48, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_memalign, MEM_HEAP_MEMALIGN, ssx3_ee::s10::OVERRIDE_00320058, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_memalign_offset, MEM_HEAP_MEMALIGN_OFFSET, ssx3_ee::s10::OVERRIDE_00320078, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_mem_zero, EA_MEM_ZERO, ssx3_ee::s14::OVERRIDE_003E6220, ssx3_game_base::difftest::fakes::deleted_body),
+        (fake_mem_free, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {

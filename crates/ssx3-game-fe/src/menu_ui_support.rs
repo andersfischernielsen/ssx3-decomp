@@ -471,7 +471,7 @@ mod tests {
         };
     }
 
-    fake!(hash, ee::s10::f_00317670__generated, |c| {
+    fake!(hash, ssx3_game_base::difftest::fakes::deleted_body, |c| {
         let index = record(c, HASH, &[A0]);
         if c.bus.read32(MUTATE) != 0 {
             c.bus.write32(SELF + STATE_ENGINE, ENGINE);
@@ -479,15 +479,19 @@ mod tests {
         finish_callback(c, HASH, index, 0x8765_4321_9876_5432);
     });
 
-    fake!(allocate, ee::s10::f_00317d70__generated, |c| {
-        let index = record(c, ALLOCATE, &[A0, A1, A2, A3]);
-        let answer = c.bus.read64(ALLOCATION);
-        if c.bus.read32(MUTATE) != 0 {
-            c.bus.write32(GAME + GAME_ENGINE, ENGINE_TWO);
-            c.bus.write16(EMPTY_CHAT, 0x81ab);
+    fake!(
+        allocate,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let index = record(c, ALLOCATE, &[A0, A1, A2, A3]);
+            let answer = c.bus.read64(ALLOCATION);
+            if c.bus.read32(MUTATE) != 0 {
+                c.bus.write32(GAME + GAME_ENGINE, ENGINE_TWO);
+                c.bus.write16(EMPTY_CHAT, 0x81ab);
+            }
+            finish_callback(c, ALLOCATE, index, answer);
         }
-        finish_callback(c, ALLOCATE, index, answer);
-    });
+    );
 
     fn constructor(c: &mut Cpu, target: u32, lanes: &[usize]) {
         let index = record(c, target, lanes);
@@ -499,24 +503,48 @@ mod tests {
         finish_callback(c, target, index, answer);
     }
 
-    fake!(state_ctor, ee::s13::f_0039e2a0__generated, |c| {
-        constructor(c, STATE_CTOR, &[A0, A1]);
-    });
-    fake!(save_replay, ee::s05::f_001fdbf0__generated, |c| {
-        constructor(c, SAVE_REPLAY_CTOR, &[A0, A1, A2]);
-    });
-    fake!(save_records, ee::s05::f_001fe968__generated, |c| {
-        constructor(c, SAVE_RECORDS_CTOR, &[A0, A1, A2]);
-    });
-    fake!(message, ee::s04::f_001e3c00__generated, |c| {
-        constructor(c, MESSAGE_CTOR, &[A0, A1, A2]);
-    });
-    fake!(profile, ee::s05::f_00211088__generated, |c| {
-        constructor(c, PROFILE_CTOR, &[A0, A1, A2, A3]);
-    });
-    fake!(autosave, ee::s05::f_00212138__generated, |c| {
-        constructor(c, AUTOSAVE_CTOR, &[A0, A1, A2]);
-    });
+    fake!(
+        state_ctor,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            constructor(c, STATE_CTOR, &[A0, A1]);
+        }
+    );
+    fake!(
+        save_replay,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            constructor(c, SAVE_REPLAY_CTOR, &[A0, A1, A2]);
+        }
+    );
+    fake!(
+        save_records,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            constructor(c, SAVE_RECORDS_CTOR, &[A0, A1, A2]);
+        }
+    );
+    fake!(
+        message,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            constructor(c, MESSAGE_CTOR, &[A0, A1, A2]);
+        }
+    );
+    fake!(
+        profile,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            constructor(c, PROFILE_CTOR, &[A0, A1, A2, A3]);
+        }
+    );
+    fake!(
+        autosave,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            constructor(c, AUTOSAVE_CTOR, &[A0, A1, A2]);
+        }
+    );
 
     fn initialized_overlay(c: &mut Cpu, target: u32) {
         let index = record(c, target, &[A0]);
@@ -548,37 +576,53 @@ mod tests {
         finish_callback(c, target, index, 0x1234_5678_8765_4321);
     }
 
-    fake!(start_data, ee::s04::f_001f7548__generated, |c| {
-        initialized_overlay(c, CHALLENGE_START_DATA);
-    });
-    fake!(fail_data, ee::s04::f_001f7738__generated, |c| {
-        initialized_overlay(c, CHALLENGE_FAIL_DATA);
-    });
-    fake!(event_select, ee::s05::f_002006b8__generated, |c| {
-        initialized_overlay(c, EVENT_SELECT_CTOR);
-    });
-    fake!(switch_state, ee::s13::f_0039f320__generated, |c| {
-        let index = record(c, SWITCH_STATE, &[A0, A1, A2, A3]);
-        let object = c.g[A1][0] as u32;
-        let at = JOURNAL + index * 0x80 + 0x30;
-        for (i, offset) in [
-            VTABLE,
-            STATE_NAME,
-            STATE_FLAGS,
-            OVERLAY_ID,
-            OVERLAY_CHAT,
-            OVERLAY_DIALOG,
-            OVERLAY_CAN_CONTINUE,
-            OVERLAY_THREAD,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let value = c.bus.read32(object.wrapping_add(offset));
-            c.bus.write32(at + i as u32 * 4, value);
+    fake!(
+        start_data,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            initialized_overlay(c, CHALLENGE_START_DATA);
         }
-        finish_callback(c, SWITCH_STATE, index, 0);
-    });
+    );
+    fake!(
+        fail_data,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            initialized_overlay(c, CHALLENGE_FAIL_DATA);
+        }
+    );
+    fake!(
+        event_select,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            initialized_overlay(c, EVENT_SELECT_CTOR);
+        }
+    );
+    fake!(
+        switch_state,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let index = record(c, SWITCH_STATE, &[A0, A1, A2, A3]);
+            let object = c.g[A1][0] as u32;
+            let at = JOURNAL + index * 0x80 + 0x30;
+            for (i, offset) in [
+                VTABLE,
+                STATE_NAME,
+                STATE_FLAGS,
+                OVERLAY_ID,
+                OVERLAY_CHAT,
+                OVERLAY_DIALOG,
+                OVERLAY_CAN_CONTINUE,
+                OVERLAY_THREAD,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let value = c.bus.read32(object.wrapping_add(offset));
+                c.bus.write32(at + i as u32 * 4, value);
+            }
+            finish_callback(c, SWITCH_STATE, index, 0);
+        }
+    );
 
     fn input_poll(c: &mut Cpu, target: u32) {
         let index = record(c, target, if target == POLL_BASE { &[] } else { &[A0] });
@@ -590,18 +634,30 @@ mod tests {
         finish_callback(c, target, index, 0x8000_0000_0000_0000);
     }
 
-    fake!(poll_input, ee::s02::f_001804b8__generated, |c| {
-        input_poll(c, POLL_INPUT);
-    });
-    fake!(poll_base, ee::s04::f_001e12a8__generated, |c| {
-        input_poll(c, POLL_BASE);
-    });
-    fake!(update_states, ee::s13::f_0039f100__generated, |c| {
-        let index = record(c, UPDATE_STATES, &[A0]);
-        let manager_word = c.bus.read32(c.g[A0][0] as u32);
-        c.bus.write32(JOURNAL + index * 0x80 + 0x30, manager_word);
-        finish_callback(c, UPDATE_STATES, index, 0);
-    });
+    fake!(
+        poll_input,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            input_poll(c, POLL_INPUT);
+        }
+    );
+    fake!(
+        poll_base,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            input_poll(c, POLL_BASE);
+        }
+    );
+    fake!(
+        update_states,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let index = record(c, UPDATE_STATES, &[A0]);
+            let manager_word = c.bus.read32(c.g[A0][0] as u32);
+            c.bus.write32(JOURNAL + index * 0x80 + 0x30, manager_word);
+            finish_callback(c, UPDATE_STATES, index, 0);
+        }
+    );
 
     fn menu_snapshot(c: &mut Cpu, index: u32) {
         let at = JOURNAL + index * 0x80 + 0x30;
@@ -619,37 +675,49 @@ mod tests {
         }
     }
 
-    fake!(menu_notify, ee::s02::f_00196b08__generated, |c| {
-        let index = record(c, MENU_NOTIFY, &[A0, A2, A3]);
-        menu_snapshot(c, index);
-        if c.bus.read32(MUTATE) != 0 {
-            c.bus
-                .write8(SELF + MENU_TOP, if index == 0 { 200 } else { 217 });
-            c.bus.write8(SELF + MENU_SELECTION, 199);
-            c.bus.write32(SELF + OBJECT_SCREEN, ENGINE_TWO);
-            c.bus.write32(ENGINE_TWO + SCREEN_OWNER, APP);
-            c.bus.write32(STATE + VTABLE, TABLE_TWO);
-            c.bus.write16(TABLE + WIDGET_NOTIFY_SLOT, (-48i16) as u16);
-            c.bus.write32(SELF + OBJECT_FLAGS, 0);
+    fake!(
+        menu_notify,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let index = record(c, MENU_NOTIFY, &[A0, A2, A3]);
+            menu_snapshot(c, index);
+            if c.bus.read32(MUTATE) != 0 {
+                c.bus
+                    .write8(SELF + MENU_TOP, if index == 0 { 200 } else { 217 });
+                c.bus.write8(SELF + MENU_SELECTION, 199);
+                c.bus.write32(SELF + OBJECT_SCREEN, ENGINE_TWO);
+                c.bus.write32(ENGINE_TWO + SCREEN_OWNER, APP);
+                c.bus.write32(STATE + VTABLE, TABLE_TWO);
+                c.bus.write16(TABLE + WIDGET_NOTIFY_SLOT, (-48i16) as u16);
+                c.bus.write32(SELF + OBJECT_FLAGS, 0);
+            }
+            finish_callback(c, MENU_NOTIFY, index, 0x8000_0000_0000_0000);
         }
-        finish_callback(c, MENU_NOTIFY, index, 0x8000_0000_0000_0000);
-    });
+    );
 
-    fake!(list_get_at, ee::s13::f_00397870__generated, |c| {
-        let index = record(c, LIST_GET_AT, &[A0, A1]);
-        menu_snapshot(c, index);
-        let answer = c.bus.read64(ANSWER);
-        if c.bus.read32(MUTATE) != 0 {
-            c.bus.write8(SELF + MENU_TOP, 251);
+    fake!(
+        list_get_at,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let index = record(c, LIST_GET_AT, &[A0, A1]);
+            menu_snapshot(c, index);
+            let answer = c.bus.read64(ANSWER);
+            if c.bus.read32(MUTATE) != 0 {
+                c.bus.write8(SELF + MENU_TOP, 251);
+            }
+            finish_callback(c, LIST_GET_AT, index, answer);
         }
-        finish_callback(c, LIST_GET_AT, index, answer);
-    });
+    );
 
-    fake!(set_current_item, ee::s13::f_0039ad38__generated, |c| {
-        let index = record(c, SET_CURRENT_ITEM, &[A0, A1, A2]);
-        menu_snapshot(c, index);
-        finish_callback(c, SET_CURRENT_ITEM, index, 0);
-    });
+    fake!(
+        set_current_item,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let index = record(c, SET_CURRENT_ITEM, &[A0, A1, A2]);
+            menu_snapshot(c, index);
+            finish_callback(c, SET_CURRENT_ITEM, index, 0);
+        }
+    );
 
     fn initialize_state(c: &mut Cpu, target: u32) {
         let index = record(c, target, if target == STATE_INIT { &[] } else { &[A0] });
@@ -664,20 +732,32 @@ mod tests {
         finish_callback(c, target, index, 0);
     }
 
-    fake!(state_init, ee::s13::f_003a5aa8__generated, |c| {
-        initialize_state(c, STATE_INIT);
-    });
-    fake!(title_init, ee::s02::f_00194778__generated, |c| {
-        initialize_state(c, TITLE_INIT);
-    });
-    fake!(push_back, ee::s13::f_00397910__generated, |c| {
-        let index = record(c, LIST_PUSH_BACK, &[A0, A1]);
-        let flags = c.bus.read32(c.g[A1][0] as u32 + STATE_FLAGS);
-        let list = c.bus.read32(c.g[A0][0] as u32);
-        c.bus.write32(JOURNAL + index * 0x80 + 0x30, flags);
-        c.bus.write32(JOURNAL + index * 0x80 + 0x34, list);
-        finish_callback(c, LIST_PUSH_BACK, index, 0);
-    });
+    fake!(
+        state_init,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            initialize_state(c, STATE_INIT);
+        }
+    );
+    fake!(
+        title_init,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            initialize_state(c, TITLE_INIT);
+        }
+    );
+    fake!(
+        push_back,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let index = record(c, LIST_PUSH_BACK, &[A0, A1]);
+            let flags = c.bus.read32(c.g[A1][0] as u32 + STATE_FLAGS);
+            let list = c.bus.read32(c.g[A0][0] as u32);
+            c.bus.write32(JOURNAL + index * 0x80 + 0x30, flags);
+            c.bus.write32(JOURNAL + index * 0x80 + 0x34, list);
+            finish_callback(c, LIST_PUSH_BACK, index, 0);
+        }
+    );
 
     fn list_snapshot(c: &mut Cpu, index: u32) {
         let at = JOURNAL + index * 0x80 + 0x40;
@@ -715,49 +795,65 @@ mod tests {
         implementation(c);
     }
 
-    fake!(delete_all, ee::s13::f_00397948__generated, |c| {
-        let index = record(c, LIST_DELETE_ALL, &[A0]);
-        list_snapshot(c, index);
-        if !unwind_real(c, index) {
-            native_list(c, LIST_DELETE_ALL);
+    fake!(
+        delete_all,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let index = record(c, LIST_DELETE_ALL, &[A0]);
+            list_snapshot(c, index);
+            if !unwind_real(c, index) {
+                native_list(c, LIST_DELETE_ALL);
+            }
         }
-    });
+    );
 
-    fake!(node_dtor, ee::s13::f_003a4868__generated, |c| {
-        let index = record(c, NODE_DTOR, &[A0]);
-        list_snapshot(c, index);
-        if !unwind_real(c, index) {
-            // The node dtor's port (the slot's body before the hook): both sides run
-            // no generated callee, so the typed side replays without the oracle.
-            fall_back(c, prev_cell(node_dtor));
+    fake!(
+        node_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let index = record(c, NODE_DTOR, &[A0]);
+            list_snapshot(c, index);
+            if !unwind_real(c, index) {
+                // The node dtor's port (the slot's body before the hook): both sides run
+                // no generated callee, so the typed side replays without the oracle.
+                fall_back(c, prev_cell(node_dtor));
+            }
         }
-    });
+    );
 
-    fake!(list_reset, ee::s13::f_00397930__generated, |c| {
-        native_list(c, LIST_RESET);
-    });
-    fake!(unlink, ee::s13::f_00397740__generated, |c| {
+    fake!(
+        list_reset,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            native_list(c, LIST_RESET);
+        }
+    );
+    fake!(unlink, ssx3_game_base::difftest::fakes::deleted_body, |c| {
         fall_back(c, prev_cell(unlink));
     });
 
-    fake!(child_dtor, ee::s13::f_0039e390__generated, |c| {
-        let index = record(c, CHILD_DTOR, &[A0, A1]);
-        list_snapshot(c, index);
-        let object = c.g[A0][0] as u32;
-        let previous = c.bus.read32(object + NODE_PREV);
-        let next = c.bus.read32(object + NODE_NEXT);
-        c.bus.write32(previous + NODE_NEXT, next);
-        c.bus.write32(next + NODE_PREV, previous);
-        c.bus.write32(object + NODE_PREV, object);
-        c.bus.write32(object + NODE_NEXT, object);
-        if c.bus.read32(MUTATE) != 0 {
-            c.bus.write32(SELF + LIST_VTABLE, 0x8123_4567);
-            c.bus.write32(SELF + LIST_END + VTABLE, 0x8765_4321);
+    fake!(
+        child_dtor,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        |c| {
+            let index = record(c, CHILD_DTOR, &[A0, A1]);
+            list_snapshot(c, index);
+            let object = c.g[A0][0] as u32;
+            let previous = c.bus.read32(object + NODE_PREV);
+            let next = c.bus.read32(object + NODE_NEXT);
+            c.bus.write32(previous + NODE_NEXT, next);
+            c.bus.write32(next + NODE_PREV, previous);
+            c.bus.write32(object + NODE_PREV, object);
+            c.bus.write32(object + NODE_NEXT, object);
+            if c.bus.read32(MUTATE) != 0 {
+                c.bus.write32(SELF + LIST_VTABLE, 0x8123_4567);
+                c.bus.write32(SELF + LIST_END + VTABLE, 0x8765_4321);
+            }
+            finish_callback(c, CHILD_DTOR, index, 0);
         }
-        finish_callback(c, CHILD_DTOR, index, 0);
-    });
+    );
 
-    fake!(delete, ee::s10::f_00317e50__generated, |c| {
+    fake!(delete, ssx3_game_base::difftest::fakes::deleted_body, |c| {
         let index = record(c, DELETE, &[A0]);
         list_snapshot(c, index);
         finish_callback(c, DELETE, index, 0);

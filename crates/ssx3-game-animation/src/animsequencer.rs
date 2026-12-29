@@ -1189,20 +1189,20 @@ mod tests {
     }
 
     gate_fakes! {
-        (fk_alloc, PV_ALLOC, EA_MEM_ALLOC_NAMED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_ee::s10::f_00317d70__generated),
-        (fk_delete, PV_DELETE, DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
-        (fk_mem_free, PV_MEM_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_ee::s10::f_00317e98__generated),
-        (fk_ctor, PV_CTOR, ANIM_SEQUENCE_CTOR, ssx3_ee::s10::OVERRIDE_00313508, ssx3_ee::s10::f_00313508__generated),
-        (fk_fade_out, PV_FADE_OUT, ANIM_SEQUENCE_FADE_OUT, ssx3_ee::s10::OVERRIDE_00313A20, ssx3_ee::s10::f_00313a20__generated),
-        (fk_set_anim, PV_SET_ANIM, SET_TRACK_ANIM, ssx3_ee::s10::OVERRIDE_00313C50, ssx3_ee::s10::f_00313c50__generated),
-        (fk_set_time, PV_SET_TIME, SET_TRACK_TIME, ssx3_ee::s10::OVERRIDE_00313CF0, ssx3_ee::s10::f_00313cf0__generated),
-        (fk_set_loop, PV_SET_LOOP, SET_TRACK_LOOP, ssx3_ee::s10::OVERRIDE_00313D40, ssx3_ee::s10::f_00313d40__generated),
-        (fk_blend, PV_BLEND, GET_TRACK_BLEND_WEIGHT, ssx3_ee::s10::OVERRIDE_00313D70, ssx3_ee::s10::f_00313d70__generated),
-        (fk_seq_save, PV_SEQ_SAVE, ANIM_SEQUENCE_SAVE, ssx3_ee::s10::OVERRIDE_00313DD0, ssx3_ee::s10::f_00313dd0__generated),
-        (fk_push_new, PV_PUSH_NEW, ANIM_SEQ_LIST_PUSH_NEW, ssx3_ee::s10::OVERRIDE_003142F8, ssx3_ee::s10::f_003142f8__generated),
-        (fk_mdf_free, PV_MDF_FREE, MDF_FILE_FREE, ssx3_ee::s10::OVERRIDE_003149D0, ssx3_ee::s10::f_003149d0__generated),
-        (fk_create_model, PV_CREATE_MODEL, MDF_FILE_CREATE_MODEL, ssx3_ee::s10::OVERRIDE_00314CB0, ssx3_ee::s10::f_00314cb0__generated),
-        (fk_strcasecmp, PV_STRCASECMP, STRCASECMP, ssx3_ee::s15::OVERRIDE_0041AA88, ssx3_ee::s15::f_0041aa88__generated),
+        (fk_alloc, PV_ALLOC, EA_MEM_ALLOC_NAMED, ssx3_ee::s10::OVERRIDE_00317D70, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_delete, PV_DELETE, DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_mem_free, PV_MEM_FREE, EA_MEM_FREE, ssx3_ee::s10::OVERRIDE_00317E98, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_ctor, PV_CTOR, ANIM_SEQUENCE_CTOR, ssx3_ee::s10::OVERRIDE_00313508, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_fade_out, PV_FADE_OUT, ANIM_SEQUENCE_FADE_OUT, ssx3_ee::s10::OVERRIDE_00313A20, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_anim, PV_SET_ANIM, SET_TRACK_ANIM, ssx3_ee::s10::OVERRIDE_00313C50, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_time, PV_SET_TIME, SET_TRACK_TIME, ssx3_ee::s10::OVERRIDE_00313CF0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_set_loop, PV_SET_LOOP, SET_TRACK_LOOP, ssx3_ee::s10::OVERRIDE_00313D40, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_blend, PV_BLEND, GET_TRACK_BLEND_WEIGHT, ssx3_ee::s10::OVERRIDE_00313D70, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_seq_save, PV_SEQ_SAVE, ANIM_SEQUENCE_SAVE, ssx3_ee::s10::OVERRIDE_00313DD0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_push_new, PV_PUSH_NEW, ANIM_SEQ_LIST_PUSH_NEW, ssx3_ee::s10::OVERRIDE_003142F8, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_mdf_free, PV_MDF_FREE, MDF_FILE_FREE, ssx3_ee::s10::OVERRIDE_003149D0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_create_model, PV_CREATE_MODEL, MDF_FILE_CREATE_MODEL, ssx3_ee::s10::OVERRIDE_00314CB0, ssx3_game_base::difftest::fakes::deleted_body),
+        (fk_strcasecmp, PV_STRCASECMP, STRCASECMP, ssx3_ee::s15::OVERRIDE_0041AA88, ssx3_game_base::difftest::fakes::deleted_body),
     }
 
     // --- Fixtures. -------------------------------------------------------------------------------
@@ -1511,13 +1511,13 @@ mod tests {
         use super::*;
 
         gate_fakes! {
-            (fk_remove_event, PV_REMOVE_EVENT, ANIM_SEQUENCE_REMOVE_EVENT_TRIGGER, ssx3_ee::s10::OVERRIDE_00313BA8, ssx3_ee::s10::f_00313ba8__generated),
-            (fk_free_triggers, PV_FREE_TRIGGERS, ANIM_SEQUENCE_FREE_TRIGGERS, ssx3_ee::s10::OVERRIDE_00313C08, ssx3_ee::s10::f_00313c08__generated),
-            (fk_parse_header, PV_PARSE_HEADER, MDF_FILE_PARSE_HEADER, ssx3_ee::s10::OVERRIDE_00314AA0, ssx3_ee::s10::f_00314aa0__generated),
-            (fk_append, PV_APPEND, ANIM_SEQ_LIST_APPEND, ssx3_ee::s10::OVERRIDE_00314368, ssx3_ee::s10::f_00314368__generated),
-            (fk_seq_load, PV_SEQ_LOAD, ANIM_SEQUENCE_LOAD, ssx3_ee::s10::OVERRIDE_00314050, ssx3_ee::s10::f_00314050__generated),
-            (fk_loadpack, PV_LOADPACK, FILE_LOADPACK, ssx3_ee::s14::OVERRIDE_003E22F0, ssx3_ee::s14::f_003e22f0__generated),
-            (fk_mem_set, PV_MEM_SET, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_ee::s14::f_003e6448__generated),
+            (fk_remove_event, PV_REMOVE_EVENT, ANIM_SEQUENCE_REMOVE_EVENT_TRIGGER, ssx3_ee::s10::OVERRIDE_00313BA8, ssx3_game_base::difftest::fakes::deleted_body),
+            (fk_free_triggers, PV_FREE_TRIGGERS, ANIM_SEQUENCE_FREE_TRIGGERS, ssx3_ee::s10::OVERRIDE_00313C08, ssx3_game_base::difftest::fakes::deleted_body),
+            (fk_parse_header, PV_PARSE_HEADER, MDF_FILE_PARSE_HEADER, ssx3_ee::s10::OVERRIDE_00314AA0, ssx3_game_base::difftest::fakes::deleted_body),
+            (fk_append, PV_APPEND, ANIM_SEQ_LIST_APPEND, ssx3_ee::s10::OVERRIDE_00314368, ssx3_game_base::difftest::fakes::deleted_body),
+            (fk_seq_load, PV_SEQ_LOAD, ANIM_SEQUENCE_LOAD, ssx3_ee::s10::OVERRIDE_00314050, ssx3_game_base::difftest::fakes::deleted_body),
+            (fk_loadpack, PV_LOADPACK, FILE_LOADPACK, ssx3_ee::s14::OVERRIDE_003E22F0, ssx3_game_base::difftest::fakes::deleted_body),
+            (fk_mem_set, PV_MEM_SET, EA_MEM_SET, ssx3_ee::s14::OVERRIDE_003E6448, ssx3_game_base::difftest::fakes::deleted_body),
         }
 
         /// Both batches on.

@@ -1094,26 +1094,53 @@ mod tests {
         };
     }
 
-    void_fake!(fake_sjis, ssx3_ee::s08::f_002c2268__generated);
-    void_fake!(fake_list_dir, ssx3_ee::s08::f_002c4210__generated);
-    void_fake!(fake_get_dir_entry, ssx3_ee::s08::f_002c42b0__generated);
-    void_fake!(fake_format, ssx3_ee::s08::f_002c4388__generated);
-    void_fake!(fake_delete_save, ssx3_ee::s08::f_002c4410__generated);
-    void_fake!(fake_clear_dir_entry, ssx3_ee::s08::f_002c52d8__generated);
-    void_fake!(fake_mark_invalid, ssx3_ee::s08::f_002c5570__generated);
-    void_fake!(fake_mark_slots, ssx3_ee::s08::f_002c6280__generated);
-    void_fake!(fake_list_dir_all, ssx3_ee::s08::f_002c6848__generated);
-    void_fake!(fake_open, ssx3_ee::s08::f_002c69a0__generated);
-    void_fake!(fake_close, ssx3_ee::s08::f_002c6a28__generated);
-    void_fake!(fake_seek, ssx3_ee::s08::f_002c6a88__generated);
-    void_fake!(fake_flush, ssx3_ee::s08::f_002c6b00__generated);
-    void_fake!(fake_read, ssx3_ee::s08::f_002c6b78__generated);
-    void_fake!(fake_write, ssx3_ee::s08::f_002c6bf8__generated);
-    void_fake!(fake_mkdir, ssx3_ee::s08::f_002c6c88__generated);
-    void_fake!(fake_delete, ssx3_ee::s08::f_002c6d18__generated);
-    void_fake!(fake_clear_port_info, ssx3_ee::s08::f_002c5250__generated);
-    void_fake!(fake_clear_dir_cache, ssx3_ee::s08::f_002c5278__generated);
-    void_fake!(fake_async_result, ssx3_ee::s14::f_003df9d8__generated);
+    void_fake!(fake_sjis, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(fake_list_dir, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(
+        fake_get_dir_entry,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    void_fake!(fake_format, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(
+        fake_delete_save,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    void_fake!(
+        fake_clear_dir_entry,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    void_fake!(
+        fake_mark_invalid,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    void_fake!(
+        fake_mark_slots,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    void_fake!(
+        fake_list_dir_all,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    void_fake!(fake_open, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(fake_close, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(fake_seek, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(fake_flush, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(fake_read, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(fake_write, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(fake_mkdir, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(fake_delete, ssx3_game_base::difftest::fakes::deleted_body);
+    void_fake!(
+        fake_clear_port_info,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    void_fake!(
+        fake_clear_dir_cache,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
+    void_fake!(
+        fake_async_result,
+        ssx3_game_base::difftest::fakes::deleted_body
+    );
 
     fn fake_set_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {

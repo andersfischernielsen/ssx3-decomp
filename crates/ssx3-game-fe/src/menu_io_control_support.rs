@@ -229,7 +229,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
-    use ssx3_ee as ee;
     use std::sync::atomic::AtomicUsize;
 
     const GATE: u32 = DATA + 0x3f200;
@@ -475,73 +474,73 @@ mod tests {
         fake_strchr,
         PREV_STRCHR,
         STRCHR,
-        ee::s15::f_00416404__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_strcpy,
         PREV_STRCPY,
         STRCPY,
-        ee::s15::f_004166f4__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_open,
         PREV_OPEN,
         PLATFORM_OPEN,
-        ee::s14::f_003e3208__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_size,
         PREV_SIZE,
         PLATFORM_SIZE,
-        ee::s14::f_003e34e8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_close,
         PREV_CLOSE,
         PLATFORM_CLOSE,
-        ee::s14::f_003e32f8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_ensure,
         PREV_ENSURE,
         ENSURE_BUDGET,
-        ee::s03::f_0019d578__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_evict,
         PREV_EVICT,
         EVICT_BYTES,
-        ee::s03::f_0019d738__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_allocate,
         PREV_ALLOCATE,
         ALLOCATE,
-        ee::s10::f_00317e30__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_mutex_lock,
         PREV_MUTEX_LOCK,
         MUTEX_LOCK,
-        ee::s14::f_003e5700__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_mutex_unlock,
         PREV_MUTEX_UNLOCK,
         MUTEX_UNLOCK,
-        ee::s14::f_003e5760__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_async_load,
         PREV_ASYNC_LOAD,
         ASYNC_LOAD,
-        ee::s14::f_003df748__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_callee!(
         fake_sync_load,
         PREV_SYNC_LOAD,
         SYNC_LOAD,
-        ee::s14::f_003e1bb8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     static PREV_FILE_SIZE: AtomicUsize = AtomicUsize::new(0);
@@ -748,25 +747,25 @@ mod tests {
         fake_sound_lock,
         PREV_SOUND_LOCK,
         SND_LOCK,
-        ee::s13::f_003b58a0__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_movie_callee!(
         fake_sound_unlock,
         PREV_SOUND_UNLOCK,
         SND_UNLOCK,
-        ee::s13::f_003b58d8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_movie_callee!(
         fake_pitch,
         PREV_PITCH,
         SND_SET_PITCH,
-        ee::s13::f_003b7fb8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     fake_movie_callee!(
         fake_ticks,
         PREV_TICKS,
         TIMER_TICKS,
-        ee::s14::f_003e4e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     static PREV_AUDIO_PITCH: AtomicUsize = AtomicUsize::new(0);
@@ -775,7 +774,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(c, &PREV_AUDIO_PITCH);
         }
-        ee::s13::f_003aee98__generated(c);
+        ssx3_game_base::difftest::fakes::deleted_body(c);
     }
 
     fn setup_movie(c: &mut Cpu, seed: u32, entry: u32) {

@@ -670,37 +670,37 @@ mod tests {
         fake_wp_file_dtor,
         0x002b_b390,
         UNWIND_WP_DTOR,
-        ssx3_ee::s08::f_002bb390__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_wp_file_ctor,
         0x002b_b370,
         UNWIND_WP_CTOR,
-        ssx3_ee::s08::f_002bb370__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_operator_delete,
         0x0031_7e50,
         UNWIND_DELETE,
-        ssx3_ee::s10::f_00317e50__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_mem_free,
         0x0031_7e98,
         UNWIND_FREE,
-        ssx3_ee::s10::f_00317e98__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_wp_file_begin_load,
         0x002b_b4d8,
         UNWIND_BEGIN,
-        ssx3_ee::s08::f_002bb4d8__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
     gated!(
         fake_wp_file_set_data,
         0x002b_b570,
         UNWIND_SET,
-        ssx3_ee::s08::f_002bb570__generated
+        ssx3_game_base::difftest::fakes::deleted_body
     );
 
     /// `operator new(size, tag, flags, d)`: answers the configured whole pointer lane.

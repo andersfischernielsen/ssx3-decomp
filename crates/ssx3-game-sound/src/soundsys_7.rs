@@ -1304,7 +1304,6 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, vectors};
     use crate::sound_state::{CrowdInstance, adopt_stale, crowd_group_word};
-    use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
@@ -1892,17 +1891,17 @@ mod tests {
         type Fixture = fn(&mut Cpu, &mut Rng, u32);
         let calls: [(fn(&mut Cpu), fn(&mut Cpu), Fixture); 3] = [
             (
-                ssx3_ee::s08::f_002a67f0__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_crowd_audio_instance_start_anticipate,
                 fix_instance_start_anticipate,
             ),
             (
-                ssx3_ee::s08::f_002a6808__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_crowd_audio_instance_stop_anticipate,
                 fix_instance_stop_anticipate,
             ),
             (
-                ssx3_ee::s08::f_002a6848__generated,
+                ssx3_game_base::difftest::fakes::deleted_body,
                 a_crowd_audio_instance_stop_sound,
                 fix_instance_stop_sound,
             ),

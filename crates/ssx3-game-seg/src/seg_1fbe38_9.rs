@@ -987,29 +987,37 @@ mod tests {
     // `WScriptMan_GetCollectedCount(manager, id)`: reads a0, a1.
     gated_hash_fake!(
         fake_collected_count,
-        ssx3_ee::s10::f_0030ba80__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [0, 1]
     );
     // `WScriptMan_JumpToTask(manager)` / `GotoTask(manager)`: read a0 and forward a1.
     gated_hash_fake!(
         fake_jump_to_task,
-        ssx3_ee::s10::f_0030a6d8__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [0, 1]
     );
-    gated_hash_fake!(fake_goto_task, ssx3_ee::s10::f_0030a700__generated, [0, 1]);
+    gated_hash_fake!(
+        fake_goto_task,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        [0, 1]
+    );
     // `WScriptMan_ProcessCommand(manager, id, cmd)`: reads a0, a1, a2.
     gated_hash_fake!(
         fake_process_command,
-        ssx3_ee::s10::f_0030a728__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [0, 1, 2]
     );
     // `WScriptFn_GameModeMatches(mode)` / `EventMatches(event)`: read a0 only.
     gated_hash_fake!(
         fake_game_mode_matches,
-        ssx3_ee::s10::f_00303d90__generated,
+        ssx3_game_base::difftest::fakes::deleted_body,
         [0]
     );
-    gated_hash_fake!(fake_event_matches, ssx3_ee::s10::f_00303e60__generated, [0]);
+    gated_hash_fake!(
+        fake_event_matches,
+        ssx3_game_base::difftest::fakes::deleted_body,
+        [0]
+    );
 
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
