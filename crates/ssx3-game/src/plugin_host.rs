@@ -7,8 +7,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_plugin::Slots;
 use ssx3_plugin::catalog::Catalog;
 
-/// The generated code's override slots, for plugin hooks: every ported
-/// function, and the addresses of `hookable.txt`.
+/// The port slots, for plugin hooks.
 pub struct GameSlots;
 
 impl Slots for GameSlots {
