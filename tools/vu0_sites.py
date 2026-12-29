@@ -10,8 +10,9 @@ Scans the game crates' non-test code for uses of VU0 through the machine: macro 
     python3 tools/vu0_sites.py --tsv OUT.tsv   # one row per function
     python3 tools/vu0_sites.py --crate camera  # one crate
 
-TSV columns: crate, file, line, function, macro (macro-op calls), moves (register moves),
-micro (microprogram calls), ops (the distinct macro ops and moves used).
+TSV columns: crate, file, line, function, vu0 (accesses through `c.vu0()`: macro ops and
+register-file reads and writes), moves (register moves),
+micro (microprogram calls), ops (the distinct `c.vu0()` methods and moves used).
 """
 import argparse
 import collections
@@ -43,7 +44,7 @@ def scan(crates):
                 skip = test_ranges(s)
                 fns = functions(s, skip)
                 per = {}
-                for rx, kind in ((VU0, 'macro'), (MOVE, 'moves'), (MICRO, 'micro')):
+                for rx, kind in ((VU0, 'vu0'), (MOVE, 'moves'), (MICRO, 'micro')):
                     for m in rx.finditer(s):
                         i = m.start()
                         if any(a <= i < b for a, b in skip):
@@ -55,9 +56,9 @@ def scan(crates):
                             if b <= i < e and (owner is None or start > owner[1]):
                                 owner = (name, start)
                         key = owner or ('<item>', i)
-                        r = per.setdefault(key, {'macro': 0, 'moves': 0, 'micro': 0, 'ops': set()})
+                        r = per.setdefault(key, {'vu0': 0, 'moves': 0, 'micro': 0, 'ops': set()})
                         r[kind] += 1
-                        if kind == 'macro':
+                        if kind == 'vu0':
                             op = MACRO.match(s, i)
                             r['ops'].add(op.group(1) if op else 'vu0')
                         elif kind == 'moves':
@@ -66,7 +67,7 @@ def scan(crates):
                             r['ops'].add(m.group(1) or 'vu0lib::run')
                 for (name, start), r in per.items():
                     rows.append([crate, os.path.relpath(p, ROOT), s.count('\n', 0, start) + 1, name,
-                                 r['macro'], r['moves'], r['micro'], ','.join(sorted(r['ops']))])
+                                 r['vu0'], r['moves'], r['micro'], ','.join(sorted(r['ops']))])
     return rows
 
 
@@ -82,7 +83,7 @@ def main():
     rows = scan(crates)
     if a.tsv:
         with open(a.tsv, 'w') as f:
-            f.write('crate\tfile\tline\tfunction\tmacro\tmoves\tmicro\tops\n')
+            f.write('crate\tfile\tline\tfunction\tvu0\tmoves\tmicro\tops\n')
             for r in sorted(rows, key=lambda r: (r[0], r[1], r[2])):
                 f.write('\t'.join(map(str, r)) + '\n')
     per = collections.defaultdict(lambda: [0, 0, 0, 0, set()])
@@ -93,7 +94,7 @@ def main():
         k[2] += r[5]
         k[3] += r[6]
         k[4].add(r[1])
-    print(f'{"crate":28} {"fns":>5} {"macro":>6} {"moves":>6} {"micro":>6} {"files":>6}')
+    print(f'{"crate":28} {"fns":>5} {"vu0":>6} {"moves":>6} {"micro":>6} {"files":>6}')
     tot = [0, 0, 0, 0, 0]
     for c in sorted(per, key=lambda c: -per[c][0]):
         k = per[c]
