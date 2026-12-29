@@ -31,6 +31,7 @@ pub mod graphicsman_8;
 pub mod graphicsman_9;
 pub mod irradiance;
 pub mod irradiance_samples;
+pub mod irradiance_sh;
 pub mod lightman;
 pub mod lightman_2;
 pub mod lightman_3;
@@ -162,6 +163,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         text_draw::TYPED,
         texture_packets::TYPED,
         viewport_rect::TYPED,
+        irradiance_sh::TYPED,
     ]
     .concat()
 }

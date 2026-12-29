@@ -33,10 +33,10 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
+use crate::ridermetrix::{GP_BASE, V4, lit, rd32, rdq, vlength, wr32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_ai::ridermetrix::{GP_BASE, V4, lit, rd32, rdq, vlength, wr32};
 use ssx3_game_base::race::path_vcall;
 use ssx3_game_base::race::rider_handler::{
     RESET_CONTROL, RIDER_HANDLER_STATE, read_rider_handler_state, with_reset_control,

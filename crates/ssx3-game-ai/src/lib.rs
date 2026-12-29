@@ -70,6 +70,7 @@ pub mod handplantcontrol_9;
 pub mod hud_message_bits;
 pub mod hud_number;
 pub mod motion_steps;
+pub mod race_state;
 pub mod rider;
 pub mod rider_10;
 pub mod rider_11;
@@ -101,6 +102,8 @@ pub mod rider_8;
 pub mod rider_9;
 pub mod rider_accessors;
 pub mod rider_frame;
+pub mod rider_main_state;
+pub mod rider_motion;
 pub mod rider_orientation;
 pub mod rider_roster;
 pub mod rider_transitions;
@@ -227,6 +230,9 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         wipeoutmotion_2::TYPED,
         wipeoutmotion_3::TYPED,
         wipeoutmotion_4::TYPED,
+        race_state::TYPED,
+        rider_main_state::TYPED,
+        rider_motion::TYPED,
     ]
     .concat()
 }

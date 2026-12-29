@@ -297,8 +297,7 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
     // WORLDTRIGGERMANAGER_Init, then the command-line track.
     gcall(c, 0x002b_4b08, [0; 4])?;
     let track = c.lw(app + APP_CMDLINE_TRACK) as u32;
-    if crate::game::native_audit_extra_4::call_strcmp(c, track, HI_STR2.wrapping_add(0x29e8))? != 0
-    {
+    if ssx3_game_libc::mem::call_strcmp(c, track, HI_STR2.wrapping_add(0x29e8))? != 0 {
         let be = gcall(c, BE_GET, [0; 4])?;
         gcall(c, BE_GET_INTERFACE, [be, 0, 0, 0])?;
         let track = c.lw(app + APP_CMDLINE_TRACK) as u32;

@@ -17,7 +17,7 @@
 //! The latter's continuation uses freshly loaded map/data pointers, not entry
 //! lanes. Busy exits only restore; header/no-slot exits clear the two globals
 //! then restore. The same probes establish Init a2/a3 and FindMap a3 no-read.
-//! Installed memset is game::native_audit_extra_4::{a_memset, memset}: its
+//! Installed memset is ssx3_game_libc::mem::{a_memset, memset}: its
 //! adapter takes only a0/a1/a2, its complete typed body consumes only those
 //! values, makes no calls, and leaves a3 untouched. FindMap then ignores that
 //! surviving a3. Thus both incoming-lane contracts are closed, without using

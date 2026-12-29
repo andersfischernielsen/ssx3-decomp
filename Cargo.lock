@@ -2224,6 +2224,7 @@ dependencies = [
  "ssx3-game-input",
  "ssx3-game-intersect",
  "ssx3-game-lib",
+ "ssx3-game-libc",
  "ssx3-game-luno",
  "ssx3-game-main",
  "ssx3-game-mem",
@@ -2410,6 +2411,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssx3-game-libc"
+version = "0.1.0"
+dependencies = [
+ "ctor",
+ "ssx3-core",
+ "ssx3-ee-rt",
+ "ssx3-game",
+ "ssx3-game-base",
+ "ssx3-ps2",
+]
+
+[[package]]
 name = "ssx3-game-luno"
 version = "0.1.0"
 dependencies = [
@@ -2507,6 +2520,7 @@ dependencies = [
  "ssx3-ee-rt",
  "ssx3-game",
  "ssx3-game-base",
+ "ssx3-game-bx",
  "ssx3-ps2",
 ]
 

@@ -19,6 +19,7 @@ pub mod replaycache_6;
 pub mod replaycache_7;
 pub mod replaycache_8;
 pub mod replaycache_9;
+pub mod rider_reset;
 #[cfg(test)]
 mod sections;
 pub mod snapshot_control;
@@ -38,6 +39,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         replaycache_9::TYPED,
         snapshot_control::TYPED,
         stream_copy::TYPED,
+        rider_reset::TYPED,
     ]
     .concat()
 }

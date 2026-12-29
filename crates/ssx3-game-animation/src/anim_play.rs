@@ -20,6 +20,9 @@
 
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
+
+/// `GetAnimTableEntry` (in `ssx3-game-ai`, which depends on this crate).
+const GET_ANIM_TABLE_ENTRY: u32 = 0x0031_15c8;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -102,7 +105,7 @@ pub fn anim_controller_play_anim(
     }
     let mut blend = blend;
     if blend.lt(FpuF32::ZERO) {
-        let entry = ssx3_game_ai::rider_accessors::call_get_anim_table_entry(c, anim)?;
+        let entry = gcall(c, GET_ANIM_TABLE_ENTRY, [anim])?;
         blend = FpuF32(rd32(c, entry.wrapping_add(ENTRY_BLEND_TIME)));
     }
     let tables = rd32(c, LAYER_TABLES);
@@ -116,7 +119,7 @@ pub fn anim_controller_play_anim(
                 .wrapping_add(0x1030),
         )
     };
-    let entry = ssx3_game_ai::rider_accessors::call_get_anim_table_entry(c, anim)?;
+    let entry = gcall(c, GET_ANIM_TABLE_ENTRY, [anim])?;
     let layer = rd32(c, entry.wrapping_add(ENTRY_LAYER));
     let lists = read_anim(c, this, |a| a.sequencer);
     let user = rd32(c, LAYER_USER_TABLE.wrapping_add(layer.wrapping_shl(2)));

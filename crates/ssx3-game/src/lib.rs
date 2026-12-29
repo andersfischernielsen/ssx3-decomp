@@ -110,13 +110,7 @@ pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     v.extend(ssx3_game_input::typed());
     v.extend(ssx3_game_luno::typed());
     v.extend(ssx3_game_mem::typed());
-    v.extend_from_slice(game::native_audit_ai_early::TYPED);
-    v.extend_from_slice(game::native_audit_ai_rider::TYPED);
-    v.extend_from_slice(game::native_audit_animation::TYPED);
-    v.extend_from_slice(game::native_audit_core::TYPED);
-    v.extend_from_slice(game::native_audit_extra_1::TYPED);
-    v.extend_from_slice(game::native_audit_extra_3::TYPED);
-    v.extend_from_slice(game::native_audit_extra_4::TYPED);
+    v.extend(ssx3_game_libc::typed());
     // Keep host menu-layout lifetime around the area's native renderer.
     let render = v[n_before_areas..]
         .iter_mut()

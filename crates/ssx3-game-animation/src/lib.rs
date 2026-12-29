@@ -10,6 +10,9 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+pub mod anim_layers;
+pub mod anim_play;
+pub mod anim_pose;
 pub mod animmodel;
 pub mod animsequencer;
 pub mod bone_matrix;
@@ -34,6 +37,9 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         root_rotation::TYPED,
         skeleton::TYPED,
         track_blend::TYPED,
+        anim_play::TYPED,
+        anim_pose::TYPED,
+        anim_layers::TYPED,
     ]
     .concat()
 }
