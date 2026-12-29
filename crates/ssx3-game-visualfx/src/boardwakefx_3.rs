@@ -13,27 +13,28 @@
 //! `SplashManager_AddAllViews` (register-level callees) stay inside `peek_at` windows. Calls into code that is still register-level stay
 //! whole-64-bit `call_full` calls by address (same-unit calls included), so the call logs match
 //! the generated bodies'. `cDynamicSprayFX_UpdateEmitter4` and
-//! `cDynamicSprayFX_UpdateEmitter5` build their spawn vectors in Rust (VU0 does the arithmetic in
-//! the old order) and lend only the vectors `DynamicEmitter_SpawnAt` reads (`scratch::lend`); `LensFXBase_PushRenderState` copies
+//! `cDynamicSprayFX_UpdateEmitter5` build their spawn vectors in Rust and lend only the vectors
+//! `DynamicEmitter_SpawnAt` reads (`scratch::lend`); `LensFXBase_PushRenderState` copies
 //! the two 20-byte render-state records with the old unaligned `ldl`/`ldr`/`sdl`/`sdr` pairs.
 //! Floats use [`FpuF32`] in the old operation order where they reach guest memory or a compare;
-//! the per-tick rise/step/alpha-lag follow the old rate adaptation (exact at 60 Hz). The VU0
-//! matrix/vector work runs on the machine's VU0 in the old instruction order; only the stale
-//! non-x lanes of VF3 left by the old `qmtc2` scratch moves (`mfc1` of a scale) are not
+//! the per-tick rise/step/alpha-lag follow the old rate adaptation (exact at 60 Hz). The old
+//! VU0 matrix/vector work is plain [`VuF32`] lane math in the old operation order (#410); the
+//! VF/ACC registers the old bodies leave are written back as residue (`vu0_scratch`) before the
+//! calls that follow them, as the old bodies left them there. The VU0 MAC/status flags are not
 //! reproduced.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
-//! make an event due), stale argument registers for callees that ignore them, the stale non-x
-//! VF3 lanes above, and incidental FPU leftovers. Kernel services: none.
+//! make an event due), stale argument registers for callees that ignore them (including the
+//! upper half of `a0` that emitter 5's `qmfc2` leaves), the VU0 flags, and incidental FPU
+//! leftovers. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::ps2f::{FpuF32, Vec4};
+use crate::ps2f::{FpuF32, Vec4, VuF32, add4, madd4, mul4, sub4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::lens::set_lens_vptr;
 use ssx3_game_base::race::read_rider;
@@ -229,53 +230,75 @@ fn unpack(q: u128) -> [u32; 4] {
     ]
 }
 
-/// `vf12 = rows * v` on VU0 in the old order (`v` in VF8, the rows in VF4..VF7).
-fn transform_point(c: &mut Cpu, rows: &[[u32; 4]; 4], v: [u32; 4]) -> [u32; 4] {
-    c.vu0().set_vf(8, v);
-    for (i, row) in rows.iter().enumerate() {
-        c.vu0().set_vf(4 + i, *row);
-    }
-    c.vu0().mula(0b1111, 4, Src::Bc(8, X));
-    c.vu0().madda(0b1111, 5, Src::Bc(8, Y));
-    c.vu0().madda(0b1111, 6, Src::Bc(8, Z));
-    c.vu0().madd(0b1111, 12, 7, Src::Bc(8, W));
-    c.vu0().vf(12)
-}
-
-/// `vf5 = a op b` on VU0 (`a` in VF3, `b` in VF4), as the old `lqc2`/`vadd`/`vsub` triples.
-fn vu_add(c: &mut Cpu, a: [u32; 4], b: [u32; 4], sub: bool) -> [u32; 4] {
-    c.vu0().set_vf(3, a);
-    c.vu0().set_vf(4, b);
-    if sub {
-        c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-    } else {
-        c.vu0().add(0b1111, 5, 3, Src::Vec(4));
-    }
-    c.vu0().vf(5)
-}
-
-/// `vf5 = vf4 * vf3.x`, the old scale step after `set_vf3_scalar` and a load of VF4.
-fn vu_scale(c: &mut Cpu) -> [u32; 4] {
-    c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
-    c.vu0().vf(5)
-}
-
-/// `lqc2 vf<reg>, rider.ground_normal`: the rider's up vector into a VU0 register.
-fn load_rider_up(c: &mut Cpu, reg: usize, rider: u32) {
-    let up = read_rider(c, rider, |r| r.ground_normal);
-    c.vu0().set_vf(reg, up.map(f32::to_bits));
-}
-
-/// Set VF3 from a scalar `mfc1`/`qmtc2` move: X is the value and Y is its sign extension; the
-/// stale Z/W lanes of the old GPR pair are not reproduced (only X is read by the old `Bc(3, X)`).
+/// Four words as VU lanes.
 #[inline]
-fn set_vf3_scalar(c: &mut Cpu, bits: u32) {
-    let sign_ext = if bits & 0x8000_0000 != 0 {
+fn lanes4(v: [u32; 4]) -> [VuF32; 4] {
+    v.map(VuF32)
+}
+
+/// VU lanes as four words.
+#[inline]
+fn words(v: [VuF32; 4]) -> [u32; 4] {
+    v.map(|x| x.0)
+}
+
+/// Four words as a [`Vec4`] (the residue writers' type).
+#[inline]
+fn vec4(v: [u32; 4]) -> Vec4 {
+    let [x, y, z, w] = lanes4(v);
+    Vec4 { x, y, z, w }
+}
+
+/// `rows * v` as the old `vmulax`/`vmadday`/`vmaddaz`/`vmaddw` sequence (the rows in VF4..VF7,
+/// `v` in VF8, the result in VF12): `(ACC after the third op, the result)`.
+fn transform_point(rows: &[[u32; 4]; 4], v: [u32; 4]) -> ([u32; 4], [u32; 4]) {
+    let r = rows.map(lanes4);
+    let v = lanes4(v);
+    let acc = mul4(r[0], [v[0]; 4]);
+    let acc = madd4(acc, r[1], [v[1]; 4]);
+    let acc = madd4(acc, r[2], [v[2]; 4]);
+    let out = madd4(acc, r[3], [v[3]; 4]);
+    (words(acc), words(out))
+}
+
+/// `a + b`, the old `vadd vf5, vf3, vf4`.
+#[inline]
+fn vu_add(a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
+    words(add4(lanes4(a), lanes4(b)))
+}
+
+/// `a - b`, the old `vsub vf5, vf3, vf4`.
+#[inline]
+fn vu_sub(a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
+    words(sub4(lanes4(a), lanes4(b)))
+}
+
+/// `v * s`, the old `vmulx vf5, vf4, vf3x` after a scalar `qmtc2` into VF3.
+#[inline]
+fn vu_scale(v: [u32; 4], s: u32) -> [u32; 4] {
+    words(mul4(lanes4(v), [VuF32(s); 4]))
+}
+
+/// The rider's up vector (`ground_normal`), which the old body loads with `lqc2`.
+fn rider_up(c: &mut Cpu, rider: u32) -> [u32; 4] {
+    read_rider(c, rider, |r| r.ground_normal).map(f32::to_bits)
+}
+
+/// The sign word `mfc1` leaves in the upper half of the GPR's low doubleword (VF3.y after the
+/// scalar `qmtc2`).
+#[inline]
+fn sign_word(bits: u32) -> u32 {
+    if bits & 0x8000_0000 != 0 {
         0xffff_ffff
     } else {
         0
-    };
-    c.vu0().set_vf(3, [bits, sign_ext, 0, 0]);
+    }
+}
+
+/// VU0 residue: VF`reg` (all four lanes) as the old body left it.
+#[inline]
+fn set_vf(c: &mut Cpu, reg: usize, v: [u32; 4]) {
+    vu0_scratch::set_vf(c, reg, 0b1111, vec4(v));
 }
 
 /// A per-tick step as it becomes at the current rate: `x * 60/rate` (exact at 60 Hz).
@@ -332,11 +355,23 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
     for (row, r) in rows.iter_mut().enumerate() {
         let w = &m[4 * row..4 * row + 4];
         *r = [w[0], w[1], w[2], w[3]];
-        c.vu0().set_vf(row + 1, *r);
     }
 
     // Placement transform vector (-3, 0, 4, 1).
-    let pos = transform_point(c, &rows, [0xc040_0000, 0, 0x4080_0000, FpuF32::ONE.0]);
+    let place = [0xc040_0000, 0, 0x4080_0000, FpuF32::ONE.0];
+    let (acc, pos) = transform_point(&rows, place);
+    // VU0 residue at every call below: the matrix load left rows 0..2 in VF1..VF3 (its row 3 in
+    // VF4 is reloaded), the transform the rows in VF4..VF7, the vector in VF8, the result in
+    // VF12 and ACC.
+    for (i, row) in rows.iter().enumerate() {
+        if i < 3 {
+            set_vf(c, 1 + i, *row);
+        }
+        set_vf(c, 4 + i, *row);
+    }
+    set_vf(c, 8, place);
+    set_vf(c, 12, pos);
+    vu0_scratch::set_acc(c, 0b1111, vec4(acc));
 
     let threshold = rd_f32(c, gp_minus(gp, GP_E4_MAX_DISTANCE));
     let speed = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.abs_speed));
@@ -467,30 +502,40 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
     let f1_150 = FpuF32(0x4316_0000);
     c.f[12] = dt_full.0;
     let curve_scale = rd_f32(c, curves.wrapping_add(0x478));
-    set_vf3_scalar(c, curve_scale.0);
-    c.peek_at(&[matrix_ret as u32], |c| c.lqc2(4, matrix_ret as u32));
-    let forward = vu_scale(c);
+    // The forward vector the getter returned (`lqc2`: the low four address bits are ignored).
+    let forward_in = c.peek_at(&[matrix_ret as u32], |c| {
+        unpack(c.bus.read128(matrix_ret as u32))
+    });
+    let forward = vu_scale(forward_in, curve_scale.0);
     let curves2 = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
     let curve_scale2 = rd_f32(c, curves2.wrapping_add(0x47c));
     let owner3 = vbase(c, fx);
-    set_vf3_scalar(c, curve_scale2.0);
-    load_rider_up(c, 4, owner3);
-    let lift = vu_scale(c);
-    let base_vel = vu_add(c, forward, lift, false);
+    let up3 = rider_up(c, owner3);
+    let lift = vu_scale(up3, curve_scale2.0);
+    let base_vel = vu_add(forward, lift);
     let curves3 = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
     let curve_scale3 = rd_f32(c, curves3.wrapping_add(0x480));
     let owner4 = vbase(c, fx);
-    set_vf3_scalar(c, curve_scale3.0);
-    load_rider_up(c, 4, owner4);
-    let up = vu_scale(c);
+    let up4 = rider_up(c, owner4);
+    let up = vu_scale(up4, curve_scale3.0);
     let speed_scale = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.abs_speed));
-    set_vf3_scalar(c, speed_scale.0);
-    c.vu0().set_vf(4, up);
-    let speed_up = vu_scale(c);
-    let vel = vu_add(c, base_vel, speed_up, false);
-    let offset = transform_point(c, &rows, [0, 0, f1_150.0, FpuF32::ONE.0]);
-    let vel = vu_add(c, vel, offset, false);
-    spawn_at(c, emitter_at, dt_full, &[pos, vel, scale_quad])
+    let speed_up = vu_scale(up, speed_scale.0);
+    let vel = vu_add(base_vel, speed_up);
+    let offset_in = [0, 0, f1_150.0, FpuF32::ONE.0];
+    let (acc2, offset) = transform_point(&rows, offset_in);
+    let vel_out = vu_add(vel, offset);
+    // VU0 residue at the spawn: the last add left VF3 = the velocity, VF4 = the offset and VF5 =
+    // their sum; the second transform VF7 = the default row 3, VF8 = its vector, VF12 = the
+    // offset and ACC (VF1, VF2 and VF6 still hold rows 0, 1 and 2; the scalar `qmtc2` moves into
+    // VF3 are all reloaded).
+    set_vf(c, 3, vel);
+    set_vf(c, 4, offset);
+    set_vf(c, 5, vel_out);
+    set_vf(c, 7, rows[3]);
+    set_vf(c, 8, offset_in);
+    set_vf(c, 12, offset);
+    vu0_scratch::set_acc(c, 0b1111, vec4(acc2));
+    spawn_at(c, emitter_at, dt_full, &[pos, vel_out, scale_quad])
 }
 
 // --- cDynamicSprayFX_UpdateEmitter5 (0x2e1598). -----------------------------------------------
@@ -605,11 +650,9 @@ fn update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
     } else {
         (FpuF32(0x41a0_0000), FpuF32(0x3f00_0000))
     };
-    set_vf3_scalar(c, throw_scale.0);
-    let throw = read_dynamic_spray_fx(c, fx, |s| s.burst_dir);
-    c.vu0().set_vf(4, throw.map(f32::to_bits));
-    let thrown = vu_scale(c);
-    let v = vu_add(c, v, thrown, false);
+    let throw = read_dynamic_spray_fx(c, fx, |s| s.burst_dir).map(f32::to_bits);
+    let thrown = vu_scale(throw, throw_scale.0);
+    let v = vu_add(v, thrown);
 
     let denom = rd_f32(c, gp_minus(gp, GP_E5_DENOM));
     let speed_now = FpuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.burst_strength));
@@ -679,7 +722,13 @@ fn update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
     let r1 = rd_f32(c, gp_plus(gp, RANDOM_GP)) - one;
     let f2b = two_j * r1;
     let f3b = neg_j + f2b;
-    let pos = vu_add(c, v, [f1b.0, f3b.0, 0, 0], false);
+    let jitter_quad = [f1b.0, f3b.0, 0, 0];
+    let pos = vu_add(v, jitter_quad);
+    // VU0 residue at the two trail getters: the jitter add left VF3 = the thrown position, VF4 =
+    // the jitter and VF5 = the result (the throw's scalar VF3 and direction VF4 are reloaded).
+    set_vf(c, 3, v);
+    set_vf(c, 4, jitter_quad);
+    set_vf(c, 5, pos);
 
     // The trail point twice through the rider's vtable table at rider+0x6c0.
     let owner1 = vbase(c, fx);
@@ -697,29 +746,35 @@ fn update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
 
     let owner3 = vbase(c, fx);
     let f1_075 = FpuF32(0x3f40_0000);
-    c.peek_at(&[trail2 as u32], |c| c.lqc2(3, trail2 as u32));
-    load_rider_up(c, 5, owner3);
-    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-    c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
-    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-    let vf4 = c.vu0().vf(4);
-    let dot = FpuF32(vf4[0]);
+    // The second trail point dotted with the up vector, as the old `vmul`/`vaddax`/`vmaddaz`/
+    // `vmaddw` sequence with VF6.x = VF0.x + VF0.w = 1.
+    let trail_b = c.peek_at(&[trail2 as u32], |c| unpack(c.bus.read128(trail2 as u32)));
+    let up = rider_up(c, owner3);
+    let unit = VuF32::ZERO + VuF32::ONE;
+    let prod = mul4(lanes4(trail_b), lanes4(up));
+    let acc_x = prod[0] + prod[1];
+    let acc_x = VuF32::madd(acc_x, unit, prod[2]);
+    let dot_x = VuF32::madd(acc_x, unit, prod[3]);
+    let dot = FpuF32(dot_x.0);
     let mut f2_val = rd_f32(c, gp_minus(gp, GP_E5_DOT_FACTOR));
     let scale_bits = (dot * f1_075).0;
-    set_vf3_scalar(c, scale_bits);
-    load_rider_up(c, 4, owner3);
-    let lift = vu_scale(c);
+    // The old body reloads the same up vector here.
+    let lift = vu_scale(up, scale_bits);
     let trail = c.peek_at(&[trail1 as u32], |c| unpack(c.bus.read128(trail1 as u32)));
-    let along = vu_add(c, trail, lift, true);
+    let along = vu_sub(trail, lift);
     let has114_b = read_dynamic_spray_fx(c, fx, |s| s.mb_burst_is_slowdown as u32) != 0;
     if !has114_b {
         f2_val = rd_f32(c, gp_minus(gp, GP_E5_VEL_SCALE_MISSING));
     }
-    set_vf3_scalar(c, f2_val.0);
-    c.vu0().set_vf(4, along);
-    let vel = vu_scale(c);
+    let vel = vu_scale(along, f2_val.0);
+    // VU0 residue at the spawns: the last scalar `qmtc2` left VF3 = (scale, its sign word, and
+    // the z/w of `along`, which the old `lq` left in the upper half of the GPR), VF4 = `along`,
+    // VF5 = the velocity; the dot left VF6.x = 1 and ACC.x (VF4's dot lanes are reloaded).
+    set_vf(c, 3, [f2_val.0, sign_word(f2_val.0), along[2], along[3]]);
+    set_vf(c, 4, along);
+    set_vf(c, 5, vel);
+    vu0_scratch::set_vf(c, 6, 0b1000, vec4([unit.0, 0, 0, 0]));
+    vu0_scratch::set_acc(c, 0b1000, vec4([acc_x.0, 0, 0, 0]));
     let mut f3_val = FpuF32(0x3f00_0000);
     let has114_c = read_dynamic_spray_fx(c, fx, |s| s.mb_burst_is_slowdown as u32) != 0;
     if !has114_c {
@@ -1263,6 +1318,39 @@ mod tests {
         };
     }
 
+    /// Where the VU0 residue tests dump the VU0 state after a run (the boundary harness compares
+    /// RAM, not the VU0 registers): VF1..VF31, ACC, then Q.
+    const VU_DUMP: u32 = F + 0x1_0000;
+
+    fn dump_vu0(c: &mut Cpu) {
+        for r in 1..32u32 {
+            let v = c.bus.plat.vf(r as usize);
+            c.bus.write128(VU_DUMP + 0x10 * (r - 1), pack(v));
+        }
+        let acc = c.bus.plat.acc();
+        c.bus.write128(VU_DUMP + 0x1f0, pack(acc));
+        let q = c.bus.plat.read_ctrl(22);
+        c.bus.write32(VU_DUMP + 0x200, q);
+    }
+
+    /// [`pair_v0`] that also dumps the VU0 registers the run leaves ([`dump_vu0`]).
+    macro_rules! pair_vu0 {
+        ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
+            fn $old(c: &mut Cpu) {
+                ($oldf)(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+                dump_vu0(c);
+            }
+            fn $new(c: &mut Cpu) {
+                $adm(c);
+                let v = c.g[V0][0];
+                c.bus.write64(RESULT, v);
+                dump_vu0(c);
+            }
+        };
+    }
+
     macro_rules! pair_fpu {
         ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
             fn $old(c: &mut Cpu) {
@@ -1284,7 +1372,7 @@ mod tests {
     // dir 1->0 (wobble formula); weather scale negative / mid / clamped high; spawn_late by dir 0
     // and by scale gate; random interval <= 1 spawn_mid and > 1 full spawn (all VU stages and the
     // four-quad descriptor); signed table deltas; whole-64 spawn return. Callee unwinds not
-    // exercised; the stale non-x VF3 lanes from `qmtc2` are not reproduced.
+    // exercised. The VU0 residue (VF1..VF8, VF12, ACC) is compared by the `_vu0_residue` test.
 
     pair_v0!(
         old_emitter4,
@@ -1293,6 +1381,93 @@ mod tests {
         a_dynamic_spray_update_emitter4
     );
 
+    fn setup_emitter4(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, ENTRY_EMITTER4);
+        zero_cfg(c);
+        let gp = GAME_GP;
+        put_f32(c, gp.wrapping_sub(GP_E4_MAX_DISTANCE), 1000.0);
+        put_f32(c, gp.wrapping_sub(GP_E4_BLEND_STEP), 1.0 / 600.0);
+        put_f32(c, gp.wrapping_sub(GP_E4_WOBBLE_INC), 0.01);
+        put_f32(c, gp.wrapping_sub(GP_E4_WOBBLE_PERIOD), 0.4);
+        put_f32(c, gp.wrapping_sub(GP_E4_WOBBLE_A), 0.5);
+        put_f32(c, gp.wrapping_sub(GP_E4_WOBBLE_B), 0.25);
+        put_f32(c, gp.wrapping_sub(GP_E4_SCALE), 0.1);
+        put_f32(c, gp.wrapping_sub(GP_E4_SCALE_GATE), 1.0);
+        put_f32(c, gp.wrapping_sub(GP_E4_DT_FULL), 1.0 / 60.0);
+        put_f32(c, gp.wrapping_sub(GP_E4_DT_MID), 1.0 / 61.0);
+        put_f32(c, gp.wrapping_sub(GP_E4_DT_LATE), 1.0 / 62.0);
+        put32(c, gp.wrapping_add(RANDOM_GP), r.next_u32() | 1);
+
+        fill(c, &mut r, E4_FX, 0x100 / 4);
+        fill(c, &mut r, E4_OWNER, 0x900 / 4);
+        fill(c, &mut r, E4_CTRL, 0x40 / 4);
+        fill(c, &mut r, E4_ANIM, 0x20 / 4);
+        fill(c, &mut r, E4_VT, 0x50 / 4);
+        fill(c, &mut r, E4_CURVES, 0x500 / 4);
+        fill(c, &mut r, E4_MATS, 0x200 / 4);
+        fill(c, &mut r, E4_EMITTER, 0x100 / 4);
+        fill(c, &mut r, SPAWN_DEFAULT_QUAD, 4);
+
+        put32(c, E4_FX + FX_OWNER, E4_OWNER);
+        put32(c, E4_FX + FX_EMITTERS, E4_EMITTER);
+        put32(c, E4_FX + FX_CURVES, E4_CURVES);
+        put32(c, E4_OWNER + RIDER_MODEL, E4_CTRL);
+        put32(c, E4_CTRL + MODEL_SKEL, E4_MATS);
+        c.note_block(E4_MATS, 0x200);
+        put32(c, E4_OWNER + RIDER_VIEW_INDEX, (seed / 6) % 4);
+        put32(c, E4_OWNER + RIDER_ANIM_MODEL, E4_ANIM);
+        put32(c, E4_OWNER + RIDER_TABLE_6C0, E4_VT);
+        let d38: i16 = match (seed / 6) % 3 {
+            0 => 0,
+            1 => -8,
+            _ => 4,
+        };
+        put16(c, E4_VT + 0x38, d38 as u16);
+        put32(c, E4_VT + 0x3c, FAKE);
+        let d10: i16 = match (seed / 6) % 3 {
+            0 => 4,
+            1 => -12,
+            _ => 0,
+        };
+        put16(c, E4_VT + 0x10, d10 as u16);
+        put32(c, E4_VT + 0x14, FAKE + 0x40);
+        put_f32(c, E4_CURVES + 0x478, 0.75);
+        put_f32(c, E4_CURVES + 0x47c, 1.25);
+        put_f32(c, E4_CURVES + 0x480, 0.5);
+
+        let mode = seed % 6;
+        let (speed, anim_ret, anim_cur, timer, period, dir, rate, weather) = match mode {
+            0 => (
+                2000.0f32, 0u64, 0.2f32, 0.0f32, 0.4f32, 1u32, 0.5f32, 0.0f32,
+            ),
+            1 => (500.0, 0x1e, 0.2, 0.0, 0.4, 1, 0.5, -5.0),
+            2 => (500.0, 0x0000_0001_0000_001e, 0.5, 0.5, 0.4, 0, 0.5, 10.0),
+            3 => (500.0, 0x1e, 1.0, 0.5, 0.4, 1, 0.5, -20.0),
+            4 => (500.0, 0x1e, 0.2, 0.5, 0.4, 2, 1.0, -5.0),
+            _ => (500.0, 0, 0.0, 0.0, 0.4, 1, 1.5, -25.0),
+        };
+        put_f32(c, E4_FX + FX_SPEED4, speed);
+        put_f32(c, E4_FX + FX_ANIM_TIME, anim_cur);
+        put_f32(c, E4_FX + FX_WOBBLE_TIMER, timer);
+        put_f32(c, E4_FX + FX_WOBBLE_PERIOD, period);
+        put_f32(c, E4_FX + FX_RATE, rate);
+        put32(c, E4_FX + FX_WOBBLE_DIR, dir);
+        put64(c, CFG + CFG_ANIM_RET, anim_ret);
+        put_f32(c, CFG + CFG_WEATHER, weather);
+        put64(c, CFG + CFG_SPAWN_RET, full64(&mut r));
+
+        c.g[A0][0] = high_bits(&mut r, seed) | E4_FX as u64;
+        c.g[A1][0] = 0;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+        c.f[12] = r.edge_f32();
+        c.f[13] = r.edge_f32();
+        // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+        if (seed / 24) % 2 == 1 {
+            adopt_stale::<VbPtr>(c, E4_FX);
+        }
+    }
+
     #[test]
     fn dynamic_spray_update_emitter4_boundary() {
         arm();
@@ -1300,92 +1475,29 @@ mod tests {
             old_emitter4,
             new_emitter4,
             48,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_EMITTER4);
-                zero_cfg(c);
-                let gp = GAME_GP;
-                put_f32(c, gp.wrapping_sub(GP_E4_MAX_DISTANCE), 1000.0);
-                put_f32(c, gp.wrapping_sub(GP_E4_BLEND_STEP), 1.0 / 600.0);
-                put_f32(c, gp.wrapping_sub(GP_E4_WOBBLE_INC), 0.01);
-                put_f32(c, gp.wrapping_sub(GP_E4_WOBBLE_PERIOD), 0.4);
-                put_f32(c, gp.wrapping_sub(GP_E4_WOBBLE_A), 0.5);
-                put_f32(c, gp.wrapping_sub(GP_E4_WOBBLE_B), 0.25);
-                put_f32(c, gp.wrapping_sub(GP_E4_SCALE), 0.1);
-                put_f32(c, gp.wrapping_sub(GP_E4_SCALE_GATE), 1.0);
-                put_f32(c, gp.wrapping_sub(GP_E4_DT_FULL), 1.0 / 60.0);
-                put_f32(c, gp.wrapping_sub(GP_E4_DT_MID), 1.0 / 61.0);
-                put_f32(c, gp.wrapping_sub(GP_E4_DT_LATE), 1.0 / 62.0);
-                put32(c, gp.wrapping_add(RANDOM_GP), r.next_u32() | 1);
+            &setup_emitter4,
+            fakes::kernel_map,
+            &[],
+        );
+    }
 
-                fill(c, &mut r, E4_FX, 0x100 / 4);
-                fill(c, &mut r, E4_OWNER, 0x900 / 4);
-                fill(c, &mut r, E4_CTRL, 0x40 / 4);
-                fill(c, &mut r, E4_ANIM, 0x20 / 4);
-                fill(c, &mut r, E4_VT, 0x50 / 4);
-                fill(c, &mut r, E4_CURVES, 0x500 / 4);
-                fill(c, &mut r, E4_MATS, 0x200 / 4);
-                fill(c, &mut r, E4_EMITTER, 0x100 / 4);
-                fill(c, &mut r, SPAWN_DEFAULT_QUAD, 4);
+    pair_vu0!(
+        old_emitter4_vu0,
+        new_emitter4_vu0,
+        ssx3_ee::s09::f_002e1120__generated,
+        a_dynamic_spray_update_emitter4
+    );
 
-                put32(c, E4_FX + FX_OWNER, E4_OWNER);
-                put32(c, E4_FX + FX_EMITTERS, E4_EMITTER);
-                put32(c, E4_FX + FX_CURVES, E4_CURVES);
-                put32(c, E4_OWNER + RIDER_MODEL, E4_CTRL);
-                put32(c, E4_CTRL + MODEL_SKEL, E4_MATS);
-                c.note_block(E4_MATS, 0x200);
-                put32(c, E4_OWNER + RIDER_VIEW_INDEX, (seed / 6) % 4);
-                put32(c, E4_OWNER + RIDER_ANIM_MODEL, E4_ANIM);
-                put32(c, E4_OWNER + RIDER_TABLE_6C0, E4_VT);
-                let d38: i16 = match (seed / 6) % 3 {
-                    0 => 0,
-                    1 => -8,
-                    _ => 4,
-                };
-                put16(c, E4_VT + 0x38, d38 as u16);
-                put32(c, E4_VT + 0x3c, FAKE);
-                let d10: i16 = match (seed / 6) % 3 {
-                    0 => 4,
-                    1 => -12,
-                    _ => 0,
-                };
-                put16(c, E4_VT + 0x10, d10 as u16);
-                put32(c, E4_VT + 0x14, FAKE + 0x40);
-                put_f32(c, E4_CURVES + 0x478, 0.75);
-                put_f32(c, E4_CURVES + 0x47c, 1.25);
-                put_f32(c, E4_CURVES + 0x480, 0.5);
-
-                let mode = seed % 6;
-                let (speed, anim_ret, anim_cur, timer, period, dir, rate, weather) = match mode {
-                    0 => (
-                        2000.0f32, 0u64, 0.2f32, 0.0f32, 0.4f32, 1u32, 0.5f32, 0.0f32,
-                    ),
-                    1 => (500.0, 0x1e, 0.2, 0.0, 0.4, 1, 0.5, -5.0),
-                    2 => (500.0, 0x0000_0001_0000_001e, 0.5, 0.5, 0.4, 0, 0.5, 10.0),
-                    3 => (500.0, 0x1e, 1.0, 0.5, 0.4, 1, 0.5, -20.0),
-                    4 => (500.0, 0x1e, 0.2, 0.5, 0.4, 2, 1.0, -5.0),
-                    _ => (500.0, 0, 0.0, 0.0, 0.4, 1, 1.5, -25.0),
-                };
-                put_f32(c, E4_FX + FX_SPEED4, speed);
-                put_f32(c, E4_FX + FX_ANIM_TIME, anim_cur);
-                put_f32(c, E4_FX + FX_WOBBLE_TIMER, timer);
-                put_f32(c, E4_FX + FX_WOBBLE_PERIOD, period);
-                put_f32(c, E4_FX + FX_RATE, rate);
-                put32(c, E4_FX + FX_WOBBLE_DIR, dir);
-                put64(c, CFG + CFG_ANIM_RET, anim_ret);
-                put_f32(c, CFG + CFG_WEATHER, weather);
-                put64(c, CFG + CFG_SPAWN_RET, full64(&mut r));
-
-                c.g[A0][0] = high_bits(&mut r, seed) | E4_FX as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
-                if (seed / 24) % 2 == 1 {
-                    adopt_stale::<VbPtr>(c, E4_FX);
-                }
-            },
+    /// The VU0 registers emitter 4 leaves (VF1..VF8, VF12, ACC), on every path of the boundary
+    /// fixture.
+    #[test]
+    fn dynamic_spray_update_emitter4_vu0_residue() {
+        arm();
+        fakes::boundary_mapped(
+            old_emitter4_vu0,
+            new_emitter4_vu0,
+            48,
+            &setup_emitter4,
             fakes::kernel_map,
             &[],
         );
@@ -1398,7 +1510,8 @@ mod tests {
     // (update and each skip threshold); jitter 25 (flag 0 or I124 0) and 60; alpha snap and blend
     // for both 0.5 and 1.0 targets; two spawns with T0 1 then 0, and off-path slots c60/a50; speed
     // decay early (< 83.33), missing-0.4 factor and I124 passthrough; whole-64 spawn return.
-    // Callee unwinds not exercised; stale non-x VF3 lanes not reproduced.
+    // Callee unwinds not exercised. The VU0 residue (VF3..VF6, ACC.x) is compared by the
+    // `_vu0_residue` test.
 
     pair_v0!(
         old_emitter5,
@@ -1407,6 +1520,92 @@ mod tests {
         a_dynamic_spray_fx_update_emitter5
     );
 
+    fn setup_emitter5(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, ENTRY_EMITTER5);
+        zero_cfg(c);
+        let gp = GAME_GP;
+        let mode = seed % 16;
+        put_f32(c, gp.wrapping_sub(GP_E5_SPEED_THRESHOLD), 27.777_778);
+        put_f32(c, gp.wrapping_sub(GP_E5_LONG_RANGE), 277.777_77);
+        let denom = if mode == 8 || mode == 9 {
+            -3333.3335f32
+        } else {
+            3333.3335f32
+        };
+        put_f32(c, gp.wrapping_sub(GP_E5_DENOM), denom);
+        put_f32(c, gp.wrapping_sub(GP_E5_DOT_FACTOR), 0.3);
+        put_f32(c, gp.wrapping_sub(GP_E5_VEL_SCALE_MISSING), 0.4);
+        put_f32(c, gp.wrapping_sub(GP_E5_ALPHA_KEEP), 0.8);
+        put_f32(c, gp.wrapping_sub(GP_E5_ALPHA_WEIGHT), 0.2);
+        put_f32(c, gp.wrapping_sub(GP_E5_DT_ACTIVE), 1.0 / 60.0);
+        put_f32(c, gp.wrapping_sub(GP_E5_SPEED_CUT), 83.333_336);
+        put_f32(c, gp.wrapping_sub(GP_E5_DECAY_MISSING), 0.4);
+        put_f32(c, gp.wrapping_sub(GP_E5_DT_OFF), 1.0 / 63.0);
+        put32(c, gp.wrapping_add(RANDOM_GP), r.next_u32() | 1);
+
+        fill(c, &mut r, E5_FX, 0x140 / 4);
+        fill(c, &mut r, E5_OBJ, 0xb00 / 4);
+        fill(c, &mut r, E5_CFG, 0x100 / 4);
+        fill(c, &mut r, E5_VT, 0x50 / 4);
+        fill(c, &mut r, E5_EM, 0x1000 / 4);
+
+        put32(c, E5_FX + FX_OWNER, E5_OBJ);
+        put32(c, E5_FX + FX_EMITTERS, E5_EM);
+        put32(c, E5_FX + FX_CFG, E5_CFG);
+        put32(c, E5_OBJ + RIDER_TABLE_6C0, E5_VT);
+        let delta: i16 = match (seed / 16) % 4 {
+            0 => 0,
+            1 => 4,
+            2 => -4,
+            _ => -8,
+        };
+        put16(c, E5_VT + 0x10, delta as u16);
+        put32(c, E5_VT + 0x14, FAKE);
+
+        let (speed, enabled, flag, carve, level, id4, i114, alpha, decay, i124) = match mode {
+            0 => (
+                10.0f32, 1u32, 1u32, 1u32, 0.5f32, 0u32, 0u32, 0.5f32, 0.9f32, 0u32,
+            ),
+            1 => (500.0, 0, 1, 1, 0.5, 0, 0, 0.5, 0.9, 0),
+            2 => (100.0, 1, 0, 1, 0.5, 2, 0, 0.2, 0.9, 0),
+            3 => (100.0, 1, 1, 1, 0.5, 2, 0, 1.2, 0.9, 0),
+            4 => (2000.0, 1, 1, 0, 1.2, 3, 1, 0.2, 0.9, 1),
+            5 => (5000.0, 1, 1, 1, 1.0, 3, 0, 1.5, 0.9, 0),
+            6 => (100.0, 1, 1, 1, 0.5, 3, 1, 0.4, 0.9, 1),
+            7 => (50.0, 1, 1, 1, 2.5, 2, 1, 1.5, 0.9, 1),
+            8 => (200.0, 1, 1, 1, 0.1, 2, 0, 0.0, 0.9, 0),
+            9 => (200.0, 1, 1, 1, 1.5, 2, 1, 0.2, 0.9, 1),
+            10 => (200.0, 1, 1, 1, 2.0, 3, 0, 0.5, 0.9, 0),
+            11 => (100.0, 1, 0, 1, 0.5, 0, 0, 1.5, 0.9, 1),
+            12 => (50.0, 1, 1, 0, 0.5, 2, 0, 1.5, 0.9, 0),
+            13 => (1000.0, 1, 1, 0, 1.6, 3, 0, 0.0, 0.9, 1),
+            14 => (1000.0, 1, 1, 1, 1.2, 3, 1, 0.2, 0.9, 1),
+            _ => (200.0, 1, 1, 0, 0.2, 3, 1, 0.4, 0.9, 0),
+        };
+        put_f32(c, E5_FX + FX_SPEED5, speed);
+        put_f32(c, E5_FX + FX_LEVEL, level);
+        put_f32(c, E5_FX + FX_ALPHA, alpha);
+        put32(c, E5_FX + FX_ID4, id4);
+        put32(c, E5_FX + FX_I114, i114);
+        put32(c, E5_FX + FX_I124, i124);
+        put32(c, E5_CFG + SPRAY_CFG_ENABLED, enabled);
+        put32(c, E5_CFG + SPRAY_CFG_FLAG, flag);
+        put_f32(c, E5_CFG + SPRAY_CFG_DECAY, decay);
+        put32(c, E5_OBJ + RIDER_CARVE, carve);
+        put64(c, CFG + CFG_SPAWN_RET, full64(&mut r));
+
+        c.g[A0][0] = high_bits(&mut r, seed) | E5_FX as u64;
+        c.g[A1][0] = 0;
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+        c.f[12] = r.edge_f32();
+        c.f[13] = r.edge_f32();
+        // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+        if (seed / 48) % 2 == 1 {
+            adopt_stale::<VbPtr>(c, E5_FX);
+        }
+    }
+
     #[test]
     fn dynamic_spray_fx_update_emitter5_boundary() {
         arm();
@@ -1414,92 +1613,30 @@ mod tests {
             old_emitter5,
             new_emitter5,
             96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, ENTRY_EMITTER5);
-                zero_cfg(c);
-                let gp = GAME_GP;
-                let mode = seed % 16;
-                put_f32(c, gp.wrapping_sub(GP_E5_SPEED_THRESHOLD), 27.777_778);
-                put_f32(c, gp.wrapping_sub(GP_E5_LONG_RANGE), 277.777_77);
-                let denom = if mode == 8 || mode == 9 {
-                    -3333.3335f32
-                } else {
-                    3333.3335f32
-                };
-                put_f32(c, gp.wrapping_sub(GP_E5_DENOM), denom);
-                put_f32(c, gp.wrapping_sub(GP_E5_DOT_FACTOR), 0.3);
-                put_f32(c, gp.wrapping_sub(GP_E5_VEL_SCALE_MISSING), 0.4);
-                put_f32(c, gp.wrapping_sub(GP_E5_ALPHA_KEEP), 0.8);
-                put_f32(c, gp.wrapping_sub(GP_E5_ALPHA_WEIGHT), 0.2);
-                put_f32(c, gp.wrapping_sub(GP_E5_DT_ACTIVE), 1.0 / 60.0);
-                put_f32(c, gp.wrapping_sub(GP_E5_SPEED_CUT), 83.333_336);
-                put_f32(c, gp.wrapping_sub(GP_E5_DECAY_MISSING), 0.4);
-                put_f32(c, gp.wrapping_sub(GP_E5_DT_OFF), 1.0 / 63.0);
-                put32(c, gp.wrapping_add(RANDOM_GP), r.next_u32() | 1);
+            &setup_emitter5,
+            fakes::kernel_map,
+            &[],
+        );
+    }
 
-                fill(c, &mut r, E5_FX, 0x140 / 4);
-                fill(c, &mut r, E5_OBJ, 0xb00 / 4);
-                fill(c, &mut r, E5_CFG, 0x100 / 4);
-                fill(c, &mut r, E5_VT, 0x50 / 4);
-                fill(c, &mut r, E5_EM, 0x1000 / 4);
+    pair_vu0!(
+        old_emitter5_vu0,
+        new_emitter5_vu0,
+        ssx3_ee::s09::f_002e1598__generated,
+        a_dynamic_spray_fx_update_emitter5
+    );
 
-                put32(c, E5_FX + FX_OWNER, E5_OBJ);
-                put32(c, E5_FX + FX_EMITTERS, E5_EM);
-                put32(c, E5_FX + FX_CFG, E5_CFG);
-                put32(c, E5_OBJ + RIDER_TABLE_6C0, E5_VT);
-                let delta: i16 = match (seed / 16) % 4 {
-                    0 => 0,
-                    1 => 4,
-                    2 => -4,
-                    _ => -8,
-                };
-                put16(c, E5_VT + 0x10, delta as u16);
-                put32(c, E5_VT + 0x14, FAKE);
-
-                let (speed, enabled, flag, carve, level, id4, i114, alpha, decay, i124) = match mode
-                {
-                    0 => (
-                        10.0f32, 1u32, 1u32, 1u32, 0.5f32, 0u32, 0u32, 0.5f32, 0.9f32, 0u32,
-                    ),
-                    1 => (500.0, 0, 1, 1, 0.5, 0, 0, 0.5, 0.9, 0),
-                    2 => (100.0, 1, 0, 1, 0.5, 2, 0, 0.2, 0.9, 0),
-                    3 => (100.0, 1, 1, 1, 0.5, 2, 0, 1.2, 0.9, 0),
-                    4 => (2000.0, 1, 1, 0, 1.2, 3, 1, 0.2, 0.9, 1),
-                    5 => (5000.0, 1, 1, 1, 1.0, 3, 0, 1.5, 0.9, 0),
-                    6 => (100.0, 1, 1, 1, 0.5, 3, 1, 0.4, 0.9, 1),
-                    7 => (50.0, 1, 1, 1, 2.5, 2, 1, 1.5, 0.9, 1),
-                    8 => (200.0, 1, 1, 1, 0.1, 2, 0, 0.0, 0.9, 0),
-                    9 => (200.0, 1, 1, 1, 1.5, 2, 1, 0.2, 0.9, 1),
-                    10 => (200.0, 1, 1, 1, 2.0, 3, 0, 0.5, 0.9, 0),
-                    11 => (100.0, 1, 0, 1, 0.5, 0, 0, 1.5, 0.9, 1),
-                    12 => (50.0, 1, 1, 0, 0.5, 2, 0, 1.5, 0.9, 0),
-                    13 => (1000.0, 1, 1, 0, 1.6, 3, 0, 0.0, 0.9, 1),
-                    14 => (1000.0, 1, 1, 1, 1.2, 3, 1, 0.2, 0.9, 1),
-                    _ => (200.0, 1, 1, 0, 0.2, 3, 1, 0.4, 0.9, 0),
-                };
-                put_f32(c, E5_FX + FX_SPEED5, speed);
-                put_f32(c, E5_FX + FX_LEVEL, level);
-                put_f32(c, E5_FX + FX_ALPHA, alpha);
-                put32(c, E5_FX + FX_ID4, id4);
-                put32(c, E5_FX + FX_I114, i114);
-                put32(c, E5_FX + FX_I124, i124);
-                put32(c, E5_CFG + SPRAY_CFG_ENABLED, enabled);
-                put32(c, E5_CFG + SPRAY_CFG_FLAG, flag);
-                put_f32(c, E5_CFG + SPRAY_CFG_DECAY, decay);
-                put32(c, E5_OBJ + RIDER_CARVE, carve);
-                put64(c, CFG + CFG_SPAWN_RET, full64(&mut r));
-
-                c.g[A0][0] = high_bits(&mut r, seed) | E5_FX as u64;
-                c.g[A1][0] = 0;
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                c.f[12] = r.edge_f32();
-                c.f[13] = r.edge_f32();
-                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
-                if (seed / 48) % 2 == 1 {
-                    adopt_stale::<VbPtr>(c, E5_FX);
-                }
-            },
+    /// The VU0 registers emitter 5 leaves (VF3..VF5, VF6.x, ACC.x), on every path of the
+    /// boundary fixture, the long-range throw included (whose scalar `qmtc2` takes stale upper
+    /// lanes before VF3 is reloaded).
+    #[test]
+    fn dynamic_spray_fx_update_emitter5_vu0_residue() {
+        arm();
+        fakes::boundary_mapped(
+            old_emitter5_vu0,
+            new_emitter5_vu0,
+            96,
+            &setup_emitter5,
             fakes::kernel_map,
             &[],
         );
