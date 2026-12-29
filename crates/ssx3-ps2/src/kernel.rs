@@ -67,6 +67,8 @@ pub struct Kernel {
     pub trace_threads: bool,
     pub halted: Option<String>,
     pub syscall_counts: BTreeMap<u32, u64>,
+    /// Interrupt handler runs per (DMAC?, cause, handler address).
+    pub handler_counts: BTreeMap<(bool, u32, u32), u64>,
     /// Sound driver replies (`opt`, `kind`) waiting for interrupts to be enabled: the user
     /// command 1 handler runs on them (see `snd_native::reply`).
     pub user_cmds: std::collections::VecDeque<(u32, u32)>,
@@ -102,6 +104,7 @@ impl Kernel {
             trace_threads: ssx3_core::config::var("SSX3_TRACE_THREADS").is_some(),
             halted: None,
             syscall_counts: BTreeMap::new(),
+            handler_counts: BTreeMap::new(),
             user_cmds: std::collections::VecDeque::new(),
         }
     }
@@ -415,6 +418,11 @@ pub fn service(c: &mut Cpu) {
                     .copied()
                     .collect();
                 for h in hs {
+                    *m!(c)
+                        .kernel
+                        .handler_counts
+                        .entry((true, chn, h.address))
+                        .or_default() += 1;
                     if (run_handler_with_gp(c, h.address, chn, h.arg, h.gp) as i32) < 0 {
                         break;
                     }
@@ -433,6 +441,11 @@ pub fn service(c: &mut Cpu) {
                     .copied()
                     .collect();
                 for h in hs {
+                    *m!(c)
+                        .kernel
+                        .handler_counts
+                        .entry((false, cause, h.address))
+                        .or_default() += 1;
                     if (run_handler_with_gp(c, h.address, cause, h.arg, h.gp) as i32) < 0 {
                         break;
                     }
