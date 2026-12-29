@@ -62,8 +62,7 @@ pub fn ea_mem_free(c: &mut Cpu, block: u64) -> Flow {
 /// Reads the whole `a0`, runs `body` and returns to the caller. `gcall` overwrites `ra`: the
 /// register-level caller's goes back before returning. A body that was unwound leaves the
 /// machine as it is.
-fn adapt(c: &mut Cpu, body: fn(&mut Cpu, u64) -> Flow) {
-    let block = abi::arg64(c, 0);
+fn adapt(c: &mut Cpu, body: fn(&mut Cpu, u64) -> Flow, block: u64) {
     let ra = c.g[RA][0];
     if body(c, block).is_ok() {
         c.g[RA][0] = ra;
@@ -72,11 +71,11 @@ fn adapt(c: &mut Cpu, body: fn(&mut Cpu, u64) -> Flow) {
 }
 
 fn builtin_delete_a(c: &mut Cpu) {
-    adapt(c, builtin_delete);
+    adapt(c, builtin_delete, abi::arg64(c, 0));
 }
 
 fn ea_mem_free_a(c: &mut Cpu) {
-    adapt(c, ea_mem_free);
+    adapt(c, ea_mem_free, abi::arg64(c, 0));
 }
 
 /// The replacements of this unit: (address, register adapter, name).

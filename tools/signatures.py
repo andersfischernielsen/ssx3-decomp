@@ -33,6 +33,8 @@ OTHER = re.compile(
     r"c\.g\[\s*(A[0-3]|T[0-3]|[4-9]|1[01])\s*\]|c\.f\[\s*1[2-9]\s*\]|\b(reg|r32|gpr128)\(\s*c\b"
     r"|\b(arg|arg64|farg)\(\s*c\s*,\s*[^\d\s]"
 )
+# A write of an argument register (arguments for a register-level callee) reads nothing.
+WRITE = re.compile(r"(c\.g\[\s*(A[0-3]|T[0-3]|[4-9]|1[01])\s*\]\[0\]|c\.f\[\s*1[2-9]\s*\])\s*=(?!=)")
 FN = re.compile(r"\bfn ([A-Za-z_]\w*)\s*(<[^>]*>)?\s*\(")
 CALL_WITH_C = re.compile(r"\b([a-z_]\w*)\s*\(\s*c\s*[,)]")
 HELPERS = {"arg", "arg64", "farg", "ret", "set_ret", "set_fret", "set_word", "set_reg", "sx"}
@@ -59,9 +61,14 @@ def bodies(src: str):
     return out
 
 
+def reads(body: str) -> bool:
+    """Whether `body` reads an argument register other than through literal `arg` calls."""
+    return OTHER.search(WRITE.sub("", body)) is not None
+
+
 def lanes(adapter: str, index: dict, local: dict):
     """The lanes of one adapter body, or None when they are not known."""
-    if OTHER.search(adapter):
+    if reads(adapter):
         return None
     ints, floats = ["-"] * 8, ["-"] * 4
     for kind, n in LIT.findall(adapter):
@@ -81,7 +88,7 @@ def lanes(adapter: str, index: dict, local: dict):
         if callee is None:
             if not name.startswith(("done_", "set_", "ret")):
                 return None
-        elif OTHER.search(callee) or LIT.search(callee):
+        elif reads(callee) or LIT.search(callee):
             return None
     return "".join(ints), "".join(floats)
 
