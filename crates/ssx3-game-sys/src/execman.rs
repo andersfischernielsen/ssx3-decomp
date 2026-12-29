@@ -688,7 +688,8 @@ mod tests {
     #[test]
     fn v10_matches() {
         matches(ee::s10::f_0031ad00__generated, v10_adapter, 0x31ad00, &[]);
-        // The result: the old body's `v0` against the typed one.
+        // The result: the old body's `v0` against the typed one (in a replay the typed one is
+        // its recorded outcome).
         for seed in 0..16 {
             let run = |f: GuestFn| {
                 let mut c = crate::difftest::fresh();
@@ -696,6 +697,13 @@ mod tests {
                 f(&mut c);
                 c.g[V0][0] as u32
             };
+            if crate::difftest::vectors::replay() {
+                use crate::difftest::vectors::{Digest, check_outcome};
+                let mut d = Digest::default();
+                d.u64(run(v10_adapter) as u64);
+                check_outcome(seed, &d);
+                continue;
+            }
             assert_eq!(
                 run(ee::s10::f_0031ad00__generated),
                 run(v10_adapter),

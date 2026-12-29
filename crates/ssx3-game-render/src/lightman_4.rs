@@ -1083,12 +1083,13 @@ mod tests {
     // --- TexMan_SwizzleT4Page / TexMan_SwizzleT8Page. -----------------------------------------
     // The old bodies' `memset` and block-swizzler calls run for real under `fakes::fold` (the
     // typed side computes the same bytes in Rust), so the call logs are empty on both sides; the
-    // swizzle tables come from the game image. Branches reached over the 32 seeds: the block
+    // swizzle tables are the fixture's. Branches reached over the 32 seeds: the block
     // maps and both id tables, page sizes with 0..8 blocks across/down (including zero and
     // negative sizes, which skip the loops, and 8x8 blocks, which index past the first 32
     // order-table entries), every block slot, and sources with random bytes over a destination
     // that starts random (so untouched destination bytes show). Not reachable: block ids outside
-    // 0..32 (the typed side halts there; the tables in the image never produce them).
+    // 0..32 (the typed side halts there; the game's tables never produce them). The tables are
+    // the fixture's own (`put_page_tables`), not the image's.
 
     const PG_SRC: u32 = F + 0x1_0000;
     const PG_DST: u32 = F + 0x2_0000;
@@ -1171,6 +1172,12 @@ mod tests {
     /// The page tables the old bodies and the typed swizzle read: each kind's slot table and
     /// order table (32 block ids each, in order). The T8 order table's entries 32..63 are the
     /// T8 slot table that follows it, as in the game's layout.
+    ///
+    /// Then the block swizzlers' tables, with entries inside a source row (the game's are): the
+    /// T4 nibble table (two halves of 128 entries, `entry >> 1` a byte of the 0x40-byte row,
+    /// both nibble selects) and the T8 byte table (two halves of 64 row offsets), each half a
+    /// permutation of this fixture's own. On hash words the old block bodies read far outside the
+    /// block (zeros), where the typed page swizzle keeps the offset inside its block buffer.
     fn put_page_tables(c: &mut Cpu) {
         let order: [u32; 32] = std::array::from_fn(|i| i as u32);
         for kind in [PAGE_T4, PAGE_T8] {
@@ -1178,6 +1185,18 @@ mod tests {
             crate::difftest::put_words(c, kind.slot_table, &PAGE_SLOTS);
         }
         assert_eq!(PAGE_T8.order_table + 4 * 32, PAGE_T8.slot_table);
+        let nibbles: [u32; 256] = std::array::from_fn(|i| {
+            let (half, k) = ((i / 128) as u32, (i % 128) as u32);
+            (k * 29 + 64 * half + 3) & 0x7f
+        });
+        crate::difftest::put_words(c, SWIZZLE_T4_TABLE, &nibbles);
+        let bytes: [u32; 128] = std::array::from_fn(|i| {
+            let (half, k) = ((i / 64) as u32, (i % 64) as u32);
+            (k * 23 + 32 * half + 5) & 0x3f
+        });
+        crate::difftest::put_words(c, SWIZZLE_T8_TABLE, &bytes);
+        assert_eq!(SWIZZLE_T4_TABLE + 4 * 256, SWIZZLE_T8_TABLE);
+        assert_eq!(SWIZZLE_T8_TABLE + 4 * 128, PAGE_T4.order_table);
     }
 
     fn page_setup(c: &mut Cpu, seed: u32, entry: u32) {

@@ -729,7 +729,9 @@ mod tests {
     /// Forced unwinds: for every call index below `calls`, the fake at that index unwinds. Where
     /// a run reaches that call it stops there on both sides: no later call, `pc` the unwind
     /// address, and the same RAM outside the stack, which holds the journal, the stores made
-    /// before the call and the final `v0`. Every index must be reached.
+    /// before the call and the final `v0`. Every index must be reached. In a replay the typed side
+    /// runs alone, and its RAM outside the stack, its call count and `pc` are its recorded
+    /// outcome.
     fn unwinds(
         entry: u32,
         old: fn(&mut Cpu),
@@ -749,8 +751,24 @@ mod tests {
                     f(&mut c);
                     c
                 };
-                let (mut a, mut b) = (run(old), run(typed));
                 let at = format!("seed {seed} unwind at call {n}");
+                if crate::difftest::vectors::replay() {
+                    use crate::difftest::vectors::{Digest, check_outcome};
+                    let mut b = run(typed);
+                    let made = b.bus.read32(FAKE_N);
+                    let mut d = Digest::default();
+                    d.ram(&b, std::slice::from_ref(&stack));
+                    d.u64(made as u64);
+                    d.u64(b.pc as u64);
+                    check_outcome(n * seeds + seed, &d);
+                    if made > n {
+                        assert_eq!(made, n + 1, "{at}: typed calls after the unwind");
+                        assert_eq!(b.pc, 0xdead_0000 | n << 4, "{at}: typed pc");
+                        reached += 1;
+                    }
+                    continue;
+                }
+                let (mut a, mut b) = (run(old), run(typed));
                 let d = ram_diff_skipping(&a, &b, std::slice::from_ref(&stack));
                 assert!(d.is_empty(), "{at}: {d:#?}");
                 for (side, c) in [("old", &mut a), ("typed", &mut b)] {

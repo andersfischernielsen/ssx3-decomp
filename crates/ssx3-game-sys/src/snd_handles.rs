@@ -671,7 +671,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, Rng, fill, vectors};
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 400;
@@ -1006,6 +1006,11 @@ mod tests {
         n: usize,
         way: &dyn Fn(&mut Cpu, &mut Cpu) -> usize,
     ) {
+        // Only the old body's ways: a replay has no old body (they were checked when the
+        // outcomes were recorded).
+        if vectors::replay() {
+            return;
+        }
         let mut seen = vec![0u32; n];
         for seed in 0..SEEDS {
             let mut before = crate::difftest::fresh();
@@ -1026,13 +1031,17 @@ mod tests {
     /// the run reaches it, both bodies must stop there: no later call, nothing stored after it,
     /// `pc` the unwind address, the same `v0` and the same memory (journal included). `sp` is
     /// not compared: the old body leaves its frame open, the typed one has none. Every index
-    /// must be reached on some seed.
+    /// must be reached on some seed. In a replay the typed side runs alone: each unwound run's
+    /// `v0` and memory is its recorded outcome.
     fn unwinds(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &Fix, calls: u32) {
         let mut reached = vec![0u32; calls as usize];
         for seed in 0..SEEDS / 8 {
             for n in 0..calls {
                 let mut ends = Vec::new();
                 for (side, f) in [("old", old), ("typed", typed)] {
+                    if side == "old" && vectors::replay() {
+                        continue;
+                    }
                     let mut c = crate::difftest::fresh();
                     setup(&mut c, seed, entry, fix);
                     put32(&mut c, UNWIND_AT, n);
@@ -1048,6 +1057,14 @@ mod tests {
                     let then = AT_UNWIND.with(|a| a.take());
                     let now = snapshot(&mut c);
                     assert!(then == now, "{at}: stored after it");
+                    if side == "typed" && vectors::replay() {
+                        let mut d = vectors::Digest::default();
+                        d.u64(c.g[V0][0]);
+                        for &w in &now {
+                            d.u64(w.into());
+                        }
+                        vectors::check_outcome(seed * calls + n, &d);
+                    }
                     ends.push((now, c.g[V0][0]));
                 }
                 match &ends[..] {
@@ -1056,6 +1073,7 @@ mod tests {
                         assert!(a.0 == b.0, "seed {seed} unwind at call {n}: memory");
                         reached[n as usize] += 1;
                     }
+                    [_] if vectors::replay() => reached[n as usize] += 1,
                     ends => assert!(
                         ends.is_empty(),
                         "seed {seed} call {n}: one side only unwound"
