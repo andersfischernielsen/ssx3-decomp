@@ -568,72 +568,10 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             c.now()
         );
     }
-    let call = match n {
-        0x02 => Some(Firmware::SetGsCrt {
-            interlace: arg(c, 0),
-            mode: arg(c, 1),
-            field: arg(c, 2),
-        }),
-        0x04 => Some(Firmware::Exit { code: arg(c, 0) }),
-        0x06 | 0x07 => Some(Firmware::LoadExecPs2 { path: arg(c, 0) }),
-        0x3C => Some(Firmware::InitMainThread {
-            gp: arg(c, 0),
-            stack: arg(c, 1),
-            size: arg(c, 2),
-            args: arg(c, 3),
-        }),
-        0x3D => Some(Firmware::InitHeap {
-            start: arg(c, 0),
-            size: arg(c, 1),
-        }),
-        0x3E => Some(Firmware::EndOfHeap),
-        0x4A => Some(Firmware::SetOsdConfigParam { param: arg(c, 0) }),
-        0x4B => Some(Firmware::GetOsdConfigParam { param: arg(c, 0) }),
-        0x6B => Some(Firmware::SifStopDma),
-        0x55..=0x5A | 0x5B | 0x64 | 0x68 => Some(Firmware::KernelPatch),
-        0x6F => Some(Firmware::GetOsdConfigParam2 {
-            out: arg(c, 0),
-            size: arg(c, 1),
-            offset: arg(c, 2),
-        }),
-        0x70 => Some(Firmware::GsGetImr),
-        0x71 => Some(Firmware::GsPutImr { imr: arg(c, 0) }),
-        0x73 => Some(Firmware::SetVSyncFlag {
-            flag: arg(c, 0),
-            data: arg(c, 1),
-        }),
-        0x76 => Some(Firmware::SifDmaStat { id: arg(c, 0) }),
-        0x77 => Some(Firmware::SifSetDma {
-            transfers: arg(c, 0),
-            count: arg(c, 1),
-        }),
-        0x78 => Some(Firmware::SifSetDChain {
-            interrupt: interrupt_variant,
-        }),
-        0x79 => Some(Firmware::SifSetReg {
-            reg: arg(c, 0),
-            value: arg(c, 1),
-        }),
-        0x7A => Some(Firmware::SifGetReg { reg: arg(c, 0) }),
-        0x7B => Some(Firmware::ExecOsd {
-            argc: arg(c, 0),
-            argv: arg(c, 1),
-        }),
-        0x7C => Some(Firmware::Deci2Call {
-            function: arg(c, 0),
-            param: arg(c, 1),
-        }),
-        0x7F => Some(Firmware::MemorySize),
-        0x82 => Some(Firmware::InitTlb),
-        0x83 => Some(Firmware::FindAddress {
-            start: arg(c, 0),
-            end: arg(c, 1),
-            value: arg(c, 2),
-        }),
-        _ => None,
-    };
+    let raw = c.g[3][0] as u32;
+    let call = Firmware::from_syscall(raw, [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)]);
     if let Some(call) = call {
-        if let Some(v) = firmware(c, call) {
+        if let Some(v) = c.firmware(call) {
             ret(c, v);
         }
         return;
@@ -717,6 +655,16 @@ pub fn firmware(c: &mut Cpu, call: Firmware) -> Option<i64> {
             heap as i32 as i64
         }
         Firmware::EndOfHeap => m!(c).kernel.heap as i32 as i64,
+        Firmware::SetSyscall { index, .. } => {
+            let msg = format!(
+                "SetSyscall({index:#x}): the machine has no syscall table to patch \
+                 (docs/plans/single-loop.md)"
+            );
+            eprintln!("[kernel] {msg}");
+            m!(c).kernel.halted = Some(msg);
+            c.pc = IDLE | UNWIND;
+            return None;
+        }
         Firmware::SetOsdConfigParam { param } => {
             let v = c.bus.read32(param);
             m!(c).kernel.osd_config = v;
@@ -728,7 +676,7 @@ pub fn firmware(c: &mut Cpu, call: Firmware) -> Option<i64> {
             0
         }
         // TLB setup and the kernel patching `_InitSys` does: accepted and ignored.
-        Firmware::KernelPatch
+        Firmware::KernelPatch { .. }
         | Firmware::SifStopDma
         | Firmware::InitTlb
         | Firmware::ExecOsd { .. }
