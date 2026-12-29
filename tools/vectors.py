@@ -14,6 +14,11 @@
       --shard K/N runs the K-th of N groups of crates (1-based), balanced by each crate's
       build and test time (tools/vectors-slow.tsv): CI's matrix jobs. This is what CI runs.
 
+  vectors.py rekey [CRATE...]
+      After a replay with SSX3_VECTORS_REKEY=<the old signatures.tsv> (which checks every
+      recorded digest by the old signatures and writes the new one to target/vectors-rekey/),
+      write the new digests into each crate's vectors.bin. Fails on a test whose re-keyed
+      digests do not cover every recorded one.
   vectors.py rename MAP
       Move recorded outcomes to new test names (a test moved to another module or crate keeps
       its digests): MAP has one tab-separated line per test, `old_crate old_test new_crate
@@ -284,8 +289,38 @@ def rename(map_file: Path) -> None:
     print(f"{moved} recorded tests renamed, {len(moves) - moved} pending")
 
 
+def rekey(crates: list) -> None:
+    src = ROOT / "target" / "vectors-rekey"
+    crates = crates or sorted(p.name for p in src.iterdir() if p.is_dir())
+    changed = 0
+    for krate in crates:
+        new = {}
+        for f in (src / krate).iterdir():
+            for line in f.read_text().splitlines():
+                i, v = line.split("\t")
+                new.setdefault(f.name, {})[int(i)] = int(v, 16)
+        dest = ROOT / "crates" / krate / "vectors.bin"
+        tests = read_pack(dest)
+        for test, by_index in new.items():
+            old = tests.get(test)
+            if old is None:
+                sys.exit(f"{krate} {test}: re-keyed but not recorded")
+            n = len(old) // 4
+            if sorted(by_index) != list(range(n)):
+                sys.exit(f"{krate} {test}: {len(by_index)} re-keyed digests for {n} recorded")
+            d = b"".join(struct.pack("<I", by_index[i]) for i in range(n))
+            if d != old:
+                changed += 1
+            tests[test] = d
+        write_pack(dest, tests)
+        print(f"{krate}: {len(new)} tests re-keyed")
+    print(f"{changed} tests changed")
+
+
 def main() -> None:
     args = sys.argv[1:]
+    if args[:1] == ["rekey"]:
+        return rekey(args[1:])
     if args[:1] == ["rename"] and len(args) == 2:
         return rename(Path(args[1]))
     if not args or args[0] not in ("stats", "replay"):

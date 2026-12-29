@@ -64,6 +64,28 @@ A recorded outcome cannot be recorded again. So:
   against the events, the scenarios and the replay gate. Such a test checks its values with
   assertions, not with `vectors.bin`;
 - a deleted test leaves orphaned outcomes: `vectors.py replay` lists them, `--prune` deletes them.
+- a test moved to another module or crate keeps its digests under its new name:
+  `vectors.py rename MAP` (one tab-separated line per test: old crate, old name, new crate, new
+  name), then `vectors.py replay` of both crates.
+
+### Changing signatures
+
+A call's digest takes the lanes its callee declares in `difftest/signatures.tsv`, so a changed
+signature changes the digests of every test that calls that port. They are re-keyed by one replay
+that checks each recorded digest by the old signatures and writes the new one beside it:
+
+```sh
+git show HEAD:crates/ssx3-game-base/src/difftest/signatures.tsv > /tmp/sig-old.tsv
+python3 tools/signatures.py                                   # the new table
+rm -rf target/vectors-rekey
+SSX3_VECTORS_REKEY=/tmp/sig-old.tsv python3 tools/vectors.py replay
+python3 tools/vectors.py rekey                                # into every vectors.bin
+python3 tools/vectors.py replay                               # the new digests check
+```
+
+The re-key replay fails where a recorded digest does not match by the old signatures: then the
+typed behaviour changed too, and that change has to go first. Change signatures and call sites in
+separate steps.
 
 ## Failures
 
