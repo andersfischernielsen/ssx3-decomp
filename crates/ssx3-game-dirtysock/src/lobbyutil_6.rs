@@ -1683,6 +1683,14 @@ mod request_tests {
         let find = TYPED.iter().find(|row| row.0 == 0x003e_b090).unwrap().1;
         let mut c = difftest::fresh();
         difftest::elf_image(&mut c);
+        // The month lengths `seconds_to_calendar` walks (0x4969e0): the row of a 366-day year
+        // first, the row of a 365-day year at +0x30 (it indexes by the year length's low bit).
+        const MONTH_DAYS: u32 = 0x0049_69e0;
+        let common: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        let mut leap = common;
+        leap[1] = 29;
+        difftest::put_words(&mut c, MONTH_DAYS, &leap);
+        difftest::put_words(&mut c, MONTH_DAYS + 0x30, &common);
         c.g[GP][0] = GAME_GP.into();
         c.next_event = u64::MAX;
         let mut search = |time: [u32; 6]| {

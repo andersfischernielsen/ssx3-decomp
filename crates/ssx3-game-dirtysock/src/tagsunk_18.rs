@@ -873,6 +873,7 @@ mod reply_tests {
                     ),
                 ];
                 reply(c, seed, 0x0025_c8a8, 0, &fields);
+                crate::tags::data::lobby_data(c);
                 c.bus.write8(OLD_CONSENT, 0);
                 if normal {
                     poke(c, 0, LOBBY + LOBBY_NUM_PERSONAS, seed % 6);
@@ -929,6 +930,7 @@ mod reply_tests {
         ] {
             let mut c = fresh();
             reply(&mut c, 4, 0x0025_c8a8, 0, &[("SPAM", spam)]);
+            crate::tags::data::lobby_data(&mut c);
             c.bus.write8(OLD_CONSENT, b'Y');
             put32(&mut c, LOBBY + ACCOUNT_SPAM1, 7);
             a_lobby_man_on_login_reply(&mut c);
@@ -974,6 +976,7 @@ mod reply_tests {
                     0x8000_0001
                 };
                 reply(c, seed, 0x0025_d048, status, &fields);
+                crate::tags::data::lobby_data(c);
                 match seed.checked_sub(NORMAL) {
                     None => {}
                     Some(n) if n < ROUNDS => interrupt(c, n, 1),

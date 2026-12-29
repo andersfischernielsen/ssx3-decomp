@@ -1859,11 +1859,30 @@ mod encrypt_tests {
         check(DECRYPT);
     }
 
+    /// What the cipher reads from the executable, which the synthetic image does not hold: the
+    /// CRC-32 table (the reflected polynomial `0xedb88320`), the shared cipher's key and the text
+    /// that stirs it.
+    fn cipher_data(c: &mut Cpu) {
+        for i in 0..256u32 {
+            let crc = (0..8).fold(i, |crc, _| {
+                if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                }
+            });
+            c.bus.write32(LOBBY_CIPHER_CRC_TABLE + 4 * i, crc);
+        }
+        put_text(c, LOBBY_CIPHER_STATIC_KEY, b"hello world");
+        put_text(c, LOBBY_CIPHER_STIR_TEXT, b"ru paranoid?");
+    }
+
     /// Texts that another implementation made of a text and of none.
     #[test]
     fn lobby_encrypt_string_known_text() {
         fn known(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
             encrypt(c, r, s, 0);
+            cipher_data(c);
             let source = text(c, 0, b"Mountain Pass 7");
             let key = text(c, 1, KEY);
             let (source, size) = if seed == 0 { (source, 0x21) } else { (0, 12) };

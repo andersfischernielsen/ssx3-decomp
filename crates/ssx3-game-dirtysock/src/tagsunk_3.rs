@@ -2771,6 +2771,16 @@ mod product_tests {
             (b"S=abcdefghijklmnopq", b"abcdefghijklmnop"),
         ];
         let (theirs, ours) = presences[seed as usize % 8];
+        // The game data the lookup reads: the tag tables, the field name "S" (0x4a31f8), the
+        // empty default text (0x4a2f40) and the hex digit tables of the escapes.
+        crate::tags::tests::write_tag_tables(c);
+        crate::difftest::put_c_str(c, 0x004a_31f8, "S");
+        crate::difftest::put_c_str(c, 0x004a_2f40, "");
+        for i in 0..256u32 {
+            let digit = (i as u8 as char).to_digit(16).unwrap_or(0) as u8;
+            c.bus.write8(0x0049_61c0 + i, digit << 4);
+            c.bus.write8(0x0049_62c0 + i, digit);
+        }
         put_text(c, OTHER + ENTRY_PRODUCT_TEXT, theirs);
         // A null entry has no product.
         put_text(c, ENTRY_PRODUCT_TEXT, theirs);

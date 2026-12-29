@@ -1789,6 +1789,7 @@ mod send_tests {
         fn dirty(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
             ping(c, r, s, seed);
             dirty_stack(c);
+            crate::tags::data::lobby_data(c);
         }
         let row = Row {
             fixture: dirty,

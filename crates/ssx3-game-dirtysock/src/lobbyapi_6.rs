@@ -1122,6 +1122,7 @@ mod update_tests {
 
     fn login(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         online(c, r, s);
+        crate::tags::data::lobby_data(c);
         packets(c, s, LOGIN[seed as usize % LOGIN.len()]);
         let variant = seed / LOGIN.len() as u32;
         let state = match variant {
@@ -1267,6 +1268,7 @@ mod update_tests {
 
     fn news(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         online(c, r, s);
+        crate::tags::data::lobby_data(c);
         packets(c, s, NEWS[seed as usize % NEWS.len()]);
         let variant = seed / NEWS.len() as u32;
         // Whether the lists have the entry already, and where.
@@ -1482,6 +1484,7 @@ mod update_tests {
         ];
         fn room(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
             online(c, r, s);
+            crate::tags::data::lobby_data(c);
             packets(c, s, &[(b"+rom", 0, ROOMS[seed as usize].0)]);
             s.always(HASH_FIND, if seed == 3 { sx(NODE) } else { 0 });
             put_text(c, OBJECT + 0x5c, b"123456789ms");

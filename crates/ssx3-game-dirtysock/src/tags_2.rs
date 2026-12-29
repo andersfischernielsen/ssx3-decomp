@@ -1520,6 +1520,10 @@ mod tests {
         let mut c = crate::difftest::fresh();
         writer_setup(&mut c, 0x003e_c180, 2);
         c.next_event = u64::MAX;
+        // The field divider (game data at gp + 0x1980, a newline in the game) that ends a
+        // record's last field.
+        let divider = (c.g[GP][0] as u32).wrapping_add(0x1980);
+        c.bus.write8(divider, b'\n');
         let mut owned = TagRecord::new(32);
         owned.set_bytes(&mut c, sx(NAME + 3), b"unquoted").unwrap();
         owned.lend(&mut c, FIELD);
