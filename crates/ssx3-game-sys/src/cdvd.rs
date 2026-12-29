@@ -15,8 +15,11 @@
 //!   the thread did. `libcdvd_Exit` does the thread's exit effects itself.
 //! - `ReferThreadStatus` of the main thread, `GetThreadId` (main is 1), `ChangeThreadPriority`:
 //!   dropped.
-//! - `libcdvd_DelayThread` / `libcdvd_AlarmHandler`: halt with a message (the `sceCdSync` spin can
-//!   no longer iterate: the busy word is cleared by the callback handler at once).
+//! - `libcdvd_DelayThread`: its alarm and semaphore sleep is time passing for the caller
+//!   (`waits::pass_scanlines`, one alarm tick a scanline, delivering what falls due), so the
+//!   `sceCdSync`/`sceCdSyncS` waits poll again after it; they halt after a bound of rounds.
+//!   `libcdvd_AlarmHandler` signalled that sleep's semaphore; nothing sets the alarm any more
+//!   (only `libcdvd_DelayThread` named it), so it is unreachable and halts.
 //! - `libcdvd_CallbackThread` (0x4009a8) is an inert thread entry: its body is left as it is.
 //!
 //! The functions call the guest functions that are still register-level, and also the unit's own
@@ -25,6 +28,7 @@
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::waits::pass_scanlines;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -132,6 +136,12 @@ const MAIN_THREAD: u32 = 1;
 
 /// A bind that never succeeds halts after this many attempts (the HLE answers at once).
 const BIND_TRIES: u32 = 0x1000;
+
+/// The `sceCdSync`/`sceCdSyncS` waits sleep this many alarm ticks (scanlines) between polls.
+const SYNC_SLEEP: u32 = 0x3c;
+/// How many sleeps a sync wait takes before it halts: about four seconds (a command the drive
+/// takes longer for never ends on this machine: the HLE answers the RPC at once).
+const SYNC_ROUNDS: u32 = 0x400;
 
 // Guest functions called (all register-level or peers; by address).
 const PRINTF: u32 = 0x0042_5c60;
@@ -386,18 +396,19 @@ pub fn read_rpc_end_callback(c: &mut Cpu, block: u32) -> R<()> {
 }
 
 /// `sceCdSync(mode)` (0x4013e8): is the N-command idle (busy word clear and no RPC pending on the
-/// N client)? Mode 0 waits for it (a delay of 60 ticks per round: `libcdvd_DelayThread`, which
-/// halts), else 1 while busy and 0 when idle.
+/// N client)? Mode 0 waits for it (a delay of 60 ticks per round: `libcdvd_DelayThread`, time
+/// passing; it halts after [`SYNC_ROUNDS`] delays), else 1 while busy and 0 when idle.
 pub fn cd_sync(c: &mut Cpu, mode: u32) -> R<u32> {
     if mode == 0 {
         say(c, 0x0049_7ab8, 0, 0)?;
-        loop {
+        for _ in 0..SYNC_ROUNDS {
             if rd(c, BUSY) != 0 || gcall(c, CHECK_STAT, [NCMD_CLIENT])? != 0 {
-                gcall(c, DELAY_THREAD, [0x3c])?;
+                gcall(c, DELAY_THREAD, [SYNC_SLEEP])?;
             } else {
                 return Ok(0);
             }
         }
+        return Err(halt(c, "sceCdSync: the N-command does not end"));
     }
     if rd(c, BUSY) != 0 {
         return Ok(1);
@@ -406,14 +417,17 @@ pub fn cd_sync(c: &mut Cpu, mode: u32) -> R<u32> {
 }
 
 /// `sceCdSyncS(mode)` (0x401488): the same for the S-command client; mode 0 waits (and returns
-/// 0), else the client's status word.
+/// 0; it halts after [`SYNC_ROUNDS`] delays), else the client's status word.
 pub fn cd_sync_s(c: &mut Cpu, mode: u32) -> R<u32> {
     if mode == 0 {
         say(c, 0x0049_7ac8, 0, 0)?;
-        while gcall(c, CHECK_STAT, [SCMD_CLIENT])? != 0 {
-            gcall(c, DELAY_THREAD, [0x3c])?;
+        for _ in 0..SYNC_ROUNDS {
+            if gcall(c, CHECK_STAT, [SCMD_CLIENT])? == 0 {
+                return Ok(0);
+            }
+            gcall(c, DELAY_THREAD, [SYNC_SLEEP])?;
         }
-        return Ok(0);
+        return Err(halt(c, "sceCdSyncS: the S-command does not end"));
     }
     gcall(c, CHECK_STAT, [SCMD_CLIENT])
 }
@@ -1171,20 +1185,31 @@ fn a_cd_init(c: &mut Cpu) {
     run(c, |c| cd_init(c, mode).map(Some))
 }
 
-/// `libcdvd_DelayThread` (0x400838): a sleep on an alarm; nothing can wait on one any more.
+/// `void libcdvd_DelayThread(u16 ticks)` (0x400838, `libcdvd_sleepTicks`): sleep `ticks` alarm
+/// ticks (H-blanks). The old body created a semaphore, set a kernel alarm whose handler
+/// (`libcdvd_AlarmHandler`) signalled it and waited on it; here the time passes for the caller,
+/// a scanline a tick, and what falls due on the way is delivered.
+pub fn delay_thread(c: &mut Cpu, ticks: u32) {
+    pass_scanlines(c, ticks & 0xffff);
+}
+
+/// Void: `v0` (the old body's `DeleteSema` answer) is not written.
 fn a_delay_thread(c: &mut Cpu) {
+    let ticks = abi::arg(c, 0);
+    delay_thread(c, ticks);
+    abi::ret(c);
+}
+
+/// `libcdvd_AlarmHandler` (0x400810, `libcdvd_onDelayAlarm`): the handler of the alarm the old
+/// `libcdvd_DelayThread` set. Unreachable: that was the only code that named it, and it sets no
+/// alarm any more; reaching it halts.
+fn a_alarm_handler(c: &mut Cpu) {
     let pc = c.pc;
     (c.hooks.fatal)(
         c,
         pc,
-        "libcdvd_DelayThread: no alarms (the drive sync cannot wait; the busy word is cleared by the callback handler)",
+        "libcdvd_AlarmHandler: unreachable (libcdvd_DelayThread sets no alarm)",
     );
-}
-
-/// `libcdvd_AlarmHandler` (0x400810): the handler of those alarms; none is ever set.
-fn a_alarm_handler(c: &mut Cpu) {
-    let pc = c.pc;
-    (c.hooks.fatal)(c, pc, "libcdvd_AlarmHandler: no alarms are set");
 }
 
 /// The replacements of this unit: (address, register adapter, name).
@@ -1264,13 +1289,44 @@ mod halt_tests {
         c.cop0[0] = 0xdead;
     }
 
+    thread_local! {
+        static EVENTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Each event counts in [`EVENTS`] and is the last one.
+    fn counted_event(c: &mut Cpu) -> bool {
+        EVENTS.with(|e| e.set(e.get() + 1));
+        c.next_event = u64::MAX;
+        false
+    }
+
+    /// The delay lets `ticks` scanlines pass (the low 16 bits of the argument), delivers the
+    /// event that falls due on the way and returns, `v0` untouched. Typed only (hand-computed
+    /// times): the old body slept on a kernel alarm the test machine does not have.
     #[test]
-    fn delay_thread_halts() {
-        let mut c = fresh();
-        c.hooks.fatal = marker;
-        c.pc = 0x0040_0838;
-        a_delay_thread(&mut c);
-        assert_eq!(c.cop0[0], 0xdead);
+    fn delay_thread_lets_time_pass() {
+        for (ticks, lines, event_at) in [(3u64, 3u64, None), (0x1_0002, 2, Some(1)), (0, 0, None)] {
+            let mut c = fresh();
+            EVENTS.with(|e| e.set(0));
+            c.hooks.event = counted_event;
+            c.next_event = match event_at {
+                Some(line) => c.now().cycles() + crate::waits::SCANLINE.times(line).cycles(),
+                None => u64::MAX,
+            };
+            c.pc = 0x0040_0838;
+            c.g[RA][0] = 0x0012_3450;
+            c.g[V0][0] = 0x77;
+            c.g[A0][0] = ticks;
+            let start = c.now().cycles();
+            a_delay_thread(&mut c);
+            assert_eq!(
+                c.now().cycles() - start,
+                crate::waits::SCANLINE.times(lines).cycles(),
+                "ticks {ticks:#x}"
+            );
+            assert_eq!((c.pc, c.g[V0][0]), (0x0012_3450, 0x77));
+            assert_eq!(EVENTS.with(|e| e.get()), event_at.is_some() as u32);
+        }
     }
 
     #[test]
@@ -1904,6 +1960,35 @@ mod tests {
         s_read_rpc_end_callback,
         false
     );
+    /// The mode-0 waits of `sceCdSync` and `sceCdSyncS` halt after [`SYNC_ROUNDS`] sleeps of
+    /// [`SYNC_SLEEP`] ticks when the command never ends. Typed only: the old bodies slept for
+    /// ever (the fixture's busy word and status check never clear).
+    #[test]
+    fn sync_waits_halt_when_the_command_never_ends() {
+        fn halted(c: &mut Cpu, _: u32, _: &str) {
+            c.cop0[0] = 0xdead;
+        }
+        in_child("sync_waits_halt_when_the_command_never_ends", || {
+            for (entry, f) in [
+                (0x0040_13e8, a_cd_sync as GuestFn),
+                (0x0040_1488, a_cd_sync_s as GuestFn),
+            ] {
+                let mut c = crate::difftest::fresh();
+                base(&mut c, 1, entry);
+                c.bus.write32(CTRL + 0x20, u32::MAX);
+                c.bus.write32(CTRL + 0x20 + 4 * 9, u32::MAX);
+                c.bus.write32(BUSY, 1);
+                c.bus.write32(DEBUG, 0);
+                c.hooks.fatal = halted;
+                arg(&mut c, 0, 0);
+                f(&mut c);
+                let counter = CTRL + 0x100 + ((DELAY_THREAD >> 2) & 0x3f) * 4;
+                assert_eq!(c.bus.read32(counter), SYNC_ROUNDS, "{entry:#x}");
+                assert_eq!(c.cop0[0], 0xdead, "{entry:#x}");
+            }
+        });
+    }
+
     typed_test!(
         cd_sync_typed_matches,
         f_004013e8__generated,
