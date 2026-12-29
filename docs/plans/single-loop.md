@@ -418,9 +418,13 @@ gate word and magic.
 `ssx3-ps2/src/kernel.rs` keeps the job registry and the frame poll (`run_steps`, re-polled while
 `Cpu::wake` was called), the interrupt routing to the native handlers (`register_native_handler`,
 `run_handler`), nested guest calls for the DMA kick (`run_guest`), the boot thread's stack and
-heap (`InitMainThread`, `InitHeap`, `EndOfHeap`) and the syscalls that are hardware or firmware
-settings (`SetGsCrt`, `GsPutIMR`, `SetVSyncFlag`, the SIF registers, the OSD configuration,
-`FlushCache` as a no-op). No register-level function calls a removed service any more
+heap (`InitMainThread`, `InitHeap`, `EndOfHeap`) and the hardware or firmware settings
+(`SetGsCrt`, `GsPutIMR`, `SetVSyncFlag`, the SIF registers and DMA, the OSD configuration, the
+kernel patching `_InitSys` does). Those are typed calls (#411): `Cpu::firmware(Firmware::..)`,
+implemented once in `kernel::firmware`; no production code issues a `syscall` any more, and the
+kernel's `syscall` handler only decodes the generated reference code's registers into the same
+call (`Firmware::from_syscall`). Boundary tests record a firmware call as `hook::FIRMWARE` on
+both sides. No register-level function calls a removed service any more
 (`python3 tools/kernel_users.py` lists those that do; the tail went in a second cluster: the
 EAThread queries, the SIF multi-thread RPC and `sceSifRpcLoop`, the interrupt-context mask
 wrappers, the libmpeg IPU transfer and its DMAC handler, `PS2ExecMan_v06`, the DirtyRpc reply
