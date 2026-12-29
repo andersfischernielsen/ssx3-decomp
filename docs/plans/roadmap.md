@@ -134,6 +134,8 @@ reached through the override machinery (`overrides.txt`, `install()`, `f_X` slot
 
 Done when no generated EE code and no register-file CPU is left in the repository's build.
 
+The stages: `docs/plans/delete-oracle.md`.
+
 ## Native temporal upscaling ⬜
 
 Target MetalFX Temporal on macOS, DLSS 4.5 Super Resolution on Windows and

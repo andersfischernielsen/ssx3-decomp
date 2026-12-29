@@ -1,0 +1,72 @@
+# Deleting the oracle, the slots and the register file (#412)
+
+The roadmap's "Delete the generated code", steps 3 to 5, in stages. After every stage the
+workspace builds, `python3 tools/vectors.py replay` passes and the replay gate is unchanged.
+A stage that changes code leaves every `vectors.bin` byte-identical; only a re-key stage
+changes them, and it changes nothing else.
+
+## Where things are
+
+- **Slots.** One `static mut OVERRIDE_X: fn(&mut Cpu)` per function in `ssx3_ee::sNN`, written
+  by `crates/ssx3-ee/build.rs` from `generated/ee-symbols.tsv` (13,306 functions, 380 with
+  resume entries). Each `f_X` wrapper runs `prof::enter`, the census, then the slot.
+  `ssx3_game::install()` fills the slots at boot from every area crate's `TYPED` list.
+- **Function table.** `ssx3_ee::FUNCTIONS` (`[start, end)`), registered into
+  `ssx3-ee-rt/src/funcs.rs`. Every call between ports goes through it: `gcall` (about
+  10,400 production sites, 9,800 with a constant target), `call_ptr` (795), the vcalls (521).
+- **Code that re-hooks slots at run time.** About 44 production sites: plugins
+  (`hookable.txt`), `career_guard`, `event_boot`, `capture`, `native_files`, `debug`,
+  `pluginmenu`, the engine's LensFX hook, `shadow.rs` (`SSX3_SHADOW`, needs the oracle).
+- **Tests.** 4,863 `fakes::hook` calls on raw slots, about 19,600 slot names and 32,300
+  `f_X__generated` names (old sides), 6,049 gated-fake macro lines, 3,202 `fall_back`,
+  7,799 `prev_cell`.
+- **Digests.** Calls are recorded at the dispatcher. `Digest::call` hashes a0-a3, f12/f13 and the
+  extra lanes (t0-t3, f14/f15), which are not cleared in boundary mode. RAM digests hash guest
+  RAM; register checks hash the register file. Stages 1 to 3 keep the recording point where
+  it is; stages 4 to 6 re-key first.
+
+## Stages
+
+0. **Freeze.** Record the last pending tests, then a final full `record` and `pack --fresh`.
+   Tag the commit `oracle-final`: live runs stay possible from it.
+1. **Address-keyed ports facade.** `ssx3-game-base::ports` (`set`, `get`, `call`, `ranges`),
+   forwarding to `ssx3_ee` for now. The 44 production sites and the difftest internals move to
+   it. `fakes::hook(addr, fake, prev)` takes an address, and `fall_back(c, prev)` drops its
+   generated argument. Scripted.
+2. **Delete the old side and live mode** (needs stage 0). Harness calls lose their `old`
+   argument, `OVERRIDE_X` becomes an address, macro lines lose their `sNN OVERRIDE_X
+   f_x__generated` tokens, the `fn old_*` wrappers go (scripted, per crate). Writers take the
+   macro definitions and live-only branches the script cannot rewrite. Also deleted: live and
+   record modes, `shadow.rs`, `vectors.py record`, every `ee-reference` feature, the EE half of
+   `ssx3-recomp`, `tools/ee_skeleton.py`, `overrides.txt` and `hookable.txt`. The recorded
+   vectors become the only oracle; replay is unchanged, so they stay valid.
+3. **Delete `ssx3-ee`.** The ranges move to a data file in `ssx3-ee-rt`, and the slots become
+   an indexed table whose default panics with "no port". `ports::call` keeps the skeleton's
+   semantics (`prof::enter`, the census, the slot), so the digests are unchanged. `generated/ee`,
+   the crate, the `ee-threads` features and the `ssx3_ee` aliases go. **(a) done.**
+4. **Re-key, then direct calls.** (a) A replay that checks the current digest also writes a
+   second one over `(start, the declared arguments, the result)`, with no unused lanes, from a
+   `signatures.tsv` derived from the adapters. The run that matches the old digest certifies the
+   new one. (b) In test builds each port records its typed call and consults an interception
+   map. (c) Constant-target calls become direct typed calls (scripted; writers where the
+   arguments cannot be decoded). Fakes become interceptions, so `fall_back` and `prev_cell`
+   go. A call into a crate that is not a dependency keeps address dispatch.
+5. **Indirect calls.** Guest function pointers stay in RAM until #403, so a static
+   address-to-function table stays (about 1,300 sites), with an erased typed ABI in place of
+   registers; an unwind becomes an error value. **(b) done.**
+6. **The register file.** `g`, `hi`, `lo`, `sa`, `f`, `fcr31`, `cop0`, `pc`, `cycles` leave `Cpu`,
+   and so do `mmi.rs`, `fpu.rs`, `cop2.rs`, `vu0.rs`, the `abi` helpers and the about 8,700
+   adapters (15,450 production `c.g[` sites). Fakes take typed arguments. Writers, many waves.
+   `Cpu` keeps the bus (guest RAM, #403), the hooks and the typed state.
+7. **The reference models.** The emulated GS, the VIF/VU1 microcode path, the IPU model and
+   the `*_verify` modules leave `ssx3-ps2`; the engine loses `SSX3_RENDER=emu/shadow`. Can land
+   after stage 3.
+
+## Blockers and risks
+
+- #403 (guest RAM): `Cpu` cannot go entirely, only its registers; the address table stays while
+  method tables and callbacks are RAM words.
+- Register-level by nature, hand work in stage 6: `eh.rs` landing pads (the resume entries),
+  the jump-table fragments, the SIF RPC adapters.
+- After stage 2 nothing is compared with the original code again: stage 0 first.
+- The plugin ABI (`fn(&mut Cpu)` at an address) needs a typed hook API before stage 6.
