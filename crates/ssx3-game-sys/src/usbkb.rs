@@ -1090,6 +1090,14 @@ fn a_read_callback(c: &mut Cpu) {
     finish(c, ra, r);
 }
 
+/// The native VBlank handler as a register-level function: its slot entry (it runs as a handler,
+/// [`on_vblank`]; nothing calls it).
+fn a_on_vblank(c: &mut Cpu) {
+    let v = on_vblank(c, INTC_CAUSE, INTC_ARG);
+    set_ret(c, v);
+    ret(c);
+}
+
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_c028, a_init, "sceUsbKbInit"),
@@ -1104,6 +1112,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_c8c0, a_sync_result, "libusbkb_SyncResult"),
     (0x0040_d4a0, a_clear_rbuf, "sceUsbKbClearRbuf"),
     (0x0040_c728, a_set_repeat, "sceUsbKbSetRepeat"),
+    (ON_VBLANK, a_on_vblank, "libusbkb_VBlankHandler"),
     (0x0040_c770, a_set_code_type, "sceUsbKbSetCodeType"),
     (0x0040_c7c0, a_set_arrangement, "sceUsbKbSetArrangement"),
     (0x0040_c980, a_read_callback, "libusbkb_ReadCallback"),
@@ -2058,13 +2067,6 @@ mod tests {
         );
     }
 
-    /// The native handler as a register-level function, for the boundary against its old body.
-    fn n_on_vblank(c: &mut Cpu) {
-        let v = on_vblank(c, INTC_CAUSE, INTC_ARG);
-        set_ret(c, v);
-        crate::abi::ret(c);
-    }
-
     #[test]
     fn on_vblank_boundary() {
         // Keyboard counts 0 and negative (no loop), 1..=6; per keyboard a delay or a rate of 0,
@@ -2074,7 +2076,7 @@ mod tests {
         // has grown and the loop goes on to the second.
         fakes::boundary_mapped(
             ssx3_ee::s15::f_0040cf88__generated,
-            n_on_vblank,
+            a_on_vblank,
             288,
             &|c, seed| {
                 setup(c, seed, 0x0040_cf88);
