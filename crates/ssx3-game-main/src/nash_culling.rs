@@ -10,7 +10,7 @@
 
 use crate::abi::{arg, arg64, ret};
 use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, vu0_scratch};
 use crate::ssxapp::NASH_INSTANCE_SPHERE;
 use crate::ssxapp_2::{NASH_SECTION_HOLDER, PAIR_CLIP, PAIR_NODE, PAIR_SIZE};
 use ssx3_ee_rt::{Cpu, cpu::reg::GP, float::value, funcs::GuestFn};
@@ -151,7 +151,7 @@ pub(crate) struct CullPass {
 impl CullPass {
     pub(crate) fn load(c: &mut Cpu) -> Self {
         Self {
-            answer: c.vu0().read_ctrl(ANSWER) as u16,
+            answer: vu0_scratch::vi(c, ANSWER) as u16,
             view: vectors(c, VU0_DATA + 16 * VIEW_MATRIX_QWORD),
             second: vectors(c, VU0_DATA + 16 * SECOND_MATRIX_QWORD),
             groups: PlaneGroups::default(),
@@ -159,7 +159,7 @@ impl CullPass {
     }
 
     pub(crate) fn publish(self, c: &mut Cpu) {
-        c.vu0().write_ctrl(ANSWER, self.answer as u32);
+        vu0_scratch::set_vi(c, ANSWER, self.answer as u32);
     }
 
     /// Is the sphere at `sphere` hidden by one of the `occluders` (a mask)?

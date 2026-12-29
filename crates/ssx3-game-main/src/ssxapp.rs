@@ -32,7 +32,7 @@ use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::nash_culling::{
     CullPass, INSTANCE_LISTS, PATCH_LISTS, active_instance, file_waiting, set_cache,
 };
-use crate::ps2f::{FpuF32, Vec4, VuF32};
+use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use crate::ssxapp_2::PATCH_SPHERE;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -515,16 +515,9 @@ pub fn crowd_man2d_spawn_sprites(c: &mut Cpu, this_full: u64) -> R<()> {
             let scaled_dy = mul_scalar(dy, r2.0);
             let final_vec = add_vec(pos_dx, scaled_dy);
             // The old VU0 macro sequence leaves VF3 = pos+dx*r1, VF4 = dy*r2, VF5 = final.
-            c.vu0()
-                .set_vf(3, [pos_dx.x.0, pos_dx.y.0, pos_dx.z.0, pos_dx.w.0]);
-            c.vu0().set_vf(
-                4,
-                [scaled_dy.x.0, scaled_dy.y.0, scaled_dy.z.0, scaled_dy.w.0],
-            );
-            c.vu0().set_vf(
-                5,
-                [final_vec.x.0, final_vec.y.0, final_vec.z.0, final_vec.w.0],
-            );
+            vu0_scratch::set_vf(c, 3, 0b1111, pos_dx);
+            vu0_scratch::set_vf(c, 4, 0b1111, scaled_dy);
+            vu0_scratch::set_vf(c, 5, 0b1111, final_vec);
 
             // The sprite quad goes to AddSprite by address.
             lend(c, 0x10, |c, sprite| {
@@ -664,18 +657,27 @@ pub fn nash_empty_hook(_c: &mut Cpu) {}
 /// `void Vu0_UploadOccluder(int index, const Vec4* v, const Mat4* m)` (0x229f88): load the vertex
 /// and the four matrix rows into VF1..VF5 and store them to five consecutive VU0 data quads
 /// starting at quad `index * 5 + 0x50` through VI1.
+///
+/// VU0's data memory is reached on the bus (its 256 quads wrap); VF1..VF5 and the advanced VI1
+/// are left as the old macro sequence left them.
 pub fn vu0_upload_occluder(c: &mut Cpu, index: u32, vector: u32, matrix: u32) {
-    let quad = index.wrapping_shl(2).wrapping_add(index).wrapping_add(0x50);
-    c.vu0().write_ctrl(1, quad);
-    c.lqc2(1, vector);
-    c.lqc2(2, matrix);
-    c.lqc2(3, matrix.wrapping_add(0x10));
-    c.lqc2(4, matrix.wrapping_add(0x20));
-    c.lqc2(5, matrix.wrapping_add(0x30));
-    for r in 1..=5usize {
-        c.vu0().sqi(0b1111, r as u8, 1);
+    // VI1 is 16 bits wide.
+    let quad = index.wrapping_shl(2).wrapping_add(index).wrapping_add(0x50) as u16;
+    // `lqc2` ignores the low four address bits; every row is loaded before the first store.
+    let sources = [0, 0x10, 0x20, 0x30].map(|off| matrix.wrapping_add(off));
+    let rows = [vector, sources[0], sources[1], sources[2], sources[3]]
+        .map(|addr| c.bus.read128(addr & !0xf));
+    for (k, row) in rows.into_iter().enumerate() {
+        let at = u32::from(quad.wrapping_add(k as u16)) & (VU0_DATA_QWORDS - 1);
+        c.bus.write128(VU0_DATA + 16 * at, row);
+        vu0_scratch::set_vf(c, 1 + k, 0b1111, Vec4::from_bits(row));
     }
+    vu0_scratch::set_vi(c, 1, u32::from(quad.wrapping_add(5)));
 }
+
+/// VU0's data memory on the bus, and its size in quads.
+const VU0_DATA: u32 = 0x1100_4000;
+const VU0_DATA_QWORDS: u32 = 256;
 
 // --- Nash_ClassifyInstance (0x00229fc8). -------------------------------------------------------
 
