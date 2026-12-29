@@ -4,7 +4,8 @@ stage 4).
 
     python3 tools/signatures.py [--check]
 
-Reads every `TYPED` table and its register adapters and writes
+Reads every `TYPED` table and its register adapters (macro-built ones expanded,
+`tools/rust_macros.py`) and writes
 `crates/ssx3-game-base/src/difftest/signatures.tsv`: one row per function whose adapter reads
 its arguments only through `arg(c, i)`, `arg64(c, i)` and `farg(c, i)` with literal indices, and
 whose typed function (one call deep) reads no argument register itself. Columns: start (hex),
@@ -18,10 +19,13 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rust_macros import definitions, expand  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "crates/ssx3-game-base/src/difftest/signatures.tsv"
 
-TABLE = re.compile(r"pub const TYPED: &\[\(u32, GuestFn, &str\)\] = &\[(.*?)\n\];", re.S)
+TABLE = re.compile(r"pub const TYPED: &\[\(u32, GuestFn, &str\)\] = &\[(.*?)\];", re.S)
 ENTRY = re.compile(r'\(\s*(0x[0-9a-fA-F_]+)\s*,\s*([A-Za-z_][\w:]*)\s*,\s*"[^"]*"\s*,?\s*\)', re.S)
 LIT = re.compile(r"\b(arg|arg64|farg)\(\s*c\s*,\s*(\d+)\s*\)")
 # Any other way of reading an argument register: the lanes are not known.
@@ -82,12 +86,30 @@ def lanes(adapter: str, index: dict, local: dict):
     return "".join(ints), "".join(floats)
 
 
+def crate_macros(files):
+    """Every crate's `macro_rules!` items (for calls of a macro defined in another module)."""
+    out = {}
+    for p in files:
+        crate = Path(p).relative_to(ROOT).parts[1]
+        out.setdefault(crate, {}).update(definitions(Path(p).read_text())[0])
+    return out
+
+
+def file_bodies(src, macros):
+    """`bodies` of a file and of what its macro calls expand to (the file's own items win)."""
+    b = bodies(src)
+    for k, v in bodies(expand(src, macros)).items():
+        b.setdefault(k, v)
+    return b
+
+
 def rows():
     files = sorted(glob.glob(str(ROOT / "crates/*/src/**/*.rs"), recursive=True))
+    macros = crate_macros(files)
     per_file = {}
     index = {}
     for p in files:
-        b = bodies(Path(p).read_text())
+        b = file_bodies(Path(p).read_text(), macros[Path(p).relative_to(ROOT).parts[1]])
         per_file[p] = b
         for k, v in b.items():
             index.setdefault(k, v)
