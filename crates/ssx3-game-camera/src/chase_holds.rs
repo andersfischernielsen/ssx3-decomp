@@ -198,8 +198,8 @@ fn pullback_direction(vu: &mut Vu0Left, displacement: Vec4) -> Vec4 {
 }
 
 /// The unnormalised `up x pull` and its products with itself (the squared length in x).
-fn perpendicular(c: &Cpu, vu: &mut Vu0Left, up: Vec4, pull: Vec4) -> (Vec4, Vec4) {
-    let cross = vu.cross(c, up, pull);
+fn perpendicular(vu: &mut Vu0Left, up: Vec4, pull: Vec4) -> (Vec4, Vec4) {
+    let cross = vu.cross(up, pull);
     (cross, vu.dot(cross, cross))
 }
 
@@ -240,7 +240,7 @@ fn rail_pullback(
     let lift = weight * height;
     pull.z = VuF32((F(pull.z.0) + lift).0);
     let up = WORLD_UP.read_vec4(c);
-    let (cross, squares) = perpendicular(c, vu, up, pull);
+    let (cross, squares) = perpendicular(vu, up, pull);
     let squared = F(squares.x.0);
     let (lateral, factor, divisor) = if abi::c_lt_s(c, F::ZERO, squared) {
         let magnitude = F(vu.length(cross).0);

@@ -214,7 +214,7 @@ fn side_offset(
     look_factor: FpuF32,
 ) -> Option<(Vec4, Vec4)> {
     let dir = vu.sub(look, eye);
-    let cross = vu.cross(c, up, dir);
+    let cross = vu.cross(up, dir);
     let side_len = FpuF32(vu.length(cross).0);
     abi::set_fpr(c, 1, side);
     abi::set_fpr(c, 12, side_len);

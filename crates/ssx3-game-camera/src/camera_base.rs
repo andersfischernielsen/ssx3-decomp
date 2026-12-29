@@ -141,13 +141,13 @@ const ONE: VuF32 = VuF32::ONE;
 /// The constant register VF0.
 const VF0: Lanes = [ZERO, ZERO, ZERO, ONE];
 
-/// The rotation rows of quaternion `q`, as the game's VU0 code builds them in VF10 to VF12. `w`
-/// are the w lanes the rows had (a caller's): the code subtracts each from itself. With VF1.xyz
+/// The rotation rows of quaternion `q`, as the game's VU0 code builds them in VF10 to VF12. Their
+/// w lanes are the VU's self-subtraction, +0 for every input. With VF1.xyz
 /// = 1, VF5 the doubled axes, VF6 the doubled squares (`vmul`), VF7 the doubled products with w
 /// and VF8 the doubled products of two axes (`vopmula`, then `vmadd` by VF0 squared), the
 /// diagonal is one minus two doubled squares (`vsuba`, `vmsub`) and the rest sums and differences
 /// of the products (`vadda` from VF0, `vmadd` / `vmsub`).
-fn rotation_rows(q: Lanes, w: [VuF32; 3]) -> [Lanes; 3] {
+fn rotation_rows(q: Lanes) -> [Lanes; 3] {
     let doubled = [q[0] + q[0], q[1] + q[1], q[2] + q[2]];
     let squares = [doubled[0] * q[0], doubled[1] * q[1], doubled[2] * q[2]];
     let with_w = doubled.map(|d| d * q[3]);
@@ -159,19 +159,19 @@ fn rotation_rows(q: Lanes, w: [VuF32; 3]) -> [Lanes; 3] {
             VuF32::msub(ONE - squares[1], ONE, squares[2]),
             VuF32::madd(from(axes[2]), ONE, with_w[2]),
             VuF32::msub(from(axes[1]), ONE, with_w[1]),
-            w[0] - w[0],
+            ZERO,
         ],
         [
             VuF32::msub(from(axes[2]), ONE, with_w[2]),
             VuF32::msub(ONE - squares[2], ONE, squares[0]),
             VuF32::madd(from(axes[0]), ONE, with_w[0]),
-            w[1] - w[1],
+            ZERO,
         ],
         [
             VuF32::madd(from(axes[1]), ONE, with_w[1]),
             VuF32::msub(from(axes[0]), ONE, with_w[0]),
             VuF32::msub(ONE - squares[0], ONE, squares[1]),
-            w[2] - w[2],
+            ZERO,
         ],
     ]
 }
@@ -203,8 +203,7 @@ fn update_matrices(c: &mut Cpu, camera: Addr) -> [FpuF32; 3] {
         cam.orientation
     });
     let remap = remap.map(|row| row.map(VuF32));
-    let w = [10, 11, 12].map(|r| vu0_scratch::vf(c, r).w);
-    let rotation = rotation_rows(orientation.map(VuF32), w);
+    let rotation = rotation_rows(orientation.map(VuF32));
     // The rows and the constant VF0 as the last row, times the permutation.
     let rows = [rotation[0], rotation[1], rotation[2], VF0];
     let view: [Lanes; 4] = rows.map(|row| transform(&remap, row).0);
@@ -399,7 +398,7 @@ mod tests {
         );
     }
 
-    // Lanes the masks leave alone: the w lanes of VF10 to VF12 (each subtracted from itself and
+    // Lanes the masks leave alone: the w lanes of VF10 to VF12 (each subtracted from itself, +0,
     // then a row's w), VF5.w and ACC.w, zero, negative or edge values. The flags are not
     // reproduced (the game's own operations set the sticky zero flag).
     #[test]
@@ -533,8 +532,7 @@ mod tests {
             vu_transform(vu, 12, 8);
             let (translation, last) = (vu.vf(12), vu.acc());
 
-            let w = [10, 11, 12].map(|reg| VuF32(start[reg][3]));
-            let rotation = rotation_rows(q.map(VuF32), w);
+            let rotation = rotation_rows(q.map(VuF32));
             assert_eq!(rotation.map(bits), rows, "case {case}: rows");
             let remap = remap.map(|row| row.map(VuF32));
             let native = [rotation[0], rotation[1], rotation[2], VF0];

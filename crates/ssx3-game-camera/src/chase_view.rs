@@ -98,16 +98,6 @@ impl Vu0Left {
         merge(&mut self.vf[reg - 3], dest, v);
     }
 
-    /// Lane `l` of VF`reg`: the value written here, or the one a caller left.
-    fn lane(&self, c: &Cpu, reg: usize, l: usize) -> VuF32 {
-        let (dest, v) = self.vf[reg - 3];
-        if dest & (8 >> l) != 0 {
-            v[l]
-        } else {
-            quad(vu0_scratch::vf(c, reg))[l]
-        }
-    }
-
     /// Write the registers recorded since the last flush.
     pub(crate) fn flush(&mut self, c: &mut Cpu) {
         let left = std::mem::take(self);
@@ -186,16 +176,16 @@ impl Vu0Left {
     }
 
     /// `vopmula.xyz ACC, vf4, vf5`, `vopmsub.xyz vf6, vf5, vf4` and `vsub.w vf6, vf6, vf6` with
-    /// `up` in VF4 and `along` in VF5: the unnormalised `up x along`, with VF6.w minus itself.
-    pub(crate) fn cross(&mut self, c: &Cpu, up: Vec4, along: Vec4) -> Vec4 {
+    /// `up` in VF4 and `along` in VF5: the unnormalised `up x along`. Its w lane is the VU's
+    /// self-subtraction, +0 for every input.
+    pub(crate) fn cross(&mut self, up: Vec4, along: Vec4) -> Vec4 {
         let (s, t) = (quad(up), quad(along));
         let acc = [s[1] * t[2], s[2] * t[0], s[0] * t[1]];
-        let w = self.lane(c, 6, 3);
         let cross = [
             VuF32::msub(acc[0], t[1], s[2]),
             VuF32::msub(acc[1], t[2], s[0]),
             VuF32::msub(acc[2], t[0], s[1]),
-            w - w,
+            VuF32::ZERO,
         ];
         self.set(4, ALL, s);
         self.set(5, ALL, t);
@@ -1018,7 +1008,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn native(c: &Cpu, vu: &mut Vu0Left, op: Op) -> Vec4 {
+    fn native(vu: &mut Vu0Left, op: Op) -> Vec4 {
         match op {
             Op::Add(a, b) => vu.add(a, b),
             Op::Sub(a, b) => vu.sub(a, b),
@@ -1028,7 +1018,7 @@ pub(crate) mod tests {
                 ..Vec4::default()
             },
             Op::Dot(a, b) => vu.dot(a, b),
-            Op::Cross(up, along) => vu.cross(c, up, along),
+            Op::Cross(up, along) => vu.cross(up, along),
             Op::Over(divisor, v) => vu.over(divisor, v),
             Op::Unit(d) => vu.unit(d),
         }
@@ -1075,7 +1065,7 @@ pub(crate) mod tests {
             for _ in 0..1 + case % 3 {
                 let op = any_op(&mut r);
                 let expected = on_vu0(&mut old, op);
-                let got = native(&new, &mut vu, op);
+                let got = native(&mut vu, op);
                 assert_eq!(expected.to_bits(), got.to_bits(), "case {case}: {op:?}");
             }
             vu.flush(&mut new);
