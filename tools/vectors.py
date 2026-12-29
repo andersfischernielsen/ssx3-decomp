@@ -1,39 +1,21 @@
 #!/usr/bin/env python3
 """Recorded outcomes of the differential tests (docs/porting/oracle-vectors.md).
 
-  vectors.py pack [CRATE...] [--fresh]
-      Merge what a record run wrote (target/vectors/<crate>/*.bin, one file per test)
-      into crates/<crate>/vectors.bin; the recorded tests replace their entries, the
-      others are kept. --fresh drops every entry first (after recording a whole crate).
-      Tests in the crate's vectors-pending.txt are left out (replay never checks them).
-      Without CRATE: every crate with a record directory. The record files are removed.
   vectors.py stats [CRATE...]
       Tests and outcomes per crate.
-  vectors.py replay [CRATE...] [--shard K/N] [--logs DIR] [--timeout SECONDS] [--update-pending]
-      Build every game crate's lib tests once (game profile, no oracle: replay mode) and run
-      every test in its own process (tests share global state, such as the override slots, so
-      a test's outcome must not depend on what runs beside it), all crates' tests in one
-      parallel pool (the long ones in tools/vectors-slow.tsv first), skipping the tests
-      listed in crates/<crate>/vectors-pending.txt. Exits nonzero when a test fails. A test
-      still running after --timeout seconds (default 600) is stopped and fails. Prints the
-      slowest tests; every test's time is in DIR/durations.tsv.
+  vectors.py replay [CRATE...] [--shard K/N] [--logs DIR] [--timeout SECONDS] [--prune]
+      Build every game crate's lib tests once (game profile) and run every test in its own
+      process (tests share global state, such as the port slots, so a test's outcome must not
+      depend on what runs beside it), all crates' tests in one parallel pool (the long ones in
+      tools/vectors-slow.tsv first). Exits nonzero when a test fails. A test still running
+      after --timeout seconds (default 600) is stopped and fails. Prints the slowest tests;
+      every test's time is in DIR/durations.tsv. Lists the recorded entries of tests that no
+      longer exist; --prune deletes them from vectors.bin.
       --shard K/N runs the K-th of N groups of crates (1-based), balanced by each crate's
-      build and test time (tools/vectors-slow.tsv): CI's matrix jobs.
-      --update-pending writes each crate's failed tests into its vectors-pending.txt (to
-      establish the list; CI never does this). This is what CI runs.
-  vectors.py record [CRATE...] [--logs DIR] [--timeout SECONDS] [--update-pending] [--pending]
-      The same with the oracle (each crate's `ee-reference` feature): each test runs live
-      first (old against typed, SSX3_DIFF_STRICT=args), and if that passes again with
-      SSX3_VECTORS=record (the typed side alone, as a replay runs it), which writes its
-      outcomes for `pack`.
-      --pending runs only the crates' pending tests; with --update-pending the ones that
-      recorded leave vectors-pending.txt (then `pack CRATE`, without --fresh). The logs hold
-      the failures of the others. A test that runs the generated code outside the harness
-      passes here but fails a replay: replay the crates afterwards and put those back.
+      build and test time (tools/vectors-slow.tsv): CI's matrix jobs. This is what CI runs.
 
-vectors-pending.txt: the tests whose outcomes are not recorded yet because their fixture
-still needs data of the real executable (or does not end on the synthetic image). Replay
-skips them; fixing a fixture means recording the test and deleting its line.
+The outcomes were recorded against the generated code for the last time at the tag
+`oracle-final`; they are the only oracle now and can no longer be recorded.
 
 The format (crates/ssx3-game-base/src/difftest/vectors.rs, `load`): the magic
 SSX3VEC1, then per test, sorted by name, a u16 name length, the name, a u32 count and
@@ -93,30 +75,6 @@ def write_pack(path: Path, tests: dict) -> None:
     path.write_bytes(bytes(out))
 
 
-def pack(crates: list, fresh: bool) -> None:
-    rec = ROOT / "target" / "vectors"
-    if not crates:
-        crates = sorted(p.name for p in rec.iterdir()) if rec.exists() else []
-    for krate in crates:
-        src = rec / krate
-        files = sorted(src.glob("*.bin")) if src.exists() else []
-        if not files:
-            print(f"{krate}: nothing recorded")
-            continue
-        dest = ROOT / "crates" / krate / "vectors.bin"
-        tests = {} if fresh else read_pack(dest)
-        new = 0
-        for f in files:
-            for name, digests in entries(f.read_bytes()):
-                new += name not in tests or tests[name] != digests
-                tests[name] = digests
-        tests = without_pending(krate, tests)
-        write_pack(dest, tests)
-        for f in files:
-            f.unlink()
-        print(f"{krate}: {len(files)} tests recorded, {new} changed or new, {len(tests)} in {dest.relative_to(ROOT)}")
-
-
 def stats(crates: list) -> None:
     paths = [ROOT / "crates" / c / "vectors.bin" for c in crates] or sorted(
         (ROOT / "crates").glob("*/vectors.bin")
@@ -128,13 +86,6 @@ def stats(crates: list) -> None:
         total += p.stat().st_size if p.exists() else 0
         print(f"{p.parent.name:28} {len(t):6} tests {n:9} outcomes {p.stat().st_size if p.exists() else 0:10} bytes")
     print(f"total {total} bytes")
-
-
-PENDING_HEADER = """\
-# Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
-# need data of the real executable, or do not end on the synthetic image. Replay skips them.
-# Fix the fixture, record the test, then delete its line.
-"""
 
 
 def game_crates() -> list:
@@ -168,43 +119,12 @@ def shard(crates: list, k: int, n: int) -> list:
     return sorted(groups[k - 1])
 
 
-def pending_path(krate: str) -> Path:
-    return ROOT / "crates" / krate / "vectors-pending.txt"
-
-
-def read_pending(krate: str) -> list:
-    p = pending_path(krate)
-    if not p.exists():
-        return []
-    return [l.strip() for l in p.read_text().splitlines() if l.strip() and not l.startswith("#")]
-
-
-def without_pending(krate: str, tests: dict) -> dict:
-    """`tests` but the crate's pending ones: replay skips those, so their outcomes are never
-    checked and would only go stale."""
-    pending = set(read_pending(krate))
-    return {t: d for t, d in tests.items() if t not in pending}
-
-
-def write_pending(krate: str, tests: set) -> None:
-    p = pending_path(krate)
-    if not tests:
-        p.unlink(missing_ok=True)
-    else:
-        p.write_text(PENDING_HEADER + "".join(f"{t}\n" for t in sorted(tests)))
-    dest = ROOT / "crates" / krate / "vectors.bin"
-    if dest.exists():
-        write_pack(dest, without_pending(krate, read_pack(dest)))
-
-
-def build(crates: list, oracle: bool) -> dict:
+def build(crates: list) -> dict:
     """Build the crates' lib test binaries; {crate: executable}."""
     cmd = ["cargo", "test", "--locked", "--profile", "game", "--lib", "--no-run",
            "--message-format=json-render-diagnostics"]
     for c in crates:
         cmd += ["-p", c]
-    if oracle:
-        cmd += ["--features", ",".join(f"{c}/ee-reference" for c in crates if c != "ssx3-game-base")]
     out = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, text=True)
     if out.returncode != 0:
         sys.exit("the test build failed")
@@ -219,22 +139,18 @@ def build(crates: list, oracle: bool) -> dict:
     return exes
 
 
-def run_one(exe: str, name: str, cwd: Path, envs: list, timeout: int):
-    """One test in its own process (no other test shares its globals), once per environment in
-    `envs` while it passes; (status, output, seconds)."""
-    out = ""
+def run_one(exe: str, name: str, cwd: Path, env: dict, timeout: int):
+    """One test in its own process (no other test shares its globals); (status, output,
+    seconds)."""
     t0 = time.monotonic()
-    for env in envs:
-        try:
-            p = subprocess.run([exe, "--exact", name, "--test-threads=1"], cwd=cwd, env=env,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
-        except subprocess.TimeoutExpired as e:
-            out = (e.stdout or b"").decode(errors="replace")
-            return f"stopped after {timeout} s", out, time.monotonic() - t0
-        out = p.stdout.decode(errors="replace")
-        if p.returncode != 0:
-            return "FAILED", out, time.monotonic() - t0
-    return "ok", out, time.monotonic() - t0
+    try:
+        p = subprocess.run([exe, "--exact", name, "--test-threads=1"], cwd=cwd, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b"").decode(errors="replace")
+        return f"stopped after {timeout} s", out, time.monotonic() - t0
+    out = p.stdout.decode(errors="replace")
+    return ("ok" if p.returncode == 0 else "FAILED"), out, time.monotonic() - t0
 
 
 def list_tests(exe: str, cwd: Path, env: dict) -> list:
@@ -243,39 +159,27 @@ def list_tests(exe: str, cwd: Path, env: dict) -> list:
     return [l[: -len(": test")] for l in listed.splitlines() if l.endswith(": test")]
 
 
-def run(crates: list, logs: Path, timeout: int, update: bool, oracle: bool,
-        pending_only: bool = False) -> None:
-    """Every test of `crates` (but the pending ones; only those with `pending_only`), each in
-    its own process, all in one pool: the slow tests named in `SLOW` first, then crate by
-    crate."""
+def run(crates: list, logs: Path, timeout: int, prune: bool) -> None:
+    """Every test of `crates`, each in its own process, all in one pool: the slow tests named in
+    `SLOW` first, then crate by crate."""
     crates = crates or game_crates()
     logs.mkdir(parents=True, exist_ok=True)
-    exes = build(crates, oracle)
+    exes = build(crates)
     slow = read_slow()
-    plan = []  # (crate, test, cwd, envs)
-    skips = {}
+    plan = []  # (crate, test, cwd, env)
+    listed_by = {}
     for krate in crates:
         if krate not in exes:
             sys.exit(f"{krate}: no lib test binary was built")
         cwd = ROOT / "crates" / krate
         env = dict(os.environ, CARGO_MANIFEST_DIR=str(cwd))
-        env.pop("SSX3_VECTORS", None)
-        # Record: live against the oracle first, then (if that passes) the typed side alone,
-        # recording what a replay will check.
-        envs = ([dict(env, SSX3_DIFF_STRICT="args"), dict(env, SSX3_VECTORS="record")]
-                if oracle else [env])
-        skips[krate] = read_pending(krate)
-        skip = set(skips[krate])
-        listed = list_tests(exes[krate], cwd, env)
-        if pending_only:
-            plan += [(krate, t, cwd, envs) for t in listed if t in skip]
-        else:
-            plan += [(krate, t, cwd, envs) for t in listed if t not in skip]
+        listed_by[krate] = list_tests(exes[krate], cwd, env)
+        plan += [(krate, t, cwd, env) for t in listed_by[krate]]
     plan.sort(key=lambda j: -slow.get(f"{j[0]} {j[1]}", 0))
     results = {}
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        jobs = {pool.submit(run_one, exes[k], t, cwd, envs, timeout): (k, t)
-                for k, t, cwd, envs in plan}
+        jobs = {pool.submit(run_one, exes[k], t, cwd, env, timeout): (k, t)
+                for k, t, cwd, env in plan}
         for job in concurrent.futures.as_completed(jobs):
             results[jobs[job]] = job.result()
     bad = 0
@@ -283,19 +187,20 @@ def run(crates: list, logs: Path, timeout: int, update: bool, oracle: bool,
         mine = {t: r for (k, t), r in results.items() if k == krate}
         failed = {t: f"{st}\n{out}" for t, (st, out, _) in mine.items() if st != "ok"}
         with open(logs / f"{krate}.log", "w") as f:
-            f.write(f"{len(mine)} run, {len(skips[krate])} pending skipped, {len(failed)} failed\n")
+            f.write(f"{len(mine)} run, {len(failed)} failed\n")
             for name in sorted(failed):
                 f.write(f"\n==== {name}: {failed[name]}\n")
-        print(f"{krate}: {len(mine)} run, {len(skips[krate])} pending skipped, "
-              f"{len(failed)} failed", flush=True)
+        print(f"{krate}: {len(mine)} run, {len(failed)} failed", flush=True)
         for t in sorted(failed):
             print(f"  FAILED {t}")
-            if not update:
-                print("    " + failed[t].strip()[-3000:].replace("\n", "\n    "))
-        if update and pending_only:
-            write_pending(krate, set(skips[krate]) - (set(mine) - set(failed)))
-        elif update:
-            write_pending(krate, set(skips[krate]) | set(failed))
+            print("    " + failed[t].strip()[-3000:].replace("\n", "\n    "))
+        dest = ROOT / "crates" / krate / "vectors.bin"
+        recorded = read_pack(dest)
+        orphans = sorted(set(recorded) - set(listed_by[krate]))
+        for t in orphans:
+            print(f"  recorded but gone: {t}")
+        if prune and orphans:
+            write_pack(dest, {t: d for t, d in recorded.items() if t not in orphans})
         bad += len(failed)
     times = sorted(((r[2], k, t) for (k, t), r in results.items()), reverse=True)
     with open(logs / "durations.tsv", "w") as f:
@@ -303,7 +208,7 @@ def run(crates: list, logs: Path, timeout: int, update: bool, oracle: bool,
     print(f"slowest of {len(times)} tests ({sum(s for s, _, _ in times):.0f} s in all):")
     for s, k, t in times[:15]:
         print(f"  {s:7.1f} s  {k} {t}")
-    if bad and not update:
+    if bad:
         sys.exit(f"{bad} tests failed (logs in {logs})")
 
 
@@ -322,7 +227,7 @@ def read_slow() -> dict:
 
 def main() -> None:
     args = sys.argv[1:]
-    if not args or args[0] not in ("pack", "stats", "replay", "record"):
+    if not args or args[0] not in ("stats", "replay"):
         sys.exit(__doc__)
     rest = []
     opts = {}
@@ -334,19 +239,13 @@ def main() -> None:
             opts[a] = True
         else:
             rest.append(a)
-    if args[0] == "pack":
-        pack(rest, "--fresh" in opts)
-    elif args[0] in ("replay", "record"):
-        oracle = args[0] == "record"
+    if args[0] == "replay":
         if "--shard" in opts:
             k, n = map(int, opts["--shard"].split("/"))
             rest = shard(rest or game_crates(), k, n)
             print(f"shard {k}/{n}: {' '.join(rest)}", flush=True)
-        logs = Path(opts.get("--logs", ROOT / "target" / f"vectors-{args[0]}-logs"))
-        if "--pending" in opts and not oracle:
-            sys.exit("--pending records: use it with `record`")
-        run(rest, logs, int(opts.get("--timeout", 600)), "--update-pending" in opts, oracle,
-            "--pending" in opts)
+        logs = Path(opts.get("--logs", ROOT / "target" / "vectors-replay-logs"))
+        run(rest, logs, int(opts.get("--timeout", 600)), "--prune" in opts)
     else:
         stats(rest)
 
