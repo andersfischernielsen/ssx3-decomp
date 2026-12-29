@@ -322,15 +322,13 @@ const STRLEN: u32 = 0x0041_6810;
 const DESTROY_POLLS: u32 = 0x10_0000;
 
 /// The second half of the EA timer: the tick of the last `EATimer_GetDelta`, the deadline, the
-/// hblank count per tick-rate measurement, the cached tick rate and the timer interrupt's
-/// handler id; timer 1's mode register and its INTC cause.
+/// hblank count per tick-rate measurement, the cached tick rate and the "tick installed" mark
+/// (`hTimerId`, which `EATimer_Init` sets nonzero).
 const TIMER_DELTA_AT: u32 = 0x0045_0dec;
 const TIMER_DEADLINE: u32 = 0x0045_0de8;
 const TIMER_HBLANK_RATE: u32 = 0x0045_0da0;
 const TIMER_TICK_RATE: u32 = 0x0045_0dc8;
 const TIMER_HANDLER_ID: u32 = 0x0045_0ddc;
-const T1_MODE: u32 = 0x1000_0810;
-const INTC_TIMER1: u32 = 10;
 
 /// Register-level callees of the timer, thread and debug functions.
 const EA_TIMER_GET_TICKS: u32 = 0x003e_4e98;
@@ -1450,16 +1448,14 @@ fn wait_round(c: &mut Cpu, rounds: &mut u32, what: &str) -> Result<(), Unwound> 
     Ok(())
 }
 
-/// `void EATimer_Shutdown()` (0x3e4d68): when the timer interrupt is installed, stop timer 1
-/// (mode 0), disable INTC 10, remove the handler and forget its id.
+/// `void EATimer_Shutdown()` (0x3e4d68): when the library tick is installed, stop it (the
+/// machine's periodic call, `Hooks::tick_timer(None)`, in place of timer 1's mode, INTC 10 and
+/// the kernel handler) and clear the mark.
 pub fn timer_shutdown(c: &mut Cpu) {
-    let id = rw(c, TIMER_HANDLER_ID);
-    if id == 0 {
+    if rw(c, TIMER_HANDLER_ID) == 0 {
         return;
     }
-    ww(c, T1_MODE, 0);
-    (c.hooks.irq_enable)(c, false, INTC_TIMER1, false);
-    (c.hooks.remove_handler)(c, false, id as i32);
+    (c.hooks.tick_timer)(c, None);
     ww(c, TIMER_HANDLER_ID, 0);
 }
 
@@ -4135,25 +4131,89 @@ mod tests {
         c.g[[A0, A1, A2, A3][i]][0] = sx(v);
     }
 
-    // EATimer_Shutdown: the interrupt installed (stop timer 1, INTC 10 off, handler removed,
-    // id cleared) or not (nothing). The kernel calls are the hook calls.
+    thread_local! {
+        /// The seed being set up, and the `tick_timer` calls made, by seed.
+        static TICK_SEED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        static TICK_CALLS: std::cell::RefCell<Vec<(u32, Option<ssx3_ee_rt::TickTimer>)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The test's `tick_timer` hook: logs the request under the seed being run.
+    fn rec_tick_timer(_: &mut Cpu, t: Option<ssx3_ee_rt::TickTimer>) {
+        let seed = TICK_SEED.with(|s| s.get());
+        TICK_CALLS.with(|l| l.borrow_mut().push((seed, t)));
+    }
+
+    /// Nonzero: the old `EATimer_Shutdown`'s guarded `DisableIntc(10)` (0x424880) and its
+    /// `RemoveIntcHandler(10, id)` (0x423aa0) answer 0 and record nothing (their ports would record
+    /// the `irq_enable`/`remove_handler` hook calls): the typed side stops the machine's tick
+    /// (`Hooks::tick_timer(None)`) instead.
+    const TIMER_KERNEL_OFF: u32 = GATE + 0x20;
+
+    /// The two instances must differ in code: `fakes::hook` hooks each fake function once by
+    /// its address, and identical instances can be merged into one function (one address), so
+    /// the second slot would never be hooked. Their answers differ (the old body uses neither):
+    /// the guarded `DisableIntc` reports a change (1), `RemoveIntcHandler` no handler left (0).
+    fn timer_kernel_fake<const A: u32>(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC || c.bus.read32(TIMER_KERNEL_OFF) == 0 {
+            return fakes::fall_back(c, fakes::prev_cell(timer_kernel_fake::<A>), nothing_behind);
+        }
+        let ra = c.g[RA][0] as u32;
+        c.g[V0][0] = u64::from(A == 0x0042_4880);
+        c.pc = ra;
+    }
+
+    fn hook_timer_kernel() {
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00424880),
+            timer_kernel_fake::<0x0042_4880>,
+            fakes::prev_cell(timer_kernel_fake::<0x0042_4880>),
+        );
+        fakes::hook(
+            addr_of_mut!(ssx3_ee::s15::OVERRIDE_00423AA0),
+            timer_kernel_fake::<0x0042_3aa0>,
+            fakes::prev_cell(timer_kernel_fake::<0x0042_3aa0>),
+        );
+        assert_ne!(
+            timer_kernel_fake::<0x0042_4880> as fn(&mut Cpu) as usize,
+            timer_kernel_fake::<0x0042_3aa0> as fn(&mut Cpu) as usize,
+            "the two timer kernel fakes were merged into one function"
+        );
+    }
+
+    // EATimer_Shutdown: the tick installed (stopped, mark cleared) or not (nothing). Not compared
+    // any more: the old body's `T1_MODE = 0` (a register outside RAM), `DisableIntc(10)` and
+    // `RemoveIntcHandler` (the kernel handler is gone: [`TIMER_KERNEL_OFF`]); the typed side's
+    // `tick_timer(None)` is checked after the run, once per seed with the mark set.
     #[test]
     fn timer_shutdown_matches() {
+        const SEEDS: u32 = 12;
+        let installed = |seed: u32| seed % 3 != 0;
+        TICK_CALLS.with(|l| l.borrow_mut().clear());
         fakes::boundary_mapped(
             ssx3_ee::s14::f_003e4d68__generated,
             adapt_timer_shutdown,
-            12,
+            SEEDS,
             &|c, seed| {
                 let mut r = base(c, seed, 0x003e_4d68);
+                hook_timer_kernel();
+                c.bus.write32(TIMER_KERNEL_OFF, 1);
+                TICK_SEED.with(|s| s.set(seed));
+                c.hooks.tick_timer = rec_tick_timer;
                 put(
                     c,
                     TIMER_HANDLER_ID,
-                    if seed % 3 == 0 { 0 } else { r.next_u32() | 1 },
+                    if installed(seed) { r.next_u32() | 1 } else { 0 },
                 );
             },
             fakes::kernel_map,
             &[],
         );
+        let want: Vec<_> = (0..crate::difftest::seed_count(SEEDS))
+            .filter(|&s| installed(s))
+            .map(|s| (s, None))
+            .collect();
+        assert_eq!(TICK_CALLS.with(|l| l.take()), want);
     }
 
     // EATimer_GetDelta: the tick count before and after, a counter that wrapped.

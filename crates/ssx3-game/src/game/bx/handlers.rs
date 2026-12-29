@@ -75,37 +75,13 @@ fn vu1_intc(_c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
     1
 }
 
-/// `EATimer_Rcnt1Handler` (0x3e4db8, `tmrint`): the library tick. Move the timer 1 compare
-/// on by one period from where the count stands, restart the count, acknowledge the
-/// interrupt, count the tick and run the eight timer routines that are set, flagging that a
-/// timer routine is running while each does.
+/// `EATimer_Rcnt1Handler` (0x3e4db8, `tmrint`): the library tick, which the machine calls every
+/// period `EATimer_Init` asked for (`Hooks::tick_timer`, cause 10 as timer 1's compare interrupt
+/// was): count the tick and run the eight timer routines that are set
+/// (`ssx3_game_misc::misc_5::ea_timer_tick`). Timer 1 has no part in it any more, so its compare,
+/// count and mode registers are not written.
 fn ea_timer_tick(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
-    use crate::game::misc::{
-        EATIMER_CALLBACKS, EATIMER_IN_CALLBACK, EATIMER_PERIOD, EATIMER_TICKS, EATIMER_TICKS2,
-        T1_COMP, T1_COUNT, T1_MODE, T1_MODE_EQUF,
-    };
-    let period = c.lhu(EATIMER_PERIOD) as u32;
-    let compare = c.lw(T1_COMP) as u32;
-    let count = c.lw(T1_COUNT) as u32;
-    c.sw(
-        T1_COMP,
-        period.wrapping_add(compare).wrapping_sub(count) as i32 as i64 as u64,
-    );
-    c.sw(T1_COUNT, 0);
-    let mode = c.lw(T1_MODE) | T1_MODE_EQUF;
-    c.sw(T1_MODE, mode);
-    for t in [EATIMER_TICKS, EATIMER_TICKS2] {
-        let n = c.lw(t) as u32;
-        c.sw(t, n.wrapping_add(1) as u64);
-    }
-    for i in 0..8 {
-        let routine = c.lw(EATIMER_CALLBACKS + 4 * i) as u32;
-        if routine != 0 {
-            c.sw(EATIMER_IN_CALLBACK, 1);
-            let _ = gcall(c, routine, []);
-            c.sw(EATIMER_IN_CALLBACK, 0);
-        }
-    }
+    let _ = ssx3_game_misc::misc_5::ea_timer_tick(c);
     0
 }
 
@@ -167,6 +143,10 @@ pub const HANDLERS: &[(u32, Handler)] = &[
     (0x0042_6230, sif_cmd_intr),
     (0x0040_8fb0, ssx3_game_sys::mpeg::ipu_to_dma_handler), // libmpeg_IpuToDmaHandler
     (
+        ssx3_game_sys::usbkb::ON_VBLANK, // libusbkb_onVblank (0x40cf88)
+        ssx3_game_sys::usbkb::on_vblank,
+    ),
+    (
         0x003c_1578, // SND_SifCmdHandler (`ssx3_ps2::snd_native::USER_CMD1_HANDLER`)
         crate::game::lib::sndlink::snd_user_cmd,
     ),
@@ -193,15 +173,21 @@ mod tests {
         assert_eq!(c.lw(0x0050_5a58) as u32, 10);
     }
 
+    /// The tick counts both counters (`TIMER_ticks`, `libticks`); with no timer routine set it
+    /// calls nothing and leaves the routine-running flag alone.
     #[test]
-    fn ea_timer_tick_counts_and_restarts_the_count() {
-        use crate::game::misc::{EATIMER_TICKS, EATIMER_TICKS2};
+    fn ea_timer_tick_counts() {
+        const TICKS: u32 = 0x0045_0dcc;
+        const TICKS2: u32 = 0x0045_0dd0;
+        const IN_ROUTINE: u32 = 0x0045_0de4;
         let mut c = fresh();
-        c.sw(EATIMER_TICKS, 7);
-        c.sw(EATIMER_TICKS2, 70);
+        c.sw(TICKS, 7);
+        c.sw(TICKS2, 0xffff_ffff);
+        c.sw(IN_ROUTINE, 0x55);
         assert_eq!(ea_timer_tick(&mut c, 10, 0), 0);
-        assert_eq!(c.lw(EATIMER_TICKS) as u32, 8);
-        assert_eq!(c.lw(EATIMER_TICKS2) as u32, 71);
+        assert_eq!(c.lw(TICKS) as u32, 8);
+        assert_eq!(c.lw(TICKS2) as u32, 0);
+        assert_eq!(c.lw(IN_ROUTINE) as u32, 0x55);
     }
 
     #[test]

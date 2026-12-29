@@ -1,4 +1,4 @@
-//! `src/misc.cpp`: the EATimer addresses and fixtures of the camera and rider code. The one entry
+//! `src/misc.cpp`: fixtures of the camera and rider code. The one entry
 //! left, `f_003A39DC` (0x3a39dc), is a jump-table fragment of `UIVector_SetAnimParams` (0x3a3808),
 //! which is installed typed; it halts (`fragment_unreachable`, `docs/porting/fragments.tsv`).
 
@@ -30,28 +30,6 @@ use ssx3_ee_rt::vu0::Z;
 
 /// Replacements in this unit: (address, function, name). The entry is a fragment.
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(0x003a_39dc, fragment_unreachable, "f_003A39DC")];
-
-/// EE timer 1 registers.
-pub(crate) const T1_COUNT: u32 = 0x1000_0800;
-
-pub(crate) const T1_MODE: u32 = 0x1000_0810;
-
-pub(crate) const T1_COMP: u32 = 0x1000_0820;
-
-/// T1_MODE: clear the compare interrupt flag (write 1).
-pub(crate) const T1_MODE_EQUF: u64 = 0x400;
-
-/// EATimer state: the 8 tick callbacks, tick counters, period (halfword)
-/// and the "in callback" flag.
-pub(crate) const EATIMER_CALLBACKS: u32 = 0x0045_0da8;
-
-pub(crate) const EATIMER_TICKS: u32 = 0x0045_0dcc;
-
-pub(crate) const EATIMER_TICKS2: u32 = 0x0045_0dd0;
-
-pub(crate) const EATIMER_PERIOD: u32 = 0x0045_0de0;
-
-pub(crate) const EATIMER_IN_CALLBACK: u32 = 0x0045_0de4;
 
 #[cfg(test)]
 pub(crate) mod impact {
@@ -164,7 +142,7 @@ pub(crate) fn bow_lit(c: &mut Cpu, neg_off: u32) -> FpuF32 {
 /// (`vf6.x = 1`, `ACC = x + y`, `+ z`, `+ w`).
 #[cfg(test)]
 pub(crate) fn bow_dot4(c: &mut Cpu, a: u8, b: u8) {
-    let v = c.vu0();
+    let mut v = c.vu0();
     v.add(0b1000, 6, 0, Src::Bc(0, W));
     v.mul(0b1111, 4, a, Src::Vec(b));
     v.adda(0b1000, 4, Src::Bc(4, Y));
@@ -176,9 +154,11 @@ pub(crate) fn bow_dot4(c: &mut Cpu, a: u8, b: u8) {
 #[cfg(test)]
 pub(crate) fn bow_length3(c: &mut Cpu, reg: usize) {
     bow_dot4(c, 3, 3);
-    let v = c.vu0();
-    v.sqrt(4, 0);
-    v.waitq();
+    {
+        let mut v = c.vu0();
+        v.sqrt(4, 0);
+        v.waitq();
+    }
     c.cfc2(reg, 22);
 }
 
