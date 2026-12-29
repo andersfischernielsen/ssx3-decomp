@@ -7,12 +7,14 @@ changes them, and it changes nothing else.
 
 ## Where things are
 
-- **Slots.** One `static mut OVERRIDE_X: fn(&mut Cpu)` per function in `ssx3_ee::sNN`, written
-  by `crates/ssx3-ee/build.rs` from `generated/ee-symbols.tsv` (13,306 functions, 380 with
-  resume entries). Each `f_X` wrapper runs `prof::enter`, the census, then the slot.
-  `ssx3_game::install()` fills the slots at boot from every area crate's `TYPED` list.
-- **Function table.** `ssx3_ee::FUNCTIONS` (`[start, end)`), registered into
-  `ssx3-ee-rt/src/funcs.rs`. Every call between ports goes through it: `gcall` (about
+- **Slots.** An indexed table in `ssx3-ee-rt/src/funcs.rs` (`set_port`, `port`), one slot per
+  function of `generated/ee-symbols.tsv` (13,306 functions), compiled in; an empty slot panics
+  with "no port". The table's entry of a function runs `prof::enter`, the census, then the slot
+  of the function `call_indirect` entered (`Cpu::entered`). `ssx3_game::install()` fills the
+  slots at boot from every area crate's `TYPED` list. (Before stage 3: one `static mut
+  OVERRIDE_X` and one `f_X` wrapper per function in the generated `ssx3-ee` skeleton.)
+- **Function table.** `funcs::game_functions()` (`[start, end)`, `ports::ranges()`), registered
+  into `ssx3-ee-rt/src/funcs.rs`. Every call between ports goes through it: `gcall` (about
   10,400 production sites, 9,800 with a constant target), `call_ptr` (795), the vcalls (521).
 - **Code that re-hooks slots at run time.** About 44 production sites: plugins
   (`hookable.txt`), `career_guard`, `event_boot`, `capture`, `native_files`, `debug`,
@@ -47,7 +49,11 @@ changes them, and it changes nothing else.
 3. **Delete `ssx3-ee`.** The ranges move to a data file in `ssx3-ee-rt`, and the slots become
    an indexed table whose default panics with "no port". `ports::call` keeps the skeleton's
    semantics (`prof::enter`, the census, the slot), so the digests are unchanged. `generated/ee`,
-   the crate, the `ee-threads` features and the `ssx3_ee` aliases go.
+   the crate, the `ee-threads` features and the `ssx3_ee` aliases go. **Done.** The symbol list
+   stays in `generated/ee-symbols.tsv` (the porting tools read it) and the runtime compiles it
+   in. A test that named a generated body now names `fakes::deleted_body`, which panics as the
+   skeleton's bodies did: every use marks a branch no replay takes, left to delete with the
+   macro tokens that still spell slot and body names (`s01 OVERRIDE_X f_X__generated`).
 4. **Re-key, then direct calls.** (a) A replay that checks the current digest also writes a
    second one over `(start, the declared arguments, the result)`, with no unused lanes, from a
    `signatures.tsv` derived from the adapters. The run that matches the old digest certifies the

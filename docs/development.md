@@ -33,8 +33,8 @@ one tree raced, duplicated writers and pushed without a green suite.
 
 Every one of the game's EE functions has a hand-written port, and the translated EE code
 (`generated/ee`) is deleted (tag `oracle-final` is the last tree with it;
-`plans/delete-oracle.md`). `crates/ssx3-ee` still holds the function table and the slots, with
-bodies that panic, until stage 3 of that plan. `python3 tools/prod_generated.py --check` (CI) fails
+`plans/delete-oracle.md`). The runtime holds the function table and the port slots
+(`ssx3-ee-rt/src/funcs.rs`, from `generated/ee-symbols.tsv`); an empty slot panics with "no port". `python3 tools/prod_generated.py --check` (CI) fails
 if production code uses a generated body, and the test `every_function_has_a_port` fails if a
 function has no registered port. The differential tests check recorded outcomes
 (`porting/oracle-vectors.md`).

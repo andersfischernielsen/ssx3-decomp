@@ -124,7 +124,8 @@ left of the oracle. The override machinery (`install()`, `f_X` slots) goes next.
    that needs a new case is checked against the recorded behaviour, the events, the scenarios
    and the replay gate instead.
 3. ✅ Record the vectors, switch the tests to them, delete `generated/ee` and the
-   `ee-reference` features (tag `oracle-final`). The `ssx3-ee` skeleton goes in step 4.
+   `ee-reference` features (tag `oracle-final`), then the `ssx3-ee` skeleton: the runtime
+   holds the function table and the slots (`delete-oracle.md`, stage 3).
 4. Remove the slot machinery: ports call each other directly (typed signatures),
    `call_ptr`/`Callee` and the function table go.
 5. Delete the PS2 machine layer the generated code needed (`Cpu` register file, guest RAM as

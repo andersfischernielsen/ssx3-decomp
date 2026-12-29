@@ -684,7 +684,7 @@ outcome came about; the harness no longer has that side.
 - **Orchestrator: the replay base.** Compare a cluster's replay with the replay of its own parent
   (the branch it sits on), not with an older gate file; bisect with `SSX3_SKIP_TYPED` on the exact
   addresses (`a-a+4`), since a wide range also drops functions whose old bodies are pruned (the
-  run panics in the skeleton build). Padding bytes of records built from stack temporaries,
+  run panics with "no port"). Padding bytes of records built from stack temporaries,
   job-stack residue and the cycle-dependent word at 0xe7cb84 change with typed code by design.
 - **Orchestrator: after a prune.** Use `native_batch/cleanup_warnings.py` (dry run, then `--write`)
   on `cargo check --tests` logs until clean, then `gate_lib_only.py` on a `--lib` log. Never strip
