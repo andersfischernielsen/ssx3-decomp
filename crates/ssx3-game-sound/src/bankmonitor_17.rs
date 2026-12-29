@@ -281,9 +281,10 @@ const NODE_LEAD_MS: u32 = 10;
 /// there, after the master track has finished its node if there is a master. Returns the event it
 /// adds to the maps, or 0 if there is no such node or track.
 pub fn path_post_node_events(c: &mut Cpu, node: u64) -> R<u64> {
-    // The event and the queue header: `PATH_QueueAppend` and `PATHI_copyevent` get their
-    // addresses.
-    lend(c, 2 * EVENT_SIZE, |c, event| {
+    // The event, the queue header and the queue's first two slots, as in the game's frame:
+    // `PATH_QueueAppend` and `PATHI_copyevent` get their addresses, and the append writes each
+    // event into the slot after the header.
+    lend(c, 4 * EVENT_SIZE, |c, event| {
         let queue = event.wrapping_add(EVENT_SIZE);
         let map = rd32(c, PATH_CURRENT_MAP);
         let index_table = rd32(c, map.wrapping_add(MAP_INDEX_TABLE));
