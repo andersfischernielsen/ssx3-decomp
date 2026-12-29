@@ -41,6 +41,16 @@ The usual causes and their fixes:
   tests for the pattern) instead of relying on image words.
 - **A test of a port that no longer exists or duplicates another test**: do not delete it;
   report it.
+- **A test that passes beside the oracle but fails a replay** (the lists cut from replay logs:
+  "generated EE code is not present", "no recorded outcomes", or "the typed outcome changed"
+  between record and replay): the test runs generated code outside the harness, or its digest
+  depends on the old side. Give it a replay path the way the recorded tests of its file do: in
+  live mode compare old and typed as before; when `difftest::vectors::replay()` is true, run
+  only the typed side and fold what it does (result, RAM it writes, calls) into a `Digest` for
+  `check_outcome`. A fake that falls back to a callee runs the callee's port
+  (`fall_back(c, prev_cell(fake), ..)`, `ee::get_override(addr)`), never `..__generated`. Checks
+  of what only the old side fills (coverage sets, masks) run only live. Values that hold stack
+  addresses go through `vectors::value_or_stack`. Read `docs/porting/oracle-vectors.md` first.
 
 Rules that keep the outcomes recordable (CI replays on Linux x86_64): no host libm
 (`difftest::Portable`), no host NaN stored raw (`difftest::canon`), no `f32::min`/`max` on
