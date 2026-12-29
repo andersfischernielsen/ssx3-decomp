@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use crate::cpu::{Cpu, UNWIND, sx};
+use ssx3_ee_rt::Firmware;
 use ssx3_ee_rt::exec::Regs;
 
 /// Fake return address for nested handler calls; never translated code.
@@ -48,6 +49,10 @@ pub struct Kernel {
     /// The stacks the started jobs run on: (top, size), the size a bound (the jobs' stacks are
     /// at most 0x10000 bytes) for the state log.
     pub job_stacks: Vec<(u32, u32)>,
+    /// The ids of the jobs still running, as of the last poll and the starts since.
+    live_jobs: Vec<i32>,
+    /// Jobs ended by [`end_job_hook`], dropped at the next poll boundary.
+    ended_jobs: Vec<i32>,
     pub in_handler: bool,
     pub vsync_flag: u32,
     pub vsync_data: u32,
@@ -62,6 +67,8 @@ pub struct Kernel {
     pub trace_threads: bool,
     pub halted: Option<String>,
     pub syscall_counts: BTreeMap<u32, u64>,
+    /// Interrupt handler runs per (DMAC?, cause, handler address).
+    pub handler_counts: BTreeMap<(bool, u32, u32), u64>,
     /// Sound driver replies (`opt`, `kind`) waiting for interrupts to be enabled: the user
     /// command 1 handler runs on them (see `snd_native::reply`).
     pub user_cmds: std::collections::VecDeque<(u32, u32)>,
@@ -82,6 +89,8 @@ impl Kernel {
             next_handler: 1,
             next_job: 0,
             job_stacks: Vec::new(),
+            live_jobs: Vec::new(),
+            ended_jobs: Vec::new(),
             in_handler: false,
             vsync_flag: 0,
             vsync_data: 0,
@@ -95,6 +104,7 @@ impl Kernel {
             trace_threads: ssx3_core::config::var("SSX3_TRACE_THREADS").is_some(),
             halted: None,
             syscall_counts: BTreeMap::new(),
+            handler_counts: BTreeMap::new(),
             user_cmds: std::collections::VecDeque::new(),
         }
     }
@@ -158,6 +168,7 @@ fn spawn(c: &mut Cpu, id: i32, job: JobFn) {
 /// registers `boot` set.
 pub fn start_main_job(c: &mut Cpu, job: JobFn) {
     spawn(c, 1, job);
+    m!(c).kernel.live_jobs.push(1);
 }
 
 /// `Hooks::thread_id`: the job being polled.
@@ -252,8 +263,35 @@ pub fn start_job_hook(c: &mut Cpu, entry: u32, arg: u32, gp: u32, sp: u32) -> i3
     c.g[31][0] = sx(THREAD_EXIT);
     c.pc = entry;
     spawn(c, id, job);
+    m!(c).kernel.live_jobs.push(id);
     host.load(c);
     id
+}
+
+/// `Hooks::end_job`: end job `id` unfinished (`EAThread_Destroy`, `EAThread_Exit`).
+pub fn end_job_hook(c: &mut Cpu, id: i32) -> bool {
+    let k = &mut m!(c).kernel;
+    let alive = k.live_jobs.contains(&id) && !k.ended_jobs.contains(&id);
+    if alive {
+        k.ended_jobs.push(id);
+    }
+    drop_ended(c);
+    alive
+}
+
+/// `Hooks::job_alive`.
+pub fn job_alive_hook(c: &mut Cpu, id: i32) -> bool {
+    let k = &m!(c).kernel;
+    k.live_jobs.contains(&id) && !k.ended_jobs.contains(&id)
+}
+
+/// Drop the ended jobs that are not being polled (the job being polled goes when its poll
+/// returns: [`poll_jobs`]).
+fn drop_ended(c: &mut Cpu) {
+    let ended = std::mem::take(&mut m!(c).kernel.ended_jobs);
+    let current = m!(c).kernel.current;
+    m!(c).jobs.end_where(|t| t != current && ended.contains(&t));
+    m!(c).kernel.ended_jobs = ended;
 }
 
 /// Poll the jobs once each, in spawn order; the one being polled is [`Kernel::current`].
@@ -267,6 +305,9 @@ fn poll_jobs(c: &mut Cpu) {
         m!(c).kernel.current = if entering { id } else { 0 };
     });
     jobs.absorb(&mut m!(c).jobs);
+    let ended = std::mem::take(&mut m!(c).kernel.ended_jobs);
+    jobs.end_where(|t| ended.contains(&t));
+    m!(c).kernel.live_jobs = jobs.tags().collect();
     m!(c).jobs = jobs;
 }
 
@@ -377,6 +418,11 @@ pub fn service(c: &mut Cpu) {
                     .copied()
                     .collect();
                 for h in hs {
+                    *m!(c)
+                        .kernel
+                        .handler_counts
+                        .entry((true, chn, h.address))
+                        .or_default() += 1;
                     if (run_handler_with_gp(c, h.address, chn, h.arg, h.gp) as i32) < 0 {
                         break;
                     }
@@ -395,6 +441,11 @@ pub fn service(c: &mut Cpu) {
                     .copied()
                     .collect();
                 for h in hs {
+                    *m!(c)
+                        .kernel
+                        .handler_counts
+                        .entry((false, cause, h.address))
+                        .or_default() += 1;
                     if (run_handler_with_gp(c, h.address, cause, h.arg, h.gp) as i32) < 0 {
                         break;
                     }
@@ -567,25 +618,58 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             c.now()
         );
     }
+    let raw = c.g[3][0] as u32;
+    let call = Firmware::from_syscall(raw, [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)]);
+    if let Some(call) = call {
+        if let Some(v) = c.firmware(call) {
+            ret(c, v);
+        }
+        return;
+    }
     match n {
         0x01 => ret(c, 0),
-        0x02 => {
-            crate::machine::set_gs_crt(c, arg(c, 0), arg(c, 1), arg(c, 2));
+        // Handlers, interrupt masks, alarms, threads, semaphores, SetSyscall.
+        0x10..=0x1F | 0x20..=0x3A | 0x40..=0x48 | 0x74 | 0xFC..=0xFF => removed(c, n, pc),
+        0x7E => ret(c, 0),
+        0x85 => ret(c, 0),
+        0x4C..=0x4F => ret(c, 0),
+        _ => {
+            eprintln!(
+                "[sys] unhandled syscall {n:#04x} ({}) from {pc:#010x}",
+                syscall_name(n)
+            );
             ret(c, 0)
         }
-        0x04 => {
-            let a0 = arg(c, 0);
-            m!(c).kernel.halted = Some(format!("Exit({})", a0 as i32));
-            c.pc = IDLE | UNWIND;
+    }
+}
+
+/// The hardware and firmware settings ([`Hooks::firmware`](ssx3_ee_rt::Hooks)): what the
+/// game's libkernl stubs ask for, typed. `None` when the call stopped the machine.
+pub fn firmware(c: &mut Cpu, call: Firmware) -> Option<i64> {
+    Some(match call {
+        Firmware::SetGsCrt {
+            interlace,
+            mode,
+            field,
+        } => {
+            crate::machine::set_gs_crt(c, interlace, mode, field);
+            0
         }
-        0x06 | 0x07 => {
-            let path = c.bus.read_cstr(arg(c, 0));
+        Firmware::Exit { code } => {
+            m!(c).kernel.halted = Some(format!("Exit({})", code as i32));
+            c.pc = IDLE | UNWIND;
+            return None;
+        }
+        Firmware::LoadExecPs2 { path } => {
+            let path = c.bus.read_cstr(path);
             m!(c).kernel.halted = Some(format!("LoadExecPS2({path})"));
             c.pc = IDLE | UNWIND;
+            return None;
         }
-        // InitMainThread(gp, stack, size, args, ...): the boot thread's stack and arguments.
-        0x3C => {
-            let (_gp, stack, size, args) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+        // The boot thread's stack and its argc/argv block (argc, argv[16], strings).
+        Firmware::InitMainThread {
+            stack, size, args, ..
+        } => {
             let top = if stack == 0xFFFF_FFFF {
                 crate::bus::RAM_SIZE as u32 - 0x1000
             } else {
@@ -594,7 +678,6 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
             m!(c).kernel.main_stack = top - size;
             m!(c).kernel.main_stack_size = size;
             if args != 0 {
-                // argc/argv block: argc, argv[16], strings.
                 let argc = m!(c).kernel.boot_argc.min(16);
                 let mut payload = args + 4 + 16 * 4;
                 for i in 0..argc {
@@ -609,105 +692,90 @@ pub fn syscall(c: &mut Cpu, pc: u32) {
                 }
                 c.bus.write32(args, argc);
             }
-            ret(c, (top - CONTEXT_RESERVE) as i32 as i64)
+            (top - CONTEXT_RESERVE) as i32 as i64
         }
-        // InitHeap(start, size): the heap ends at the stack when the size is -1.
-        0x3D => {
-            let (start, size) = (arg(c, 0), arg(c, 1));
+        // The heap ends at the stack when the size is -1.
+        Firmware::InitHeap { start, size } => {
             let heap = if size == 0xFFFF_FFFF {
                 m!(c).kernel.main_stack
             } else {
                 start + size
             };
             m!(c).kernel.heap = heap;
-            ret(c, heap as i32 as i64)
+            heap as i32 as i64
         }
-        0x3E => {
-            let h = m!(c).kernel.heap;
-            ret(c, h as i32 as i64)
+        Firmware::EndOfHeap => m!(c).kernel.heap as i32 as i64,
+        Firmware::SetSyscall { index, .. } => {
+            let msg = format!(
+                "SetSyscall({index:#x}): the machine has no syscall table to patch \
+                 (docs/plans/single-loop.md)"
+            );
+            eprintln!("[kernel] {msg}");
+            m!(c).kernel.halted = Some(msg);
+            c.pc = IDLE | UNWIND;
+            return None;
         }
-        // Handlers, interrupt masks, alarms, threads, semaphores, SetSyscall.
-        0x10..=0x1F | 0x20..=0x3A | 0x40..=0x48 | 0x74 | 0xFC..=0xFF => removed(c, n, pc),
-        0x4A => {
-            let v = c.bus.read32(arg(c, 0));
+        Firmware::SetOsdConfigParam { param } => {
+            let v = c.bus.read32(param);
             m!(c).kernel.osd_config = v;
-            ret(c, 0)
+            0
         }
-        0x4B => {
+        Firmware::GetOsdConfigParam { param } => {
             let v = m!(c).kernel.osd_config;
-            c.bus.write32(arg(c, 0), v);
-            ret(c, 0)
+            c.bus.write32(param, v);
+            0
         }
-        // TLB setup and kernel patching done by _InitSys: accept and ignore.
-        0x55..=0x5A | 0x5B | 0x64 | 0x68 | 0x6B => ret(c, 0),
-        0x70 => {
-            let v = m!(c).hw.gs.read_priv(0x1010);
-            ret(c, v as i64)
-        }
-        0x71 => {
+        // TLB setup and the kernel patching `_InitSys` does: accepted and ignored.
+        Firmware::KernelPatch { .. }
+        | Firmware::SifStopDma
+        | Firmware::InitTlb
+        | Firmware::ExecOsd { .. }
+        | Firmware::GetOsdConfigParam2 { .. } => 0,
+        Firmware::GsGetImr => m!(c).hw.gs.read_priv(0x1010) as i64,
+        Firmware::GsPutImr { imr } => {
             let old = m!(c).hw.gs.read_priv(0x1010);
-            let a0 = arg(c, 0);
-            m!(c).hw.gs.write_priv(0x1010, a0 as u64);
-            ret(c, old as i64)
+            m!(c).hw.gs.write_priv(0x1010, imr as u64);
+            old as i64
         }
-        0x73 => {
-            let a0 = arg(c, 0);
-            m!(c).kernel.vsync_flag = a0;
-            let a1 = arg(c, 1);
-            m!(c).kernel.vsync_data = a1;
-            ret(c, 0)
+        Firmware::SetVSyncFlag { flag, data } => {
+            m!(c).kernel.vsync_flag = flag;
+            m!(c).kernel.vsync_data = data;
+            0
         }
-        0x76 => {
-            let r = crate::sif::dma_stat(c, arg(c, 0));
-            ret(c, r as i64)
-        }
-        0x77 => {
-            let r = crate::sif::set_dma(c, arg(c, 0), arg(c, 1));
-            ret(c, r as i64)
-        }
-        0x78 => {
-            if interrupt_variant {
+        Firmware::SifDmaStat { id } => crate::sif::dma_stat(c, id) as i64,
+        Firmware::SifSetDma { transfers, count } => crate::sif::set_dma(c, transfers, count) as i64,
+        Firmware::SifSetDChain { interrupt } => {
+            if interrupt {
                 crate::sif::packet_processed(c);
             }
-            ret(c, 0)
+            0
         }
-        0x79 => {
-            crate::sif::set_reg(c, arg(c, 0), arg(c, 1));
-            ret(c, 0)
+        Firmware::SifSetReg { reg, value } => {
+            crate::sif::set_reg(c, reg, value);
+            0
         }
-        0x7A => {
-            let r = crate::sif::get_reg(c, arg(c, 0));
-            ret(c, r as i32 as i64)
+        Firmware::SifGetReg { reg } => crate::sif::get_reg(c, reg) as i32 as i64,
+        Firmware::Deci2Call { function, .. } => {
+            if (1..=6).contains(&function) {
+                -1
+            } else {
+                0
+            }
         }
-        0x7C => {
-            let f = arg(c, 0);
-            ret(c, if (1..=6).contains(&f) { -1 } else { 0 })
-        }
-        0x7E => ret(c, 0),
-        0x7F => ret(c, crate::bus::RAM_SIZE as i64),
-        // FindAddress(start, end, value): libkernl's _InitSys (0x42c1f0) looks up two
-        // kernel syscall-table entries and loops until `found - 0x20c` (for 0x42c168)
-        // equals `found - 0x168` (for 0x42c130). Answer consistently so both agree on a
-        // fake table base in otherwise unused kernel RAM.
-        0x83 => {
+        Firmware::MemorySize => crate::bus::RAM_SIZE as i64,
+        // libkernl's _InitSys (0x42c1f0) looks up two kernel syscall-table entries and loops
+        // until `found - 0x20c` (for 0x42c168) equals `found - 0x168` (for 0x42c130). Answer
+        // consistently so both agree on a fake table base in otherwise unused kernel RAM.
+        Firmware::FindAddress { value, .. } => {
             const BASE: u32 = 0x8003_0000;
-            let off = match arg(c, 2) {
+            let off = match value {
                 0x0042_c168 => 0x20c,
                 0x0042_c130 => 0x168,
                 _ => 0x100,
             };
-            ret(c, (BASE + off) as i32 as i64)
+            (BASE + off) as i32 as i64
         }
-        0x85 => ret(c, 0),
-        0x4C..=0x4F => ret(c, 0),
-        _ => {
-            eprintln!(
-                "[sys] unhandled syscall {n:#04x} ({}) from {pc:#010x}",
-                syscall_name(n)
-            );
-            ret(c, 0)
-        }
-    }
+    })
 }
 
 #[cfg(test)]

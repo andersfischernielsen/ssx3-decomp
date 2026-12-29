@@ -89,18 +89,12 @@ const REPLY_CONTEXT: u32 = 0x10;
 const REPLY_STATUS_0: u32 = 0xc;
 const REPLY_STATUS_1: u32 = 0x8;
 
-/// USB keyboard report buffer (`0x530000 - 0x6ec0`), its destination pointer (`0x530000 - 0x6f68`)
-/// and the repeat table (`0x530000 - 0x7000`: count at +0, record pointer at +4, records
-/// 0x38 bytes apart from +0x10: state +0, count +4, delay +8, rate +0xc).
+/// USB keyboard report buffer (`0x530000 - 0x6ec0`) and its destination pointer
+/// (`0x530000 - 0x6f68`).
 const USB_KB_REPORT: u32 = 0x0052_9140;
 const USB_KB_REPORT_FLAG: u32 = 0x6;
 const USB_KB_REPORT_DEST_PTR: u32 = 0x0052_9098;
 const USB_KB_COPY_REPORT_HEAD: u32 = 0x0040_cf20;
-const USB_KB_REPEAT_TABLE: u32 = 0x0052_9000;
-const USB_KB_REPEAT_POINTER: u32 = 0x0052_9004;
-const USB_KB_REPEAT_FIRST: u32 = 0x10;
-const USB_KB_REPEAT_STRIDE: u32 = 0x38;
-const USB_KB_REPEAT_HEAD: u32 = 0x0040_cfa8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -398,49 +392,6 @@ pub fn usbkb_copy_report(c: &mut Cpu) -> u32 {
     0
 }
 
-/// `void usbkb_count_repeats(void)` (0x40cf88): for each key-repeat record of the table at
-/// `0x529000` (records 0x38 bytes apart from pointer+0x10: state +0, count +4, delay +8, rate
-/// +0xc), increment the count when delay and rate are positive and the state is 1 or 2. Then
-/// re-enables interrupts and returns 0.
-pub fn usbkb_count_repeats(c: &mut Cpu) -> u32 {
-    if (c.lw(USB_KB_REPEAT_TABLE) as i64) > 0 {
-        let mut rec = (c.lw(USB_KB_REPEAT_POINTER) as u32).wrapping_add(USB_KB_REPEAT_FIRST);
-        let mut index: u32 = 0;
-        loop {
-            let delay = c.lw(rec.wrapping_add(8)) as i64;
-            let mut count_it = delay > 0;
-            if count_it {
-                let rate = c.lw(rec.wrapping_add(0xc)) as i64;
-                count_it = rate > 0;
-            }
-            if count_it {
-                let state_word = c.lw(rec);
-                if state_word != 0 {
-                    let state = state_word as i64;
-                    if state > 0 && state < 3 {
-                        let old = c.lw(rec.wrapping_add(4));
-                        let inc = sx((old as u32).wrapping_add(1));
-                        c.sw(rec.wrapping_add(4), inc);
-                    }
-                }
-            }
-            index = index.wrapping_add(1);
-            let limit = c.lw(USB_KB_REPEAT_TABLE) as i64;
-            let more = (index as i32 as i64) < limit;
-            rec = rec.wrapping_add(USB_KB_REPEAT_STRIDE);
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, USB_KB_REPEAT_HEAD);
-                }
-                continue;
-            }
-            break;
-        }
-    }
-    c.ei();
-    0
-}
-
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -564,12 +515,6 @@ fn a_usbkb_copy_report(c: &mut Cpu) {
     c.pc = c.g[RA][0] as u32;
 }
 
-fn a_usbkb_count_repeats(c: &mut Cpu) {
-    let v = usbkb_count_repeats(c);
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
-}
-
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_6960, a_voip_rpc_call, "VoipRpc_Call"),
@@ -603,7 +548,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     ),
     (0x003f_61c8, a_usb_kb_null_callback, "UsbKb_NullCallback"),
     (0x0040_cef8, a_usbkb_copy_report, "usbkb_copy_report"),
-    (0x0040_cf88, a_usbkb_count_repeats, "usbkb_count_repeats"),
 ];
 
 // --- Tests. ------------------------------------------------------------------------------------
@@ -636,7 +580,6 @@ mod tests {
 
     const DIRTY_STATE: u32 = DATA + 0x11000;
     const REPORT_DEST: u32 = DATA + 0x16000;
-    const REPEAT_RECORDS_BASE: u32 = DATA + 0x17000;
     const REPLY_SLOT: u32 = DATA + 0x18000;
     const GETSTATUS_OUT: u32 = DATA + 0x19000;
     const STATUS_BLOCK: u32 = DATA + 0x1a000;
@@ -1316,76 +1259,6 @@ mod tests {
                 let dest = REPORT_DEST + 4 * (seed % 4);
                 c.bus.write32(USB_KB_REPORT_DEST_PTR, dest);
                 fill(c, r, REPORT_DEST, 8);
-            },
-        );
-    }
-
-    // --- usbkb_count_repeats. ------------------------------------------------------------------
-    // Branches: table count 0/negative (skip loop), 1..6 records; per record delay <= 0, rate
-    // <= 0, state 0, state negative, state >= 3, and state 1 or 2 (increment, including a
-    // 0xffffffff count field wrapping to 0); the count word is re-read for the loop bound.
-
-    wrapped!(old_usbkb_count_repeats, ssx3_ee::s15::f_0040cf88__generated);
-    wrapped!(new_usbkb_count_repeats, a_usbkb_count_repeats);
-
-    #[test]
-    fn usbkb_count_repeats_boundary() {
-        run_leaf(
-            old_usbkb_count_repeats,
-            new_usbkb_count_repeats,
-            0x0040_cf88,
-            140,
-            &|c, r, seed| {
-                let count = match seed % 7 {
-                    0 => 0u32,
-                    1 => 0xffff_ffff,
-                    2 => 1,
-                    3 => 2,
-                    4 => 3,
-                    5 => 4,
-                    _ => 6,
-                };
-                c.bus.write32(USB_KB_REPEAT_TABLE, count);
-                c.bus.write32(USB_KB_REPEAT_POINTER, REPEAT_RECORDS_BASE);
-                for k in 0..6u32 {
-                    let rec = REPEAT_RECORDS_BASE + USB_KB_REPEAT_FIRST + USB_KB_REPEAT_STRIDE * k;
-                    fill(c, r, rec, USB_KB_REPEAT_STRIDE / 4);
-                    let class = (seed + k) % 8;
-                    let (state, delay, rate) = match class {
-                        0 => (1u32, 1u32, 1u32),
-                        1 => (2, 2, 2),
-                        2 => (0, 1, 1),
-                        3 => (3, 1, 1),
-                        4 => (0x8000_0000u32.wrapping_add((seed & 1) << 30), 1, 1),
-                        5 => (1, 0, 1),
-                        6 => (1, 1, 0),
-                        _ => (1, 0xffff_ffff, 0xffff_ffff),
-                    };
-                    let state = if class == 4 && (seed / 8) % 2 == 1 {
-                        0xffff_ffff
-                    } else {
-                        state
-                    };
-                    let delay = if class == 5 && (seed / 8) % 2 == 1 {
-                        0xffff_ffff
-                    } else {
-                        delay
-                    };
-                    let rate = if class == 6 && (seed / 8) % 2 == 1 {
-                        0xffff_ffff
-                    } else {
-                        rate
-                    };
-                    c.bus.write32(rec, state);
-                    let old_count = if (seed + k) % 3 == 0 {
-                        0xffff_ffff
-                    } else {
-                        r.next_u32()
-                    };
-                    c.bus.write32(rec.wrapping_add(4), old_count);
-                    c.bus.write32(rec.wrapping_add(8), delay);
-                    c.bus.write32(rec.wrapping_add(0xc), rate);
-                }
             },
         );
     }

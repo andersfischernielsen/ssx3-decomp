@@ -2,7 +2,9 @@
 //! VU0/VU1/VIF0 control and context save/restore helpers, as typed Rust.
 //!
 //! Nothing here keeps state of its own: every function reads or writes hardware (the VIF0/VIF1
-//! and DMA registers through `Cpu::lw`/`sw`, which hand the machine the time; the COP2 control
+//! and DMA registers through `Cpu::lw`/`sw`, which hand the machine the time; the two resets,
+//! `sceDevVif0Reset` and `sceGsResetPath`, as one typed hardware call each (`Hooks::hardware`:
+//! [`Hardware::ResetVif0`], [`Hardware::ResetPath`]); the COP2 control
 //! registers that act on the machine, VPU-STAT, FBRST, TPC, CMSAR0/1 and `vcallms`, on
 //! `c.bus.plat`), the VU0 register file as storage (the context savers copy it to and from guest
 //! RAM through [`vu0_scratch`]), VU0 data memory on the bus (the VU1 register window), or the
@@ -40,9 +42,9 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{Vec4, vu0_scratch};
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Hardware};
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,15 +88,9 @@ const VIF0_COL: u32 = 0x1000_3940;
 
 // VIF1 / GIF / DMA registers of the GS path.
 const VIF1_STAT: u32 = 0x1000_3c00;
-const VIF1_FBRST: u32 = 0x1000_3c10;
-const VIF1_ERR: u32 = 0x1000_3c20;
-const VIF1_FIFO: u32 = 0x1000_5000;
-const GIF_CTRL: u32 = 0x1000_3000;
 const GIF_STAT: u32 = 0x1000_3020;
 const D1_CHCR: u32 = 0x1000_9000;
 const D2_CHCR: u32 = 0x1000_a000;
-/// The 32-byte reset packet `sceGsResetPath` streams into the VIF1 FIFO.
-const RESET_PACKET: u32 = 0x0045_1560;
 
 /// VU0 data memory (4 KiB, 256 quadwords) as the EE sees it: where VU0's macro-mode `lqi`/`sqi`
 /// land.
@@ -171,10 +167,10 @@ pub fn libdev_vif0_get_state(c: &mut Cpu) -> u32 {
     }
 }
 
-/// `sceDevVif0Reset` (0x3ff060): reset VIF0 and mask its DMAtag-mismatch and VIFcode errors.
+/// `sceDevVif0Reset` (0x3ff060): reset VIF0 and mask its DMAtag-mismatch and VIFcode errors
+/// (the old body's FBRST 1 and ERR 6 writes), one hardware call.
 pub fn sce_dev_vif0_reset(c: &mut Cpu) {
-    sw(c, VIF0_FBRST, 1);
-    sw(c, VIF0_ERR, 6);
+    (c.hooks.hardware)(c, Hardware::ResetVif0);
 }
 
 /// `sceDevVif0Continue` (0x3ff0f0): a stall (state 1) is cleared through FBRST. Returns 1 if
@@ -291,7 +287,7 @@ pub fn sce_dev_vu0_exec(c: &mut Cpu, tpc: u32) {
     c.bus.plat.write_ctrl(C2_CMSAR0, tpc & 0xffff);
     // `vcallmsr`: the microprogram at CMSAR0 (in doublewords).
     let start = c.bus.plat.read_ctrl(C2_CMSAR0) * 8;
-    c.bus.plat.vcallms(start);
+    c.vcallms(start);
 }
 
 /// `sceDevVu0GetTpc` (0x3fe828): VU0's microprogram counter (control register 26), 16 bits.
@@ -643,18 +639,15 @@ pub fn sce_gs_reset_graph(c: &mut Cpu, mode: i32, dx: i32, dy: i32, inter: i32) 
     Ok(0)
 }
 
-/// `sceGsResetPath` (0x3fdab0): reset the VIF1 and GIF path: VIF1 reset with its DMAtag-mismatch
-/// error masked, the VU1 reset bit in FBRST, the 32-byte packet at [`RESET_PACKET`] into the
-/// VIF1 FIFO, then a GIF reset.
+/// `sceGsResetPath` (0x3fdab0): reset the VIF1 and GIF path: the VU1 reset bit in the COP2
+/// FBRST, then one hardware call ([`Hardware::ResetPath`]) for the rest: VIF1 reset with its
+/// DMAtag-mismatch error masked, the VIF1 reset codes (the 32-byte packet the old body streamed
+/// from 0x451560 into the VIF1 FIFO, which the game never changes), a GIF reset. (The old body set
+/// the VU1 reset bit between the VIF1 reset and the codes; the two do not touch each other's
+/// state.)
 pub fn sce_gs_reset_path(c: &mut Cpu) {
-    sw(c, VIF1_FBRST, 1);
-    sw(c, VIF1_ERR, 2);
     fbrst_or(c, 0x200);
-    let q0 = c.bus.read128(RESET_PACKET);
-    c.bus.write128(VIF1_FIFO, q0);
-    let q1 = c.bus.read128(RESET_PACKET.wrapping_add(0x10));
-    c.bus.write128(VIF1_FIFO, q1);
-    sw(c, GIF_CTRL, 1);
+    (c.hooks.hardware)(c, Hardware::ResetPath);
 }
 
 /// One pass budget `sceGsSyncPath(0)` shares between its five stages.
@@ -962,6 +955,31 @@ mod tests {
     const VIF_CND_BUF: u32 = DATA + 0x700;
     const OUT: u32 = DATA + 0x8000;
 
+    const VIF1_FBRST: u32 = 0x1000_3c10;
+    const VIF1_FIFO: u32 = 0x1000_5000;
+    /// The 32-byte reset packet the old `sceGsResetPath` streamed into the VIF1 FIFO, and the
+    /// codes the game holds there (STCYCL 4/4, STMASK 0, STMOD 0, MSKPATH3 0, BASE 0, OFFSET 0,
+    /// ITOP 0), which [`Hardware::ResetPath`] sends.
+    const RESET_PACKET: u32 = 0x0045_1560;
+    const RESET_CODES: [u32; 8] = [
+        0x0100_0404,
+        0x2000_0000,
+        0,
+        0x0500_0000,
+        0x0600_0000,
+        0x0300_0000,
+        0x0200_0000,
+        0x0400_0000,
+    ];
+
+    /// The typed side of a function that makes hardware calls: run `f` with the calls recorded,
+    /// and check they are exactly `want`.
+    fn with_ops(c: &mut Cpu, f: fn(&mut Cpu), want: &[Hardware]) {
+        fakes::record_hardware(c);
+        f(c);
+        assert_eq!(fakes::take_hardware(), want);
+    }
+
     /// The functions of this file the generated bodies call: not compared as calls.
     const UNIT: [u32; 11] = [
         0x003f_e678,
@@ -1262,15 +1280,21 @@ mod tests {
         );
     }
 
+    /// No arguments, no branches: one `ResetVif0`; VIF0 (FBRST, ERR) is in the dump. VIF0 starts
+    /// in each run state, so the reset has something to clear.
     #[test]
     fn vif0_reset() {
+        fn typed(c: &mut Cpu) {
+            with_ops(c, sce_dev_vif0_reset_a, &[Hardware::ResetVif0]);
+        }
         bt!(
             ssx3_ee::s15::f_003ff060__generated,
-            sce_dev_vif0_reset_a,
+            typed,
             false,
-            8,
+            10,
             &|c, seed| {
                 at(c, seed, 0x1248_000c, 0x003f_f060);
+                vif0_in_state(c, seed % 5, seed / 5);
             }
         );
     }
@@ -1487,7 +1511,7 @@ mod tests {
                 let mut r = at(c, seed, 0x1248_0003, 0x003f_eb78);
                 c.g[A1][0] = REGS[seed as usize % REGS.len()] as u64;
                 c.g[A0][0] = BUF as u64;
-                for w in machine_of(&mut c.bus.plat).hw.vu0.data.chunks_mut(4) {
+                for w in c.bus.vu0_data.chunks_mut(4) {
                     w.copy_from_slice(&r.next_u32().to_le_bytes());
                 }
             }
@@ -1589,7 +1613,7 @@ mod tests {
             &|c, seed| {
                 let mut r = at(c, seed, 0x1248_000a, 0x003f_ed88);
                 c.g[A0][0] = CND_BUF as u64;
-                for w in machine_of(&mut c.bus.plat).hw.vu0.data.chunks_mut(4) {
+                for w in c.bus.vu0_data.chunks_mut(4) {
                     w.copy_from_slice(&r.next_u32().to_le_bytes());
                 }
                 running(c, seed % 5 == 1, seed % 2 == 1);
@@ -1606,7 +1630,7 @@ mod tests {
             16,
             &|c, seed| {
                 let mut r = at(c, seed, 0x1248_0009, 0x003f_ed60);
-                for w in machine_of(&mut c.bus.plat).hw.vu0.data.chunks_mut(4) {
+                for w in c.bus.vu0_data.chunks_mut(4) {
                     w.copy_from_slice(&r.next_u32().to_le_bytes());
                 }
             }
@@ -1703,19 +1727,23 @@ mod tests {
         );
     }
 
-    /// No arguments, no branches; the packet is non-zero VIF NOPs so the VIF1 never runs a
-    /// microprogram off the test words. FBRST and the VIF/GIF state are in the dump.
+    /// No arguments, no branches: the COP2 FBRST bit and one `ResetPath`. The old body read
+    /// its packet from RAM, so the fixture writes the game's reset codes there ([`RESET_CODES`],
+    /// what `ResetPath` sends). FBRST and the VIF/GIF state are in the dump.
     #[test]
     fn gs_reset_path() {
+        fn typed(c: &mut Cpu) {
+            with_ops(c, sce_gs_reset_path_a, &[Hardware::ResetPath]);
+        }
         bt!(
             ssx3_ee::s15::f_003fdab0__generated,
-            sce_gs_reset_path_a,
+            typed,
             false,
             40,
             &|c, seed| {
                 at(c, seed, 0x1250_0007, 0x003f_dab0);
-                for i in 0..8 {
-                    c.bus.write32(RESET_PACKET + 4 * i, 0x0000_1100 | (i + 1));
+                for (i, w) in RESET_CODES.into_iter().enumerate() {
+                    c.bus.write32(RESET_PACKET + 4 * i as u32, w);
                 }
             }
         );

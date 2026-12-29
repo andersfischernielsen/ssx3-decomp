@@ -9,13 +9,21 @@
 //! keyboard index, send the RPC through `sceSifCallRpc` (-2 and a message when it fails), then
 //! record the pending request kind (`COUNT + 0x90`), keyboard (`+ 0x94`) and output pointer
 //! (`+ 0x98`) that `libusbkb_SyncResult` completes.
+//!
+//! The VBlank-end handler `sceUsbKbInit` installs (`libusbkb_onVblank`) is [`on_vblank`], a
+//! native handler (`ssx3_game::game::bx::handlers` registers it by [`ON_VBLANK`]).
+//!
+//! Whether a keyboard is present is the IOP's answer. The HLE (`ssx3_ps2::sif`) has no server for
+//! 0x80000211: it binds it generically and answers every call with zeros, so `sceUsbKbGetInfo`
+//! reports no keyboard slots and `sceUsbKbInit` gives up with -1 before it installs the handler.
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use ssx3_ee_rt::Cpu;
+use crate::waits::{self, At, MAX_WAIT};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Time};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -70,9 +78,10 @@ const PRINTF: u32 = 0x0042_5c60;
 const DINTR: u32 = 0x0042_c078;
 const EINTR: u32 = 0x0042_c0c0;
 
-/// The INTC cause the keyboard interrupt uses, and its handler (`0x410000 - 0x3078`).
+/// The INTC cause the keyboard interrupt uses (VBlank end), and its handler
+/// (`libusbkb_onVblank`, [`on_vblank`]).
 const INTC_CAUSE: u32 = 3;
-const INTC_HANDLER: u32 = 0x0040_cf88;
+pub const ON_VBLANK: u32 = 0x0040_cf88;
 /// What `sceUsbKbInit` passes as the handler argument: the compiler left `0x530000` in `a3`.
 const INTC_ARG: u32 = 0x0053_0000;
 
@@ -80,9 +89,11 @@ const BAD_INDEX: i32 = -11;
 const BAD_MODE: i32 = -12;
 const RPC_FAILED: i32 = -2;
 
-/// Bind calls before the bind loop halts (the old body spun 0x10001 passes between two binds;
-/// the HLE binds at once).
-const BIND_RETRIES: u32 = 1000;
+/// The time between two binds: the old body spun 0x10001 passes of a seven-instruction loop
+/// (`addiu`, four `nop`s, `bne` and its delay slot) at 0x40c060.
+const BIND_PAUSE: Time = Time::from_cycles(7 * 0x10001);
+/// Where the bind loop calls `sceSifBindRpc` (the halt's address).
+const BIND_LOOP: u32 = 0x0040_c07c;
 
 const NO_ARGS: [u32; 0] = [];
 
@@ -136,16 +147,30 @@ fn pending(c: &mut Cpu, kind: u32, kb: Option<u32>, out: u32) {
 /// `int sceUsbKbInit(int *count_out)` (0x40c028): start the driver. Returns 0, or -1 when the
 /// bind fails, the keyboard count is not 1..=127 or the interrupt handler cannot be added.
 ///
-/// A bind that does not complete after [`BIND_RETRIES`] calls halts.
+/// A bind that leaves the client without a server (the IOP module has not registered it yet)
+/// is tried again after [`BIND_PAUSE`] has passed, as the old busy wait let it; after
+/// [`MAX_WAIT`] (a second) without a server the machine halts with a message (the old body
+/// would have spun for ever).
 pub fn sce_usb_kb_init(c: &mut Cpu, count_out: u32) -> R<i32> {
     // Lent at the old body's 0x100-byte frame: the count at +0, the sync result at +0xb0 (the
     // driver writes through the pointers); callees see the same stack addresses.
     lend(c, 0x100, |c, buf| init_body(c, buf, count_out))
 }
 
+/// Let [`BIND_PAUSE`] pass, a step to each event in it, which is delivered where `pc` stands.
+fn bind_pause(c: &mut Cpu) {
+    let until = c.now().saturating_add(BIND_PAUSE);
+    while c.now() < until {
+        let step = c
+            .until_event()
+            .clamp(Time::CYCLE, until.saturating_sub(c.now()));
+        waits::pass(c, step, At::Here);
+    }
+}
+
 fn init_body(c: &mut Cpu, buf: u32, count_out: u32) -> R<i32> {
     gcall(c, SIF_INIT_RPC, [0])?;
-    let mut tries = 0;
+    let deadline = c.now().saturating_add(MAX_WAIT);
     loop {
         let r = gcall(c, SIF_BIND_RPC, [CLIENT, 0x8000_0211, 0])? as i32;
         if r < 0 {
@@ -155,12 +180,15 @@ fn init_body(c: &mut Cpu, buf: u32, count_out: u32) -> R<i32> {
         if rd(c, CLIENT + 0x24) != 0 {
             break;
         }
-        tries += 1;
-        if tries >= BIND_RETRIES {
-            let pc = c.pc;
-            (c.hooks.fatal)(c, pc, "sceUsbKbInit: the keyboard server never bound");
+        if c.now() >= deadline {
+            (c.hooks.fatal)(
+                c,
+                BIND_LOOP,
+                "sceUsbKbInit: the keyboard server did not bind within a second",
+            );
             return Ok(-1);
         }
+        bind_pause(c);
     }
     wr(c, SEMA, UP);
     let count = {
@@ -203,7 +231,7 @@ fn init_body(c: &mut Cpu, buf: u32, count_out: u32) -> R<i32> {
         c.bus.write16(e + 0x20, 0);
     }
     wr(c, COUNT + 0x10, 0);
-    let id = (c.hooks.add_handler)(c, false, INTC_CAUSE, INTC_HANDLER, INTC_ARG);
+    let id = (c.hooks.add_handler)(c, false, INTC_CAUSE, ON_VBLANK, INTC_ARG);
     wr(c, REQ_HANDLER, id as u32);
     if id >= 0 {
         crate::kernel::enable_intc(c, INTC_CAUSE)?;
@@ -472,6 +500,32 @@ pub fn sce_usb_kb_set_repeat(c: &mut Cpu, idx: i32, delay: i32, rate: i32) -> i3
     wr(c, p + P_DELAY, delay as u32);
     wr(c, p + P_COUNT, 0);
     0
+}
+
+/// `int libusbkb_onVblank()` (0x40cf88), the VBlank-end handler `sceUsbKbInit` installs, as a
+/// native handler (`cause`, `arg`: unused): one more count for every keyboard whose key repeat
+/// runs (delay and rate positive, state 1 or 2; signed compares). The keyboard count is read
+/// again after each keyboard (a count field can be the count word itself), the array pointer
+/// once. Returns 0. The `sync`/`ei` the original ends with are the kernel's restore of the
+/// status register.
+pub fn on_vblank(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
+    if rd(c, COUNT) as i32 <= 0 {
+        return 0;
+    }
+    let base = rd(c, BASE);
+    let mut i: u32 = 0;
+    loop {
+        let p = base.wrapping_add(i.wrapping_mul(STRIDE));
+        let int = |c: &mut Cpu, off: u32| rd(c, p.wrapping_add(off)) as i32;
+        if int(c, P_DELAY) > 0 && int(c, P_RATE) > 0 && matches!(int(c, P_STATE), 1 | 2) {
+            let n = rd(c, p.wrapping_add(P_COUNT)).wrapping_add(1);
+            wr(c, p.wrapping_add(P_COUNT), n);
+        }
+        i = i.wrapping_add(1);
+        if i as i32 >= rd(c, COUNT) as i32 {
+            return 0;
+        }
+    }
 }
 
 /// `int sceUsbKbSetCodeType(int idx, unsigned type)` (0x40c770): 0 raw codes, 1 converted. -11
@@ -1036,6 +1090,14 @@ fn a_read_callback(c: &mut Cpu) {
     finish(c, ra, r);
 }
 
+/// The native VBlank handler as a register-level function: its slot entry (it runs as a handler,
+/// [`on_vblank`]; nothing calls it).
+fn a_on_vblank(c: &mut Cpu) {
+    let v = on_vblank(c, INTC_CAUSE, INTC_ARG);
+    set_ret(c, v);
+    ret(c);
+}
+
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_c028, a_init, "sceUsbKbInit"),
@@ -1050,6 +1112,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_c8c0, a_sync_result, "libusbkb_SyncResult"),
     (0x0040_d4a0, a_clear_rbuf, "sceUsbKbClearRbuf"),
     (0x0040_c728, a_set_repeat, "sceUsbKbSetRepeat"),
+    (ON_VBLANK, a_on_vblank, "libusbkb_VBlankHandler"),
     (0x0040_c770, a_set_code_type, "sceUsbKbSetCodeType"),
     (0x0040_c7c0, a_set_arrangement, "sceUsbKbSetArrangement"),
     (0x0040_c980, a_read_callback, "libusbkb_ReadCallback"),
@@ -1119,6 +1182,9 @@ mod tests {
     const INFO_RESULT: u32 = DATA + 0x620c;
     const INFO_COUNT: u32 = DATA + 0x6210;
     const SYNC_STORE: u32 = DATA + 0x6214;
+    /// How many more successful binds leave the client without a server (zero in the boundary
+    /// fixtures: the server is there at the first bind).
+    const BIND_LATE: u32 = DATA + 0x6218;
 
     fn fake_call_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
@@ -1132,7 +1198,8 @@ mod tests {
         crate::abi::ret(c);
     }
 
-    /// Bound: a zero result and a nonzero server word in the client block.
+    /// Bound: a zero result and a nonzero server word in the client block (unless [`BIND_LATE`]
+    /// says the server is not there yet).
     fn fake_bind_rpc(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(
@@ -1142,7 +1209,10 @@ mod tests {
             );
         }
         let r = c.bus.read32(BIND_RESULT);
-        if r == 0 {
+        let late = c.bus.read32(BIND_LATE);
+        if r == 0 && late != 0 {
+            c.bus.write32(BIND_LATE, late - 1);
+        } else if r == 0 {
             let client = c.g[A0][0] as u32;
             c.bus.write32(client + 0x24, 0x0001_d2c4);
         }
@@ -1428,6 +1498,121 @@ mod tests {
             map,
             &[SEMA..SEMA + 4, COUNT + 0x90..COUNT + 0xa0],
         );
+    }
+
+    // --- The bind wait and the present-keyboard path (typed-only tests: the old body's busy
+    // wait charged cycles, which native code does not, so the expectations are hand-computed).
+
+    /// The old body's pause between two binds, written out: 0x10001 passes of seven
+    /// instructions.
+    const PAUSE: u64 = 7 * 0x10001;
+
+    /// A fresh machine with the RPC library up (`sceSifInitRpc` returns at once), the gated
+    /// fakes on, binds that succeed after `late` binds without a server, and `sceUsbKbGetInfo`
+    /// answering `info` (its result) and `count` keyboards.
+    fn init_machine(late: u32, info: u32, count: u32) -> Box<Cpu> {
+        let mut c = crate::difftest::fresh();
+        hook_fakes();
+        c.bus.write32(0x0045_5180, 1);
+        c.bus.write32(GATE, MAGIC);
+        c.bus.write32(BIND_RESULT, 0);
+        c.bus.write32(BIND_LATE, late);
+        c.bus.write32(INFO_RESULT, info);
+        c.bus.write32(INFO_COUNT, count);
+        c.bus.write32(SYNC_STORE, 0);
+        c.bus.write32(SEMA, DOWN);
+        c
+    }
+
+    /// The server is there at the fourth bind: three pauses pass between the binds, the events
+    /// in them are delivered on time (and `pc` put back), nothing halts. The first event is the
+    /// one `sceSifInitRpc`'s `EIntr` asked for, delivered at the first step (a cycle); the
+    /// script's next comes 200,000 cycles after it. (`sceUsbKbGetInfo` then fails: -1, the
+    /// driver down.)
+    #[test]
+    fn init_binds_late_after_the_pauses() {
+        use crate::waits::testing::watch;
+        let mut c = init_machine(3, 0xffff_ffff, 0);
+        let mut result = None;
+        let w = watch(
+            &mut c,
+            200_000,
+            |_, _| {},
+            |c| result = Some(sce_usb_kb_init(c, OUT)),
+        );
+        assert_eq!(result.and_then(|r| r.ok()), Some(-1));
+        let at = |n: u64| (1 + n * 200_000, JOB_RA);
+        assert_eq!(w.events, [at(0), at(1), at(2), at(3), at(4), at(5), at(6)]);
+        assert!(w.halts.is_empty(), "{:?}", w.halts);
+        assert_eq!(w.end.0, 3 * PAUSE);
+        assert_eq!(c.bus.read32(BIND_LATE), 0);
+        assert_ne!(c.bus.read32(CLIENT + 0x24), 0);
+        assert_eq!(c.bus.read32(SEMA), DOWN);
+    }
+
+    /// No server ever: binds a pause apart until a second has passed, then one halt at the bind
+    /// loop and -1; the driver stays down.
+    #[test]
+    fn init_halts_when_the_server_never_binds() {
+        use crate::waits::testing::{LINE, NEVER, watch};
+        let mut c = init_machine(u32::MAX, 0, 1);
+        let mut result = None;
+        let w = watch(
+            &mut c,
+            NEVER,
+            |_, _| {},
+            |c| result = Some(sce_usb_kb_init(c, OUT)),
+        );
+        assert_eq!(result.and_then(|r| r.ok()), Some(-1));
+        assert_eq!(w.halts.len(), 1, "{:?}", w.halts);
+        let (t, pc, _) = &w.halts[0];
+        let second = 60 * 263 * LINE;
+        assert_eq!(*pc, 0x0040_c07c);
+        assert!(
+            *t >= second && *t < second + PAUSE && *t % PAUSE == 0,
+            "{t}"
+        );
+        assert_eq!(w.end.0, *t);
+        // One bind at the start and one after each pause.
+        assert_eq!(u32::MAX - c.bus.read32(BIND_LATE), (*t / PAUSE) as u32 + 1);
+        assert_eq!(c.bus.read32(CLIENT + 0x24), 0);
+        assert_eq!(c.bus.read32(SEMA), DOWN);
+    }
+
+    /// A present keyboard: the driver reports two keyboards, the state is reset and the VBlank
+    /// handler is added for cause 3 through the machine's `add_handler`, which finds the native
+    /// version the game registers (`ssx3_game::game::bx::handlers::HANDLERS`) and does not halt;
+    /// then, run as the interrupt runs it, the handler counts a key held on keyboard 1 with a
+    /// repeat set once per VBlank, and keyboard 0 (no repeat) not at all.
+    #[test]
+    fn init_with_keyboards_adds_the_native_handler() {
+        use ssx3_game::game::bx::handlers::HANDLERS;
+        use ssx3_ps2::kernel::{register_native_handler, run_handler};
+        for &(entry, handler) in HANDLERS {
+            if entry == ON_VBLANK {
+                register_native_handler(entry, handler);
+            }
+        }
+        let mut c = init_machine(0, 0, 2);
+        c.hooks.fatal = |_, pc, msg| panic!("halt at {pc:#010x}: {msg}");
+        assert_eq!(sce_usb_kb_init(&mut c, OUT).ok(), Some(0));
+        assert_eq!(c.bus.read32(SEMA), UP);
+        assert_eq!(c.bus.read32(COUNT), 2);
+        assert_eq!(c.bus.read32(OUT), 2);
+        assert_eq!(c.bus.read32(BASE), FIRST_STATE);
+        assert!((c.bus.read32(REQ_HANDLER) as i32) >= 0);
+        for i in 0..2 {
+            let p = FIRST_STATE + i * STRIDE;
+            assert_eq!(c.bus.read32(p + P_ARRANGEMENT), 1);
+            assert_eq!(c.bus.read32(p + P_STATE), 0);
+        }
+        assert_eq!(sce_usb_kb_set_repeat(&mut c, 1, 3, 2), 0);
+        c.bus.write32(FIRST_STATE + STRIDE + P_STATE, 1);
+        for _ in 0..3 {
+            assert_eq!(run_handler(&mut c, ON_VBLANK, INTC_CAUSE, INTC_ARG), 0);
+        }
+        assert_eq!(c.bus.read32(FIRST_STATE + STRIDE + P_COUNT), 3);
+        assert_eq!(c.bus.read32(FIRST_STATE + P_COUNT), 0);
     }
 
     // --- The key code and keyboard state functions ------------------------------------------
@@ -1876,6 +2061,52 @@ mod tests {
             n_read_cb,
             3000,
             &|c, seed| rich(c, seed, 0x0040_c980),
+            map,
+            SKIP,
+        );
+    }
+
+    #[test]
+    fn on_vblank_boundary() {
+        // Keyboard counts 0 and negative (no loop), 1..=6; per keyboard a delay or a rate of 0,
+        // -1 or 0x80000000 (no count), states 0, -1, 0x80000000, 3 (no count) and 1, 2 (one
+        // more, a count of -1 wrapping to 0); and (every ninth seed) an array whose first count
+        // field is the keyboard count itself, so the bound read again after the first keyboard
+        // has grown and the loop goes on to the second.
+        fakes::boundary_mapped(
+            ssx3_ee::s15::f_0040cf88__generated,
+            a_on_vblank,
+            288,
+            &|c, seed| {
+                setup(c, seed, 0x0040_cf88);
+                let n = pick(seed, 1, &[0u32, 0xffff_ffff, 0x8000_0000, 1, 2, 3, 4, 6]);
+                c.bus.write32(COUNT, n);
+                for i in 0..6 {
+                    let p = STATES + i * STRIDE;
+                    let state = [0u32, 1, 2, 3, 0xffff_ffff, 0x8000_0000, 1, 2];
+                    let count = [0u32, 1, 0x7fff_ffff, 0xffff_ffff, 0x1234];
+                    let step = [0u32, 1, 5, 0xffff_ffff, 0x8000_0000, 2];
+                    c.bus.write32(p + P_STATE, pick(seed, 10 + i, &state));
+                    c.bus.write32(p + P_COUNT, pick(seed, 20 + i, &count));
+                    c.bus.write32(p + P_DELAY, pick(seed, 30 + i, &step));
+                    c.bus.write32(p + P_RATE, pick(seed, 40 + i, &step));
+                }
+                if seed % 9 == 0 {
+                    // Keyboard 0's count is COUNT, its delay the array pointer (positive), its
+                    // rate the first word of the previous report, its state the word before
+                    // COUNT.
+                    let base = COUNT - P_COUNT;
+                    c.bus.write32(BASE, base);
+                    c.bus.write32(COUNT, 1);
+                    c.bus.write32(base + P_RATE, 1);
+                    c.bus.write32(base + P_STATE, pick(seed, 2, &[1u32, 2]));
+                    let p = base + STRIDE;
+                    c.bus.write32(p + P_STATE, 2);
+                    c.bus.write32(p + P_DELAY, 1);
+                    c.bus.write32(p + P_RATE, 1);
+                    c.bus.write32(p + P_COUNT, 0x55);
+                }
+            },
             map,
             SKIP,
         );

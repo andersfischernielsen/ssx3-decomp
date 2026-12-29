@@ -14,8 +14,10 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, register
 //! scratch leftovers, the `sysnc` sync instruction (`Sync_382AF0`), and event back-edge delivery
 //! timing beyond the old loop heads (native code charges no cycles). Kernel services: none.
-//! Hardware waits (VIF1/GIF/FROM_SPR channel busy, VIF1 status, GS CSR mode, VSync) are bounded
-//! scanline waits that deliver due events at the old loop heads and halt after about a second.
+//! DMA completes inside the transfer that starts it, so the old waits for the VIF1/GIF/FROM_SPR
+//! channels, the VIF1 status and the GS CSR mode (the detached GS's ID bits) are satisfied at
+//! their first check and are gone. The VSync wait stays (GS display state): a bounded scanline
+//! wait that delivers due events at the old loop head and halts after about a second.
 
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
@@ -38,29 +40,14 @@ const GS_DISPLAY1: u32 = 0x1200_0080;
 const GS_BGCOLOR: u32 = 0x1200_00e0;
 const GS_CSR: u32 = 0x1200_1000;
 
-const VIF1_CHCR: u32 = 0x1000_9000;
-const GIF_CHCR: u32 = 0x1000_a000;
-const SPR_FROM_CHCR: u32 = 0x1000_d000;
-const VIF1_STAT: u32 = 0x1000_3c00;
-
-const DMA_CHCR_STR: u32 = 0x100;
-const VIF1_STAT_MASK: u32 = 0x1f00_0003;
-const GS_CSR_MODE_MASK: u64 = 0xc000;
-const GS_CSR_MODE_VALUE: u64 = 0x4000;
 const GS_CSR_VSINT: u64 = 8;
 
 const PACKET_BASE: u32 = 0x004f_fcc0;
 const PACKET_UNCACHED: u32 = 0x304f_fcc0;
 const PMODE_DEFAULT: u64 = 0xff20;
-const DMA_FLAGS: u32 = 6;
 
 // --- Loop heads (event delivery points in the old body). ---------------------------------------
 
-const HEAD_VIF1_IDLE: u32 = 0x0038_2b90;
-const HEAD_GIF_IDLE: u32 = 0x0038_2bb8;
-const HEAD_SPR_IDLE: u32 = 0x0038_2be0;
-const HEAD_VIF1_STAT: u32 = 0x0038_2c08;
-const HEAD_CSR_MODE: u32 = 0x0038_2c30;
 const HEAD_VSYNC: u32 = 0x0038_2c78;
 const HEAD_BLUR_LOOP: u32 = 0x0038_3298;
 const HEAD_CLEAR_LOOP: u32 = 0x0038_3620;
@@ -504,10 +491,9 @@ fn build_main_packet(c: &mut Cpu, this: u32, mut p: u32) -> R<u32> {
 // --- Renderer_SetDisplayRegs (0x00382af0). -----------------------------------------------------
 
 /// `void Renderer_SetDisplayRegs(cPS2GraphicsMan* self, int enable, int waitVsync)`
-/// (0x00382af0): advance the flip counter, pick the draw/display buffers, wait for the DMA/GIF/GS
-/// FIFOs and (optionally) VSync, program PMODE/SMODE2/DISPFB1/DISPLAY1/BGCOLOR, build the filter
-/// copy pass and draw context/strip/clear/scissor packet at `0x004f_fcc0`, and send it with
-/// `Dma_SendGifNormal`.
+/// (0x00382af0): advance the flip counter, pick the draw/display buffers, (optionally) wait for
+/// VSync, program PMODE/SMODE2/DISPFB1/DISPLAY1/BGCOLOR, build the filter copy pass and draw
+/// context/strip/clear/scissor packet at `0x004f_fcc0`, and send it with `Dma_SendGifNormal`.
 pub fn renderer_set_display_regs(c: &mut Cpu, this: u32, enable: u32, wait_vsync: bool) -> R<()> {
     let old_frame = c.lw(this.wrapping_add(GM_FLIP_COUNT)) as u32;
     let frame = old_frame.wrapping_add(1);
@@ -528,38 +514,6 @@ pub fn renderer_set_display_regs(c: &mut Cpu, this: u32, enable: u32, wait_vsync
         c.sw(this.wrapping_add(GM_DISP_FBP), disp as u64);
     }
 
-    if (c.lw(VIF1_CHCR) as u32) & DMA_CHCR_STR != 0 {
-        wait_hw(
-            c,
-            HEAD_VIF1_IDLE,
-            "Renderer_SetDisplayRegs: VIF1 stays busy",
-            |c| (c.lw(VIF1_CHCR) as u32) & DMA_CHCR_STR != 0,
-        )?;
-    }
-    wait_hw(
-        c,
-        HEAD_GIF_IDLE,
-        "Renderer_SetDisplayRegs: GIF stays busy",
-        |c| (c.lw(GIF_CHCR) as u32) & DMA_CHCR_STR != 0,
-    )?;
-    wait_hw(
-        c,
-        HEAD_SPR_IDLE,
-        "Renderer_SetDisplayRegs: SPR DMA stays busy",
-        |c| (c.lw(SPR_FROM_CHCR) as u32) & DMA_CHCR_STR != 0,
-    )?;
-    wait_hw(
-        c,
-        HEAD_VIF1_STAT,
-        "Renderer_SetDisplayRegs: VIF1 status stays busy",
-        |c| (c.lw(VIF1_STAT) as u32) & VIF1_STAT_MASK != 0,
-    )?;
-    wait_hw(
-        c,
-        HEAD_CSR_MODE,
-        "Renderer_SetDisplayRegs: GS CSR mode stays stuck",
-        |c| (c.ld(GS_CSR) & GS_CSR_MODE_MASK) != GS_CSR_MODE_VALUE,
-    )?;
     if wait_vsync {
         c.sd(GS_CSR, GS_CSR_VSINT);
         if (c.ld(GS_CSR) & GS_CSR_VSINT) == 0 {
@@ -630,7 +584,7 @@ pub fn renderer_set_display_regs(c: &mut Cpu, this: u32, enable: u32, wait_vsync
         p = build_blur_packet(c, this, p);
     }
     let qwc = build_main_packet(c, this, p)?;
-    dma_send_gif_normal(c, PACKET_BASE as u64, qwc, DMA_FLAGS)?;
+    dma_send_gif_normal(c, PACKET_BASE as u64, qwc);
     Ok(())
 }
 
@@ -684,8 +638,15 @@ mod tests {
         }
     }
 
-    /// Event hook: the busy hardware seeded by the fixture clears at each wait's old loop head,
-    /// and a VBlank raises CSR.VSINT at the VSync wait head.
+    /// The old body's channel-wait loop heads (the typed side has no such waits) and the DMA
+    /// channel start bit.
+    const HEAD_VIF1_IDLE: u32 = 0x0038_2b90;
+    const HEAD_GIF_IDLE: u32 = 0x0038_2bb8;
+    const HEAD_SPR_IDLE: u32 = 0x0038_2be0;
+    const DMA_CHCR_STR: u32 = 0x100;
+
+    /// Event hook: the busy hardware seeded by the fixture clears at each of the old body's
+    /// channel-wait loop heads, and a VBlank raises CSR.VSINT at the VSync wait head.
     fn display_event(c: &mut Cpu) -> bool {
         if c.bus.read32(GATE) != MAGIC {
             return false;
@@ -788,17 +749,18 @@ mod tests {
 
     /// `Renderer_SetDisplayRegs` (0x00382af0): over 192 seeds the fixture reaches the flip-count
     /// increment; the skipSwap clear without buffer selection; both buffer selection arms;
-    /// VIF1/GIF/FROM_SPR busy waits seeded and cleared by the event hook; the idle VIF1_STAT and
-    /// CSR-mode predicates; VSync skipped and taken (CSR write, VBlank clears the wait, dummy
+    /// the old body's VIF1/GIF/FROM_SPR busy waits seeded and cleared by the event hook and its
+    /// idle VIF1_STAT and CSR-mode predicates (the typed side has none of these waits: DMA
+    /// completes inside its start, so they end at their first check in the machine it runs on;
+    /// the busy seeds show its outcome does not depend on them); VSync skipped and taken (CSR write, VBlank clears the wait, dummy
     /// read); PMODE/SMODE2/DISPFB1 and both progressive (signed quotient) and non-progressive
     /// (mul 1/2, both fixunssfdi calls, positive/negative/edge offsets) DISPLAY1 arms; BGCOLOR;
     /// the blur packet skipped and taken with every RGB unsigned-to-float sign branch, clamp
     /// low/mid/high, ABE bit, n > 0 strip loop and n == 0 skip, progressive/non-progressive
     /// start offsets; the main context packet, clear strips with strips > 0 loop and strips == 0
-    /// skip, final DIMX/SCISSOR tags and the DMA send. Not reached: the VIF1_STAT wait body (the
-    /// hardware read masks those bits and the FIFO is empty) and the CSR-mode wait body (the
-    /// read-only CSR ID bits are always 0x4000), hardware wait timeouts, and the progressive
-    /// zero-width no-op arm.
+    /// skip, final DIMX/SCISSOR tags and the DMA send (one `GifSend` through the hardware hook).
+    /// Not reached: the old body's VIF1_STAT and CSR-mode wait bodies, the VSync wait timeout,
+    /// and the progressive zero-width no-op arm.
     #[test]
     fn renderer_set_display_regs_boundary() {
         fn old_entry(c: &mut Cpu) {

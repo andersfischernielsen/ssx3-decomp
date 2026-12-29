@@ -1,20 +1,23 @@
-//! Scratchpad transfer channels and the renderer's ring of scratch buffers.
+//! Scratchpad transfers and the renderer's ring of scratch buffers.
+//!
+//! A transfer to or from the scratchpad is a plain copy (#411, `ssx3_game_base::spr`): it is
+//! complete when the call returns, so no DMA channel register is written or polled and a wait
+//! for a channel to go idle has nothing to wait for.
 
 use crate::abi::{self, arg, arg64};
 use crate::call::{Flow, Unwound, call_ptr};
 use crate::guest::Addr;
-use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::spr;
 
 const TO_SPR: u32 = 0x0037_1d10;
 const FROM_SPR: u32 = 0x0037_1dd8;
 const BEGIN: u32 = 0x0038_f460;
 const END: u32 = 0x0038_f598;
 const NEXT: u32 = 0x0038_f6a8;
-const WAIT_FROM_SPR: u32 = 0x0038_f768;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (TO_SPR, a_dma_to, "Dma_ToScratchpad"),
@@ -27,91 +30,115 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0038_f708, a_upload, "SprStream_Upload"),
 ];
 
-const WAIT_BEFORE: u32 = 4;
+/// Transfer flag: wait for the transfer to finish. (Flag 4, wait for the channel to go idle
+/// first, has nothing to wait for either.)
 const WAIT_AFTER: u32 = 2;
+/// `CHCR.STR`: what the old body left as its status when it did not wait for the transfer.
 const START: u32 = 0x100;
+/// The DMA register segment: what the old body's idle poll left as its address.
 const MMIO: u32 = 0x1000_0000;
-const MADR: u32 = 0x10;
-const QWC: u32 = 0x20;
-const SADR: u32 = 0x80;
-const SPR_MASK: u32 = 0x3fff;
+/// The channel's `QWC` register holds 16 bits of the count.
+const QWC_MASK: u32 = 0xffff;
 
-struct Channel {
-    control: Addr,
-    before: u32,
-    after: u32,
+/// Which way a scratchpad transfer goes (the old body's DMA channel).
+#[derive(Clone, Copy)]
+enum Direction {
+    /// Main memory into the scratchpad (channel 9).
+    ToScratchpad,
+    /// The scratchpad out to main memory (channel 8).
+    FromScratchpad,
 }
 
-const UPLOAD: Channel = Channel {
-    control: Addr(0x1000_d400),
-    before: 0x0037_1d38,
-    after: 0x0037_1db0,
-};
-const DOWNLOAD: Channel = Channel {
-    control: Addr(0x1000_d000),
-    before: 0x0037_1e00,
-    after: 0x0037_1e78,
-};
-
-/// Return the address left by the poll. Only a busy first read enters the
-/// loop, where events can complete the transfer. Bound it as in lightman.
-fn wait_idle(c: &mut Cpu, control: Addr, head: u32) -> Result<u32, Unwound> {
-    if control.lw(c) as u32 & START == 0 {
-        return Ok(MMIO);
-    }
-    let mut rounds = 0;
-    while control.lw(c) as u32 & START != 0 {
-        if !wait_round(c, &mut rounds, head, "Scratchpad DMA channel never idles") {
-            return Err(Unwound);
+impl Direction {
+    /// The channel's `CHCR` address: where the old body left its address after a transfer it
+    /// did not wait for.
+    fn control(self) -> u32 {
+        match self {
+            Self::ToScratchpad => 0x1000_d400,
+            Self::FromScratchpad => 0x1000_d000,
         }
     }
-    Ok(control.0)
 }
 
-/// Program a normal-mode transfer. The DMA controller handles alignment,
-/// wrapping and quadword count truncation, including transfers within SPR.
+/// What `Dma_ToScratchpad` and `Dma_FromScratchpad` leave in `v0` and `v1`: the status and
+/// address of the old body's last channel poll, the same constants now that the transfer is
+/// done when the call returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DmaResult {
+    /// `v0`: 0 after a wait for the transfer, else `CHCR.STR` (0x100).
+    pub status: u32,
+    /// `v1`: the DMA segment after a wait, else the channel's `CHCR` address.
+    pub address: u32,
+}
+
+/// Copy `count` quadwords between `memory` and the scratchpad at `scratch`, with the
+/// controller's addressing (`spr`): `count` keeps the 16 bits `QWC` holds. Nothing is ever in
+/// flight, so neither wait flag waits; they only choose the result words.
 fn transfer(
     c: &mut Cpu,
-    channel: Channel,
+    direction: Direction,
     memory: u32,
     scratch: u32,
     count: u32,
     flags: u32,
-) -> Result<(u32, u32), Unwound> {
-    let control = channel.control;
-    if flags & WAIT_BEFORE != 0 {
-        wait_idle(c, control, channel.before)?;
+) -> DmaResult {
+    let qwords = count & QWC_MASK;
+    match direction {
+        Direction::ToScratchpad => spr::to_scratchpad(c, memory, scratch, qwords),
+        Direction::FromScratchpad => spr::from_scratchpad(c, scratch, memory, qwords),
     }
-    control.off(MADR).sw(c, memory as u64);
-    control.off(SADR).sw(c, (scratch & SPR_MASK) as u64);
-    control.off(QWC).sw(c, count as u64);
-    control.sw(c, START as u64);
     if flags & WAIT_AFTER != 0 {
-        Ok((0, wait_idle(c, control, channel.after)?))
+        DmaResult {
+            status: 0,
+            address: MMIO,
+        }
     } else {
-        Ok((START, control.0))
+        DmaResult {
+            status: START,
+            address: direction.control(),
+        }
     }
 }
 
-fn finish_dma(c: &mut Cpu, result: Result<(u32, u32), Unwound>) {
-    if let Ok((status, address)) = result {
-        abi::set_ret(c, status);
-        abi::set_word(c, V1, address);
-        abi::ret(c);
-    }
+/// `Dma_ToScratchpad(memory, scratch, qwords, flags)` (0x371d10): `qwords` quadwords from
+/// `memory` into the scratchpad at `scratch`.
+pub fn dma_to_scratchpad(
+    c: &mut Cpu,
+    memory: u32,
+    scratch: u32,
+    qwords: u32,
+    flags: u32,
+) -> DmaResult {
+    transfer(c, Direction::ToScratchpad, memory, scratch, qwords, flags)
 }
 
-/// Upload main memory into the renderer's scratchpad through channel 9.
+/// `Dma_FromScratchpad(scratch, memory, qwords, flags)` (0x371dd8): `qwords` quadwords from the
+/// scratchpad at `scratch` to `memory`.
+pub fn dma_from_scratchpad(
+    c: &mut Cpu,
+    scratch: u32,
+    memory: u32,
+    qwords: u32,
+    flags: u32,
+) -> DmaResult {
+    transfer(c, Direction::FromScratchpad, memory, scratch, qwords, flags)
+}
+
+fn finish_dma(c: &mut Cpu, result: DmaResult) {
+    abi::set_ret(c, result.status);
+    abi::set_word(c, V1, result.address);
+    abi::ret(c);
+}
+
 fn a_dma_to(c: &mut Cpu) {
     let [memory, scratch, count, flags] = [0, 1, 2, 3].map(|i| arg(c, i));
-    let result = transfer(c, UPLOAD, memory, scratch, count, flags);
+    let result = dma_to_scratchpad(c, memory, scratch, count, flags);
     finish_dma(c, result);
 }
 
-/// Download a completed buffer through channel 8.
 fn a_dma_from(c: &mut Cpu) {
     let [scratch, memory, count, flags] = [0, 1, 2, 3].map(|i| arg(c, i));
-    let result = transfer(c, DOWNLOAD, memory, scratch, count, flags);
+    let result = dma_from_scratchpad(c, scratch, memory, count, flags);
     finish_dma(c, result);
 }
 
@@ -149,17 +176,13 @@ fn qwords(bytes: u32) -> u64 {
     (bytes as i32 >> 4) as i64 as u64
 }
 
-/// Claim the next scratch buffer and remember its main-memory partner.
-/// A negative size requests the stream's full capacity.
-fn begin(c: &mut Cpu, stream: u64, memory: u64, bytes: i64, flags: u32) -> Flow {
-    if flags & WAIT_BEFORE != 0 {
-        call(
-            c,
-            WAIT_FROM_SPR,
-            0x0038_f490,
-            &[stream, memory, bytes as u64, WAIT_BEFORE as u64],
-        )?;
-    }
+/// `SprStream_BeginBlock(stream, memory, bytes, flags)`: claim the next scratch buffer and
+/// remember its main-memory partner; a negative size requests the stream's full capacity.
+/// Returns the buffer's scratch address (`v0`) and its ring slot (`v1`).
+///
+/// With flag 4 the old body first waited for channel 8 (`Dma_WaitFromScratchpad`):
+/// nothing is ever in flight (#411), so there is nothing to wait for.
+fn begin(c: &mut Cpu, stream: u64, memory: u64, bytes: i64) -> (u64, u32) {
     let ring = Addr(stream as u32);
     let length = if bytes < 0 {
         ring.off(CAPACITY).lw(c)
@@ -175,44 +198,50 @@ fn begin(c: &mut Cpu, stream: u64, memory: u64, bytes: i64, flags: u32) -> Flow 
     slot.off(MEMORY).sw(c, memory);
     slot.off(LENGTH).sw(c, length);
     let packet = slot.off(SCRATCH).lw(c);
-    abi::set_reg(c, V0, packet);
-    abi::set_word(c, V1, slot.0);
-    Ok(())
+    (packet, slot.0)
 }
 
 fn a_begin(c: &mut Cpu) {
-    let [stream, memory, bytes, flags] = [0, 1, 2, 3].map(|i| arg64(c, i));
-    call_and_return(c, |c| begin(c, stream, memory, bytes as i64, flags as u32));
+    let [stream, memory, bytes] = [0, 1, 2].map(|i| arg64(c, i));
+    let (packet, slot) = begin(c, stream, memory, bytes as i64);
+    abi::set_reg(c, V0, packet);
+    abi::set_word(c, V1, slot);
+    abi::ret(c);
 }
 
-/// Reserve a buffer without waiting and pass the wait flags to the upload.
-fn begin_upload(c: &mut Cpu, stream: u64, memory: u64, bytes: u64, flags: u64) -> Flow {
+/// `SprStream_BeginBlockUpload(stream, memory, bytes, flags)`: reserve a buffer without
+/// waiting, copy `memory` into it (the flags go to the transfer) and return its scratch
+/// address.
+fn begin_upload(
+    c: &mut Cpu,
+    stream: u64,
+    memory: u64,
+    bytes: u64,
+    flags: u64,
+) -> Result<u64, Unwound> {
     let packet = call(c, BEGIN, 0x0038_f524, &[stream, memory, bytes, 0])?;
-    call(
-        c,
-        TO_SPR,
-        0x0038_f53c,
-        &[memory, packet, qwords(bytes as u32), flags],
-    )?;
-    abi::set_reg(c, V0, packet);
-    Ok(())
+    let size = qwords(bytes as u32);
+    dma_to_scratchpad(c, memory as u32, packet as u32, size as u32, flags as u32);
+    Ok(packet)
 }
 
 fn a_begin_upload(c: &mut Cpu) {
     let [stream, memory, bytes, flags] = [0, 1, 2, 3].map(|i| arg64(c, i));
-    call_and_return(c, |c| begin_upload(c, stream, memory, bytes, flags));
+    call_and_return(c, |c| {
+        let packet = begin_upload(c, stream, memory, bytes, flags)?;
+        abi::set_reg(c, V0, packet);
+        Ok(())
+    });
 }
 
-/// Finish a buffer. Empty blocks advance without a transfer. A download
-/// can replace the index, buffer count and destination table.
+/// `SprStream_EndBlock(stream, bytes, flags)`: finish a buffer. An empty block advances
+/// without a transfer; the old body first waited for channel 8 when `flags` asked for a wait,
+/// which nothing in flight makes a no-op (#411). A full block is copied out to its partner,
+/// and the copy can land on the ring itself: the index, buffer count and destination table are
+/// read again after it.
 fn end(c: &mut Cpu, stream: u64, bytes: u64, flags: u64) -> Flow {
     let ring = Addr(stream as u32);
     if bytes == 0 {
-        let waits = flags as u32 & (WAIT_BEFORE | WAIT_AFTER);
-        if waits != 0 {
-            abi::set_ret(c, waits);
-            call(c, WAIT_FROM_SPR, 0x0038_f5cc, &[stream, bytes, flags])?;
-        }
         let index = ring.off(END_INDEX).read_u32(c);
         let slot = ring.off(index << 2);
         abi::set_ret(c, slot.0);
@@ -223,17 +252,15 @@ fn end(c: &mut Cpu, stream: u64, bytes: u64, flags: u64) -> Flow {
         let length = qwords(bytes as u32);
         let index = ring.off(END_INDEX).read_u32(c);
         let slot = ring.off(index << 2);
-        let memory = slot.off(MEMORY);
-        let destination = memory.lw(c);
+        let destination = slot.off(MEMORY).lw(c);
         let source = slot.off(SCRATCH).lw(c);
-        abi::set_ret(c, slot.0);
-        abi::set_word(c, V1, memory.0);
-        call(
+        dma_from_scratchpad(
             c,
-            FROM_SPR,
-            0x0038_f61c,
-            &[source, destination, length, flags],
-        )?;
+            source as u32,
+            destination as u32,
+            length as u32,
+            flags as u32,
+        );
         let index = ring.off(END_INDEX).read_u32(c);
         let count = ring.off(BUFFERS).read_u32(c);
         let (_, wrapped) = abi::div(c, index.wrapping_add(1), count);
@@ -287,32 +314,38 @@ fn a_next(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// Upload to the global scratch buffer and return its current address.
-fn upload(c: &mut Cpu, source: u64, bytes: u32, flags: u64, buffer: Addr) -> Flow {
+/// `SprStream_Upload(source, bytes, flags)`: copy `source` into the global scratch buffer
+/// (`gp + 0x2a94`) and return the buffer's address, read again after the copy.
+fn upload(c: &mut Cpu, source: u64, bytes: u32, flags: u64, buffer: Addr) -> u64 {
     let size = qwords(bytes);
     let destination = buffer.lw(c);
-    abi::set_reg(c, V0, size);
-    call(c, TO_SPR, 0x0038_f724, &[source, destination, size, flags])?;
-    let current = buffer.lw(c);
-    abi::set_reg(c, V0, current);
-    Ok(())
+    dma_to_scratchpad(
+        c,
+        source as u32,
+        destination as u32,
+        size as u32,
+        flags as u32,
+    );
+    buffer.lw(c)
 }
 
 fn a_upload(c: &mut Cpu) {
     let buffer = Addr(abi::r32(c, GP)).off(UPLOAD_GP);
     let [source, bytes, flags] = [0, 1, 2].map(|i| arg64(c, i));
-    call_and_return(c, |c| upload(c, source, bytes as u32, flags, buffer));
+    let current = upload(c, source, bytes as u32, flags, buffer);
+    abi::set_reg(c, V0, current);
+    abi::ret(c);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{DATA, GAME_GP, SP as STACK, fakes, fill, fresh};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fakes, fill, fresh};
     use ssx3_ee::s12;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP};
-    use ssx3_ps2::platform::machine_of;
     use std::ptr::addr_of_mut;
 
+    const WAIT_FROM_SPR: u32 = 0x0038_f768;
     const GATE: u32 = DATA + 0x65_1000;
     const MAGIC: u32 = 0x38f4_1dd8;
     const STOP: u32 = GATE + 4;
@@ -322,15 +355,27 @@ mod tests {
     const RING: u32 = GATE + 0x144;
     const RAM: u32 = GATE + 0x680;
     const OUT: u32 = GATE + 0x800;
+    /// The whole scratchpad, copied by the journal (the boundary compares RAM only).
+    const SPR_COPY: u32 = OUT + 0x400;
     const GLOBAL: u32 = GAME_GP + 0x2a94;
     const STREAM: u64 = 0xabcd_9876_0000_0000 | RING as u64;
     const SOURCE: u64 = 0x1fe2_0123_0000_0000 | RAM as u64;
 
-    fn journal(c: &mut Cpu) {
+    /// The transfers and channel 8's wait are plain Rust calls on the typed side (#411): the
+    /// old body's calls of them are not compared. On the old side they run the installed ports,
+    /// and what they do (the copy) is in the RAM and scratchpad the journal compares.
+    fn map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            TO_SPR | FROM_SPR | WAIT_FROM_SPR => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    fn journal_with(c: &mut Cpu, with_v1: bool) {
         let stop = c.bus.read32(STOP);
         for (i, reg) in [V0, V1, SP].into_iter().enumerate() {
             // `sp` after an unwind: the old body left its frame open, the typed one has none.
-            if reg == SP && stop != 0 {
+            if (reg == SP && stop != 0) || (reg == V1 && !with_v1) {
                 continue;
             }
             let value = abi::gpr128(c, reg);
@@ -344,6 +389,20 @@ mod tests {
             assert_eq!(c.bus.read32(CALLS), stop);
             assert_eq!(c.pc, 0xdead_0000 + stop * 16);
         }
+        for i in 0..0x400 {
+            let word = c.bus.read128(0x7000_0000 + i * 16);
+            c.bus.write128(SPR_COPY + i * 16, word);
+        }
+    }
+
+    fn journal(c: &mut Cpu) {
+        journal_with(c, true);
+    }
+
+    /// For the stream functions that end with an upload: their `v1` is what the transfer left,
+    /// a leftover no caller reads (they return one word), and native code leaves none.
+    fn journal_v0(c: &mut Cpu) {
+        journal_with(c, false);
     }
 
     fn record_call(c: &mut Cpu, target: u32) {
@@ -380,27 +439,8 @@ mod tests {
         // Mutate fields which the caller must read again or must have saved.
         let receiver = arg(c, 0);
         match target {
-            0x0038_f768 => {
-                c.bus.write32(RING + 8, 2);
-                c.bus.write32(RING + 12, 1);
-                c.bus.write32(RING + 16, 0x37);
-            }
             0x0038_f460 | 0x0038_f598 => c.bus.write32(receiver + 4, 7),
             0x0038_f6a8 => c.bus.write32(receiver + 0x24, 0xdead_1234),
-            0x0037_1d10 => {
-                let destination = 0x7000_0000 | (arg(c, 1) & 0x3ff0);
-                c.sw(destination, 0x81ae_0420);
-                c.bus.write32(GLOBAL, 0xb001_a440);
-            }
-            0x0037_1dd8 => {
-                let dst = arg(c, 1);
-                c.sw(dst, 0x7aa9_0013);
-                if mode & 1 != 0 {
-                    c.bus.write32(RING + 4, 2);
-                    c.bus.write32(RING + 12, 2);
-                    c.bus.write32(RING + 0x28, 0x8765_7744);
-                }
-            }
             _ => unreachable!(),
         }
         for i in 0..8 {
@@ -443,24 +483,6 @@ mod tests {
             f_0038f6a8__generated,
             0x0038_f6a8
         );
-        hook!(
-            fake_wait,
-            OVERRIDE_0038F768,
-            f_0038f768__generated,
-            0x0038_f768
-        );
-        hook!(
-            fake_to,
-            OVERRIDE_00371D10,
-            f_00371d10__generated,
-            0x0037_1d10
-        );
-        hook!(
-            fake_from,
-            OVERRIDE_00371DD8,
-            f_00371dd8__generated,
-            0x0037_1dd8
-        );
     }
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32, depth: u32, stop: u32, mode: u32) {
@@ -483,12 +505,22 @@ mod tests {
         c.g[A1][0] = SOURCE;
     }
 
-    // Negative sizes use capacity even if the low word is positive. An
-    // optional wait changes both that capacity and the chosen buffer.
+    /// Random words in the transfers' main memory and in the whole scratchpad, so that every
+    /// copy shows.
+    fn fill_memory(c: &mut Cpu, seed: u32) {
+        let mut rng = Rng(0x5c4a_7c11_d00d_0001 ^ (u64::from(seed) << 8));
+        fill(c, &mut rng, RAM, 64);
+        for chunk in c.bus.spr.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&rng.next_u32().to_le_bytes());
+        }
+    }
+
+    // Negative sizes use capacity even if the low word is positive. Flag 4 (the old body's
+    // wait for channel 8) changes nothing; a zero buffer count is the zero divisor.
     #[test]
     fn spr_stream_begin_block_boundary() {
         install();
-        fakes::boundary(
+        fakes::boundary_mapped(
             |c| {
                 s12::f_0038f460__generated(c);
                 journal(c);
@@ -497,54 +529,71 @@ mod tests {
                 a_begin(c);
                 journal(c);
             },
-            60,
+            40,
             &|c, seed| {
-                let case = seed % 3;
-                setup(
-                    c,
-                    seed,
-                    0x0038_f460,
-                    0x40,
-                    u32::from(case == 2),
-                    seed / 3 % 2,
-                );
+                setup(c, seed, 0x0038_f460, 0x40, 0, 0);
                 c.g[A2][0] = [0, 0x2f, u64::MAX, 0x8000_0000, 0x8000_0000_0000_0010]
-                    [(seed / 6 % 5) as usize];
-                c.g[A3][0] = if case == 0 { 0xaa02 } else { 0xaa06 };
-                c.bus.write32(RING + 4, if seed / 30 == 0 { 3 } else { 0 });
+                    [(seed / 2 % 5) as usize];
+                c.g[A3][0] = if seed % 2 == 0 { 0xaa02 } else { 0xaa06 };
+                c.bus
+                    .write32(RING + 4, if seed / 10 % 2 == 0 { 3 } else { 0 });
             },
+            map,
+            &[],
         );
     }
 
-    // Stop at reserve or upload, with either callee leaving v0 untouched.
+    // Stop at the reserve or not, with the reserve answering a packet or leaving v0 untouched;
+    // uploads of 3, 0xffff (a negative size: the 16-bit count) and 0 quadwords.
     #[test]
     fn spr_stream_begin_block_upload_boundary() {
         install();
-        fakes::boundary(
+        fakes::boundary_mapped(
             |c| {
                 s12::f_0038f4f8__generated(c);
-                journal(c);
+                journal_v0(c);
             },
             |c| {
                 a_begin_upload(c);
-                journal(c);
+                journal_v0(c);
             },
             36,
             &|c, seed| {
-                setup(c, seed, 0x0038_f4f8, 0x50, seed % 3, seed / 3 % 4);
-                c.g[A2][0] = [0x31, u64::MAX, 0x1_8000_0001][(seed / 12 % 3) as usize];
+                setup(c, seed, 0x0038_f4f8, 0x50, seed % 2, seed / 2 % 2);
+                fill_memory(c, seed);
+                c.g[A2][0] = [0x31, u64::MAX, 0x1_8000_0001][(seed / 4 % 3) as usize];
                 c.g[A3][0] = 0xace0_0246_0000_0006;
             },
+            map,
+            &[],
         );
     }
 
-    // Empty blocks can wait and advance. Non-empty blocks re-read the
-    // destination after the transfer, even with a zero low word.
-    // Run each case from both the first and the second ring slot.
+    /// The ring as a download that lands on it (at `RING - 4`, quadword aligned) writes it:
+    /// another buffer count, read index and destination table.
+    const RING_IMAGE: [u32; 12] = [
+        0x1111_0000,
+        0x2222_0000,
+        2,
+        1,
+        2,
+        0x40,
+        0x7000_0130,
+        0x7000_0230,
+        0x7000_0330,
+        RAM,
+        RAM + 16,
+        0x8765_7744,
+    ];
+
+    // Empty blocks advance, with or without flags that once waited, and can stop at the advance.
+    // Non-empty blocks (a zero low word is one) download 3, 0 or 0xffff quadwords and re-read
+    // the ring after the transfer: in mode 2 the download lands on the ring itself. Run each
+    // case from both the first and the second ring slot.
     #[test]
     fn spr_stream_end_block_boundary() {
         install();
-        fakes::boundary(
+        fakes::boundary_mapped(
             |c| {
                 s12::f_0038f598__generated(c);
                 journal(c);
@@ -561,20 +610,33 @@ mod tests {
                     (0, 2, 0),
                     (0, 2, 1),
                     (0, 4, 0),
-                    (0, 6, 2),
+                    (0, 6, 1),
                     (0x1_0000_0000, 4, 0),
                     (0x37, 2, 0),
-                    (u64::MAX, 7, 1),
+                    (u64::MAX, 7, 0),
                     (0x8000_0001, 4, 0),
                 ][(seed % 10) as usize];
-                setup(c, seed, 0x0038_f598, 0x40, stop, seed / 10 % 4);
-                c.bus.write32(RING + 12, seed / 80);
+                let mode = seed / 10 % 4;
+                setup(c, seed, 0x0038_f598, 0x40, stop, mode);
+                fill_memory(c, seed);
+                let index = seed / 80;
+                c.bus.write32(RING + 12, index);
                 c.g[A1][0] = size;
                 c.g[A2][0] = 0x12cd_0011_0000_0000 | flags;
                 if seed / 40 % 2 != 0 {
                     c.bus.write32(RING + 4, 0);
                 }
+                if mode & 2 != 0 {
+                    c.bus.write32(RING + 0x20 + index * 4, RING - 4);
+                    let at = (0x130 + index * 0x100) as usize;
+                    for (i, word) in RING_IMAGE.into_iter().enumerate() {
+                        let o = at + i * 4;
+                        c.bus.spr[o..o + 4].copy_from_slice(&word.to_le_bytes());
+                    }
+                }
             },
+            map,
+            &[],
         );
     }
 
@@ -608,26 +670,31 @@ mod tests {
         );
     }
 
+    // Sizes of 0, 0 (15 bytes), 1, 1 (the 16-bit count of a negative size) and 0xffff
+    // quadwords, into a buffer at the start and at the end of the scratchpad.
     #[test]
     fn spr_stream_upload_boundary() {
-        install();
-        fakes::boundary(
+        fakes::boundary_mapped(
             |c| {
                 s12::f_0038f708__generated(c);
-                journal(c);
+                journal_v0(c);
             },
             |c| {
                 a_upload(c);
-                journal(c);
+                journal_v0(c);
             },
             20,
             &|c, seed| {
-                setup(c, seed, 0x0038_f708, 0x10, seed % 2, seed / 2 % 2);
+                setup(c, seed, 0x0038_f708, 0x10, 0, 0);
+                fill_memory(c, seed);
                 c.g[A0][0] = SOURCE;
-                c.g[A1][0] = [0, 15, 16, 0x8000_0010, u64::MAX][(seed / 4 % 5) as usize];
+                c.g[A1][0] = [0, 15, 16, 0x8000_0010, u64::MAX][(seed % 5) as usize];
                 c.g[A2][0] = 0xabbc_3210_0000_0006;
-                c.bus.write32(GLOBAL, 0x7000_0030);
+                c.bus
+                    .write32(GLOBAL, [0x7000_0030, 0x7000_3fe0][(seed / 5 % 2) as usize]);
             },
+            map,
+            &[],
         );
     }
 
@@ -658,15 +725,9 @@ mod tests {
         );
     }
 
-    fn release_dma(c: &mut Cpu) -> bool {
-        c.bus.write32(OUT + 0x80, c.pc);
-        let hw = &mut machine_of(&mut c.bus.plat).hw;
-        hw.ch[8].chcr = 0;
-        hw.ch[9].chcr = 0;
-        c.next_event = u64::MAX;
-        false
-    }
-
+    // The old body programs the channel and the DMA model copies (and completes) inside the
+    // `CHCR` write; the typed side copies. The channel is idle at entry: every kicker completes
+    // its transfer before it returns, so the old body's wait loops are never entered.
     fn setup_dma(c: &mut Cpu, seed: u32, channel: usize) {
         let entry = if channel == 9 {
             0x0037_1d10
@@ -679,8 +740,9 @@ mod tests {
         for chunk in c.bus.spr.chunks_exact_mut(4) {
             chunk.copy_from_slice(&rng.next_u32().to_le_bytes());
         }
-        // Unaligned tails, wrap at the SPR boundary, overlap in either
-        // direction, bit 31 and segment 7 are both scratchpad aliases.
+        // Unaligned tails, wrap at the SPR boundary, the 16-bit count, overlap within the
+        // scratchpad (the whole source is read before it is written), and bit 31 and segment 7
+        // as scratchpad aliases.
         let (memory, scratch, count): (u32, u32, u32) = [
             (RAM, 0x7050_1230, 0),
             (RAM + 1, 0x7000_7ff7, 4),
@@ -700,30 +762,6 @@ mod tests {
         c.g[A1][0] = 0x35ac_7910_0000_0000 | dst as u64;
         c.g[A2][0] = sx(count);
         c.g[A3][0] = 0x9999_0001 | ((seed / 8 % 4) << 1) as u64;
-        if seed / 32 != 0 {
-            machine_of(&mut c.bus.plat).hw.ch[channel].chcr = 0x100;
-            c.next_event = 64;
-            c.hooks.event = release_dma;
-        }
-    }
-
-    fn observe_dma(c: &mut Cpu) {
-        journal(c);
-        // The boundary harness compares RAM, so publish the entire SPR
-        // along with both channels' registers and the completion bits.
-        for i in 0..0x400 {
-            let word = c.bus.read128(0x7000_0000 + i * 16);
-            c.bus.write128(OUT + 0x400 + i * 16, word);
-        }
-        for (i, base) in [0x1000_d000, 0x1000_d400].into_iter().enumerate() {
-            for (j, off) in [0, 0x10, 0x20, 0x80].into_iter().enumerate() {
-                let value = c.bus.read32(base + off);
-                c.bus
-                    .write32(OUT + 0x90 + i as u32 * 16 + j as u32 * 4, value);
-            }
-        }
-        let status = c.bus.read32(0x1000_e010);
-        c.bus.write32(OUT + 0xb0, status);
     }
 
     #[test]
@@ -731,13 +769,13 @@ mod tests {
         fakes::boundary_mapped(
             |c| {
                 s12::f_00371d10__generated(c);
-                observe_dma(c);
+                journal(c);
             },
             |c| {
                 a_dma_to(c);
-                observe_dma(c);
+                journal(c);
             },
-            64,
+            32,
             &|c, seed| setup_dma(c, seed, 9),
             fakes::kernel_map,
             &[],
@@ -749,40 +787,50 @@ mod tests {
         fakes::boundary_mapped(
             |c| {
                 s12::f_00371dd8__generated(c);
-                observe_dma(c);
+                journal(c);
             },
             |c| {
                 a_dma_from(c);
-                observe_dma(c);
+                journal(c);
             },
-            64,
+            32,
             &|c, seed| setup_dma(c, seed, 8),
             fakes::kernel_map,
             &[],
         );
     }
 
-    // Normal-mode SPR DMA completes synchronously. Exercise the post-start
-    // busy and stuck cases directly with an outstanding transfer.
+    fn channel_registers(c: &mut Cpu) -> ([[u32; 4]; 2], u32) {
+        let registers = [0x1000_d000u32, 0x1000_d400]
+            .map(|base| [0, 0x10, 0x20, 0x80].map(|off| c.bus.read32(base + off)));
+        (registers, c.bus.read32(0x1000_e010))
+    }
+
+    // A transfer is a copy: no channel register (CHCR, MADR, QWC, SADR) or D_STAT changes.
     #[test]
-    fn dma_wait_completion_and_timeout() {
-        for (channel, control, head) in [(8, DOWNLOAD, 0x0037_1e78), (9, UPLOAD, 0x0037_1db0)] {
-            let mut c = fresh();
-            machine_of(&mut c.bus.plat).hw.ch[channel].chcr = 0x100;
-            c.next_event = 40_000;
-            c.hooks.event = release_dma;
-            let poll = wait_idle(&mut c, control.control, control.after).unwrap();
-            assert_eq!(poll, control.control.0);
-            assert_eq!(c.bus.read32(OUT + 0x80), head);
-            assert_eq!(c.cycles, 40_000);
-            machine_of(&mut c.bus.plat).hw.ch[channel].chcr = 0x100;
-            c.hooks.fatal = |c, pc, _| c.bus.write32(OUT + 0x84, pc);
-            assert!(wait_idle(&mut c, control.control, control.after).is_err());
-            assert_eq!(c.bus.read32(OUT + 0x84), head);
-            assert_eq!(
-                c.cycles,
-                40_000 + 0x4000 * (294_912_000u64 * 1001 / 60_000 / 263)
-            );
-        }
+    fn transfers_write_no_channel_register() {
+        let mut c = fresh();
+        let before = channel_registers(&mut c);
+        let value = 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210;
+        c.bus.write128(RAM, value);
+        let waited = dma_to_scratchpad(&mut c, RAM, 0x7000_0040, 1, 6);
+        assert_eq!(
+            waited,
+            DmaResult {
+                status: 0,
+                address: MMIO
+            }
+        );
+        assert_eq!(c.bus.read128(0x7000_0040), value);
+        let kicked = dma_from_scratchpad(&mut c, 0x40, RAM + 0x10, 0x1_0001, 4);
+        assert_eq!(
+            kicked,
+            DmaResult {
+                status: START,
+                address: 0x1000_d000
+            }
+        );
+        assert_eq!(c.bus.read128(RAM + 0x10), value);
+        assert_eq!(channel_registers(&mut c), before);
     }
 }

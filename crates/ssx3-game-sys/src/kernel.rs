@@ -6,7 +6,8 @@
 //! guarded `DisableIntc` / `EnableIntc` / `DisableDmac` / `EnableDmac`, `IntcTable_AddHandler`,
 //! the SND driver bring-up and tear-down (`SND_IopInit`, `SND_IopShutdown`, `SND_MutexInit`,
 //! `SND_MutexDelete`), the SIF command layer (`sceSifInitCmd`, `sceSifExitCmd`, the RPC retry
-//! alarm), `ssx_InstallPowerOffHandler` and the online transport (`DirtyRpc_*`, which halts).
+//! alarm), `ssx_InstallPowerOffHandler` and the online transport's bring-up (`DirtyRpc_Startup`:
+//! the machine has no network adapter, the transport is never started).
 //!
 //! Kernel constructs become: handler registration `Hooks::add_handler`/`remove_handler`,
 //! interrupt masks `Hooks::irq_enable`, thread creation `Hooks::start_job`, the SND driver
@@ -17,9 +18,9 @@
 //! Every function here is `fn(&mut Cpu, ..) -> R<..>` over typed values; the `*_a` functions are
 //! the thin register adapters of [`TYPED`].
 
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Firmware};
 use ssx3_game_base::scratch::lend;
 
 use crate::abi;
@@ -55,6 +56,7 @@ const SCE_SIF_SET_CMD_BUFFER: u32 = 0x0042_5ff0;
 const SCE_SIF_ADD_CMD_HANDLER: u32 = 0x0042_6020;
 const MEMSET: u32 = 0x0041_6210;
 const DIRTY_RPC_WAIT_IOP: u32 = 0x003f_4f40;
+const SCE_CD_POFF_CALLBACK: u32 = 0x0040_0d58;
 const GET_VIDEO_MODE: u32 = 0x003f_daa0;
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
@@ -684,10 +686,15 @@ fn snd_iop_shutdown_a(c: &mut Cpu) {
 // SIF command layer.
 
 /// `sceSifInitCmd` (0x425d38): bring up the SIF command path. With the init flag clear: clear
-/// the command tables, re-enable interrupts, park DMA channel 5, install the DMA chain and the
-/// DMAC 5 handler (`0x426230`, its id at `0x52bcd4`) and enable it, send the init packet
-/// (polling `sceSifGetReg(4)` for the peer); with the flag set only interrupts come back on.
-/// Returns the send's result (or `EIntr`'s).
+/// the command tables, re-enable interrupts, acknowledge a pending SIF0 DMA end status (one
+/// hardware call, [`ssx3_ee_rt::Hardware::AckDmac`]), install the DMA chain and the DMAC 5
+/// handler (`0x426230`, its id at `0x52bcd4`) and enable it, send the init packet (polling
+/// `sceSifGetReg(4)` for the peer); with the flag set only interrupts come back on. Returns the
+/// send's result (or `EIntr`'s).
+///
+/// The old body installed the chain only while SIF0's CHCR start bit was clear; transfers
+/// complete when they start in this machine, so the bit is never set and the chain is always
+/// installed.
 pub fn sce_sif_init_cmd(c: &mut Cpu) -> R<u32> {
     gcall(c, DINTR, NO_ARGS)?;
     if rd32(c, SIF_INITED) != 0 {
@@ -715,14 +722,9 @@ pub fn sce_sif_init_cmd(c: &mut Cpu) -> R<u32> {
     wr32(c, 0x0052_bd0c, cmd);
     wr32(c, 0x0052_bd04, cmd);
     gcall(c, EINTR, NO_ARGS)?;
-    // (FlushCache(0): nothing.) Acknowledge a pending SIF0 DMA interrupt status.
-    const D_STAT: u32 = 0x1000_e010;
-    if c.lw(D_STAT) as u32 & 0x20 != 0 {
-        c.sw(D_STAT, 0x20);
-    }
-    if c.lw(0x1000_c000) as u32 & 0x100 == 0 {
-        gcall(c, SCE_SET_DCHAIN, NO_ARGS)?;
-    }
+    // (FlushCache(0): nothing.) Acknowledge a pending SIF0 DMA end status.
+    (c.hooks.hardware)(c, ssx3_ee_rt::Hardware::AckDmac { channels: 0x20 });
+    gcall(c, SCE_SET_DCHAIN, NO_ARGS)?;
     let id = (c.hooks.add_handler)(c, true, 5, 0x0042_6230, 0);
     wr32(c, SIF_DMAC_HANDLER_ID, id as u32);
     enable_dmac(c, 5)?;
@@ -859,18 +861,26 @@ fn sce_sif_rpc_request_rdata_a(c: &mut Cpu) {
 // =============================================================================================
 // Power-off handler and the online transport.
 
-/// `ssx_InstallPowerOffHandler` (0x319930): when the `dev9` module is present, the old body
-/// created a semaphore and a thread waiting on it and registered the power-off callback. That
-/// is the online (PS2 network adaptor) path: no module in a normal run, so this halts if one
-/// is found.
+/// The module name `"dev9"` (`.rodata`).
+const DEV9_NAME: u32 = 0x004a_3eb0;
+/// `bxIop_onPowerOff(sema)` (0x319910): the power-off callback `sceCdPOffCallback` registers.
+const POWER_OFF_CALLBACK: u32 = 0x0031_9910;
+
+/// `ssx_InstallPowerOffHandler` (0x319930, `bxIop_installPowerOffHandler`): when the `dev9`
+/// module is present, register the power-off callback with libcdvd
+/// (`sceCdPOffCallback(bxIop_onPowerOff, 0)`).
+///
+/// The old body also created a semaphore (count 0, max 1) and a thread
+/// (`bxIop_powerOffThread`, priority 1) that waited on it, and passed the semaphore as the
+/// callback's argument: on a power-off the callback signalled it and the thread shut `dev9`
+/// down and powered the console off. Here no semaphore and no thread exist (their ids at
+/// `gp+0x2a64`/`gp+0x2a80` are not written: nothing else reads them), and the callback's
+/// argument is 0, the id of no semaphore. The machine never raises a power-off, so the
+/// callback is a record of the registration only.
 pub fn ssx_install_power_off_handler(c: &mut Cpu) -> R<()> {
-    let module = gcall(c, SCE_SIF_SEARCH_MODULE_BY_NAME, [0x004a_3eb0])? as i32;
+    let module = gcall(c, SCE_SIF_SEARCH_MODULE_BY_NAME, [DEV9_NAME])? as i32;
     if module >= 0 {
-        halt(
-            c,
-            0x0031_9930,
-            "ssx_InstallPowerOffHandler: the dev9 module is present (power-off thread is not native)",
-        );
+        gcall(c, SCE_CD_POFF_CALLBACK, [POWER_OFF_CALLBACK, 0])?;
     }
     Ok(())
 }
@@ -881,19 +891,22 @@ fn ssx_install_power_off_handler_a(c: &mut Cpu) {
     done(c, ra, r);
 }
 
-/// `DirtyRpc_Startup` (0x3f5000): the online transport's bring-up. Returns -1 when the IOP
-/// never answers the boot handshake (`DirtyRpc_WaitIop`, as before, the normal case offline);
-/// otherwise it would create the ring semaphore and the transport thread and hook INTC 2:
-/// halts.
+/// `DirtyRpc_Startup` (0x3f5000, `NetLib_startQueue`): the online transport's bring-up. It
+/// sends the IOP the boot handshake (`DirtyRpc_WaitIop`, which waits up to 50M Count ticks
+/// for the IOP to set the answer byte) and returns -1: the transport is never started.
+///
+/// The machine has no network adapter. Without one the IOP's network stack does not run: the
+/// adapter's modules (`DEV9`, `SMAP`, `SPDUART`) fail to load, `ssx_LoadNetModules` then loads
+/// neither `LIBNET` nor `DRTYSCKF`, nothing on the IOP answers the handshake, and the old body
+/// returned -1 here (its only exit before it zeroes the ring). That is the answer for both
+/// outcomes of the handshake: an answering IOP (no module of this machine's IOP can answer it)
+/// gets the same -1 instead of the old body's ring, semaphore, transport thread, alarms and
+/// INTC 2 Count handler. The game handles it as it does on a console without the adapter:
+/// `NetConnStartup` goes on, the ring stays zeroed, so every `DirtyRpc_Send` finds no room and
+/// answers -1 (`dirtyrpc::send`), service lookups find an empty directory, and the online
+/// screens report the failure.
 pub fn dirty_rpc_startup(c: &mut Cpu) -> R<u32> {
-    if gcall(c, DIRTY_RPC_WAIT_IOP, NO_ARGS)? == 0 {
-        return Ok(u32::MAX);
-    }
-    halt(
-        c,
-        0x003f_5000,
-        "DirtyRpc_Startup: the online transport (thread, alarms, SIF interrupt) is not native",
-    );
+    let _answered = gcall(c, DIRTY_RPC_WAIT_IOP, NO_ARGS)?;
     Ok(u32::MAX)
 }
 
@@ -904,12 +917,13 @@ fn dirty_rpc_startup_a(c: &mut Cpu) {
 }
 
 /// `DirtyRpc_ThreadMain` (0x3f44f8): the transport thread's body; the thread is never created
-/// (startup halts first).
+/// (`DirtyRpc_Startup` starts no transport; replies are taken by `DirtyRpc_ProcessReplies`
+/// from `NetConnIdle` and the senders).
 fn dirty_rpc_thread_main_a(c: &mut Cpu) {
     halt(
         c,
         0x003f_44f8,
-        "DirtyRpc_ThreadMain: the online transport thread is not native",
+        "DirtyRpc_ThreadMain: the online transport thread is never created",
     );
     abi::ret(c);
 }
@@ -919,7 +933,7 @@ fn dirty_rpc_alarm_handler_a(c: &mut Cpu) {
     halt(
         c,
         0x003f_4448,
-        "DirtyRpc_AlarmHandler: the online transport alarm is not native",
+        "DirtyRpc_AlarmHandler: the online transport sets no alarm",
     );
     abi::ret(c);
 }
@@ -956,36 +970,32 @@ fn snd_sif_cmd_handler_a(c: &mut Cpu) {
 // see the semaphore services answer at once); `StartThread` halts (threads are jobs started
 // through `Hooks::start_job` at creation time).
 
-/// One of the stubs' `syscall` instructions: code in `v1`, the kernel at `at`, back at `ret`.
-/// False when the syscall unwound the machine (the registers then belong to another job). The
-/// argument registers go to the kernel as the caller left them.
-fn syscall_stub(c: &mut Cpu, code: u32, at: u32, ret: u32) -> bool {
-    c.g[V1][0] = sx(code);
-    c.pc = ret;
-    c.syscall(at);
-    c.pc == ret
+/// A firmware call's result in `v0`, then back to the caller; nothing when the call stopped
+/// the machine.
+fn firmware_ret(c: &mut Cpu, r: Option<i64>) {
+    if let Some(v) = r {
+        c.g[V0][0] = v as u64;
+        abi::ret(c);
+    }
 }
 
-/// `_Exit(status)` (0x4239c0): syscall 4 (the machine stops; `status` stays in `a0`).
-pub fn exit(c: &mut Cpu) -> bool {
-    syscall_stub(c, 4, 0x0042_39c4, 0x0042_39c8)
+/// `_Exit(status)` (0x4239c0): the machine stops (syscall 4).
+pub fn exit(c: &mut Cpu, status: u32) -> Option<i64> {
+    c.firmware(Firmware::Exit { code: status })
 }
 
-/// `_LoadExecPS2(path, argc, argv)` (0x4239e0): syscall 6 (the machine stops; the arguments
-/// stay in `a0..a2`).
-pub fn load_exec_ps2(c: &mut Cpu) -> bool {
-    syscall_stub(c, 6, 0x0042_39e4, 0x0042_39e8)
+/// `_LoadExecPS2(path, argc, argv)` (0x4239e0): the machine stops (syscall 6).
+pub fn load_exec_ps2(c: &mut Cpu, path: u32) -> Option<i64> {
+    c.firmware(Firmware::LoadExecPs2 { path })
 }
 
 fn exit_a(c: &mut Cpu) {
-    if exit(c) {
-        abi::ret(c);
-    }
+    let r = exit(c, abi::arg(c, 0));
+    firmware_ret(c, r);
 }
 fn load_exec_ps2_a(c: &mut Cpu) {
-    if load_exec_ps2(c) {
-        abi::ret(c);
-    }
+    let r = load_exec_ps2(c, abi::arg(c, 0));
+    firmware_ret(c, r);
 }
 
 /// `AddIntcHandler(cause, handler, next, arg)` (0x423a80, 0x423a90): register `handler` for
@@ -1107,8 +1117,8 @@ fn sema_removed_a(c: &mut Cpu) {
 //   when Status.EIE was set; the guard stays (a register-level `DIntr`/`EIntr` pair), the
 //   cache loop is gone. `EIntr` was a tail call: its result is the result.
 // - `GsPutIMR`, `_ExecOSD`, `_InitTLB`, `kCopy`, `kCopy_2`, `FindAddress`, `RFU116_SetSyscall`:
-//   hardware / kernel-patching syscalls, kept as syscalls through `syscall_stub` (the machine's
-//   kernel answers them; no event delivery is reproduced).
+//   hardware settings and kernel patching: typed firmware calls (`firmware_fn!`); `SetSyscall`
+//   halts there (the machine has no syscall table). No event delivery is reproduced.
 // - `InitTLB` (0x42cd58, 0x42c628), `Exit`, `LoadExecPS2`, `ExecOSD`, `_exit`, `GetSyscallHandler`:
 //   typed bodies over `gcall` (their callees are register-level kernel code, called by address
 //   so the call logs match); the old tail calls are `gcall`s followed by the adapter's return.
@@ -1133,84 +1143,72 @@ const OSD_ARGS_DEST: u32 = 0x0049_ad90;
 /// Memory size of a 32 MB machine (`GetMemorySize`).
 const MEM_32MB: u32 = 0x0200_0000;
 
-/// A one-syscall stub: `pub fn $f` runs it (false when it unwound), `$a` is the adapter.
-macro_rules! syscall_fn {
-    ($(#[$m:meta])* $f:ident, $a:ident, $code:expr, $at:expr, $ret:expr) => {
+/// A one-call stub's adapter: the firmware call built from the argument registers.
+macro_rules! firmware_fn {
+    ($(#[$m:meta])* $a:ident, |$c:ident| $call:expr) => {
         $(#[$m])*
-        pub fn $f(c: &mut Cpu) -> bool {
-            syscall_stub(c, $code, $at, $ret)
-        }
-        fn $a(c: &mut Cpu) {
-            if $f(c) {
-                abi::ret(c);
-            }
+        fn $a($c: &mut Cpu) {
+            let call = $call;
+            let r = $c.firmware(call);
+            firmware_ret($c, r);
         }
     };
 }
 
-syscall_fn!(
+firmware_fn!(
     /// `GsPutIMR(imr)` (0x4240e0): syscall 0x71, set the GS interrupt mask.
-    gs_put_imr,
     gs_put_imr_a,
-    0x71,
-    0x0042_40e4,
-    0x0042_40e8
+    |c| Firmware::GsPutImr {
+        imr: abi::arg(c, 0)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `_ExecOSD(argc, argv)` (0x4241c0): syscall 0x7b.
-    exec_osd_syscall,
     exec_osd_syscall_a,
-    0x7b,
-    0x0042_41c4,
-    0x0042_41c8
+    |c| Firmware::ExecOsd {
+        argc: abi::arg(c, 0),
+        argv: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `_InitTLB()` (0x424210): syscall 0x82.
-    init_tlb_syscall,
     init_tlb_syscall_a,
-    0x82,
-    0x0042_4214,
-    0x0042_4218
+    |c| Firmware::InitTlb
 );
-syscall_fn!(
+firmware_fn!(
     /// `kCopy(dst, src, n)` (0x42c120): syscall 0x5a.
-    kcopy,
     kcopy_a,
-    0x5a,
-    0x0042_c124,
-    0x0042_c128
+    |c| Firmware::KernelPatch { code: 0x5a }
 );
-syscall_fn!(
+firmware_fn!(
     /// `FindAddress(..)` (0x42c1a8): reserved syscall 0x83.
-    find_address,
     find_address_a,
-    0x83,
-    0x0042_c1ac,
-    0x0042_c1b0
+    |c| Firmware::FindAddress {
+        start: abi::arg(c, 0),
+        end: abi::arg(c, 1),
+        value: abi::arg(c, 2)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU116_SetSyscall` (0x42c2f0): syscall 0x74.
-    rfu116_set_syscall_5,
     rfu116_set_syscall_5_a,
-    0x74,
-    0x0042_c2f4,
-    0x0042_c2f8
+    |c| Firmware::SetSyscall {
+        index: abi::arg(c, 0),
+        address: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU116_SetSyscall` (0x42c340): syscall 0x74.
-    rfu116_set_syscall_4,
     rfu116_set_syscall_4_a,
-    0x74,
-    0x0042_c344,
-    0x0042_c348
+    |c| Firmware::SetSyscall {
+        index: abi::arg(c, 0),
+        address: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `kCopy_2(dst, src, n)` (0x42c350): syscall 0x5a.
-    kcopy_2,
     kcopy_2_a,
-    0x5a,
-    0x0042_c354,
-    0x0042_c358
+    |c| Firmware::KernelPatch { code: 0x5a }
 );
 
 /// `FlushCache(mode)` (0x424020), `_SyncDCache` (0x4245f0), `_InvalidDCache` (0x424730): the
@@ -1343,8 +1341,8 @@ fn get_syscall_handler_a(c: &mut Cpu) {
 // fold, `exit`, the TTY ring).
 //
 // What each became:
-// - The one-syscall wrappers (`RFU091`, `RFU116_SetSyscall`, `kCopy_*`, `RFU086`): kept as
-//   syscalls through `syscall_fn!` (the machine's kernel answers them), as in list w1/w2.
+// - The one-syscall wrappers (`RFU091`, `RFU116_SetSyscall`, `kCopy_*`, `RFU086`): typed
+//   firmware calls (`firmware_fn!`), as in list w1/w2.
 // - `FlushCache` calls of `InitOsd` are dropped (the machine has no cache). Everything else
 //   calls the register-level kernel stubs by address (`gcall`), so the call logs match.
 // - Cycle charges and event delivery inside loops are not reproduced.
@@ -1399,85 +1397,64 @@ const TTY_HEAD_OFF: u32 = 0x8;
 const TTY_TAIL_OFF: u32 = 0xc;
 const TTY_HDR: u32 = 0x10;
 
-syscall_fn!(
+firmware_fn!(
     /// `RFU091` (0x42c398): syscall 0x5b.
-    rfu091_3,
     rfu091_3_a,
-    0x5b,
-    0x0042_c39c,
-    0x0042_c3a0
+    |c| Firmware::KernelPatch { code: 0x5b }
 );
-syscall_fn!(
+firmware_fn!(
     /// `kCopy_3` (0x42c4c0): syscall 0x5a.
-    kcopy_3,
     kcopy_3_a,
-    0x5a,
-    0x0042_c4c4,
-    0x0042_c4c8
+    |c| Firmware::KernelPatch { code: 0x5a }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU116_SetSyscall` (0x42c500): syscall 0x74.
-    rfu116_set_syscall_3,
     rfu116_set_syscall_3_a,
-    0x74,
-    0x0042_c504,
-    0x0042_c508
+    |c| Firmware::SetSyscall {
+        index: abi::arg(c, 0),
+        address: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU116_SetSyscall` (0x42c760): syscall 0x74.
-    rfu116_set_syscall_2,
     rfu116_set_syscall_2_a,
-    0x74,
-    0x0042_c764,
-    0x0042_c768
+    |c| Firmware::SetSyscall {
+        index: abi::arg(c, 0),
+        address: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `kCopy_4` (0x42c770): syscall 0x5a.
-    kcopy_4,
     kcopy_4_a,
-    0x5a,
-    0x0042_c774,
-    0x0042_c778
+    |c| Firmware::KernelPatch { code: 0x5a }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU091` (0x42c7b8): syscall 0x5b.
-    rfu091_2,
     rfu091_2_a,
-    0x5b,
-    0x0042_c7bc,
-    0x0042_c7c0
+    |c| Firmware::KernelPatch { code: 0x5b }
 );
-syscall_fn!(
+firmware_fn!(
     /// `kCopy_5` (0x42cb68): syscall 0x5a.
-    kcopy_5,
     kcopy_5_a,
-    0x5a,
-    0x0042_cb6c,
-    0x0042_cb70
+    |c| Firmware::KernelPatch { code: 0x5a }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU091` (0x42cbb0): syscall 0x5b.
-    rfu091,
     rfu091_a,
-    0x5b,
-    0x0042_cbb4,
-    0x0042_cbb8
+    |c| Firmware::KernelPatch { code: 0x5b }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU116_SetSyscall` (0x42cbc0): syscall 0x74.
-    rfu116_set_syscall,
     rfu116_set_syscall_a,
-    0x74,
-    0x0042_cbc4,
-    0x0042_cbc8
+    |c| Firmware::SetSyscall {
+        index: abi::arg(c, 0),
+        address: abi::arg(c, 1)
+    }
 );
-syscall_fn!(
+firmware_fn!(
     /// `RFU086_WaitEvnetFlag` (0x42ccb8): syscall 0x56.
-    rfu086_wait_evnet_flag,
     rfu086_wait_evnet_flag_a,
-    0x56,
-    0x0042_ccbc,
-    0x0042_ccc0
+    |c| Firmware::KernelPatch { code: 0x56 }
 );
 
 /// `InitOsd` (0x42c410): when the OSD config is old (never with the HLE kernel), installs the
@@ -2980,6 +2957,20 @@ mod tests {
     /// undefined).
     fn kmap(c: &mut Cpu, r: &[u64; 7]) -> Map {
         let t = r[0] as u32;
+        // The kernel patching, `FindAddress` and the OSD settings as firmware calls (a typed
+        // callee's): answered as at their syscall sites below.
+        if t == crate::difftest::fakes::hook::FIRMWARE {
+            return match r[1] as u32 {
+                0x83 => Map::Drop(sx(0x8003_0000
+                    + match r[4] as u32 {
+                        0x0042_c168 => 0x20c,
+                        0x0042_c130 => 0x168,
+                        _ => 0x100,
+                    })),
+                0x4a | 0x4b | 0x55..=0x5b | 0x64 | 0x68 | 0x74 | 0x82 => Map::Drop(0),
+                _ => Map::Keep,
+            };
+        }
         if ENTRIES.contains(&t) {
             return Map::Drop(0);
         }
@@ -3665,8 +3656,7 @@ mod tests {
         );
     }
 
-    /// `dev9` not found (forced): the typed side makes the search only. The found branch halts
-    /// (below); it is the old body's thread/semaphore path, which is not reproduced.
+    /// `dev9` not found (forced): both make the search only.
     #[test]
     fn ssx_install_power_off_handler_matches() {
         install_fakes();
@@ -3684,33 +3674,122 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ssx_install_power_off_handler_halts_when_found() {
-        install_fakes();
-        let mut c = crate::difftest::fresh();
-        st(&mut c, 1, 0x319930);
-        gate(&mut c, &[(0x0042_b6d0, 3)]);
-        FATAL.with(|f| f.set(0));
-        ssx_install_power_off_handler_a(&mut c);
-        assert_eq!(FATAL.with(|f| f.get()), 1);
+    /// libcdvd's power-off callback argument (`sceCdPOffCallback` stores its second argument
+    /// here, 0x5264d0).
+    const POFF_CALLBACK_ARG: u32 = 0x0052_64d0;
+
+    /// The gate of [`fake_start_thread`] (its own, so the other tests' `StartThread` calls are
+    /// unchanged) and its magic.
+    const START_THREAD_GATE: u32 = GATE + 0x20;
+    const START_THREAD_MAGIC: u32 = 0x706f_6666;
+
+    /// `StartThread(id, arg)` (0x423bc0) of the old `ssx_InstallPowerOffHandler`, gated: records
+    /// nothing (no job is started; the typed side no longer starts the power-off thread) and
+    /// answers 0, which the old body does not read. Gate off: the slot's port.
+    fn fake_start_thread(c: &mut Cpu) {
+        if c.bus.read32(START_THREAD_GATE) != START_THREAD_MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_start_thread),
+                ssx3_ee::s15::f_00423bc0__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        abi::ret(c);
     }
 
+    /// `dev9` found (module ids 0..3): both register `bxIop_onPowerOff` (the real
+    /// `sceCdPOffCallback` runs on both sides). The power-off thread is no longer created or
+    /// started: the old body's `CreateSema` and `CreateThread` drop (`kmap`) and its
+    /// `StartThread` is a gated fake that starts no job ([`fake_start_thread`]).
+    ///
+    /// Not compared (skip ranges), all kernel ids the typed side no longer has:
+    /// - `gp+0x2a64` and `gp+0x2a80`: the semaphore and thread ids the old body stored;
+    /// - [`POFF_CALLBACK_ARG`]: the callback argument `sceCdPOffCallback` stores. The old body
+    ///   passed its semaphore id (the kernel map answers `CreateSema` with 0x40), which
+    ///   `bxIop_onPowerOff` signalled (`iSignalSema`) to wake the power-off thread; with no
+    ///   semaphore and no thread the typed side passes 0.
+    #[test]
+    fn ssx_install_power_off_handler_matches_when_found() {
+        install_fakes();
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_00423BC0),
+            fake_start_thread,
+            prev_cell(fake_start_thread),
+        );
+        let g = crate::difftest::GAME_GP;
+        boundary_mapped(
+            ssx3_ee::s10::f_00319930__generated,
+            ssx_install_power_off_handler_a,
+            8,
+            &|c, seed| {
+                c.pc = 0x0031_9930;
+                st(c, seed, 0x319931);
+                gate(c, &[(0x0042_b6d0, seed % 4)]);
+                c.bus.write32(START_THREAD_GATE, START_THREAD_MAGIC);
+            },
+            kmap,
+            &[
+                g + 0x2a64..g + 0x2a68,
+                g + 0x2a80..g + 0x2a84,
+                POFF_CALLBACK_ARG..POFF_CALLBACK_ARG + 4,
+            ],
+        );
+    }
+
+    /// What the `sceSifInitCmd` fixture leaves for the comparison: whether the typed side must
+    /// acknowledge (the init flag was clear), and `D_STAT` after the run.
+    const SIF_INIT_ACKS: u32 = DATA + 0x7f00;
+    const SIF_INIT_D_STAT: u32 = DATA + 0x7f04;
+
     fn sif_init_setup(c: &mut Cpu, seed: u32) {
-        st(c, seed, 0x425d38);
+        let mut r = st(c, seed, 0x425d38);
         gate(c, &[(0x0042_41b0, if seed % 3 == 0 { 0 } else { 5 })]);
-        c.bus.write32(SIF_INITED, (seed % 2) as u32);
+        c.bus.write32(SIF_INITED, seed % 2);
+        c.bus.write32(SIF_INIT_ACKS, (seed % 2 == 0) as u32);
         c.cop0[12] = 0x1_0000 | 0x1000;
+        // SIF0's end status pending or not, the other status bits random, every channel masked
+        // (no DMAC interrupt pending); SIF0's CHCR start bit clear (it never stays set in this
+        // machine).
+        let sif0 = if seed / 6 % 2 == 0 { 0x20 } else { 0 };
+        let hw = &mut ssx3_ps2::platform::machine_of(&mut c.bus.plat).hw;
+        hw.d_stat = (r.next_u32() & 0xe3df) | sif0;
+        hw.ch[5].chcr &= !0x100;
+    }
+
+    fn sif_init_d_stat(c: &mut Cpu) {
+        let s = ssx3_ps2::platform::machine_of(&mut c.bus.plat).hw.d_stat;
+        c.bus.write32(SIF_INIT_D_STAT, s);
+    }
+
+    fn sif_init_old(c: &mut Cpu) {
+        ssx3_ee::s15::f_00425d38__generated(c);
+        sif_init_d_stat(c);
+    }
+
+    /// The typed side, its hardware calls checked: one `AckDmac` of SIF0 when it initialises,
+    /// none when the flag was already set.
+    fn sif_init_typed(c: &mut Cpu) {
+        let want: &[ssx3_ee_rt::Hardware] = if c.bus.read32(SIF_INIT_ACKS) != 0 {
+            &[ssx3_ee_rt::Hardware::AckDmac { channels: 0x20 }]
+        } else {
+            &[]
+        };
+        crate::difftest::fakes::record_hardware(c);
+        sce_sif_init_cmd_a(c);
+        assert_eq!(crate::difftest::fakes::take_hardware(), want);
+        sif_init_d_stat(c);
     }
 
     /// Initialised (flag set: `EIntr` only) and not; the peer already answering (`GetReg` 0
-    /// non-zero) or not (the poll loop, the register handshake). The `D_STAT` and DMA channel
-    /// status branches depend on the I/O registers of the test machine.
+    /// non-zero) or not (the poll loop, the register handshake); SIF0's DMA end status pending
+    /// (acknowledged) or not. `D_STAT` after the run is written into RAM and compared.
     #[test]
     fn sce_sif_init_cmd_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_00425d38__generated,
-            sce_sif_init_cmd_a,
+            sif_init_old,
+            sif_init_typed,
             36,
             &|c, seed| {
                 c.pc = 0x0042_5d38;
@@ -3825,19 +3904,34 @@ mod tests {
         );
     }
 
-    /// An answering IOP halts; the thread and alarm bodies halt.
+    /// An answering IOP (forced 1): the transport is still not started. Startup returns -1
+    /// after the handshake, makes no other call and writes nothing (no halt); the never-created
+    /// thread's body and the never-set alarm's callback halt.
     #[test]
-    fn dirty_rpc_halts() {
+    fn dirty_rpc_startup_answers_no_adapter_when_the_iop_answers() {
         install_fakes();
         let mut c = crate::difftest::fresh();
         st(&mut c, 1, 2);
         gate(&mut c, &[(0x003f_4f40, 1)]);
+        c.pc = 0x003f_5000;
+        c.g[RA][0] = 0x0012_3450;
+        let before: Vec<u8> = (0..0x4e10).map(|i| c.bus.read8(0x0051_f0c0 + i)).collect();
+        let started = c.bus.read32(crate::difftest::GAME_GP + 0x1ac0);
         FATAL.with(|f| f.set(0));
         dirty_rpc_startup_a(&mut c);
-        assert_eq!(FATAL.with(|f| f.get()), 1);
+        assert_eq!(FATAL.with(|f| f.get()), 0);
+        assert_eq!(c.g[V0][0], u64::MAX);
+        assert_eq!(c.pc, 0x0012_3450);
+        let after: Vec<u8> = (0..0x4e10).map(|i| c.bus.read8(0x0051_f0c0 + i)).collect();
+        assert!(before == after, "the transport state block changed");
+        assert_eq!(
+            c.bus.read32(crate::difftest::GAME_GP + 0x1ac0),
+            started,
+            "the started flag changed"
+        );
         dirty_rpc_thread_main_a(&mut c);
         dirty_rpc_alarm_handler_a(&mut c);
-        assert_eq!(FATAL.with(|f| f.get()), 3);
+        assert_eq!(FATAL.with(|f| f.get()), 2);
     }
 
     fn snd_init_setup(c: &mut Cpu, seed: u32) {
@@ -4272,7 +4366,9 @@ mod tests {
     const MEM_FLAG: u32 = 0x00a3_0000;
 
     fn kmap_mem(c: &mut Cpu, r: &[u64; 7]) -> Map {
-        if r[0] as u32 == 0x0042_4204 && c.bus.read32(MEM_FLAG) != 0 {
+        let memory_size = r[0] as u32 == 0x0042_4204
+            || (r[0] as u32 == crate::difftest::fakes::hook::FIRMWARE && r[1] == 0x7f);
+        if memory_size && c.bus.read32(MEM_FLAG) != 0 {
             return Map::Drop(MEM_32MB as u64);
         }
         kmap(c, r)

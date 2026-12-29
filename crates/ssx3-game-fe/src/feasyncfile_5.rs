@@ -6082,6 +6082,14 @@ mod chat_tests {
         fake(c, target);
     }
 
+    /// `EndOfHeap` as a firmware call (the typed stub's): the same fixed heap end.
+    fn end_of_heap_firmware(c: &mut Cpu, call: ssx3_ee_rt::Firmware) -> Option<i64> {
+        match call {
+            ssx3_ee_rt::Firmware::EndOfHeap => Some(0x01e0_0000),
+            _ => fakes::record_firmware(c, call),
+        }
+    }
+
     /// The thread and semaphore stubs the real formatter reaches inside the folds (its reentrancy
     /// lock) answer without a fake: a single thread, semaphores that never block.
     fn syscall(c: &mut Cpu, at: u32) {
@@ -6223,6 +6231,7 @@ mod chat_tests {
         let mut rng = fakes::machine(c, seed, (MAGIC as u64) << 32 ^ entry as u64, 0);
         c.hooks.miss = miss;
         c.hooks.syscall = syscall;
+        c.hooks.firmware = end_of_heap_firmware;
         difftest::elf_image(c);
         install();
         put(c, GATE, MAGIC);

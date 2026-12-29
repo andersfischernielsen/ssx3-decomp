@@ -2080,7 +2080,9 @@ mod vu0_tests {
         for (i, v) in vf.iter_mut().enumerate() {
             *v = c.vu0().vf(i);
         }
-        (vf, c.vu0().acc(), c.vu0().read_ctrl(22))
+        let acc = c.vu0().acc();
+        let q = c.vu0().read_ctrl(22);
+        (vf, acc, q)
     }
 
     #[test]

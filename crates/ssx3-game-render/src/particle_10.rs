@@ -35,10 +35,9 @@ use crate::abi::{arg, arg64, farg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
-use crate::waits::{At, pass_to_event};
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Hardware};
 use ssx3_game_base::emitter::{read_dyn_emitter, with_dyn_emitter};
 use ssx3_game_base::scratch::lend;
 
@@ -150,19 +149,11 @@ const TUBE_VERTS_END: u32 = TUBE_VERTS + 0x106 * TUBE_VERT_SIZE;
 const TUBE_VERT_R: u32 = 0x10;
 const TUBE_VERTS_COUNT: u32 = 0x106;
 
-/// GIF DMA channel 2 registers and VIF1 FIFO/mode.
-const GIF_CHCR: u32 = 0x1000_a000;
-const GIF_MADR: u32 = 0x1000_a010;
-const GIF_QWC: u32 = 0x1000_a020;
-const DMA_CHCR_STR: u64 = 0x100;
-const VIF1_FIFO: u32 = 0x1000_5000;
-const GIF_MODE: u32 = 0x1000_3010;
-const GIF_SEND_VIF_PREFIX: u32 = 0x0044_b430;
-const GIF_WAIT_BEFORE: u32 = 4;
-const GIF_WAIT_AFTER: u32 = 2;
-
-/// The bounded wait for the GIF channel (about a second of scanlines).
-const WAIT_LINES: u32 = 263 * 60;
+/// Source addresses above this are scratchpad addresses (`0x70000000 + offset`).
+const SCRATCHPAD_FLOOR: u64 = 0x6fff_ffff;
+/// The DMA form of a scratchpad address: its offset with the SPR bit (bit 31).
+const SPR_OFFSET_MASK: u32 = 0x3ff0;
+const MADR_SPR: u32 = 0x8000_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -476,47 +467,23 @@ pub fn dynamic_emitter_render(c: &mut Cpu, em_full: u64, blend: u32) -> R<()> {
 
 // --- Dma_SendGifNormal (0x371940). -------------------------------------------------------------
 
-/// Wait for GIF DMA channel 2's start bit to clear, advancing through scanlines (and delivering
-/// due events) and halting after about a second if it never does.
-fn wait_gif_idle(c: &mut Cpu, head: u32) -> R<()> {
-    let mut lines = 0u32;
-    while c.lw(GIF_CHCR) & DMA_CHCR_STR != 0 {
-        if lines >= WAIT_LINES {
-            c.fatal(head, "Dma_SendGifNormal: the GIF channel stays busy");
-            return Err(Unwound);
-        }
-        lines += 1;
-        let pc = c.pc;
-        pass_to_event(c, At::Head(head));
-        c.pc = pc;
+/// The DMA source address of `madr`: scratchpad addresses above `0x6fffffff` (compared as the
+/// whole 64-bit register) become `(madr & 0x3ff0) | 0x80000000`, others pass through.
+fn gif_source(madr: u64) -> u32 {
+    if madr > SCRATCHPAD_FLOOR {
+        ((madr as u32) & SPR_OFFSET_MASK) | MADR_SPR
+    } else {
+        madr as u32
     }
-    Ok(())
 }
 
 /// `void Dma_SendGifNormal(void* madr, int qwc, int flags)` (0x371940): send `qwc` quadwords at
-/// `madr` to the GIF through DMA channel 2 in normal mode; `flags & 4` waits for idle first,
-/// pushes the `MSKPATH3` quadword at `0x44b430` into the VIF1 FIFO, sets `GIF_MODE = 4`, programs
-/// MADR (scratchpad addresses above `0x6fffffff` become `(madr & 0x3ff0) | 0x80000000`), QWC and
-/// `CHCR = 0x101`, and `flags & 2` waits for completion.
-pub fn dma_send_gif_normal(c: &mut Cpu, madr: u64, qwc: u32, flags: u32) -> R<()> {
-    if flags & GIF_WAIT_BEFORE != 0 {
-        wait_gif_idle(c, 0x0037_1970)?;
-    }
-    let prefix = c.bus.read128(GIF_SEND_VIF_PREFIX);
-    c.bus.write128(VIF1_FIFO, prefix);
-    c.sw(GIF_MODE, 4);
-    let address = if madr > 0x6fff_ffff {
-        ((madr as u32) & 0x3ff0) | 0x8000_0000
-    } else {
-        madr as u32
-    };
-    c.sw(GIF_MADR, address as u64);
-    c.sw(GIF_QWC, qwc as u64);
-    c.sw(GIF_CHCR, 0x101);
-    if flags & GIF_WAIT_AFTER != 0 {
-        wait_gif_idle(c, 0x0037_1a30)?;
-    }
-    Ok(())
+/// `madr` to the GS by PATH3 (one [`Hardware::GifSend`]: PATH3 unmasked, `GIF_MODE = 4`, the
+/// channel 2 transfer). The send completes on return, so the old body's channel-idle waits
+/// (`flags` bit 2 before, bit 1 after) are satisfied at their first check: `flags` is not taken.
+pub fn dma_send_gif_normal(c: &mut Cpu, madr: u64, qwc: u32) {
+    let madr = gif_source(madr);
+    (c.hooks.hardware)(c, Hardware::GifSend { madr, qwc });
 }
 
 // --- BezierPatchCache_TessUVs (0x374298). -----------------------------------------------------
@@ -839,9 +806,8 @@ fn a_dynamic_emitter_render(c: &mut Cpu) {
 }
 
 fn a_dma_send_gif_normal(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dma_send_gif_normal(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    dma_send_gif_normal(c, arg64(c, 0), arg(c, 1));
+    ret(c);
 }
 
 fn a_bezier_patch_cache_tess_uvs(c: &mut Cpu) {
@@ -1501,14 +1467,20 @@ mod tests {
     }
 
     // --- Dma_SendGifNormal. -------------------------------------------------------------------
-    // Branches: all flag combinations (wait before bit 2, wait after bit 1, other bits);
-    // normal memory addresses at/below/above 0x6fffffff and the scratchpad tag path with high
-    // words; QWC low word and CHCR/MODE/MADR writes; VIF1 prefix copy. The busy poll inside the
-    // wait helper is unreachable in the test hardware model (a CHCR start completes at once);
-    // it is implemented as a bounded scanline wait with a fatal halt.
+    // Branches: all flag combinations (wait before bit 2, wait after bit 1, other bits: the old
+    // body's waits end at their first check, the typed side takes no flags); normal memory
+    // addresses at/below/above 0x6fffffff and the scratchpad path with high words (the 64-bit
+    // compare); the QWC low word. The old body's register writes (VIF1 prefix, GIF_MODE, MADR,
+    // QWC, CHCR) are MMIO outside the compared RAM; the typed side's one `GifSend` per seed is
+    // checked against the translated address and the QWC from the recorder.
 
     #[test]
     fn dma_send_gif_normal_boundary() {
+        use std::cell::RefCell;
+        // Per run: the op this seed expects and the ops of the run before it (drained before the
+        // recorder is installed, so either recorder semantics works).
+        let expected = RefCell::new(Vec::new());
+        let logs = RefCell::new(Vec::new());
         fakes::boundary_mapped(
             ssx3_ee::s12::f_00371940__generated,
             a_dma_send_gif_normal,
@@ -1523,14 +1495,47 @@ mod tests {
                 };
                 let madr = high | lows[(seed as usize / 2) % lows.len()] as u64;
                 let flags = ((r.next_u32() & 0xffff_fff8) | (seed % 8) as u32) as u64;
+                let qwc = seed * 0x101;
                 c.g[A0][0] = madr;
-                c.g[A1][0] = (r.next_u32() as u64) << 32 | (seed as u64 * 0x101);
+                c.g[A1][0] = (r.next_u32() as u64) << 32 | qwc as u64;
                 c.g[A2][0] = flags;
                 c.g[A3][0] = full64(&mut r);
+                let translated = if madr > 0x6fff_ffff {
+                    (madr as u32 & 0x3ff0) | 0x8000_0000
+                } else {
+                    madr as u32
+                };
+                logs.borrow_mut().push(fakes::take_hardware());
+                expected.borrow_mut().push((
+                    seed,
+                    Hardware::GifSend {
+                        madr: translated,
+                        qwc,
+                    },
+                ));
+                fakes::record_hardware(c);
             },
             fakes::kernel_map,
             &[],
         );
+        let mut logs = logs.into_inner();
+        logs.push(fakes::take_hardware());
+        let expected = expected.into_inner();
+        // The old body sends through its registers (no op); the typed run sends exactly one.
+        let mut sent = Vec::new();
+        for (i, (seed, op)) in expected.iter().enumerate() {
+            let log = &logs[i + 1];
+            assert!(
+                log.is_empty() || log.as_slice() == [*op],
+                "seed {seed}: hardware ops {log:x?}, expected none or {op:x?}"
+            );
+            if !log.is_empty() {
+                sent.push(*seed);
+            }
+        }
+        let mut seeds: Vec<u32> = expected.iter().map(|&(seed, _)| seed).collect();
+        seeds.dedup();
+        assert_eq!(sent, seeds, "one GifSend per seed");
     }
 
     // --- BezierPatchCache_TessUVs. ------------------------------------------------------------
@@ -1950,31 +1955,5 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         });
-    }
-
-    /// The channel idles with the second event, or never: the time to the event between two
-    /// polls, `pc` put back after an event, the halt after sixty frames.
-    #[test]
-    fn wait_gif_idle_stops_at_each_event() {
-        use crate::waits::testing::{LINE, NEVER, watch};
-        use ssx3_ps2::platform::machine_of;
-        fn set_busy(c: &mut Cpu, busy: bool) {
-            machine_of(&mut c.bus.plat).hw.ch[2].chcr = (busy as u32) << 8;
-        }
-        let mut c = crate::difftest::fresh();
-        c.pc = 0x1234;
-        set_busy(&mut c, true);
-        let idle = |c: &mut Cpu, n: usize| set_busy(c, n < 2);
-        let w = watch(&mut c, 40_000, idle, |c| {
-            assert!(wait_gif_idle(c, 0x5678).is_ok())
-        });
-        assert_eq!(w.events, [(40_000, 0x5678), (80_000, 0x5678)]);
-        assert_eq!((w.halts.len(), w.end), (0, (80_000, 0x1234)));
-        set_busy(&mut c, true);
-        let w = watch(&mut c, NEVER, idle, |c| {
-            assert!(wait_gif_idle(c, 0x5678).is_err())
-        });
-        assert_eq!(w.halts.len(), 1);
-        assert_eq!((w.halts[0].0, w.halts[0].1), (263 * 60 * LINE, 0x5678));
     }
 }

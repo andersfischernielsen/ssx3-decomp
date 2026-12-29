@@ -4,8 +4,9 @@
 //! a kernel semaphore (`0x4533c4`) as the "a command is outstanding" lock: every command polled
 //! it (`-200` when a second command was issued before `sceMcSync` finished the first), the RPC
 //! failure paths and `sceMcSync` signalled it. Here the lock is [`McSync::busy`]. The sleep
-//! semaphore (`0x4533c8`) and `libmc_DelayThread` only served `sceMcSync`'s wait loop, which can
-//! no longer iterate (the SIF RPC layer answers at once): those halt with a message.
+//! semaphore (`0x4533c8`) and the alarm of `libmc_DelayThread` only served `sceMcSync`'s wait
+//! loop: the delay is time passing for the caller (`waits::pass_scanlines`), and the loop polls
+//! again after it, bounded. The alarm's handler (`libmc_DelayAlarmHandler`) is unreachable.
 //!
 //! Guest RAM that register-level code still reads keeps its address and layout: the client block
 //! (`0x5271c0`, `+0x24` is the "bound" word), the command blocks, the receive buffer and the
@@ -18,6 +19,7 @@
 
 use crate::abi;
 use crate::call::{Unwound, gcall};
+use crate::waits::pass_scanlines;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -84,6 +86,13 @@ const SCE_PRINTF: u32 = 0x0042_5c60;
 const STRNCPY: u32 = 0x0041_6ce0;
 const MC_OPEN: u32 = 0x0040_9d10;
 const MC_SYNC: u32 = 0x0040_a360;
+/// `libmc_DelayThread` (`libmc_sleepTicks`): `sceMcSync`'s sleep between polls.
+const MC_DELAY_THREAD: u32 = 0x0040_a328;
+/// The ticks (scanlines) `sceMcSync` sleeps between polls.
+const SYNC_SLEEP: u32 = 60;
+/// How many sleeps `sceMcSync` waits before it halts: about four seconds (the SIF RPC layer
+/// answers at once, so a command that is still running then never ends).
+const SYNC_ROUNDS: u32 = 0x400;
 /// `libmc_ReadRpcEndCallback`, `libmc_onGetInfoDone` and `libmc_ChdirCallback`: the RPC end
 /// functions (their parameter is the stack argument of `sceSifCallRpc`).
 const READ_END: u32 = 0x0040_a000;
@@ -252,11 +261,11 @@ pub fn sce_mc_end(c: &mut Cpu) -> Result<i32, Unwound> {
 }
 
 /// `int sceMcSync(int mode, int *cmd, int *result)` (0x40a360): finish the outstanding command.
-/// -1 when none is outstanding. Mode 0 waits for the RPC to end; the RPC layer answers at once,
-/// so a status check that still reports busy halts (the old code slept 60 ticks between checks).
-/// Any other mode checks once and returns 0 while busy. When done: the command number to `*cmd`
-/// and the reply word to `*result` (each when non-null), the command cleared, the lock
-/// released, 1.
+/// -1 when none is outstanding. Mode 0 waits for the RPC to end: while the status check reports
+/// busy it sleeps 60 ticks (`libmc_DelayThread`, time passing) and checks again; after
+/// [`SYNC_ROUNDS`] sleeps it halts. Any other mode checks once and returns 0 while busy. When
+/// done: the command number to `*cmd` and the reply word to `*result` (each when non-null), the
+/// command cleared, the lock released, 1.
 pub fn sce_mc_sync(c: &mut Cpu, mode: u32, cmd_out: u32, result_out: u32) -> Result<i32, Unwound> {
     let pending = rd(c, PENDING);
     if pending == 0 {
@@ -266,12 +275,13 @@ pub fn sce_mc_sync(c: &mut Cpu, mode: u32, cmd_out: u32, result_out: u32) -> Res
     let mut done = status == 0;
     if mode == 0 && status != 0 {
         // The old loop checked again before its first sleep.
-        if gcall(c, SIF_CHECK_STAT_RPC, [CLIENT])? != 0 {
-            return Err(halt(
-                c,
-                0x0040_a3c8,
-                "sceMcSync: the command does not end (nothing can sleep)",
-            ));
+        let mut sleeps = 0;
+        while gcall(c, SIF_CHECK_STAT_RPC, [CLIENT])? != 0 {
+            if sleeps == SYNC_ROUNDS {
+                return Err(halt(c, 0x0040_a3c8, "sceMcSync: the command does not end"));
+            }
+            gcall(c, MC_DELAY_THREAD, [SYNC_SLEEP])?;
+            sleeps += 1;
         }
         done = true;
     }
@@ -290,14 +300,12 @@ pub fn sce_mc_sync(c: &mut Cpu, mode: u32, cmd_out: u32, result_out: u32) -> Res
     Ok(1)
 }
 
-/// `void libmc_DelayThread(unsigned ticks)` (0x40a328): slept on an alarm, only for
-/// `sceMcSync`'s wait loop, which halts before it. Halts.
-pub fn libmc_delay_thread(c: &mut Cpu, _ticks: u32) -> Result<i32, Unwound> {
-    Err(halt(
-        c,
-        0x0040_a328,
-        "libmc_DelayThread: nothing can sleep on an alarm",
-    ))
+/// `void libmc_DelayThread(u16 ticks)` (0x40a328, `libmc_sleepTicks`): sleep `ticks` alarm
+/// ticks (H-blanks), `sceMcSync`'s sleep between polls. The old body set a kernel alarm whose
+/// handler (`libmc_DelayAlarmHandler`) signalled the sleep semaphore and waited on it; here the
+/// time passes for the caller, a scanline a tick, and what falls due is delivered.
+pub fn libmc_delay_thread(c: &mut Cpu, ticks: u32) {
+    pass_scanlines(c, ticks & 0xffff);
 }
 
 // ---------------------------------------------------------------------------
@@ -667,9 +675,11 @@ fn sce_mc_write_a(c: &mut Cpu) {
     let (a0, a1, a2) = (abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2));
     adapt(c, |c| sce_mc_write(c, a0, a1, a2));
 }
+/// Void: `v0` (the old body's `WaitSema` answer) is not written.
 fn libmc_delay_thread_a(c: &mut Cpu) {
     let a0 = abi::arg(c, 0);
-    adapt(c, |c| libmc_delay_thread(c, a0));
+    libmc_delay_thread(c, a0);
+    abi::ret(c);
 }
 fn sce_mc_sync_a(c: &mut Cpu) {
     let (a0, a1, a2) = (abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2));
@@ -749,11 +759,16 @@ fn sce_mc_get_ent_space_a(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
-/// `libmc_DelayAlarmHandler` (0x40a320): the alarm callback of the delay spin. No alarm is
-/// ever set (the kernel has none), so it cannot run.
+/// `libmc_DelayAlarmHandler` (0x40a320, `libmc_onSleepAlarm`): the alarm callback of the old
+/// `libmc_DelayThread`. Unreachable: that was the only code that named it, and it sets no alarm
+/// any more; reaching it halts.
 fn delay_alarm_handler_a(c: &mut Cpu) {
     let pc = c.pc;
-    (c.hooks.fatal)(c, pc, "libmc_DelayAlarmHandler: no alarms are set");
+    (c.hooks.fatal)(
+        c,
+        pc,
+        "libmc_DelayAlarmHandler: unreachable (libmc_DelayThread sets no alarm)",
+    );
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -824,6 +839,11 @@ mod tests {
     const MB_OPEN_RESULT: u32 = MB + 0x14;
     const MB_SYNC_RESULT: u32 = MB + 0x18;
     const MB_BIND_RESULT: u32 = MB + 0x1c;
+    /// With `G_DONE_AT`: the status check answers 0 from this call number on (`MB_CHECK_N`
+    /// counts).
+    const MB_CHECK_DONE_AT: u32 = MB + 0x20;
+    /// How often the `libmc_DelayThread` fake ran.
+    const MB_DELAY_N: u32 = MB + 0x24;
     /// t0, t1, t2, t3 and the stack argument of the last `sceSifCallRpc`.
     const MB_REC: u32 = MB + 0x40;
 
@@ -834,6 +854,9 @@ mod tests {
     const G_INIT_RPC: u32 = 16;
     const G_BIND: u32 = 32;
     const G_PRINTF: u32 = 64;
+    const G_DELAY: u32 = 128;
+    /// The status check answers 0 from call `MB_CHECK_DONE_AT` on.
+    const G_DONE_AT: u32 = 256;
 
     const NAME: u32 = DATA + 0x3000;
     const NAME2: u32 = DATA + 0x3800;
@@ -869,7 +892,11 @@ mod tests {
         }
         let n = c.bus.read32(MB_CHECK_N);
         c.bus.write32(MB_CHECK_N, n + 1);
-        let res = c.bus.read32(if n == 0 { MB_CHECK_1 } else { MB_CHECK_2 });
+        let res = if gated(c, G_DONE_AT) && n >= c.bus.read32(MB_CHECK_DONE_AT) {
+            0
+        } else {
+            c.bus.read32(if n == 0 { MB_CHECK_1 } else { MB_CHECK_2 })
+        };
         fakes::fake_call(c, SIF_CHECK_STAT_RPC);
         c.g[V0][0] = sx(res);
     }
@@ -910,6 +937,17 @@ mod tests {
         let res = c.bus.read32(MB_BIND_RESULT);
         fakes::fake_call(c, SIF_BIND_RPC);
         c.g[V0][0] = sx(res);
+    }
+
+    /// `libmc_DelayThread`: logged (with its tick count) and counted; no time passes.
+    static PREV_DELAY: AtomicUsize = AtomicUsize::new(0);
+    fn fake_delay(c: &mut Cpu) {
+        if !gated(c, G_DELAY) {
+            return fakes::fall_back(c, &PREV_DELAY, ee::s15::f_0040a328__generated);
+        }
+        let n = c.bus.read32(MB_DELAY_N);
+        c.bus.write32(MB_DELAY_N, n + 1);
+        fakes::fake_call(c, MC_DELAY_THREAD);
     }
 
     static PREV_PRINTF: AtomicUsize = AtomicUsize::new(0);
@@ -955,6 +993,11 @@ mod tests {
             addr_of_mut!(ee::s15::OVERRIDE_00425C60),
             fake_printf,
             &PREV_PRINTF,
+        );
+        fakes::hook(
+            addr_of_mut!(ee::s15::OVERRIDE_0040A328),
+            fake_delay,
+            &PREV_DELAY,
         );
     }
 
@@ -1297,7 +1340,8 @@ mod tests {
 
     /// Sync: nothing outstanding; mode 0 and 1; the status check done at once, busy once then
     /// done, busy; with the cmd and result pointers null and not. (Mode 0 with a status that
-    /// stays busy halts in the typed body and sleeps forever in the old one: not run here.)
+    /// stays busy halts in the typed body after its bound and sleeps forever in the old one: not
+    /// run here; the sleeps between polls are `sync_mode_0_sleeps_matches`.)
     #[test]
     fn sync_matches() {
         boundary(
@@ -1318,6 +1362,32 @@ mod tests {
                 let cmd = if seed % 5 == 0 { 0 } else { BUF + 0x20 };
                 let res = if seed % 7 == 0 { 0 } else { BUF + 0x24 };
                 set_args(c, &[mode, cmd, res]);
+            },
+        );
+    }
+
+    /// Sync mode 0 with a command that is busy for 1 to 4 more checks: both sides sleep 60
+    /// ticks (`libmc_DelayThread`, a fake that logs its argument) after each busy check, then
+    /// finish the command; with the cmd and result pointers null and not.
+    #[test]
+    fn sync_mode_0_sleeps_matches() {
+        boundary(
+            ee::s15::f_0040a360__generated,
+            sce_mc_sync_a,
+            48,
+            &|c, seed| {
+                base(c, seed, 0x0040_a360, G_CHECK | G_DELAY | G_DONE_AT);
+                let pending = [2, 5, 0x13][(seed % 3) as usize];
+                c.bus.write32(PENDING, pending);
+                c.state::<McSync>().busy = true;
+                c.bus.write32(MB_CHECK_N, 0);
+                c.bus.write32(MB_CHECK_1, 1 + seed % 5);
+                c.bus.write32(MB_CHECK_2, 7);
+                c.bus.write32(MB_CHECK_DONE_AT, 2 + (seed / 3) % 4);
+                c.bus.write32(MB_DELAY_N, 0);
+                let cmd = if seed % 2 == 0 { 0 } else { BUF + 0x20 };
+                let res = if seed % 5 == 0 { 0 } else { BUF + 0x24 };
+                set_args(c, &[0, cmd, res]);
             },
         );
     }
@@ -1399,11 +1469,34 @@ mod tests {
         c
     }
 
+    /// The delay lets the low 16 bits of its argument pass as scanlines and returns, `v0`
+    /// untouched. Typed only (hand-computed times): the old body slept on a kernel alarm.
     #[test]
-    fn delay_thread_halts() {
-        let mut c = fresh(0, 0x0040_a328);
-        libmc_delay_thread_a(&mut c);
-        assert_eq!(halted().map(|h| h.0), Some(0x0040_a328));
+    fn delay_thread_lets_time_pass() {
+        for (ticks, lines) in [(60u64, 60u64), (0x1_0003, 3), (0, 0)] {
+            let mut c = fresh(0, 0x0040_a328);
+            c.next_event = u64::MAX;
+            c.g[RA][0] = sx(0x0012_3450);
+            c.g[V0][0] = 0x77;
+            c.g[A0][0] = ticks;
+            let start = c.now().cycles();
+            libmc_delay_thread_a(&mut c);
+            assert_eq!(
+                c.now().cycles() - start,
+                crate::waits::SCANLINE.times(lines).cycles(),
+                "ticks {ticks:#x}"
+            );
+            assert_eq!((c.pc, c.g[V0][0]), (0x0012_3450, 0x77));
+            assert_eq!(halted(), None);
+        }
+    }
+
+    /// The alarm handler nothing can set halts.
+    #[test]
+    fn delay_alarm_handler_halts() {
+        let mut c = fresh(0, 0x0040_a320);
+        delay_alarm_handler_a(&mut c);
+        assert_eq!(halted().map(|h| h.0), Some(0x0040_a320));
     }
 
     #[test]
@@ -1419,15 +1512,21 @@ mod tests {
         assert_eq!(halted().map(|h| h.0), Some(0x0040_99e0));
     }
 
+    /// A command that stays busy: `SYNC_ROUNDS` sleeps of 60 ticks, then a halt (typed only:
+    /// the old body sleeps for ever).
     #[test]
     fn sync_mode_0_halts_when_the_command_stays_busy() {
-        let mut c = fresh(G_CHECK, 0x0040_a360);
+        let mut c = fresh(G_CHECK | G_DELAY, 0x0040_a360);
         c.bus.write32(PENDING, 2);
+        c.bus.write32(MB_CHECK_N, 0);
         c.bus.write32(MB_CHECK_1, 1);
         c.bus.write32(MB_CHECK_2, 1);
+        c.bus.write32(MB_DELAY_N, 0);
         set_args(&mut c, &[0, 0, 0]);
         sce_mc_sync_a(&mut c);
         assert_eq!(halted().map(|h| h.0), Some(0x0040_a3c8));
+        assert_eq!(c.bus.read32(MB_DELAY_N), SYNC_ROUNDS);
+        assert_eq!(c.bus.read32(MB_CHECK_N), SYNC_ROUNDS + 2);
     }
 
     #[test]

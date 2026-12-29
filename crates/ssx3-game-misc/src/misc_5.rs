@@ -1,5 +1,6 @@
 //! `misc_5` (misc), native (cluster n32, list `list-n32-misc-misc-5`): the PATH music tick,
-//! the pad DMA buffer getter and the EA timer 1 compare-interrupt handler.
+//! the pad DMA buffer getter and the EA library tick (`EATimer_Rcnt1Handler`, once timer 1's
+//! compare interrupt; the machine's periodic call since #411).
 //!
 //! Guest state stays in RAM at its real layout through named offsets. Calls into code that is
 //! still register-level stay `gcall`s by address, so the call logs match the old bodies'. Floats:
@@ -191,60 +192,43 @@ fn a_libpad_get_dma_buffer(c: &mut Cpu) {
 
 // --- EATimer_Rcnt1Handler (0x003e4db8). -------------------------------------------------------
 
-/// EE timer 1 registers.
-const T1_COUNT: u32 = 0x1000_0800;
-const T1_MODE: u32 = 0x1000_0810;
-const T1_COMP: u32 = 0x1000_0820;
-/// T1_MODE: clear the compare interrupt flag (write 1).
-const T1_MODE_EQUF: u64 = 0x400;
-
-/// EA timer state: the 8 tick callbacks, tick counters, period (halfword) and callback flag.
+/// EA timer state (`ealib/realsystem/inittmr.c`): the 8 timer routines (`tmrsub`), the tick
+/// counters (`TIMER_ticks`, `libticks`) and the routine-running flag (`bInTimerSubroutine`).
 const EATIMER_CALLBACKS: u32 = 0x0045_0da8;
 const EATIMER_TICKS: u32 = 0x0045_0dcc;
 const EATIMER_TICKS2: u32 = 0x0045_0dd0;
-const EATIMER_PERIOD: u32 = 0x0045_0de0;
 const EATIMER_IN_CALLBACK: u32 = 0x0045_0de4;
 const EATIMER_CALLBACK_COUNT: u32 = 8;
-/// The callback loop back-edge head.
-const EATIMER_LOOP_HEAD: u32 = 0x003e_4e48;
 
-/// `int EATimer_Rcnt1Handler(void)` (0x3e4db8): the timer 1 compare interrupt. Advance the
-/// compare value by the period relative to the current count, reset the count, acknowledge the
-/// interrupt (`T1_MODE |= 0x400`), bump both tick counters, run each of the 8 registered
-/// callbacks with the in-callback flag set, re-enable interrupts and return 0.
-pub fn ea_timer_rcnt1_handler(c: &mut Cpu) -> R<()> {
-    let period = c.lhu(EATIMER_PERIOD) as u32;
-    let compare = c.lw(T1_COMP) as u32;
-    let count = c.lw(T1_COUNT) as u32;
-    let next = period.wrapping_add(compare).wrapping_sub(count);
-    c.sw(T1_COMP, next as i32 as i64 as u64);
-    c.sw(T1_COUNT, 0);
-    let mode = c.lw(T1_MODE) | T1_MODE_EQUF;
-    c.sw(T1_MODE, mode);
+/// One library tick (`tmrint`'s work): bump both tick counters and run each of the 8 timer
+/// routines that is set (`void (*)(void)`: no arguments), with the routine-running flag set
+/// while it runs. The machine makes the tick every period `EATimer_Init` asked for
+/// (`Hooks::tick_timer`), so timer 1 has no part in it: the old body's compare move, count reset
+/// and interrupt acknowledge are gone. The native interrupt handler (`ssx3-game`'s
+/// `bx::handlers`) and this unit's override adapter both run it. A routine that unwinds ends
+/// the tick there (the flag stays set, as the old body left it).
+pub fn ea_timer_tick(c: &mut Cpu) -> R<()> {
     for t in [EATIMER_TICKS, EATIMER_TICKS2] {
         let n = c.lw(t) as u32;
-        c.sw(t, ssx3_ee_rt::cpu::sx(n.wrapping_add(1)));
+        c.sw(t, sx(n.wrapping_add(1)));
     }
-    let mut slot = EATIMER_CALLBACKS;
     for i in 0..EATIMER_CALLBACK_COUNT {
-        let callback = c.lw(slot) as u32;
-        if callback != 0 {
+        let routine = c.lw(EATIMER_CALLBACKS + 4 * i) as u32;
+        if routine != 0 {
             c.sw(EATIMER_IN_CALLBACK, 1);
-            gcall(c, callback, [T1_COUNT, T1_COMP, T1_MODE, count])?;
+            gcall(c, routine, [])?;
             c.sw(EATIMER_IN_CALLBACK, 0);
         }
-        slot = slot.wrapping_add(4);
-        if i + 1 < EATIMER_CALLBACK_COUNT && event_due(c) {
-            deliver_event_here(c, EATIMER_LOOP_HEAD);
-        }
     }
-    c.ei();
     Ok(())
 }
 
+/// `int EATimer_Rcnt1Handler(void)` (0x3e4db8) as a guest function: the tick
+/// ([`ea_timer_tick`]), then interrupts on again (the old body's closing `ei`) and 0.
 fn a_ea_timer_rcnt1_handler(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    if ea_timer_rcnt1_handler(c).is_ok() {
+    if ea_timer_tick(c).is_ok() {
+        c.ei();
         set_ret(c, 0);
         c.g[RA][0] = ra;
         c.pc = ra as u32;
@@ -1203,10 +1187,15 @@ mod tests {
     }
 
     // Branches reached: empty, alternating, single and full callback tables (the callback-nonzero
-    // and callback-zero arms of all 8 iterations); period/compare/count wrap and zero; T1_MODE
-    // with and without 0x400; tick counters at 0 and 0xffffffff. Unreachable: the callback unwind
-    // (the fixture callbacks are fake and never unwind), and the loop back-edge event (60 Hz
-    // fixtures never make an event due).
+    // and callback-zero arms of all 8 iterations); tick counters at 0 and 0xffffffff.
+    // Unreachable: the callback unwind (the fixture callbacks are fake and never unwind).
+    //
+    // Not compared any more: the old body's timer 1 writes (`T1_COMP`, `T1_COUNT`, `T1_MODE`,
+    // registers outside RAM: the tick is the machine's periodic call now, nothing reads them)
+    // and the leftovers it handed the routines in `a0`..`a3` (the three register addresses and
+    // the count it read: `tmrsub` routines are `void (*)(void)`, the typed side passes none;
+    // `same_call` takes the typed zeros, the argument audit lists the old values). The loop's
+    // event back-edge delivery is gone (native code charges no cycles).
     #[test]
     fn ea_timer_rcnt1_handler_boundary() {
         fakes::boundary(
@@ -1216,29 +1205,6 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_EA_TIMER_RCNT1_HANDLER);
                 fill(c, &mut r, 0x0045_0da0, 0x14);
-                let period = match seed % 5 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 0xffff,
-                    3 => r.next_u32() as u16,
-                    _ => seed as u16,
-                };
-                let compare = r.next_u32();
-                let count = match seed % 4 {
-                    0 => 0,
-                    1 => 0xffff_ffff,
-                    2 => r.next_u32() & 0xffff,
-                    _ => r.next_u32(),
-                };
-                // Keep timer 1's count-enable bit (T1_MODE 0x80) clear: the generated
-                // body charges 36 cycles before reading T1_COUNT and native code charges
-                // none, so a running timer would make the count depend on old cycle
-                // accounting. The handler's ack/preserve branches (0x400 and the other
-                // low bits) stay exercised.
-                let mode = match seed % 2 {
-                    0 => r.next_u32() & !0x400,
-                    _ => r.next_u32() | 0x400,
-                } & !0x80;
                 let ticks = match seed % 3 {
                     0 => 0xffff_ffff,
                     1 => 0,
@@ -1249,10 +1215,6 @@ mod tests {
                     1 => 0,
                     _ => r.next_u32(),
                 };
-                c.bus.write16(EATIMER_PERIOD, period);
-                c.bus.write32(T1_COMP, compare);
-                c.bus.write32(T1_COUNT, count);
-                c.bus.write32(T1_MODE, mode);
                 c.bus.write32(EATIMER_TICKS, ticks);
                 c.bus.write32(EATIMER_TICKS2, ticks2);
                 c.bus.write32(EATIMER_IN_CALLBACK, r.next_u32());

@@ -260,7 +260,7 @@ pub(crate) mod vu0_controls {
     /// Noise in all of them, the MAC flags from an addition of `vf1` and `vf2` into `vf0`.
     pub fn seed(c: &mut Cpu, r: &mut Rng) {
         const VADD_VF0_VF1_VF2: u32 = 0x4be2_0828;
-        c.vu0().macro_op(VADD_VF0_VF1_VF2);
+        c.vu0_macro(VADD_VF0_VF1_VF2);
         for i in KEPT.into_iter().chain([STATUS]) {
             c.vu0().write_ctrl(i, r.next_u32());
         }

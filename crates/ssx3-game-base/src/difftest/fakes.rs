@@ -331,6 +331,13 @@ fn boundary_inner(
             c.hooks.remove_handler = rec_remove_handler;
             c.hooks.irq_enable = rec_irq_enable;
             c.hooks.start_job = rec_start_job;
+            // A fixture's own firmware hook (which records through `record_firmware`) stays.
+            let machine_fake: FirmwareFn = fake_firmware;
+            if c.hooks.firmware as usize == ssx3_ps2::platform::HOOKS.firmware as usize
+                || c.hooks.firmware as usize == machine_fake as usize
+            {
+                c.hooks.firmware = record_firmware;
+            }
             let sp = c.g[29][0] as u32;
             let (pc, ra) = (c.pc, c.g[RA][0] as u32);
             DET.with(|d| *d.borrow_mut() = Some(Vec::new()));
@@ -551,10 +558,47 @@ pub fn fake_call(c: &mut Cpu, target: u32) {
     fake(c, target, ra)
 }
 
-/// A syscall: returns to `c.pc` (already the return address).
+/// A syscall: returns to `c.pc` (already the return address). In boundary mode a firmware call
+/// (a libkernl stub's) is first offered to the map at its site (a map that drops it there
+/// still does), then goes to the `firmware` hook, as the typed side's does.
 pub fn fake_syscall(c: &mut Cpu, at: u32) {
+    let a = [4, 5, 6, 7].map(|r| c.g[r][0] as u32);
+    if let Some(call) = ssx3_ee_rt::Firmware::from_syscall(c.g[3][0] as u32, a) {
+        if DET.with(|d| d.borrow().is_some())
+            && let Some(map) = MAP.with(|m| m.get())
+        {
+            let raw = BoundaryCall::capture(c, at).args;
+            if let Map::Drop(v0) = map(c, &raw) {
+                c.g[V0][0] = v0;
+                return;
+            }
+        }
+        if let Some(v) = c.firmware(call) {
+            c.g[V0][0] = v as u64;
+        }
+        return;
+    }
     let ret = c.pc;
     fake(c, at, ret)
+}
+
+/// A `firmware` hook.
+type FirmwareFn = fn(&mut Cpu, ssx3_ee_rt::Firmware) -> Option<i64>;
+
+/// The `firmware` hook of [`machine`]: in boundary mode the call is recorded
+/// ([`record_firmware`]); otherwise it is a fake call to `0xfff1_0000 | code` with the
+/// arguments in `a0..a3`, which may unwind (`None`) like any fake.
+pub fn fake_firmware(c: &mut Cpu, call: ssx3_ee_rt::Firmware) -> Option<i64> {
+    if DET.with(|d| d.borrow().is_some()) {
+        return record_firmware(c, call);
+    }
+    let (code, a) = call.syscall();
+    for (i, v) in a.into_iter().enumerate() {
+        c.g[A0 + i][0] = v as i32 as i64 as u64;
+    }
+    let pc = c.pc;
+    fake(c, 0xfff1_0000 | (code & 0xffff), pc);
+    (c.pc == pc).then_some(c.g[V0][0] as i64)
 }
 
 thread_local! {
@@ -728,6 +772,9 @@ pub mod hook {
     /// `Hooks::start_job(entry, arg, gp, sp)`: `[START_JOB, entry, arg, gp, sp]`; answers the
     /// hashed id.
     pub const START_JOB: u32 = 0xfff0_0005;
+    /// `Hooks::firmware(call)`: `[FIRMWARE, code, a0, a1, a2, a3]` (`Firmware::syscall`), the
+    /// old body's `syscall` of a libkernl stub decoded to the same call; answers the hashed id.
+    pub const FIRMWARE: u32 = 0xfff0_0006;
 }
 
 /// Puts the gated test fake `fake` in an override slot, remembering in `prev`
@@ -820,6 +867,41 @@ fn rec_irq_enable(c: &mut Cpu, dmac: bool, n: u32, enable: bool) -> bool {
     record_hook(c, r);
     true
 }
+/// The boundary mode's `firmware` hook: records the call (`hook::FIRMWARE`) and answers the
+/// hashed id. A fixture whose firmware call must change RAM installs its own hook, which
+/// makes the change and then records through this.
+pub fn record_firmware(c: &mut Cpu, call: ssx3_ee_rt::Firmware) -> Option<i64> {
+    let mut r = firmware_record(call);
+    let mut forced = None;
+    if let Some(map) = MAP.with(|m| m.get()) {
+        match map(c, &r) {
+            Map::Keep => {}
+            Map::Drop(v0) => return Some(v0 as i64),
+            Map::As(m) => r = m,
+            Map::AsWith(m, v0) => {
+                r = m;
+                forced = Some(v0);
+            }
+        }
+    }
+    let v = record_hook(c, r);
+    Some(forced.unwrap_or(v) as i64)
+}
+
+/// The record of a firmware call (`hook::FIRMWARE`), as maps see it.
+pub fn firmware_record(call: ssx3_ee_rt::Firmware) -> [u64; 7] {
+    let (code, a) = call.syscall();
+    [
+        hook::FIRMWARE as u64,
+        code as u64,
+        a[0] as u64,
+        a[1] as u64,
+        a[2] as u64,
+        a[3] as u64,
+        0,
+    ]
+}
+
 fn rec_start_job(c: &mut Cpu, entry: u32, arg: u32, gp: u32, sp: u32) -> i32 {
     let r = [
         hook::START_JOB as u64,
@@ -831,6 +913,32 @@ fn rec_start_job(c: &mut Cpu, entry: u32, arg: u32, gp: u32, sp: u32) -> i32 {
         0,
     ];
     record_hook(c, r) as i32
+}
+
+thread_local! {
+    /// The [`Hooks::hardware`](ssx3_ee_rt::Hooks::hardware) operations made since the last
+    /// [`take_hardware`] in this test thread.
+    static HARDWARE: std::cell::RefCell<Vec<ssx3_ee_rt::Hardware>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Record the hardware operations of the run: `c.hooks.hardware` logs each one
+/// ([`take_hardware`]) and hands it to the machine (`ssx3_ps2::platform::HOOKS.hardware`), so
+/// the machine state stays real. Call it in the fixture. The operations are not in the boundary
+/// call log (the old bodies wrote registers, they made no call); the log keeps every run's
+/// operations until it is taken (only the typed runs make any).
+pub fn record_hardware(c: &mut Cpu) {
+    c.hooks.hardware = rec_hardware;
+}
+
+fn rec_hardware(c: &mut Cpu, op: ssx3_ee_rt::Hardware) -> u32 {
+    HARDWARE.with(|h| h.borrow_mut().push(op));
+    (ssx3_ps2::platform::HOOKS.hardware)(c, op)
+}
+
+/// The hardware operations [`record_hardware`] logged since the last call, in order.
+pub fn take_hardware() -> Vec<ssx3_ee_rt::Hardware> {
+    HARDWARE.with(|h| std::mem::take(&mut *h.borrow_mut()))
 }
 
 /// The libkernel syscall stubs (`[start, end)`, name) the default map knows.
@@ -1047,6 +1155,7 @@ pub fn machine(c: &mut Cpu, seed: u32, salt: u64, calls: u32) -> Rng {
     c.hooks.miss = fake_call;
     c.hooks.jump_out = fake_jump_out;
     c.hooks.syscall = fake_syscall;
+    c.hooks.firmware = fake_firmware;
     let unwind = if calls > 0 && r.next_u32() % 3 == 0 {
         r.next_u32() % calls
     } else {

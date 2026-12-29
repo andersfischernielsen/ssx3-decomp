@@ -65,6 +65,11 @@ pub const HOOKS: Hooks = Hooks {
     remove_handler: crate::kernel::remove_handler_hook,
     irq_enable: crate::kernel::irq_enable_hook,
     start_job: crate::kernel::start_job_hook,
+    firmware: crate::kernel::firmware,
+    tick_timer: crate::machine::tick_timer,
+    hardware: crate::machine::hardware,
+    end_job: crate::kernel::end_job_hook,
+    job_alive: crate::kernel::job_alive_hook,
 };
 
 /// A new EE attached to a fresh PS2 machine.
@@ -109,21 +114,102 @@ macro_rules! mr {
 
 // `SSX3_MMIO_PROFILE=1`: counts of the game's hardware register accesses
 // (register address, write), for the exit report ([`mmio_profile`]): what
-// of the PS2 the game still talks to.
-static MMIO_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+// of the PS2 the game still talks to. `SSX3_MMIO_PROFILE=callers` also names
+// the function above the machine layer that made the access, from a backtrace
+// of one access in `CALLER_SAMPLE` per register ([`mmio_callers`]).
+static MMIO_PROFILE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
 static MMIO_COUNTS: std::sync::Mutex<Option<std::collections::HashMap<(u32, bool), u64>>> =
     std::sync::Mutex::new(None);
+type CallerCounts = std::collections::HashMap<(u32, bool, String), u64>;
+static MMIO_CALLERS: std::sync::Mutex<Option<CallerCounts>> = std::sync::Mutex::new(None);
+const CALLER_SAMPLE: u64 = 64;
+
+/// The profile's key for a VU0 microprogram start at `addr` (`vcallms`): above every
+/// register, so `SSX3_MMIO_PROFILE` also counts the microprograms the game still runs.
+pub const VCALLMS_KEY: u32 = 0xf000_0000;
+
+fn profile_mode() -> u8 {
+    *MMIO_PROFILE.get_or_init(|| match ssx3_core::config::var_os("SSX3_MMIO_PROFILE") {
+        None => 0,
+        Some(v) if v == "callers" => 2,
+        Some(_) => 1,
+    })
+}
 
 #[inline]
 fn profile(p: u32, write: bool) {
-    if *MMIO_PROFILE.get_or_init(|| ssx3_core::config::var_os("SSX3_MMIO_PROFILE").is_some()) {
-        *MMIO_COUNTS
+    let mode = profile_mode();
+    if mode == 0 {
+        return;
+    }
+    let key = (p & !0xf, write);
+    let n = {
+        let mut g = MMIO_COUNTS.lock().unwrap();
+        let n = g
+            .get_or_insert_with(Default::default)
+            .entry(key)
+            .or_default();
+        *n += 1;
+        *n
+    };
+    if mode == 2 && (n - 1) % CALLER_SAMPLE == 0 {
+        let who = caller_name();
+        *MMIO_CALLERS
             .lock()
             .unwrap()
             .get_or_insert_with(Default::default)
-            .entry((p & !0xf, write))
-            .or_default() += 1;
+            .entry((key.0, key.1, who))
+            .or_default() += CALLER_SAMPLE;
     }
+}
+
+/// The first function of a backtrace above the machine layer (the bus, the CPU, this crate,
+/// the hardware models, the standard library), without its hash.
+fn caller_name() -> String {
+    const MACHINE: &[&str] = &[
+        "std::",
+        "core::",
+        "alloc::",
+        "<std",
+        "<core",
+        "<alloc",
+        "ssx3_ps2::",
+        "<ssx3_ps2",
+        "ssx3_ee_rt::bus",
+        "ssx3_ee_rt::cpu",
+        "<ssx3_ee_rt",
+        "ssx3_hw",
+        "ssx3_vu",
+        "ssx3_gs",
+        "backtrace",
+        "__",
+    ];
+    let bt = std::backtrace::Backtrace::force_capture().to_string();
+    for line in bt.lines() {
+        let Some((num, sym)) = line.trim_start().split_once(": ") else {
+            continue;
+        };
+        if num.parse::<u32>().is_err() || MACHINE.iter().any(|m| sym.starts_with(m)) {
+            continue;
+        }
+        return match sym.rsplit_once("::h") {
+            Some((name, hash)) if hash.len() == 16 => name.to_string(),
+            _ => sym.to_string(),
+        };
+    }
+    "?".to_string()
+}
+
+/// The sampled callers of the MMIO accesses, most first: (register, write, function, count).
+pub fn mmio_callers() -> Vec<(u32, bool, String, u64)> {
+    let g = MMIO_CALLERS.lock().unwrap();
+    let mut v: Vec<_> = g
+        .iter()
+        .flat_map(|m| m.iter())
+        .map(|((a, w, f), &n)| (*a, *w, f.clone(), n))
+        .collect();
+    v.sort_by_key(|a| std::cmp::Reverse(a.3));
+    v
 }
 
 /// The MMIO profile, most accessed first: (register, write, count).
@@ -167,6 +253,9 @@ impl Platform for Machine {
         profile(p, true);
         self.hw.write64(p, v, ram, spr)
     }
+    fn lend_vu0_data(&mut self, data: &mut Vec<u8>) {
+        std::mem::swap(&mut self.hw.vu0.data, data);
+    }
     fn write128(&mut self, p: u32, v: u128, ram: &mut [u8], spr: &mut [u8]) {
         profile(p, true);
         self.hw.write128(p, v, ram, spr)
@@ -209,8 +298,11 @@ macro_rules! impl_vu0 {
                 v.macro_begin();
                 v.macro_end_upper();
             }
-            fn macro_op(&mut self, word: u32) {
+            fn macro_op(&mut self, word: u32, data: &mut Vec<u8>) {
+                // The bus owns VU0 data memory: lend it to the model for the op.
+                std::mem::swap(&mut self.hw.vu0.data, data);
                 self.hw.vu0.macro_op(word);
+                std::mem::swap(&mut self.hw.vu0.data, data);
             }
             fn vf(&self, r: usize) -> [u32; 4] {
                 self.hw.vu0.vf[r]
@@ -230,14 +322,18 @@ macro_rules! impl_vu0 {
             fn write_ctrl(&mut self, reg: u32, val: u32) {
                 self.hw.vu0.write_ctrl(reg, val);
             }
-            fn vcallms(&mut self, addr: u32) {
+            fn vcallms(&mut self, addr: u32, data: &mut Vec<u8>) {
+                profile(VCALLMS_KEY | addr << 4, true);
                 let vu = &mut self.hw.vu0;
+                // The bus owns VU0 data memory: lend it to the model for the run.
+                std::mem::swap(&mut vu.data, data);
                 vu.start(addr);
                 let cap = crate::vu::capture::begin(vu, vu.tpc);
                 vu.run(1_000_000, &mut |_| {});
                 if let Some(c) = cap {
                     crate::vu::capture::end(c, vu);
                 }
+                std::mem::swap(&mut vu.data, data);
             }
         }
     };

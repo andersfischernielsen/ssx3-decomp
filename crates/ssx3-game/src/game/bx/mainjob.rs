@@ -4,10 +4,10 @@
 //! guest function otherwise; the frame wait is the await.
 
 use crate::call::{Flow, call_ptr, returned};
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::exec::Ctx;
+use ssx3_ee_rt::{Cpu, Firmware};
 
 /// `entry` (0x100008), the program entry, as a job: clear the BSS, set up the main thread
 /// (`InitMainThread`: gp, stack, argument block) and the heap (`InitHeap`), run the two
@@ -22,23 +22,25 @@ async fn crt_entry(cx: &mut Ctx) -> Flow {
         c.sq(0, a);
         a = a.wrapping_add(0x10);
     }
-    // InitMainThread(gp, stack base, stack size, args, return handler) -> stack top.
-    c.g[A0][0] = sx(0x004a_30f0);
-    c.g[A1][0] = sx(0x01fe_0000);
-    c.g[A2][0] = sx(0x2_0000);
-    c.g[A3][0] = sx(0x004a_5c00);
-    c.g[T0][0] = sx(0x0010_01d0);
-    c.g[GP][0] = c.g[A0][0];
-    c.g[V1][0] = 0x3c;
-    c.pc = 0x0010_017c;
-    c.syscall(0x0010_0178);
-    c.g[SP][0] = c.g[V0][0];
-    // InitHeap(start, size).
-    c.g[A0][0] = sx(0x0054_0000u32.wrapping_sub(0xeeb));
-    c.g[A1][0] = sx(0u32.wrapping_sub(1));
-    c.g[V1][0] = 0x3d;
-    c.pc = 0x0010_0198;
-    c.syscall(0x0010_0194);
+    // InitMainThread(gp, stack base, stack size, args) -> stack top.
+    c.g[GP][0] = sx(0x004a_30f0);
+    let Some(sp) = c.firmware(Firmware::InitMainThread {
+        gp: 0x004a_30f0,
+        stack: 0x01fe_0000,
+        size: 0x2_0000,
+        args: 0x004a_5c00,
+    }) else {
+        return Ok(());
+    };
+    c.g[SP][0] = sp as u64;
+    // InitHeap(_end, -1): the heap runs up to the main stack.
+    let heap = Firmware::InitHeap {
+        start: 0x0054_0000u32.wrapping_sub(0xeeb),
+        size: u32::MAX,
+    };
+    if c.firmware(heap).is_none() {
+        return Ok(());
+    }
     gcall(c, 0x0042_c300, [])?;
     gcall(c, 0x0042_4020, [])?;
     c.ei();

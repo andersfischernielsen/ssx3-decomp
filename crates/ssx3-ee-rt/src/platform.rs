@@ -25,6 +25,9 @@ pub trait Platform: Vu0 + Any {
     fn write32(&mut self, p: u32, v: u32, ram: &mut [u8], spr: &mut [u8]);
     fn write64(&mut self, p: u32, v: u64, ram: &mut [u8], spr: &mut [u8]);
     fn write128(&mut self, p: u32, v: u128, ram: &mut [u8], spr: &mut [u8]);
+    /// Swap VU0 data memory (the bus owns it) with the hardware's own copy: the bus lends it
+    /// around each I/O write, so a VIF0 transfer the write starts lands in the bus's memory.
+    fn lend_vu0_data(&mut self, _data: &mut Vec<u8>) {}
     /// Tell the hardware the time (before `lw`/`lwu`/`sw` I/O accesses, as
     /// the hardware model expects).
     fn set_now(&mut self, now: Time);
@@ -48,7 +51,7 @@ macro_rules! null_vu0 {
         impl Vu0 for NullPlatform {
             $(fn $name(&mut self, $($a: $t),*) { $(let _ = $a;)* })*
             fn vnop(&mut self) {}
-            fn macro_op(&mut self, _word: u32) {}
+            fn macro_op(&mut self, _word: u32, _data: &mut Vec<u8>) {}
             fn vf(&self, r: usize) -> [u32; 4] {
                 self.vf[r]
             }
@@ -59,7 +62,7 @@ macro_rules! null_vu0 {
                 0
             }
             fn write_ctrl(&mut self, _reg: u32, _val: u32) {}
-            fn vcallms(&mut self, _addr: u32) {}
+            fn vcallms(&mut self, _addr: u32, _data: &mut Vec<u8>) {}
         }
     };
 }

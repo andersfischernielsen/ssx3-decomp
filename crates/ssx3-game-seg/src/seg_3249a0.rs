@@ -2,9 +2,9 @@
 //! typed native Rust.
 //!
 //! What each stub became:
-//! - The hardware/firmware settings the machine kernel still serves (`SetGsCrt` 0x2,
-//!   `EndOfHeap` 0x3e, `SetOsdConfigParam` 0x4a, `SetVSyncFlag` 0x73): one syscall trap each
-//!   ([`syscall_trap`]), without the old cycle charge and event check.
+//! - The hardware/firmware settings (`SetGsCrt` 0x2, `EndOfHeap` 0x3e, `SetOsdConfigParam`
+//!   0x4a, `SetVSyncFlag` 0x73): one typed firmware call each (`Cpu::firmware`), without the
+//!   old cycle charge and event check.
 //! - `SetVTLBRefillHandler` (0xd): the machine has no TLB, so installing refill handlers is
 //!   nothing; answers 0.
 //! - `iFlushCache` (-0x68): the machine has no data cache; nothing, answers 0.
@@ -17,18 +17,17 @@
 //! check after a syscall trap.
 
 use crate::abi;
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Firmware};
 
-/// One syscall trap: `v1 = code`, return address `ret`, trap at `at`. False when the hook
-/// unwound (the registers then belong to another job).
-fn syscall_trap(c: &mut Cpu, code: u32, at: u32, ret: u32) -> bool {
-    c.g[V1][0] = sx(code);
-    c.pc = ret;
-    c.syscall(at);
-    c.pc == ret
+/// A firmware call's result in `v0`, then back to the caller; nothing when the call stopped
+/// the machine.
+fn firmware_ret(c: &mut Cpu, r: Option<i64>) {
+    if let Some(v) = r {
+        c.g[V0][0] = v as u64;
+        abi::ret(c);
+    }
 }
 
 /// Halt with a message for a removed kernel service; answers -1, as the old kernel's removed
@@ -41,20 +40,20 @@ fn removed(c: &mut Cpu, entry: u32, what: &str) -> u32 {
 // ---------------------------------------------------------------------------------------------
 // `SetGsCrt`
 
-/// `void SetGsCrt(int interlace, int mode, int field)` (0x4239a0): syscall 2, a hardware setting
-/// the machine kernel still serves. True when the trap returned to `ret`.
-pub fn set_gs_crt(c: &mut Cpu, interlace: u32, mode: u32, field: u32) -> bool {
-    c.g[A0][0] = sx(interlace);
-    c.g[A1][0] = sx(mode);
-    c.g[A2][0] = sx(field);
-    syscall_trap(c, 0x02, 0x0042_39a4, 0x0042_39a8)
+/// `void SetGsCrt(int interlace, int mode, int field)` (0x4239a0): the display mode, a hardware
+/// setting (syscall 2).
+pub fn set_gs_crt(c: &mut Cpu, interlace: u32, mode: u32, field: u32) -> Option<i64> {
+    c.firmware(Firmware::SetGsCrt {
+        interlace,
+        mode,
+        field,
+    })
 }
 
 fn set_gs_crt_a(c: &mut Cpu) {
     let (interlace, mode, field) = (abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2));
-    if set_gs_crt(c, interlace, mode, field) {
-        abi::ret(c);
-    }
+    let r = set_gs_crt(c, interlace, mode, field);
+    firmware_ret(c, r);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -215,33 +214,28 @@ fn i_refer_thread_status_a(c: &mut Cpu) {
 // ---------------------------------------------------------------------------------------------
 // `EndOfHeap`
 
-/// `void* EndOfHeap(void)` (0x423d80): syscall 0x3e, the kernel heap end (still served by the
-/// machine kernel). True when the trap returned to `ret`.
-pub fn end_of_heap(c: &mut Cpu) -> bool {
-    syscall_trap(c, 0x3e, 0x0042_3d84, 0x0042_3d88)
+/// `void* EndOfHeap(void)` (0x423d80): the end of the heap (syscall 0x3e).
+pub fn end_of_heap(c: &mut Cpu) -> Option<i64> {
+    c.firmware(Firmware::EndOfHeap)
 }
 
 fn end_of_heap_a(c: &mut Cpu) {
-    if end_of_heap(c) {
-        abi::ret(c);
-    }
+    let r = end_of_heap(c);
+    firmware_ret(c, r);
 }
 
 // ---------------------------------------------------------------------------------------------
 // `SetOsdConfigParam`
 
-/// `void SetOsdConfigParam(unsigned* p)` (0x423e40): syscall 0x4a, an OSD firmware setting the
-/// machine kernel still serves. True when the trap returned to `ret`.
-pub fn set_osd_config_param(c: &mut Cpu, p: u32) -> bool {
-    c.g[A0][0] = sx(p);
-    syscall_trap(c, 0x4a, 0x0042_3e44, 0x0042_3e48)
+/// `void SetOsdConfigParam(unsigned* p)` (0x423e40): an OSD firmware setting (syscall 0x4a).
+pub fn set_osd_config_param(c: &mut Cpu, p: u32) -> Option<i64> {
+    c.firmware(Firmware::SetOsdConfigParam { param: p })
 }
 
 fn set_osd_config_param_a(c: &mut Cpu) {
     let p = abi::arg(c, 0);
-    if set_osd_config_param(c, p) {
-        abi::ret(c);
-    }
+    let r = set_osd_config_param(c, p);
+    firmware_ret(c, r);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -262,19 +256,16 @@ fn i_flush_cache_a(c: &mut Cpu) {
 // ---------------------------------------------------------------------------------------------
 // `SetVSyncFlag`
 
-/// `void SetVSyncFlag(volatile u32* flag, u64* data)` (0x424110): syscall 0x73, the VBlank
-/// flag/count handshake the machine kernel still serves. True when the trap returned to `ret`.
-pub fn set_vsync_flag(c: &mut Cpu, flag: u32, data: u32) -> bool {
-    c.g[A0][0] = sx(flag);
-    c.g[A1][0] = sx(data);
-    syscall_trap(c, 0x73, 0x0042_4114, 0x0042_4118)
+/// `void SetVSyncFlag(volatile u32* flag, u64* data)` (0x424110): where the VBlank handler
+/// reports (syscall 0x73).
+pub fn set_vsync_flag(c: &mut Cpu, flag: u32, data: u32) -> Option<i64> {
+    c.firmware(Firmware::SetVSyncFlag { flag, data })
 }
 
 fn set_vsync_flag_a(c: &mut Cpu) {
     let (flag, data) = (abi::arg(c, 0), abi::arg(c, 1));
-    if set_vsync_flag(c, flag, data) {
-        abi::ret(c);
-    }
+    let r = set_vsync_flag(c, flag, data);
+    firmware_ret(c, r);
 }
 
 /// The replacements of this unit: (address, adapter, name).
@@ -348,12 +339,6 @@ mod tests {
             0x0042_3a54 | 0x0042_4054 => Map::Drop(0),
             _ => fakes::kernel_map(c, r),
         }
-    }
-
-    /// The machine's syscall hook for the unwinding seeds: the trap takes the thread switch
-    /// (`pc` leaves `ret`), as a poll in the real kernel can.
-    fn unwind_syscall(c: &mut Cpu, _at: u32) {
-        c.pc = 0xdead_0000;
     }
 
     fn prepare(c: &mut Cpu, seed: u32, salt: u64) -> Rng {
@@ -469,9 +454,6 @@ mod tests {
             8,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0042_39a0);
-                if seed % 4 == 3 {
-                    c.hooks.syscall = unwind_syscall;
-                }
                 c.g[A0][0] = (seed % 2) as u64;
                 c.g[A1][0] = ((seed / 2) % 3) as u64;
                 c.g[A2][0] = ((seed / 6) % 2) as u64;
@@ -702,9 +684,6 @@ mod tests {
             8,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0042_3d80);
-                if seed % 4 == 3 {
-                    c.hooks.syscall = unwind_syscall;
-                }
                 for i in 0..4 {
                     c.g[[A0, A1, A2, A3][i]][0] = r.next_u32() as u64;
                 }
@@ -731,9 +710,6 @@ mod tests {
             8,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0042_3e40);
-                if seed % 4 == 3 {
-                    c.hooks.syscall = unwind_syscall;
-                }
                 c.g[A0][0] = fixture_ptr(&mut r);
                 c.g[A1][0] = r.next_u32() as u64;
             },
@@ -784,9 +760,6 @@ mod tests {
             8,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0042_4110);
-                if seed % 4 == 3 {
-                    c.hooks.syscall = unwind_syscall;
-                }
                 c.g[A0][0] = fixture_ptr(&mut r);
                 c.g[A1][0] = fixture_ptr(&mut r);
                 c.g[A2][0] = r.next_u32() as u64;

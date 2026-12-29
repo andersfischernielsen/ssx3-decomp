@@ -8,9 +8,12 @@
 //!   the alarm services are gone;
 //! - a mutex is its two counter words (`EAMutex_Lock/Unlock` are the owner/depth words of
 //!   `game/lib/mutex.rs`), the main thread's id is 1;
-//! - `EAThread_Create` starts a job (`Hooks::start_job`); destroying, waiting for or ending a
-//!   guest thread halts: nothing in a normal run does it;
-//! - `EATimer_Init` registers its interrupt through `Hooks::add_handler`/`irq_enable`.
+//! - `EAThread_Create` starts a job (`Hooks::start_job`); `EAThread_Destroy` and `EAThread_Exit`
+//!   end a job (`Hooks::end_job`; ending the caller's own job unwinds its register-level code),
+//!   `EAThread_WaitForExit` polls `Hooks::job_alive` while time passes;
+//! - `EATimer_Init` asks the machine for the library tick (`Hooks::tick_timer`: the handler
+//!   `EATimer_Rcnt1Handler` every compare period) in place of timer 1 and INTC 10, and takes
+//!   the video mode from what the machine is (NTSC) instead of measuring it with timer 0.
 //!
 //! Callees with guest-pointer interfaces are called by address (`gcall`). The path-result
 //! wrappers call their producers' Rust result cores directly; only those producers' existing
@@ -24,11 +27,13 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::waits::{At, pass, pass_scanlines};
+use crate::waits::{pass_scanlines, wait_round};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::cpu::{UNWIND, sx};
+use ssx3_ee_rt::exec::Ctx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{TickTimer, Time};
 use ssx3_game_base::scratch::lend;
 
 /// The replacements of this unit: (address, register adapter, name).
@@ -354,12 +359,15 @@ const DIR_COUNT: u32 = 0x0045_0c6c;
 const DIR_SEED: u32 = 0x0045_0c70;
 
 /// The timer (`TIMER_*`): hblank rate, tick rate (ticks per interrupt), compare value,
-/// interrupt count, handler id.
+/// interrupt count, handler id (`hTimerId`: now only an "installed" mark, [`TIMER_INSTALLED`]).
 const TIMER_HBLANK_RATE: u32 = 0x0045_0da0;
 const TIMER_TICK_RATE: u32 = 0x0045_0dc8;
 const TIMER_IRQ_COUNT: u32 = 0x0045_0dcc;
 const TIMER_COMPARE: u32 = 0x0045_0de0;
 const TIMER_HANDLER_ID: u32 = 0x0045_0ddc;
+/// What `EATimer_Init` writes to [`TIMER_HANDLER_ID`]: no kernel handler id exists any more, and
+/// the readers (`EATimer_Init` itself, `EATimer_Shutdown`) only test it for nonzero.
+const TIMER_INSTALLED: u32 = 1;
 /// The main thread record: signature word and thread id.
 const MAIN_THREAD: u32 = 0x0045_0df8;
 /// The id of the thread the library treats as the current one (`EAThread_GetPriority` etc. with
@@ -371,12 +379,6 @@ const THREAD_SELF: u32 = 0xffff_ffff;
 const LIBRARY_MUTEX: u32 = 0x0051_ed88;
 /// `PS2T`: the thread record signature.
 const THREAD_SIGNATURE: u32 = 0x5053_3254;
-/// EE timer registers.
-const T0_COUNT: u32 = 0x1000_0000;
-const T0_MODE: u32 = 0x1000_0010;
-const T1_COUNT: u32 = 0x1000_0800;
-const T1_MODE: u32 = 0x1000_0810;
-const T1_COMP: u32 = 0x1000_0820;
 
 // Register-level callees.
 const SCE_CD_INIT: u32 = 0x0040_1718;
@@ -409,6 +411,14 @@ const EA_ADD_SHUTDOWN_HANDLER: u32 = 0x003e_4a30;
 const EA_MUTEX_INIT: u32 = 0x003e_5698;
 const EA_MUTEX_DESTROY: u32 = 0x003e_56e0;
 const THREAD_YIELD_TICKS: u32 = 0x003e_52b0;
+/// `EATimer_GetTicks` (0x3e4e98, `TIMER_gettick`): the library tick count.
+const EA_TIMER_GET_TICKS: u32 = 0x003e_4e98;
+/// `EAThread_Destroy` (0x3e51a0), `EAThread_Exit` (0x3e5678): where an ended caller's
+/// register-level code unwinds from (with [`UNWIND`]).
+const EA_THREAD_DESTROY: u32 = 0x003e_51a0;
+const EA_THREAD_EXIT: u32 = 0x003e_5678;
+/// `EAThread_WaitForExit`'s poll loop head (0x3e5610): where its waits deliver events.
+const WAIT_FOR_EXIT_HEAD: u32 = 0x003e_5610;
 /// `EAFile_CdRemount` (0x3e4000): the sync task `CdInit` registers and `CdShutdown` removes.
 const EA_FILE_CD_REMOUNT: u32 = 0x003e_4000;
 /// `EAFile_CdSignal` (0x3e3ad8): the CD callback.
@@ -972,24 +982,156 @@ pub fn ea_thread_create(
     1
 }
 
-/// `void EAThread_Destroy(thread)`: stopped and deleted a guest thread. The threads are jobs
-/// now; nothing in a normal run ends one from outside.
-pub fn ea_thread_destroy(c: &mut Cpu) {
-    halt(
-        c,
-        "EAThread_Destroy: guest threads are jobs and end by returning",
-    );
+/// The thread argument of `EAThread_Destroy`: `-1` (the whole register) is the calling thread,
+/// anything else a thread record (its job id at `+4`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ThreadRef {
+    Caller,
+    Record(u32),
 }
 
-/// `u32 EAThread_WaitForExit(thread, timeout)`: polled a guest thread's status until it ended.
-/// Nothing in a normal run waits for a thread to end.
-pub fn ea_thread_wait_for_exit(c: &mut Cpu) {
-    halt(c, "EAThread_WaitForExit: no guest threads to wait for");
+impl ThreadRef {
+    /// The argument register as the old body compared it (all 64 bits against `-1`).
+    pub fn from_reg(a0: u64) -> ThreadRef {
+        if a0 == u64::MAX {
+            ThreadRef::Caller
+        } else {
+            ThreadRef::Record(a0 as u32)
+        }
+    }
 }
 
-/// `void EAThread_Exit()` (`THREAD_exit`): ended the calling thread. A job ends by returning.
-pub fn ea_thread_exit(c: &mut Cpu) {
-    halt(c, "EAThread_Exit: a job ends by returning");
+/// What ending a job did (`EAThread_Destroy`, `EAThread_Exit`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ended {
+    /// The job was not running (finished, ended before, never started): nothing to end.
+    NotRunning,
+    /// Another job was ended: it is not polled again.
+    Other(i32),
+    /// The calling job was ended: it stops when its poll returns, and its code must not run on.
+    Caller(i32),
+}
+
+impl Ended {
+    /// The old body's `v0`: `DeleteThread`'s answer (the thread id) for a thread it deleted, the
+    /// status test's 0 otherwise.
+    pub fn result(self) -> u32 {
+        match self {
+            Ended::NotRunning => 0,
+            Ended::Other(id) | Ended::Caller(id) => id as u32,
+        }
+    }
+}
+
+/// End job `id` (`Hooks::end_job`); `caller` is the calling job's id.
+fn end_job(c: &mut Cpu, id: i32, caller: i32) -> Ended {
+    if !(c.hooks.end_job)(c, id) {
+        Ended::NotRunning
+    } else if id == caller {
+        Ended::Caller(id)
+    } else {
+        Ended::Other(id)
+    }
+}
+
+/// `void EAThread_Destroy(thread)` (`THREAD_destroy`): end the thread's job (the calling job for
+/// `-1`), whether it ran, waited or was dormant; the kernel's status, terminate and delete calls
+/// (and their interrupt-context forms) are one `Hooks::end_job`. A job that is not running is
+/// left alone.
+pub fn ea_thread_destroy(c: &mut Cpu, thread: ThreadRef) -> Ended {
+    let caller = (c.hooks.thread_id)(c) as i32;
+    let id = match thread {
+        ThreadRef::Caller => caller,
+        ThreadRef::Record(t) => rw(c, t.wrapping_add(4)) as i32,
+    };
+    end_job(c, id, caller)
+}
+
+/// How `EAThread_WaitForExit` found the thread.
+fn thread_exited(c: &mut Cpu, id: i32) -> Option<u32> {
+    if id == 0 {
+        // A record whose job never started: no thread (status 0), not dormant.
+        Some(0)
+    } else if !(c.hooks.job_alive)(c, id) {
+        // Finished or ended: dormant (status 0x10).
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// `u32 EAThread_WaitForExit(thread, timeout)` (`THREAD_waitexit`): wait for the record's job to
+/// end, polling `Hooks::job_alive`. 1 when it ended (dormant), 0 for a record whose job never
+/// started or when the wait gives up. `timeout` (ticks of `EATimer_GetTicks`) 0 waits for ever;
+/// otherwise the old loop went on only while its deadline (start + `timeout`, signed 32-bit) was
+/// already past, so before the deadline it gives up after one round, as here.
+///
+/// The old yield between polls (`THREAD_yieldticks(0)`) let the other threads run. A register-
+/// level caller cannot give the machine to another job, so each round lets time pass to the next
+/// event instead (what an interrupt handler does, `EAThread_Destroy` included, still happens);
+/// after about a second of rounds the wait halts with a message. Typed job code awaits
+/// [`ea_thread_wait_for_exit_job`], which lets the other jobs run between polls.
+pub fn ea_thread_wait_for_exit(c: &mut Cpu, thread: u32, timeout: u32) -> Result<u32, Unwound> {
+    let deadline = gcall(c, EA_TIMER_GET_TICKS, [])?.wrapping_add(timeout) as i32;
+    let id = rw(c, thread.wrapping_add(4)) as i32;
+    let mut rounds = 0;
+    loop {
+        if let Some(r) = thread_exited(c, id) {
+            return Ok(r);
+        }
+        if !wait_round(
+            c,
+            &mut rounds,
+            WAIT_FOR_EXIT_HEAD,
+            "EAThread_WaitForExit: the thread does not end (a register-level wait cannot run other jobs)",
+        ) {
+            return Err(Unwound);
+        }
+        if timeout != 0 && deadline >= gcall(c, EA_TIMER_GET_TICKS, [])? as i32 {
+            return Ok(0);
+        }
+    }
+}
+
+/// [`ea_thread_wait_for_exit`] for typed job code: between polls the job yields, so the other
+/// jobs run (the thread waited for among them) and time passes as the frame driver moves it. No
+/// bound with `timeout` 0: the old wait had none, and the frame goes on around it.
+pub async fn ea_thread_wait_for_exit_job(
+    cx: &mut Ctx,
+    thread: u32,
+    timeout: u32,
+) -> Result<u32, Unwound> {
+    let c = cx.cpu();
+    let deadline = gcall(c, EA_TIMER_GET_TICKS, [])?.wrapping_add(timeout) as i32;
+    let id = rw(c, thread.wrapping_add(4)) as i32;
+    loop {
+        if let Some(r) = thread_exited(cx.cpu(), id) {
+            return Ok(r);
+        }
+        cx.yield_now().await;
+        if timeout != 0 && deadline >= gcall(cx.cpu(), EA_TIMER_GET_TICKS, [])? as i32 {
+            return Ok(0);
+        }
+    }
+}
+
+/// `void EAThread_Exit()` (`THREAD_exit`, `ExitDeleteThread`): end the calling job. `None` when
+/// the caller is no running job (an interrupt handler, the host): that halts.
+pub fn ea_thread_exit(c: &mut Cpu) -> Option<i32> {
+    let caller = (c.hooks.thread_id)(c) as i32;
+    match end_job(c, caller, caller) {
+        Ended::Caller(id) => Some(id),
+        _ => {
+            halt(c, "EAThread_Exit: the caller is not a running job");
+            None
+        }
+    }
+}
+
+/// The calling job was ended: its register-level code unwinds from `entry` (every caller sees
+/// `pc` away from its return address and returns at once; the job ends at its poll's end).
+fn unwind_ended(c: &mut Cpu, entry: u32) {
+    c.pc = entry | UNWIND;
 }
 
 /// `void EAThread_WakeupAlarm(arg)` (`THREAD_wakeOnAlarm`): the delay alarm's handler woke the
@@ -1028,76 +1170,90 @@ pub fn ea_thread_yield(c: &mut Cpu, ms: i32) -> Result<(), Unwound> {
 // ---------------------------------------------------------------------------
 // EATimer_Init (0x3e4af0).
 
-/// Wait until the interrupt counter reaches `end`: advance the clock to the next event and
-/// deliver it. With no event pending nothing could bump the counter: that halts.
-fn wait_for_irq_count(c: &mut Cpu, end: i32) {
-    while (rw(c, TIMER_IRQ_COUNT) as i32) < end {
-        if c.next_event == u64::MAX {
-            halt(
-                c,
-                "EATimer_Init: waiting for timer interrupts that nothing raises",
-            );
-            return;
-        }
-        let step = c.until_event().max(ssx3_ee_rt::Time::CYCLE);
-        let pc = c.pc;
-        pass(c, step, At::Head(pc));
+/// One H-blank of the machine, which is NTSC: 15734 a second (what timer 0 counted in its
+/// H-blank mode, `ssx3_ps2::hw`'s clock select 3).
+const NTSC_HBLANK: Time = Time::from_hz(15_734);
+
+/// The library tick's period: `compare` counts of timer 1 at its clock, the bus clock over
+/// `prescale`. The handler restarted the count at 0 with the compare moved on by the compare
+/// value, so one interrupt came every `compare` counts; a compare value of 0 is met only when
+/// the 16-bit count wraps, after 0x10000 counts.
+fn tick_period(prescale: u64, compare: u16) -> Time {
+    let counts = if compare == 0 {
+        0x1_0000
+    } else {
+        compare as u64
+    };
+    Time::from_bus_cycles(prescale).times(counts)
+}
+
+/// What the calibration counted on timer 0: the H-blanks of `waited` tick periods (from the
+/// start of timer 1 to the last interrupt waited for), as the 16-bit difference of two counts.
+fn measured_hblanks(waited: u64, period: Time) -> u32 {
+    ((period.times(waited).cycles() / NTSC_HBLANK.cycles()) & 0xffff) as u32
+}
+
+/// The video mode `EATimer_SetVideoMode` is given for a measured H-blank count: 1 (NTSC,
+/// 15701-15799), 2 (PAL, 15576-15674), 3 (28801-31999), or none.
+fn video_mode(hblanks: u32) -> Option<u32> {
+    if hblanks.wrapping_sub(15701) < 0x63 {
+        Some(1)
+    } else if hblanks.wrapping_sub(15576) < 0x63 {
+        Some(2)
+    } else if hblanks.wrapping_sub(28801) < 0xc7f {
+        Some(3)
+    } else {
+        None
     }
 }
 
-/// `int EATimer_Init(int hz)` (`TIMER_init`): start EE timer 1 at `hz` (0 means 100) as the
-/// timer interrupt: compare value, prescaler mode, `EATimer_Rcnt1Handler` on INTC 10. Unless the
-/// video mode is known it then measures a frame with timer 0 over one `ticks per interrupt`
-/// wait and picks the mode by the hblank count (`EATimer_SetVideoMode`). The shutdown handler is
-/// registered last. Returns the ticks per interrupt. A second call returns it at once.
+/// `int EATimer_Init(int hz)` (`TIMER_init`): start the library tick at `hz` (0 means 100). The
+/// compare value and the clock come from the rate as timer 1 was programmed (bus clock / 1 from
+/// 3150 Hz, / 16 from 196 Hz, / 256 below); the machine calls `EATimer_Rcnt1Handler` every
+/// compare period (`Hooks::tick_timer`), in place of timer 1's compare
+/// interrupt on INTC 10. Unless the video mode is known it is set from the H-blanks the machine
+/// (NTSC) has in the ticks-per-interrupt periods the old calibration waited on timer 0 for
+/// (`EATimer_SetVideoMode(1)` at the rates the game asks for); no wait, no timer register. The
+/// shutdown handler is registered last. Returns the ticks per interrupt. A second call returns
+/// it at once.
 pub fn eatimer_init(c: &mut Cpu, hz: i32) -> Result<u32, Unwound> {
     if rw(c, TIMER_HANDLER_ID) != 0 {
         return Ok(rw(c, TIMER_TICK_RATE));
     }
     let hz = if hz == 0 { 100 } else { hz };
-    // Prescaler and bus clock by rate: >= 3150 Hz /1, >= 196 Hz /16, below /256.
-    let (base, mode): (i32, u32) = if hz >= 3150 {
-        (0x08ca_0000, 0)
+    // Counts per second and prescaler by rate: >= 3150 Hz /1, >= 196 Hz /16, below /256.
+    let (base, prescale): (i32, u64) = if hz >= 3150 {
+        (0x08ca_0000, 1)
     } else if hz >= 196 {
-        (0x008c_a000, 1)
+        (0x008c_a000, 16)
     } else {
-        (0x0008_ca00, 2)
+        (0x0008_ca00, 256)
     };
     let half = hz.wrapping_add(((hz as u32) >> 31) as i32) >> 1;
-    let period = mips_div(half.wrapping_add(base), hz);
-    c.sh(TIMER_COMPARE, period as u32 as u64);
-    let ticks = mips_div(base, (period as u32 & 0xffff) as i32);
+    let compare = mips_div(half.wrapping_add(base), hz) as u16;
+    c.sh(TIMER_COMPARE, compare as u64);
+    let ticks = mips_div(base, compare as i32);
     ww(c, TIMER_TICK_RATE, ticks as u32);
-    // Timer 1: count 0, the compare value, the mode with compare reset and interrupt.
-    ww(c, T1_COUNT, 0);
-    let compare = c.lhu(TIMER_COMPARE) as u32;
-    ww(c, T1_COMP, compare);
-    ww(c, T1_MODE, mode | 0x180);
-    let id = (c.hooks.add_handler)(c, false, 10, EA_TIMER_RCNT1_HANDLER, 0);
-    ww(c, TIMER_HANDLER_ID, id as u32);
-    (c.hooks.irq_enable)(c, false, 10, true);
+    let period = tick_period(prescale, compare);
+    (c.hooks.tick_timer)(
+        c,
+        Some(TickTimer {
+            period,
+            entry: EA_TIMER_RCNT1_HANDLER,
+        }),
+    );
+    ww(c, TIMER_HANDLER_ID, TIMER_INSTALLED);
     if rw(c, TIMER_HBLANK_RATE) == 0 {
-        // Measure a frame with timer 0 (bus clock / 256) over `ticks` timer interrupts.
-        let count0 = rw(c, T0_COUNT);
-        let mode0 = rw(c, T0_MODE);
-        ww(c, T0_MODE, 0x83);
-        let end = (rw(c, TIMER_IRQ_COUNT) as i32).wrapping_add(ticks);
-        wait_for_irq_count(c, end);
-        let count1 = rw(c, T0_COUNT);
-        // (both saved values go back to the count register: the mode keeps 0x83)
-        ww(c, T0_COUNT, count0);
-        ww(c, T0_COUNT, mode0);
-        let mut d = count1.wrapping_sub(count0) as i32;
-        if d < 0 {
-            d = d.wrapping_add(0x10000);
-        }
-        let d = d as u32;
-        if d.wrapping_sub(15701) < 0x63 {
-            gcall(c, EA_TIMER_SET_VIDEO_MODE, [1])?;
-        } else if d.wrapping_sub(15576) < 0x63 {
-            gcall(c, EA_TIMER_SET_VIDEO_MODE, [2])?;
-        } else if d.wrapping_sub(28801) < 0xc7f {
-            gcall(c, EA_TIMER_SET_VIDEO_MODE, [3])?;
+        // The old wait: until the interrupt count reaches its value plus the tick rate.
+        let start = rw(c, TIMER_IRQ_COUNT) as i32;
+        let end = start.wrapping_add(rw(c, TIMER_TICK_RATE) as i32);
+        let waited = if start < end {
+            end.wrapping_sub(start) as u32 as u64
+        } else {
+            0
+        };
+        if let Some(mode) = video_mode(measured_hblanks(waited, period)) {
+            gcall(c, EA_TIMER_SET_VIDEO_MODE, [mode])?;
         }
     }
     gcall(c, EA_ADD_SHUTDOWN_HANDLER, [EA_TIMER_SHUTDOWN])?;
@@ -1231,9 +1387,15 @@ fn adapt_thread_create(c: &mut Cpu) {
     ret(c);
 }
 
-/// The halting services leave the machine as `fatal` left it.
+/// Ending the caller's own job unwinds instead of returning.
 fn adapt_thread_destroy(c: &mut Cpu) {
-    ea_thread_destroy(c);
+    let thread = ThreadRef::from_reg(c.g[A0][0]);
+    let ended = ea_thread_destroy(c, thread);
+    set_ret(c, ended.result());
+    match ended {
+        Ended::Caller(_) => unwind_ended(c, EA_THREAD_DESTROY),
+        _ => ret(c),
+    }
 }
 
 fn adapt_yieldticks(c: &mut Cpu) {
@@ -1252,11 +1414,15 @@ fn adapt_thread_yield(c: &mut Cpu) {
 }
 
 fn adapt_wait_for_exit(c: &mut Cpu) {
-    ea_thread_wait_for_exit(c);
+    let (thread, timeout) = (arg(c, 0), arg(c, 1));
+    guest_ret(c, |c| ea_thread_wait_for_exit(c, thread, timeout).map(Some));
 }
 
+/// Unwinds the ended caller; a halt leaves the machine as `fatal` left it.
 fn adapt_thread_exit(c: &mut Cpu) {
-    ea_thread_exit(c);
+    if ea_thread_exit(c).is_some() {
+        unwind_ended(c, EA_THREAD_EXIT);
+    }
 }
 
 fn adapt_timer_init(c: &mut Cpu) {
@@ -5017,9 +5183,15 @@ mod tests {
     fn fake_call(c: &mut Cpu, addr: u32) {
         let ra = c.g[RA][0] as u32;
         if addr == 0x0042_48e8 {
-            // The guarded `EnableIntc`: the typed side calls the hook directly.
-            let n = c.g[A0][0] as u32;
-            (c.hooks.irq_enable)(c, false, n, true);
+            // The guarded `EnableIntc(10)` of `EATimer_Init`: not compared, the typed side asks
+            // the machine for the tick (`Hooks::tick_timer`) instead of unmasking INTC 10.
+            c.pc = ra;
+            return;
+        }
+        if addr == 0x0042_3a80 {
+            // `AddIntcHandler(10, EATimer_Rcnt1Handler, 0)` of `EATimer_Init`: not compared (the
+            // kernel handler is gone); it answers the "installed" mark the typed side stores.
+            c.g[V0][0] = TIMER_INSTALLED as u64;
             c.pc = ra;
             return;
         }
@@ -5069,6 +5241,7 @@ mod tests {
         (0x0041_62d0, ssx3_ee::s15::OVERRIDE_004162D0),
         (0x0041_6b18, ssx3_ee::s15::OVERRIDE_00416B18),
         (0x0042_48e8, ssx3_ee::s15::OVERRIDE_004248E8),
+        (0x0042_3a80, ssx3_ee::s15::OVERRIDE_00423A80),
         (0x003e_3618, ssx3_ee::s14::OVERRIDE_003E3618),
         (0x003e_3758, ssx3_ee::s14::OVERRIDE_003E3758),
         (0x003e_39a8, ssx3_ee::s14::OVERRIDE_003E39A8),
@@ -5618,14 +5791,28 @@ mod tests {
         );
     }
 
-    // -- EAThread_Destroy, EAThread_WaitForExit, EAThread_Exit: halt ---------------------------
+    // -- EAThread_Destroy, EAThread_WaitForExit, EAThread_Exit (cluster hw4) -------------------
+    //
+    // The old bodies asked the kernel for thread statuses and terminated, deleted or exited
+    // threads; the test machine has no such kernel any more. These are typed-only tests with
+    // hand-computed expectations, on hooks that keep a list of running jobs.
 
     thread_local! {
         static HALTED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+        /// The jobs running, and the ids `end_job` was asked to end.
+        static RUNNING: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) };
+        static END_CALLS: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) };
+        /// Events delivered so far; the job ended at the event numbered `END_AT` (0: none).
+        static EVENTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        static END_AT: std::cell::Cell<(u32, i32)> = const { std::cell::Cell::new((0, 0)) };
     }
 
     fn rec_fatal(_: &mut Cpu, _: u32, msg: &str) {
         HALTED.with(|h| *h.borrow_mut() = Some(msg.to_string()));
+    }
+
+    fn halted() -> Option<String> {
+        HALTED.with(|h| h.borrow_mut().take())
     }
 
     fn halts(adapter: GuestFn, entry: u32, what: &str) {
@@ -5634,17 +5821,216 @@ mod tests {
         c.pc = entry;
         HALTED.with(|h| *h.borrow_mut() = None);
         adapter(&mut c);
-        let msg = HALTED.with(|h| h.borrow_mut().take());
-        assert!(msg.is_some_and(|m| m.contains(what)), "{what} did not halt");
+        assert!(
+            halted().is_some_and(|m| m.contains(what)),
+            "{what} did not halt"
+        );
     }
 
-    /// These end or wait for a guest thread: halt with their message (the machine's `fatal`).
+    /// The CD read thread is never started: it halts.
     #[test]
-    fn guest_thread_services_halt() {
-        halts(adapt_thread_destroy, 0x003e_51a0, "EAThread_Destroy");
-        halts(adapt_wait_for_exit, 0x003e_55e0, "EAThread_WaitForExit");
-        halts(adapt_thread_exit, 0x003e_5678, "EAThread_Exit");
+    fn cd_read_thread_halts() {
         halts(adapt_cd_read_thread, 0x003e_3be0, "EAFile_CdReadThread");
+    }
+
+    fn job_end(_: &mut Cpu, id: i32) -> bool {
+        END_CALLS.with(|e| e.borrow_mut().push(id));
+        RUNNING.with(|r| {
+            let mut r = r.borrow_mut();
+            let at = r.iter().position(|j| *j == id);
+            at.map(|i| r.remove(i)).is_some()
+        })
+    }
+
+    fn job_alive(_: &mut Cpu, id: i32) -> bool {
+        RUNNING.with(|r| r.borrow().contains(&id))
+    }
+
+    fn caller_101(_: &mut Cpu) -> u32 {
+        0x101
+    }
+
+    fn no_job(_: &mut Cpu) -> u32 {
+        0
+    }
+
+    /// Each event moves the next one on by 1000 cycles and counts; the one numbered as `END_AT`
+    /// says ends its job (what an interrupt handler's `EAThread_Destroy` would do).
+    fn counting_event(c: &mut Cpu) -> bool {
+        let n = EVENTS.with(|e| {
+            e.set(e.get() + 1);
+            e.get()
+        });
+        let (at, id) = END_AT.with(|e| e.get());
+        if n == at {
+            RUNNING.with(|r| r.borrow_mut().retain(|j| *j != id));
+        }
+        c.next_event = c.cycles + 1000;
+        false
+    }
+
+    const REC: u32 = DATA + 0x400;
+    const RET: u32 = 0x0012_3450;
+
+    /// A machine whose caller is job 0x101, with `running` the running jobs, the record at `REC`
+    /// holding job `id`, the library tick count `ticks`, an event due now.
+    fn jobs_machine(entry: u32, running: &[i32], id: u32, ticks: u32) -> Box<Cpu> {
+        let mut c = crate::difftest::fresh();
+        c.hooks.fatal = rec_fatal;
+        c.hooks.thread_id = caller_101;
+        c.hooks.end_job = job_end;
+        c.hooks.job_alive = job_alive;
+        c.hooks.event = counting_event;
+        c.next_event = c.cycles;
+        c.pc = entry;
+        c.g[RA][0] = RET as u64;
+        c.bus.write32(REC, THREAD_SIGNATURE);
+        c.bus.write32(REC + 4, id);
+        c.bus.write32(TIMER_IRQ_COUNT, ticks);
+        RUNNING.with(|r| *r.borrow_mut() = running.to_vec());
+        END_CALLS.with(|e| e.borrow_mut().clear());
+        EVENTS.with(|e| e.set(0));
+        END_AT.with(|e| e.set((0, 0)));
+        HALTED.with(|h| *h.borrow_mut() = None);
+        c
+    }
+
+    fn end_calls() -> Vec<i32> {
+        END_CALLS.with(|e| e.borrow().clone())
+    }
+
+    fn running() -> Vec<i32> {
+        RUNNING.with(|r| r.borrow().clone())
+    }
+
+    /// Destroy: another running job is ended (`v0` its id, back to the caller); a record whose
+    /// job is not running ends nothing (`v0` 0); `-1` (the whole register) ends the caller,
+    /// which unwinds from the entry instead of returning.
+    #[test]
+    fn destroy_ends_jobs() {
+        let mut c = jobs_machine(EA_THREAD_DESTROY, &[0x101, 0x102], 0x102, 0);
+        c.g[A0][0] = REC as u64;
+        adapt_thread_destroy(&mut c);
+        assert_eq!((c.pc, c.g[V0][0]), (RET, 0x102));
+        assert_eq!((end_calls(), running()), (vec![0x102], vec![0x101]));
+
+        let mut c = jobs_machine(EA_THREAD_DESTROY, &[0x101], 0x103, 0);
+        c.g[A0][0] = REC as u64;
+        adapt_thread_destroy(&mut c);
+        assert_eq!((c.pc, c.g[V0][0]), (RET, 0));
+        assert_eq!((end_calls(), running()), (vec![0x103], vec![0x101]));
+
+        let mut c = jobs_machine(EA_THREAD_DESTROY, &[0x101, 0x102], 0x102, 0);
+        c.g[A0][0] = u64::MAX;
+        adapt_thread_destroy(&mut c);
+        assert_eq!((c.pc, c.g[V0][0]), (EA_THREAD_DESTROY | UNWIND, 0x101));
+        assert_eq!((end_calls(), running()), (vec![0x101], vec![0x102]));
+        assert_eq!(halted(), None);
+    }
+
+    /// The typed core's view of the argument: only the whole `-1` is the caller.
+    #[test]
+    fn destroy_thread_argument() {
+        assert_eq!(ThreadRef::from_reg(u64::MAX), ThreadRef::Caller);
+        assert_eq!(
+            ThreadRef::from_reg(0xffff_ffff),
+            ThreadRef::Record(0xffff_ffff)
+        );
+        assert_eq!(ThreadRef::from_reg(REC as u64), ThreadRef::Record(REC));
+    }
+
+    /// Exit: the caller's job is ended and its code unwinds; a caller that is no running job (a
+    /// handler) halts.
+    #[test]
+    fn exit_ends_the_caller() {
+        let mut c = jobs_machine(EA_THREAD_EXIT, &[0x101, 0x102], 0, 0);
+        adapt_thread_exit(&mut c);
+        assert_eq!(c.pc, EA_THREAD_EXIT | UNWIND);
+        assert_eq!((end_calls(), running()), (vec![0x101], vec![0x102]));
+        assert_eq!(halted(), None);
+
+        let mut c = jobs_machine(EA_THREAD_EXIT, &[0x102], 0, 0);
+        c.hooks.thread_id = no_job;
+        adapt_thread_exit(&mut c);
+        assert!(halted().is_some_and(|m| m.contains("EAThread_Exit")));
+        assert_eq!(running(), vec![0x102]);
+    }
+
+    /// Run the wait adapter with `a0 = REC`, `a1 = timeout`.
+    fn wait(c: &mut Cpu, timeout: u32) {
+        c.g[A0][0] = REC as u64;
+        c.g[A1][0] = timeout as u64;
+        adapt_wait_for_exit(c);
+    }
+
+    /// WaitForExit, every way out: a record whose job never started (0 at once), a job that is
+    /// not running (1 at once), a job an event ends on the third round (1, without and with a
+    /// deadline that is already past: the old loop went on only then), a deadline still ahead
+    /// (0 after one round, the job still running), and a job that never ends (a halt after the
+    /// bounded rounds, no return).
+    #[test]
+    fn wait_for_exit_paths() {
+        let mut c = jobs_machine(0x003e_55e0, &[0x101], 0, 7);
+        wait(&mut c, 0);
+        assert_eq!((c.pc, c.g[V0][0], EVENTS.with(|e| e.get())), (RET, 0, 0));
+
+        let mut c = jobs_machine(0x003e_55e0, &[0x101], 0x102, 7);
+        wait(&mut c, 0);
+        assert_eq!((c.pc, c.g[V0][0], EVENTS.with(|e| e.get())), (RET, 1, 0));
+
+        for (ticks, timeout) in [(7, 0), (0x7fff_fffe, 4)] {
+            let mut c = jobs_machine(0x003e_55e0, &[0x101, 0x102], 0x102, ticks);
+            END_AT.with(|e| e.set((3, 0x102)));
+            wait(&mut c, timeout);
+            assert_eq!((c.pc, c.g[V0][0]), (RET, 1), "ticks {ticks:#x}");
+            assert_eq!(EVENTS.with(|e| e.get()), 3);
+            assert_eq!(end_calls(), Vec::<i32>::new());
+        }
+
+        let mut c = jobs_machine(0x003e_55e0, &[0x101, 0x102], 0x102, 100);
+        wait(&mut c, 5);
+        assert_eq!((c.pc, c.g[V0][0], EVENTS.with(|e| e.get())), (RET, 0, 1));
+        assert_eq!(running(), vec![0x101, 0x102]);
+        assert_eq!(halted(), None);
+
+        let mut c = jobs_machine(0x003e_55e0, &[0x101, 0x102], 0x102, 100);
+        wait(&mut c, 0);
+        assert!(halted().is_some_and(|m| m.contains("EAThread_WaitForExit")));
+        assert_ne!(c.pc, RET);
+        assert_eq!(EVENTS.with(|e| e.get()), crate::waits::WAIT_ROUNDS);
+    }
+
+    /// The job form: the waiting job yields between polls; it sees the job end once it is gone
+    /// (1), and gives up after one round before its deadline (0).
+    #[test]
+    fn wait_for_exit_job_yields() {
+        use ssx3_ee_rt::exec::Executor;
+        thread_local! {
+            static DONE: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+        }
+        for timeout in [0u32, 5] {
+            let mut c = jobs_machine(0x003e_55e0, &[0x101, 0x102], 0x102, 100);
+            DONE.with(|d| d.set(None));
+            let mut jobs = Executor::new();
+            jobs.spawn(&mut c, 0x101, None, move |mut cx| async move {
+                let r = ea_thread_wait_for_exit_job(&mut cx, REC, timeout).await;
+                DONE.with(|d| d.set(r.ok()));
+            });
+            if timeout == 0 {
+                for _ in 0..3 {
+                    jobs.poll(&mut c);
+                    assert_eq!(DONE.with(|d| d.get()), None);
+                }
+                RUNNING.with(|r| r.borrow_mut().retain(|j| *j != 0x102));
+                jobs.poll(&mut c);
+                assert_eq!(DONE.with(|d| d.get()), Some(1));
+            } else {
+                jobs.poll(&mut c);
+                assert_eq!(DONE.with(|d| d.get()), Some(0));
+                assert_eq!(running(), vec![0x101, 0x102]);
+            }
+            assert_eq!(jobs.pending(), 0);
+        }
     }
 
     // -- EAThread_IsCurrent, GetPriority, SetPriority, IsFinished (cluster n2) -------------------
@@ -5764,40 +6150,83 @@ mod tests {
 
     // -- EATimer_Init -------------------------------------------------------------------------
 
-    /// The `hz` values of every prescaler and the divisions by zero (`i32::MIN`, `i32::MAX`
-    /// give a zero compare value: the interrupt-count wait is skipped for them); the second call
-    /// (the handler id set); the video mode known (no measurement) or not. The measurement waits
-    /// for timer interrupts, which a test machine has none of: only the fixtures whose wait is
-    /// empty reach it, and the mode picked by the hblank count (hblank ranges 15701, 15576,
-    /// 28801) is not reached.
+    /// The fixtures' rates and the tick period each asks the machine for, in EE cycles, worked
+    /// out by hand: compare = (hz / 2 + counts per second) / hz in 16 bits, a count being
+    /// `2 * prescale` EE cycles (the bus clock over 1, 16 or 256). 0 is 100 Hz: 5760 counts of
+    /// 512 cycles; 60 Hz: 9600 of 512, 1/60 s; 1 Hz: 576000 counts are 51712 in 16 bits; 3150 Hz:
+    /// 46811 of 2; `i32::MIN` and `0x7fffffff`: compare 0, met when the count wraps (0x10000
+    /// counts of 512 and of 2).
+    const TIMER_RATES: [(i32, u64); 15] = [
+        (0, 2_949_120),
+        (1, 26_476_544),
+        (50, 5_898_240),
+        (60, 4_915_200),
+        (100, 2_949_120),
+        (195, 1_512_448),
+        (196, 1_504_640),
+        (197, 1_497_024),
+        (3000, 98_304),
+        (3149, 93_664),
+        (3150, 93_622),
+        (5000, 58_982),
+        (1_000_000, 294),
+        (i32::MIN, 33_554_432),
+        (0x7fff_ffff, 131_072),
+    ];
+
+    thread_local! {
+        /// The seed being set up, and the `tick_timer` calls made, by seed.
+        static TICK_SEED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        static TICK_CALLS: std::cell::RefCell<Vec<(u32, Option<TickTimer>)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The test's `tick_timer` hook: logs the request under the seed being run.
+    fn rec_tick_timer(_: &mut Cpu, t: Option<TickTimer>) {
+        let seed = TICK_SEED.with(|s| s.get());
+        TICK_CALLS.with(|l| l.borrow_mut().push((seed, t)));
+    }
+
+    /// The tick request `EATimer_Init` makes for `hz`.
+    fn tick_request(hz: i32) -> Option<TickTimer> {
+        let (_, cycles) = TIMER_RATES.iter().find(|r| r.0 == hz)?;
+        Some(TickTimer {
+            period: Time::from_cycles(*cycles),
+            entry: 0x003e_4db8,
+        })
+    }
+
+    /// Every prescaler and its edges, the game's 60 Hz, and the divisions by zero (`i32::MIN`,
+    /// `i32::MAX` give a zero compare value); the second call (the handler mark set); the video
+    /// mode known, or not with a zero compare (the old calibration's wait is empty then: no mode
+    /// is set on either side). The calibration with a wait is the typed-only
+    /// [`timer_init_takes_the_video_mode_from_the_machine`]: the old body waits for timer
+    /// interrupts a test machine never raises.
+    ///
+    /// Not compared any more: the old body's timer 1 programming (`T1_COUNT`, `T1_COMP`,
+    /// `T1_MODE`, registers outside RAM), its `AddIntcHandler` and `EnableIntc(10)` (gated fakes
+    /// that record nothing; the typed side asks for the tick with `Hooks::tick_timer` instead),
+    /// and the handler id it stored (the `AddIntcHandler` fake answers 1, the mark the typed side
+    /// stores). The tick requests the typed side makes are checked against
+    /// [`TIMER_RATES`] after the run, one per seed that installs.
     #[test]
     fn timer_init_matches() {
-        const HZS: [i32; 14] = [
-            0,
-            1,
-            50,
-            100,
-            195,
-            196,
-            197,
-            3000,
-            3149,
-            3150,
-            5000,
-            1_000_000,
-            i32::MIN,
-            0x7fff_ffff,
-        ];
+        const SEEDS: u32 = 210;
+        let installed = |seed: u32| seed % 7 == 3;
+        let hz = |seed: u32| TIMER_RATES[(seed % 15) as usize].0;
+        TICK_CALLS.with(|l| l.borrow_mut().clear());
         fakes::boundary_mapped(
             ssx3_ee::s14::f_003e4af0__generated,
             adapt_timer_init,
-            200,
+            SEEDS,
             &|c, seed| {
                 let mut r = base(c, seed, 0x3e4af0, 0x003e_4af0);
-                let hz = HZS[(seed % 14) as usize];
+                TICK_SEED.with(|s| s.set(seed));
+                c.hooks.tick_timer = rec_tick_timer;
+                let hz = hz(seed);
                 let zero_compare = hz == i32::MIN || hz == 0x7fff_ffff;
                 c.bus
-                    .write32(TIMER_HANDLER_ID, if seed % 5 == 0 { 0x1234 } else { 0 });
+                    .write32(TIMER_HANDLER_ID, if installed(seed) { 0x1234 } else { 0 });
                 c.bus.write32(TIMER_TICK_RATE, r.next_u32());
                 c.bus.write32(
                     TIMER_HBLANK_RATE,
@@ -5813,6 +6242,93 @@ mod tests {
             map,
             &[],
         );
+        let want: Vec<_> = (0..crate::difftest::seed_count(SEEDS))
+            .filter(|&s| !installed(s))
+            .map(|s| (s, tick_request(hz(s))))
+            .collect();
+        assert_eq!(TICK_CALLS.with(|l| l.take()), want);
+    }
+
+    /// The video mode without the calibration's wait: from the H-blanks an NTSC machine has in
+    /// the ticks-per-interrupt periods the old body waited on timer 0 for. The game's 60 Hz and
+    /// the rates whose periods make a second give NTSC (1); 195 and 197 Hz fall 0.5 % short of a
+    /// second and read as PAL (2), as the measurement on the console did; 1 Hz (1.2 % short) and
+    /// a zero compare (no wait) set none; a known mode is not set again. Then the shutdown
+    /// handler, the "installed" mark and the tick request.
+    #[test]
+    fn timer_init_takes_the_video_mode_from_the_machine() {
+        for (hz, hblank_rate, mode) in [
+            (0, 0, Some(1)),
+            (60, 0, Some(1)),
+            (195, 0, Some(2)),
+            (196, 0, Some(1)),
+            (197, 0, Some(2)),
+            (3000, 0, Some(1)),
+            (3150, 0, Some(1)),
+            (1_000_000, 0, Some(1)),
+            (1, 0, None),
+            (i32::MIN, 0, None),
+            (60, 0x3d09, None),
+        ] {
+            let mut c = crate::difftest::fresh();
+            let _ = base(&mut c, 0, 0x3e4af0, 0x003e_4af0);
+            c.hooks.tick_timer = rec_tick_timer;
+            TICK_SEED.with(|s| s.set(0));
+            TICK_CALLS.with(|l| l.borrow_mut().clear());
+            ww(&mut c, TIMER_HANDLER_ID, 0);
+            ww(&mut c, TIMER_HBLANK_RATE, hblank_rate);
+            ww(&mut c, TIMER_IRQ_COUNT, 0x1234);
+            let ticks = eatimer_init(&mut c, hz).unwrap();
+            assert_eq!(ticks, rw(&mut c, TIMER_TICK_RATE), "hz {hz}");
+            let mut want = vec![];
+            if let Some(m) = mode {
+                want.push((EA_TIMER_SET_VIDEO_MODE, m));
+            }
+            want.push((EA_ADD_SHUTDOWN_HANDLER, EA_TIMER_SHUTDOWN));
+            let calls = fakes::logged_targets(&mut c);
+            let got: Vec<_> = (0..calls.len() as u32)
+                .map(|i| {
+                    let at = fakes::LOG_START + 0x220 * i + 0x10 + 16 * A0 as u32;
+                    (calls[i as usize], c.bus.read64(at) as u32)
+                })
+                .collect();
+            assert_eq!(got, want, "hz {hz}");
+            assert_eq!(rw(&mut c, TIMER_HANDLER_ID), TIMER_INSTALLED, "hz {hz}");
+            assert_eq!(
+                TICK_CALLS.with(|l| l.take()),
+                [(0, tick_request(hz))],
+                "hz {hz}"
+            );
+        }
+    }
+
+    /// The H-blank count and the video mode at the edges of the three ranges.
+    #[test]
+    fn video_mode_ranges() {
+        for (d, mode) in [
+            (15700, None),
+            (15701, Some(1)),
+            (15799, Some(1)),
+            (15800, None),
+            (15575, None),
+            (15576, Some(2)),
+            (15674, Some(2)),
+            (15675, None),
+            (28800, None),
+            (28801, Some(3)),
+            (31999, Some(3)),
+            (32000, None),
+            (0, None),
+        ] {
+            assert_eq!(video_mode(d), mode, "{d}");
+        }
+        // A second of 60 Hz ticks: 15734 H-blanks (the count is 16 bits).
+        let period = tick_period(256, 9600);
+        assert_eq!(measured_hblanks(60, period), 15734);
+        assert_eq!(measured_hblanks(0, period), 0);
+        // Five seconds: 78672 H-blanks, as the 16-bit difference of two counts.
+        assert_eq!(measured_hblanks(5 * 60, period), 78_672 & 0xffff);
+        assert_eq!(tick_period(1, 0), Time::from_bus_cycles(0x1_0000));
     }
 
     // =========================================================================================
@@ -9840,31 +10356,5 @@ mod tests {
         );
         assert_eq!(w.events, [(LINE + 7, 0x1234), (2 * LINE + 14, MOVED)]);
         assert_eq!(w.end, (3 * LINE, MOVED));
-    }
-
-    /// Straight to each event, however far, until the count is reached; an event already due
-    /// takes one cycle; no event pending halts at once.
-    #[test]
-    fn wait_for_irq_count_goes_from_event_to_event() {
-        use crate::waits::testing::{MOVED, NEVER, watch};
-        let count = |c: &mut Cpu, n: usize| ww(c, TIMER_IRQ_COUNT, n as u32);
-        for (every, step) in [(1_000_000, 1_000_000), (0, 1)] {
-            let mut c = crate::difftest::fresh();
-            c.pc = 0x1234;
-            let w = watch(&mut c, every, count, |c| wait_for_irq_count(c, 3));
-            assert_eq!(
-                w.events,
-                [(step, 0x1234), (2 * step, MOVED), (3 * step, MOVED)]
-            );
-            assert_eq!((w.halts.len(), w.end), (0, (3 * step, MOVED)));
-        }
-        let mut c = crate::difftest::fresh();
-        c.pc = 0x1234;
-        let w = watch(&mut c, NEVER, count, |c| wait_for_irq_count(c, 3));
-        assert_eq!((w.events.len(), w.halts.len()), (0, 1));
-        assert_eq!(
-            (w.halts[0].0, w.halts[0].1, w.end),
-            (0, 0x1234, (0, 0x1234))
-        );
     }
 }

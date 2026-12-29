@@ -96,6 +96,245 @@ pub struct Hooks {
     /// Start the job registered for `entry` with `arg` in `a0` and the given `gp` and `sp`;
     /// its id (what `CreateThread` + `StartThread` became).
     pub start_job: fn(&mut Cpu, u32, u32, u32, u32) -> i32,
+    /// A hardware or firmware setting the game asks the machine for ([`Firmware`]): its result
+    /// (`v0`), or `None` when the call stopped the machine (`Exit`, `LoadExecPS2`).
+    pub firmware: fn(&mut Cpu, Firmware) -> Option<i64>,
+    /// Call the native handler registered for `entry` every `period` from now on, in place of
+    /// the counter interrupt a timer was programmed for (`EATimer_Init`); `None` stops it.
+    pub tick_timer: fn(&mut Cpu, Option<TickTimer>),
+    /// A DMAC, VIF or GIF operation of the game's libraries as one typed call ([`Hardware`]),
+    /// complete on return; its result (`ResetDmac`: the old DMAE bit, `AckDmac`: the channels
+    /// acknowledged; 0 for the others).
+    pub hardware: fn(&mut Cpu, Hardware) -> u32,
+    /// End the job `id` (a [`Hooks::start_job`] id) unfinished: it is not polled again. True
+    /// when it was running. Ending the calling job takes effect when its poll returns.
+    pub end_job: fn(&mut Cpu, i32) -> bool,
+    /// Whether job `id` is still running (started and neither finished nor ended).
+    pub job_alive: fn(&mut Cpu, i32) -> bool,
+}
+
+/// A periodic call ([`Hooks::tick_timer`]): what timer 1's compare interrupt was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TickTimer {
+    pub period: Time,
+    /// The guest entry the native handler is registered for.
+    pub entry: u32,
+}
+
+/// The DMAC, VIF and GIF operations the game's libraries made through register write sequences,
+/// as typed calls ([`Hooks::hardware`]). Each completes on return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hardware {
+    /// `Dma_SendGifNormal`: PATH3 unmasked (`MSKPATH3 0` through the VIF1 FIFO, `GIF_MODE` 4),
+    /// then `qwc` qwords at `madr` (the MADR form: bit 31 selects the scratchpad) into the GS by
+    /// PATH3 (DMA channel 2, normal mode).
+    GifSend { madr: u32, qwc: u32 },
+    /// `Vu0_UploadMicrocodeA/B`: the source chain at `tadr` through VIF0 (DMA channel 0).
+    Vif0Chain { tadr: u32 },
+    /// `sceGsResetPath`: VIF1 reset (FBRST 1, ERR 2), the VIF1 reset codes (`STCYCL 4,4`,
+    /// `STMASK 0`, `STMOD 0`, `MSKPATH3 0`, `BASE 0`, `OFFSET 0`, `ITOP 0`), GIF reset.
+    ResetPath,
+    /// `sceDevVif0Reset`: VIF0 FBRST 1, ERR 6.
+    ResetVif0,
+    /// `sceDmaReset`: zero the registers of the `channels` in use (bit per channel), clear and
+    /// mask the end status of channels 0-4/8/9 and SIS/MEIS/BEIS, publish the all-zero DMA
+    /// environment, set DMAE if `enable`; returns the old DMAE.
+    ResetDmac { channels: u32, enable: bool },
+    /// Clear the pending DMAC end status in `channels` (bit per channel); returns the bits that
+    /// were set.
+    AckDmac { channels: u32 },
+}
+
+/// The calls of the PS2 kernel that are hardware or firmware settings, not services: what the
+/// game's libkernl stubs asked for with a `syscall`, as typed calls ([`Hooks::firmware`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Firmware {
+    /// `SetGsCrt(interlace, mode, field)`: the display mode.
+    SetGsCrt {
+        interlace: u32,
+        mode: u32,
+        field: u32,
+    },
+    /// `Exit(code)`: stops the machine.
+    Exit { code: u32 },
+    /// `LoadExecPS2(path, ..)`: stops the machine.
+    LoadExecPs2 { path: u32 },
+    /// `InitMainThread(gp, stack, size, args, ..)`: the boot thread's stack and arguments (the
+    /// argument block at `args` is filled); the stack top the thread starts at.
+    InitMainThread {
+        gp: u32,
+        stack: u32,
+        size: u32,
+        args: u32,
+    },
+    /// `InitHeap(start, size)`: the end of the heap.
+    InitHeap { start: u32, size: u32 },
+    /// `EndOfHeap()`.
+    EndOfHeap,
+    /// `SetOsdConfigParam(&param)`: the word at `param`.
+    SetOsdConfigParam { param: u32 },
+    /// `GetOsdConfigParam(&param)`: written to `param`.
+    GetOsdConfigParam { param: u32 },
+    /// `GetOsdConfigParam2(out, size, offset)`: the extended configuration (none: 0).
+    GetOsdConfigParam2 { out: u32, size: u32, offset: u32 },
+    /// `kCopy(dst, src, n)` (`code` 0x5a) and the other kernel patching and TLB setup
+    /// `_InitSys` does: accepted.
+    KernelPatch { code: u32 },
+    /// `SetSyscall(index, address)`: patching the syscall table, which the machine does not
+    /// have (halts).
+    SetSyscall { index: u32, address: u32 },
+    /// `SifStopDma()`.
+    SifStopDma,
+    /// `GsGetIMR()`: the GS interrupt mask.
+    GsGetImr,
+    /// `GsPutIMR(imr)`: the old mask.
+    GsPutImr { imr: u32 },
+    /// `SetVSyncFlag(flag, data)`: where the VBlank handler reports.
+    SetVSyncFlag { flag: u32, data: u32 },
+    /// `sceSifDmaStat(id)` (`isceSifDmaStat` too).
+    SifDmaStat { id: u32 },
+    /// `sceSifSetDma(transfers, count)` (`isceSifSetDma` too): the DMA id.
+    SifSetDma { transfers: u32, count: u32 },
+    /// `sceSifSetDChain()`; `interrupt` for `isceSifSetDChain`, which also marks the packet
+    /// in flight processed.
+    SifSetDChain { interrupt: bool },
+    /// `sceSifSetReg(reg, value)`.
+    SifSetReg { reg: u32, value: u32 },
+    /// `sceSifGetReg(reg)`.
+    SifGetReg { reg: u32 },
+    /// `Deci2Call(function, param)`: no debugger (-1 for the calls that open one, else 0).
+    Deci2Call { function: u32, param: u32 },
+    /// `_ExecOSD(argc, argv)`.
+    ExecOsd { argc: u32, argv: u32 },
+    /// `_InitTLB()`.
+    InitTlb,
+    /// `GetMemorySize()`.
+    MemorySize,
+    /// `FindAddress(start, end, value)`: `_InitSys` looks up two syscall-table entries.
+    FindAddress { start: u32, end: u32, value: u32 },
+}
+
+impl Firmware {
+    /// The call a libkernl stub's `syscall` makes: `code` from `v1` (negative for the interrupt
+    /// variants), `a` the argument registers. `None` for a syscall that is not a firmware call.
+    pub fn from_syscall(code: u32, a: [u32; 4]) -> Option<Firmware> {
+        let interrupt = code & 0x8000_0000 != 0;
+        let n = if interrupt { code.wrapping_neg() } else { code };
+        Some(match n {
+            0x02 => Firmware::SetGsCrt {
+                interlace: a[0],
+                mode: a[1],
+                field: a[2],
+            },
+            0x04 => Firmware::Exit { code: a[0] },
+            0x06 | 0x07 => Firmware::LoadExecPs2 { path: a[0] },
+            0x3C => Firmware::InitMainThread {
+                gp: a[0],
+                stack: a[1],
+                size: a[2],
+                args: a[3],
+            },
+            0x3D => Firmware::InitHeap {
+                start: a[0],
+                size: a[1],
+            },
+            0x3E => Firmware::EndOfHeap,
+            0x4A => Firmware::SetOsdConfigParam { param: a[0] },
+            0x4B => Firmware::GetOsdConfigParam { param: a[0] },
+            0x55..=0x5B | 0x64 | 0x68 => Firmware::KernelPatch { code: n },
+            0x6B => Firmware::SifStopDma,
+            0x74 => Firmware::SetSyscall {
+                index: a[0],
+                address: a[1],
+            },
+            0x6F => Firmware::GetOsdConfigParam2 {
+                out: a[0],
+                size: a[1],
+                offset: a[2],
+            },
+            0x70 => Firmware::GsGetImr,
+            0x71 => Firmware::GsPutImr { imr: a[0] },
+            0x73 => Firmware::SetVSyncFlag {
+                flag: a[0],
+                data: a[1],
+            },
+            0x76 => Firmware::SifDmaStat { id: a[0] },
+            0x77 => Firmware::SifSetDma {
+                transfers: a[0],
+                count: a[1],
+            },
+            0x78 => Firmware::SifSetDChain { interrupt },
+            0x79 => Firmware::SifSetReg {
+                reg: a[0],
+                value: a[1],
+            },
+            0x7A => Firmware::SifGetReg { reg: a[0] },
+            0x7B => Firmware::ExecOsd {
+                argc: a[0],
+                argv: a[1],
+            },
+            0x7C => Firmware::Deci2Call {
+                function: a[0],
+                param: a[1],
+            },
+            0x7F => Firmware::MemorySize,
+            0x82 => Firmware::InitTlb,
+            0x83 => Firmware::FindAddress {
+                start: a[0],
+                end: a[1],
+                value: a[2],
+            },
+            _ => return None,
+        })
+    }
+
+    /// The syscall code and arguments of the call (the inverse of [`Firmware::from_syscall`],
+    /// with the unused arguments 0 and the interrupt variants that behave alike folded).
+    pub fn syscall(&self) -> (u32, [u32; 4]) {
+        match *self {
+            Firmware::SetGsCrt {
+                interlace,
+                mode,
+                field,
+            } => (0x02, [interlace, mode, field, 0]),
+            Firmware::Exit { code } => (0x04, [code, 0, 0, 0]),
+            Firmware::LoadExecPs2 { path } => (0x06, [path, 0, 0, 0]),
+            Firmware::InitMainThread {
+                gp,
+                stack,
+                size,
+                args,
+            } => (0x3C, [gp, stack, size, args]),
+            Firmware::InitHeap { start, size } => (0x3D, [start, size, 0, 0]),
+            Firmware::EndOfHeap => (0x3E, [0; 4]),
+            Firmware::SetOsdConfigParam { param } => (0x4A, [param, 0, 0, 0]),
+            Firmware::GetOsdConfigParam { param } => (0x4B, [param, 0, 0, 0]),
+            Firmware::KernelPatch { code } => (code, [0; 4]),
+            Firmware::SifStopDma => (0x6B, [0; 4]),
+            Firmware::SetSyscall { index, address } => (0x74, [index, address, 0, 0]),
+            Firmware::GetOsdConfigParam2 { out, size, offset } => (0x6F, [out, size, offset, 0]),
+            Firmware::GsGetImr => (0x70, [0; 4]),
+            Firmware::GsPutImr { imr } => (0x71, [imr, 0, 0, 0]),
+            Firmware::SetVSyncFlag { flag, data } => (0x73, [flag, data, 0, 0]),
+            Firmware::SifDmaStat { id } => (0x76, [id, 0, 0, 0]),
+            Firmware::SifSetDma { transfers, count } => (0x77, [transfers, count, 0, 0]),
+            Firmware::SifSetDChain { interrupt } => (
+                if interrupt {
+                    0x78u32.wrapping_neg()
+                } else {
+                    0x78
+                },
+                [0; 4],
+            ),
+            Firmware::SifSetReg { reg, value } => (0x79, [reg, value, 0, 0]),
+            Firmware::SifGetReg { reg } => (0x7A, [reg, 0, 0, 0]),
+            Firmware::ExecOsd { argc, argv } => (0x7B, [argc, argv, 0, 0]),
+            Firmware::Deci2Call { function, param } => (0x7C, [function, param, 0, 0]),
+            Firmware::MemorySize => (0x7F, [0; 4]),
+            Firmware::InitTlb => (0x82, [0; 4]),
+            Firmware::FindAddress { start, end, value } => (0x83, [start, end, value, 0]),
+        }
+    }
 }
 
 /// A SIF RPC request for [`Hooks::sif_rpc`].
@@ -157,6 +396,16 @@ fn no_irq_enable(_: &mut Cpu, _: bool, _: u32, _: bool) -> bool {
 fn no_start_job(_: &mut Cpu, entry: u32, _: u32, _: u32, _: u32) -> i32 {
     panic!("start_job({entry:#x}) without a platform");
 }
+fn no_tick_timer(_: &mut Cpu, _: Option<TickTimer>) {}
+fn no_job_query(_: &mut Cpu, _: i32) -> bool {
+    false
+}
+fn no_firmware(_: &mut Cpu, call: Firmware) -> Option<i64> {
+    panic!("{call:?} without a platform");
+}
+fn no_hardware(_: &mut Cpu, op: Hardware) -> u32 {
+    panic!("{op:?} without a platform");
+}
 fn no_miss(_: &mut Cpu, pc: u32) {
     panic!("no translated code at {pc:#x}");
 }
@@ -177,7 +426,37 @@ impl Hooks {
         remove_handler: no_remove_handler,
         irq_enable: no_irq_enable,
         start_job: no_start_job,
+        firmware: no_firmware,
+        tick_timer: no_tick_timer,
+        hardware: no_hardware,
+        end_job: no_job_query,
+        job_alive: no_job_query,
     };
+}
+
+/// [`Cpu::vu0`]: the platform's VU0 with the bus's VU0 data memory lent to it; dropping the
+/// guard gives the memory back.
+pub struct Vu0Guard<'a> {
+    bus: &'a mut Bus,
+}
+
+impl std::ops::Deref for Vu0Guard<'_> {
+    type Target = dyn Vu0;
+    fn deref(&self) -> &(dyn Vu0 + 'static) {
+        &*self.bus.plat
+    }
+}
+
+impl std::ops::DerefMut for Vu0Guard<'_> {
+    fn deref_mut(&mut self) -> &mut (dyn Vu0 + 'static) {
+        &mut *self.bus.plat
+    }
+}
+
+impl Drop for Vu0Guard<'_> {
+    fn drop(&mut self) {
+        self.bus.plat.lend_vu0_data(&mut self.bus.vu0_data);
+    }
 }
 
 pub struct Cpu {
@@ -247,16 +526,24 @@ impl Cpu {
         Self::new(Box::new(NullPlatform::default()), Hooks::DETACHED)
     }
 
-    /// VU0 (COP2 macro mode) on the hardware model.
+    /// VU0 (COP2 macro mode) on the hardware model, with VU0 data memory (the bus owns it)
+    /// lent to it while the guard lives: the loads and stores (`lqi`, `sqi`, ...) reach it.
     #[inline(always)]
-    pub fn vu0(&mut self) -> &mut dyn Vu0 {
-        &mut *self.bus.plat
+    pub fn vu0(&mut self) -> Vu0Guard<'_> {
+        self.bus.plat.lend_vu0_data(&mut self.bus.vu0_data);
+        Vu0Guard { bus: &mut self.bus }
     }
 
     /// `syscall` at `pc` (generated code sets `c.pc` to the return address first).
     #[inline(always)]
     pub fn syscall(&mut self, pc: u32) {
         (self.hooks.syscall)(self, pc)
+    }
+
+    /// A hardware or firmware setting ([`Hooks::firmware`]): its result, or `None` when the
+    /// call stopped the machine.
+    pub fn firmware(&mut self, call: Firmware) -> Option<i64> {
+        (self.hooks.firmware)(self, call)
     }
 
     /// Stop the machine with a diagnostic.

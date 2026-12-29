@@ -417,26 +417,47 @@ gate word and magic.
 
 `ssx3-ps2/src/kernel.rs` keeps the job registry and the frame poll (`run_steps`, re-polled while
 `Cpu::wake` was called), the interrupt routing to the native handlers (`register_native_handler`,
-`run_handler`), nested guest calls for the DMA kick (`run_guest`), the boot thread's stack and
-heap (`InitMainThread`, `InitHeap`, `EndOfHeap`) and the syscalls that are hardware or firmware
-settings (`SetGsCrt`, `GsPutIMR`, `SetVSyncFlag`, the SIF registers, the OSD configuration,
-`FlushCache` as a no-op). No register-level function calls a removed service any more
-(`python3 tools/kernel_users.py` lists those that do; the tail went in a second cluster: the
-EAThread queries, the SIF multi-thread RPC and `sceSifRpcLoop`, the interrupt-context mask
-wrappers, the libmpeg IPU transfer and its DMAC handler, `PS2ExecMan_v06`, the DirtyRpc reply
-pump). Uncovered paths that halt with a message: the online stack (`DirtyRpc_Startup` when the
-IOP answers, `DirtyRpc_Send`, `ssx_InstallPowerOffHandler` with `dev9` loaded and its power-off
-thread), a USB keyboard that is present (its handler 0x40cf88 has no native version), the
-`libcdvd`/`libmc` delay spins and `sceSifRpc` resends (they waited on alarms),
-`EAThread_Destroy`/`WaitForExit`/`Exit`, `sceSifRpcLoop` with an empty queue, an m-RPC packet
-reply that has not arrived, a callback wait of `PS2ExecMan_RunCallbackSync` with no count, the
-never-started thread bodies (`libcdvd_CallbackThread`, `EAFile_CdReadThread`,
-`libkernl_IntrHelperThread`, the DMA kick thread), and the `SSX3_NATIVE_KICK=0` and
-emulated-GS kick paths. The generated reference code still makes the removed calls: the test
-machine answers them as the old kernel answered a test (`difftest::reference_syscall`).
+`run_handler`), nested guest calls for the DMA kick (`run_guest`) and the boot thread's stack and
+heap. Everything the game asks of the firmware or the hardware is a typed call (#411), implemented
+once in the platform:
 
-Next: the interrupt routing and the remaining syscalls become typed calls of the hardware model
-(the hardware milestone).
+- `Cpu::firmware(Firmware::..)` (`kernel::firmware`): `SetGsCrt`, `GsPutIMR`, `SetVSyncFlag`, the
+  SIF registers and DMA, the OSD configuration, `InitMainThread`/`InitHeap`/`EndOfHeap` and the
+  kernel patching `_InitSys` does. No production code issues a `syscall`; the kernel's `syscall`
+  handler only decodes the generated reference code's registers into the same call
+  (`Firmware::from_syscall`).
+- `Hooks::hardware(Hardware::..)` (`machine::hardware`): the flip packet's GIF send (`GifSend`),
+  the VU0 microcode chains (`Vif0Chain`), the GS path, VIF0 and DMAC resets (`ResetPath`,
+  `ResetVif0`, `ResetDmac`) and the SIF0 status acknowledge (`AckDmac`). The game writes no DMAC,
+  INTC, timer or VIF register any more; it still writes the GS privileged registers and polls
+  CSR for the VSync (`Renderer_SetDisplayRegs`, `Renderer_SetDisplayMode`).
+- `Hooks::tick_timer` (the EA timer: a periodic callback instead of timer 0's compare
+  interrupt), `Hooks::start_job`/`end_job`/`job_alive` (EA threads, the power-off callback),
+  `Hooks::add_handler`/`remove_handler`/`irq_enable` (interrupt handlers), `Hooks::kick`.
+
+Per race run (`SSX3_EVENT=ARA1`, 1600 frames): no syscalls; the interrupts delivered are VBlank
+start (`PS2GraphicsMan_OnVBlankStart` and the sound driver's handler, 1565 and 1552 runs),
+VBlank end (the execution manager's, 1564) and one SIF0 DMA end (`sceSifInitCmd`'s handler);
+the headless run prints them (`handler` lines). I/O register accesses (`SSX3_MMIO_PROFILE`):
+only the GS privileged registers and CSR. Boundary tests record firmware and hardware calls on
+both sides (`hook::FIRMWARE`, `fakes::record_hardware`/`take_hardware`).
+
+The paths that halted with a message now work or wait boundedly: the online stack when the IOP
+answers (`DirtyRpc_Startup`/`_Send`, the power-off handler with `dev9`: a callback, no thread), a
+USB keyboard that is present (its VBlank handler 0x40cf88 is native), the `libcdvd`/`libmc`
+command waits and `sceSifRpc` resends (bounded waits: a scanline passes per round), and
+`EAThread_Destroy`/`WaitForExit`/`Exit` (jobs). A wait that cannot end in about a second of
+machine time halts with a message (a command that never completes, an m-RPC reply that never
+arrives, an EA file request never completed), as do the never-started thread bodies
+(`libkernl_IntrHelperThread`, the DMA kick thread) and `SSX3_NATIVE_KICK=0`.
+
+What still runs on the reference models in native mode is small: the hardware calls above go
+through the DMAC/VIF/GS models (init, and one GIF send per frame for the flip packet, whose GS
+effect nothing in native mode reads), interrupt status and masks are the INTC/DMAC words of
+`Hw`, and the GS model answers CSR and the privileged registers. The emulated paths
+(`SSX3_RENDER=emu`, `SSX3_NATIVE_MPEG=0`) and the tests use the models fully; they are deleted
+with the register file (#412). The generated reference code still makes the removed calls: the
+test machine answers them as the old kernel answered a test (`difftest::reference_syscall`).
 
 ## Verification
 
