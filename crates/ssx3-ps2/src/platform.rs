@@ -110,21 +110,98 @@ macro_rules! mr {
 
 // `SSX3_MMIO_PROFILE=1`: counts of the game's hardware register accesses
 // (register address, write), for the exit report ([`mmio_profile`]): what
-// of the PS2 the game still talks to.
-static MMIO_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+// of the PS2 the game still talks to. `SSX3_MMIO_PROFILE=callers` also names
+// the function above the machine layer that made the access, from a backtrace
+// of one access in `CALLER_SAMPLE` per register ([`mmio_callers`]).
+static MMIO_PROFILE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
 static MMIO_COUNTS: std::sync::Mutex<Option<std::collections::HashMap<(u32, bool), u64>>> =
     std::sync::Mutex::new(None);
+type CallerCounts = std::collections::HashMap<(u32, bool, String), u64>;
+static MMIO_CALLERS: std::sync::Mutex<Option<CallerCounts>> = std::sync::Mutex::new(None);
+const CALLER_SAMPLE: u64 = 64;
+
+fn profile_mode() -> u8 {
+    *MMIO_PROFILE.get_or_init(|| match ssx3_core::config::var_os("SSX3_MMIO_PROFILE") {
+        None => 0,
+        Some(v) if v == "callers" => 2,
+        Some(_) => 1,
+    })
+}
 
 #[inline]
 fn profile(p: u32, write: bool) {
-    if *MMIO_PROFILE.get_or_init(|| ssx3_core::config::var_os("SSX3_MMIO_PROFILE").is_some()) {
-        *MMIO_COUNTS
+    let mode = profile_mode();
+    if mode == 0 {
+        return;
+    }
+    let key = (p & !0xf, write);
+    let n = {
+        let mut g = MMIO_COUNTS.lock().unwrap();
+        let n = g
+            .get_or_insert_with(Default::default)
+            .entry(key)
+            .or_default();
+        *n += 1;
+        *n
+    };
+    if mode == 2 && (n - 1) % CALLER_SAMPLE == 0 {
+        let who = caller_name();
+        *MMIO_CALLERS
             .lock()
             .unwrap()
             .get_or_insert_with(Default::default)
-            .entry((p & !0xf, write))
-            .or_default() += 1;
+            .entry((key.0, key.1, who))
+            .or_default() += CALLER_SAMPLE;
     }
+}
+
+/// The first function of a backtrace above the machine layer (the bus, the CPU, this crate,
+/// the hardware models, the standard library), without its hash.
+fn caller_name() -> String {
+    const MACHINE: &[&str] = &[
+        "std::",
+        "core::",
+        "alloc::",
+        "<std",
+        "<core",
+        "<alloc",
+        "ssx3_ps2::",
+        "<ssx3_ps2",
+        "ssx3_ee_rt::bus",
+        "ssx3_ee_rt::cpu",
+        "<ssx3_ee_rt",
+        "ssx3_hw",
+        "ssx3_vu",
+        "ssx3_gs",
+        "backtrace",
+        "__",
+    ];
+    let bt = std::backtrace::Backtrace::force_capture().to_string();
+    for line in bt.lines() {
+        let Some((num, sym)) = line.trim_start().split_once(": ") else {
+            continue;
+        };
+        if num.parse::<u32>().is_err() || MACHINE.iter().any(|m| sym.starts_with(m)) {
+            continue;
+        }
+        return match sym.rsplit_once("::h") {
+            Some((name, hash)) if hash.len() == 16 => name.to_string(),
+            _ => sym.to_string(),
+        };
+    }
+    "?".to_string()
+}
+
+/// The sampled callers of the MMIO accesses, most first: (register, write, function, count).
+pub fn mmio_callers() -> Vec<(u32, bool, String, u64)> {
+    let g = MMIO_CALLERS.lock().unwrap();
+    let mut v: Vec<_> = g
+        .iter()
+        .flat_map(|m| m.iter())
+        .map(|((a, w, f), &n)| (*a, *w, f.clone(), n))
+        .collect();
+    v.sort_by_key(|a| std::cmp::Reverse(a.3));
+    v
 }
 
 /// The MMIO profile, most accessed first: (register, write, count).
