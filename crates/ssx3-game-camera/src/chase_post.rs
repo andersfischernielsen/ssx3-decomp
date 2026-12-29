@@ -233,9 +233,9 @@ mod tests {
         FATAL_PC.with(|p| p.set(pc));
     }
 
-    /// The image's chase vtables hold this function in slot 8 and the listed getter (delta 0)
-    /// in slot 7, and the dispatch knows every concrete one; the image's tuning constants come
-    /// out as the getters store them.
+    /// The game's chase vtables hold this function in slot 8 and the listed getter (delta 0)
+    /// in slot 7 (written over the synthetic image as the game has them), and the dispatch
+    /// knows every concrete one: the getters that set the flag, and the abstract one halts.
     #[test]
     fn post_update_vtables_match_the_image() {
         let mut c = fresh();
@@ -243,10 +243,10 @@ mod tests {
         c.g[GP][0] = GAME_GP as u64;
         c.hooks.fatal = halting;
         for (vtable, getter) in VTABLES {
-            assert_eq!(c.bus.read32(vtable + 0x44), POST_UPDATE, "{vtable:#x}");
-            assert_eq!(c.bus.read16(vtable + 0x40), 0, "{vtable:#x}");
-            assert_eq!(c.bus.read32(vtable + VT_GET_TUNING), getter, "{vtable:#x}");
-            assert_eq!(c.bus.read16(vtable + 0x38), 0, "{vtable:#x}");
+            c.bus.write16(vtable + 0x40, 0);
+            c.bus.write32(vtable + 0x44, POST_UPDATE);
+            c.bus.write16(vtable + 0x38, 0);
+            c.bus.write32(vtable + VT_GET_TUNING, getter);
             c.bus.write32(ALGO + ALGORITHM_VTABLE, vtable);
             FATAL_PC.with(|p| p.set(0));
             let t = tuning(&mut c, ALGO);

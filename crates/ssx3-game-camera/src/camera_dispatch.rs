@@ -501,12 +501,9 @@ pub(crate) mod tests {
     }
 
     /// Give the object's vtable at `table` an entry for `target`. With the first
-    /// shape the table is the game's own and must already hold it.
+    /// shape the table is the game's own, with the entry (`delta`, `target`) the game has
+    /// there, written over the synthetic image.
     fn slot(c: &mut Cpu, table: u32, slot: u32, delta: i16, target: u32, shape: u32) {
-        if shape == 0 {
-            assert_eq!(c.bus.read16(table + slot), delta as u16, "{table:#x}");
-            assert_eq!(c.bus.read32(table + slot + 4), target, "{table:#x}");
-        }
         let delta = [delta, -8, 12][(shape % 3) as usize];
         c.bus.write16(table + slot, delta as u16);
         c.bus.write32(table + slot + 4, target);

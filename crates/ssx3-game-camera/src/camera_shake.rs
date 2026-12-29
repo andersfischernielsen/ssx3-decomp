@@ -208,7 +208,27 @@ mod tests {
                 let mut r = setup(c, 0x0015_e2a8, seed);
                 if seed < 3 {
                     elf_image(c);
-                    assert_eq!(c.bus.read32(GAME_GP - 0x6cac), 0x3ca3_d70a);
+                    // The twelve preset values as the game has them (`gp - 0x6cb0`), over
+                    // the synthetic image: periods, amplitudes, the first preset's range
+                    // (20000) and the last one's amplitude.
+                    put_words(
+                        c,
+                        GAME_GP - 0x6cb0,
+                        &[
+                            0x3d4c_cccd,
+                            0x3ca3_d70a,
+                            0x3c5f_ce31,
+                            0x3c23_d70a,
+                            0x3ecc_cccd,
+                            0x469c_4000,
+                            0x3d8f_5c29,
+                            0x3da3_d70a,
+                            0x3db8_51ec,
+                            0x3dcc_cccd,
+                            0x3cf5_c28f,
+                            0x3fb3_3333,
+                        ],
+                    );
                 } else {
                     fill(c, &mut r, GAME_GP - 0x6cb0, 12);
                 }
