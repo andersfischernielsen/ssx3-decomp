@@ -2117,6 +2117,36 @@ mod tests {
         let mut r = fakes::machine(&mut c, 0, MAGIC as u64, 0);
         spoke_setup(&mut c, &mut r, 0);
         crate::difftest::elf_image(&mut c);
+        // The spoke camera's `.lit4` constants as the game has them (`gp - 0x5e0c ..
+        // gp - 0x5dc4`), over the synthetic image: the focus weights, the direction thresholds
+        // and blend, the eight gather tunings, the stored angle (pi / 4), the ramp's far limit
+        // (1500) and length (1350), the kept share (0.988) and the init distance.
+        for (i, bits) in [
+            0x3e4c_cccc,
+            0x3f4c_cccd,
+            0x3c23_d70a,
+            0x3f75_c28f,
+            0x3d23_d710,
+            0x3ca3_d70a,
+            0x3e8a_efe0,
+            0x3f66_6666,
+            0x3e96_a254,
+            0x3f59_f4e4,
+            0x3f59_999a,
+            0x3f78_51ec,
+            0x3dcc_cccd,
+            0x3f19_999a,
+            0x3f49_0fdb,
+            0x44bb_8000,
+            0x44a8_c000,
+            0x3f7c_ed91,
+            0x440b_ef9e,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            put32(&mut c, gp_at(-0x5e0c + 4 * i as i32), bits);
+        }
         tick::set_for_test(&mut c, hz);
         for (at, bits) in tick::per_tick_values(hz) {
             put32(&mut c, at, bits);
@@ -2176,6 +2206,21 @@ mod tests {
                 keep.ppowf(60.0 / hz as f32).to_bits(),
             );
             spoke_step(&mut typed, a_spoke_chase_camera_algorithm_update);
+            // The old body runs only beside the oracle. Replay checks the 60 Hz result against
+            // its recorded digest (the other rates raise the share with the host's `powf`,
+            // which is not the same bits on every platform).
+            if hz == 60 {
+                let fields = [SPOKE_FOCUS, SPOKE_EYE, SPOKE_EYE_DIRECTION]
+                    .map(|field| typed.bus.read128(S_THIS + field));
+                crate::difftest::vectors::note_debug(&fields);
+                crate::difftest::vectors::check_outcome(
+                    hz,
+                    &crate::difftest::vectors::Digest::default(),
+                );
+            }
+            if crate::difftest::vectors::replay() {
+                continue;
+            }
             spoke_step(&mut old, ssx3_ee::s02::f_00178208__generated);
             for field in [SPOKE_FOCUS, SPOKE_EYE, SPOKE_EYE_DIRECTION] {
                 let [a, b] = [&mut typed, &mut old].map(|c| c.bus.read128(S_THIS + field));

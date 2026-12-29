@@ -800,6 +800,13 @@ pub(crate) mod tests {
         put_vec(c, WORLD_UP.0, [0, 0, ONE.0, 0]);
     }
 
+    /// The target's vtable entry at `slot` as the game has it (`0x45b7a8`: every delta 0),
+    /// over the synthetic image.
+    pub(crate) fn target_slot(c: &mut Cpu, slot: u32, method: u32) {
+        c.bus.write16(0x45b7a8 + slot, 0);
+        c.bus.write32(0x45b7a8 + slot + 4, method);
+    }
+
     fn folded(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         match r[0] {
             0x15f568 | 0x11ff48 | 0x15f5f8 | 0x15f5b0 => fakes::Map::Drop(0),
@@ -1276,6 +1283,12 @@ pub(crate) mod tests {
                 _ => 5,
             },
             |c, shape| {
+                // The target's boost and velocity getters, and the rider interface's velocity
+                // getter behind the latter (`0x459c18 + 0x10`), as the game has them.
+                target_slot(c, 0x88, 0x15f700);
+                target_slot(c, 0x18, 0x15f5b0);
+                c.bus.write16(0x459c18 + 0x10, -0x6c0i16 as u16);
+                c.bus.write32(0x459c18 + 0x14, 0x140910);
                 c.bus.write32(ALGO + 0xa8, STATE);
                 c.bus.write32(STATE + 0x20, TARGET);
                 c.bus.write32(GAME_GP - 0x6a0, 2 + u32::from(shape == 0));

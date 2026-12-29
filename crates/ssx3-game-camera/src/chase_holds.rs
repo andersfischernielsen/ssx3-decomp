@@ -555,7 +555,7 @@ fn a_apply_rail_align(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chase_view::tests::{ALGO, RAIL, STATE, apply_boundary, apply_machine};
+    use crate::chase_view::tests::{ALGO, RAIL, STATE, apply_boundary, apply_machine, target_slot};
     use crate::difftest::{GAME_GP, fresh, put_vec};
     use crate::ssx3_ee::s01;
     use ssx3_game_base::tick;
@@ -660,6 +660,8 @@ mod tests {
 
     fn pull_setup(c: &mut Cpu, shape: u32) {
         pose(c);
+        // The target's rail getter (slot 0xc0), as the game has it.
+        target_slot(c, 0xc0, 0x15f908);
         c.f[12..16].copy_from_slice(&[-1.5f32, 3.25, 2.5, 0.0625].map(f32::to_bits));
         c.bus
             .write32(RAIL, if shape & 1 == 0 { 0 } else { 0x8000_0042 });

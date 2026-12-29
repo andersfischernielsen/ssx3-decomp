@@ -659,11 +659,9 @@ mod tests {
         set_override s01 OVERRIDE_00162060 f_00162060__generated 0x162060;
     }
 
-    fn slot(c: &mut Cpu, at: u32, delta: i16, method: u32, original: bool) {
-        if original {
-            assert_eq!(c.bus.read16(at), delta as u16);
-            assert_eq!(c.bus.read32(at + 4), method);
-        }
+    /// A vtable entry at `at`. In the original shape (the image's first seed) it is the game's
+    /// own entry (`delta`, `method`), written over the synthetic image.
+    fn slot(c: &mut Cpu, at: u32, delta: i16, method: u32) {
         c.bus.write16(at, delta as u16);
         c.bus.write32(at + 4, method);
     }
@@ -720,7 +718,7 @@ mod tests {
         if case == 0 && variant == 0 {
             elf_image(c);
             for table in [0x459c18, 0x4583a8, 0x458660] {
-                slot(c, table + 0x10, -0x6c0, 0x140910, true);
+                slot(c, table + 0x10, -0x6c0, 0x140910);
             }
         }
         setup(c, 0x161ab0, case * 14 + variant);
@@ -739,14 +737,8 @@ mod tests {
         if typed {
             c.bus.write32(TYPED_ANSWER, rider + 0x1e0);
         }
-        slot(
-            c,
-            0x45b7a8 + 0x18,
-            adjustment,
-            0x15f5b0,
-            case == 0 && variant == 0,
-        );
-        slot(c, table + 0x10, -0x6c0, 0x140910, false);
+        slot(c, 0x45b7a8 + 0x18, adjustment, 0x15f5b0);
+        slot(c, table + 0x10, -0x6c0, 0x140910);
         c.bus.write32(CHANGE, case % 2);
         let default = case % 3 == 0;
         c.bus.write32(
@@ -882,7 +874,7 @@ mod tests {
         c.bus.write32(CTL + 8, ALGORITHMS);
         c.bus.write32(ALGORITHMS, HEAD);
         let delta = [0, -8, 12][(case % 3) as usize];
-        slot(c, METHODS + 0x48, delta, 0x1624e8, original);
+        slot(c, METHODS + 0x48, delta, 0x1624e8);
         // Approach both ends from above, below and exactly at the rate.
         let head = [0.75f32, 1.25, 1.75, 0.374_023_44, -2.0, 1.0][(case % 6) as usize];
         let fading = [0.25f32, -0.25, 0.75, 1.75, 2.0, -2.0, 1.0, 0.1][(case % 8) as usize];
