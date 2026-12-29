@@ -1306,8 +1306,7 @@ mod tests {
 
     /// Copy VU0's data memory to `dst`.
     fn snapshot_vu_data(c: &mut Cpu, dst: u32) {
-        let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-        let data = m.hw.vu0.data.clone();
+        let data = c.bus.vu0_data.clone();
         for (i, w) in data.chunks_exact(4).take(0x400).enumerate() {
             let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
             c.bus.write32(dst + 4 * i as u32, v);
@@ -2101,10 +2100,10 @@ mod tests {
                     );
                 }
                 {
-                    let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-                    for (i, b) in m.hw.vu0.data.iter_mut().enumerate() {
+                    for (i, b) in c.bus.vu0_data.iter_mut().enumerate() {
                         *b = (i as u8).wrapping_mul(37).wrapping_add(seed as u8);
                     }
+                    let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
                     for reg in 1..32usize {
                         m.hw.vu0.vf[reg] = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
                     }

@@ -2818,7 +2818,7 @@ mod tests {
             elf_image(c);
             crate::tags::writer_fixture(c);
             hooks(c);
-            c.vu0().macro_op(0x4be2_0828); // VADD vf0, vf1, vf2 seeds MAC flags.
+            c.vu0_macro(0x4be2_0828); // VADD vf0, vf1, vf2 seeds MAC flags.
             for reg in (1..=16).chain([18, 22]) {
                 c.vu0().write_ctrl(reg, r.next_u32());
             }

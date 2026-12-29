@@ -43,11 +43,13 @@ impl Cpu {
         self.bus.plat.write_ctrl(id as u32, v);
     }
     pub fn vu0_macro(&mut self, word: u32) {
-        self.bus.plat.macro_op(word);
+        let bus = &mut self.bus;
+        bus.plat.macro_op(word, &mut bus.vu0_data);
     }
     /// `vcallms`: run a VU0 microprogram to completion.
     pub fn vcallms(&mut self, addr: u32) {
-        self.bus.plat.vcallms(addr);
+        let bus = &mut self.bus;
+        bus.plat.vcallms(addr, &mut bus.vu0_data);
     }
     pub fn vcallmsr(&mut self) {
         let a = self.bus.plat.read_ctrl(27) * 8;
