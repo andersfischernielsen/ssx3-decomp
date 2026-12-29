@@ -31,8 +31,9 @@ the machine.
    address bits are ignored), `c.sqc2(r, addr)` a store of the value; `qmfc2`/`qmtc2`/`cfc2`/`ctc2` move a
    value between a Rust variable and a GPR: keep the GPR write only where the old body leaves
    it for a reader (the boundary test says so).
-3. **Write the residue the old body leaves in VU0.** The boundary test compares VF0..VF31, ACC
-   and Q bit for bit, and the VU0 context savers copy them to guest RAM. After the arithmetic,
+3. **Write the residue the old body leaves in VU0.** The VU0 context savers copy VF, ACC and Q
+   to guest RAM, so the replay gate sees them (the boundary tests of `difftest::fakes` compare
+   calls, the end and RAM, not VU0; a test that snapshots VU0 into RAM does). After the arithmetic,
    write the final value of every VF register the old body wrote (only the lanes it wrote) with
    `ps2f::vu0_scratch::set_vf(c, reg, dest, v)`, ACC with `set_acc`, Q with `set_q`, an integer
    register (VI1..VI15, R, I) with `set_vi`. Write each register once, with its final value;
@@ -52,8 +53,10 @@ the machine.
    say in the report which callers reach them.
 6. **Do not change anything else.** Calls, RAM writes, results and GPR outputs stay. The
    existing boundary tests must pass unchanged; a function without one gets one
-   (`difftest::fakes::boundary`). Its recorded outcomes (`vectors.bin`) must not change: the
-   replay digest includes VF, ACC and Q, so a correct residue keeps them.
+   (`difftest::fakes::boundary`), and its recorded outcomes (`vectors.bin`) must not change.
+   Where the residue is more than a copy of loaded values, a plain `#[test]` of the old macro
+   sequence on the VU0 model against the `VuF32` code and its residue (VF, ACC, Q over edge and
+   random values) covers it without the oracle.
 
 After your pass, `python3 tools/vu0_sites.py --crate <yours>` lists none of your functions:
 no `c.vu0()`, no `lqc2`/`sqc2`/`qmtc2`/`qmfc2`/`cfc2`/`ctc2` in non-test code of your files.
