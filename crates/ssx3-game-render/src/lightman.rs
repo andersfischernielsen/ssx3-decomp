@@ -8,10 +8,9 @@ use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
-use crate::waits::wait_round;
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Hardware};
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,8 +77,6 @@ const SPR_BUFFER_BASE: u32 = 0x7000_0000;
 /// these are only the result words, kept for callers that would read `v0`.
 const WAIT_FROM_SCRATCHPAD_RESULT: u32 = 0x1000_d000;
 const WAIT_TO_SCRATCHPAD_RESULT: u32 = 0x1000_d400;
-/// The `CHCR` start/busy bit, still polled by the VIF0 microcode uploads.
-const DMA_BUSY: u32 = 0x100;
 
 /// `TexMan_SwizzleT8Block`'s 128-word swizzle table and geometry.
 const TEX_T8_TABLE: u32 = 0x0044_bde0;
@@ -132,16 +129,9 @@ const TINT_PEAK4_GREEN: u32 = 0x1560;
 const TINT_PEAK4_BLUE: u32 = 0x1564;
 const SEGMENT_LABEL: u32 = 5;
 
-/// VU0 microcode upload VIF0 DMA registers and chains.
-const VIF0_CHCR: u32 = 0x1000_8000;
-const VIF0_QWC: u32 = 0x1000_8020;
-const VIF0_TADR: u32 = 0x1000_8030;
+/// The VU0 microcode source chains the two uploads send through VIF0.
 const VU0_CHAIN_A: u32 = 0x0043_bd00;
 const VU0_CHAIN_B: u32 = 0x0043_cca0;
-const VU0_HEAD_A_FIRST: u32 = 0x0039_12d0;
-const VU0_HEAD_A_SECOND: u32 = 0x0039_1330;
-const VU0_HEAD_B_FIRST: u32 = 0x0039_1388;
-const VU0_HEAD_B_SECOND: u32 = 0x0039_13e8;
 
 /// `Font_Load` writes its name into the font object at +0x64.
 const FONT_NAME_BUFFER: u32 = 0x64;
@@ -156,17 +146,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Poll a DMA channel's `CHCR` busy bit, letting time pass between polls.
-fn wait_dma_idle(c: &mut Cpu, chcr: u32, head: u32, what: &str) -> bool {
-    let mut rounds = 0u32;
-    while ((c.lw(chcr) as u32) & DMA_BUSY) != 0 {
-        if !wait_round(c, &mut rounds, head, what) {
-            return false;
-        }
-    }
-    true
 }
 
 /// Read a 32-bit word through the CPU load path (sign-extended, as `lw` leaves it).
@@ -714,55 +693,19 @@ pub fn vfx_screen_tint_poll_flash_sound(c: &mut Cpu) -> bool {
 
 // --- Vu0_UploadMicrocodeA / B (0x003912a8 / 0x00391360). --------------------------------------
 
-/// `void Vu0_UploadMicrocodeA(void)` (0x003912a8): wait for VIF0 to stop, install the microcode
-/// chain at `0x43bd00`, start it and wait until it completes. The old kernel cache flush is not
-/// needed on the native machine.
-pub fn vu0_upload_microcode_a(c: &mut Cpu) -> R<()> {
-    if !wait_dma_idle(
-        c,
-        VIF0_CHCR,
-        VU0_HEAD_A_FIRST,
-        "Vu0_UploadMicrocodeA: VIF0 did not stop before upload",
-    ) {
-        return Err(Unwound);
-    }
-    c.sw(VIF0_TADR, VU0_CHAIN_A as u64);
-    c.sw(VIF0_QWC, 0);
-    c.sw(VIF0_CHCR, 0x104);
-    if !wait_dma_idle(
-        c,
-        VIF0_CHCR,
-        VU0_HEAD_A_SECOND,
-        "Vu0_UploadMicrocodeA: VIF0 did not finish upload",
-    ) {
-        return Err(Unwound);
-    }
-    Ok(())
+/// `void Vu0_UploadMicrocodeA(void)` (0x003912a8): send the VU0 microcode chain at `0x43bd00`
+/// through VIF0 (`Hardware::Vif0Chain`; complete on return). The old body waited for VIF0 to
+/// stop, wrote `TADR`/`QWC`/`CHCR` and waited for the transfer to end; DMA completes inside the
+/// start on this machine, so both waits were satisfied at their first check. The old kernel
+/// cache flush is not needed on the native machine.
+pub fn vu0_upload_microcode_a(c: &mut Cpu) {
+    (c.hooks.hardware)(c, Hardware::Vif0Chain { tadr: VU0_CHAIN_A });
 }
 
-/// `void Vu0_UploadMicrocodeB(void)` (0x00391360): the second VU0 microcode upload, with the
-/// chain at `0x43cca0`.
-pub fn vu0_upload_microcode_b(c: &mut Cpu) -> R<()> {
-    if !wait_dma_idle(
-        c,
-        VIF0_CHCR,
-        VU0_HEAD_B_FIRST,
-        "Vu0_UploadMicrocodeB: VIF0 did not stop before upload",
-    ) {
-        return Err(Unwound);
-    }
-    c.sw(VIF0_TADR, VU0_CHAIN_B as u64);
-    c.sw(VIF0_QWC, 0);
-    c.sw(VIF0_CHCR, 0x104);
-    if !wait_dma_idle(
-        c,
-        VIF0_CHCR,
-        VU0_HEAD_B_SECOND,
-        "Vu0_UploadMicrocodeB: VIF0 did not finish upload",
-    ) {
-        return Err(Unwound);
-    }
-    Ok(())
+/// `void Vu0_UploadMicrocodeB(void)` (0x00391360): the second VU0 microcode upload, the chain at
+/// `0x43cca0`, as [`vu0_upload_microcode_a`].
+pub fn vu0_upload_microcode_b(c: &mut Cpu) {
+    (c.hooks.hardware)(c, Hardware::Vif0Chain { tadr: VU0_CHAIN_B });
 }
 
 // --- Font_dtor (0x003916c0). ------------------------------------------------------------------
@@ -934,15 +877,13 @@ fn a_vfx_screen_tint_poll_flash_sound(c: &mut Cpu) {
 }
 
 fn a_vu0_upload_microcode_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vu0_upload_microcode_a(c);
-    done_void(c, ra, r);
+    vu0_upload_microcode_a(c);
+    crate::abi::ret(c);
 }
 
 fn a_vu0_upload_microcode_b(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vu0_upload_microcode_b(c);
-    done_void(c, ra, r);
+    vu0_upload_microcode_b(c);
+    crate::abi::ret(c);
 }
 
 fn a_font_dtor(c: &mut Cpu) {
@@ -1049,6 +990,8 @@ mod tests {
     const UNWIND_PC: u32 = 0xdead_ff00;
     const STREAM_BUFFERS: u32 = 0x14;
     const STREAM_DESTS: u32 = 0x20;
+    /// The `CHCR` start/busy bit (the scratchpad-wait fixtures leave it set or clear).
+    const DMA_BUSY: u32 = 0x100;
 
     // --- Fixture helpers. ----------------------------------------------------------------------
 
@@ -1290,14 +1233,6 @@ mod tests {
         if target == FAKE && c.bus.read32(VIRT_UNWIND) != 0 {
             c.pc = UNWIND_PC;
         }
-    }
-
-    fn clear_dma_event(c: &mut Cpu) -> bool {
-        if c.bus.read32(GATE) == MAGIC {
-            let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-            m.hw.ch[0].chcr = 0;
-        }
-        false
     }
 
     fn arm() {
@@ -2020,10 +1955,15 @@ mod tests {
 
     // --- Vu0_UploadMicrocodeA / B. -------------------------------------------------------------
 
-    /// Branches reached: VIF0 idle before upload, VIF0 busy before upload cleared by a due event,
-    /// the TADR/QWC/CHCR writes, and the completed second wait. The second busy wait and the
-    /// stuck-channel fatal arm are not reachable (the CHCR write completes synchronously in the
-    /// hardware model). The old FlushCache call is dropped by `kernel_map`.
+    /// The typed upload's hardware request: exactly one VIF0 chain from `tadr`.
+    fn assert_one_chain(tadr: u32) {
+        assert_eq!(fakes::take_hardware(), [Hardware::Vif0Chain { tadr }]);
+    }
+
+    /// Branches: the only path (the old body's VIF0 waits are satisfied at their first check,
+    /// as on the machine: the channel is idle and the transfer completes inside the `CHCR`
+    /// write). Compared: calls and RAM (the VIF0 registers are not RAM); the old FlushCache call
+    /// is dropped by `kernel_map`. The typed side asks for one `Vif0Chain` from `0x43bd00`.
     #[test]
     fn vu0_upload_microcode_a_boundary() {
         fn old(c: &mut Cpu) {
@@ -2031,6 +1971,7 @@ mod tests {
         }
         fn new(c: &mut Cpu) {
             a_vu0_upload_microcode_a(c);
+            assert_one_chain(VU0_CHAIN_A);
         }
         fakes::boundary_mapped(
             old,
@@ -2039,21 +1980,14 @@ mod tests {
             &|c, seed| {
                 arm();
                 let _ = prepare(c, seed, 0x0039_12a8);
-                if seed % 2 == 0 {
-                    let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-                    m.hw.ch[0].chcr = DMA_BUSY;
-                    c.next_event = c.cycles + 64;
-                    c.hooks.event = clear_dma_event;
-                }
+                fakes::record_hardware(c);
             },
             fakes::kernel_map,
             &[],
         );
     }
 
-    /// Branches reached: the second upload's idle/busy first wait, TADR/QWC/CHCR writes to
-    /// `0x43cca0` and the completed second wait; second busy wait and stuck fatal unreachable as
-    /// in upload A.
+    /// Branches: as upload A, the chain at `0x43cca0`.
     #[test]
     fn vu0_upload_microcode_b_boundary() {
         fn old(c: &mut Cpu) {
@@ -2061,6 +1995,7 @@ mod tests {
         }
         fn new(c: &mut Cpu) {
             a_vu0_upload_microcode_b(c);
+            assert_one_chain(VU0_CHAIN_B);
         }
         fakes::boundary_mapped(
             old,
@@ -2069,12 +2004,7 @@ mod tests {
             &|c, seed| {
                 arm();
                 let _ = prepare(c, seed, 0x0039_1360);
-                if seed % 2 == 0 {
-                    let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-                    m.hw.ch[0].chcr = DMA_BUSY;
-                    c.next_event = c.cycles + 64;
-                    c.hooks.event = clear_dma_event;
-                }
+                fakes::record_hardware(c);
             },
             fakes::kernel_map,
             &[],
