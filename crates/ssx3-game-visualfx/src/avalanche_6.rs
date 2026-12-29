@@ -1977,6 +1977,17 @@ mod tests {
             let mut r = prepare(&mut c, seed, 0x002d_a1c0);
             proximity_fixture(&mut c, &mut r, seed);
             let value = proximity(&mut c, POS).to_bits();
+            // Without the oracle (replay, record) the value form alone: its bits are the outcome
+            // the live run certified against what the generated body stores.
+            if crate::difftest::vectors::replay() {
+                let mut d = crate::difftest::vectors::Digest::default();
+                for v in value {
+                    d.u64(v as u64);
+                    d.u64((v >> 64) as u64);
+                }
+                crate::difftest::vectors::check_outcome(seed, &d);
+                continue;
+            }
             ssx3_ee::s09::f_002da1c0__generated(&mut c);
             let stored = [OUT, OUT + 0x10].map(|at| c.bus.read128(at));
             assert_eq!(value, stored, "seed {seed}");

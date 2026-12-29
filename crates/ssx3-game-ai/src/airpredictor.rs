@@ -922,6 +922,19 @@ mod tests {
         gated: bool,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_mapped(old, typed, entry, seeds, gated, fix, fakes::kernel_map);
+    }
+
+    /// [`run`] with the calls mapped by `map`.
+    fn run_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        gated: bool,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+        map: fakes::MapFn,
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -939,7 +952,7 @@ mod tests {
                 c.bus.write32(RESF, 0);
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            map,
             // The real callees of Simulate spill the callee-saved registers deep in the stack
             // (below the compared window): the old body's s-registers hold pointers, the typed
             // side's whatever the caller had. Pure scratch.
@@ -1269,14 +1282,32 @@ mod tests {
     /// old body's event delivery inside the loop is not reproduced (no event in the fixture).
     #[test]
     fn air_predictor_simulate_boundary() {
-        run(
+        run_mapped(
             ssx3_ee::s00::f_00113200__generated,
             a_air_predictor_simulate,
             0x0011_3200,
             243,
             false,
             &|c, r, seed| simulate_fixture(c, r, seed),
+            simulate_map,
         );
+    }
+
+    /// The calls of `Simulate`'s boundary, with the contact buffer the object's own collision
+    /// (the fake at `FAKE + 0x10`) gets compared by its offset from the caller's `sp`. The
+    /// buffer is lent below `sp` by the ports under the sweep (the closest-contact query's 64
+    /// hits, the object walk's context, `Collide_VolumeObject`'s contacts), the same on both
+    /// sides; only the frame above them differs: the old body's 0x280 bytes (with its saved
+    /// registers) against the typed side's lent 0x1a0, which moves the buffer 0xe0 bytes and,
+    /// at 0x4000 below the fixture's `sp`, out of the harness's stack window.
+    fn simulate_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 != fakes::FAKE + 0x10 {
+            return fakes::kernel_map(c, r);
+        }
+        let mut rec = *r;
+        let sp = c.g[SP][0] as u32;
+        rec[3] = 0x5ac0_0000_0000_0000 | (r[3] as u32).wrapping_sub(sp) as u64;
+        fakes::Map::As(rec)
     }
 
     /// Above 60 Hz the flight follows the 60 Hz steps in real time: after one second (60, 120, 240

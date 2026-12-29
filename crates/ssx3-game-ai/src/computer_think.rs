@@ -633,6 +633,10 @@ mod tests {
         };
         let (clean, typed) = run(steer_target);
         assert_eq!(typed, clean);
+        // The old body's flags: only the oracle has it.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         assert_eq!(
             run(ssx3_ee::s00::f_00100610__generated),
             (clean, [0xf, 0x41])

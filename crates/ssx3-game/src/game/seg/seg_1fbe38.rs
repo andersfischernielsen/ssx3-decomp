@@ -283,6 +283,10 @@ pub(crate) mod tests {
     /// The seeds take many distinct paths.
     #[test]
     fn wof_add_particle_data_path_count() {
+        // It counts the old body's paths outside the harness: live only (a replay has none).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..64 {
             let mut c = crate::difftest::fresh();

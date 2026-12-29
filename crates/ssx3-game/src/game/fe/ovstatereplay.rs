@@ -257,6 +257,10 @@ pub(crate) mod tests {
     /// default, unwinds at different calls).
     #[test]
     fn c_fe_state_reward_gallery_ctor_path_count() {
+        // It counts the old body's paths outside the harness: live only (a replay has none).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..64 {
             let mut c = crate::difftest::fresh();

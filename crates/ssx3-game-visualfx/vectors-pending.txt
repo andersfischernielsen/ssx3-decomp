@@ -1,7 +1,4 @@
 # Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
 # need data of the real executable, or do not end on the synthetic image. Replay skips them.
 # Fix the fixture, record the test, then delete its line.
-avalanche_4::tests::avalanche_bake_node_history_reaches_every_call
-avalanche_4::tests::avalanche_bake_node_history_reaches_the_colour_path
-avalanche_6::tests::proximity_matches_pointer
-boardwakefx_12::tests::lens_fx_add_sources_boundary
+avalanche_4::tests::avalanche_bake_node_history_boundary

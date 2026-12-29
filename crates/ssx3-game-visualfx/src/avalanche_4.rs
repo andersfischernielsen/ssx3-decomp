@@ -865,6 +865,9 @@ mod tests {
         // The colour blend (1.0 in the image) would turn the layer-less fixture painters' colour
         // into zero bytes; 0.5 lets the colour path write visible bytes.
         w(c, GAME_GP + 0x9b4, 0.5f32.to_bits());
+        // The colour scale of `Avalanche_PackClamped255x3` (`gp + 0x948`): the synthetic image's
+        // hash word clamps every channel to zero; 1.0 keeps the blended colour.
+        w(c, GAME_GP + 0x948, 1.0f32.to_bits());
         // One node in five slides.
         put_floats(c, &[(GAME_GP + GP_SLIDE_CHANCE, 0.2)]);
         // The node: source (a vec4 at +0x40), length, fade, radius, type.
@@ -977,6 +980,10 @@ mod tests {
     /// logged, faked calls).
     #[test]
     fn avalanche_bake_node_history_reaches_every_call() {
+        // A coverage check of the old body outside the harness: live only (a replay has none).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..240 {
             let mut c = crate::difftest::fresh();

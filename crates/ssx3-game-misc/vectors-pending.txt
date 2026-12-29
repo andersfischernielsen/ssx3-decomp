@@ -5,4 +5,3 @@ gcc::tests::eh_store_typeinfo_412d4c_boundary
 gcc::tests::eh_store_typeinfo_412dcc_boundary
 misc_22::tests::f_00412d08_boundary
 misc_22::tests::f_00412d88_boundary
-misc_3::tests::hud_draw_speedometer_boundary

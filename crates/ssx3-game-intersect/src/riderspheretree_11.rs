@@ -633,6 +633,10 @@ mod tests {
     // between `v0` and `u* + v* - v0`) and for the overlapping outputs.
     #[test]
     fn coll_segment_refine_triangle_hit_aliased_paths() {
+        // The old body's paths: only the oracle has it (the boundaries' digests cover replay).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let step2 = 475 + 476;
         let hit = 2239;
         let mut costs: Vec<Vec<u64>> = vec![vec![]; ALIASES.len()];
@@ -665,6 +669,10 @@ mod tests {
     // for a step that stays inside, 32 and 5 for the end).
     #[test]
     fn coll_segment_refine_triangle_hit_paths() {
+        // The old body's paths: only the oracle has it (the boundaries' digests cover replay).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let exit = |step: u64, check: u64| 475 + 476 * (step - 1) + 4 * check;
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..SEEDS {

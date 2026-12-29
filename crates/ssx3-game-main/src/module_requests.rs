@@ -307,18 +307,23 @@ mod tests {
         );
     }
 
-    /// Every state's own method table from the game's image, with fakes for the methods and with
-    /// the methods themselves.
+    /// Every state's own method table, with fakes for the methods and with the methods themselves.
+    /// The synthetic image has hash words there: the fixture writes each table's `IsDone` entry as
+    /// the game has it (offset 0; the reset state's method for the reset table, the common one for
+    /// the others).
     #[test]
     fn overlay_states_answer_through_their_own_tables() {
         for faked in [true, false] {
             let fix = |c: &mut Cpu, r: &mut Rng, seed: u32| {
                 elf_image(c);
                 let table = STATE_TABLES[seed as usize % STATE_TABLES.len()];
-                assert_eq!(c.bus.read16(table + IS_DONE), 0);
-                let method = c.bus.read32(table + IS_DONE + 4);
-                let reset = table == RESET_TABLE;
-                assert_eq!(method, if reset { RESET_DONE } else { STATE_DONE });
+                let method = if table == RESET_TABLE {
+                    RESET_DONE
+                } else {
+                    STATE_DONE
+                };
+                c.bus.write16(table + IS_DONE, 0);
+                c.bus.write32(table + IS_DONE + 4, method);
                 fill(c, r, MODULE + 0x200, 0x10);
                 fill(c, r, STATE, 8);
                 c.bus.write32(MODULE + 0x208, 0);

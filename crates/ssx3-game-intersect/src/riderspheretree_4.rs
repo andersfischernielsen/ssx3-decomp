@@ -616,17 +616,27 @@ mod tests {
         answer_script(c, n);
     }
 
-    /// The closest point on a segment: the arguments, then the real body.
+    /// The closest point on a segment: the arguments, then the real body (its port, the slot's
+    /// previous occupant: both sides call the same one, and a replay has no generated body).
     fn fake_closest(c: &mut Cpu) {
         if enter(c, &[A0, A1, A2, A3]).is_some() {
-            ssx3_ee::s11::f_00330128__generated(c);
+            fall_back(
+                c,
+                prev_cell(gate_closest),
+                ssx3_ee::s11::f_00330128__generated,
+            );
         }
     }
 
-    /// The negated dot product: its two arguments (`a2`/`a3` are stale), then the real body.
+    /// The negated dot product: its two arguments (`a2`/`a3` are stale), then the real body
+    /// (its port, as above).
     fn fake_neg_dot(c: &mut Cpu) {
         if enter(c, &[A0, A1]).is_some() {
-            ssx3_ee::s11::f_003300f8__generated(c);
+            fall_back(
+                c,
+                prev_cell(gate_neg_dot),
+                ssx3_ee::s11::f_003300f8__generated,
+            );
         }
     }
 

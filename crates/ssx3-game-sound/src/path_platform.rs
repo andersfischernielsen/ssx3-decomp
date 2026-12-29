@@ -112,7 +112,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fresh};
+    use crate::difftest::{DATA, GAME_GP, Rng, fresh, vectors};
     use crate::ssx3_ee;
     use std::sync::atomic::AtomicUsize;
 
@@ -281,7 +281,21 @@ mod tests {
                     f(&mut c);
                     (c.bus.read32(FAKE_N), c.pc, snapshot(&mut c))
                 };
-                let (a, b) = (end(old), end(typed));
+                // The typed side's outcome is recorded; a replay has no old body, and the
+                // recorded outcome certifies the typed one.
+                let b = end(typed);
+                let mut d = vectors::Digest::default();
+                d.u64(b.0.into());
+                d.u64(b.1.into());
+                for &w in &b.2 {
+                    d.u64(w.into());
+                }
+                vectors::check_outcome(seed, &d);
+                let a = if vectors::replay() {
+                    b.clone()
+                } else {
+                    end(old)
+                };
                 assert!(a == b, "seed {seed}: unwind at call {n} differs");
                 if a.0 > n {
                     assert_eq!((b.0, b.1), (n + 1, 0xdead_0000 | n << 4), "seed {seed}");

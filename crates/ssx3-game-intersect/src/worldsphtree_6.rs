@@ -1294,14 +1294,24 @@ mod tests {
         }
     }
 
-    /// The `applyDrag` method of a boost caller: scripted, or (when a child runs for real) the
-    /// original body, a real consumer of the vector state the child left.
-    fn drag_body(c: &mut Cpu, n: u32, original: fn(&mut Cpu)) -> u64 {
-        if c.state::<ChildMode>().child == Child::Scripted {
+    /// The `applyDrag` method of a boost caller: scripted, or (when a child runs for real) a real
+    /// consumer of the vector state the child left: the original body beside the original child,
+    /// its port (the slot's previous occupant, `prev`) beside the native one.
+    fn drag_body(
+        c: &mut Cpu,
+        n: u32,
+        original: fn(&mut Cpu),
+        prev: &std::sync::atomic::AtomicUsize,
+    ) -> u64 {
+        let mode = c.state::<ChildMode>().child;
+        if mode == Child::Scripted {
             return scripted(c, n);
         }
         reached(2);
-        original(c);
+        match mode {
+            Child::Native => fall_back(c, prev, original),
+            _ => original(c),
+        }
         c.state::<ChildMode>().ran = true;
         c.g[V0][0]
     }
@@ -1425,7 +1435,12 @@ mod tests {
         };
         fake_node_apply_drag s11 OVERRIDE_00341770 f_00341770__generated |c| {
             let n = method(c, NODE_APPLY_DRAG, &[A0, A1]);
-            drag_body(c, n, ssx3_ee::s11::f_00341770__generated)
+            drag_body(
+                c,
+                n,
+                ssx3_ee::s11::f_00341770__generated,
+                prev_cell(fake_node_apply_drag),
+            )
         };
         fake_node_start s12 OVERRIDE_00360AF0 f_00360af0__generated |c| {
             let n = method(c, NODE_START, &[A0]);
@@ -1442,7 +1457,12 @@ mod tests {
         };
         fake_modifier_apply_drag s11 OVERRIDE_003429E0 f_003429e0__generated |c| {
             let n = method(c, MODIFIER_APPLY_DRAG, &[A0, A1]);
-            drag_body(c, n, ssx3_ee::s11::f_003429e0__generated)
+            drag_body(
+                c,
+                n,
+                ssx3_ee::s11::f_003429e0__generated,
+                prev_cell(fake_modifier_apply_drag),
+            )
         };
         fake_modifier_start s12 OVERRIDE_003614C0 f_003614c0__generated |c| {
             let n = method(c, MODIFIER_START, &[A0]);
@@ -2179,8 +2199,9 @@ mod tests {
         c.state::<ChildMode>().flip_at = THIS + factor_at;
     }
 
-    /// Run the original caller `caller` with its `applyBoost` child `child`, then store what it
-    /// must hand back whatever the child was: `v0`, the callee-saved registers and `sp`.
+    /// Run the caller `caller` (the original with the original child, the typed one with the
+    /// native child) with its `applyBoost` child `child`, then store what it must hand back
+    /// whatever the child was: `v0`, the callee-saved registers and `sp`.
     fn with_child(c: &mut Cpu, child: Child, caller: fn(&mut Cpu)) {
         c.state::<ChildMode>().child = child;
         caller(c);
@@ -2195,14 +2216,17 @@ mod tests {
         }
     }
 
+    // The original caller runs the original child and `applyDrag`; the typed caller runs
+    // world23's native child and the typed `applyDrag`. (A replay has no original caller: the
+    // typed side is the whole typed chain, and the live run compares it with the original one.)
     macro_rules! consumer_pair {
-        ($original:ident, $native:ident, $caller:expr) => {
+        ($original:ident, $native:ident, $caller:expr, $typed:expr) => {
             fn $original(c: &mut Cpu) {
                 with_child(c, Child::Original, $caller)
             }
 
             fn $native(c: &mut Cpu) {
-                with_child(c, Child::Native, $caller)
+                with_child(c, Child::Native, $typed)
             }
         };
     }
@@ -2210,12 +2234,14 @@ mod tests {
     consumer_pair!(
         update_original_child,
         update_native_child,
-        ssx3_ee::s11::f_003415d0__generated
+        ssx3_ee::s11::f_003415d0__generated,
+        a_boost_update
     );
     consumer_pair!(
         modifier_original_child,
         modifier_native_child,
-        ssx3_ee::s11::f_00342880__generated
+        ssx3_ee::s11::f_00342880__generated,
+        a_boost_modifier_v02
     );
 
     fn reset_reached() {
@@ -2225,7 +2251,8 @@ mod tests {
     /// The fixtures reached what the tests claim (with all seeds): native children ran, the
     /// caller made calls after them, the real `applyDrag` ran between them.
     fn assert_reached() {
-        if crate::difftest::seed_count(SEEDS) < SEEDS {
+        // Counted over both sides: only the live run has the original one.
+        if crate::difftest::seed_count(SEEDS) < SEEDS || crate::difftest::vectors::replay() {
             return;
         }
         let [native, tail, drag] = REACHED.with(|r| r.get());
@@ -2234,10 +2261,11 @@ mod tests {
         assert!(drag >= 5, "real applyDrag runs: {drag}");
     }
 
-    // The old `Boost_Update` as the consumer of its `applyBoost` child 0x341818: the original
-    // child against world23's native one, the rest of the original caller (the next riders, the
-    // real `applyDrag` 0x341770 when the factor turns negative between them, `getRiderCount`,
-    // the end hook, expire) running from the same seeded machine: random `VF`/`ACC`/`Q`/FPU/FCC,
+    // `Boost_Update` as the consumer of its `applyBoost` child 0x341818: the original caller
+    // with the original child against the typed caller with world23's native one, the rest of
+    // the caller (the next riders, the real `applyDrag` 0x341770, original or typed, when the
+    // factor turns negative between them, `getRiderCount`, the end hook, expire) running from
+    // the same seeded machine: random `VF`/`ACC`/`Q`/FPU/FCC,
     // the factor flipped by every rider's `applyBoost`, beings answering with velocity quads
     // (direction none or not, kinds 0..3 so type 2 too). Compared: every call and its arguments
     // (the child's calls to the being included), the quads the beings were given, the caller's
@@ -2252,6 +2280,8 @@ mod tests {
             0x0034_15d0,
             &|c, r| {
                 fill(c, r, THIS, 0x40);
+                // The original counts ticks, so the two callers agree at 60.
+                put32(c, RATE + RATE_PER_SECOND, 60);
                 put32(c, THIS + B_VTABLE, BOOST_VT);
                 let kind = pick(r, &[0, 0, 1, 2, 2, 3, 0xffff_ffff]);
                 put32(c, THIS + B_KIND, kind);
