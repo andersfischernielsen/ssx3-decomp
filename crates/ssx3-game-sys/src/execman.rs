@@ -488,22 +488,19 @@ fn v06_adapter(c: &mut Cpu) {
     ret(c);
 }
 
-/// `ssx_PowerOffThread` (0x3198a0) is only started by `ssx_InstallPowerOffHandler` after it found
-/// the `dev9` module, which halts first: no job is registered for it.
+/// `ssx_PowerOffThread` (0x3198a0): never started. `ssx_InstallPowerOffHandler` registers the
+/// power-off callback without a thread (#411): the callback does what the thread did.
 fn power_off_thread_adapter(c: &mut Cpu) {
     halt_runs_as_job(
         c,
-        "ssx_PowerOffThread never started: no power-off thread is created (dev9 path halts)",
+        "ssx_PowerOffThread never started: the power-off callback does its work",
     );
 }
 
-/// `ssx_PowerOffSignalSema` (0x319910) is the power-off callback whose semaphore the thread
-/// above waits on; neither exists.
+/// `bxIop_onPowerOff` (0x319910): the console's power button. It woke the power-off thread,
+/// which shut down dev9 and powered the console off; the machine stops the way `Exit` does.
 fn power_off_signal_sema_adapter(c: &mut Cpu) {
-    halt_runs_as_job(
-        c,
-        "ssx_PowerOffSignalSema never called: the power-off callback is not installed",
-    );
+    let _ = c.firmware(ssx3_ee_rt::Firmware::Exit { code: 0 });
 }
 
 /// The replacements of this unit: (address, register adapter, name).
@@ -849,14 +846,23 @@ mod tests {
     }
 
     #[test]
-    fn power_off_adapters_halt() {
+    fn power_off_thread_halts_and_the_callback_exits() {
         let mut c = crate::difftest::fresh();
         c.hooks.fatal = count_fatal;
         let before = fatals();
         power_off_thread_adapter(&mut c);
         assert_eq!(fatals(), before + 1);
+        thread_local!(static CALLS: std::cell::RefCell<Vec<ssx3_ee_rt::Firmware>> =
+            const { std::cell::RefCell::new(Vec::new()) });
+        fn log(_: &mut Cpu, call: ssx3_ee_rt::Firmware) -> Option<i64> {
+            CALLS.with(|v| v.borrow_mut().push(call));
+            None
+        }
+        c.hooks.firmware = log;
         power_off_signal_sema_adapter(&mut c);
-        assert_eq!(fatals(), before + 2);
+        assert_eq!(fatals(), before + 1);
+        let calls = CALLS.with(|v| v.borrow().clone());
+        assert_eq!(calls, [ssx3_ee_rt::Firmware::Exit { code: 0 }]);
     }
 
     #[test]
