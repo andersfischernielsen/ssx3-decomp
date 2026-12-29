@@ -245,7 +245,7 @@ mod tests {
         assert!(
             l.log
                 .iter()
-                .any(|s| s.contains("loose: hook failed") && s.contains("no override slot")),
+                .any(|s| s.contains("loose: hook failed") && s.contains("has no slot")),
             "{:?}",
             l.log
         );
