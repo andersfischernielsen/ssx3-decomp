@@ -22,7 +22,6 @@ bank_timers::tests::bank_monitor_timer_update_runs_the_storing_callbacks
 bank_timers::tests::ssx_audio_system_update_bank_monitor_boundary
 bank_timers::tests::ssx_audio_system_update_bank_monitor_instance_boundary
 bank_timers::tests::ssx_audio_system_update_timers_boundary
-bankmonitor_12::tests::path_execute_action_boundary
 bankmonitor_15::tests::song_instance_get_stream_status_calls
 bankmonitor_17::tests::path_post_node_events_boundary
 bankmonitor_17::tests::repeat_count_matches_pointer
@@ -31,7 +30,6 @@ bankmonitor_2::tests::song_request_status_matches_pointer
 bankmonitor_3::value_tests::music_player_load_loop_bank_boundary
 bankmonitor_4::value_tests::speech_instance_play_event_boundary
 bankmonitor_6::tests::path_track_queue_node_boundary
-bankmonitor_7::tests::speech_bank_load_halts_on_a_long_name
 bankmonitor_9::value_tests::song_instance_ctor_boundary
 board_loops::tests::calc_board_base_loop_params_boundary
 board_loops::tests::calc_edge_loop_group0_boundary

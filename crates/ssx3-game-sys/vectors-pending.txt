@@ -6,7 +6,6 @@ appsync::tests::invoke_callback_flow_matches
 appsync::tests::invoke_exec_callback_flow_matches
 appsync::tests::vsync_callback_flow_matches
 appsync::tests::vsync_tick_flow_matches
-dtoa::tests::dtoa_r_shortest_digits_are_the_shortest
 ea_stream_file::tests::async_file_get_result_boundary
 ea_stream_file::tests::async_file_is_done_boundary
 ea_stream_file::tests::ea_file_platform_read_boundary
@@ -27,12 +26,8 @@ gfxman::tests::remove_interrupt_handlers_matches
 gfxman::tests::renderer_init_matches
 gfxman::tests::shutdown_matches
 mpeg::tests::ipu_to_dma_handler_matches_the_generated_body
-printf::tests::edge_table_matches_the_twin
-printf::tests::entries_read_the_stack_slots
-printf::tests::float_edge_table_matches_the_twin
 printf::tests::locale_reads_the_guest_state
 printf::tests::owned_api_matches_the_twin
-printf::tests::vsnprintf_truncation_table_matches_the_twin
 sif::tests::mcall_through_the_hook_runs_the_end_function
 snd_handles::tests::channel_calc_pitch_boundary
 snd_handles::tests::channel_release_boundary
@@ -51,8 +46,6 @@ snd_memory::tests::mem_alloc_boundary
 snd_memory::tests::mem_free_boundary
 sndenc::tests::encode_frame_boundary
 stdio::tests::lseek_r_boundary
-usbkb::tests::init
-usbkb::tests::sync
 wprintf::tests::ascii_format_limit
 wprintf::tests::edge_table_matches_the_twins
 wprintf::tests::random_formats_match_the_twins

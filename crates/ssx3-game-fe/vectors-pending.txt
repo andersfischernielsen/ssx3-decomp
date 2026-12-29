@@ -23,7 +23,6 @@ feasyncfile_3::f7c_tests::show_card_error_popup_boundary
 feasyncfile_3::widget_created_tests::dup_on_widget_created_boundary
 feasyncfile_4::tests::online_select_fill_player_info_boundary
 feasyncfile_4::tests::stats_refresh_results_boundary
-feasyncfile_5::chat_tests::a_long_player_name_stays_in_its_field
 feasyncfile_5::chat_tests::chat_room_highlight_player_boundary
 feasyncfile_5::chat_tests::chat_room_refresh_player_list_boundary
 feasyncfile_5::chat_tests::chat_room_update_player_quality_boundary
@@ -71,10 +70,8 @@ festatebigradio::tests::on_widget_action_boundary
 festatebigradio::tests::on_widget_created_boundary
 festatebigradio::tests::render_boundary
 festatebigradio::tests::start_wait_anim_boundary
-festatebigradio::tests::transition_in_boundary
 festatebigradio::tests::update_boundary
 festatebonusmaterial::tests::bonus_material_widget_action_boundary
-festatecharselect::tests::handle_input_boundary
 festatecharselect::tests::update_attribute_bars_boundary
 festatecharselect::tests::update_rider_preview_boundary
 festatecharsetup::tests::update_preview_boundary
@@ -134,8 +131,6 @@ festatesmisc_4::tests::session_update_confirm_popup_boundary
 festatesmisc_5::meter_tests::hud1p_draw_progress_meter_boundary
 festatesmisc_5::tests::charselect_on_widget_created_boundary
 festatesmisc_6::tests::pause_freeride_on_activate_boundary
-festatesmisc_7::tests::mem_card_show_no_space_msg_boundary
-festatesmisc_7::tests::mem_card_show_not_formatted_msg_boundary
 festatesmisc_7::tests::mem_card_start_profile_search_boundary
 festatesmisc_7::tests::net_help_popup_on_widget_created_boundary
 festatesmisc_8::tests::credits_on_activate_boundary
@@ -144,8 +139,6 @@ festatesmisc_8::tests::pda_init_slot_labels_boundary
 festatesmisc_8::tests::pda_refresh_card_info_boundary
 festatesmisc_8::tests::pda_reset_slot_list_boundary
 festatestore::tests::update_boundary
-festatestore::tests::update_initializes_preview_once_at_every_rate
-festatestore::tests::v13_boundary
 festatetrophyroom::n37_tests::set_event_name_boundary
 festatetrophyroom::n37_tests::set_event_stat_text_boundary
 hud_render::tests::after_items_entry_boundary
@@ -179,9 +172,7 @@ music_abi_closure::tests::set_channel_volume_boundary
 music_abi_closure::tests::set_event_state_boundary
 ovstateenterlodge::n37_top_times::top_times_init_boundary
 ovstaterewardslist::tests::popup_action_boundary
-ovstates::tests::title_child_event_boundary
 ovtemplatepausemenu::tests::on_activate_boundary
-ovtemplatepausemenu::tests::on_widget_action_boundary
 ovtemplatepausemenu::tests::play_icon_anim_boundary
 ovtemplatepausemenu::tests::transition_in_boundary
 popup_support::tests::set_fe_music_screen_boundary

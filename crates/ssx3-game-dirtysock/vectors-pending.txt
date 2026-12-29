@@ -1,19 +1,12 @@
 # Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
 # need data of the real executable, or do not end on the synthetic image. Replay skips them.
 # Fix the fixture, record the test, then delete its line.
-buddyapi::record_tests::buddy_api_dispatch_message_boundary
 buddyapi::record_tests::buddy_api_parse_presence_boundary
-buddyapi_4::process_tests::buddy_api_process_handles_packets
 buddyapi_6::keyboard_tests::a_long_module_path_is_cut
 buddyapi_6::keyboard_tests::usb_kb_load_modules_boundary
-lobbyapi::request_tests::net_game_util_advert_cuts_long_text
-lobbyapi_3::connection_tests::lobby_api_process_pings_limits_the_text
-lobbyapi_3::connection_tests::lobby_api_process_pings_reads_no_old_stack
 lobbyapi_4::send_tests::lobby_api_ping_sends_no_old_stack
-lobbyapi_6::update_tests::lobby_api_update_cuts_long_texts
 lobbyapi_6::update_tests::lobby_api_update_limits_room_texts
 lobbyapi_6::update_tests::lobby_api_update_logs_in
-lobbyapi_6::update_tests::lobby_api_update_sees_changes
 lobbyapi_6::update_tests::lobby_api_update_takes_news
 lobbyutil_3::hash_tests::lobby_hash_memory_ranges_known_digest
 lobbyutil_3::hash_tests::lobby_hash_memory_ranges_without_an_end

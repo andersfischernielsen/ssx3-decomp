@@ -2,7 +2,6 @@
 # need data of the real executable, or do not end on the synthetic image. Replay skips them.
 # Fix the fixture, record the test, then delete its line.
 airpredictor::tests::air_predictor_simulate_boundary
-computer_think::tests::computer_actor_rider_think_cruise_boundary
 computer_think::tests::steer_target_leaves_arithmetic_flags
 focus_update::tests::sorted_by_key_is_obj_ptr_array_sort
 handplantcontrol_6::tests::rider_ground_state_exit_caches_scaled_rates
@@ -17,4 +16,3 @@ rider_10::tests::rider_update_leg_ik_blend_follows_the_rate
 rider_12::tests::wind_push_follows_the_rate
 rider_5::tests::rider_update_idle_look_anim_cooldown_is_a_duration
 rider_orientation::tests::rider_rotate_around_axis_boundary
-ridermetrix_6::tests::build_trick_desc_boundary
