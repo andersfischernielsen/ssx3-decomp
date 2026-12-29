@@ -8,10 +8,6 @@ license.workspace = true
 build = "build.rs"
 
 [features]
-# Build against the real translated game code in generated/ee (made by
-# `cargo setup`) instead of the skeleton: the differential tests
-# and tools/shadow compare the hand-written ports with its bodies.
-ee-reference = []
 
 [dependencies]
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
