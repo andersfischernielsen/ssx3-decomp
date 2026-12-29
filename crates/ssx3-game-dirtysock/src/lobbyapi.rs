@@ -25,9 +25,13 @@
 //!   `NetGameUtilLocate` (0x003e7218): requests to the game finder on the I/O processor.
 //!
 //! - `NetGameLinkControl` (0x003e6d78): the `gmlk`/`ctrl` request in the static block at
-//!   `0x0051_eed8`, with the value lent as four bytes and the answer in the caller's frame.
+//!   `0x0051_eed8`, with the value lent as four bytes and the answer lent after it.
 //! - `NetGameUtilReset` (0x003e6ed8), `NetGameUtilStatus` (0x003e7038), `NetGameUtilStat`
 //!   (0x003e70b8), `NetGameUtilWithdraw` (0x003e71b0): requests to the game finder.
+//!
+//! Guest memory is lent (`scratch::lend`) only to the call that reads it: the stack words of
+//! `DirtyRpc_Call` and `NetGameLink_CopyStats`, the control value and answer, the advert text; a
+//! `Request` lends its own record and answer.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
 //! (apart from the caller stack words the rewritten functions lend to their single callee),
@@ -36,16 +40,17 @@
 //! none (the RPC/libc calls are guest calls by address).
 
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::buddyapi_4::{ANSWER, Request, answer_at};
+use crate::buddyapi_4::{Request, answer_at};
 use crate::buddyapi_5::received;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::tags::write_text;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -121,19 +126,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` in a scratch frame of `size` bytes below `sp`; `sp` is restored when `f` completes
-/// normally (an unwinding callee leaves the frame open, as the old epilogue did).
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Call a guest function with whole 64-bit register arguments `a0`..`a3`, `t0`..`t3` (unlisted
 /// lanes zero), returning the whole 64-bit `v0`.
 fn call_regs(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
@@ -192,29 +184,27 @@ pub fn net_game_link_create(c: &mut Cpu, util: u64, window: u64) -> R<u64> {
     fn line(at: u32) -> u32 {
         at.wrapping_add(0x3f) & !0x3f
     }
-    request_frame(c, 0x70, |c, sp| {
-        let bytes = window as u32;
-        let size = sx(bytes.wrapping_add(BUFFERS));
-        let link = call_wide(c, NET_RPC_ALLOC, [size])?;
-        call_wide(c, MEMSET, [link, 0, size])?;
-        let at = link as u32;
-        let packets = line(at.wrapping_add(LINK_SIZE));
-        let stats = line(packets.wrapping_add(bytes));
-        let sent = line(stats.wrapping_add(STATS_SIZE));
-        wr32(c, at.wrapping_add(L_RECV_BUF), packets);
-        wr32(c, at.wrapping_add(L_STATSTATE), u32::MAX);
-        wr32(c, at.wrapping_add(L_RECV_SIZE), bytes);
-        wr32(c, at.wrapping_add(L_SEND_WINDOW), bytes);
-        wr32(c, at.wrapping_add(L_STATS), stats);
-        wr32(c, at.wrapping_add(L_SEND_READPOS), sent);
-        for (buffer, size) in [(stats, STATS_SIZE), (packets, bytes), (sent, SENT_SIZE)] {
-            call_wide(c, DIRTY_RPC_SYNC_DCACHE, [sx(buffer), sx(size)])?;
-        }
-        let sent = sx(at.wrapping_add(L_SEND_READPOS));
-        let args = [1, util, window, sent, SENT_SIZE.into(), 0, 0];
-        Request::new(c, sp, GAME_LINK, b"crea").send(c, at, args)?;
-        Ok(link)
-    })
+    let bytes = window as u32;
+    let size = sx(bytes.wrapping_add(BUFFERS));
+    let link = call_wide(c, NET_RPC_ALLOC, [size])?;
+    call_wide(c, MEMSET, [link, 0, size])?;
+    let at = link as u32;
+    let packets = line(at.wrapping_add(LINK_SIZE));
+    let stats = line(packets.wrapping_add(bytes));
+    let sent = line(stats.wrapping_add(STATS_SIZE));
+    wr32(c, at.wrapping_add(L_RECV_BUF), packets);
+    wr32(c, at.wrapping_add(L_STATSTATE), u32::MAX);
+    wr32(c, at.wrapping_add(L_RECV_SIZE), bytes);
+    wr32(c, at.wrapping_add(L_SEND_WINDOW), bytes);
+    wr32(c, at.wrapping_add(L_STATS), stats);
+    wr32(c, at.wrapping_add(L_SEND_READPOS), sent);
+    for (buffer, size) in [(stats, STATS_SIZE), (packets, bytes), (sent, SENT_SIZE)] {
+        call_wide(c, DIRTY_RPC_SYNC_DCACHE, [sx(buffer), sx(size)])?;
+    }
+    let sent = sx(at.wrapping_add(L_SEND_READPOS));
+    let args = [1, util, window, sent, SENT_SIZE.into(), 0, 0];
+    Request::new(c, GAME_LINK, b"crea").send(c, at, args)?;
+    Ok(link)
 }
 
 // --- NetGameLinkDestroy. -----------------------------------------------------------------------
@@ -223,23 +213,24 @@ pub fn net_game_link_create(c: &mut Cpu, util: u64, window: u64) -> R<u64> {
 /// request in the static request block, call the service with the link's handle word on the
 /// caller stack (`frame+0 = 1`, `frame+8 = 0`) and free the link.
 pub fn net_game_link_destroy(c: &mut Cpu, link: u64) -> R<()> {
-    with_frame(c, 0x40, |c, frame| {
-        let _ = call_regs(
-            c,
-            DIRTY_RPC_INIT_REQUEST,
-            &[sx(RPC_DESTROY_REQUEST), TAG_GMLK as u64, CODE_DEST as u64],
-        )?;
-        let handle = c.lw(link as u32);
-        c.sw(frame, 1);
-        c.sw(frame.wrapping_add(8), 0);
-        let _ = call_regs(
+    let _ = call_regs(
+        c,
+        DIRTY_RPC_INIT_REQUEST,
+        &[sx(RPC_DESTROY_REQUEST), TAG_GMLK as u64, CODE_DEST as u64],
+    )?;
+    let handle = c.lw(link as u32);
+    // The two stack words of `DirtyRpc_Call`.
+    lend(c, 0x10, |c, sp| {
+        c.sw(sp, 1);
+        c.sw(sp.wrapping_add(8), 0);
+        call_regs(
             c,
             DIRTY_RPC_CALL,
             &[sx(RPC_DESTROY_REQUEST), 0, handle, 0, 0, 0, 0, 0],
-        )?;
-        let _ = call_regs(c, NET_RPC_FREE, &[link])?;
-        Ok(())
-    })
+        )
+    })?;
+    let _ = call_regs(c, NET_RPC_FREE, &[link])?;
+    Ok(())
 }
 
 // --- NetGameLink_CopyStats. --------------------------------------------------------------------
@@ -313,67 +304,47 @@ pub fn net_game_link_copy_stats(c: &mut Cpu, link: u32) {
 /// with the link on the caller stack), 0 idle (asynchronous request with the callback address
 /// and link on the caller stack), or nonzero busy (returns at once). Returns `link+8`.
 pub fn net_game_link_status(c: &mut Cpu, link: u32) -> R<u64> {
-    with_frame(c, 0x60, |c, frame| {
-        let mut first = false;
-        if c.lw(link.wrapping_add(L_STATSTATE)) == u64::MAX {
-            c.sw(link.wrapping_add(L_STATSTATE), 0);
-            first = true;
-        }
-        let state = c.lw(link.wrapping_add(L_STATSTATE));
-        let result = sx(link.wrapping_add(L_STATAREA));
-        if state != 0 {
-            return Ok(result);
-        }
-        c.sw(link.wrapping_add(L_STATSTATE), 1);
-        let _ = call_regs(
-            c,
-            DIRTY_RPC_INIT_REQUEST,
-            &[sx(RPC_STATUS_REQUEST), TAG_GMLK as u64, CODE_STAT as u64],
-        )?;
-        let handle = c.lw(link.wrapping_add(L_INTOPREF));
-        let statbuf = c.lw(link.wrapping_add(L_STATS));
-        if !first {
-            // Idle: asynchronous request, completion callback NetGameLink_CopyStats(link).
-            c.sw(frame, 0x003e_6878);
-            c.sw(frame.wrapping_add(8), link as u64);
-            let _ = call_regs(
-                c,
-                DIRTY_RPC_CALL,
-                &[
-                    sx(RPC_STATUS_REQUEST),
-                    0,
-                    handle,
-                    0,
-                    0,
-                    0,
-                    statbuf,
-                    STATS_SIZE as u64,
-                ],
-            )?;
-        } else {
-            // First call: blocking request, then copy the stats directly.
-            c.sw(frame, 1);
-            c.sw(frame.wrapping_add(8), 0);
-            let _ = call_regs(
-                c,
-                DIRTY_RPC_CALL,
-                &[
-                    sx(RPC_STATUS_REQUEST),
-                    1,
-                    handle,
-                    0,
-                    0,
-                    0,
-                    statbuf,
-                    STATS_SIZE as u64,
-                ],
-            )?;
-            // NetGameLink_CopyStats reads the link from the caller's sp+0 word.
-            c.sw(frame, link as u64);
-            let _ = call_regs(c, NET_GAME_LINK_COPY_STATS, &[])?;
-        }
-        Ok(result)
-    })
+    let mut first = false;
+    if c.lw(link.wrapping_add(L_STATSTATE)) == u64::MAX {
+        c.sw(link.wrapping_add(L_STATSTATE), 0);
+        first = true;
+    }
+    let state = c.lw(link.wrapping_add(L_STATSTATE));
+    let result = sx(link.wrapping_add(L_STATAREA));
+    if state != 0 {
+        return Ok(result);
+    }
+    c.sw(link.wrapping_add(L_STATSTATE), 1);
+    let _ = call_regs(
+        c,
+        DIRTY_RPC_INIT_REQUEST,
+        &[sx(RPC_STATUS_REQUEST), TAG_GMLK as u64, CODE_STAT as u64],
+    )?;
+    let handle = c.lw(link.wrapping_add(L_INTOPREF));
+    let statbuf = c.lw(link.wrapping_add(L_STATS));
+    // Idle: an asynchronous request, completed by NetGameLink_CopyStats(link). First call: a
+    // blocking request, then the stats copied directly.
+    let (wait, words) = if first {
+        (1, [1, 0])
+    } else {
+        (0, [u64::from(NET_GAME_LINK_COPY_STATS), u64::from(link)])
+    };
+    // The two stack words of `DirtyRpc_Call`.
+    lend(c, 0x10, |c, sp| {
+        c.sw(sp, words[0]);
+        c.sw(sp.wrapping_add(8), words[1]);
+        let request = sx(RPC_STATUS_REQUEST);
+        let args = [request, wait, handle, 0, 0, 0, statbuf, STATS_SIZE.into()];
+        call_regs(c, DIRTY_RPC_CALL, &args)
+    })?;
+    if first {
+        // NetGameLink_CopyStats reads the link from the caller's sp+0 word.
+        lend(c, 0x10, |c, sp| {
+            c.sw(sp, link.into());
+            call_regs(c, NET_GAME_LINK_COPY_STATS, &[])
+        })?;
+    }
+    Ok(result)
 }
 
 // --- NetGameLink_PeekPacket. -------------------------------------------------------------------
@@ -431,70 +402,70 @@ pub fn net_game_link_recv(c: &mut Cpu, link: u32, buf: u32, size: u32, max: u64)
     /// The part of a packet that is always copied.
     const PACKET_HEAD: u32 = 4;
     let field = |offset: u32| link.wrapping_add(offset);
-    request_frame(c, 0x60, |c, sp| {
-        if (rd32(c, field(L_RECV_WRITE)) as i32) < 0 {
-            let record = c.lw(field(L_RECV_BUF));
-            if let Ok((seq, len)) = received(c, record)
-                && seq as i64 >= 0
-                && seq != c.lw(field(L_RECV_SEQ))
-            {
-                wr32(c, field(L_RECV_READ), RECORD_SIZE);
-                wr32(c, field(L_RECV_SEQ), seq as u32);
-                wr32(
-                    c,
-                    field(L_RECV_WRITE),
-                    (len as u32).wrapping_add(RECORD_SIZE),
-                );
-            }
-        }
-        let [read, write] = [L_RECV_READ, L_RECV_WRITE].map(|offset| rd32(c, field(offset)));
-        let left = write.wrapping_sub(read);
-        let mut taken = 0;
-        if (read as i32) < write as i32 {
-            if max == ONE_PACKET {
-                let packet = rd32(c, field(L_RECV_BUF)).wrapping_add(read);
-                let packet = packet & UNCACHED_MASK | UNCACHED_BASE;
-                let len = i32::from(read_u32_unaligned(c, packet) as i16);
-                let whole = left >= PACKET_HEAD && (1..=left as i32).contains(&len);
-                if whole {
-                    taken = copy_packet(c, link, read, buf, size)?;
-                }
-                // The whole packet is passed over, also when only its start was copied.
-                let next = if whole {
-                    read.wrapping_add(taken)
-                } else {
-                    write
-                };
-                wr32(c, field(L_RECV_READ), next);
-            } else if sx(left) as i64 <= max as i64 {
-                taken = left;
-                let packets = rd32(c, field(L_RECV_BUF)).wrapping_add(read);
-                let packets = packets & UNCACHED_MASK | UNCACHED_BASE;
-                call_wide(c, MEMCPY, [sx(buf), sx(packets), sx(left)])?;
-                wr32(c, field(L_RECV_READ), write);
-            }
-        }
-        if rd32(c, field(L_RECV_READ)) == write {
-            wr32(c, field(L_RECV_READ), 0);
-            wr32(c, field(L_RECV_WRITE), u32::MAX);
-            let now = call_wide(c, NET_TICK, [])?;
-            wr32(c, field(L_RECV_TICK), now as u32);
-            let request = sx(RPC_RECV_REQUEST);
-            let [module, function] = [GAME_LINK, b"recv"].map(|tag| u32::from_be_bytes(*tag));
-            call_wide(
+    if (rd32(c, field(L_RECV_WRITE)) as i32) < 0 {
+        let record = c.lw(field(L_RECV_BUF));
+        if let Ok((seq, len)) = received(c, record)
+            && seq as i64 >= 0
+            && seq != c.lw(field(L_RECV_SEQ))
+        {
+            wr32(c, field(L_RECV_READ), RECORD_SIZE);
+            wr32(c, field(L_RECV_SEQ), seq as u32);
+            wr32(
                 c,
-                DIRTY_RPC_INIT_REQUEST,
-                [request, module.into(), function.into()],
-            )?;
-            // Nobody waits for this one.
+                field(L_RECV_WRITE),
+                (len as u32).wrapping_add(RECORD_SIZE),
+            );
+        }
+    }
+    let [read, write] = [L_RECV_READ, L_RECV_WRITE].map(|offset| rd32(c, field(offset)));
+    let left = write.wrapping_sub(read);
+    let mut taken = 0;
+    if (read as i32) < write as i32 {
+        if max == ONE_PACKET {
+            let packet = rd32(c, field(L_RECV_BUF)).wrapping_add(read);
+            let packet = packet & UNCACHED_MASK | UNCACHED_BASE;
+            let len = i32::from(read_u32_unaligned(c, packet) as i16);
+            let whole = left >= PACKET_HEAD && (1..=left as i32).contains(&len);
+            if whole {
+                taken = copy_packet(c, link, read, buf, size)?;
+            }
+            // The whole packet is passed over, also when only its start was copied.
+            let next = if whole {
+                read.wrapping_add(taken)
+            } else {
+                write
+            };
+            wr32(c, field(L_RECV_READ), next);
+        } else if sx(left) as i64 <= max as i64 {
+            taken = left;
+            let packets = rd32(c, field(L_RECV_BUF)).wrapping_add(read);
+            let packets = packets & UNCACHED_MASK | UNCACHED_BASE;
+            call_wide(c, MEMCPY, [sx(buf), sx(packets), sx(left)])?;
+            wr32(c, field(L_RECV_READ), write);
+        }
+    }
+    if rd32(c, field(L_RECV_READ)) == write {
+        wr32(c, field(L_RECV_READ), 0);
+        wr32(c, field(L_RECV_WRITE), u32::MAX);
+        let now = call_wide(c, NET_TICK, [])?;
+        wr32(c, field(L_RECV_TICK), now as u32);
+        let request = sx(RPC_RECV_REQUEST);
+        let [module, function] = [GAME_LINK, b"recv"].map(|tag| u32::from_be_bytes(*tag));
+        call_wide(
+            c,
+            DIRTY_RPC_INIT_REQUEST,
+            [request, module.into(), function.into()],
+        )?;
+        let [handle, packets] = [L_INTOPREF, L_RECV_BUF].map(|offset| c.lw(field(offset)));
+        let args = [request, 1, handle, packets, 0, 0, 0, 0];
+        // The two stack words of `DirtyRpc_Call`: nobody waits for this one.
+        lend(c, 0x10, |c, sp| {
             wr32(c, sp, 0);
             wr32(c, sp.wrapping_add(8), 0);
-            let [handle, packets] = [L_INTOPREF, L_RECV_BUF].map(|offset| c.lw(field(offset)));
-            let args = [request, 1, handle, packets, 0, 0, 0, 0];
-            call_wide(c, DIRTY_RPC_CALL, args)?;
-        }
-        Ok(taken)
-    })
+            call_wide(c, DIRTY_RPC_CALL, args)
+        })?;
+    }
+    Ok(taken)
 }
 
 // --- NetGameLinkSend. --------------------------------------------------------------------------
@@ -505,43 +476,43 @@ pub fn net_game_link_recv(c: &mut Cpu, link: u32, buf: u32, size: u32, max: u64)
 /// resolve `'gmlk'`/`'send'` in the static request block and call the service with `buf` and
 /// `len`; return 1, else 0.
 pub fn net_game_link_send(c: &mut Cpu, link: u32, buf: u64, len: u64) -> R<u32> {
-    with_frame(c, 0x70, |c, frame| {
-        let mut len = len;
-        if len == 1 {
-            let b = c.lbu((buf as u32).wrapping_add(3)) as u32;
-            let v = sx(b.wrapping_add(0x17));
-            len = v & 0x7ffc;
-            c.sh(buf as u32, len);
-        }
-        let send_done = c.lw(link.wrapping_add(L_SEND_READPOS));
-        let read_addr = ((send_done as u32) & UNCACHED_MASK) | UNCACHED_BASE;
-        let sent = c.lw(link.wrapping_add(L_SEND_POS));
-        let window = c.lw(link.wrapping_add(L_SEND_WINDOW));
-        let consumed_raw = read_u32_unaligned(c, read_addr);
-        let consumed = sx(consumed_raw);
-        let available =
-            sx((window as u32).wrapping_sub((sent as u32).wrapping_sub(consumed as u32)));
-        if (available as i64) < (len as i64) {
-            c.g[V0][0] = 0;
-            return Ok(0);
-        }
-        let new_sent = sx((sent as u32).wrapping_add(len as u32));
-        c.sw(link.wrapping_add(L_SEND_POS), new_sent);
-        let _ = call_regs(
-            c,
-            DIRTY_RPC_INIT_REQUEST,
-            &[sx(RPC_SEND_REQUEST), TAG_GMLK as u64, CODE_SEND as u64],
-        )?;
-        let handle = c.lw(link.wrapping_add(L_INTOPREF));
-        c.sw(frame, 0);
-        c.sw(frame.wrapping_add(8), 0);
-        let _ = call_regs(
+    let mut len = len;
+    if len == 1 {
+        let b = c.lbu((buf as u32).wrapping_add(3)) as u32;
+        let v = sx(b.wrapping_add(0x17));
+        len = v & 0x7ffc;
+        c.sh(buf as u32, len);
+    }
+    let send_done = c.lw(link.wrapping_add(L_SEND_READPOS));
+    let read_addr = ((send_done as u32) & UNCACHED_MASK) | UNCACHED_BASE;
+    let sent = c.lw(link.wrapping_add(L_SEND_POS));
+    let window = c.lw(link.wrapping_add(L_SEND_WINDOW));
+    let consumed_raw = read_u32_unaligned(c, read_addr);
+    let consumed = sx(consumed_raw);
+    let available = sx((window as u32).wrapping_sub((sent as u32).wrapping_sub(consumed as u32)));
+    if (available as i64) < (len as i64) {
+        c.g[V0][0] = 0;
+        return Ok(0);
+    }
+    let new_sent = sx((sent as u32).wrapping_add(len as u32));
+    c.sw(link.wrapping_add(L_SEND_POS), new_sent);
+    let _ = call_regs(
+        c,
+        DIRTY_RPC_INIT_REQUEST,
+        &[sx(RPC_SEND_REQUEST), TAG_GMLK as u64, CODE_SEND as u64],
+    )?;
+    let handle = c.lw(link.wrapping_add(L_INTOPREF));
+    // The two stack words of `DirtyRpc_Call`.
+    lend(c, 0x10, |c, sp| {
+        c.sw(sp, 0);
+        c.sw(sp.wrapping_add(8), 0);
+        call_regs(
             c,
             DIRTY_RPC_CALL,
             &[sx(RPC_SEND_REQUEST), 1, handle, 0, buf, len, 0, 0],
-        )?;
-        Ok(1)
-    })
+        )
+    })?;
+    Ok(1)
 }
 
 // --- NetGameLinkControl. -----------------------------------------------------------------------
@@ -550,18 +521,20 @@ pub fn net_game_link_send(c: &mut Cpu, link: u32, buf: u64, len: u64) -> R<u32> 
 /// link's `selector` to `value`. The value is lent to the service as four bytes; returns the
 /// answer.
 pub fn net_game_link_control(c: &mut Cpu, link: u32, selector: u64, value: u32) -> R<u64> {
+    /// The lent memory: the two stack words of `DirtyRpc_Call`, the value and the answer.
     const VALUE: u32 = 0x10;
     const REPLY: u32 = 0x14;
-    request_frame(c, 0x60, |c, sp| {
+    const BYTES: u32 = 0x20;
+    let request = sx(RPC_CONTROL_REQUEST);
+    let [module, function] = [GAME_LINK, b"ctrl"].map(|tag| u32::from_be_bytes(*tag));
+    call_wide(
+        c,
+        DIRTY_RPC_INIT_REQUEST,
+        [request, module.into(), function.into()],
+    )?;
+    let handle = c.lw(link);
+    lend(c, BYTES, |c, sp| {
         c.sw(sp + VALUE, value.into());
-        let request = sx(RPC_CONTROL_REQUEST);
-        let [module, function] = [GAME_LINK, b"ctrl"].map(|tag| u32::from_be_bytes(*tag));
-        call_wide(
-            c,
-            DIRTY_RPC_INIT_REQUEST,
-            [request, module.into(), function.into()],
-        )?;
-        let handle = c.lw(link);
         let at = sp + REPLY;
         let answer = answer_at::<4>(c, at, |c| {
             c.sw(sp, 1);
@@ -577,91 +550,74 @@ pub fn net_game_link_control(c: &mut Cpu, link: u32, selector: u64, value: u32) 
 
 /// `NetGameUtil* NetGameUtilCreate(void)` (0x3e6e08): a handle for finding and joining games.
 pub fn net_game_util_create(c: &mut Cpu) -> R<u64> {
-    request_frame(c, 0x40, |c, sp| {
-        Request::new(c, sp, GAME_UTIL, b"crea").ask(c, sp + ANSWER, [1, 0, 0, 0, 0, 0, 0])
-    })
+    Request::new(c, GAME_UTIL, b"crea").ask(c, [1, 0, 0, 0, 0, 0, 0])
 }
 
 /// `void NetGameUtilDestroy(NetGameUtil* util)` (0x3e6e70).
 pub fn net_game_util_destroy(c: &mut Cpu, util: u64) -> R<u64> {
-    request_frame(c, 0x40, |c, sp| {
-        Request::new(c, sp, GAME_UTIL, b"dest").send(c, 0, [1, util, 0, 0, 0, 0, 0])
-    })
+    Request::new(c, GAME_UTIL, b"dest").send(c, 0, [1, util, 0, 0, 0, 0, 0])
 }
 
 /// `void NetGameUtilReset(NetGameUtil* util)` (0x3e6ed8).
 pub fn net_game_util_reset(c: &mut Cpu, util: u64) -> R<u64> {
-    request_frame(c, 0x40, |c, sp| {
-        Request::new(c, sp, GAME_UTIL, b"rset").send(c, 0, [1, util, 0, 0, 0, 0, 0])
-    })
+    Request::new(c, GAME_UTIL, b"rset").send(c, 0, [1, util, 0, 0, 0, 0, 0])
 }
 
 /// `int NetGameUtilConnect(NetGameUtil* util, int flags, const char* address)` (0x3e6f40): start
 /// to connect to the game at `address`, or to wait for a player.
 pub fn net_game_util_connect(c: &mut Cpu, util: u64, flags: u64, address: u64) -> R<u64> {
-    request_frame(c, 0x70, |c, sp| {
-        let args = [1, util, flags, address, TEXT, 0, 0];
-        Request::new(c, sp, GAME_UTIL, b"conn").ask(c, sp + ANSWER, args)
-    })
+    let args = [1, util, flags, address, TEXT, 0, 0];
+    Request::new(c, GAME_UTIL, b"conn").ask(c, args)
 }
 
 /// `void* NetGameUtilComplete(NetGameUtil* util)` (0x3e6fc8): the connection, or 0 while there is
 /// none.
 pub fn net_game_util_complete(c: &mut Cpu, util: u64) -> R<u64> {
-    request_frame(c, 0x50, |c, sp| {
-        let args = [1, util, 0, 0, 0, 0, 0];
-        Request::new(c, sp, GAME_UTIL, b"comp").ask(c, sp + ANSWER, args)
-    })
+    let args = [1, util, 0, 0, 0, 0, 0];
+    Request::new(c, GAME_UTIL, b"comp").ask(c, args)
 }
 
 /// `int NetGameUtilStatus(NetGameUtil* util, long selector)` (0x3e7038): the state `selector` of
 /// the finder.
 pub fn net_game_util_status(c: &mut Cpu, util: u64, selector: u64) -> R<u64> {
-    request_frame(c, 0x60, |c, sp| {
-        let args = [1, util, selector, 0, 0, 0, 0];
-        Request::new(c, sp, GAME_UTIL, b"stat").ask(c, sp + ANSWER, args)
-    })
+    let args = [1, util, selector, 0, 0, 0, 0];
+    Request::new(c, GAME_UTIL, b"stat").ask(c, args)
 }
 
 /// `void NetGameUtilStat(NetGameUtil* util)` (0x3e70b8): ask for the state, without waiting for
 /// the answer.
 pub fn net_game_util_stat(c: &mut Cpu, util: u64) -> R<u64> {
-    request_frame(c, 0x40, |c, sp| {
-        Request::new(c, sp, GAME_UTIL, b"stat").send(c, 0, [1, util, 0, 0, 0, 0, 0])
-    })
+    Request::new(c, GAME_UTIL, b"stat").send(c, 0, [1, util, 0, 0, 0, 0, 0])
 }
 
 /// `void NetGameUtilWithdraw(NetGameUtil* util)` (0x3e71b0): take the advertised game back.
 pub fn net_game_util_withdraw(c: &mut Cpu, util: u64) -> R<u64> {
-    request_frame(c, 0x40, |c, sp| {
-        Request::new(c, sp, GAME_UTIL, b"with").send(c, 0, [1, util, 0, 0, 0, 0, 0])
-    })
+    Request::new(c, GAME_UTIL, b"with").send(c, 0, [1, util, 0, 0, 0, 0, 0])
 }
 
 /// `void NetGameUtilAdvert(NetGameUtil* util, const char* kind, const char* name)` (0x3e7120):
-/// tell the local network about a game. A text that is too long for the frame is cut.
+/// tell the local network about a game. A text that is too long for the original's room is cut.
 pub fn net_game_util_advert(c: &mut Cpu, util: u64, kind: u64, name: u64) -> R<u64> {
-    const ADVERT: u32 = 0x10;
-    const RECORD: u32 = 0x110;
-    const MAX_TEXT: usize = (RECORD - ADVERT - 1) as usize;
-    request_frame(c, 0x150, |c, sp| {
-        let texts = [kind, name].map(|text| Arg::GuestStr(text as u32));
-        let mut advert = sprintf_guest_format(c, ADVERT_FORMAT, &texts);
-        advert.truncate(MAX_TEXT);
-        write_text(c, sp + ADVERT, &advert);
-        let args = [1, util, 0, sx(sp + ADVERT), TEXT, 0, 0];
-        Request::at(c, sp, RECORD, GAME_UTIL, b"advt").send(c, 0, args)
+    /// The room the original had for the text, with its NUL.
+    const ROOM: u32 = 0x100;
+    const MAX_TEXT: usize = (ROOM - 1) as usize;
+    let texts = [kind, name].map(|text| Arg::GuestStr(text as u32));
+    let mut advert = sprintf_guest_format(c, ADVERT_FORMAT, &texts);
+    advert.truncate(MAX_TEXT);
+    // Only the send reads the text.
+    lend(c, ROOM, |c, at| {
+        write_text(c, at, &advert);
+        let args = [1, util, 0, sx(at), TEXT, 0, 0];
+        Request::new(c, GAME_UTIL, b"advt").send(c, 0, args)
     })
 }
 
 /// `int NetGameUtilLocate(NetGameUtil* util, int, const char* name)` (0x3e7218): the address of
 /// the local game `name`, or 0. No name is the same as an empty one.
 pub fn net_game_util_locate(c: &mut Cpu, util: u64, name: u64) -> R<u64> {
-    request_frame(c, 0x60, |c, sp| {
-        let name = if name != 0 { name } else { sx(EMPTY_TEXT) };
-        let args = [1, util, 0, name, TEXT, 0, 0];
-        Request::new(c, sp, GAME_UTIL, b"loca").ask(c, sp + ANSWER, args)
-    })
+    let name = if name != 0 { name } else { sx(EMPTY_TEXT) };
+    let args = [1, util, 0, name, TEXT, 0, 0];
+    Request::new(c, GAME_UTIL, b"loca").ask(c, args)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

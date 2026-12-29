@@ -19,9 +19,10 @@
 use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_guest_format};
 
@@ -2184,24 +2185,6 @@ const ENGINE_AUDIO_PURGE: u32 = 0x0028_6200;
 const FE_ASSET_REFRESH: u32 = 0x0025_6088;
 const SCREEN_GET_OBJECT_BY_HASH: u32 = 0x0039_d860;
 const CREATE_CONFIG_TEXT_NAME: u64 = 0x0046_3f98;
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
-/// guest memory; the scratch is filled by typed code, lent to one call and never read back) and
-/// restores the stack pointer afterwards.
-fn with_scratch<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 /// `cFEStateNetConfig_OnCreateConfigPopupEvent(this, popup, kind)` (0x1b5bd8): every kind goes to
 /// the base popup handler first (the incoming `a3` rides along, the old body never touches it);
 /// kind 0xf (the 64-bit compare) then purges the front-end audio, refreshes the assets, greys out
@@ -2231,7 +2214,7 @@ pub fn net_config_on_create_config_popup_event(
         let delta = c.lh(table.wrapping_add(WIDGET_SET_COLOUR));
         let target = c.lw(table.wrapping_add(WIDGET_SET_COLOUR + 4)) as u32;
         let receiver = sx((text as u32).wrapping_add(delta as u32));
-        with_scratch(c, 0x10, |c, colour| {
+        lend(c, 0x10, |c, colour| {
             c.sw(colour, 0x3f80_0000);
             c.sw(colour.wrapping_add(4), 0x3f00_0000);
             c.sw(colour.wrapping_add(8), 0x3f00_0000);
@@ -3310,7 +3293,7 @@ fn load_config_row(
         c.f[12] = scale.0;
         c.f[13] = scale.1;
         // The number text and the callee's out cell, lent to the one measuring call.
-        with_scratch(c, 0x40, |c, buffer| {
+        lend(c, 0x40, |c, buffer| {
             for (k, &byte) in prefix.iter().enumerate() {
                 c.sb(buffer.wrapping_add(k as u32), u64::from(byte));
             }
@@ -3329,7 +3312,7 @@ fn load_config_row(
     let widget = rd(c, this, net::F6E8);
     let font = call(c, LIST_FONT, &[widget])?;
     let max = ROW_UNITS.wrapping_sub(prefix.len() as u32);
-    with_scratch(c, 0x100, |c, buffer| {
+    lend(c, 0x100, |c, buffer| {
         let row = buffer;
         let name = buffer.wrapping_add(0x80);
         store_wide_text(c, row, &prefix_units);
@@ -3407,7 +3390,7 @@ pub fn net_config_load_config_list(c: &mut Cpu, this: u64) -> Flow {
         let screen = rd(c, this, net::SCREEN);
         let list = call(c, FIND_WIDGET, &[screen, hash])?;
         // The size query writes the list's width into a lent cell; read it back.
-        let width = with_scratch(c, 0x10, |c, out| {
+        let width = lend(c, 0x10, |c, out| -> Result<u32, Unwound> {
             vcall(c, list, 8, LIST_SIZE_SLOT, &[sx(out)])?;
             Ok(c.lw(out) as u32)
         })?;

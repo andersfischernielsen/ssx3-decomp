@@ -638,21 +638,19 @@ pub fn ssx_audio_system_crowd_stream_done_callback(
     this: u64,
     monitor: u32,
 ) -> R<bool> {
-    guest_call::with_stack(c, 0x40, |c| {
-        gcall(c, SND_LOCK, [])?;
-        // `monitor` is a timer record inside the audio system, read through a peek.
-        let handle_at = monitor.wrapping_add(MONITOR_STREAM);
-        let handle = c.peek_at(&[handle_at], |c| rd32(c, handle_at));
-        let request = locked_request_status(c, handle)?;
-        gcall(c, SND_UNLOCK, [])?;
-        if (request.code as i32) < 0 || request.state != STATE_UNKNOWN {
-            return Ok(false);
-        }
-        // What the game has in `v0` when it calls.
-        c.g[V0][0] = 0;
-        guest_call::call_words(c, CROWD_PLAY_TRICK, &[this, 0, 0])?;
-        Ok(true)
-    })
+    gcall(c, SND_LOCK, [])?;
+    // `monitor` is a timer record inside the audio system, read through a peek.
+    let handle_at = monitor.wrapping_add(MONITOR_STREAM);
+    let handle = c.peek_at(&[handle_at], |c| rd32(c, handle_at));
+    let request = locked_request_status(c, handle)?;
+    gcall(c, SND_UNLOCK, [])?;
+    if (request.code as i32) < 0 || request.state != STATE_UNKNOWN {
+        return Ok(false);
+    }
+    // What the game has in `v0` when it calls.
+    c.g[V0][0] = 0;
+    guest_call::call_words(c, CROWD_PLAY_TRICK, &[this, 0, 0])?;
+    Ok(true)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

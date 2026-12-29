@@ -18,9 +18,9 @@
 //! typed field, one past it (a state the game never reaches) is the old raw access, with any
 //! typed object at those bytes written back or lent for it.
 //!
-//! `GMHandler1_PickOpponents` (0x0023a4f0) keeps its ten-word `arr` in a `with_stack` scratch
-//! frame of the old frame's size lent to the installed native `GameRand_Shuffle` and read back
-//! (the same shape as the other handlers' opponent picks in `gamemode_7`).
+//! `GMHandler1_PickOpponents` (0x0023a4f0) builds its ten-word `arr` in Rust and lends it as
+//! guest memory (`scratch::lend`) to the installed native `GameRand_Shuffle`, reading it back
+//! right after (the same shape as the other handlers' opponent picks in `gamemode_7`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, and the incidental `v0` of void paths
@@ -39,6 +39,7 @@ use ssx3_game_base::gamemode::{
 };
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::replay_state;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -125,19 +126,6 @@ const CHARS_BYTES: u64 = 0x28;
 const RANK_BYTES: u64 = 0x28;
 
 // --- Helpers. ----------------------------------------------------------------------------------
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
 
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -229,62 +217,68 @@ pub(crate) fn set_gm_rider_word(c: &mut Cpu, gm: u32, table: RiderTable, off: u3
 /// line-up: all of heat 1, the last three seats of heat 2 and the last two of the final.
 pub fn gm_handler1_pick_opponents(c: &mut Cpu, self_full: u64) -> R<()> {
     let this = self_full as u32;
-    with_stack(c, 0x70, |c, arr| {
-        let be = call_full(c, BE_GET, [0; 8])?;
-        let player = call_full(c, BE_IFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
-        let be = call_full(c, BE_GET, [0; 8])?;
-        let race = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
-        let human = call_full(c, HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
-        let char_a = call_full(c, RIDER_CHAR, [player, human, 0, 0, 0, 0, 0, 0])?;
-        let char_b = call_full(c, RACE_RIVAL, [race, 0, 0, 0, 0, 0, 0, 0])?;
+    let be = call_full(c, BE_GET, [0; 8])?;
+    let player = call_full(c, BE_IFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
+    let be = call_full(c, BE_GET, [0; 8])?;
+    let race = call_full(c, BE_IFACE, [be, 0, 0, 0, 0, 0, 0, 0])?;
+    let human = call_full(c, HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
+    let char_a = call_full(c, RIDER_CHAR, [player, human, 0, 0, 0, 0, 0, 0])?;
+    let char_b = call_full(c, RACE_RIVAL, [race, 0, 0, 0, 0, 0, 0, 0])?;
 
-        let r0 = call_full(c, GAME_RAND_NEXT, [0; 8])? as u32;
-        let first = (r0 % 7).wrapping_add(10);
-        c.sw(arr, first as u64);
-        let r1 = call_full(c, GAME_RAND_NEXT, [0; 8])? as u32;
-        let rem = r1 % 6;
-        let mut second = rem.wrapping_add(10);
-        if !((second as i32) < (first as i32)) {
-            second = rem.wrapping_add(11);
+    let mut arr = [0u32; 10];
+    let r0 = call_full(c, GAME_RAND_NEXT, [0; 8])? as u32;
+    let first = (r0 % 7).wrapping_add(10);
+    arr[0] = first;
+    let r1 = call_full(c, GAME_RAND_NEXT, [0; 8])? as u32;
+    let rem = r1 % 6;
+    let mut second = rem.wrapping_add(10);
+    if !((second as i32) < (first as i32)) {
+        second = rem.wrapping_add(11);
+    }
+    arr[1] = second;
+
+    // arr[n + 2] = i for every character i in 0..10 other than the two, while n + 2 < 10.
+    let mut n: usize = 0;
+    for i in 0..10u32 {
+        let id = i as u64;
+        if id != char_a && id != char_b {
+            arr[n + 2] = i;
+            n += 1;
         }
-        c.sw(arr.wrapping_add(4), second as u64);
-
-        // arr[n + 2] = i for every character i in 0..10 other than the two, while n + 2 < 10.
-        let mut n: u32 = 0;
-        for i in 0..10u32 {
-            let id = i as u64;
-            if id != char_a && id != char_b {
-                c.sw(arr.wrapping_add(8).wrapping_add(4 * n), id);
-                n += 1;
-            }
-            if n + 2 >= 10 {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0023_a5b8);
-            }
+        if n + 2 >= 10 {
+            break;
         }
+        if event_due(c) {
+            deliver_event_here(c, 0x0023_a5b8);
+        }
+    }
 
-        call_full(c, GAME_RAND_SHUFFLE, [arr as u64, 10, 0, 0, 0, 0, 0, 0])?;
+    // `GameRand_Shuffle` shuffles the ten words in place through their address.
+    let w = lend(c, 0x28, |c, at| -> R<[u64; 10]> {
+        for (k, v) in arr.iter().enumerate() {
+            c.sw(at.wrapping_add(4 * k as u32), *v as u64);
+        }
+        call_full(c, GAME_RAND_SHUFFLE, [at as u64, 10, 0, 0, 0, 0, 0, 0])?;
         let mut w = [0u64; 10];
         for (k, slot) in w.iter_mut().enumerate() {
-            *slot = c.lw(arr.wrapping_add(4 * k as u32));
+            *slot = c.lw(at.wrapping_add(4 * k as u32));
         }
-        let word = |v: u64| v as u32 as i32;
-        with_race_handler(c, this, |h| {
-            h.lineup[0] = [
-                word(char_a),
-                word(w[0]),
-                word(w[1]),
-                word(w[2]),
-                word(w[3]),
-                word(w[4]),
-            ];
-            h.lineup[1][3..].copy_from_slice(&[word(w[5]), word(w[6]), word(w[7])]);
-            h.lineup[2][4..].copy_from_slice(&[word(w[8]), word(w[9])]);
-        });
-        Ok(())
-    })
+        Ok(w)
+    })?;
+    let word = |v: u64| v as u32 as i32;
+    with_race_handler(c, this, |h| {
+        h.lineup[0] = [
+            word(char_a),
+            word(w[0]),
+            word(w[1]),
+            word(w[2]),
+            word(w[3]),
+            word(w[4]),
+        ];
+        h.lineup[1][3..].copy_from_slice(&[word(w[5]), word(w[6]), word(w[7])]);
+        h.lineup[2][4..].copy_from_slice(&[word(w[8]), word(w[9])]);
+    });
+    Ok(())
 }
 
 // --- GMHandler1_SetupRiderSlots (0x0023a668). --------------------------------------------------

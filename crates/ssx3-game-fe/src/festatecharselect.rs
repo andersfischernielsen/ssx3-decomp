@@ -6,9 +6,10 @@ use crate::festatecharsetup::Quaternion;
 use crate::preview_support::{self, PreviewTransform};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
 mod state {
@@ -371,17 +372,12 @@ fn hash_bytes(c: &mut Cpu, bytes: &[u8]) -> Result<u64, Unwound> {
     assert!(bytes.len() <= 16);
     // StrHash's remaining external pointer ABI needs only these initialized
     // bytes, for this call. No menu state or historical frame lives here.
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(16);
-    c.g[SP][0] = sx(buffer);
-    for (i, &byte) in bytes.iter().enumerate() {
-        c.sb(buffer.wrapping_add(i as u32), byte as u64);
-    }
-    let result = call(c, HASH, &[sx(buffer)]);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
+    lend(c, 16, |c, buffer| {
+        for (i, &byte) in bytes.iter().enumerate() {
+            c.sb(buffer.wrapping_add(i as u32), byte as u64);
+        }
+        call(c, HASH, &[sx(buffer)])
+    })
 }
 
 /// Held prototype: GetInterface a3 survives into unresolved real callbacks.
@@ -525,30 +521,31 @@ pub fn on_activate(c: &mut Cpu, this: u64, activation: u64) -> Flow {
 fn format_attribute(c: &mut Cpu, value: FpuF32) -> Result<Vec<u8>, Unwound> {
     c.f[12] = value.0;
     let double = call(c, EXTEND_FLOAT, &[])?;
-    let stack = c.g[SP][0];
-    let output = (stack as u32).wrapping_sub(0x70);
-    c.g[SP][0] = sx(output);
     let format = sx(global(c, ATTRIBUTE_FORMAT));
     // The immutable "%.1f" format consumes exactly one double register word.
-    // Only vfprintf's synchronous output pointer needs compatibility storage.
-    let result = crate::text_layout::sprintf(
-        c,
-        output,
-        format,
-        crate::text_layout::SprintfArguments {
-            integer: [double, 0, 0, 0, 0, 0],
-            ..Default::default()
-        },
-    );
-    result?;
-    let mut bytes = Vec::new();
-    for offset in 0..0x70 {
-        let byte = c.lbu(output.wrapping_add(offset)) as u8;
-        if byte == 0 {
-            c.g[SP][0] = stack;
-            return Ok(bytes);
+    // Only vfprintf's synchronous output pointer needs guest storage.
+    let text = lend(c, 0x70, |c, output| -> Result<Option<Vec<u8>>, Unwound> {
+        crate::text_layout::sprintf(
+            c,
+            output,
+            format,
+            crate::text_layout::SprintfArguments {
+                integer: [double, 0, 0, 0, 0, 0],
+                ..Default::default()
+            },
+        )?;
+        let mut bytes = Vec::new();
+        for offset in 0..0x70 {
+            let byte = c.lbu(output.wrapping_add(offset)) as u8;
+            if byte == 0 {
+                return Ok(Some(bytes));
+            }
+            bytes.push(byte);
         }
-        bytes.push(byte);
+        Ok(None)
+    })?;
+    if let Some(bytes) = text {
+        return Ok(bytes);
     }
     (c.hooks.fatal)(
         c,

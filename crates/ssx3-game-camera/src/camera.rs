@@ -20,8 +20,8 @@
 //! code (vector add, subtract, scale by a register, the four-lane length / dot product built
 //! from `adda` / `madda` / `madd` with `vf6.x = 1`, the cross product from `opmula` / `opmsub`)
 //! goes through [`VuF32`] lane by lane in the old instruction order; the vector scratch of the
-//! old bodies is a Rust value, except where a register-level callee reads it (the collision
-//! segments of `GameCamera_AvoidCollision` live in a 0x400-byte frame at the old offsets).
+//! old bodies is a Rust value, except where a register-level callee reads or fills it through a
+//! pointer: those buffers are lent guest memory (`scratch::lend`), read back at once.
 //!
 //! The game rate (`ssx3_game_base::tick`): the hand-written ports converted three things, kept
 //! here and bit-exact at 60: the collision lift's decay (`0.97` per update becomes
@@ -29,7 +29,7 @@
 //! `tick::frame60_due`, and the air time is `(16 - n) * 1/60` whatever the step) and the carried
 //! velocities' decay after a landing.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery, stack frames (except the one
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames (only the lent buffers
 //! above), VU0 register and accumulator leftovers, FCC leftovers and the scratch values the old
 //! bodies left in registers.
 
@@ -39,7 +39,6 @@ use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, Vec4, VuF32, lanes as vec_lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::{
     adopt_rider_camera_target, target_rider, with_rider_camera_target,
@@ -49,6 +48,7 @@ use ssx3_game_base::race::{
     Ai, ChaseAlgorithm, GameCamera, GameModule, IntHint, algorithm_base, camera_base,
     read_air_predictor, read_algorithm_base, read_chase, read_rider, with_chase,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::{move_view, set_view_in_use, streamer};
 use ssx3_game_base::tick;
 use ssx3_game_base::view_man::{read_view_man, view_camera, view_count};
@@ -365,17 +365,6 @@ fn keep_per_tick(c: &mut Cpu, k: FpuF32) -> FpuF32 {
     }
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- The controller and the camera. -----------------------------------------------------------
 
 /// `void ManualCamController_SelectAlgorithm(CamController* this, int msg)` (0x15cf80): the
@@ -453,11 +442,12 @@ pub fn game_camera_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// (nearly) straight above it, it is reset to 150 up and 100 to the side. The eye is saved at
 /// +0x490 and +0x4a4 cleared. Without a script camera +0x4a0 and +0x4a4 are cleared.
 ///
-/// The segments and contact records live in a 0x400-byte frame at the old offsets (the contact
-/// at +0x0, the first segment at +0x110, its end points at +0x100 / +0x1c0; the script camera's
-/// segment at +0x1f0, its end points at +0x1c0 / +0x1d0, its contact at +0x2a0).
+/// The segments and contact records the collision world reads and fills are lent guest memory
+/// (`lend`, 0x400 bytes at the old offsets: the contact at +0x0, the first segment at +0x110,
+/// its end points at +0x100 / +0x1c0; the script camera's segment at +0x1f0, its end points at
+/// +0x1c0 / +0x1d0, its contact at +0x2a0).
 pub fn game_camera_avoid_collision(c: &mut Cpu, cam: u32) -> R<()> {
-    framed(c, 0x400, |c, fb| avoid_collision(c, cam, fb))
+    lend(c, 0x400, |c, fb| avoid_collision(c, cam, fb))
 }
 
 fn game_world(c: &mut Cpu) -> u32 {
@@ -1601,13 +1591,15 @@ pub fn spline_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()>
 }
 
 /// A rig method of the shape `fn(out, rig + delta)`: slot at byte offset `vt_off` of the rig's
-/// vtable (`{ short delta; short; fn }`).
-fn rig_quad_call(c: &mut Cpu, rig: u32, vt_off: u32, out: u32) -> R<()> {
+/// vtable (`{ short delta; short; fn }`). The method fills `out`, a lent quadword; returns it.
+fn rig_quad(c: &mut Cpu, rig: u32, vt_off: u32) -> R<V4> {
     let vt = rd32(c, rig);
     let delta = c.lh(vt.wrapping_add(vt_off)) as u32;
     let f = rd32(c, vt.wrapping_add(vt_off + 4));
-    gcall(c, f, [out, rig.wrapping_add(delta)])?;
-    Ok(())
+    lend(c, 0x10, |c, out| -> R<V4> {
+        gcall(c, f, [out, rig.wrapping_add(delta)])?;
+        Ok(rdq(c, out))
+    })
 }
 
 /// `void RelativeChaseCameraAlgorithm_Update(this)` (0x160bf8): build a horizontal frame from
@@ -1621,14 +1613,9 @@ fn rig_quad_call(c: &mut Cpu, rig: u32, vt_off: u32, out: u32) -> R<()> {
 /// blended against the previous offset (`gp - 0x6b78` / `gp - 0x6b74`, the rate-converted shares)
 /// once there is a history. The first update only records both histories.
 ///
-/// The gathered state (`info`, its direction at `+0x20`) and the two rig outputs live in a
-/// 0x140-byte frame at the old offsets (info at +0x0, the forward vector at +0x80, the focus at
-/// +0xa0): the register-level callees fill them.
+/// The gathered state (`info`, 0x68 bytes, its direction at `+0x20`) and the two rig outputs
+/// are lent guest memory the register-level callees fill, each read back once.
 pub fn relative_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0x140, |c, buf| relative_update(c, this, buf))
-}
-
-fn relative_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     // The tuning constants of `GatherRiderState`.
     for (reg, off) in [
         (12, 0x6bac),
@@ -1642,20 +1629,21 @@ fn relative_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     ] {
         c.f[reg] = lit(c, off).0;
     }
-    gcall(c, GATHER_RIDER_STATE, [this, buf])?;
+    let gathered = lend(c, 0x70, |c, info| -> R<V4> {
+        gcall(c, GATHER_RIDER_STATE, [this, info])?;
+        Ok(rdq(c, info + INFO_DIRECTION))
+    })?;
 
     // The horizontal direction: the gathered one when it is long enough, else the rig's forward
     // vector, else the world side vector.
     let min = lit(c, 0x6b8c);
     let abs = |v: VuF32| FpuF32(v.0).abs();
-    let gathered = rdq(c, buf + INFO_DIRECTION);
     let moving = min.lt(abs(gathered[0])) || min.lt(abs(gathered[1]));
     let mut dir = if moving {
         gathered
     } else {
         let rig = chase_target(c, this);
-        rig_quad_call(c, rig, 0x20, buf + 0x80)?;
-        let forward = rdq(c, buf + 0x80);
+        let forward = rig_quad(c, rig, 0x20)?;
         if abs(forward[0]).lt(min) && abs(forward[1]).lt(min) {
             rdq(c, WORLD_SIDE)
         } else {
@@ -1672,8 +1660,7 @@ fn relative_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
 
     // The focus: the rig's, plus a zero lift (up * 0), blended with the previous one.
     let rig = chase_target(c, this);
-    rig_quad_call(c, rig, 8, buf + 0xa0)?;
-    let rig_focus = rdq(c, buf + 0xa0);
+    let rig_focus = rig_quad(c, rig, 8)?;
     let mut focus = vadd(rig_focus, vscale(up, VuF32::ZERO));
     with_chase(c, this, |a| a.target_pos = q_lanes(focus));
     if rd32(c, this + RC_INITIALIZED) != 0 {
@@ -2153,8 +2140,8 @@ fn set_shake(c: &mut Cpu, this: u32, off: u32, v: u32) {
 /// moves to the eye plus the projection of the rig's offset on the aimed direction and
 /// `CheckDistanceReset` corrects the distance.
 ///
-/// The three vectors a register-level callee fills live in a 0xb0-byte frame at the old
-/// offsets (+0x10 the first aimed direction, +0x20 the second, +0x40 the rig's output).
+/// The vectors the register-level callees fill (the two aimed directions, the rig's output) are
+/// lent quadwords, each read back once.
 pub fn chase_camera_algorithm_smooth_pitch(
     c: &mut Cpu,
     this: u32,
@@ -2163,11 +2150,6 @@ pub fn chase_camera_algorithm_smooth_pitch(
     z: FpuF32,
     w: FpuF32,
 ) -> R<()> {
-    framed(c, 0xb0, |c, buf| smooth_pitch(c, this, buf, [x, y, z, w]))
-}
-
-fn smooth_pitch(c: &mut Cpu, this: u32, buf: u32, f: [FpuF32; 4]) -> R<()> {
-    let [x, y, z, w] = f;
     let one = FpuF32::ONE;
     let (smoothed, pitch) = read_chase(c, this, |a| (FpuF32(a.last_pitch), FpuF32(a.pitch)));
     let up = smoothed.lt(pitch);
@@ -2183,9 +2165,11 @@ fn smooth_pitch(c: &mut Cpu, this: u32, buf: u32, f: [FpuF32; 4]) -> R<()> {
         chase_q(c, this, |a| a.target_pos),
         chase_q(c, this, |a| a.position),
     );
-    wrq(c, buf + 0x10, d);
-    gcall(c, ROTATE_BY_PITCH, [this, buf + 0x10])?;
-    let v = rdq(c, buf + 0x10);
+    let v = lend(c, 0x10, |c, buf| -> R<V4> {
+        wrq(c, buf, d);
+        gcall(c, ROTATE_BY_PITCH, [this, buf])?;
+        Ok(rdq(c, buf))
+    })?;
     let len_d = fp(vdot(d, d));
     let len_v = fp(vdot(v, v));
     let len = (len_d * len_v).sqrt();
@@ -2214,11 +2198,12 @@ fn smooth_pitch(c: &mut Cpu, this: u32, buf: u32, f: [FpuF32; 4]) -> R<()> {
         a.pitch = blended.0;
     });
     // The second aimed direction, the rig's offset projected on it.
-    gcall(c, ROTATE_BY_PITCH, [this, buf + 0x20])?;
+    let v2 = lend(c, 0x10, |c, buf| -> R<V4> {
+        gcall(c, ROTATE_BY_PITCH, [this, buf])?;
+        Ok(rdq(c, buf))
+    })?;
     let rig = chase_target(c, this);
-    rig_quad_call(c, rig, 8, buf + 0x40)?;
-    let v2 = rdq(c, buf + 0x20);
-    let target = rdq(c, buf + 0x40);
+    let target = rig_quad(c, rig, 8)?;
     let eye = chase_q(c, this, |a| a.position);
     let off = vsub(target, eye);
     let t = fp(vdot(off, v2)).div(fp(vdot(v2, v2)));
@@ -2671,19 +2656,20 @@ pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
     let eye = c.read_object::<GameCamera, _>(this, |g| g.eye.map(VuF32));
     move_view(c, streamer(cache), view, eye, r * fc(1.5));
     c.object::<GameCamera>(this).stream_ready = 0;
-    framed(c, 0x70, |c, buf| {
-        let view = cam_word(c, this, |g| g.stream_focus_id as u32);
+    // The streamer fills a point and the clearance through pointers: lent guest memory.
+    let view = cam_word(c, this, |g| g.stream_focus_id as u32);
+    let (found, clearance) = lend(c, 0x20, |c, buf| -> R<(u32, FpuF32)> {
         let found = gcall(
             c,
             STREAMER_VIEW_CLEARANCE,
             [streamer(cache), view, buf, buf + 0x10],
         )?;
-        let clearance = rdf(c, buf + 0x10);
-        if found != 0 && (near.le(clearance) || r.le(clearance)) {
-            c.object::<GameCamera>(this).stream_ready = 1;
-        }
-        Ok(())
-    })
+        Ok((found, rdf(c, buf + 0x10)))
+    })?;
+    if found != 0 && (near.le(clearance) || r.le(clearance)) {
+        c.object::<GameCamera>(this).stream_ready = 1;
+    }
+    Ok(())
 }
 
 /// `float RiderCameraTarget_v23(this)` (0x15f780): the angle between the rider state's two
@@ -2923,21 +2909,35 @@ fn axis_angle_rows(axis: [FpuF32; 3], sin: FpuF32, cos: FpuF32) -> Rotation {
 }
 
 /// `Math_SinCos(angle, sin_at, cos_at)`: the angle in `f12`, the sine and cosine written through
-/// the pointers; returns them.
-fn sincos_call(c: &mut Cpu, angle: FpuF32, sin_at: u32, cos_at: u32) -> R<(FpuF32, FpuF32)> {
+/// the pointers (two lent words); returns them.
+fn sincos_call(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
     c.f[12] = angle.0;
-    gcall(c, SINCOS, [sin_at, cos_at])?;
-    Ok((rdf(c, sin_at), rdf(c, cos_at)))
+    lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, SINCOS, [at, at + 4])?;
+        Ok((rdf(c, at), rdf(c, at + 4)))
+    })
 }
 
 /// A virtual method of an algorithm object (vtable at `+0x10`: `{ short delta; short; fn }` at
-/// byte offset `slot_off`) of the shape `fn(out, algorithm + delta)`.
-fn alg_out_call(c: &mut Cpu, alg: u32, slot_off: u32, out: u32) -> R<()> {
+/// byte offset `slot_off`) of the shape `fn(out, algorithm + delta)`. `out` is lent guest memory
+/// for the `N` quadwords the method fills; returns them.
+fn alg_out<const N: usize>(c: &mut Cpu, alg: u32, slot_off: u32) -> R<[V4; N]> {
     let vt = rd32(c, alg + 0x10);
     let delta = c.lh(vt.wrapping_add(slot_off)) as u32;
     let f = rd32(c, vt.wrapping_add(slot_off + 4));
-    gcall(c, f, [out, alg.wrapping_add(delta)])?;
-    Ok(())
+    lend(c, 0x10 * N as u32, |c, out| -> R<[V4; N]> {
+        gcall(c, f, [out, alg.wrapping_add(delta)])?;
+        Ok(std::array::from_fn(|i| rdq(c, out + 0x10 * i as u32)))
+    })
+}
+
+/// `CameraAlgorithm_GetView(out, algorithm)`: the position and orientation it writes to `out`
+/// (lent guest memory).
+fn get_view_call(c: &mut Cpu, algorithm: u32) -> R<[V4; 2]> {
+    lend(c, 0x20, |c, out| -> R<[V4; 2]> {
+        gcall(c, GET_VIEW, [out, algorithm])?;
+        Ok([rdq(c, out), rdq(c, out + 0x10)])
+    })
 }
 
 /// `void ChaseCameraAlgorithm_RotateByPitch(this, Vec4* out)` (0x1668b8): `out` gets the first
@@ -2946,35 +2946,32 @@ fn alg_out_call(c: &mut Cpu, alg: u32, slot_off: u32, out: u32) -> R<()> {
 /// VU0 `mula` chain, the rotation rows the FPU's). The fourth row of the first product's
 /// right operand is the quad at `0x4ff130`.
 ///
-/// The two sine / cosine pairs live in a 0x130-byte frame at the old offsets (`+0x90`, `+0x94`,
-/// `+0x98`, `+0x9c`): `Math_SinCos` writes them. `f13` is `sin * az` of the first rotation at
-/// the second call, as the old body left it.
+/// `Math_SinCos` writes the two sine / cosine pairs through pointers (lent words, read back at
+/// once). `f13` is `sin * az` of the first rotation at the second call, as the old body left it.
 pub fn chase_camera_algorithm_rotate_by_pitch(c: &mut Cpu, this: u32, out: u32) -> R<()> {
-    framed(c, 0x130, |c, buf| {
-        let base = rdq4(c, ROT_BASE);
-        let axis_q = rdq(c, MANUAL_AXIS);
-        let pitch = -chase_f(c, this, |a| a.pitch);
-        let (sin, cos) = sincos_call(c, pitch, buf + 0x90, buf + 0x94)?;
-        let axis = rd_axis(c, ROT_PITCH_AXIS);
-        let r1 = axis_angle_rows(axis, sin, cos);
-        let s = [r1.rows[0], r1.rows[1], r1.rows[2], base[3]];
-        let t = [base[0], base[1], base[2], axis_q];
-        let p = [
-            vmat_row(&s, t[0]),
-            vmat_row(&s, t[1]),
-            vmat_row(&s, t[2]),
-            vmat_row(&s, t[3]),
-        ];
-        let heading = -chase_f(c, this, |a| a.heading);
-        c.f[13] = r1.f13.0;
-        let (sin, cos) = sincos_call(c, heading, buf + 0x98, buf + 0x9c)?;
-        let axis = rd_axis(c, WORLD_UP);
-        let r2 = axis_angle_rows(axis, sin, cos);
-        let s = [r2.rows[0], r2.rows[1], r2.rows[2], p[3]];
-        let row = vmat_row(&s, p[0]);
-        wrq(c, out, row);
-        Ok(())
-    })
+    let base = rdq4(c, ROT_BASE);
+    let axis_q = rdq(c, MANUAL_AXIS);
+    let pitch = -chase_f(c, this, |a| a.pitch);
+    let (sin, cos) = sincos_call(c, pitch)?;
+    let axis = rd_axis(c, ROT_PITCH_AXIS);
+    let r1 = axis_angle_rows(axis, sin, cos);
+    let s = [r1.rows[0], r1.rows[1], r1.rows[2], base[3]];
+    let t = [base[0], base[1], base[2], axis_q];
+    let p = [
+        vmat_row(&s, t[0]),
+        vmat_row(&s, t[1]),
+        vmat_row(&s, t[2]),
+        vmat_row(&s, t[3]),
+    ];
+    let heading = -chase_f(c, this, |a| a.heading);
+    c.f[13] = r1.f13.0;
+    let (sin, cos) = sincos_call(c, heading)?;
+    let axis = rd_axis(c, WORLD_UP);
+    let r2 = axis_angle_rows(axis, sin, cos);
+    let s = [r2.rows[0], r2.rows[1], r2.rows[2], p[3]];
+    let row = vmat_row(&s, p[0]);
+    wrq(c, out, row);
+    Ok(())
 }
 
 /// `void ChaseCameraAlgorithm_BuildOutputView(this)` (0x166f90): the view matrix of the
@@ -2984,59 +2981,59 @@ pub fn chase_camera_algorithm_rotate_by_pitch(c: &mut Cpu, this: u32, out: u32) 
 /// `Mat4_ToPosQuat` turns the matrix into a position and a quaternion: the position goes to
 /// `this[0x60]`, the quaternion with its x, y and z negated to `this[0x70]`.
 ///
-/// The matrix and the conversion's output live in a 0x120-byte frame at the old offsets (the
-/// matrix at `+0x0`, the output at `+0x40`); `f12` / `f13` at the conversion are `sin * ax` and
-/// `sin * az` of the heading rotation, as the old body left them.
+/// The matrix `Mat4_ToPosQuat` reads and its output are lent guest memory (the matrix at
+/// `+0x0`, the output at `+0x40`), as are the sine / cosine words of `Math_SinCos`; `f12` /
+/// `f13` at the conversion are `sin * ax` and `sin * az` of the heading rotation, as the old
+/// body left them.
 pub fn chase_camera_build_output_view(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0x120, |c, buf| {
-        with_chase(c, this, |a| a.position[3] = FpuF32::ONE.0);
-        let base = rdq4(c, ROT_BASE);
-        let eye = chase_q(c, this, |a| a.position);
-        let row3 = vmat_row(&base, eye);
-        let start = [base[0], base[1], base[2], row3];
-        let axis_q = rdq(c, MANUAL_AXIS);
-        let pitch = -chase_f(c, this, |a| a.pitch);
-        let (sin, cos) = sincos_call(c, pitch, buf + 0x90, buf + 0x94)?;
-        let axis = rd_axis(c, ROT_PITCH_AXIS);
-        let r1 = axis_angle_rows(axis, sin, cos);
-        let s = [r1.rows[0], r1.rows[1], r1.rows[2], start[3]];
-        let t = [start[0], start[1], start[2], axis_q];
-        let p = [
-            vmat_row(&s, t[0]),
-            vmat_row(&s, t[1]),
-            vmat_row(&s, t[2]),
-            vmat_row(&s, t[3]),
-        ];
-        let heading = -chase_f(c, this, |a| a.heading);
-        c.f[13] = r1.f13.0;
-        let (sin, cos) = sincos_call(c, heading, buf + 0x98, buf + 0x9c)?;
-        let axis = rd_axis(c, WORLD_UP);
-        let r2 = axis_angle_rows(axis, sin, cos);
-        let s = [r2.rows[0], r2.rows[1], r2.rows[2], p[3]];
-        let t = [p[0], p[1], p[2], axis_q];
-        let m = [
-            vmat_row(&s, t[0]),
-            vmat_row(&s, t[1]),
-            vmat_row(&s, t[2]),
-            vmat_row(&s, t[3]),
-        ];
+    with_chase(c, this, |a| a.position[3] = FpuF32::ONE.0);
+    let base = rdq4(c, ROT_BASE);
+    let eye = chase_q(c, this, |a| a.position);
+    let row3 = vmat_row(&base, eye);
+    let start = [base[0], base[1], base[2], row3];
+    let axis_q = rdq(c, MANUAL_AXIS);
+    let pitch = -chase_f(c, this, |a| a.pitch);
+    let (sin, cos) = sincos_call(c, pitch)?;
+    let axis = rd_axis(c, ROT_PITCH_AXIS);
+    let r1 = axis_angle_rows(axis, sin, cos);
+    let s = [r1.rows[0], r1.rows[1], r1.rows[2], start[3]];
+    let t = [start[0], start[1], start[2], axis_q];
+    let p = [
+        vmat_row(&s, t[0]),
+        vmat_row(&s, t[1]),
+        vmat_row(&s, t[2]),
+        vmat_row(&s, t[3]),
+    ];
+    let heading = -chase_f(c, this, |a| a.heading);
+    c.f[13] = r1.f13.0;
+    let (sin, cos) = sincos_call(c, heading)?;
+    let axis = rd_axis(c, WORLD_UP);
+    let r2 = axis_angle_rows(axis, sin, cos);
+    let s = [r2.rows[0], r2.rows[1], r2.rows[2], p[3]];
+    let t = [p[0], p[1], p[2], axis_q];
+    let m = [
+        vmat_row(&s, t[0]),
+        vmat_row(&s, t[1]),
+        vmat_row(&s, t[2]),
+        vmat_row(&s, t[3]),
+    ];
+    c.f[12] = r2.f12.0;
+    c.f[13] = r2.f13.0;
+    let (position, quat) = lend(c, 0x60, |c, buf| -> R<(V4, V4)> {
         for (i, row) in m.iter().enumerate() {
             wrq(c, buf + 0x10 * i as u32, *row);
         }
-        c.f[12] = r2.f12.0;
-        c.f[13] = r2.f13.0;
         gcall(c, MAT4_TO_POS_QUAT, [buf + 0x40, buf])?;
-        let position = rdq(c, buf + 0x40);
-        let quat = rdq(c, buf + 0x50);
-        // The quaternion goes out with its x, y and z negated.
-        let neg = |v: VuF32| VuF32(v.0 ^ 0x8000_0000);
-        let q = [neg(quat[0]), neg(quat[1]), neg(quat[2]), quat[3]];
-        with_chase(c, this, |a| {
-            a.pose_p = q_lanes(position);
-            a.pose_q = q_lanes(q);
-        });
-        Ok(())
-    })
+        Ok((rdq(c, buf + 0x40), rdq(c, buf + 0x50)))
+    })?;
+    // The quaternion goes out with its x, y and z negated.
+    let neg = |v: VuF32| VuF32(v.0 ^ 0x8000_0000);
+    let q = [neg(quat[0]), neg(quat[1]), neg(quat[2]), quat[3]];
+    with_chase(c, this, |a| {
+        a.pose_p = q_lanes(position);
+        a.pose_q = q_lanes(q);
+    });
+    Ok(())
 }
 
 /// The rows of the rotation matrix of the quaternion `q` as the VU0 macro code builds them
@@ -3202,28 +3199,25 @@ const INFO_OUT: u32 = 0x30;
 /// 0xd take the share's fourth root; at another game rate the share is the same per unit of
 /// time, [`keep_per_tick`]). Always writes the normalised heading to `info->out`.
 ///
-/// The rig's direction lives in a 0xb0-byte frame at the old offset (`+0x10`).
+/// The rig fills its direction through a pointer: one lent quadword, read back at once.
 pub fn chase_camera_update_chase_heading(c: &mut Cpu, this: u32, info: u32) -> R<()> {
-    framed(c, 0xb0, |c, buf| {
-        let min_speed = lit(c, 0x6ae0);
-        let speed = rdf(c, info + INFO_SPEED);
-        let heading = if min_speed.lt(speed) {
-            update_heading(c, this, info, buf)?
-        } else {
-            chase_q(c, this, |a| a.last_cam_dir)
-        };
-        let inv = VuF32::div(VuF32::ONE, vlength(heading));
-        wrq(c, info + INFO_OUT, vscale(heading, inv));
-        Ok(())
-    })
+    let min_speed = lit(c, 0x6ae0);
+    let speed = rdf(c, info + INFO_SPEED);
+    let heading = if min_speed.lt(speed) {
+        update_heading(c, this, info)?
+    } else {
+        chase_q(c, this, |a| a.last_cam_dir)
+    };
+    let inv = VuF32::div(VuF32::ONE, vlength(heading));
+    wrq(c, info + INFO_OUT, vscale(heading, inv));
+    Ok(())
 }
 
 /// The fast path of [`chase_camera_update_chase_heading`]: returns the new heading (also stored
 /// in `last_cam_dir`).
-fn update_heading(c: &mut Cpu, this: u32, info: u32, buf: u32) -> R<V4> {
+fn update_heading(c: &mut Cpu, this: u32, info: u32) -> R<V4> {
     let rig = chase_target(c, this);
-    rig_quad_call(c, rig, 0x18, buf + 0x10)?;
-    let mut dir = rdq(c, buf + 0x10);
+    let mut dir = rig_quad(c, rig, 0x18)?;
     if fp(vdot(dir, dir)).lt(FpuF32::ONE) {
         dir = chase_q(c, this, |a| a.last_direction_vel);
     }
@@ -3483,102 +3477,93 @@ fn shake_blend(c: &mut Cpu, this: u32, counter_off: u32, limit_off: u32) -> FpuF
 /// `250 * A` (`+0x1a0`), the rig's fresh quad (`+0x1b0`) and twice it (`+0x1c0`) are stored.
 /// The float left by method 13 goes to `+0x1d4`.
 ///
-/// The rig's four outputs live in a 0x90-byte frame at the old offsets (`+0x0`, `+0x10`,
-/// `+0x20`, `+0x30`).
+/// The rig fills its four outputs through pointers: lent quadwords, each read back once.
 pub fn chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u32) -> R<()> {
     if !rider_matches(c, this, id)? {
         return Ok(());
     }
-    framed(c, 0x90, |c, buf| {
-        let rig = chase_target(c, this);
-        rig_quad_call(c, rig, 0x20, buf)?;
-        let rig = chase_target(c, this);
-        rig_quad_call(c, rig, 0x18, buf + 0x10)?;
-        let a = rdq(c, buf);
-        let zero_q = lanes(c.bus.read128(WOBBLE_ZERO));
-        with_chase(c, this, |s| {
-            s.frames_since_handplant = 0x1388;
-            s.seconds_since_handplant = fc(10.0).0;
-            s.last_view_scalar = FpuF32::ONE.0;
-            s.last_height = 0;
-            s.doing_half_pipe_cam = 0;
-            s.half_pipe_cam_initialized = 0;
-            s.last_rail_move = zero_q;
-            s.last_half_pipe_move = zero_q;
-            s.last_half_pipe_dist_correction = zero_q;
-            s.last_cam_dir = q_lanes(a);
-        });
-        gvcall(c, this, 0x10, 13, &NO_ARGS)?;
-        let f0 = FpuF32(c.f[0]);
-        let up = rdq(c, WORLD_UP);
-        let a = rdq(c, buf);
-        let cross = vcross(up, a);
-        let k = lit(c, 0x68a0);
-        let b = rdq(c, buf + 0x10);
-        let d = vscale(a, VuF32::from_f32(250.0));
-        with_chase(c, this, |s| {
-            s.last_drop = f0.0;
-            s.extra_boost_dist = 0;
-            s.last_boost_warp = 0;
-            s.air_exit_smoothness = k.0;
-            s.last_lookahead_skew = q_lanes(cross);
-            s.hit_ground_since_air_func = 1;
-            s.air_cam_setup_countdown = -1;
-            s.vertical_jump_factor = FpuF32::ONE.0;
-            s.last_camera_swing = 0;
-            s.jiggle_frame_count = 0;
-            s.boosting_last_frame = 0;
-            s.air_spline_scalar = 0;
-            s.applying_air_func = 0;
-            s.last_crouch_factor = 0;
-            s.last_target_crouch_factor = 0;
-            s.last_air_position_delta = 0;
-            s.last_air_target_delta = 0;
-            s.last_full_air_position_delta = 0;
-            s.last_full_air_target_delta = 0;
-            s.view_cam_last_factor = 0;
-            s.applying_full_air_func = 0;
-            s.last_air_frame = 0;
-            s.half_pipe_blend_out_time_left = 0;
-            s.half_pipe_blend_out_last_look = zero_q;
-            s.half_pipe_cross_blend_full_time = 0;
-            s.half_pipe_cross_blend_time = 0;
-            s.last_slow_velocity = q_lanes(b);
-            s.slow_cam_enter_look = q_lanes(d);
-            s.slow_cam_state = 1;
-            s.slow_cam_blend = fc(0.5).0;
-            s.last_horizontal_move_len = 0;
-            s.last_enemy_pullback = 0;
-        });
-        let rig = chase_target(c, this);
-        rig_quad_call(c, rig, 0x20, buf + 0x20)?;
-        let e = rdq(c, buf + 0x20);
-        with_chase(c, this, |s| {
-            s.shaking_last_frame = 0;
-            s.last_original_vel = q_lanes(e);
-            s.shake[shake_ix(0x2b4)] = 0;
-            s.last_handplant_rise = 0;
-            s.do_snap = 0;
-            s.steer_time = 0;
-            s.pid_next_free_index = 0;
-            s.pid_input_history = [0; 5];
-            s.pid_result_history = [0; 5];
-            s.pid_difference = [0; 5];
-        });
-        let rig = chase_target(c, this);
-        rig_quad_call(c, rig, 0x20, buf + 0x30)?;
-        let f = rdq(c, buf + 0x30);
-        let g = vscale(f, VuF32::from_f32(2.0));
-        let b = rdq(c, buf + 0x10);
-        with_chase(c, this, |s| {
-            s.last_direction_vel = q_lanes(g);
-            s.last_horizontal_vel = q_lanes(b);
-            s.last_horizontal_vel[2] = 0;
-        });
-        gvcall(c, this, 0x10, 5, &NO_ARGS)?;
-        gvcall(c, this, 0x10, 8, &[1])?;
-        Ok(())
-    })
+    let rig = chase_target(c, this);
+    let a = rig_quad(c, rig, 0x20)?;
+    let rig = chase_target(c, this);
+    let b = rig_quad(c, rig, 0x18)?;
+    let zero_q = lanes(c.bus.read128(WOBBLE_ZERO));
+    with_chase(c, this, |s| {
+        s.frames_since_handplant = 0x1388;
+        s.seconds_since_handplant = fc(10.0).0;
+        s.last_view_scalar = FpuF32::ONE.0;
+        s.last_height = 0;
+        s.doing_half_pipe_cam = 0;
+        s.half_pipe_cam_initialized = 0;
+        s.last_rail_move = zero_q;
+        s.last_half_pipe_move = zero_q;
+        s.last_half_pipe_dist_correction = zero_q;
+        s.last_cam_dir = q_lanes(a);
+    });
+    gvcall(c, this, 0x10, 13, &NO_ARGS)?;
+    let f0 = FpuF32(c.f[0]);
+    let up = rdq(c, WORLD_UP);
+    let cross = vcross(up, a);
+    let k = lit(c, 0x68a0);
+    let d = vscale(a, VuF32::from_f32(250.0));
+    with_chase(c, this, |s| {
+        s.last_drop = f0.0;
+        s.extra_boost_dist = 0;
+        s.last_boost_warp = 0;
+        s.air_exit_smoothness = k.0;
+        s.last_lookahead_skew = q_lanes(cross);
+        s.hit_ground_since_air_func = 1;
+        s.air_cam_setup_countdown = -1;
+        s.vertical_jump_factor = FpuF32::ONE.0;
+        s.last_camera_swing = 0;
+        s.jiggle_frame_count = 0;
+        s.boosting_last_frame = 0;
+        s.air_spline_scalar = 0;
+        s.applying_air_func = 0;
+        s.last_crouch_factor = 0;
+        s.last_target_crouch_factor = 0;
+        s.last_air_position_delta = 0;
+        s.last_air_target_delta = 0;
+        s.last_full_air_position_delta = 0;
+        s.last_full_air_target_delta = 0;
+        s.view_cam_last_factor = 0;
+        s.applying_full_air_func = 0;
+        s.last_air_frame = 0;
+        s.half_pipe_blend_out_time_left = 0;
+        s.half_pipe_blend_out_last_look = zero_q;
+        s.half_pipe_cross_blend_full_time = 0;
+        s.half_pipe_cross_blend_time = 0;
+        s.last_slow_velocity = q_lanes(b);
+        s.slow_cam_enter_look = q_lanes(d);
+        s.slow_cam_state = 1;
+        s.slow_cam_blend = fc(0.5).0;
+        s.last_horizontal_move_len = 0;
+        s.last_enemy_pullback = 0;
+    });
+    let rig = chase_target(c, this);
+    let e = rig_quad(c, rig, 0x20)?;
+    with_chase(c, this, |s| {
+        s.shaking_last_frame = 0;
+        s.last_original_vel = q_lanes(e);
+        s.shake[shake_ix(0x2b4)] = 0;
+        s.last_handplant_rise = 0;
+        s.do_snap = 0;
+        s.steer_time = 0;
+        s.pid_next_free_index = 0;
+        s.pid_input_history = [0; 5];
+        s.pid_result_history = [0; 5];
+        s.pid_difference = [0; 5];
+    });
+    let rig = chase_target(c, this);
+    let f = rig_quad(c, rig, 0x20)?;
+    let g = vscale(f, VuF32::from_f32(2.0));
+    with_chase(c, this, |s| {
+        s.last_direction_vel = q_lanes(g);
+        s.last_horizontal_vel = q_lanes(b);
+        s.last_horizontal_vel[2] = 0;
+    });
+    gvcall(c, this, 0x10, 5, &NO_ARGS)?;
+    gvcall(c, this, 0x10, 8, &[1])?;
+    Ok(())
 }
 
 // --- The camera's view. ------------------------------------------------------------------------
@@ -3606,20 +3591,11 @@ pub fn chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u32) -
 /// `[+0x10, camera08]` and the global at `gp + 0xa78`, `+0` to `[0, +0xc]`, `+4` to
 /// `[+0x10, +0x14]`, `+8` again to `[+0x10, +0x14]`.
 ///
-/// The algorithms' outputs live in a 0x150-byte frame at the old offsets (`+0x20`, `+0x30`,
-/// `+0x40`).
+/// The algorithms fill their outputs through pointers: lent guest memory, read back at once.
 pub fn game_camera_compute_view(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0x150, |c, buf| compute_view(c, this, buf))
-}
-
-fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
-    wr32(c, buf + 0x20, 0);
-    wr32(c, buf + 0x24, 0);
-    wr32(c, buf + 0x28, 0);
-    wrf(c, buf + 0x2c, one);
-    let unit = rdq(c, buf + 0x20);
+    let unit = [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE];
     let axis = lanes(c.bus.read128(MANUAL_AXIS));
     {
         let g = c.object::<GameCamera>(this);
@@ -3634,9 +3610,7 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let single = count == 1 || read_algorithm_base(c, first, |b| b.algorithm_type) == 0x4a;
     let mut chase_view = false;
     if single {
-        alg_out_call(c, first, 0x10, buf + 0x30)?;
-        let position = rdq(c, buf + 0x30);
-        let orientation = rdq(c, buf + 0x40);
+        let [position, orientation] = alg_out::<2>(c, first, 0x10)?;
         let (current, chase) = cam_current_and_chase(c, this);
         {
             let g = c.object::<GameCamera>(this);
@@ -3645,8 +3619,7 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
         }
         if current == chase {
             set_cam_eye(c, this, position);
-            alg_out_call(c, first, 0x30, buf + 0x20)?;
-            let eye = rdq(c, buf + 0x20);
+            let [eye] = alg_out::<1>(c, first, 0x30)?;
             set_cam_look_at(c, this, eye);
             chase_view = true;
         }
@@ -3666,16 +3639,14 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
                     let alg = rd32(c, node);
                     total = total + w;
                     let t = w.div(total);
-                    alg_out_call(c, alg, 0x10, buf + 0x20)?;
+                    let [view, _] = alg_out::<2>(c, alg, 0x10)?;
                     let previous = cam_eye(c, this);
                     let inv = one - t;
-                    let view = rdq(c, buf + 0x20);
                     let blended = vadd(vscale(view, vu(t)), vscale(previous, vu(inv)));
                     set_cam_eye(c, this, blended);
                     let alg = rd32(c, node);
-                    alg_out_call(c, alg, 0x30, buf + 0x40)?;
+                    let [eye] = alg_out::<1>(c, alg, 0x30)?;
                     let previous = cam_look_at(c, this);
-                    let eye = rdq(c, buf + 0x40);
                     let blended = vadd(vscale(eye, vu(t)), vscale(previous, vu(inv)));
                     set_cam_look_at(c, this, blended);
                 }
@@ -3693,9 +3664,7 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
         });
         gcall(c, COMPUTE_ANGLES, [default, 1])?;
         gcall(c, BUILD_OUTPUT_VIEW, [default])?;
-        gcall(c, GET_VIEW, [buf + 0x20, default])?;
-        let position = rdq(c, buf + 0x20);
-        let orientation = rdq(c, buf + 0x30);
+        let [position, orientation] = get_view_call(c, default)?;
         {
             let g = c.object::<GameCamera>(this);
             g.eye = q_lanes(position);
@@ -3712,9 +3681,7 @@ fn compute_view(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
             gcall(c, UPDATE_SHAKE, [this])?;
             gcall(c, COMPUTE_ANGLES, [default, 0])?;
             gcall(c, BUILD_OUTPUT_VIEW, [default])?;
-            gcall(c, GET_VIEW, [buf + 0x20, default])?;
-            let position = rdq(c, buf + 0x20);
-            let orientation = rdq(c, buf + 0x30);
+            let [position, orientation] = get_view_call(c, default)?;
             let g = c.object::<GameCamera>(this);
             g.eye = q_lanes(position);
             g.orientation = q_lanes(orientation);
@@ -4304,6 +4271,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::camera_target::RiderCameraTarget;
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::race::Rider;

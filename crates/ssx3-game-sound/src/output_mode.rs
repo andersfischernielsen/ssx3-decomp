@@ -5,12 +5,14 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
-use crate::guest_call::{call_words, return_to, with_stack};
+use crate::guest_call::{call_words, return_to};
 use ssx3_core::speakers::{Surround, surround};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_ps2_sound_manager, with_ps2_sound_manager};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::snd::options;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -101,48 +103,48 @@ fn change(mode: u64, output: u32, choice: Surround, spdif_speakers: u8) -> Chang
 /// sound driver takes the four speaker channels as they are mixed, so nothing encodes them, and
 /// the library skips its encoder hooks while they are unset.
 fn set_output_mode(c: &mut Cpu, manager: u32, mode: u64) -> R<u32> {
-    const FRAME: u32 = 0x120;
     const CHANGED: u32 = 2;
     const REBUILD: u32 = 1;
-    with_stack(c, FRAME, |c| {
-        let mut config = options(c)?;
-        let set = &mut config.set;
-        set.max_banks = 20;
-        set.output_rate = 36_000;
-        set.output_rate_iop_cpu = 24_000;
-        set.load_iop_modules = 0;
-        set.resample_quality = 50;
-        set.iop_cpu_resample_quality = 50;
+    let mut config = options(c)?;
+    let set = &mut config.set;
+    set.max_banks = 20;
+    set.output_rate = 36_000;
+    set.output_rate_iop_cpu = 24_000;
+    set.load_iop_modules = 0;
+    set.resample_quality = 50;
+    set.iop_cpu_resample_quality = 50;
 
-        let spdif_speakers = SPDIF_SPEAKERS.load(Ordering::Relaxed);
-        match change(
-            mode,
-            read_ps2_sound_manager(c, manager, |m| m.mode_group) as u32,
-            surround(),
-            spdif_speakers,
-        ) {
-            Change::Rebuild => return Ok(REBUILD),
-            Change::Set(setup) => {
-                if setup.output == OUTPUT_SPDIF {
-                    SPDIF_SPEAKERS.store(setup.speakers, Ordering::Relaxed);
-                }
-                [set.voices_main_cpu, set.voices_iop_cpu, set.voices_spu] = setup.voices;
-                set.output_channels = setup.speakers;
-                set.output_spdif_mode = setup.output;
-                set.num_render_modes = setup.render_modes.len() as u8;
-                set.render_mode[..setup.render_modes.len()].copy_from_slice(setup.render_modes);
-                with_ps2_sound_manager(c, manager, |m| m.mode_group = setup.output.into());
+    let spdif_speakers = SPDIF_SPEAKERS.load(Ordering::Relaxed);
+    match change(
+        mode,
+        read_ps2_sound_manager(c, manager, |m| m.mode_group) as u32,
+        surround(),
+        spdif_speakers,
+    ) {
+        Change::Rebuild => return Ok(REBUILD),
+        Change::Set(setup) => {
+            if setup.output == OUTPUT_SPDIF {
+                SPDIF_SPEAKERS.store(setup.speakers, Ordering::Relaxed);
             }
-            Change::Unknown => {}
+            [set.voices_main_cpu, set.voices_iop_cpu, set.voices_spu] = setup.voices;
+            set.output_channels = setup.speakers;
+            set.output_spdif_mode = setup.output;
+            set.num_render_modes = setup.render_modes.len() as u8;
+            set.render_mode[..setup.render_modes.len()].copy_from_slice(setup.render_modes);
+            with_ps2_sound_manager(c, manager, |m| m.mode_group = setup.output.into());
         }
+        Change::Unknown => {}
+    }
 
-        let lent = c.g[SP][0];
-        for (at, byte) in (lent as u32..).zip(config.to_bytes()) {
+    // The settings, which `SND_SetConfig` reads.
+    let bytes = config.to_bytes();
+    lend(c, bytes.len() as u32, |c, lent| {
+        for (at, &byte) in (lent..).zip(bytes.iter()) {
             c.sb(at, byte.into());
         }
-        call_words(c, SND_SET_CONFIG, &[lent])?;
-        Ok(CHANGED)
-    })
+        call_words(c, SND_SET_CONFIG, &[sx(lent)])
+    })?;
+    Ok(CHANGED)
 }
 
 // --- Register adapter. -------------------------------------------------------------------------

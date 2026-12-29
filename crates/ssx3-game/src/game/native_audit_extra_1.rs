@@ -7,8 +7,8 @@
 //! The riders are read through the typed rider and the metrix through its typed struct; the AI manager and the stick values stay in guest RAM where
 //! register-level code still reads them, through named offsets. Calls into code that is still
 //! register-level (the animation controller, the collision object, `EA_MemSet`, the aggression
-//! queries, `Math_Atan` and `Math_SinCos`) stay `gcall` by address; `Math_SinCos` gets a scratch
-//! frame of the old body's size, at the old body's offsets.
+//! queries, `Math_Atan` and `Math_SinCos`) stay `gcall` by address; `Math_SinCos` writes its two
+//! results into lent guest memory (`scratch::lend`), read back right after the call.
 //!
 //! Results of register-level callees keep their width: `FindHumanRiderIndex` and `GetRivalLevel`
 //! return a 64-bit `v0` that the old bodies test whole (`< 0`, `== 4`) and then use through its
@@ -165,17 +165,6 @@ fn qmul(a: V4, b: V4) -> V4 {
     let acc = VuF32::msub(acc, VuF32::ONE, p[1]);
     out[3] = VuF32::msub(acc, VuF32::ONE, p[2]);
     out
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// A call whose whole 64-bit `v0` the caller tests or forwards; the integer arguments are whole
@@ -513,11 +502,8 @@ fn snap_to_step(c: &mut Cpu, step: FpuF32, x: FpuF32, y: FpuF32) -> R<Option<(Fp
         FpuF32(0x3f00_0000)
     };
     let n = (steps + half).to_i32();
-    let (sin, cos) = framed(c, 0x70, |c, buf| {
-        c.f[12] = (FpuF32::from_i32(n) * step).0;
-        gcall(c, MATH_SIN_COS, [buf, buf.wrapping_add(4)])?;
-        Ok((rdf(c, buf), rdf(c, buf.wrapping_add(4))))
-    })?;
+    c.f[12] = (FpuF32::from_i32(n) * step).0;
+    let (sin, cos) = sin_cos(c)?;
     let lo = FpuF32(0xbf80_0000);
     let hi = FpuF32(0x3f80_0000);
     let new_x = cos * len;
@@ -525,6 +511,14 @@ fn snap_to_step(c: &mut Cpu, step: FpuF32, x: FpuF32, y: FpuF32) -> R<Option<(Fp
     let new_y = sin * len;
     let clamped_y = if lo.le(new_y) { new_y.min(hi) } else { lo };
     Ok(Some((clamped_x, clamped_y)))
+}
+
+/// `Math_SinCos(f12, &sin, &cos)`: the two results are lent to it and read back right after.
+fn sin_cos(c: &mut Cpu) -> R<(FpuF32, FpuF32)> {
+    ssx3_game_base::scratch::lend(c, 8, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
+    })
 }
 
 /// `void Rider::DeflectAlongWall(WallContact* contact)` (0x1065b0): with the wall normal
@@ -587,18 +581,8 @@ pub fn rider_deflect_along_wall(c: &mut Cpu, rider: u32, contact: u32) -> R<()> 
     // Rotate the orientation by -turn about up.
     let half_turn = -turn * FpuF32(0x3f00_0000);
     let up = lanes(read_rider(c, rider, |r| r.matrix[2]));
-    let (sin, cos) = framed(c, 0xc0, |c, buf| {
-        c.f[12] = half_turn.0;
-        gcall(
-            c,
-            MATH_SIN_COS,
-            [buf.wrapping_add(0x70), buf.wrapping_add(0x74)],
-        )?;
-        Ok((
-            rdf(c, buf.wrapping_add(0x70)),
-            rdf(c, buf.wrapping_add(0x74)),
-        ))
-    })?;
+    c.f[12] = half_turn.0;
+    let (sin, cos) = sin_cos(c)?;
     let q = [
         VuF32((sin * FpuF32(up[0].0)).0),
         VuF32((sin * FpuF32(up[1].0)).0),

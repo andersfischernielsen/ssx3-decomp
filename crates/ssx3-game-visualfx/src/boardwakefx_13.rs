@@ -7,8 +7,8 @@
 //! guest out-value: [`crate::boardwakefx_2::scatter_emit_position_value`] returns it as an owned
 //! vector. Every vector the old body built in its guest frame (the burst position and velocity,
 //! the carve position, direction and velocity, the trail/point/edge velocity helpers at
-//! 0x2e0a10/0x2e0af4/0x2e0c88) is a Rust value; the position and the velocity are lent, in a
-//! one-call `with_stack` frame, to each `DynamicEmitter_SpawnAt` (0x003717c0, still reached by
+//! 0x2e0a10/0x2e0af4/0x2e0c88) is a Rust value; the position and the velocity are lent, for one
+//! call (`scratch::lend`), to each `DynamicEmitter_SpawnAt` (0x003717c0, still reached by
 //! address). The rider is read through the typed `Rider` and the part's `_vb$6cRider` word
 //! (`+0`) through `vbase`; the trail point the getter answers is the typed `Rider::velocity` when
 //! it is `&rider.velocity` (a window otherwise). The race objects (spray, config, curve table, trail record) stay in guest RAM
@@ -37,6 +37,7 @@ use ssx3_game_base::race::rider_handler::{
     BOARD_WAKE_FX, DynamicSprayFx, read_board_wake_fx, read_dynamic_spray_fx,
 };
 use ssx3_game_base::race::{Rider, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -84,12 +85,10 @@ const EMITTER_STRIDE: u32 = 0x210;
 /// `gp + 0xa0c`: the spray random-state word.
 const GP_RANDOM_STATE: u32 = 0xa0c;
 
-/// The old frame: the position/velocity buffers live in its first 0x100 bytes.
-const FRAME_BYTES: u32 = 0x230;
-const BURST_POS_AT: u32 = 0x30;
-const BURST_VEL_AT: u32 = 0x40;
-const CARVE_VEL_AT: u32 = 0x20;
-const CARVE_POS_AT: u32 = 0x40;
+/// The position and velocity lent to each `DynamicEmitter_SpawnAt`.
+const LENT_POS: u32 = 0x00;
+const LENT_VEL: u32 = 0x10;
+const LENT_BYTES: u32 = 0x20;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -100,19 +99,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// so an unwound callee leaves the frame open as the old body did.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0] as u32;
-    let base = old.wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = sx(base.wrapping_add(bytes));
-    }
-    result
 }
 
 /// A word field of the spray part.
@@ -260,7 +246,7 @@ fn update_emitter1(c: &mut Cpu, fx: u32) -> R<()> {
     ];
     let impact = fx_f(c, fx, |d| d.burst_strength);
     if threshold.lt(impact) && fx_i(c, fx, |d| d.mb_burst_is_slowdown) == 0 {
-        return with_stack(c, FRAME_BYTES, |c, base| burst(c, gp, fx, base, indices));
+        return burst(c, gp, fx, indices);
     }
 
     // Carving: `0.01 < cfg+0x70` or `0.01 < cfg+0x74`.
@@ -273,11 +259,36 @@ fn update_emitter1(c: &mut Cpu, fx: u32) -> R<()> {
     };
     let enabled = fx_i(c, fx, |d| d.mb_spray_on) != 0;
     if enabled && carving {
-        return with_stack(c, FRAME_BYTES, |c, base| {
-            carve(c, gp, fx, base, indices, chances)
-        });
+        return carve(c, gp, fx, indices, chances);
     }
     idle(c, gp, fx, indices)
+}
+
+/// `DynamicEmitter_SpawnAt(emitter index, &pos, &vel, &fx.colour, flag)` with `f12` already set:
+/// the callee reads the position and velocity through pointers, so they are lent to it, and the
+/// colour from the part (lent read-only).
+fn spawn_at(c: &mut Cpu, emitters: u32, index: u32, pos: V4, vel: V4, fx: u32, flag: u64) -> R<()> {
+    lend(c, LENT_BYTES, |c, lent| {
+        wrq(c, lent.wrapping_add(LENT_POS), pos);
+        wrq(c, lent.wrapping_add(LENT_VEL), vel);
+        c.peek_span(fx.wrapping_add(FX_COLOUR), 0x10, |c| {
+            call_full(
+                c,
+                DYNAMIC_EMITTER_SPAWN_AT,
+                [
+                    sx(emitters.wrapping_add(index.wrapping_mul(EMITTER_STRIDE))),
+                    sx(lent.wrapping_add(LENT_POS)),
+                    sx(lent.wrapping_add(LENT_VEL)),
+                    sx(fx.wrapping_add(FX_COLOUR)),
+                    flag,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        })
+    })?;
+    Ok(())
 }
 
 /// Both emitters spawn nothing at the spray position.
@@ -306,9 +317,8 @@ fn idle(c: &mut Cpu, gp: u32, fx: u32, indices: [u32; 2]) -> R<()> {
     Ok(())
 }
 
-/// The landing burst: one particle per emitter. `base` is the scratch frame the position and
-/// velocity are lent in.
-fn burst(c: &mut Cpu, gp: u32, fx: u32, base: u32, indices: [u32; 2]) -> R<()> {
+/// The landing burst: one particle per emitter.
+fn burst(c: &mut Cpu, gp: u32, fx: u32, indices: [u32; 2]) -> R<()> {
     let one = FpuF32::ONE;
     let state_at = gp.wrapping_add(GP_RANDOM_STATE);
     for index in indices {
@@ -356,26 +366,9 @@ fn burst(c: &mut Cpu, gp: u32, fx: u32, base: u32, indices: [u32; 2]) -> R<()> {
         let owner_vel = vscale(rider_vec(c, owner, |r| r.velocity), VuF32(0x3f40_0000));
         let vel = vadd(scaled, owner_vel);
 
-        wrq(c, base.wrapping_add(BURST_POS_AT), pos);
-        wrq(c, base.wrapping_add(BURST_VEL_AT), vel);
         let emitters = fx_u(c, fx, |d| d.emitters);
         c.f[12] = c.bus.read32(gp.wrapping_sub(0x3b50));
-        c.peek_span(fx.wrapping_add(FX_COLOUR), 0x10, |c| {
-            call_full(
-                c,
-                DYNAMIC_EMITTER_SPAWN_AT,
-                [
-                    sx(emitters.wrapping_add(index.wrapping_mul(EMITTER_STRIDE))),
-                    sx(base.wrapping_add(BURST_POS_AT)),
-                    sx(base.wrapping_add(BURST_VEL_AT)),
-                    sx(fx.wrapping_add(FX_COLOUR)),
-                    1,
-                    0,
-                    0,
-                    0,
-                ],
-            )
-        })?;
+        spawn_at(c, emitters, index, pos, vel, fx, 1)?;
     }
     Ok(())
 }
@@ -386,7 +379,7 @@ fn burst(c: &mut Cpu, gp: u32, fx: u32, base: u32, indices: [u32; 2]) -> R<()> {
 /// `chance * cfg.0x70/0x74`, and a velocity from the board trail (turn wins and the trail has
 /// points), from the trail point object (turn wins, no trail) or a random spread along the up
 /// vector (edge wins).
-fn carve(c: &mut Cpu, gp: u32, fx: u32, base: u32, indices: [u32; 2], chances: [u32; 2]) -> R<()> {
+fn carve(c: &mut Cpu, gp: u32, fx: u32, indices: [u32; 2], chances: [u32; 2]) -> R<()> {
     let one = FpuF32::ONE;
     let zero = FpuF32::ZERO;
     let state_at = gp.wrapping_add(GP_RANDOM_STATE);
@@ -475,26 +468,9 @@ fn carve(c: &mut Cpu, gp: u32, fx: u32, base: u32, indices: [u32; 2], chances: [
             edge_velocity(c, gp, fx, r1)?
         };
 
-        wrq(c, base.wrapping_add(CARVE_POS_AT), pos);
-        wrq(c, base.wrapping_add(CARVE_VEL_AT), vel);
         let emitters = fx_u(c, fx, |d| d.emitters);
         c.f[12] = c.bus.read32(gp.wrapping_sub(0x3b04));
-        c.peek_span(fx.wrapping_add(FX_COLOUR), 0x10, |c| {
-            call_full(
-                c,
-                DYNAMIC_EMITTER_SPAWN_AT,
-                [
-                    sx(emitters.wrapping_add(index.wrapping_mul(EMITTER_STRIDE))),
-                    sx(base.wrapping_add(CARVE_POS_AT)),
-                    sx(base.wrapping_add(CARVE_VEL_AT)),
-                    sx(fx.wrapping_add(FX_COLOUR)),
-                    flag,
-                    0,
-                    0,
-                    0,
-                ],
-            )
-        })?;
+        spawn_at(c, emitters, index, pos, vel, fx, flag)?;
     }
     Ok(())
 }

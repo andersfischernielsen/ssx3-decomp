@@ -5,24 +5,27 @@
 //! `cGameComm` stays in guest RAM at its real address and layout, reached through the named C++
 //! field offsets below. Calls to every other function stay `gcall` by address (same-file typed
 //! functions included) so the call logs match the old twins'. `cGameComm_SendQuit`,
-//! `cGameComm_SendResync` and `cGameComm_SendSyncCheck` build their small packet buffer in a
-//! scratch frame of the old frame size below `sp` and lend it to their one `SendPacket` call.
+//! `cGameComm_SendResync` and `cGameComm_SendSyncCheck` build their 12-byte command record in
+//! guest memory lent (`scratch::lend`) to their one `SendPacket` call. The lends keep the old
+//! frame sizes: the old bodies write only some of the record's bytes, and `SendPacket` copies the
+//! others as they are on the stack, so the record keeps the old address.
 //!
 //! `cGameComm_UpdateWaitPopup` (0x00258cb0) is typed too (cluster n47): the popup text is read
 //! from the resolve slot's result into a Rust `Vec<u16>` (the old `USTR_COPY` into the frame's
-//! string buffer) and written, NUL-terminated, to a scratch frame of the old size that is lent to
-//! the one UI-state virtual call that shows it; the string hashes are computed in Rust.
+//! string buffer) and written, NUL-terminated, to guest memory lent to the one UI-state virtual call
+//! that shows it; the string hashes are computed in Rust.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
-//! (apart from the packet scratch frames), event back-edge delivery, stale argument lanes of
+//! (apart from the lent packet records and popup text), event back-edge delivery, stale argument lanes of
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{read_script_engine, script_engine};
 
 type R<T> = Result<T, Unwound>;
@@ -148,19 +151,6 @@ fn div_parts(n: u32, d: u32) -> (u32, u32) {
 
 fn div_signed(n: u32, d: u32) -> u32 {
     div_parts(n, d).0
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` on success (an unwind
-/// leaves the frame open, as the old body's early return does).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 // --- cGameComm_OnRaceStart. --------------------------------------------------------------------
@@ -296,10 +286,9 @@ pub fn c_game_comm_quit_race(c: &mut Cpu, this: u32) -> R<()> {
 /// is command 5 unless the session already has an error (closed).
 pub fn c_game_comm_send_quit(c: &mut Cpu, this: u32) -> R<()> {
     if rd32(c, this.wrapping_add(C_ERROR)) == 0 {
-        with_stack(c, 0x20, |c, local| {
-            c.sb(local, 5);
-            gcall(c, C_GAME_COMM_SEND_PACKET, [this, 3, local, 0xc])?;
-            Ok(())
+        lend(c, 0x20, |c, record| {
+            c.sb(record, 5);
+            gcall(c, C_GAME_COMM_SEND_PACKET, [this, 3, record, 0xc])
         })?;
     }
     Ok(())
@@ -312,15 +301,14 @@ pub fn c_game_comm_send_quit(c: &mut Cpu, this: u32) -> R<()> {
 pub fn c_game_comm_send_resync(c: &mut Cpu, this: u32) -> R<()> {
     if rd32(c, this.wrapping_add(C_ERROR)) == 0 && rd32(c, this) != 0 {
         let sequence = rd32(c, this.wrapping_add(C_RESYNC_SEQUENCE));
-        with_stack(c, 0x20, |c, local| {
-            c.sb(local, 2);
-            wr32(
-                c,
-                this.wrapping_add(C_RESYNC_SEQUENCE),
-                sequence.wrapping_add(1),
-            );
-            gcall(c, C_GAME_COMM_SEND_PACKET, [this, 3, local, 0xc])?;
-            Ok(())
+        wr32(
+            c,
+            this.wrapping_add(C_RESYNC_SEQUENCE),
+            sequence.wrapping_add(1),
+        );
+        lend(c, 0x20, |c, record| {
+            c.sb(record, 2);
+            gcall(c, C_GAME_COMM_SEND_PACKET, [this, 3, record, 0xc])
         })?;
     }
     Ok(())
@@ -380,12 +368,11 @@ pub fn c_game_comm_send_sync_check(c: &mut Cpu, this: u32, frame: u32, value: u3
     wr32(c, this.wrapping_add(C_AI_TICK), frame);
 
     let frame_no = if rd32(c, this.wrapping_add(C_CHECKSUM_SENT)) == 0 {
-        with_stack(c, 0x40, |c, local| {
-            c.sw(local.wrapping_add(4), frame as u64);
-            c.sw(local.wrapping_add(8), value as u64);
-            c.sb(local, 4);
-            gcall(c, C_GAME_COMM_SEND_PACKET, [this, 3, local, 0xc])?;
-            Ok(())
+        lend(c, 0x40, |c, record| {
+            c.sw(record.wrapping_add(4), frame as u64);
+            c.sw(record.wrapping_add(8), value as u64);
+            c.sb(record, 4);
+            gcall(c, C_GAME_COMM_SEND_PACKET, [this, 3, record, 0xc])
         })?;
         wr32(c, this.wrapping_add(C_CHECKSUM_SENT), 1);
         rd32(c, this.wrapping_add(C_AI_TICK))
@@ -454,117 +441,117 @@ enum Popup {
 /// with the text, mode 1 or 2), hide it (event `0xf`, mode 0) or leave it, from the current
 /// mode, the pause flags, the resume grace and the script engine's `mPlayingNISList`.
 ///
-/// The old frame's 0x100-byte string buffer (`USTR_COPY` of the resolved text) is a Rust copy
-/// lent to the show call only; at most `POPUP_TEXT_UNITS - 1` units are copied (the old copy is
-/// unbounded and would overrun the frame).
+/// The old frame's 0x100-byte string buffer (`USTR_COPY` of the resolved text) is a Rust copy,
+/// lent (`scratch::lend`) to the show call only; at most `POPUP_TEXT_UNITS - 1` units are
+/// copied (the old copy is unbounded and would overrun the frame).
 pub fn c_game_comm_update_wait_popup(c: &mut Cpu, this: u32) -> R<()> {
-    with_stack(c, 0x150, |c, buffer| {
-        if rd32(c, this.wrapping_add(C_SHOW_WAIT)) != 0 {
-            wr32(c, this.wrapping_add(C_POPUP_RESULT), 0);
+    if rd32(c, this.wrapping_add(C_SHOW_WAIT)) != 0 {
+        wr32(c, this.wrapping_add(C_POPUP_RESULT), 0);
+    }
+    let app = rd32(c, gp_below(c, GP_APP));
+    let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
+    let ui = c.read_object::<GameModule, _>(game, |g| g.ui_engine);
+    if ui == 0 {
+        return Ok(());
+    }
+    let name = str_hash(c, STR_WAIT_STATE);
+    let state = gcall(
+        c,
+        UI_STATE_MGR_FIND_STATE,
+        [ui.wrapping_add(UI_STATE_MANAGER), name],
+    )?;
+    if state == 0 {
+        return Ok(());
+    }
+    let key = if rd32(c, this.wrapping_add(C_PEER_PAUSED)) != 0 {
+        STR_PEER_PAUSED
+    } else {
+        STR_WAITING
+    };
+    let app = rd32(c, gp_below(c, GP_APP));
+    let provider = rd32(c, app.wrapping_add(APP_TEXT_PROVIDER));
+    let table = rd32(c, provider.wrapping_add(4));
+    let delta = c.lh(table.wrapping_add(0x20)) as u32;
+    let resolve = rd32(c, table.wrapping_add(0x24));
+    let hash = str_hash(c, key);
+    let text = gcall(c, resolve, [provider.wrapping_add(delta), hash])?;
+    let mut units: Vec<u16> = Vec::new();
+    while units.len() < POPUP_TEXT_UNITS - 1 {
+        let unit = c.lhu(text.wrapping_add(2 * units.len() as u32)) as u16;
+        if unit == 0 {
+            break;
         }
+        units.push(unit);
+    }
+    let mode = rd32(c, this.wrapping_add(C_POPUP_MODE)) as i32;
+    let local = |c: &mut Cpu| rd32(c, this.wrapping_add(C_LOCAL_PAUSED)) != 0;
+    let peer = |c: &mut Cpu| rd32(c, this.wrapping_add(C_PEER_PAUSED)) != 0;
+    let show_wait = |c: &mut Cpu| rd32(c, this.wrapping_add(C_SHOW_WAIT)) != 0;
+    // Peer paused: shown in race states 4 and 5, else only while the engine's playing NIS
+    // list is not 2.
+    let peer_view = |c: &mut Cpu| {
         let app = rd32(c, gp_below(c, GP_APP));
         let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
-        let ui = c.read_object::<GameModule, _>(game, |g| g.ui_engine);
-        if ui == 0 {
-            return Ok(());
-        }
-        let name = str_hash(c, STR_WAIT_STATE);
-        let state = gcall(
-            c,
-            UI_STATE_MGR_FIND_STATE,
-            [ui.wrapping_add(UI_STATE_MANAGER), name],
-        )?;
-        if state == 0 {
-            return Ok(());
-        }
-        let key = if rd32(c, this.wrapping_add(C_PEER_PAUSED)) != 0 {
-            STR_PEER_PAUSED
-        } else {
-            STR_WAITING
-        };
-        let app = rd32(c, gp_below(c, GP_APP));
-        let provider = rd32(c, app.wrapping_add(APP_TEXT_PROVIDER));
-        let table = rd32(c, provider.wrapping_add(4));
-        let delta = c.lh(table.wrapping_add(0x20)) as u32;
-        let resolve = rd32(c, table.wrapping_add(0x24));
-        let hash = str_hash(c, key);
-        let text = gcall(c, resolve, [provider.wrapping_add(delta), hash])?;
-        let mut units: Vec<u16> = Vec::new();
-        while units.len() < POPUP_TEXT_UNITS - 1 {
-            let unit = c.lhu(text.wrapping_add(2 * units.len() as u32)) as u16;
-            if unit == 0 {
-                break;
+        let race = c.read_object::<GameModule, _>(game, |g| g.ai);
+        let kind = (c.read_object::<Ai, _>(race, |a| a.state) as u32).wrapping_sub(4);
+        let engine = script_engine(c);
+        kind < 2 || read_script_engine(c, engine, |e| e.playing_nis_list) != 2
+    };
+    let action = match mode {
+        0 => {
+            if local(c) {
+                Popup::Nothing
+            } else if peer(c) {
+                if peer_view(c) {
+                    Popup::Show(1)
+                } else {
+                    Popup::Nothing
+                }
+            } else if show_wait(c) {
+                Popup::Show(2)
+            } else {
+                Popup::Nothing
             }
-            units.push(unit);
         }
-        let mode = rd32(c, this.wrapping_add(C_POPUP_MODE)) as i32;
-        let local = |c: &mut Cpu| rd32(c, this.wrapping_add(C_LOCAL_PAUSED)) != 0;
-        let peer = |c: &mut Cpu| rd32(c, this.wrapping_add(C_PEER_PAUSED)) != 0;
-        let show_wait = |c: &mut Cpu| rd32(c, this.wrapping_add(C_SHOW_WAIT)) != 0;
-        // Peer paused: shown in race states 4 and 5, else only while the engine's playing NIS
-        // list is not 2.
-        let peer_view = |c: &mut Cpu| {
+        1 => {
             let app = rd32(c, gp_below(c, GP_APP));
             let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
-            let race = c.read_object::<GameModule, _>(game, |g| g.ai);
-            let kind = (c.read_object::<Ai, _>(race, |a| a.state) as u32).wrapping_sub(4);
-            let engine = script_engine(c);
-            kind < 2 || read_script_engine(c, engine, |e| e.playing_nis_list) != 2
-        };
-        let action = match mode {
-            0 => {
-                if local(c) {
-                    Popup::Nothing
-                } else if peer(c) {
-                    if peer_view(c) {
-                        Popup::Show(1)
-                    } else {
-                        Popup::Nothing
-                    }
-                } else if show_wait(c) {
-                    Popup::Show(2)
-                } else {
-                    Popup::Nothing
-                }
+            let generation = c.read_object::<GameModule, _>(game, |g| g.current_state_id) as u32;
+            let hidden_by_lobby = generation == 2 && {
+                let engine = script_engine(c);
+                read_script_engine(c, engine, |e| e.playing_nis_list) == 2
+            };
+            if hidden_by_lobby || !peer(c) {
+                Popup::Hide
+            } else if !local(c) {
+                Popup::Nothing
+            } else {
+                Popup::Hide
             }
-            1 => {
-                let app = rd32(c, gp_below(c, GP_APP));
-                let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
-                let generation =
-                    c.read_object::<GameModule, _>(game, |g| g.current_state_id) as u32;
-                let hidden_by_lobby = generation == 2 && {
-                    let engine = script_engine(c);
-                    read_script_engine(c, engine, |e| e.playing_nis_list) == 2
-                };
-                if hidden_by_lobby || !peer(c) {
-                    Popup::Hide
-                } else if !local(c) {
-                    Popup::Nothing
-                } else {
-                    Popup::Hide
-                }
+        }
+        2 => {
+            if local(c) {
+                Popup::Hide
+            } else if peer(c) {
+                Popup::Show(1)
+            } else if !show_wait(c) {
+                Popup::Hide
+            } else if (rd32(c, this.wrapping_add(C_RESUME_GRACE)) as i32) <= 0 {
+                Popup::Nothing
+            } else {
+                Popup::Hide
             }
-            2 => {
-                if local(c) {
-                    Popup::Hide
-                } else if peer(c) {
-                    Popup::Show(1)
-                } else if !show_wait(c) {
-                    Popup::Hide
-                } else if (rd32(c, this.wrapping_add(C_RESUME_GRACE)) as i32) <= 0 {
-                    Popup::Nothing
-                } else {
-                    Popup::Hide
-                }
-            }
-            _ => Popup::Hide,
-        };
-        let table = rd32(c, state.wrapping_add(8));
-        let delta = c.lh(table.wrapping_add(0xc0)) as u32;
-        let slot = rd32(c, table.wrapping_add(0xc4));
-        match action {
-            Popup::Nothing => {}
-            Popup::Show(new_mode) => {
+        }
+        _ => Popup::Hide,
+    };
+    let table = rd32(c, state.wrapping_add(8));
+    let delta = c.lh(table.wrapping_add(0xc0)) as u32;
+    let slot = rd32(c, table.wrapping_add(0xc4));
+    match action {
+        Popup::Nothing => {}
+        Popup::Show(new_mode) => {
+            // The text, NUL-terminated, lent to the show call.
+            lend(c, 2 * POPUP_TEXT_UNITS as u32, |c, buffer| {
                 for (i, unit) in units.iter().enumerate() {
                     c.sh(buffer.wrapping_add(2 * i as u32), *unit as u64);
                 }
@@ -573,16 +560,16 @@ pub fn c_game_comm_update_wait_popup(c: &mut Cpu, this: u32) -> R<()> {
                     c,
                     slot,
                     [state.wrapping_add(delta), POPUP_EVENT_SHOW, buffer],
-                )?;
-                wr32(c, this.wrapping_add(C_POPUP_MODE), new_mode);
-            }
-            Popup::Hide => {
-                gcall(c, slot, [state.wrapping_add(delta), POPUP_EVENT_HIDE, 0])?;
-                wr32(c, this.wrapping_add(C_POPUP_MODE), 0);
-            }
+                )
+            })?;
+            wr32(c, this.wrapping_add(C_POPUP_MODE), new_mode);
         }
-        Ok(())
-    })
+        Popup::Hide => {
+            gcall(c, slot, [state.wrapping_add(delta), POPUP_EVENT_HIDE, 0])?;
+            wr32(c, this.wrapping_add(C_POPUP_MODE), 0);
+        }
+    }
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -686,6 +673,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::sx;
 
     const GAME_MODULE_UI: u32 = 0x48;
     const GAME_MODULE_RACE_MGR: u32 = 0xc;

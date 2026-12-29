@@ -7,12 +7,13 @@
 //! RAM at their real addresses and layouts, reached through the named offsets below. Calls into
 //! code that is still register-level stay `call_full` calls by address with whole 64-bit argument
 //! lanes (the five vtable methods, `cRailManNode_addRail` and the NIS list engine), so the call
-//! logs match the generated bodies'. `MEM_copy` is still called with the old frame's `frame+0x10`
-//! scratch destination for the call log, but the typed body builds the four-word parameter block
-//! from the template source and the argument records directly and never reads callee-written stack
-//! scratch. The one-time template init writes stay in guest memory at their real addresses.
+//! logs match the generated bodies'. `MEM_copy` is still called with a lent guest buffer of the
+//! copy's size (`scratch::lend`) as its destination for the call log, but the typed body builds the
+//! four-word parameter block from the template source and the argument records directly and never
+//! reads callee-written guest scratch. The one-time template init writes stay in guest memory at
+//! their real addresses.
 //! Argument indices past the four-word block (0..3) are outside the struct contract and halt with a
-//! diagnostic instead of writing into the old stack frame (the fixture never feeds one; the game's
+//! diagnostic instead of writing past the block (the fixture never feeds one; the game's
 //! fields are 0..3).
 //!
 //! Floats: the parameter block's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`),
@@ -30,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::{wscript_being, wscript_inst};
 
@@ -216,19 +218,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -280,17 +269,9 @@ fn resolve_instance(c: &mut Cpu, id: u32) -> u32 {
     find_instance(c, id)
 }
 
-/// Run the static init (once), the `MEM_copy` call (with the old frame's `frame+0x10` scratch
-/// destination for the call log), and the `(params, count)` fill loop; returns the four-word
-/// parameter block.
-fn prepare_block(
-    c: &mut Cpu,
-    gp: u32,
-    b: &ScriptBlock,
-    count: u64,
-    params: u64,
-    frame: u32,
-) -> R<[u32; 4]> {
+/// Run the static init (once), the `MEM_copy` call (into a lent guest buffer of the copy's size,
+/// for the call log), and the `(params, count)` fill loop; returns the four-word parameter block.
+fn prepare_block(c: &mut Cpu, gp: u32, b: &ScriptBlock, count: u64, params: u64) -> R<[u32; 4]> {
     let src = match b.src {
         TemplateSrc::Gp(off) => gp.wrapping_add(off),
         TemplateSrc::Abs(addr) => addr,
@@ -307,11 +288,12 @@ fn prepare_block(
     for i in 0..words {
         block[i] = rd32(c, src.wrapping_add(4 * i as u32));
     }
-    let dst = frame.wrapping_add(0x10);
-    if b.prefill {
-        c.sw(dst, 0xffff_ffffu64);
-    }
-    gcall(c, MEM_COPY, &[dst, src, b.len][..])?;
+    lend(c, b.len, |c, dst| {
+        if b.prefill {
+            c.sw(dst, 0xffff_ffffu64);
+        }
+        gcall(c, MEM_COPY, &[dst, src, b.len][..])
+    })?;
 
     if (count as i64) > 0 {
         let kinds = gp.wrapping_add(b.types);
@@ -355,21 +337,19 @@ fn prepare_block(
 pub fn wscript_fn_unhide(c: &mut Cpu, sret_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let sret = sret_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_block(c, gp, &UNHIDE_BLOCK, count, params, frame)?;
-        let instance = resolve_instance(c, block[0]);
-        if instance != 0 {
-            let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
-            if active != 0 {
-                let typed = vcall(c, active, NODE_VTABLE, SLOT_IS_TYPE, &[0x10])?;
-                if typed != 0 {
-                    vcall(c, active, NODE_VTABLE, SLOT_DELETE, &[3])?;
-                }
+    let block = prepare_block(c, gp, &UNHIDE_BLOCK, count, params)?;
+    let instance = resolve_instance(c, block[0]);
+    if instance != 0 {
+        let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
+        if active != 0 {
+            let typed = vcall(c, active, NODE_VTABLE, SLOT_IS_TYPE, &[0x10])?;
+            if typed != 0 {
+                vcall(c, active, NODE_VTABLE, SLOT_DELETE, &[3])?;
             }
         }
-        write_nil(c, sret);
-        Ok(sret_full)
-    })
+    }
+    write_nil(c, sret);
+    Ok(sret_full)
 }
 
 // --- WScriptFn_KillRestorable (0x300418). ------------------------------------------------------
@@ -380,21 +360,19 @@ pub fn wscript_fn_unhide(c: &mut Cpu, sret_full: u64, count: u64, params: u64) -
 pub fn wscript_fn_kill_restorable(c: &mut Cpu, sret_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let sret = sret_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_block(c, gp, &EXPIRE_BLOCK, count, params, frame)?;
-        let instance = resolve_instance(c, block[0]);
-        let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
-        if active != 0 {
-            let expire = block[1];
-            if expire == 0 {
-                vcall(c, active, NODE_VTABLE, SLOT_EXPIRE, &[0])?;
-            } else if expire == 1 {
-                vcall(c, active, NODE_VTABLE, SLOT_EXPIRE, &[1])?;
-            }
+    let block = prepare_block(c, gp, &EXPIRE_BLOCK, count, params)?;
+    let instance = resolve_instance(c, block[0]);
+    let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
+    if active != 0 {
+        let expire = block[1];
+        if expire == 0 {
+            vcall(c, active, NODE_VTABLE, SLOT_EXPIRE, &[0])?;
+        } else if expire == 1 {
+            vcall(c, active, NODE_VTABLE, SLOT_EXPIRE, &[1])?;
         }
-        write_nil(c, sret);
-        Ok(sret_full)
-    })
+    }
+    write_nil(c, sret);
+    Ok(sret_full)
 }
 
 // --- WScriptFn_Kill (0x3005e8). ----------------------------------------------------------------
@@ -405,16 +383,14 @@ pub fn wscript_fn_kill_restorable(c: &mut Cpu, sret_full: u64, count: u64, param
 pub fn wscript_fn_kill(c: &mut Cpu, sret_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let sret = sret_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_block(c, gp, &KILL_BLOCK, count, params, frame)?;
-        let instance = resolve_instance(c, block[0]);
-        let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
-        if active != 0 {
-            vcall(c, active, NODE_VTABLE, SLOT_LOSE_FOCUS, &[])?;
-        }
-        write_nil(c, sret);
-        Ok(sret_full)
-    })
+    let block = prepare_block(c, gp, &KILL_BLOCK, count, params)?;
+    let instance = resolve_instance(c, block[0]);
+    let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
+    if active != 0 {
+        vcall(c, active, NODE_VTABLE, SLOT_LOSE_FOCUS, &[])?;
+    }
+    write_nil(c, sret);
+    Ok(sret_full)
 }
 
 // --- WScriptFn_ResetRiderAtObject (0x300770) and PlaceRiderAtObject (0x300948). ----------------
@@ -433,27 +409,25 @@ fn rider_at_object(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let sret = sret_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let words = prepare_block(c, gp, block, count, params, frame)?;
-        let instance = resolve_instance(c, words[0]);
-        let rider_index = wscript_being(c) as u32;
-        if (rider_index as i32) >= 0 && instance != 0 {
-            let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
-            let root = if active == 0 {
-                sx(instance.wrapping_add(INSTANCE_XFORM))
-            } else {
-                vcall(c, active, NODE_VTABLE, SLOT_GET_ROOT_TRANSFORM, &[])?
-            };
-            let app = rd32(c, gp.wrapping_sub(GP_APP));
-            let wobj = rd32(c, app.wrapping_add(APP_GAME));
-            let ai = game_ai(c, wobj);
-            let rider = ai_rider(c, ai, rider_index);
-            let core = rider.wrapping_add(RIDER_CORE);
-            vcall(c, core, 0, slot, &[root])?;
-        }
-        write_nil(c, sret);
-        Ok(sret_full)
-    })
+    let words = prepare_block(c, gp, block, count, params)?;
+    let instance = resolve_instance(c, words[0]);
+    let rider_index = wscript_being(c) as u32;
+    if (rider_index as i32) >= 0 && instance != 0 {
+        let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
+        let root = if active == 0 {
+            sx(instance.wrapping_add(INSTANCE_XFORM))
+        } else {
+            vcall(c, active, NODE_VTABLE, SLOT_GET_ROOT_TRANSFORM, &[])?
+        };
+        let app = rd32(c, gp.wrapping_sub(GP_APP));
+        let wobj = rd32(c, app.wrapping_add(APP_GAME));
+        let ai = game_ai(c, wobj);
+        let rider = ai_rider(c, ai, rider_index);
+        let core = rider.wrapping_add(RIDER_CORE);
+        vcall(c, core, 0, slot, &[root])?;
+    }
+    write_nil(c, sret);
+    Ok(sret_full)
 }
 
 /// `Result* WScriptFn_ResetRiderAtObject(int n, Arg* params)` (0x300770, `TransportFunc`):
@@ -494,20 +468,18 @@ pub fn wscript_fn_place_rider_at_object(
 pub fn wscript_fn_set_rail_enabled(c: &mut Cpu, sret_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let sret = sret_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_block(c, gp, &RAIL_BLOCK, count, params, frame)?;
-        let spline = block[0];
-        if spline != 0xffff_ffff {
-            let cmd = block[1];
-            if cmd == 1 {
-                call_full(c, RAIL_ADD, [sx(spline), 1, 0, 0, 0, 0, 0, 0])?;
-            } else if cmd == 0 {
-                call_full(c, RAIL_ADD, [sx(spline), 0, 0, 0, 0, 0, 0, 0])?;
-            }
+    let block = prepare_block(c, gp, &RAIL_BLOCK, count, params)?;
+    let spline = block[0];
+    if spline != 0xffff_ffff {
+        let cmd = block[1];
+        if cmd == 1 {
+            call_full(c, RAIL_ADD, [sx(spline), 1, 0, 0, 0, 0, 0, 0])?;
+        } else if cmd == 0 {
+            call_full(c, RAIL_ADD, [sx(spline), 0, 0, 0, 0, 0, 0, 0])?;
         }
-        write_nil(c, sret);
-        Ok(sret_full)
-    })
+    }
+    write_nil(c, sret);
+    Ok(sret_full)
 }
 
 // --- WScriptFn_PlayScriptList (0x300c78). ------------------------------------------------------
@@ -519,40 +491,38 @@ pub fn wscript_fn_set_rail_enabled(c: &mut Cpu, sret_full: u64, count: u64, para
 pub fn wscript_fn_play_script_list(c: &mut Cpu, sret_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let sret = sret_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_block(c, gp, &NIS_BLOCK, count, params, frame)?;
-        let cmd = block[1];
-        let id = sx(block[0]);
-        match cmd {
-            0 => {
-                let engine = rd32(c, gp.wrapping_sub(GP_ENGINE));
-                call_full(
-                    c,
-                    NIS_ADD_BY_HASH,
-                    [sx(engine), 0, id, 3, u64::MAX, u64::MAX, u64::MAX, 0],
-                )?;
-                let engine = rd32(c, gp.wrapping_sub(GP_ENGINE));
-                call_full(c, NIS_READY, [sx(engine), 0, 0, 0, 0, 0, 0, 0])?;
-            }
-            1 => {
-                let engine = rd32(c, gp.wrapping_sub(GP_ENGINE));
-                call_full(
-                    c,
-                    NIS_ADD_BY_CATEGORY,
-                    [sx(engine), 0, id, 3, 0, u64::MAX, u64::MAX, u64::MAX],
-                )?;
-                let engine = rd32(c, gp.wrapping_sub(GP_ENGINE));
-                call_full(c, NIS_READY, [sx(engine), 0, 0, 0, 0, 0, 0, 0])?;
-            }
-            2 => {
-                let engine = rd32(c, gp.wrapping_sub(GP_ENGINE));
-                call_full(c, NIS_PLAY, [sx(engine), 0, 1, 0, 0, 0, 0, 0])?;
-            }
-            _ => {}
+    let block = prepare_block(c, gp, &NIS_BLOCK, count, params)?;
+    let cmd = block[1];
+    let id = sx(block[0]);
+    match cmd {
+        0 => {
+            let engine = rd32(c, gp.wrapping_sub(GP_ENGINE));
+            call_full(
+                c,
+                NIS_ADD_BY_HASH,
+                [sx(engine), 0, id, 3, u64::MAX, u64::MAX, u64::MAX, 0],
+            )?;
+            let engine = rd32(c, gp.wrapping_sub(GP_ENGINE));
+            call_full(c, NIS_READY, [sx(engine), 0, 0, 0, 0, 0, 0, 0])?;
         }
-        write_nil(c, sret);
-        Ok(sret_full)
-    })
+        1 => {
+            let engine = rd32(c, gp.wrapping_sub(GP_ENGINE));
+            call_full(
+                c,
+                NIS_ADD_BY_CATEGORY,
+                [sx(engine), 0, id, 3, 0, u64::MAX, u64::MAX, u64::MAX],
+            )?;
+            let engine = rd32(c, gp.wrapping_sub(GP_ENGINE));
+            call_full(c, NIS_READY, [sx(engine), 0, 0, 0, 0, 0, 0, 0])?;
+        }
+        2 => {
+            let engine = rd32(c, gp.wrapping_sub(GP_ENGINE));
+            call_full(c, NIS_PLAY, [sx(engine), 0, 1, 0, 0, 0, 0, 0])?;
+        }
+        _ => {}
+    }
+    write_nil(c, sret);
+    Ok(sret_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

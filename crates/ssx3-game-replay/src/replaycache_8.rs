@@ -12,8 +12,8 @@
 //! logs match the old bodies'.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames (the
-//! cursor and event words handed to register-level callees are scratch frames of 0x10 bytes, as
-//! the old frames left below their saved `ra`), the stale argument registers the old bodies
+//! cursor and event words handed to register-level callees are lent guest memory of 0x10 bytes,
+//! `scratch::lend`), the stale argument registers the old bodies
 //! pass on to callees that take fewer arguments (a channel player's `Stop()` got the player in
 //! `a1`), and the register leftovers. The speed the old run-to-end body keeps in `f20`/`f21` is
 //! the raw word of the field (`lwc1`/`swc1`), kept as `u32` bits here.
@@ -31,6 +31,7 @@ use ssx3_game_base::race::{Ai, GameCamera, GameModule, ai_table_word, read_rider
 use ssx3_game_base::replay::{
     FRAME_LIST_AT, ReplayFrame, read_frame, read_frame_list, read_replay, with_replay,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
@@ -152,17 +153,6 @@ fn world_ptr(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
     c.read_object::<GameModule, _>(game, |g| g.ai)
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Call the virtual method at byte offset `slot` of the vtable whose pointer is at `obj +
@@ -322,7 +312,8 @@ pub fn in_seq_channel_restart(c: &mut Cpu, this: u32) -> R<u32> {
     if read_script_player_entity(c, this, |e| e.is_playing) == 0 {
         return Ok(0);
     }
-    framed(c, 0x10, |c, events| channel_restart_body(c, this, events))
+    // The events word each channel's `Play` fills: guest memory.
+    lend(c, 0x10, |c, events| channel_restart_body(c, this, events))
 }
 
 fn channel_restart_body(c: &mut Cpu, this: u32, events: u32) -> R<u32> {
@@ -518,7 +509,7 @@ pub fn replay_on_rider_event(c: &mut Cpu, replay: u32, player: u32, kind: u32) -
 /// otherwise stores the header words, clears the snapshot list (`+0x3b0`), reads the save's
 /// snapshots (`save + 4` of them: allocate, read from the cursor, push back), then each replay
 /// cache slot (`+0x48c`..) that is set (the count is the mode), enters state 8 and returns 1.
-/// The cursor (`char*`, starting at `save + 0x28`) is a one-word scratch frame the readers
+/// The cursor (`char*`, starting at `save + 0x28`) is a one-word lent buffer the readers
 /// advance.
 pub fn replay_load_saved(c: &mut Cpu, replay: u32, save: u32) -> R<u32> {
     let world = world_ptr(c);
@@ -526,7 +517,8 @@ pub fn replay_load_saved(c: &mut Cpu, replay: u32, save: u32) -> R<u32> {
     if mode != c.read_object::<Ai, _>(world, |a| a.players_allocated) as u32 {
         return Ok(0);
     }
-    framed(c, 0x10, |c, cursor| {
+    // The cursor the readers advance: guest memory.
+    lend(c, 0x10, |c, cursor| -> R<u32> {
         let list = replay.wrapping_add(FRAME_LIST_AT);
         let segment = rd32(c, save.wrapping_add(S_SEGMENT));
         let flag = rd32(c, save.wrapping_add(S_FLAG));

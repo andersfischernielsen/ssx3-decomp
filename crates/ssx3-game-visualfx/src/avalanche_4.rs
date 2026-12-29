@@ -25,7 +25,7 @@
 //! constructor `CollSphere_ctor` (0x0032fb48), `Nash_FindClosestObjectContact` (0x003378c0),
 //! `Nash_FindClosestContact` (0x00336850), `Instance_HasAnimNodes` (0x00350698) and `qsort`.
 //!
-//! One lent `with_stack` frame carries what those collision calls need as guest memory: the
+//! One `scratch::lend` buffer carries what those collision calls need as guest memory: the
 //! position vector the sweeps read (`CollSphere_ctor`'s centre pointer), the two 0xa0-byte sweep
 //! records (written by the constructor, read through the virtual slots by the contact tests, a
 //! real boundary) and the 0x80-byte hit record the two contact tests write. The hit is written
@@ -52,9 +52,10 @@ use crate::call::{Unwound, gcall};
 use crate::lensfx_2::world_painter_sample_surface_colours_value;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -233,19 +234,6 @@ fn get_hit(c: &mut Cpu, at: u32) -> Hit {
     }))
 }
 
-/// A one-frame stack buffer bridge: `bytes` below `sp` (16-byte aligned), restored afterwards on
-/// a normal return (a callee that does not come back leaves `sp` down, as in the old body).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 fn vadd(a: V4, b: V4) -> V4 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
 }
@@ -395,7 +383,7 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
     let ry = rand_range(c, lo, hi)?;
     let rnd: V4 = [VuF32(rx.0), VuF32(ry.0), VuF32(noise.0), VuF32(twist.0)];
 
-    with_stack(c, LENT_SIZE, |c, lent| {
+    lend(c, LENT_SIZE, |c, lent| {
         let pos_at = lent.wrapping_add(LENT_POS);
         let sweep1 = lent.wrapping_add(LENT_SWEEP1);
         let sweep2 = lent.wrapping_add(LENT_SWEEP2);
@@ -691,6 +679,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, put_floats};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (the fakes are hooked once per process; other tests'

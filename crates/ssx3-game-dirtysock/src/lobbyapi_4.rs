@@ -9,12 +9,13 @@
 //! forwarded where the old bodies forward them and the callee's whole `v0` is kept where it is
 //! passed on.
 //!
-//! `LobbyApi_DebugPacket` stages the two stack varargs (`sp+0` and `sp+8`) of the header call to
-//! `LobbyApi_DebugPrintf` in a typed-filled scratch frame of the old size (`0x40`), lent to that
-//! one call.
+//! Guest memory is lent (`scratch::lend`) only to callees that take its address:
+//! `LobbyApi_DebugPacket` lends the two stack varargs (`sp+0` and `sp+8`) of its header call to
+//! `LobbyApi_DebugPrintf`, `LobbyApi_Send` the login record and its password (at their old
+//! offsets) to the encryption and the send, and `LobbyApi_Ping` its record to the ping request.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register
-//! saves (apart from the `LobbyApi_DebugPacket` stack arguments), event delivery timing (native
+//! saves (apart from the lent buffers above), event delivery timing (native
 //! code charges no cycles; structured loop checks remain at the old heads), stale argument
 //! registers left for callees that ignore them, and dead `v0` leftovers of void functions apart
 //! from `LobbyApi_DebugPacket`'s last `DebugPrintf` result. Kernel services: none.
@@ -27,10 +28,11 @@ use crate::lobbyutil_5::lobby_encrypt_string;
 use crate::tags::{TagRecord, strnzcpy_value, tag_field_find, write_text};
 use crate::tags_2::poll;
 use crate::tags_3::tag_field_get_number;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -154,19 +156,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success only (the
-/// old prologue/epilogue pair leaves the frame down when a callee unwinds).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with all eight whole 64-bit register arguments and return the whole `v0`.
@@ -456,90 +445,91 @@ fn shifted_byte(word: u32, shift: u32) -> u64 {
 /// classify the payload text at `+0xc` (empty, control byte, more than 240 characters, or the
 /// text itself) and print the matching line.
 pub fn lobby_api_debug_packet(c: &mut Cpu, api: u32, packet: u32) -> R<()> {
-    with_stack(c, 0x40, |c, local| {
-        let mut tag: u64 = c.lw(packet.wrapping_add(4));
-        let mut kind: u64 = c.lw(packet.wrapping_add(8));
-        let data_full: u64 = c.lw(packet.wrapping_add(0xc));
-        let data = data_full as u32;
-        let tagged = tag != u64::MAX;
-        if kind == 0 {
-            kind = CODE_NONE;
-        }
-        if !tagged {
-            tag = CODE_EVENT;
-            if kind != u64::MAX {
-                if kind != CODE_DISCONNECTED {
-                    kind = CODE_NONE;
-                } else {
-                    kind = CODE_DISC;
-                }
+    let mut tag: u64 = c.lw(packet.wrapping_add(4));
+    let mut kind: u64 = c.lw(packet.wrapping_add(8));
+    let data_full: u64 = c.lw(packet.wrapping_add(0xc));
+    let data = data_full as u32;
+    let tagged = tag != u64::MAX;
+    if kind == 0 {
+        kind = CODE_NONE;
+    }
+    if !tagged {
+        tag = CODE_EVENT;
+        if kind != u64::MAX {
+            if kind != CODE_DISCONNECTED {
+                kind = CODE_NONE;
             } else {
-                kind = CODE_CONN;
+                kind = CODE_DISC;
             }
+        } else {
+            kind = CODE_CONN;
         }
-        let tag_w = tag as u32;
-        let kind_w = kind as u32;
-        let a2 = shifted_byte(tag_w, 24);
-        let a3 = shifted_byte(tag_w, 16);
-        let t0 = shifted_byte(tag_w, 8);
-        let t1 = tag;
-        let t2 = shifted_byte(kind_w, 24);
-        let t3 = shifted_byte(kind_w, 16);
-        c.sw(local, shifted_byte(kind_w, 8));
-        c.sw(local.wrapping_add(8), kind);
+    }
+    let tag_w = tag as u32;
+    let kind_w = kind as u32;
+    let a2 = shifted_byte(tag_w, 24);
+    let a3 = shifted_byte(tag_w, 16);
+    let t0 = shifted_byte(tag_w, 8);
+    let t1 = tag;
+    let t2 = shifted_byte(kind_w, 24);
+    let t3 = shifted_byte(kind_w, 16);
+    // The last two bytes are the ninth and tenth arguments, at the callee's `sp + 0`/`sp + 8`.
+    lend(c, 0x10, |c, stack| {
+        c.sw(stack, shifted_byte(kind_w, 8));
+        c.sw(stack.wrapping_add(8), kind);
         call_full(
             c,
             LOBBY_API_DEBUG_PRINTF,
             [sx(api), FMT_HEADER as u64, a2, a3, t0, t1, t2, t3],
-        )?;
+        )
+    })?;
 
-        let first = c.lb(data) as i64;
-        let mut count = 0u32;
-        let mut control = 0u32;
-        if first != 0 && first < 127 {
-            let mut at = data;
-            let mut current = first;
-            loop {
-                let byte = c.lbu(at) as u32;
-                if current < 32 {
-                    if byte.wrapping_sub(9) < 2 {
-                        // Tab/newline: advance as usual.
-                    } else if current != 13 {
-                        control = 1;
-                        break;
-                    }
-                }
-                at = at.wrapping_add(1);
-                let next = c.lb(at) as i64;
-                count = count.wrapping_add(1);
-                if next == 0 {
+    let first = c.lb(data) as i64;
+    let mut count = 0u32;
+    let mut control = 0u32;
+    if first != 0 && first < 127 {
+        let mut at = data;
+        let mut current = first;
+        loop {
+            let byte = c.lbu(at) as u32;
+            if current < 32 {
+                if byte.wrapping_sub(9) < 2 {
+                    // Tab/newline: advance as usual.
+                } else if current != 13 {
+                    control = 1;
                     break;
                 }
-                if next < 127 {
-                    current = next;
-                    if event_due(c) {
-                        deliver_event_here(c, LOBBY_DEBUG_SCAN_HEAD);
-                    }
-                    continue;
-                }
+            }
+            at = at.wrapping_add(1);
+            let next = c.lb(at) as i64;
+            count = count.wrapping_add(1);
+            if next == 0 {
                 break;
             }
+            if next < 127 {
+                current = next;
+                if event_due(c) {
+                    deliver_event_here(c, LOBBY_DEBUG_SCAN_HEAD);
+                }
+                continue;
+            }
+            break;
         }
-        if count == 0 {
-            call_u32(c, LOBBY_API_DEBUG_PRINTF, &[api, FMT_EMPTY])?;
-        } else if control != 0 {
-            call_u32(c, LOBBY_API_DEBUG_PRINTF, &[api, FMT_CONTROL])?;
-        } else if (sx(count) as i64) < 241 {
-            call_full(
-                c,
-                LOBBY_API_DEBUG_PRINTF,
-                [sx(api), FMT_TEXT as u64, data_full, 0, 0, 0, 0, 0],
-            )?;
-        } else {
-            call_u32(c, LOBBY_API_DEBUG_PRINTF, &[api, FMT_LONG])?;
-        }
-        Ok(())
-    })
+    }
+    if count == 0 {
+        call_u32(c, LOBBY_API_DEBUG_PRINTF, &[api, FMT_EMPTY])?;
+    } else if control != 0 {
+        call_u32(c, LOBBY_API_DEBUG_PRINTF, &[api, FMT_CONTROL])?;
+    } else if (sx(count) as i64) < 241 {
+        call_full(
+            c,
+            LOBBY_API_DEBUG_PRINTF,
+            [sx(api), FMT_TEXT as u64, data_full, 0, 0, 0, 0, 0],
+        )?;
+    } else {
+        call_u32(c, LOBBY_API_DEBUG_PRINTF, &[api, FMT_LONG])?;
+    }
+    Ok(())
 }
 
 // --- LobbyApi_Send. ----------------------------------------------------------------------------
@@ -556,27 +546,33 @@ pub fn lobby_api_send(
 ) -> R<u64> {
     const FRAME: u32 = 0x290;
     let at = |offset: u32| (api as u32).wrapping_add(offset);
-    request_frame(c, FRAME, |c, sp| {
-        let state = c.lw(at(LOBBY_API_STATE_TAG)) as u32;
-        if ![TAG_IDLE, TAG_AUTH, TAG_ACCT, TAG_SKEY].contains(&state) {
-            return Ok(u64::MAX);
-        }
-        let request = call_wide(c, LOBBY_API_ADD_REQUEST, [api, kind, callback, arg])?;
-        if request == 0 {
-            return Ok(-2i64 as u64);
-        }
-        let mut lent = text;
-        if [TAG_AUTH, TAG_ACCT, TAG_PASS].map(sx).contains(&kind) {
-            login_record(c, api as u32, text as u32, sp)?.lend(c, sp);
-            lent = sx(sp);
-        }
+    let state = c.lw(at(LOBBY_API_STATE_TAG)) as u32;
+    if ![TAG_IDLE, TAG_AUTH, TAG_ACCT, TAG_SKEY].contains(&state) {
+        return Ok(u64::MAX);
+    }
+    let request = call_wide(c, LOBBY_API_ADD_REQUEST, [api, kind, callback, arg])?;
+    if request == 0 {
+        return Ok(-2i64 as u64);
+    }
+    let send = |c: &mut Cpu, lent: u64| -> R<()> {
         if kind == sx(TAG_SNAP) {
             expect_snapshot(c, api as u32, lent as u32)?;
         }
         let connection = c.lw(at(LOBBY_API_ARIES));
         call_wide(c, PROTO_ARIES_SEND, [connection, kind, 0, lent, u64::MAX])?;
-        Ok(c.lw((request as u32).wrapping_add(LOBBY_REQ_ID)))
-    })
+        Ok(())
+    };
+    if [TAG_AUTH, TAG_ACCT, TAG_PASS].map(sx).contains(&kind) {
+        // The login record and the password are lent at their old offsets: the password to the
+        // encryption, the record to the send.
+        lend(c, FRAME, |c, sp| -> R<()> {
+            login_record(c, api as u32, text as u32, sp)?.lend(c, sp);
+            send(c, sx(sp))
+        })?;
+    } else {
+        send(c, text)?;
+    }
+    Ok(c.lw((request as u32).wrapping_add(LOBBY_REQ_ID)))
 }
 
 /// `text` with the client's own fields and the password encrypted: with the server's key if it
@@ -664,53 +660,52 @@ pub fn lobby_api_ping(
     [address, time]: [u64; 2],
     [callback, arg]: [u64; 2],
 ) -> R<u64> {
-    const FRAME: u32 = 0x160;
     const RECORD_SIZE: u32 = 0x100;
     const MAX_PINGS: i64 = 64;
     let at = |offset: u32| (api as u32).wrapping_add(offset);
-    request_frame(c, FRAME, |c, sp| {
-        let state = c.lw(at(LOBBY_API_STATE_TAG)) as u32;
-        if ![TAG_CONN, TAG_IDLE, TAG_AUTH, TAG_ACCT].contains(&state) {
-            return Ok(u64::MAX);
-        }
-        if c.lw(at(LOBBY_API_PING_CHAN)) == 0 {
-            return Ok(-2i64 as u64);
-        }
-        if c.lw(at(LOBBY_API_PING_COUNT)) as i64 >= MAX_PINGS {
-            return Ok(-3i64 as u64);
-        }
-        let args = [api, sx(TAG_PING), callback, arg];
-        let request = call_wide(c, LOBBY_API_ADD_REQUEST, args)? as u32;
-        if request == 0 {
-            return Ok(-4i64 as u64);
-        }
-        let field = |offset: u32| request.wrapping_add(offset);
-        c.sw(field(LOBBY_REQ_ADDRESS), address);
-        let connection = c.lw(at(LOBBY_API_ARIES));
-        let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
-        let deadline = sx((now as u32).wrapping_add(time as u32));
-        c.sw(field(LOBBY_REQ_DEADLINE), deadline);
-        let mut kept = guest_text(c, name as u32);
-        // The original left the last byte as it was: a longer name had no end.
-        kept.truncate(LOBBY_REQ_NAME_SIZE as usize - 1);
-        kept.resize(LOBBY_REQ_NAME_SIZE as usize, 0);
-        for (byte, at) in kept.into_iter().zip(field(LOBBY_REQ_NAME)..) {
-            c.sb(at, byte.into());
-        }
+    let state = c.lw(at(LOBBY_API_STATE_TAG)) as u32;
+    if ![TAG_CONN, TAG_IDLE, TAG_AUTH, TAG_ACCT].contains(&state) {
+        return Ok(u64::MAX);
+    }
+    if c.lw(at(LOBBY_API_PING_CHAN)) == 0 {
+        return Ok(-2i64 as u64);
+    }
+    if c.lw(at(LOBBY_API_PING_COUNT)) as i64 >= MAX_PINGS {
+        return Ok(-3i64 as u64);
+    }
+    let args = [api, sx(TAG_PING), callback, arg];
+    let request = call_wide(c, LOBBY_API_ADD_REQUEST, args)? as u32;
+    if request == 0 {
+        return Ok(-4i64 as u64);
+    }
+    let field = |offset: u32| request.wrapping_add(offset);
+    c.sw(field(LOBBY_REQ_ADDRESS), address);
+    let connection = c.lw(at(LOBBY_API_ARIES));
+    let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
+    let deadline = sx((now as u32).wrapping_add(time as u32));
+    c.sw(field(LOBBY_REQ_DEADLINE), deadline);
+    let mut kept = guest_text(c, name as u32);
+    // The original left the last byte as it was: a longer name had no end.
+    kept.truncate(LOBBY_REQ_NAME_SIZE as usize - 1);
+    kept.resize(LOBBY_REQ_NAME_SIZE as usize, 0);
+    for (byte, at) in kept.into_iter().zip(field(LOBBY_REQ_NAME)..) {
+        c.sb(at, byte.into());
+    }
 
-        // The rest of what is sent was old stack.
+    let mut record = TagRecord::new(RECORD_SIZE);
+    record.set_string(c, KEY_NAME, name)?;
+    record.set_address(c, KEY_ADDR, address)?;
+    let pinger = c.lw(at(LOBBY_API_PING_CHAN));
+    // The record, lent to the request whole (the rest of what is sent was old stack: zeros).
+    lend(c, RECORD_SIZE, |c, sp| {
         (sp..sp + RECORD_SIZE).for_each(|at| c.sb(at, 0));
-        let mut record = TagRecord::new(RECORD_SIZE);
-        record.set_string(c, KEY_NAME, name)?;
-        record.set_address(c, KEY_ADDR, address)?;
         record.lend(c, sp);
-        let pinger = c.lw(at(LOBBY_API_PING_CHAN));
         let args = [pinger, address, sx(sp), RECORD_SIZE.into()];
-        call_wide(c, PROTO_PING_REQUEST, args)?;
-        let count = c.lw(at(LOBBY_API_PING_COUNT)) as u32;
-        c.sw(at(LOBBY_API_PING_COUNT), sx(count.wrapping_add(1)));
-        Ok(c.lw(field(LOBBY_REQ_ID)))
-    })
+        call_wide(c, PROTO_PING_REQUEST, args)
+    })?;
+    let count = c.lw(at(LOBBY_API_PING_COUNT)) as u32;
+    c.sw(at(LOBBY_API_PING_COUNT), sx(count.wrapping_add(1)));
+    Ok(c.lw(field(LOBBY_REQ_ID)))
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

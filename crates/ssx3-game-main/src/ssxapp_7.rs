@@ -47,6 +47,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::lens::with_lens_views;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{ScriptEngine, read_vid_engine};
 use ssx3_game_base::view_man::{RECT_STRIDE, VIEW_RECT, current_camera, view_count, with_view_man};
 use ssx3_game_bx::matrix_math::mat4_inverse_value;
@@ -151,7 +152,7 @@ const TWO: u32 = 0x4000_0000;
 const SCREEN_W: u32 = 0x4420_0000; // 640.0
 const SCREEN_H: u32 = 0x43f0_0000; // 480.0
 
-/// The view loop's scratch: the view box (min, max) at `+0`, the visible set at `+0x20`.
+/// The view loop's lent memory: the view box (min, max) at `+0`, the visible set at `+0x20`.
 const LOOP_FRAME: u32 = 0x8200;
 const FRAME_BOX: u32 = 0x0;
 const FRAME_WORLD: u32 = 0x20;
@@ -166,18 +167,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 fn args(a: &[u64]) -> [u64; 8] {
     std::array::from_fn(|i| a.get(i).copied().unwrap_or(0))
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` (`sp` restored on completion).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 fn lw(c: &mut Cpu, at: u32) -> u32 {
@@ -567,7 +556,9 @@ pub fn game_module_render(c: &mut Cpu, this64: u64) -> R<u64> {
     let n = num_view(c);
     c.sw(gfx.wrapping_add(GFX_VIEW_COUNT), n);
     if num_view(c) != 0 {
-        with_stack(c, LOOP_FRAME, |c, frame| {
+        // The view box and the visible set go to the gather and the passes by address: lent
+        // guest memory, for the whole view loop.
+        lend(c, LOOP_FRAME, |c, frame| -> R<()> {
             let mut i = 0u32;
             loop {
                 render_view(c, this64, i, frame)?;

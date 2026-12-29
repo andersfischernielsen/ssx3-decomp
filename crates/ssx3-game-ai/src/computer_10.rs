@@ -21,8 +21,8 @@
 //! from guest memory (`gp - off`) where the old bodies loaded them (the tick pass patches that
 //! pool); literals the old bodies built with `lui` (1.0, 31.0, 0.25, 100.0) are plain constants.
 //!
-//! The marker searches fill small buffers on the caller's frame; the frames are kept at the old
-//! sizes (`framed`) and the buffers at the old offsets.
+//! The marker searches and the track query fill small buffers whose addresses they receive: those
+//! are lent guest memory (`scratch::lend`), only as large as the callee's out words.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside `HasPathEvent0F`'s scan, register
 //! saves, VU0 register / accumulator / `Q` leftovers, FCC leftovers, `f0`..`f3` and the other
@@ -41,6 +41,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Rider, path_vcall, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -213,17 +214,6 @@ fn length(v: V4) -> FpuF32 {
     fp(VuF32::sqrt(vdot(v, v)))
 }
 
-/// Run `f` with a frame of `size` bytes below `sp`: `f` gets the frame's lowest address (the
-/// old body's `sp`), where the buffers the callees fill live; `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The pad word with the six bits at `shift` replaced by `value * 31` truncated.
 fn pack(word: u32, shift: u32, value: FpuF32) -> u32 {
     let level = ((value * THIRTY_ONE).to_i32() as u32) & 0x3f;
@@ -273,9 +263,9 @@ pub fn computer_actor_rider_load_state(c: &mut Cpu, this: u32, stream: u32) -> R
 /// beyond the dead zone, that balance (times 31) into pad bits 24..29; without a marker the lean
 /// bits are cleared.
 ///
-/// The frame (0x70 bytes) holds the steer target at `+0` and the marker's direction at `+0x10`.
+/// The lent buffer holds the steer target at `+0` and the marker's direction at `+0x10`.
 pub fn computer_actor_rider_think_board_press(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
-    framed(c, 0x70, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         let marker = gcall(c, FIND_BOARD_PRESS_MARKER, [this, at(buf, 0x10)])?;
         let direction = rd32(c, at(buf, 0x10));
         let lean = if direction != 0 { NEG_ONE } else { FpuF32::ONE };
@@ -304,38 +294,34 @@ pub fn computer_actor_rider_think_board_press(c: &mut Cpu, this: u32, pad: u32) 
 // --- ComputerActorRider_ThinkRailslide. ----------------------------------------------------------
 
 /// `void ComputerActorRider_ThinkRailslide(cComputer *this, Pad *pad)` (0x10aed8): the CPU rider's
-/// input on a rail. `FindJumpMarker` (marker bit 2 goes to `to_rail`, `+0xe20`) fills five words of the
-/// frame (`+0x10`..`+0x20`); pad bits 17..24 are pressed; with a marker and a trick to plan
-/// (`+0x10` nonzero) bits 13 and 14 are pressed too and the air tricks are planned
+/// input on a rail. `FindJumpMarker` (marker bit 2 goes to `to_rail`, `+0xe20`) fills five lent
+/// words (`+0`..`+0x10`); pad bits 17..24 are pressed; with a marker and a trick to plan
+/// (`+0` nonzero) bits 13 and 14 are pressed too and the air tricks are planned
 /// (`PlanAirTricks`), done. Otherwise: balance (`clamp(2 * up.z, -1, 1)` times 31 into pad bits
 /// 25..30 past the dead zone); lean (+-31 into the second word by the sign of `+0xe38`) unless the
 /// rider is in state 3 or 4 or its layer-2 animation is 0xe; and, with a speed marker
-/// (`FindSpeedMarker`, whose out word at `+0x24` is nonzero) whose speed (`+0xdf0` minus a margin)
+/// (`FindSpeedMarker`, whose out word at `+0x14` is nonzero) whose speed (`+0xdf0` minus a margin)
 /// is above the rider's, press bit 16.
 pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
-    framed(c, 0x70, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         let marker = own(this);
         // Without a marker nothing writes marker bit 2, but the trick plan reads it from `to_rail`.
         // The original finds what its stack held, nearly always 0.
-        wr32(c, at(buf, 0x18), 0);
-        c.g[T0][0] = sx(at(buf, 0x18));
-        c.g[T1][0] = sx(at(buf, 0x1c));
-        c.g[T2][0] = sx(at(buf, 0x20));
+        wr32(c, at(buf, 0x8), 0);
+        c.g[T0][0] = sx(at(buf, 0x8));
+        c.g[T1][0] = sx(at(buf, 0xc));
+        c.g[T2][0] = sx(at(buf, 0x10));
         let found = c.lend_span(own(this), AI_OWN_SIZE, |c| {
-            gcall(
-                c,
-                FIND_JUMP_MARKER,
-                [this, marker, at(buf, 0x10), at(buf, 0x14)],
-            )
+            gcall(c, FIND_JUMP_MARKER, [this, marker, buf, at(buf, 0x4)])
         })?;
-        let to_rail = rd32(c, at(buf, 0x18));
+        let to_rail = rd32(c, at(buf, 0x8));
         with_computer_fields(c, own(this), |f| f.to_rail = to_rail as i32);
         let flags = rd32(c, at(pad, PAD_FLAGS)) | 0x01fe_0000;
         wr32(c, at(pad, PAD_FLAGS), flags);
-        if found != 0 && rd32(c, at(buf, 0x10)) != 0 {
-            let tricks = rd32(c, at(buf, 0x1c));
-            let height = rd32(c, at(buf, 0x20));
-            let first = rd32(c, at(buf, 0x14));
+        if found != 0 && rd32(c, buf) != 0 {
+            let tricks = rd32(c, at(buf, 0xc));
+            let height = rd32(c, at(buf, 0x10));
+            let first = rd32(c, at(buf, 0x4));
             wr32(c, at(pad, PAD_FLAGS), flags | 0x6000);
             c.g[T0][0] = sx(first);
             c.lend_span(own(this), AI_OWN_SIZE, |c| {
@@ -372,11 +358,11 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
 
         // The speed marker.
         let found = c.lend_span(own(this), AI_OWN_SIZE, |c| {
-            gcall(c, FIND_SPEED_MARKER, [this, marker, at(buf, 0x24)])
+            gcall(c, FIND_SPEED_MARKER, [this, marker, at(buf, 0x14)])
         })?;
         let rider = vbase(c, at(this, AI_RIDER));
         let speed = length(lanes(read_rider(c, rider, |x| x.velocity)));
-        let out = rd32(c, at(buf, 0x24));
+        let out = rd32(c, at(buf, 0x14));
         if found != 0 {
             if out == 0 {
                 return Ok(());
@@ -397,10 +383,10 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
 
 /// `bool ComputerActorRider_HasPathEvent0F(cComputer *this)` (0x10bc98): query up to 12 track
 /// events around the rider's track position (slot 1 of the track at `rider + 0xab8`, with the
-/// rider's distance `+0x4c0` in `f12` and side `+0x4c4` in `f13`; 16-byte records on the frame)
+/// rider's distance `+0x4c0` in `f12` and side `+0x4c4` in `f13`; 16-byte records in lent memory)
 /// and answer whether one of the returned ones has type 0xf.
 pub fn computer_actor_rider_has_path_event_0f(c: &mut Cpu, this: u32) -> R<bool> {
-    framed(c, 0xd0, |c, buf| {
+    lend(c, 0xc0, |c, buf| {
         let rider = vbase(c, at(this, AI_RIDER));
         let (track, side, dist) = read_rider(c, rider, |x| {
             (
@@ -1058,12 +1044,23 @@ mod tests {
         c.g[r][0] as u32
     }
 
-    /// Record the words `vals` of the next call of fake `k`; the call index is returned.
+    /// A pointer into the stack window as one token: the two sides lay their stack buffers out
+    /// differently.
+    fn tok(p: u32) -> u32 {
+        if (STACK - 0x4000..STACK).contains(&p) {
+            0x5ac
+        } else {
+            p
+        }
+    }
+
+    /// Record the words `vals` of the next call of fake `k` (stack pointers as [`tok`]); the call
+    /// index is returned.
     fn record(c: &mut Cpu, k: u32, vals: &[u32]) -> u32 {
         let n = next_call(c, k);
         let base = REC + 0x100 * k + 0x20 * (n % 8);
         for (i, v) in vals.iter().enumerate() {
-            c.bus.write32(base + 4 * i as u32, *v);
+            c.bus.write32(base + 4 * i as u32, tok(*v));
         }
         n
     }

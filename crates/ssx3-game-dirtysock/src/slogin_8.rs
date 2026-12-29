@@ -7,12 +7,13 @@
 //! every other function stay `call_lanes` by address so the call logs match the generated twins'
 //! (same-unit and same-file functions included).
 //!
-//! The installed `SLoginStore_FreeBlock` calls `SLoginStore_GetAlignment` with the same
-//! `0x10`-byte local scratch (typed code fills `4`/`1` and lends it to that one call) but does not
-//! read it back; it omits the old dead `a3` load of the alignment word (the callee ignores it).
+//! The installed `SLoginStore_FreeBlock` lends `SLoginStore_GetAlignment` two words
+//! (`scratch::lend`; typed code fills `4`/`1`) but does not read them back; it omits the old dead
+//! `a3` load of the alignment word (the callee ignores it). `SLoginStore_Write` lends its digest
+//! word through `store_digest`, at the old frame's address.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
-//! registers (apart from the scratch frame of `FreeBlock`), event
+//! registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due), and stale argument lanes for callees that ignore them. Kernel
 //! services: none.
@@ -21,10 +22,11 @@ use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_7::{ALIGNMENT_FIRST, directory_checksum, store_digest};
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -162,19 +164,6 @@ fn call_lanes(c: &mut Cpu, f: u32, lanes: [u64; 4]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return and
-/// left lowered when unwinding.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Copy the 0x64-byte directory header (`src..src+0x60` plus the hash word at `+0x60`) to `dst`,
 /// using aligned doubleword copies or unaligned `ldl`/`ldr` pairs, with the old event checks at
 /// the loop back edges.
@@ -271,44 +260,42 @@ pub fn slogin_store_write(
     size: u64,
 ) -> R<u64> {
     const FRAME: u32 = 0x70;
-    request_frame(c, FRAME, |c, sp| {
-        let from = dir as u32;
-        let state = gp_state(c);
-        c.sw(state.wrapping_add(ST_OPERATION), OP_WRITE);
-        c.sw(state.wrapping_add(ST_STEP), STEP_SEEK);
-        let aligned = ((from | state) & 7) == 0;
-        copy_header(c, from, state, aligned, 0x003f_c600, 0x003f_c5a4);
-        let state = gp_state(c);
-        c.sw(state.wrapping_add(ST_RECORD_SIZE), size);
-        c.sw(state.wrapping_add(ST_RECORD_BUFFER), buffer);
-        c.sw(state.wrapping_add(ST_RECORD_KIND), kind);
-        let entry = call_wide(c, SLOGIN_STORE_FIND_RECORD, [kind, occurrence])?;
-        let state = gp_state(c);
+    let from = dir as u32;
+    let state = gp_state(c);
+    c.sw(state.wrapping_add(ST_OPERATION), OP_WRITE);
+    c.sw(state.wrapping_add(ST_STEP), STEP_SEEK);
+    let aligned = ((from | state) & 7) == 0;
+    copy_header(c, from, state, aligned, 0x003f_c600, 0x003f_c5a4);
+    let state = gp_state(c);
+    c.sw(state.wrapping_add(ST_RECORD_SIZE), size);
+    c.sw(state.wrapping_add(ST_RECORD_BUFFER), buffer);
+    c.sw(state.wrapping_add(ST_RECORD_KIND), kind);
+    let entry = call_wide(c, SLOGIN_STORE_FIND_RECORD, [kind, occurrence])?;
+    let state = gp_state(c);
+    let size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
+    let buffer = c.lw(state.wrapping_add(ST_RECORD_BUFFER));
+    let checksum = match store_digest(c, buffer, size, FRAME, 0)? {
+        Ok(digest) => digest.word(c),
+        Err(error) => return Ok(error),
+    };
+    let state = gp_state(c);
+    let kept = state.wrapping_add(ST_RECORD_CRC);
+    wr32u(c, kept, checksum);
+    let offset = if entry == 0 {
         let size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
-        let buffer = c.lw(state.wrapping_add(ST_RECORD_BUFFER));
-        let checksum = match store_digest(c, buffer, size, sp)? {
-            Ok(digest) => digest.word(c),
-            Err(error) => return Ok(error),
-        };
-        let state = gp_state(c);
-        let kept = state.wrapping_add(ST_RECORD_CRC);
-        wr32u(c, kept, checksum);
-        let offset = if entry == 0 {
-            let size = c.lw(state.wrapping_add(ST_RECORD_SIZE));
-            let end = c.lw(state.wrapping_add(ST_DATA_END));
-            call_wide(c, SLOGIN_STORE_ADD_RECORD, [kind, size, sx(kept)])?;
-            end
-        } else {
-            let offset = c.lw((entry as u32).wrapping_add(ENTRY_OFFSET));
-            let args = [kind, occurrence, sx(kept)];
-            call_wide(c, SLOGIN_STORE_SET_RECORD_CRC, args)?;
-            offset
-        };
-        let dir_hash = sx(from.wrapping_add(ST_DIR_HASH));
-        call_wide(c, SLOGIN_STORE_HASH_DIRECTORY, [dir_hash])?;
-        let error = call_wide(c, SLOGIN_MC_START_SEEK, [dir, offset, 0])?;
-        map_mc_error(c, error)
-    })
+        let end = c.lw(state.wrapping_add(ST_DATA_END));
+        call_wide(c, SLOGIN_STORE_ADD_RECORD, [kind, size, sx(kept)])?;
+        end
+    } else {
+        let offset = c.lw((entry as u32).wrapping_add(ENTRY_OFFSET));
+        let args = [kind, occurrence, sx(kept)];
+        call_wide(c, SLOGIN_STORE_SET_RECORD_CRC, args)?;
+        offset
+    };
+    let dir_hash = sx(from.wrapping_add(ST_DIR_HASH));
+    call_wide(c, SLOGIN_STORE_HASH_DIRECTORY, [dir_hash])?;
+    let error = call_wide(c, SLOGIN_MC_START_SEEK, [dir, offset, 0])?;
+    map_mc_error(c, error)
 }
 
 // --- SLoginStore_Read (0x003fc708). ------------------------------------------------------------
@@ -447,47 +434,44 @@ pub fn slogin_store_get_info(c: &mut Cpu, out: u64) -> R<u64> {
 /// done, take the operation's next step, which sets `status` back to 1. The end of the operation
 /// leaves 2 there.
 pub fn slogin_store_poll(c: &mut Cpu, status_ptr: u64, detail_ptr: u64) -> R<u64> {
-    const FRAME: u32 = 0x50;
     const ERR_NOT_INITIALIZED: u64 = 2;
     const ERR_NULL: u64 = 4;
     const ERR_LOST: u64 = 8;
-    request_frame(c, FRAME, |c, _| {
-        if call_wide(c, SLOGIN_STORE_IS_INITIALIZED, [])? == 0 {
-            return Ok(ERR_NOT_INITIALIZED);
-        }
-        if status_ptr == 0 || detail_ptr == 0 {
-            return Ok(ERR_NULL);
-        }
-        let (status, detail) = (status_ptr as u32, detail_ptr as u32);
-        let card = call_wide(c, SLOGIN_MC_POLL, [status_ptr, detail_ptr])?;
-        if c.lw(status) == 0 && operation(c) != 0 {
-            return Ok(ERR_LOST);
-        }
-        let opens = matches!(operation(c), OP_OPEN | OP_CHECK);
-        if c.lw(status) != DONE || card != 0 && !opens {
-            return map_mc_error(c, card);
-        }
-        note_created(c);
-        if operation(c) == OP_WRITE
-            && let Some(answer) = poll_write(c, status, detail, card)?
-        {
-            return Ok(answer);
-        }
-        if operation(c) == OP_READ
-            && let Some(answer) = poll_read(c, status, detail)?
-        {
-            return Ok(answer);
-        }
-        if matches!(operation(c), OP_OPEN | OP_CHECK) {
-            return poll_directory(c, status, card);
-        }
-        if c.lw(status) == DONE {
-            let state = gp_state(c);
-            c.sw(state.wrapping_add(ST_STEP), 0);
-            c.sw(state.wrapping_add(ST_OPERATION), 0);
-        }
-        map_mc_error(c, card)
-    })
+    if call_wide(c, SLOGIN_STORE_IS_INITIALIZED, [])? == 0 {
+        return Ok(ERR_NOT_INITIALIZED);
+    }
+    if status_ptr == 0 || detail_ptr == 0 {
+        return Ok(ERR_NULL);
+    }
+    let (status, detail) = (status_ptr as u32, detail_ptr as u32);
+    let card = call_wide(c, SLOGIN_MC_POLL, [status_ptr, detail_ptr])?;
+    if c.lw(status) == 0 && operation(c) != 0 {
+        return Ok(ERR_LOST);
+    }
+    let opens = matches!(operation(c), OP_OPEN | OP_CHECK);
+    if c.lw(status) != DONE || card != 0 && !opens {
+        return map_mc_error(c, card);
+    }
+    note_created(c);
+    if operation(c) == OP_WRITE
+        && let Some(answer) = poll_write(c, status, detail, card)?
+    {
+        return Ok(answer);
+    }
+    if operation(c) == OP_READ
+        && let Some(answer) = poll_read(c, status, detail)?
+    {
+        return Ok(answer);
+    }
+    if matches!(operation(c), OP_OPEN | OP_CHECK) {
+        return poll_directory(c, status, card);
+    }
+    if c.lw(status) == DONE {
+        let state = gp_state(c);
+        c.sw(state.wrapping_add(ST_STEP), 0);
+        c.sw(state.wrapping_add(ST_OPERATION), 0);
+    }
+    map_mc_error(c, card)
 }
 
 fn operation(c: &mut Cpu) -> u64 {
@@ -659,27 +643,24 @@ pub fn slogin_store_alloc_block(
     payload_bytes: u64,
     format: u64,
 ) -> R<u64> {
-    const FRAME: u32 = 0x60;
     const ERR_NULL: u64 = 4;
     const ERR_NO_MEMORY: u64 = 6;
-    request_frame(c, FRAME, |c, _| {
-        let size = call_wide(c, SLOGIN_STORE_CALC_ALLOC_SIZE, [payload_bytes, format])?;
-        if out == 0 {
-            return Ok(ERR_NULL);
-        }
-        let block = call_wide(c, TIB_EXT_MEM_ALLOC, [heap, size, ALIGNMENT_FIRST as u64])?;
-        c.sw(out as u32, block);
-        if block == 0 {
-            return Ok(ERR_NO_MEMORY);
-        }
-        call_wide(c, LIBC_MEMSET, [block, 0, size])?;
-        let block = c.lw(out as u32) as u32;
-        wr64u(c, block, BLOCK_MAGIC_QWORD);
-        wr32u(c, block.wrapping_add(8), BLOCK_MAGIC_WORD);
-        let block = c.lw(out as u32) as u32;
-        c.sw(out as u32, sx(block.wrapping_add(BLOCK_HEADER_BYTES)));
-        Ok(0)
-    })
+    let size = call_wide(c, SLOGIN_STORE_CALC_ALLOC_SIZE, [payload_bytes, format])?;
+    if out == 0 {
+        return Ok(ERR_NULL);
+    }
+    let block = call_wide(c, TIB_EXT_MEM_ALLOC, [heap, size, ALIGNMENT_FIRST as u64])?;
+    c.sw(out as u32, block);
+    if block == 0 {
+        return Ok(ERR_NO_MEMORY);
+    }
+    call_wide(c, LIBC_MEMSET, [block, 0, size])?;
+    let block = c.lw(out as u32) as u32;
+    wr64u(c, block, BLOCK_MAGIC_QWORD);
+    wr32u(c, block.wrapping_add(8), BLOCK_MAGIC_WORD);
+    let block = c.lw(out as u32) as u32;
+    c.sw(out as u32, sx(block.wrapping_add(BLOCK_HEADER_BYTES)));
+    Ok(0)
 }
 
 // --- SLoginStore_FreeBlock (0x003fcf00). -------------------------------------------------------
@@ -694,7 +675,8 @@ pub fn slogin_store_free_block(
     payload_bytes: u64,
     format: u64,
 ) -> R<u64> {
-    with_stack(c, 0x10, |c, base| {
+    // GetAlignment fills the two words lent to it; they are not read back.
+    lend(c, 0x10, |c, base| -> R<()> {
         c.sw(base, 4);
         c.sw(base.wrapping_add(4), 1);
         call_lanes(
@@ -702,26 +684,27 @@ pub fn slogin_store_free_block(
             SLOGIN_STORE_GET_ALIGNMENT,
             [format, sx(base) as u64, sx(base | 4) as u64, 0],
         )?;
-        let calc = call_lanes(
-            c,
-            SLOGIN_STORE_CALC_ALLOC_SIZE,
-            [payload_bytes, format, 0, 0],
-        )?;
-        if payload == 0 {
-            return Ok(4);
-        }
-        call_lanes(
-            c,
-            TIB_EXT_MEM_FREE,
-            [
-                heap,
-                sx((payload as u32).wrapping_sub(BLOCK_HEADER_BYTES)) as u64,
-                calc,
-                0,
-            ],
-        )?;
-        Ok(0)
-    })
+        Ok(())
+    })?;
+    let calc = call_lanes(
+        c,
+        SLOGIN_STORE_CALC_ALLOC_SIZE,
+        [payload_bytes, format, 0, 0],
+    )?;
+    if payload == 0 {
+        return Ok(4);
+    }
+    call_lanes(
+        c,
+        TIB_EXT_MEM_FREE,
+        [
+            heap,
+            sx((payload as u32).wrapping_sub(BLOCK_HEADER_BYTES)) as u64,
+            calc,
+            0,
+        ],
+    )?;
+    Ok(0)
 }
 
 // --- SLoginStore_GetBlockSize (0x003fcf98). ----------------------------------------------------

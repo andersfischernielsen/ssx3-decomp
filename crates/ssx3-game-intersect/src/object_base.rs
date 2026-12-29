@@ -19,10 +19,10 @@
 //! node table's word is stored before `AllocNodeInfo`, the modifier block of `ModObj_ctor_2` is
 //! read after `CreateModifierBlock` and its flags after `ModObj_v48`, every vtable store follows
 //! the base constructor. The 4-byte flag of `ModObj_ctor_2` and the unused 4-byte word of
-//! `AnimObject_BaseCtor_2` are read into a scratch buffer (`framed`) because the stream's
+//! `AnimObject_BaseCtor_2` are read into lent guest memory (`scratch::lend`) because the stream's
 //! `Read` writes through a pointer. The replay stream's `Read` (`EA_MemCopy` of `size` bytes from
 //! the cursor, then the cursor moves on) has no failure path and no status, so it always writes
-//! the flag; the scratch word is not cleared first, and the flag is whatever `Read` wrote, as in
+//! the flag; the lent word is not cleared first, and the flag is whatever `Read` wrote, as in
 //! the old body (a stream whose `Read` wrote nothing would give both bodies stale stack).
 //!
 //! `World_GetSecondsPerTick` returns the float; its adapter also leaves the world pointer in
@@ -73,6 +73,7 @@ use ssx3_game_base::obj_node::{
     AnimNodePart, adopt_node, is_typed_node, node_flags, node_instance, node_type, set_node_flags,
     with_node,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -142,7 +143,7 @@ const STREAM_WRITE_NODE: u32 = 0x30;
 /// The world's `gp`-relative pointer and, in the world, the seconds per tick.
 const GP_APP: u32 = 0x848;
 const APP_SECONDS_PER_TICK: u32 = 0x14;
-/// The scratch buffer a `Read` into a local is given (16-byte aligned like the old frames).
+/// The guest memory lent to a `Read` into a local.
 const SCRATCH: u32 = 0x10;
 
 fn at(base: u32, off: u32) -> u32 {
@@ -159,17 +160,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-/// Run `f` with a scratch buffer of `size` bytes below `sp` (what a register-level callee writes
-/// through); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Call the guest function at `f` with the whole 64-bit registers `a0`..`a3`; its whole `v0`.
@@ -236,7 +226,7 @@ pub fn anim_object_base_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> 
     if is_typed_node(node_type(c, base)) {
         c.object::<AnimNodePart>(this32);
     }
-    framed(c, SCRATCH, |c, unused| {
+    lend(c, SCRATCH, |c, unused| {
         vcall(c, stream as u32, 0, STREAM_READ, [sx(unused), 4, 0])
     })?;
     call64(c, ANIM_OBJECT_V52, [this, 0, 0, 0])?;
@@ -304,7 +294,7 @@ pub fn mod_obj_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
         }
         Ok(())
     })?;
-    let has_block = framed(c, SCRATCH, |c, flag| {
+    let has_block = lend(c, SCRATCH, |c, flag| -> R<bool> {
         vcall(c, stream as u32, 0, STREAM_READ, [sx(flag), 4, 0])?;
         Ok(rd32(c, flag) != 0)
     })?;

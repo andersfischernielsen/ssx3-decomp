@@ -8,8 +8,9 @@
 //! still work through two guest pointers, for callers that have those.
 //!
 //! Floats go through [`FpuF32`] in the game's operation order. Calls to other functions go by
-//! address with `sp` lowered as the original lowers it. Left out on purpose: saved registers,
-//! the float registers the originals leave behind, and cycle charges.
+//! address; the two curves that `Audio_EvalCurve5` reads are lent on the stack. Left out on
+//! purpose: stack frames, saved registers, the float registers the originals leave behind, and
+//! cycle charges.
 
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
@@ -22,6 +23,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{GameModule, Rider, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -155,15 +157,9 @@ const CURVE_SIZE: u32 = 2 * CURVE_POINTS * 4;
 /// Where the pitch curve's copy sits in a frame (the volume curve's is at its bottom).
 const FRAME_PITCH_CURVE: u32 = 0x30;
 
-/// The originals' stack frames: a calculation with two curves (the base loop's and surface group
-/// 0's, then edge group 0's), the choice of a group, a remote group's forwarding function, and
-/// the updates (the surface loop's is larger).
-const CURVES_FRAME: u32 = 0xb0;
-const EDGE_CURVES_FRAME: u32 = 0xc0;
-const GROUP_CHOICE_FRAME: u32 = 0x50;
-const FORWARD_FRAME: u32 = 0x10;
-const UPDATE_FRAME: u32 = 0x50;
-const SURFACE_UPDATE_FRAME: u32 = 0x60;
+/// The lent memory of the two curves, with the doubleword after the pitch curve that the
+/// originals' frames leave alone too.
+const CURVES_LENT: u32 = FRAME_PITCH_CURVE + CURVE_SIZE + 8;
 
 /// The pitch word a silent loop is given.
 const SILENT_PITCH: u32 = 0x40;
@@ -268,19 +264,6 @@ fn gp_float(c: &mut Cpu, below: u32) -> FpuF32 {
     rdf(c, gp.wrapping_sub(below))
 }
 
-/// Run `f` with `sp` lowered by `size` bytes (its argument is the new `sp`); `sp` comes back
-/// when `f` returns normally.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Copy a curve; both sides are 8-byte aligned.
 fn copy_curve(c: &mut Cpu, from: u32, to: u32) {
     for off in (0..CURVE_SIZE).step_by(8) {
@@ -354,7 +337,7 @@ pub fn calc_board_base_loop_params(c: &mut Cpu, rider: u32, volume: u32, pitch: 
 }
 
 fn board_base_loop(c: &mut Cpu, rider: u32, out: &mut LoopOutput<'_>) -> R<()> {
-    with_stack(c, CURVES_FRAME, |c, frame| {
+    lend(c, CURVES_LENT, |c, frame| {
         let speed = rider_f(c, rider, |x| x.audio_speed);
         copy_curve(c, BASE_VOLUME_CURVE, frame);
         copy_pitch_curve(c, BASE_PITCH_CURVE, frame);
@@ -378,8 +361,6 @@ struct LoopGroups {
     by_address: [u32; 3],
     /// The same with an owned output.
     owned: [OwnedGroup; 3],
-    /// The stack of the forwarding function between the loop and its group calculation.
-    forward_frame: u32,
 }
 
 const SURFACE_GROUPS: LoopGroups = LoopGroups {
@@ -393,7 +374,6 @@ const SURFACE_GROUPS: LoopGroups = LoopGroups {
         owned_surface_group1,
         owned_surface_group2,
     ],
-    forward_frame: 0,
 };
 
 /// The remote functions only forward to the ones of [`SURFACE_GROUPS`].
@@ -404,7 +384,6 @@ const SURFACE_REMOTE_GROUPS: LoopGroups = LoopGroups {
         CALC_SURFACE_LOOP_REMOTE_GROUP2,
     ],
     owned: SURFACE_GROUPS.owned,
-    forward_frame: FORWARD_FRAME,
 };
 
 const EDGE_GROUPS: LoopGroups = LoopGroups {
@@ -414,7 +393,6 @@ const EDGE_GROUPS: LoopGroups = LoopGroups {
         CALC_EDGE_LOOP_GROUP2,
     ],
     owned: [owned_edge_group0, owned_edge_group1, owned_edge_group2],
-    forward_frame: 0,
 };
 
 fn owned_surface_group0(c: &mut Cpu, this: u64, rider: u64, out: &mut LoopParams) -> R<()> {
@@ -450,29 +428,25 @@ fn loop_params(
     out: &mut LoopOutput<'_>,
     groups: &LoopGroups,
 ) -> R<u64> {
-    with_stack(c, GROUP_CHOICE_FRAME, |c, _| {
-        out.set_volume(c, 0);
-        out.set_pitch(c, UNITY_PITCH);
-        let group = call_words(c, GET_SURFACE_GROUP, &[this, sound_type, rider])?;
-        if group > 2 {
-            return Ok(2);
+    out.set_volume(c, 0);
+    out.set_pitch(c, UNITY_PITCH);
+    let group = call_words(c, GET_SURFACE_GROUP, &[this, sound_type, rider])?;
+    if group > 2 {
+        return Ok(2);
+    }
+    let group = group as usize;
+    match out {
+        LoopOutput::Guest { volume, pitch } => {
+            // A group function may leave `v0` alone; the game has the number of its last
+            // comparison in it.
+            c.g[V0][0] = if group == 0 { 1 } else { 2 };
+            call_words(c, groups.by_address[group], &[this, rider, *volume, *pitch])
         }
-        let group = group as usize;
-        match out {
-            LoopOutput::Guest { volume, pitch } => {
-                // A group function may leave `v0` alone; the game has the number of its last
-                // comparison in it.
-                c.g[V0][0] = if group == 0 { 1 } else { 2 };
-                call_words(c, groups.by_address[group], &[this, rider, *volume, *pitch])
-            }
-            LoopOutput::Owned(params) => {
-                with_stack(c, groups.forward_frame, |c, _| {
-                    groups.owned[group](c, this, rider, params)
-                })?;
-                Ok(c.g[V0][0])
-            }
+        LoopOutput::Owned(params) => {
+            groups.owned[group](c, this, rider, params)?;
+            Ok(c.g[V0][0])
         }
-    })
+    }
 }
 
 /// `void SSXAudioSystem_CalcSurfaceLoopParams(SSXAudioSystem* self, int soundType, Rider* rider,
@@ -545,7 +519,7 @@ pub fn calc_surface_loop_group0(
 }
 
 fn surface_loop_group0(c: &mut Cpu, this: u32, rider: u32, out: &mut LoopOutput<'_>) -> R<()> {
-    with_stack(c, CURVES_FRAME, |c, frame| {
+    lend(c, CURVES_LENT, |c, frame| {
         let limit = gp_float(c, GP_SURFACE_LIMIT);
         let (edging, braking, speed, pressure) = read_rider(c, rider, |x| {
             (
@@ -586,7 +560,7 @@ pub fn calc_edge_loop_group0(c: &mut Cpu, this: u32, rider: u32, volume: u64, pi
 }
 
 fn edge_loop_group0(c: &mut Cpu, this: u32, rider: u32, out: &mut LoopOutput<'_>) -> R<()> {
-    with_stack(c, EDGE_CURVES_FRAME, |c, frame| {
+    lend(c, CURVES_LENT, |c, frame| {
         let (pressure, edging, braking) = read_rider(c, rider, |x| {
             (
                 FpuF32::from_f32(x.audio_pressure),
@@ -669,21 +643,19 @@ fn forget_rail_type(c: &mut Cpu, this: u64, rider: u64, which: usize) -> R<()> {
 /// `self` is not used. `inst` is the whole register, which the pitch setter gets; the result is
 /// what that leaves in `v0`.
 pub fn update_board_base_loop(c: &mut Cpu, inst: u64) -> R<u64> {
-    with_stack(c, UPDATE_FRAME, |c, _| {
-        let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
-        let mut params = SILENT;
-        if main_state(c, rider)? == STATE_GROUND {
-            board_base_loop(c, rider as u32, &mut LoopOutput::Owned(&mut params))?;
-        }
-        if main_state(c, rider)? == STATE_WIPEOUT {
-            params.volume = 0;
-        }
-        let finish_timer = rider_f(c, rider as u32, |x| x.finish_time);
-        if FpuF32::ZERO.le(finish_timer) {
-            params.volume = 0;
-        }
-        apply(c, inst, params)
-    })
+    let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
+    let mut params = SILENT;
+    if main_state(c, rider)? == STATE_GROUND {
+        board_base_loop(c, rider as u32, &mut LoopOutput::Owned(&mut params))?;
+    }
+    if main_state(c, rider)? == STATE_WIPEOUT {
+        params.volume = 0;
+    }
+    let finish_timer = rider_f(c, rider as u32, |x| x.finish_time);
+    if FpuF32::ZERO.le(finish_timer) {
+        params.volume = 0;
+    }
+    apply(c, inst, params)
 }
 
 /// `void SSXAudioSystem_UpdateBoardSurfaceLoop(SSXAudioSystem* self, BankMonitorInstance* inst)`
@@ -694,30 +666,28 @@ pub fn update_board_base_loop(c: &mut Cpu, inst: u64) -> R<u64> {
 /// wipeout and a paused game or replay silence it. The arguments are whole registers, which the
 /// callees get; the result is what the pitch setter leaves in `v0`.
 pub fn update_board_surface_loop(c: &mut Cpu, this: u64, inst: u64) -> R<u64> {
-    with_stack(c, SURFACE_UPDATE_FRAME, |c, _| {
-        let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
-        let state = remember_state(c, rider)?;
-        let mut params = SILENT;
-        if state == STATE_AIR || state == STATE_HANDPLANT {
-            forget_rail_type(c, this, rider, SURFACE_TYPE)?;
+    let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
+    let state = remember_state(c, rider)?;
+    let mut params = SILENT;
+    if state == STATE_AIR || state == STATE_HANDPLANT {
+        forget_rail_type(c, this, rider, SURFACE_TYPE)?;
+    } else {
+        let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
+        if sound_type != playing_type(c, rider, SURFACE_TYPE) {
+            set_playing_type(c, rider, SURFACE_TYPE, sound_type as u32);
+            call_words(c, BANK_MONITOR_INSTANCE_RESET, &[inst])?;
+            call_words(c, START_BOARD_SURFACE_LOOP, &[this, rider, sound_type])?;
         } else {
             let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-            if sound_type != playing_type(c, rider, SURFACE_TYPE) {
-                set_playing_type(c, rider, SURFACE_TYPE, sound_type as u32);
-                call_words(c, BANK_MONITOR_INSTANCE_RESET, &[inst])?;
-                call_words(c, START_BOARD_SURFACE_LOOP, &[this, rider, sound_type])?;
-            } else {
-                let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-                let mut out = LoopOutput::Owned(&mut params);
-                let args = [this, sound_type, rider];
-                loop_params(c, args, &mut out, &SURFACE_GROUPS)?;
-            }
+            let mut out = LoopOutput::Owned(&mut params);
+            let args = [this, sound_type, rider];
+            loop_params(c, args, &mut out, &SURFACE_GROUPS)?;
         }
-        if main_state(c, rider)? == STATE_WIPEOUT {
-            params.volume = 0;
-        }
-        apply(c, inst, params)
-    })
+    }
+    if main_state(c, rider)? == STATE_WIPEOUT {
+        params.volume = 0;
+    }
+    apply(c, inst, params)
 }
 
 /// The rider's main state, also kept in the rider for the loops (written only when it changed).
@@ -736,25 +706,23 @@ fn remember_state(c: &mut Cpu, rider: u64) -> R<u64> {
 /// volume and pitch are calculated in the same frame either way
 /// ([`calc_surface_loop_params_remote`]). A paused game or replay silences it.
 pub fn update_board_surface_loop_remote(c: &mut Cpu, this: u64, inst: u64) -> R<u64> {
-    with_stack(c, UPDATE_FRAME, |c, _| {
-        let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
-        let state = remember_state(c, rider)?;
-        let mut params = SILENT;
-        if state == STATE_GROUND || state == STATE_RAILSLIDE {
+    let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
+    let state = remember_state(c, rider)?;
+    let mut params = SILENT;
+    if state == STATE_GROUND || state == STATE_RAILSLIDE {
+        let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
+        if sound_type != playing_type(c, rider, SURFACE_TYPE) {
+            set_playing_type(c, rider, SURFACE_TYPE, sound_type as u32);
+            call_words(c, BANK_MONITOR_INSTANCE_RESET, &[inst])?;
             let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-            if sound_type != playing_type(c, rider, SURFACE_TYPE) {
-                set_playing_type(c, rider, SURFACE_TYPE, sound_type as u32);
-                call_words(c, BANK_MONITOR_INSTANCE_RESET, &[inst])?;
-                let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-                call_words(c, START_BOARD_SURFACE_LOOP, &[this, rider, sound_type])?;
-            }
-            let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-            let mut out = LoopOutput::Owned(&mut params);
-            let args = [this, sound_type, rider];
-            loop_params(c, args, &mut out, &SURFACE_REMOTE_GROUPS)?;
+            call_words(c, START_BOARD_SURFACE_LOOP, &[this, rider, sound_type])?;
         }
-        apply(c, inst, params)
-    })
+        let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
+        let mut out = LoopOutput::Owned(&mut params);
+        let args = [this, sound_type, rider];
+        loop_params(c, args, &mut out, &SURFACE_REMOTE_GROUPS)?;
+    }
+    apply(c, inst, params)
 }
 
 /// `void SSXAudioSystem_UpdateBoardEdgeLoop(SSXAudioSystem* self, BankMonitorInstance* inst)`
@@ -762,31 +730,29 @@ pub fn update_board_surface_loop_remote(c: &mut Cpu, this: u64, inst: u64) -> R<
 /// the edge loop's own sound type, start function and calculation ([`calc_edge_loop_params`]),
 /// and without remembering the main state.
 pub fn update_board_edge_loop(c: &mut Cpu, this: u64, inst: u64) -> R<u64> {
-    with_stack(c, UPDATE_FRAME, |c, _| {
-        let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
-        let mut params = SILENT;
-        let state = main_state(c, rider)?;
-        if state == STATE_AIR || state == STATE_HANDPLANT {
-            forget_rail_type(c, this, rider, EDGE_TYPE)?;
+    let rider = sx(c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.owner));
+    let mut params = SILENT;
+    let state = main_state(c, rider)?;
+    if state == STATE_AIR || state == STATE_HANDPLANT {
+        forget_rail_type(c, this, rider, EDGE_TYPE)?;
+    } else {
+        let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
+        if sound_type != playing_type(c, rider, EDGE_TYPE) {
+            set_playing_type(c, rider, EDGE_TYPE, sound_type as u32);
+            call_words(c, BANK_MONITOR_INSTANCE_RESET, &[inst])?;
+            let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
+            call_words(c, START_BOARD_EDGE_LOOP, &[this, rider, sound_type])?;
         } else {
             let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-            if sound_type != playing_type(c, rider, EDGE_TYPE) {
-                set_playing_type(c, rider, EDGE_TYPE, sound_type as u32);
-                call_words(c, BANK_MONITOR_INSTANCE_RESET, &[inst])?;
-                let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-                call_words(c, START_BOARD_EDGE_LOOP, &[this, rider, sound_type])?;
-            } else {
-                let sound_type = call_words(c, GET_SURFACE_SOUND_TYPE, &[this, rider])?;
-                let mut out = LoopOutput::Owned(&mut params);
-                let args = [this, sound_type, rider];
-                loop_params(c, args, &mut out, &EDGE_GROUPS)?;
-            }
+            let mut out = LoopOutput::Owned(&mut params);
+            let args = [this, sound_type, rider];
+            loop_params(c, args, &mut out, &EDGE_GROUPS)?;
         }
-        if main_state(c, rider)? == STATE_WIPEOUT {
-            params.volume = 0;
-        }
-        apply(c, inst, params)
-    })
+    }
+    if main_state(c, rider)? == STATE_WIPEOUT {
+        params.volume = 0;
+    }
+    apply(c, inst, params)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -1093,7 +1059,9 @@ mod tests {
             } else {
                 c.g[r][0]
             };
-            put64(c, at + 8 + 8 * i as u32, v);
+            // A pointer into the frames below the fixture's `sp` (a lent curve) is one token:
+            // each side lays out its stack as it likes.
+            put64(c, at + 8 + 8 * i as u32, vectors::value_or_stack(v, &STACK));
         }
         if fake.floats {
             for i in 0..4 {
@@ -1132,9 +1100,13 @@ mod tests {
                 put32(c, a3, v);
             }
             Effect::ReadCurve => {
-                // The curve, and the doubleword behind it, which its copy must not touch.
+                // The curve, and the doubleword behind it, which its copy must not touch: as
+                // the fixture left it, that counts the same wherever the curve lies.
                 for i in 0..CURVE_SIZE / 4 + 2 {
-                    let v = c.bus.read32(a0 + 4 * i);
+                    let word = a0 + 4 * i;
+                    let v = c.bus.read32(word);
+                    let behind = i >= CURVE_SIZE / 4;
+                    let v = if behind && v == guard(word) { GUARD } else { v };
                     put32(c, at + 0x58 + 4 * i, v);
                 }
             }
@@ -1529,12 +1501,21 @@ mod tests {
         put32(c, gp - GP_PAUSE_FLAGS, flags);
         // The stack the frames will lie on: no zeros where a copy could run past its end.
         for at in (crate::difftest::SP - 0x400..crate::difftest::SP).step_by(4) {
-            put32(c, at, 0xc0de_0000 | at & 0xffff);
+            put32(c, at, guard(at));
         }
         fix(c, &mut r, seed);
     }
 
     const MINUS_ONE: u32 = 0xbf80_0000;
+
+    /// The frames below the fixture's `sp`, laid out as each side likes.
+    const STACK: std::ops::Range<u32> = crate::difftest::SP - 0x4000..crate::difftest::SP;
+
+    /// What the fixture leaves in the stack word at `at`, and the journal's token for it.
+    fn guard(at: u32) -> u32 {
+        0xc0de_0000 | at & 0xffff
+    }
+    const GUARD: u32 = 0x600d_600d;
 
     /// The eight float limits at `gp - 0x45c4` .. `gp - 0x45a8`: surface groups 0, 1, 2 (one for
     /// speed and easing), edge group 0 (easing, speed), edge group 1 (both), edge group 2
@@ -1649,12 +1630,12 @@ mod tests {
         [whole(r, volume), whole(r, pitch)]
     }
 
-    /// Whole `v0`, `pc` and `sp` into `RESULT`.
+    /// Whole `v0` and `pc` into `RESULT`. Not `sp`: after an unwind the originals leave their
+    /// frames open, the typed side has none or has given back what it lent.
     fn finish(c: &mut Cpu) {
-        let (v0, pc, sp) = (c.g[V0][0], c.pc, c.g[SP][0]);
+        let (v0, pc) = (c.g[V0][0], c.pc);
         put64(c, RESULT, v0);
         put32(c, RESULT + 8, pc);
-        put64(c, RESULT + 0x10, sp);
     }
 
     macro_rules! with_outputs {
@@ -1715,9 +1696,10 @@ mod tests {
 
     /// Forced unwinds: for every call index below `calls` and 60 seeds, the fake at that index
     /// unwinds. Where the run reaches that call, it must stop there on both sides: no later
-    /// call, nothing stored after it, `pc` the unwind address, and the same `sp`, `v0` and
-    /// fixture range (the same calls, journalled, and stores before it). Every index must be
-    /// reached on some seed.
+    /// call, nothing stored after it, `pc` the unwind address, and the same `v0` and fixture
+    /// range (the same calls, journalled, and stores before it). Not `sp`: the originals leave
+    /// their frames open, the typed side has none or has given back what it lent. Every index
+    /// must be reached on some seed.
     fn unwinds(
         entry: u32,
         old: fn(&mut Cpu),
@@ -1768,18 +1750,16 @@ mod tests {
                     assert!(moved.is_empty(), "{at}: stored after it at {moved:x?}");
                     if side == "typed" {
                         let mut d = vectors::Digest::default();
-                        d.u64(c.g[SP][0]);
                         d.u64(c.g[V0][0]);
                         vectors::check_outcome(seed * MAX_CALLS + n, &d);
                     }
                     reached[n as usize] += 1;
-                    ends.push((c.g[SP][0], c.g[V0][0], now));
+                    ends.push((c.g[V0][0], now));
                 }
                 if let [a, b] = &ends[..] {
                     let at = format!("seed {seed} unwind at call {n}");
-                    assert_eq!(a.0, b.0, "{at}: sp");
-                    assert_eq!(a.1, b.1, "{at}: v0");
-                    assert!(a.2 == b.2, "{at}: old and typed memory differ");
+                    assert_eq!(a.0, b.0, "{at}: v0");
+                    assert!(a.1 == b.1, "{at}: old and typed memory differ");
                 } else {
                     assert!(
                         ends.is_empty() || vectors::replay(),
@@ -2106,8 +2086,8 @@ mod tests {
     }
 
     /// The guest entries of the calculations for groups 1 and 2, unwound at each call: the same
-    /// frame from the index method on, the same curves in it, the same levels and outputs stored
-    /// so far, and the same `v0`, also below an evaluator that leaves it alone.
+    /// curves lent from the index method on, the same levels and outputs stored so far, and the
+    /// same `v0`, also below an evaluator that leaves it alone.
     #[test]
     fn groups_1_and_2_keep_the_frame_and_v0() {
         fn ret_void(c: &mut Cpu, ra: u64, r: R<()>) {

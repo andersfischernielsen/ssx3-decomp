@@ -6,11 +6,12 @@
 use crate::abi::arg;
 use crate::call::Unwound;
 use crate::tags::TagRecord;
-use crate::tagsunk_2::{call_wide, request_frame, send_request};
+use crate::tagsunk_2::{call_wide, send_request};
 use crate::tagsunk_17::post_plain_event;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::softfp::fixunssfsi;
 
 type R<T> = Result<T, Unwound>;
@@ -204,108 +205,109 @@ pub fn lobby_man_send_race_report(
     // Event kinds count only on these tracks, where one of them is a timed race.
     const EVENT_TRACKS: std::ops::Range<u32> = 0xe..0x11;
     const KIND_TIMED: u64 = 4;
-    request_frame(c, FRAME, |c, sp| {
-        let state = c.lw(this.wrapping_add(L_STATE));
-        if state == 0 {
-            return Ok(0);
-        }
-        c.g[V0][0] = state;
-        let instance = call_wide(c, BE_LIBRARY_GET_INSTANCE, [])?;
-        let race = call_wide(c, BE_LIBRARY_GET_INTERFACE, [instance, 0])? as u32;
-        let library_at = gp_minus(c, GP_BE_LIBRARY);
-        let library = c.lw(library_at);
-        c.g[V0][0] = library;
-        let interfaces = c.lw((library as u32).wrapping_add(BE_INTERFACE_OBJECT));
-        call_wide(c, BE_LIBRARY_GET_INTERFACE, [interfaces, RACE_INTERFACE])?;
-        let library = rd32(c, library_at);
-        let results = rd32(c, library.wrapping_add(BE_INTERFACE_A));
+    let state = c.lw(this.wrapping_add(L_STATE));
+    if state == 0 {
+        return Ok(0);
+    }
+    c.g[V0][0] = state;
+    let instance = call_wide(c, BE_LIBRARY_GET_INSTANCE, [])?;
+    let race = call_wide(c, BE_LIBRARY_GET_INTERFACE, [instance, 0])? as u32;
+    let library_at = gp_minus(c, GP_BE_LIBRARY);
+    let library = c.lw(library_at);
+    c.g[V0][0] = library;
+    let interfaces = c.lw((library as u32).wrapping_add(BE_INTERFACE_OBJECT));
+    call_wide(c, BE_LIBRARY_GET_INTERFACE, [interfaces, RACE_INTERFACE])?;
+    let library = rd32(c, library_at);
+    let results = rd32(c, library.wrapping_add(BE_INTERFACE_A));
 
-        let comm = game_comm(c);
-        let lost = rd32(c, comm.wrapping_add(G_SCOMERR)) != 0;
-        // The ping result tells which side the connection was lost on.
-        let lost_seat = u32::from(rd32(c, comm.wrapping_add(G_PINGRSLT)) != 0);
-        let own_seat = u32::from(rd32(c, PLAYER_FIRST_SEAT) == 0);
-        let seats = [own_seat, 1 - own_seat];
-        let endings = seats.map(|seat| ending(c, comm, seat, lost && seat == lost_seat));
-        let players = seats.map(|seat| players[seat as usize].wrapping_shl(2));
+    let comm = game_comm(c);
+    let lost = rd32(c, comm.wrapping_add(G_SCOMERR)) != 0;
+    // The ping result tells which side the connection was lost on.
+    let lost_seat = u32::from(rd32(c, comm.wrapping_add(G_PINGRSLT)) != 0);
+    let own_seat = u32::from(rd32(c, PLAYER_FIRST_SEAT) == 0);
+    let seats = [own_seat, 1 - own_seat];
+    let endings = seats.map(|seat| ending(c, comm, seat, lost && seat == lost_seat));
+    let players = seats.map(|seat| players[seat as usize].wrapping_shl(2));
 
-        let mut record = TagRecord::new(RECORD_SIZE);
-        let date = c.lw(this.wrapping_add(L_DATE));
-        // What v0 holds if this asks for the time.
-        c.g[V0][0] = endings[1].quit_word;
-        record.set_date(c, TAG_WHEN, date)?;
-        let name_at = |seat: u32| this.wrapping_add(L_NAMES + 4 * seat);
-        let reporter = c.lw(name_at(own_seat));
-        record.set_string(c, TAG_REPT, reporter)?;
-        if authenticated {
-            let auth = c.lw(this.wrapping_add(L_AUTH));
-            record.set_string(c, TAG_AUTH, auth)?;
+    let mut record = TagRecord::new(RECORD_SIZE);
+    let date = c.lw(this.wrapping_add(L_DATE));
+    // What v0 holds if this asks for the time.
+    c.g[V0][0] = endings[1].quit_word;
+    record.set_date(c, TAG_WHEN, date)?;
+    let name_at = |seat: u32| this.wrapping_add(L_NAMES + 4 * seat);
+    let reporter = c.lw(name_at(own_seat));
+    record.set_string(c, TAG_REPT, reporter)?;
+    if authenticated {
+        let auth = c.lw(this.wrapping_add(L_AUTH));
+        record.set_string(c, TAG_AUTH, auth)?;
+    }
+    for (tag, offset) in [
+        (TAG_COMMERR, G_COMMERR),
+        (TAG_SCOMERR, G_SCOMERR),
+        (TAG_PINGRSLT, G_PINGRSLT),
+        (TAG_STALLCNT, G_STALLCNT),
+        (TAG_CERRSTAT, G_CERRSTAT),
+        (TAG_CERRFLGS, G_CERRFLGS),
+    ] {
+        let value = c.lw(comm.wrapping_add(offset));
+        record.set_number(c, tag, value)?;
+    }
+    let flag = |c: &mut Cpu, at: u32| u64::from(c.lw(at) != 0);
+    let did_not_finish = players.map(|player| flag(c, DNF_TABLE.wrapping_add(player)));
+    let results_locked = flag(c, results.wrapping_add(IFACE_RSLTSLCK_FLAG));
+    let did_quit = |ending: &Ending| u64::from(ending.quit_word != 0);
+    let flags = [
+        (TAG_DIDQUIT[0], did_quit(&endings[0])),
+        (TAG_DIDQUIT[1], did_quit(&endings[1])),
+        (TAG_FINISH[0], endings[0].finished.into()),
+        (TAG_FINISH[1], endings[1].finished.into()),
+        (TAG_DNF[0], did_not_finish[0]),
+        (TAG_DNF[1], did_not_finish[1]),
+    ];
+    set_numbers(c, &mut record, &flags)?;
+    c.g[V0][0] = record.set_number(c, TAG_RSLTSLCK, results_locked)?;
+
+    let track = call_wide(c, BE_NEW_RACE_INT_GET_TRACK, [sx(race)])?;
+    record.set_number(c, TAG_RACETRA0, track)?;
+    let kind = c.lb(EVENT_KIND_BYTE);
+    let event = if EVENT_TRACKS.contains(&(track as u32)) {
+        u64::from(kind != KIND_TIMED)
+    } else {
+        kind
+    };
+    record.set_number(c, TAG_RACEEVE0, event)?;
+    let comm = game_comm(c);
+    let desync = c.lw(comm.wrapping_add(G_DESYNC));
+    record.set_number(c, TAG_DESYNC, desync)?;
+
+    let characters = [c.lw(PLAYER_CHARACTERS), endings[1].character];
+    let tag_result = if event != 0 { TAG_SCORE } else { TAG_RACETIM };
+    for (rider, ending) in endings.iter().enumerate() {
+        let name = c.lw(name_at(rider as u32));
+        let result = c.lw(SCORE_TABLE.wrapping_add(players[rider]));
+        let character = (TAG_CHARACTER[rider], characters[rider]);
+        let result = (tag_result[rider], result);
+        // The second rider's character and result come before the name.
+        if rider == 1 {
+            set_numbers(c, &mut record, &[character, result])?;
         }
-        for (tag, offset) in [
-            (TAG_COMMERR, G_COMMERR),
-            (TAG_SCOMERR, G_SCOMERR),
-            (TAG_PINGRSLT, G_PINGRSLT),
-            (TAG_STALLCNT, G_STALLCNT),
-            (TAG_CERRSTAT, G_CERRSTAT),
-            (TAG_CERRFLGS, G_CERRFLGS),
-        ] {
-            let value = c.lw(comm.wrapping_add(offset));
-            record.set_number(c, tag, value)?;
-        }
-        let flag = |c: &mut Cpu, at: u32| u64::from(c.lw(at) != 0);
-        let did_not_finish = players.map(|player| flag(c, DNF_TABLE.wrapping_add(player)));
-        let results_locked = flag(c, results.wrapping_add(IFACE_RSLTSLCK_FLAG));
-        let did_quit = |ending: &Ending| u64::from(ending.quit_word != 0);
-        let flags = [
-            (TAG_DIDQUIT[0], did_quit(&endings[0])),
-            (TAG_DIDQUIT[1], did_quit(&endings[1])),
-            (TAG_FINISH[0], endings[0].finished.into()),
-            (TAG_FINISH[1], endings[1].finished.into()),
-            (TAG_DNF[0], did_not_finish[0]),
-            (TAG_DNF[1], did_not_finish[1]),
+        record.set_string(c, TAG_NAME[rider], name)?;
+        let how = [
+            (TAG_QUIT[rider], ending.quit),
+            (TAG_CHEAT[rider], ending.cheat),
+            (TAG_DISC[rider], ending.disconnected),
         ];
-        set_numbers(c, &mut record, &flags)?;
-        c.g[V0][0] = record.set_number(c, TAG_RSLTSLCK, results_locked)?;
-
-        let track = call_wide(c, BE_NEW_RACE_INT_GET_TRACK, [sx(race)])?;
-        record.set_number(c, TAG_RACETRA0, track)?;
-        let kind = c.lb(EVENT_KIND_BYTE);
-        let event = if EVENT_TRACKS.contains(&(track as u32)) {
-            u64::from(kind != KIND_TIMED)
-        } else {
-            kind
-        };
-        record.set_number(c, TAG_RACEEVE0, event)?;
-        let comm = game_comm(c);
-        let desync = c.lw(comm.wrapping_add(G_DESYNC));
-        record.set_number(c, TAG_DESYNC, desync)?;
-
-        let characters = [c.lw(PLAYER_CHARACTERS), endings[1].character];
-        let tag_result = if event != 0 { TAG_SCORE } else { TAG_RACETIM };
-        for (rider, ending) in endings.iter().enumerate() {
-            let name = c.lw(name_at(rider as u32));
-            let result = c.lw(SCORE_TABLE.wrapping_add(players[rider]));
-            let character = (TAG_CHARACTER[rider], characters[rider]);
-            let result = (tag_result[rider], result);
-            // The second rider's character and result come before the name.
-            if rider == 1 {
-                set_numbers(c, &mut record, &[character, result])?;
-            }
-            record.set_string(c, TAG_NAME[rider], name)?;
-            let how = [
-                (TAG_QUIT[rider], ending.quit),
-                (TAG_CHEAT[rider], ending.cheat),
-                (TAG_DISC[rider], ending.disconnected),
-            ];
-            set_numbers(c, &mut record, &how)?;
-            if rider == 0 {
-                set_numbers(c, &mut record, &[character, result])?;
-            }
-            let block = stats[seats[rider] as usize];
-            c.g[V0][0] = set_stats(c, &mut record, block, rider)?;
+        set_numbers(c, &mut record, &how)?;
+        if rider == 0 {
+            set_numbers(c, &mut record, &[character, result])?;
         }
+        let block = stats[seats[rider] as usize];
+        c.g[V0][0] = set_stats(c, &mut record, block, rider)?;
+    }
 
-        let state = rd32(c, this.wrapping_add(L_STATE));
+    let state = rd32(c, this.wrapping_add(L_STATE));
+    // The record is lent to the send at the bottom of the old frame.
+    lend(c, FRAME, |c, sp| {
         send_request(
             c,
             sx(this),
@@ -314,9 +316,9 @@ pub fn lobby_man_send_race_report(
             state,
             u32::from_be_bytes(*b"rank"),
             RANK_CALLBACK,
-        )?;
-        post_plain_event(c, this, EVENT_REPORT_SENT)
-    })
+        )
+    })?;
+    post_plain_event(c, this, EVENT_REPORT_SENT)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

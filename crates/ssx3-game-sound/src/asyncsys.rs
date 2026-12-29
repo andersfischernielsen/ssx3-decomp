@@ -347,34 +347,32 @@ fn call_owner(c: &mut Cpu, queue: u32, slot: u32, args: &[u64]) -> R<u64> {
 /// `SndLoadQueue_FinishCurrent`. `this` is a whole register because callees get it unchanged.
 /// Returns the `v0` that the game leaves.
 pub fn snd_load_queue_update(c: &mut Cpu, this: u64) -> R<u64> {
-    guest_call::with_stack(c, 0x60, |c| {
-        let queue = this as u32;
-        if async_busy(c, queue) == 0 {
-            return Ok(0);
-        }
-        let in_shared_buffer = match peek_queue(c, queue, Ring::MemType) as i32 {
-            MEM_DYNAMIC | MEM_SOUND => true,
-            MEM_MAIN => false,
-            kind => return Ok(if kind < MEM_SOUND { 1 } else { 2 }),
-        };
-        let request = c.lw(queue.wrapping_add(ASYNC_HANDLE));
-        let status = guest_call::call_words(c, ASYNC_FILE_IS_DONE, &[request])?;
-        if status == 0 {
-            return Ok(0);
-        }
-        if status != ASYNC_DONE {
-            // What the game has in `v0` when `SndLoadQueue_FinishCurrent` leaves it alone.
-            c.g[V0][0] = if in_shared_buffer { 1 } else { status };
-            return guest_call::call_words(c, LOAD_QUEUE_FINISH_CURRENT, &[this, 0]);
-        }
-        finish_read(c, this, in_shared_buffer)?;
-        set_async_busy(c, queue, 0);
-        pop_queue(c, queue, Ring::UserHandle);
-        pop_queue(c, queue, Ring::FilenameIndex);
-        pop_queue(c, queue, Ring::MemType);
-        c.g[V0][0] = pop_queue(c, queue, Ring::MainMemFlags);
-        guest_call::call_words(c, SND_LOAD_QUEUE_START_NEXT, &[this])
-    })
+    let queue = this as u32;
+    if async_busy(c, queue) == 0 {
+        return Ok(0);
+    }
+    let in_shared_buffer = match peek_queue(c, queue, Ring::MemType) as i32 {
+        MEM_DYNAMIC | MEM_SOUND => true,
+        MEM_MAIN => false,
+        kind => return Ok(if kind < MEM_SOUND { 1 } else { 2 }),
+    };
+    let request = c.lw(queue.wrapping_add(ASYNC_HANDLE));
+    let status = guest_call::call_words(c, ASYNC_FILE_IS_DONE, &[request])?;
+    if status == 0 {
+        return Ok(0);
+    }
+    if status != ASYNC_DONE {
+        // What the game has in `v0` when `SndLoadQueue_FinishCurrent` leaves it alone.
+        c.g[V0][0] = if in_shared_buffer { 1 } else { status };
+        return guest_call::call_words(c, LOAD_QUEUE_FINISH_CURRENT, &[this, 0]);
+    }
+    finish_read(c, this, in_shared_buffer)?;
+    set_async_busy(c, queue, 0);
+    pop_queue(c, queue, Ring::UserHandle);
+    pop_queue(c, queue, Ring::FilenameIndex);
+    pop_queue(c, queue, Ring::MemType);
+    c.g[V0][0] = pop_queue(c, queue, Ring::MainMemFlags);
+    guest_call::call_words(c, SND_LOAD_QUEUE_START_NEXT, &[this])
 }
 
 /// The front load's file is read: add its bank to the sound driver and tell the owner how the load

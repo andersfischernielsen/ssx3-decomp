@@ -31,7 +31,6 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
 use ssx3_game_base::race::metrix::RiderStats;
@@ -40,6 +39,7 @@ use ssx3_game_base::replay::{
     read_frame, read_frame_list, read_highlight, read_replay, with_frame, with_frame_list,
     with_highlight, with_replay,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_world, find_instance};
 
 type R<T> = Result<T, Unwound>;
@@ -181,17 +181,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (buffers a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// `SSXApp->Game`.
@@ -469,21 +458,23 @@ pub fn world_state_notify_objects_restored(c: &mut Cpu, _this: u32, arg: u32) ->
 /// `void WorldState_ReadObjects(this, bucket, stream)` (0x26ddc0): read the object count
 /// (`{ int count; int pad; }`), create that many objects, then merge the bucket.
 pub fn world_state_read_objects(c: &mut Cpu, this: u32, bucket: u32, stream: u32) -> R<()> {
-    framed(c, 0x60, |c, header| {
+    // The header the stream's `Read` fills: guest memory, its count read once after the call.
+    let count = lend(c, 0x60, |c, header| -> R<i32> {
         gvcall(c, stream, 0, VT_READ, &[header, 8])?;
-        if (rd32(c, header) as i32) > 0 {
-            let mut created: i32 = 0;
-            loop {
-                created = created.wrapping_add(1);
-                gcall(c, WORLD_STATE_CREATE_OBJECT, [this, bucket, stream])?;
-                if created >= rd32(c, header) as i32 {
-                    break;
-                }
+        Ok(rd32(c, header) as i32)
+    })?;
+    if count > 0 {
+        let mut created: i32 = 0;
+        loop {
+            created = created.wrapping_add(1);
+            gcall(c, WORLD_STATE_CREATE_OBJECT, [this, bucket, stream])?;
+            if created >= count {
+                break;
             }
         }
-        gcall(c, BUCKET_MERGE, [PROCESS_LIST, bucket])?;
-        Ok(())
-    })
+    }
+    gcall(c, BUCKET_MERGE, [PROCESS_LIST, bucket])?;
+    Ok(())
 }
 
 /// `void WorldState_ReadObject(this, bucket, stream)` (`WorldState_CreateObject`, 0x26ded8):
@@ -511,21 +502,24 @@ pub fn world_state_create_object(c: &mut Cpu, _this: u32, bucket: u32, stream: u
 /// (`{ int count; int pad; }`), then for each a 4-byte handle; resolve it to its instance and
 /// build a 0x1c-byte `DeadNode` on it.
 pub fn world_state_read_dead_objects(c: &mut Cpu, _this: u32, stream: u32) -> R<()> {
-    framed(c, 0x60, |c, header| {
+    // The header and the handle the stream's `Read` fills: guest memory, each read once after
+    // its call.
+    lend(c, 0x60, |c, header| -> R<()> {
         let handle = header + 0x10;
         wr32(c, handle, 0xffff_ffff);
         gvcall(c, stream, 0, VT_READ, &[header, 8])?;
-        if (rd32(c, header) as i32) > 0 {
+        let count = rd32(c, header) as i32;
+        if count > 0 {
             let mut read: i32 = 0;
             loop {
                 gvcall(c, stream, 0, VT_READ, &[handle, 4])?;
-                let mem = gcall(c, MEM_ALLOC, [0x1c, DEAD_OBJECT_TAG, OBJECT_FLAGS, 0])?;
                 let id = rd32(c, handle);
+                let mem = gcall(c, MEM_ALLOC, [0x1c, DEAD_OBJECT_TAG, OBJECT_FLAGS, 0])?;
                 let model = find_instance(c, id);
                 // (`a2` and `a3` are the memory and zero, as the old body left them.)
                 gcall(c, DEAD_NODE_CTOR, [mem, model, mem, 0])?;
                 read = read.wrapping_add(1);
-                if read >= rd32(c, header) as i32 {
+                if read >= count {
                     break;
                 }
             }
@@ -549,7 +543,9 @@ pub fn world_state_read(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     let world = current_world(c);
     gcall(c, WORLD_RESET_MAP, [world])?;
     gcall(c, REPLAY_STREAM_REWIND_READ, [stream])?;
-    framed(c, 0x70, |c, seed| {
+    // The seed record and the index word the stream's `Read` fills (and the painter reset's
+    // stale `a1`): guest memory.
+    lend(c, 0x70, |c, seed| -> R<()> {
         gvcall(c, stream, 0, VT_READ, &[seed, 0x18])?;
         gcall(c, AI_SET_SEED, [seed])?;
         let saved = seed + 0x20;
@@ -787,6 +783,7 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
     use crate::sections;
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::replay::{
         ReplayFrameList, ReplayHighlight, adopt_replay, adopt_replay_frame,
     };

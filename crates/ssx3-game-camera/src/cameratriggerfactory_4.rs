@@ -22,14 +22,13 @@
 //! lane arithmetic in the old order: `vmul`/`vadd`/`vsub` by a broadcast scalar, the four-lane
 //! dot product with `sqrt`, the normalising `div`). The hidden-return virtual slots of the
 //! rider camera target (slots 1, 3, 4 and the pointer-returning slot 10 and the rider's slot
-//! 5) are real boundaries: a small lent `with_stack` buffer is the ABI view of the out-vec4 and
-//! is read back into a Rust value. `Update` lends a 0x70-byte `sCamInfo` to the typed
+//! 5) are real boundaries: a small lent buffer (`scratch::lend`) is the ABI view of the out-vec4
+//! and is read back into a Rust value. `Update` lends a 0x70-byte `sCamInfo` to the typed
 //! `GatherRiderState` (called by address with `f12..f19` as the old body does) and reads its
 //! velocity (`+0x20`) back as the `ComputeDesiredEye` input.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_gpr128, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
-use crate::cameratriggerman_4::with_stack;
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -38,6 +37,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{read_chase, with_chase};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -459,8 +459,8 @@ fn target_slot(c: &mut Cpu, me: u32, slot: u32) -> (u32, u32) {
 /// A hidden-return target method `fn(out, target + delta)` read back as a vec4. Real boundary:
 /// the lent buffer is the ABI view of the virtual slot's out-parameter.
 fn target_out_vec(c: &mut Cpu, me: u32, slot: u32) -> R<V4> {
-    with_stack(c, 0x20, |c, buf| {
-        let (f, this) = target_slot(c, me, slot);
+    let (f, this) = target_slot(c, me, slot);
+    lend(c, 0x10, |c, buf| -> R<V4> {
         gcall(c, f, [buf, this])?;
         Ok(rdq(c, buf))
     })
@@ -580,59 +580,59 @@ fn spoke_focus_target(c: &mut Cpu, this: u32) -> R<V4> {
 /// Tick rate: the kept share is raised to the power 60 / rate, so the eye keeps as much per
 /// 1/60 s as at 60 Hz.
 pub fn spoke_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
+    let tuning = [
+        (12usize, -0x5df4i32),
+        (13, -0x5df0),
+        (14, -0x5dec),
+        (15, -0x5de8),
+        (16, -0x5de4),
+        (17, -0x5de0),
+        (18, -0x5ddc),
+        (19, -0x5dd8),
+    ];
+    for (reg, off) in tuning {
+        let v = gp_float(c, off);
+        c.f[reg] = v.0;
+    }
     // The lent `sCamInfo` of the typed `GatherRiderState`; its velocity is read back as the
     // eye input.
-    with_stack(c, CAM_INFO_SIZE, |c, info| {
-        let tuning = [
-            (12usize, -0x5df4i32),
-            (13, -0x5df0),
-            (14, -0x5dec),
-            (15, -0x5de8),
-            (16, -0x5de4),
-            (17, -0x5de0),
-            (18, -0x5ddc),
-            (19, -0x5dd8),
-        ];
-        for (reg, off) in tuning {
-            let v = gp_float(c, off);
-            c.f[reg] = v.0;
-        }
+    let velocity = lend(c, CAM_INFO_SIZE, |c, info| -> R<V4> {
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
+        Ok(rdq(c, info.wrapping_add(CAM_INFO_VELOCITY)))
+    })?;
 
-        let rate = gp_float(c, -0x5dd4);
-        with_chase(c, this, |a| a.fov = rate.0);
+    let rate = gp_float(c, -0x5dd4);
+    with_chase(c, this, |a| a.fov = rate.0);
 
-        let (focus, eye) = read_chase(c, this, |a| (lanes_of(a.target_pos), lanes_of(a.position)));
-        let distance = FpuF32(vlength(vsub(focus, eye)).0);
-        let start = FpuF32(BLEND_START);
-        let weight = if !start.le(distance) {
-            FpuF32::ZERO
-        } else if !distance.le(gp_float(c, -0x5dd0)) {
-            FpuF32::ONE
-        } else {
-            (distance - start).div(gp_float(c, -0x5dcc))
-        };
-        let mut keep = (FpuF32::ONE - weight) * gp_float(c, -0x5dc8);
-        if rider_motion_state(c, this)? == MOTION_STATE_SPECIAL {
-            keep = keep.sqrt();
-        }
-        // Tick rate: the share is kept per 1/60 second (exact at 60).
-        let hz = tick::rate(c);
-        if hz != 60 {
-            keep = FpuF32::from_f32(keep.to_f32().powf(60.0 / hz as f32));
-        }
+    let (focus, eye) = read_chase(c, this, |a| (lanes_of(a.target_pos), lanes_of(a.position)));
+    let distance = FpuF32(vlength(vsub(focus, eye)).0);
+    let start = FpuF32(BLEND_START);
+    let weight = if !start.le(distance) {
+        FpuF32::ZERO
+    } else if !distance.le(gp_float(c, -0x5dd0)) {
+        FpuF32::ONE
+    } else {
+        (distance - start).div(gp_float(c, -0x5dcc))
+    };
+    let mut keep = (FpuF32::ONE - weight) * gp_float(c, -0x5dc8);
+    if rider_motion_state(c, this)? == MOTION_STATE_SPECIAL {
+        keep = keep.sqrt();
+    }
+    // Tick rate: the share is kept per 1/60 second (exact at 60).
+    let hz = tick::rate(c);
+    if hz != 60 {
+        keep = FpuF32::from_f32(keep.to_f32().powf(60.0 / hz as f32));
+    }
 
-        let held = vscale(read_chase(c, this, |a| lanes_of(a.position)), VuF32(keep.0));
-        let velocity = rdq(c, info.wrapping_add(CAM_INFO_VELOCITY));
-        let desired = spoke_chase_camera_algorithm_compute_desired_eye_value(c, this, velocity)?;
-        let take = FpuF32::ONE - keep;
-        let eye = bits_of(vadd(held, vscale(desired, VuF32(take.0))));
-        with_chase(c, this, |a| a.position = eye);
+    let held = vscale(read_chase(c, this, |a| lanes_of(a.position)), VuF32(keep.0));
+    let desired = spoke_chase_camera_algorithm_compute_desired_eye_value(c, this, velocity)?;
+    let take = FpuF32::ONE - keep;
+    let eye = bits_of(vadd(held, vscale(desired, VuF32(take.0))));
+    with_chase(c, this, |a| a.position = eye);
 
-        let focus = spoke_focus_target(c, this)?;
-        with_chase(c, this, |a| a.target_pos = bits_of(focus));
-        Ok(())
-    })
+    let focus = spoke_focus_target(c, this)?;
+    with_chase(c, this, |a| a.target_pos = bits_of(focus));
+    Ok(())
 }
 
 /// `void SpokeChaseCameraAlgorithm_ResetForRider(this, id)` (0x1783e0): when the followed rider

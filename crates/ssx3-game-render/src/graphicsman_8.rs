@@ -7,9 +7,8 @@
 //! stay in guest RAM at their real layouts, reached through the named offsets below. Calls into
 //! code that is still register-level stay `gcall`/`call_ptr` calls by address with the whole
 //! 64-bit argument lanes where the old body forwards them (`RenderLineStrip`'s `n`). The spline
-//! vertex buffer is typed-owned scratch in the old `0x410`-byte frame (grown for `n > 20`) and
-//! lent to the single `RenderLineStrip` call (accepted Rule 4 bridge: written by typed code, one
-//! call, never read back by the caller).
+//! vertices are lent guest memory (`scratch::lend`) for the single `RenderLineStrip` call, which
+//! reads them; the caller never reads them back.
 //!
 //! Floats: the emitter descriptor setters use [`VuF32`] lane by lane in the old VU0 add/sub/mul
 //! and `vdiv`/`mulq` order and [`FpuF32`] for the scalar `s * rate` multiply; the spline samples
@@ -25,7 +24,7 @@
 //! `..._blend_value`), so no cursor cell is lent.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the spline's typed-owned vertex scratch frame), stale argument registers for callees that
+//! the spline's lent vertices), stale argument registers for callees that
 //! ignore them, FPU/VU0 register leftovers of the emitter setters and bloom composite, and event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due). Kernel services: none.
@@ -37,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::with_particle_emitter;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -98,8 +98,6 @@ const EMITTER_ACCEL: u32 = 0xe0;
 
 /// Spline vertex layout: `st[3]` at +0, padding at +0xc, `rgba[4]` at +0x10, `pos` at +0x20.
 const VERTEX_SIZE: u32 = 0x30;
-const SPLINE_FRAME_BYTES: u32 = 0x410;
-const SPLINE_VERTS_OFFSET: u32 = 0x10;
 const COLOR_SCALE_128: u32 = 0x4300_0000;
 const ONE_BITS: u32 = 0x3f80_0000;
 
@@ -160,19 +158,6 @@ fn mat_vec(m: &Mat4, v: V4) -> (V4, V4) {
     (out, acc)
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -205,171 +190,169 @@ pub fn ps2_graphics_man_emit_bloom_composite(
     alpha: u32,
     handle: u32,
 ) -> R<()> {
-    with_frame(c, 0xd0, |c, _| {
-        // n = tw / 32 (the old signed 64-bit guard picks the +31 correction for negatives).
-        let mut v1 = sx((tw_full as u32).wrapping_add(0x1f));
-        if (tw_full as i64) > -1 {
-            v1 = tw_full;
-        }
-        let n_full = sx((((v1 as u32) as i32) >> 5) as u32);
-        let n_u32 = n_full as u32;
+    // n = tw / 32 (the old signed 64-bit guard picks the +31 correction for negatives).
+    let mut v1 = sx((tw_full as u32).wrapping_add(0x1f));
+    if (tw_full as i64) > -1 {
+        v1 = tw_full;
+    }
+    let n_full = sx((((v1 as u32) as i32) >> 5) as u32);
+    let n_u32 = n_full as u32;
 
-        // frame = fbp >> 5, sign-extended into the 64-bit frame word.
-        let mut frame = sx(((fbp as i32) >> 5) as u32);
+    // frame = fbp >> 5, sign-extended into the 64-bit frame word.
+    let mut frame = sx(((fbp as i32) >> 5) as u32);
 
-        // step = (int)(w / n) << 4; the old signed 32-bit divide leaves the quotient in LO.
-        let (q, _r) = crate::abi::div(c, w_full as u32, n_full as u32);
-        let step64 = sx(q.wrapping_shl(4));
+    // step = (int)(w / n) << 4; the old signed 32-bit divide leaves the quotient in LO.
+    let (q, _r) = crate::abi::div(c, w_full as u32, n_full as u32);
+    let step64 = sx(q.wrapping_shl(4));
 
-        let stream32 = c.bus.read32((c.g[GP][0] as u32).wrapping_add(GP_STREAM));
-        let zbp64 = c.lw(this.wrapping_add(GM_ZBUF_PAGE));
-        let handle_word = c.lw(handle);
+    let stream32 = c.bus.read32((c.g[GP][0] as u32).wrapping_add(GP_STREAM));
+    let zbp64 = c.lw(this.wrapping_add(GM_ZBUF_PAGE));
+    let handle_word = c.lw(handle);
 
-        // SprStream_BeginBlock(stream, *handle, -1, 0) -> packet base.
-        let base = gcall(
-            c,
-            SPR_STREAM_BEGIN_BLOCK,
-            [stream32, handle_word as u32, 0xffff_ffff, 0],
-        )?;
+    // SprStream_BeginBlock(stream, *handle, -1, 0) -> packet base.
+    let base = gcall(
+        c,
+        SPR_STREAM_BEGIN_BLOCK,
+        [stream32, handle_word as u32, 0xffff_ffff, 0],
+    )?;
 
-        let n_shift = sx(n_u32.wrapping_shl(2));
-        let word0 = sx((n_shift as u32).wrapping_add(0xd)) | 0x1000_0000u64;
-        let word2 = sx((n_shift as u32).wrapping_add(0xc)) | (0x8000u64 << 45);
-        c.bus.write64(base, word0);
-        c.bus.write64(base.wrapping_add(0x08), 0);
-        c.bus.write64(base.wrapping_add(0x10), word2);
-        c.bus.write64(base.wrapping_add(0x18), 0xe);
+    let n_shift = sx(n_u32.wrapping_shl(2));
+    let word0 = sx((n_shift as u32).wrapping_add(0xd)) | 0x1000_0000u64;
+    let word2 = sx((n_shift as u32).wrapping_add(0xc)) | (0x8000u64 << 45);
+    c.bus.write64(base, word0);
+    c.bus.write64(base.wrapping_add(0x08), 0);
+    c.bus.write64(base.wrapping_add(0x10), word2);
+    c.bus.write64(base.wrapping_add(0x18), 0xe);
 
-        // Width query (view slot 10), performed before the frame word is stored.
-        let mut vt = c.lw(this.wrapping_add(GM_VIEW_TABLE)) as u32;
-        let mut delta = c.lh(vt.wrapping_add(VIEW_WIDTH_SLOT)) as u32;
-        let mut target = c.lw(vt.wrapping_add(VIEW_WIDTH_SLOT + 4)) as u32;
-        let mut this_adj = this.wrapping_add(delta);
-        let w1 = gcall(c, target, [this_adj])?;
-        if (w1 >> 6) == 0 {
-            frame |= 0xff00_0000_0101_0000u64;
-        } else {
-            vt = c.lw(this.wrapping_add(GM_VIEW_TABLE)) as u32;
-            delta = c.lh(vt.wrapping_add(VIEW_WIDTH_SLOT)) as u32;
-            target = c.lw(vt.wrapping_add(VIEW_WIDTH_SLOT + 4)) as u32;
-            this_adj = this.wrapping_add(delta);
-            let w2 = gcall(c, target, [this_adj])?;
-            frame = (frame | (((w2 >> 6) as u64) << 16)) | 0xff00_0000_0100_0000u64;
-        }
+    // Width query (view slot 10), performed before the frame word is stored.
+    let mut vt = c.lw(this.wrapping_add(GM_VIEW_TABLE)) as u32;
+    let mut delta = c.lh(vt.wrapping_add(VIEW_WIDTH_SLOT)) as u32;
+    let mut target = c.lw(vt.wrapping_add(VIEW_WIDTH_SLOT + 4)) as u32;
+    let mut this_adj = this.wrapping_add(delta);
+    let w1 = gcall(c, target, [this_adj])?;
+    if (w1 >> 6) == 0 {
+        frame |= 0xff00_0000_0101_0000u64;
+    } else {
+        vt = c.lw(this.wrapping_add(GM_VIEW_TABLE)) as u32;
+        delta = c.lh(vt.wrapping_add(VIEW_WIDTH_SLOT)) as u32;
+        target = c.lw(vt.wrapping_add(VIEW_WIDTH_SLOT + 4)) as u32;
+        this_adj = this.wrapping_add(delta);
+        let w2 = gcall(c, target, [this_adj])?;
+        frame = (frame | (((w2 >> 6) as u64) << 16)) | 0xff00_0000_0100_0000u64;
+    }
 
-        // Packet header words (0x20..0xd8); the word arithmetic keeps the old 64-bit
-        // sign-extension exactly (lw-extended arguments and object fields).
-        let w_low = w_full as u32;
-        let mut v1_w = sx(w_low.wrapping_add(0x3f));
-        if (w_full as i64) > -1 {
-            v1_w = w_full;
-        }
-        let y64 = sx(y);
-        let tbw64 = sx((((v1_w as u32) as i32) >> 6) as u32);
-        let gray64 = sx(gray);
-        let mut t0 = if (tbw64 as i64) > 0 { tbw64 } else { 1 };
+    // Packet header words (0x20..0xd8); the word arithmetic keeps the old 64-bit
+    // sign-extension exactly (lw-extended arguments and object fields).
+    let w_low = w_full as u32;
+    let mut v1_w = sx(w_low.wrapping_add(0x3f));
+    if (w_full as i64) > -1 {
+        v1_w = w_full;
+    }
+    let y64 = sx(y);
+    let tbw64 = sx((((v1_w as u32) as i32) >> 6) as u32);
+    let gray64 = sx(gray);
+    let mut t0 = if (tbw64 as i64) > 0 { tbw64 } else { 1 };
 
-        let mut t1 = (gray64 << 8) | gray64;
-        let th64 = sx(th);
-        let mut a0 = sx((x_full as u32).wrapping_add(tw_full as u32));
-        let y_th = sx((y64 as u32).wrapping_add(th64 as u32));
-        let a0_xtw = sx((a0 as u32).wrapping_sub(1));
-        a0 = x_full | (a0_xtw << 16);
-        let h64 = sx(h);
-        t0 <<= 14;
-        let alpha64 = sx(alpha);
-        let mut t2 = sx(h.wrapping_sub(1));
-        let mut a1 = zbp64 | 0x0100_0000u64;
-        let v0_gray16 = gray64 << 16;
-        t2 <<= 34;
-        t1 |= v0_gray16;
-        let a2_gray24 = gray64 << 24;
-        let v0_y32 = y64 << 32;
-        t1 |= a2_gray24;
-        let v1_yth = y_th;
-        a0 |= v0_y32;
-        let tbp64 = sx(tbp);
-        let a2_const = 0xd502u64 << 19;
-        let mut a3 = sx((v1_yth as u32).wrapping_sub(1));
-        t0 |= tbp64;
-        t2 |= 0x0a;
-        a1 |= 0x8000u64 << 17;
-        t0 |= a2_const;
-        let mut t3 = alpha64 << 32;
-        a3 <<= 48;
-        let t5_w = sx(w_low.wrapping_sub(1));
-        t3 |= 0x29;
-        a0 |= a3;
-        let mut t5 = t5_w << 14;
-        t5 |= t2;
-        t1 |= 0xfe00u64 << 46;
+    let mut t1 = (gray64 << 8) | gray64;
+    let th64 = sx(th);
+    let mut a0 = sx((x_full as u32).wrapping_add(tw_full as u32));
+    let y_th = sx((y64 as u32).wrapping_add(th64 as u32));
+    let a0_xtw = sx((a0 as u32).wrapping_sub(1));
+    a0 = x_full | (a0_xtw << 16);
+    let h64 = sx(h);
+    t0 <<= 14;
+    let alpha64 = sx(alpha);
+    let mut t2 = sx(h.wrapping_sub(1));
+    let mut a1 = zbp64 | 0x0100_0000u64;
+    let v0_gray16 = gray64 << 16;
+    t2 <<= 34;
+    t1 |= v0_gray16;
+    let a2_gray24 = gray64 << 24;
+    let v0_y32 = y64 << 32;
+    t1 |= a2_gray24;
+    let v1_yth = y_th;
+    a0 |= v0_y32;
+    let tbp64 = sx(tbp);
+    let a2_const = 0xd502u64 << 19;
+    let mut a3 = sx((v1_yth as u32).wrapping_sub(1));
+    t0 |= tbp64;
+    t2 |= 0x0a;
+    a1 |= 0x8000u64 << 17;
+    t0 |= a2_const;
+    let mut t3 = alpha64 << 32;
+    a3 <<= 48;
+    let t5_w = sx(w_low.wrapping_sub(1));
+    t3 |= 0x29;
+    a0 |= a3;
+    let mut t5 = t5_w << 14;
+    t5 |= t2;
+    t1 |= 0xfe00u64 << 46;
 
-        c.bus.write64(base.wrapping_add(0x20), frame);
-        c.bus.write64(base.wrapping_add(0x28), 0x4c);
-        c.bus.write64(base.wrapping_add(0x30), a1);
-        c.bus.write64(base.wrapping_add(0x38), 0x4e);
-        c.bus.write64(base.wrapping_add(0x40), 0x30000);
-        c.bus.write64(base.wrapping_add(0x48), 0x47);
-        c.bus.write64(base.wrapping_add(0x50), 0);
-        c.bus.write64(base.wrapping_add(0x58), 0x18);
-        c.bus.write64(base.wrapping_add(0x60), t3);
-        c.bus.write64(base.wrapping_add(0x68), 0x42);
-        c.bus.write64(base.wrapping_add(0x70), 0);
-        c.bus.write64(base.wrapping_add(0x78), 0x3f);
-        c.bus.write64(base.wrapping_add(0x80), a0);
-        c.bus.write64(base.wrapping_add(0x88), 0x40);
-        c.bus.write64(base.wrapping_add(0x90), 0x60);
-        c.bus.write64(base.wrapping_add(0x98), 0x14);
-        c.bus.write64(base.wrapping_add(0xa0), t0);
-        c.bus.write64(base.wrapping_add(0xa8), 0x06);
-        c.bus.write64(base.wrapping_add(0xb0), t5);
-        c.bus.write64(base.wrapping_add(0xb8), 0x08);
-        c.bus.write64(base.wrapping_add(0xc0), 0x156);
-        c.bus.write64(base.wrapping_add(0xc8), 0);
-        c.bus.write64(base.wrapping_add(0xd0), t1);
-        c.bus.write64(base.wrapping_add(0xd8), 0x01);
+    c.bus.write64(base.wrapping_add(0x20), frame);
+    c.bus.write64(base.wrapping_add(0x28), 0x4c);
+    c.bus.write64(base.wrapping_add(0x30), a1);
+    c.bus.write64(base.wrapping_add(0x38), 0x4e);
+    c.bus.write64(base.wrapping_add(0x40), 0x30000);
+    c.bus.write64(base.wrapping_add(0x48), 0x47);
+    c.bus.write64(base.wrapping_add(0x50), 0);
+    c.bus.write64(base.wrapping_add(0x58), 0x18);
+    c.bus.write64(base.wrapping_add(0x60), t3);
+    c.bus.write64(base.wrapping_add(0x68), 0x42);
+    c.bus.write64(base.wrapping_add(0x70), 0);
+    c.bus.write64(base.wrapping_add(0x78), 0x3f);
+    c.bus.write64(base.wrapping_add(0x80), a0);
+    c.bus.write64(base.wrapping_add(0x88), 0x40);
+    c.bus.write64(base.wrapping_add(0x90), 0x60);
+    c.bus.write64(base.wrapping_add(0x98), 0x14);
+    c.bus.write64(base.wrapping_add(0xa0), t0);
+    c.bus.write64(base.wrapping_add(0xa8), 0x06);
+    c.bus.write64(base.wrapping_add(0xb0), t5);
+    c.bus.write64(base.wrapping_add(0xb8), 0x08);
+    c.bus.write64(base.wrapping_add(0xc0), 0x156);
+    c.bus.write64(base.wrapping_add(0xc8), 0);
+    c.bus.write64(base.wrapping_add(0xd0), t1);
+    c.bus.write64(base.wrapping_add(0xd8), 0x01);
 
-        let mut cursor = base.wrapping_add(0xe0);
-        if (n_full as i64) > 0 {
-            let mut count = n_full;
-            let mut t9 = sx((x_full as u32).wrapping_shl(4));
-            let mut t8 = sx((step64 as u32).wrapping_add(8));
-            let mut u0: u64 = 8;
-            let v0_y4 = sx((y64 as u32).wrapping_shl(4));
-            let v1_h4 = sx((h64 as u32).wrapping_shl(4));
-            let a0_yth4 = sx((y_th as u32).wrapping_shl(4));
-            let t2_row = v0_y4 << 16;
-            let a3_row = v1_h4 << 16;
-            let t3_row = a0_yth4 << 16;
-            loop {
-                let a0_word = t8 | a3_row;
-                let v0_word = t9 | t2_row;
-                c.bus.write64(cursor.wrapping_add(0x20), a0_word);
-                let v1_x = sx((t9 as u32).wrapping_add(0x200));
-                c.bus.write64(cursor.wrapping_add(0x10), v0_word);
-                let a1_word = v1_x | t3_row;
-                t9 = v1_x;
-                c.bus.write64(cursor, u0);
-                count = sx((count as u32).wrapping_sub(1));
-                c.bus.write64(cursor.wrapping_add(0x30), a1_word);
-                t8 = sx((t8 as u32).wrapping_add(step64 as u32));
-                c.bus.write64(cursor.wrapping_add(0x08), 3);
-                u0 = sx((u0 as u32).wrapping_add(step64 as u32));
-                c.bus.write64(cursor.wrapping_add(0x18), 5);
-                c.bus.write64(cursor.wrapping_add(0x28), 3);
-                c.bus.write64(cursor.wrapping_add(0x38), 5);
-                let more = count != 0;
-                cursor = cursor.wrapping_add(0x40);
-                if !more {
-                    break;
-                }
+    let mut cursor = base.wrapping_add(0xe0);
+    if (n_full as i64) > 0 {
+        let mut count = n_full;
+        let mut t9 = sx((x_full as u32).wrapping_shl(4));
+        let mut t8 = sx((step64 as u32).wrapping_add(8));
+        let mut u0: u64 = 8;
+        let v0_y4 = sx((y64 as u32).wrapping_shl(4));
+        let v1_h4 = sx((h64 as u32).wrapping_shl(4));
+        let a0_yth4 = sx((y_th as u32).wrapping_shl(4));
+        let t2_row = v0_y4 << 16;
+        let a3_row = v1_h4 << 16;
+        let t3_row = a0_yth4 << 16;
+        loop {
+            let a0_word = t8 | a3_row;
+            let v0_word = t9 | t2_row;
+            c.bus.write64(cursor.wrapping_add(0x20), a0_word);
+            let v1_x = sx((t9 as u32).wrapping_add(0x200));
+            c.bus.write64(cursor.wrapping_add(0x10), v0_word);
+            let a1_word = v1_x | t3_row;
+            t9 = v1_x;
+            c.bus.write64(cursor, u0);
+            count = sx((count as u32).wrapping_sub(1));
+            c.bus.write64(cursor.wrapping_add(0x30), a1_word);
+            t8 = sx((t8 as u32).wrapping_add(step64 as u32));
+            c.bus.write64(cursor.wrapping_add(0x08), 3);
+            u0 = sx((u0 as u32).wrapping_add(step64 as u32));
+            c.bus.write64(cursor.wrapping_add(0x18), 5);
+            c.bus.write64(cursor.wrapping_add(0x28), 3);
+            c.bus.write64(cursor.wrapping_add(0x38), 5);
+            let more = count != 0;
+            cursor = cursor.wrapping_add(0x40);
+            if !more {
+                break;
             }
         }
+    }
 
-        let end_ret = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream32, cursor, 4])?;
-        c.sw(handle, end_ret as u64);
-        Ok(())
-    })
+    let end_ret = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream32, cursor, 4])?;
+    c.sw(handle, end_ret as u64);
+    Ok(())
 }
 
 // --- Emitter_SetDescLinearPath (0x0036ce80). ---------------------------------------------------
@@ -497,10 +480,9 @@ pub fn c_graphics_man_render_spline(c: &mut Cpu, this: u32, mtx: u32, color: u32
         }
     }
 
-    let bytes = SPLINE_FRAME_BYTES
-        .max(SPLINE_VERTS_OFFSET.saturating_add((verts.len() as u32).saturating_mul(VERTEX_SIZE)));
-    with_frame(c, bytes, |c, frame| -> R<()> {
-        let verts_ptr = frame.wrapping_add(SPLINE_VERTS_OFFSET);
+    // At least one quad, so the pointer stays inside the lent memory even for no vertices.
+    let bytes = (verts.len() as u32).saturating_mul(VERTEX_SIZE).max(0x10);
+    lend(c, bytes, |c, verts_ptr| -> R<()> {
         for (i, v) in verts.iter().enumerate() {
             let base = verts_ptr.wrapping_add((i as u32).wrapping_mul(VERTEX_SIZE));
             for (j, w) in v.iter().enumerate() {
@@ -546,13 +528,11 @@ pub fn graphics_man_acquire_texture_ref(c: &mut Cpu, out: u32) -> u64 {
 /// `int Morton_Encode8x8(unsigned short even, unsigned short odd)` (0x36a3e0):
 /// `Morton_Spread8(even) | (Morton_Spread8(odd) << 1)`.
 pub fn morton_encode_8x8(c: &mut Cpu, even: u64, odd: u64) -> R<u32> {
-    with_frame(c, 0x30, |c, _| {
-        let even = (even & 0xffff) as u32;
-        let odd = (odd & 0xffff) as u32;
-        let lo = gcall(c, MORTON_SPREAD8, [even])?;
-        let hi = gcall(c, MORTON_SPREAD8, [odd])?;
-        Ok(lo | hi.wrapping_shl(1))
-    })
+    let even = (even & 0xffff) as u32;
+    let odd = (odd & 0xffff) as u32;
+    let lo = gcall(c, MORTON_SPREAD8, [even])?;
+    let hi = gcall(c, MORTON_SPREAD8, [odd])?;
+    Ok(lo | hi.wrapping_shl(1))
 }
 
 // --- PS2GraphicsMan_RenderDepthFog (0x0036ac00). -----------------------------------------------

@@ -46,6 +46,7 @@ use ssx3_game_base::inseq_state::{
     read_block_entry, read_script_player, read_script_player_entity,
 };
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{
     ScriptEngine, ScriptObjCamMgr, adopt_cam_mgr, bank_slot_at, read_bank_slot, read_cam_mgr,
     read_obj_event, read_script_engine, with_bank_slot, with_cam_mgr, with_obj_event,
@@ -87,16 +88,6 @@ fn gcall_t(c: &mut Cpu, f: u32, a: [u32; 4], t: [u32; 4]) -> R<u32> {
         c.g[T0 + i][0] = sx(*v);
     }
     gcall(c, f, a)
-}
-
-/// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
-fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
 }
 
 /// `cvt.s.w` of a 32-bit word the game treats as unsigned: a value with the top bit set is
@@ -593,7 +584,7 @@ pub fn script_view_obj_apply(c: &mut Cpu, this: u32, view: u32, flags: u32, curr
     if flags & 0xc == 0 {
         return Ok(());
     }
-    scratch(c, FRAME_SIZE, |c, frame| {
+    lend(c, FRAME_SIZE, |c, frame| -> R<()> {
         gcall(c, VIEW_READ_FIELDS, [view, frame])?;
         if flags & 4 != 0 {
             let params = gcall(c, VIEW_GET_PARAMS, [view])?;
@@ -705,14 +696,14 @@ pub fn script_audio_obj_deactivate(c: &mut Cpu, this: u32, player: u32) -> R<()>
             sound.end_sound = 0;
         });
     }
-    scratch(c, AUDIO_FRAME, |c, frame| {
-        let audio = rd32(c, this.wrapping_add(EV_AUDIO));
+    let audio = rd32(c, this.wrapping_add(EV_AUDIO));
+    let flag = lend(c, AUDIO_FRAME, |c, frame| -> R<u32> {
         gcall(c, AUDIO_READ_FIELDS, [audio, frame])?;
-        if rd32(c, frame.wrapping_add(AUDIO_FRAME_FLAG)) != 0 {
-            wr32(c, gp.wrapping_add(GP_EVENT_FLAG), 0);
-        }
-        Ok(())
+        Ok(rd32(c, frame.wrapping_add(AUDIO_FRAME_FLAG)))
     })?;
+    if flag != 0 {
+        wr32(c, gp.wrapping_add(GP_EVENT_FLAG), 0);
+    }
     with_obj_event(c, this, |e| {
         e.sound_bank_info = 0;
         e.num_abort_world_scripts = 0;
@@ -746,7 +737,7 @@ pub fn script_engine_get_transition_target(
         return Ok(0);
     }
     let target = rd32(c, TRANSITION_TABLE.wrapping_add(kind << 2));
-    scratch(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| -> R<u32> {
         for (i, w) in colour.iter().enumerate() {
             wr32(c, buf.wrapping_add(4 * i as u32), *w);
         }
@@ -833,63 +824,69 @@ pub fn script_engine_choose_script(
     if rd32(c, entry) == 0 {
         return Ok(0);
     }
-    scratch(c, CHOICE_FRAME, |c, flags| {
-        // The old body leaves the three indices in `a2`, `a3` and `t0` (the `jal` at 0x27b108).
-        // `gcall` would keep the caller's `t0` if the last one were left out, so name all five.
-        gcall(
-            c,
-            EVAL_CHOICE_PARAMS,
-            [this, flags, main, support0, support1],
-        )?;
-        let mut best = BEST_NONE;
-        let mut candidates = 0u32;
-        let list = gcall(
-            c,
-            NEW_NAMED,
-            [CHOICE_LIST_SIZE, NAME_CHOICES, CHOICE_LIST_ALIGN, 0],
-        )?;
-        let count = rd32(c, entry) as i32;
-        let scripts = rd32(c, entry.wrapping_add(4));
-        for i in 0..count.max(0) as u32 {
-            let script = scripts.wrapping_add(i.wrapping_mul(SCRIPT_SIZE));
-            let id = rd32(c, script);
-            let priority = rd32(c, master.wrapping_add(id.wrapping_mul(MASTER_SIZE))) as i32;
-            if best < priority {
+    // The 21 flag words `EvalChoiceParams` fills, read once after the call.
+    let flags = lend(
+        c,
+        CHOICE_FRAME,
+        |c, at| -> R<[u32; CHOICE_FLAGS as usize]> {
+            // The old body leaves the three indices in `a2`, `a3` and `t0` (the `jal` at 0x27b108).
+            // `gcall` would keep the caller's `t0` if the last one were left out, so name all five.
+            gcall(c, EVAL_CHOICE_PARAMS, [this, at, main, support0, support1])?;
+            let mut flags = [0u32; CHOICE_FLAGS as usize];
+            for (k, f) in flags.iter_mut().enumerate() {
+                *f = rd32(c, at.wrapping_add(4 * k as u32));
+            }
+            Ok(flags)
+        },
+    )?;
+    let mut best = BEST_NONE;
+    let mut candidates = 0u32;
+    let list = gcall(
+        c,
+        NEW_NAMED,
+        [CHOICE_LIST_SIZE, NAME_CHOICES, CHOICE_LIST_ALIGN, 0],
+    )?;
+    let count = rd32(c, entry) as i32;
+    let scripts = rd32(c, entry.wrapping_add(4));
+    for i in 0..count.max(0) as u32 {
+        let script = scripts.wrapping_add(i.wrapping_mul(SCRIPT_SIZE));
+        let id = rd32(c, script);
+        let priority = rd32(c, master.wrapping_add(id.wrapping_mul(MASTER_SIZE))) as i32;
+        if best < priority {
+            continue;
+        }
+        let mut qualifies = true;
+        for k in 0..CHOICE_FLAGS {
+            let mask = c.lh(script.wrapping_add(SCRIPT_MASKS + 2 * k)) as u32;
+            if mask == 0 {
                 continue;
             }
-            let mut qualifies = true;
-            for k in 0..CHOICE_FLAGS {
-                let mask = c.lh(script.wrapping_add(SCRIPT_MASKS + 2 * k)) as u32;
-                if mask == 0 {
-                    continue;
-                }
-                let word = rd32(c, flags.wrapping_add(4 * k));
-                if word & mask == 0 {
-                    qualifies = false;
-                    break;
-                }
+            let word = flags[k as usize];
+            if word & mask == 0 {
+                qualifies = false;
+                break;
             }
-            if !qualifies {
-                continue;
-            }
-            if priority < best {
-                best = priority;
-                candidates = 0;
-            }
-            wr32(c, list.wrapping_add(candidates << 2), script);
-            candidates += 1;
         }
-        let chosen = if candidates == 0 {
-            0
-        } else {
-            let r = gcall(c, RAND_NEXT, [])?;
-            rd32(c, list.wrapping_add((r % candidates) << 2))
-        };
-        if list != 0 {
-            gcall(c, MEM_FREE, [list])?;
+        if !qualifies {
+            continue;
         }
-        Ok(chosen)
-    })
+        if priority < best {
+            best = priority;
+            candidates = 0;
+        }
+        wr32(c, list.wrapping_add(candidates << 2), script);
+        candidates += 1;
+    }
+    let chosen = if candidates == 0 {
+        0
+    } else {
+        let r = gcall(c, RAND_NEXT, [])?;
+        rd32(c, list.wrapping_add((r % candidates) << 2))
+    };
+    if list != 0 {
+        gcall(c, MEM_FREE, [list])?;
+    }
+    Ok(chosen)
 }
 
 // --- Loading. ----------------------------------------------------------------------------------
@@ -947,10 +944,10 @@ pub fn script_engine_load_bank_sync(
 /// its async load handle goes to `self + 0x538` and, when it started, `self + 0x620` counts one
 /// more pending load. The script bank follows: `ScriptEngine_LoadBankAsync(self, 1,
 /// "data/scripts/scdat_big/data/scripts/scda" + name + ".big", 0, -1, 0, 0)`. The string
-/// temporaries are 0x10-byte objects of the `cBXString` library (still register-level), laid on
-/// the scratch stack as the old frame had them.
+/// temporaries are 0x10-byte objects of the `cBXString` library (still register-level), in lent
+/// guest memory as the old frame had them.
 pub fn script_engine_load_world_scripts(c: &mut Cpu, this: u32) -> R<()> {
-    scratch(c, STR_FRAME, |c, base| {
+    lend(c, STR_FRAME, |c, base| -> R<()> {
         let name = base.wrapping_add(STR_NAME);
         let path = base.wrapping_add(STR_PATH);
         let tmp = base.wrapping_add(STR_TMP);

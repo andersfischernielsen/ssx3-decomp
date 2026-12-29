@@ -27,8 +27,8 @@
 //! templates (`0x48` and `0xb0` bytes) to its own stack frame (`0x130` bytes), patches the
 //! halfword deltas at `frame+8` and `frame+0x58`, and stores the frame addresses in the rider's
 //! `+0x6e8`/`+0x6c0` hook fields (the compiler's virtual-base fix-up; the pointers dangle after
-//! return). This is the accepted stack-vtable bridge: the scratch frame is the old body's size
-//! so the stored addresses are the same.
+//! return). The copies are lent guest memory (`scratch::lend`) of the old frame's size, at the
+//! old offsets, so the stored addresses are the same.
 //!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers (apart from
 //! the vtable copies above); event back-edge delivery timing (native code charges no cycles, so
@@ -44,6 +44,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, with_fog_keys, with_fog_man};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_render::particle_7::irradiance_add_dynamic_light_at;
 
@@ -138,19 +139,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `size` bytes below `sp`; `sp` is restored only on success (the
-/// old prologue/epilogue leaves it lowered when a callee unwinds).
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn copy_dwords(c: &mut Cpu, from: u32, to: u32, bytes: u32) {
@@ -484,7 +472,9 @@ pub fn rider_base_reset_power_up_trail_thunk(c: &mut Cpu, this: u64) -> R<()> {
 /// code. Returns the whole incoming `self`.
 pub fn rider_base_ctor_cheat_code(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, CHEAT_FRAME, |c, frame| -> R<u64> {
+    // The rider keeps the copies' address for the whole body: lent memory of the old frame
+    // size, at the old offsets.
+    lend(c, CHEAT_FRAME, |c, frame| -> R<u64> {
         if in_charge != 0 {
             let rider = this.wrapping_add(CHEAT_RIDER_OFFSET);
             let rider_full = sx(rider) as u64;

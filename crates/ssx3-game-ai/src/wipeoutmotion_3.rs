@@ -8,17 +8,16 @@
 //! reads them, through the named offsets below (the helpers and the shared offsets are those of
 //! [`crate::wipeoutmotion`]). Calls into code that is still register-level (the animation category query, the axis alignment, the spray burst, the
 //! air launch, the reset check, the world matrix, the hit object's virtual push and the ground
-//! ray) are `gcall`s by address. The records a callee reads or fills live in a frame of the old
-//! size at the old offsets: the direction handed to the alignment (`+0x60`), the impulse handed
-//! to the hit object (`+0x70`) and the ground ray's hit record (`+0xb0`).
+//! ray) are `gcall`s by address. The records a callee reads or fills are lent guest memory
+//! (`scratch::lend`): the direction handed to the alignment and the impulse handed to the hit
+//! object for their call alone, the ground ray's hit record for the ray and the hit handling.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order, the VU0 macro code
 //! (add, subtract, scale, the four-lane dot product and length, the divide by the tick, the
 //! `rsqrt` normalisation) through [`VuF32`] in the old instruction order. The vector scratch of
 //! the old body (the stack copies between two VU0 operations) is a Rust value.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames (except the records above) and saved
-//! registers, VU0 register and accumulator leftovers, FCC leftovers, and the stale argument
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers, VU0 register and accumulator leftovers, FCC leftovers, and the stale argument
 //! registers the callees ignore (`GetLayerAnim` takes two arguments, the world matrix one).
 
 use crate::abi::arg;
@@ -27,7 +26,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use crate::ps2f::{floats, lanes};
 use crate::wipeoutmotion::{
     AIR_LAUNCH, GP_APP, HIT_INORM, HIT_IPOS, HIT_IVEL, HIT_STYPE, SPRAY_BURST, V4, WS_RIDER,
-    done_void, fp, framed, lit, rd32, rdq, vadd, vdot, vscale, vsub, vu, wrq,
+    done_void, fp, lit, rd32, rdq, vadd, vdot, vscale, vsub, vu, wrq,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -35,6 +34,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{GameModule, Rider, read_rider, read_surf_prop, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, crate::call::Unwound>;
@@ -82,11 +82,8 @@ const LIT_FRONT_BLEND: u32 = 0x7238; // 0.0036
 const LIT_ALIGN_SCALE: u32 = 0x7234; // 6.632
 const LIT_SPRING: u32 = 0x7230; // -2700
 
-/// The frame of the old body and the records in it.
-const FRAME: u32 = 0x190;
-const DIRECTION: u32 = 0x60;
-const IMPULSE: u32 = 0x70;
-const HIT: u32 = 0xb0;
+/// The ground ray's hit record (`tIntersectInfo`), lent to the ray and the hit handling.
+const HIT_SIZE: u32 = 0x80;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -163,11 +160,10 @@ fn launch(c: &mut Cpu, state: u32, rider: u32, max_speed: FpuF32) -> R<()> {
 /// triangle flagged 2 checks for a reset. A miss launches the rider into the air. At the end the
 /// world matrix is rebuilt.
 pub fn update_ground(c: &mut Cpu, state: u32) -> R<()> {
-    framed(c, FRAME, |c, buf| ground_step(c, state, buf))
+    ground_step(c, state)
 }
 
-fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
-    let hit = buf + HIT;
+fn ground_step(c: &mut Cpu, state: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let rider = vbase(c, state + WS_RIDER);
     let one = FpuF32::ONE;
@@ -273,48 +269,47 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let ahead = vscale(vel, vu(blend));
     let aim = vadd(front, ahead);
     let inv = VuF32::rsqrt(VuF32::ONE, vdot(aim, aim));
-    wrq(c, buf + DIRECTION, vscale(aim, inv));
+    let direction = vscale(aim, inv);
     let rate = rfl(c, rider, |r| r.time_scale);
     c.f[12] = (rate + rate).0;
     c.f[13] = (rate * align).0;
-    gcall(
-        c,
-        ALIGN_AXIS,
-        [rider, rider + R_GROUND_NORMAL, buf + DIRECTION],
-    )?;
-
-    // The ground ray.
-    c.lend_at(&[state], |c| {
-        gcall(c, CAST_GROUND_RAY, [state, hit, rider + R_GROUND_NORMAL])
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, direction);
+        gcall(c, ALIGN_AXIS, [rider, rider + R_GROUND_NORMAL, at])
     })?;
-    let depth = FpuF32(c.f[0]);
-    if zero.le(depth) {
-        let g = Ground {
-            state,
-            rider,
-            hit,
-            buf,
-            penetration: FpuF32::from_f32(material.powder_depth3_g),
-            relative,
-            dt,
-            max_speed,
-        };
-        ground_hit(c, &g)?;
-    } else {
-        launch(c, state, rider, max_speed)?;
-    }
+
+    // The ground ray, into a lent hit record.
+    lend(c, HIT_SIZE, |c, hit| {
+        c.lend_at(&[state], |c| {
+            gcall(c, CAST_GROUND_RAY, [state, hit, rider + R_GROUND_NORMAL])
+        })?;
+        let depth = FpuF32(c.f[0]);
+        if zero.le(depth) {
+            let g = Ground {
+                state,
+                rider,
+                hit,
+                penetration: FpuF32::from_f32(material.powder_depth3_g),
+                relative,
+                dt,
+                max_speed,
+            };
+            ground_hit(c, &g)
+        } else {
+            launch(c, state, rider, max_speed)
+        }
+    })?;
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
     Ok(())
 }
 
-/// What the ground hit needs from the step: the state, the rider, the hit record and the frame,
+/// What the ground hit needs from the step: the state, the rider, the (lent) hit record,
 /// the penetration factor of the material the rider was on (it limits the push), the sliding velocity
 /// at the start of the tick, the tick and the top speed.
 struct Ground {
     state: u32,
     rider: u32,
     hit: u32,
-    buf: u32,
     penetration: FpuF32,
     relative: V4,
     dt: FpuF32,
@@ -414,9 +409,12 @@ fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
             let ground_vel = rvec(c, rider, |r| r.ground_velocity);
             let moved = vadd(lost, ground_vel);
             let inv = VuF32::div(VuF32::ONE, vu(g.dt));
-            wrq(c, g.buf + IMPULSE, vscale(moved, inv));
+            let impulse = vscale(moved, inv);
             let f = rd32(c, vt.wrapping_add(0x15c));
-            gcall(c, f, [owner.wrapping_add(delta), hit, g.buf + IMPULSE, vt])?;
+            lend(c, 0x10, |c, at| {
+                wrq(c, at, impulse);
+                gcall(c, f, [owner.wrapping_add(delta), hit, at, vt])
+            })?;
         }
     }
 
@@ -575,6 +573,17 @@ mod tests {
         c.g[r][0] as u32
     }
 
+    /// A pointer into the stack window as one token: the two sides lay their stack buffers out
+    /// differently.
+    fn tok(p: u32) -> u32 {
+        let sp = crate::difftest::SP;
+        if (sp - 0x4000..sp).contains(&p) {
+            0x5ac
+        } else {
+            p
+        }
+    }
+
     macro_rules! gated_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
             $(
@@ -608,14 +617,14 @@ mod tests {
             let d = quad(c, dir);
             let (f12, f13) = (c.f[12], c.f[13]);
             sink(c, &[
-                0x121aa0, rider, normal, dir, f12, f13,
+                0x121aa0, rider, normal, tok(dir), f12, f13,
                 n[0], n[1], n[2], n[3], d[0], d[1], d[2], d[3],
             ]);
             answer(c, 0)
         };
         fake_cast s01 OVERRIDE_00138960 f_00138960__generated |c| {
             let (state, hit, normal) = (reg(c, A0), reg(c, A1), reg(c, A2));
-            sink(c, &[0x138960, state, hit, normal]);
+            sink(c, &[0x138960, state, tok(hit), normal]);
             for i in 0..0x20u32 {
                 let w = c.bus.read32(HIT_SRC + 4 * i);
                 c.bus.write32(hit + 4 * i, w);
@@ -629,7 +638,7 @@ mod tests {
             let p = quad(c, hit);
             let n = quad(c, normal);
             sink(c, &[
-                0x111aa0, handler, hit, normal, material, f12,
+                0x111aa0, handler, tok(hit), tok(normal), material, f12,
                 p[0], p[1], p[2], p[3], n[0], n[1], n[2], n[3],
             ]);
             answer(c, 0)
@@ -658,7 +667,7 @@ mod tests {
         fake_force s01 OVERRIDE_0015D050 f_0015d050__generated |c| {
             let (this, hit, force, vt) = (reg(c, A0), reg(c, A1), reg(c, A2), reg(c, A3));
             let v = quad(c, force);
-            sink(c, &[0x15d050, this, hit, force, vt, v[0], v[1], v[2], v[3]]);
+            sink(c, &[0x15d050, this, tok(hit), tok(force), vt, v[0], v[1], v[2], v[3]]);
             answer(c, 0)
         };
     }

@@ -17,12 +17,11 @@
 //! the four stores) and publishes the final VF1..VF4 values. `AnimDelta_v36` and
 //! `MultiParticle_Update` only copy float bits otherwise.
 //!
-//! Accepted Rule 4 bridge: `MultiParticle_EmitAtInstances` builds its `0x50`-byte box/position
-//! scratch at the old frame (`frame+0..frame+0x4f`) and lends it to its single
-//! `Emitter_RenderAt` call.
+//! `MultiParticle_EmitAtInstances` builds the offset box and `position + center` in Rust and
+//! lends them (`scratch::lend`, box at `+0`, position at `+0x20`) to each `Emitter_RenderAt` call.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the accepted box scratch), event back-edge delivery timing (native code charges no cycles;
+//! the lent box/position), event back-edge delivery timing (native code charges no cycles;
 //! the 60 Hz boundary fixtures never make an event due), stale argument registers for callees
 //! that ignore them, the dead `count == 0` allocation-size scratch in `AnimCombo_ctor_2`, and
 //! incidental GPR quad/return scratch. Kernel services: none.
@@ -38,6 +37,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{
     node_instance, read_anim_node, read_frame_matrix, with_anim_object,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::nash::{self, List};
 
@@ -175,19 +175,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Read a vtable slot `{ i16 delta; i16; u32 fn }` at `vt + off` (sign-extended `delta` and
@@ -954,60 +941,50 @@ pub fn multi_particle_emit_at_instances(c: &mut Cpu, this_full: u64) -> R<()> {
     if count <= 0 {
         return Ok(());
     }
-    with_frame(c, 0x80, |c, frame| {
-        let mut i: u64 = 0;
-        loop {
-            let world = call_full(c, WORLD_GET, [0; 8])?;
-            let refs = items;
-            let instance = resolve_instance(c, world as u32, refs, i as u32);
-            if instance != 0 {
-                let min_q = quad_words(box_min);
-                let max_q = quad_words(box_max);
-                wrq(c, frame, min_q);
-                wrq(c, frame.wrapping_add(0x10), max_q);
-                let a2 = sx(frame.wrapping_add(0x20)) as u64;
-
-                let pos1 = rdq(c, instance.wrapping_add(INSTANCE_POS));
-                wrq(c, frame.wrapping_add(0x20), pos1);
-                let min_q = rdq(c, frame);
-                let pos_q = rdq(c, frame.wrapping_add(0x20));
-                let min_sum = vu_add_3_4_5(c, min_q, pos_q);
-                wrq(c, frame, min_sum);
-
-                let pos2 = rdq(c, instance.wrapping_add(INSTANCE_POS));
-                wrq(c, frame.wrapping_add(0x20), pos2);
-                let max_q = rdq(c, frame.wrapping_add(0x10));
-                let pos_q = rdq(c, frame.wrapping_add(0x20));
-                let max_sum = vu_add_3_4_5(c, max_q, pos_q);
-                wrq(c, frame.wrapping_add(0x10), max_sum);
-
-                let pos3 = rdq(c, instance.wrapping_add(INSTANCE_POS));
-                wrq(c, frame.wrapping_add(0x30), pos3);
-                let center = quad_words(center);
-                let pos_q = rdq(c, frame.wrapping_add(0x30));
-                let center_sum = vu_add_3_4_5(c, pos_q, center);
-                wrq(c, frame.wrapping_add(0x40), center_sum);
-
-                let result_q = rdq(c, frame.wrapping_add(0x40));
-                wrq(c, frame.wrapping_add(0x20), result_q);
+    let mut i: u64 = 0;
+    loop {
+        let world = call_full(c, WORLD_GET, [0; 8])?;
+        let refs = items;
+        let instance = resolve_instance(c, world as u32, refs, i as u32);
+        if instance != 0 {
+            let pos1 = rdq(c, instance.wrapping_add(INSTANCE_POS));
+            let min_sum = vu_add_3_4_5(c, quad_words(box_min), pos1);
+            let pos2 = rdq(c, instance.wrapping_add(INSTANCE_POS));
+            let max_sum = vu_add_3_4_5(c, quad_words(box_max), pos2);
+            let pos3 = rdq(c, instance.wrapping_add(INSTANCE_POS));
+            let center_sum = vu_add_3_4_5(c, pos3, quad_words(center));
+            // The box (`+0`, `+0x10`) and the position (`+0x20`), lent to the render call.
+            lend(c, 0x30, |c, at| {
+                wrq(c, at, min_sum);
+                wrq(c, at.wrapping_add(0x10), max_sum);
+                wrq(c, at.wrapping_add(0x20), center_sum);
                 call_full(
                     c,
                     EMITTER_RENDER_AT,
-                    [sx(desc), sx(frame) as u64, a2, 0, 0, 0, 0, 0],
-                )?;
-            }
-            let count = sx(c.read_object::<MultiParticle, _>(this_lo, |p| p.count) as u32);
-            i = sx((i as u32).wrapping_add(1));
-            let more = (i as i64) < (count as i64);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_8280);
-            }
+                    [
+                        sx(desc),
+                        sx(at) as u64,
+                        sx(at.wrapping_add(0x20)) as u64,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                )
+            })?;
         }
-        Ok(())
-    })
+        let count = sx(c.read_object::<MultiParticle, _>(this_lo, |p| p.count) as u32);
+        i = sx((i as u32).wrapping_add(1));
+        let more = (i as i64) < (count as i64);
+        if !more {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, 0x0035_8280);
+        }
+    }
+    Ok(())
 }
 
 // --- MultiParticle_Save. ----------------------------------------------------------------------

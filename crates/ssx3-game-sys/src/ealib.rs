@@ -10,8 +10,9 @@
 //! - callees that are still register-level (`StreamFile_Validate`, the request queue, the EA
 //!   mutex, `EA_Mem*`, the file layer) are called by address with `gcall`, also those of this
 //!   unit, so the override table (and the tests' fakes) see every call;
-//! - buffers a register-level callee fills (`StreamFile_Validate`'s two results) live in a small
-//!   guest stack frame, the only guest stack use;
+//! - buffers a register-level callee fills or reads (`StreamFile_Validate`'s two results, the
+//!   debug text, the `va_list` spills, the play options) are lent with `scratch::lend`, the only
+//!   guest stack use;
 //! - event delivery inside the loops is not reproduced (native code charges no cycles).
 //!
 //! Not reproduced on purpose: `v0` of the functions the C++ declares `void` (the old bodies left
@@ -25,6 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -346,21 +348,6 @@ const DEBUG_VPRINTF: u32 = 0x003e_5c78;
 // ---------------------------------------------------------------------------
 // Helpers.
 
-/// Run `f` with the stack pointer lowered by `size`, and give it the new `sp`: buffers handed to
-/// register-level callees live there.
-fn framed<R>(
-    c: &mut Cpu,
-    size: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> Result<R, Unwound>,
-) -> Result<R, Unwound> {
-    let old = c.g[SP][0];
-    let sp = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(sp);
-    let r = f(c, sp);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Run a typed body as the register-level function it replaces: `ra` survives the calls the body
 /// makes, the result (if any) goes to `v0`, and the function returns. A body that was unwound (a
 /// callee that did not come back) leaves the machine as it is.
@@ -392,15 +379,19 @@ fn ww(c: &mut Cpu, a: u32, v: u32) {
 /// `StreamFile_Validate(handle, &stream, &channel)`: the stream and the channel entry of a
 /// handle, or the nonzero code it answered for an invalid one.
 fn validate(c: &mut Cpu, handle: u32) -> Result<Result<(u32, u32), u32>, Unwound> {
-    framed(c, 0x10, |c, sp| {
-        let r = gcall(c, STREAM_VALIDATE, [handle, sp, sp.wrapping_add(4)])?;
-        if r != 0 {
-            return Ok(Err(r));
-        }
-        let stream = rw(c, sp);
-        let chan = rw(c, sp.wrapping_add(4));
-        Ok(Ok((stream, chan)))
-    })
+    lend(
+        c,
+        0x10,
+        |c, sp| -> Result<Result<(u32, u32), u32>, Unwound> {
+            let r = gcall(c, STREAM_VALIDATE, [handle, sp, sp.wrapping_add(4)])?;
+            if r != 0 {
+                return Ok(Err(r));
+            }
+            let stream = rw(c, sp);
+            let chan = rw(c, sp.wrapping_add(4));
+            Ok(Ok((stream, chan)))
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1709,7 +1700,7 @@ pub fn debug_v_printf(c: &mut Cpu, channel: u32, fmt: u32, ap: u32) -> Result<()
     if rw(c, channel_entry(channel) + CH_FLAGS) & CH_ENABLED == 0 {
         return Ok(());
     }
-    framed(c, DEBUG_TEXT_FRAME, |c, text| {
+    lend(c, DEBUG_TEXT_FRAME, |c, text| -> Result<(), Unwound> {
         gcall(c, VSPRINTF, [text, fmt, ap])?;
         for d in 0..DEBUG_DEVICES {
             let e = device_entry(d);
@@ -1735,7 +1726,7 @@ pub fn debug_printf(
     ints: [u64; 6],
     floats: [u32; 4],
 ) -> Result<(), Unwound> {
-    framed(c, 0x80, |c, sp| {
+    lend(c, 0x80, |c, sp| -> Result<(), Unwound> {
         for (i, f) in floats.iter().enumerate() {
             c.sw(sp + 0x40 + 4 * i as u32, *f as u64);
         }
@@ -1755,7 +1746,7 @@ pub fn debug_printf_channel2(
     ints: [u64; 7],
     floats: [u32; 4],
 ) -> Result<(), Unwound> {
-    framed(c, 0x90, |c, sp| {
+    lend(c, 0x90, |c, sp| -> Result<(), Unwound> {
         for (i, f) in floats.iter().enumerate() {
             c.sw(sp + 0x48 + 4 * i as u32, *f as u64);
         }
@@ -2368,7 +2359,7 @@ pub fn midi_note_on(
     };
     // The play options (`SNDPLAYOPTS`): volume at +0, bend +1, key +2, velocity +3, azimuth +8,
     // pitch multiplier +0xc.
-    let handle = framed(c, 0x40, |c, opts| {
+    let handle = lend(c, 0x40, |c, opts| -> Result<u32, Unwound> {
         gcall(c, SND_INIT_PLAY_PARAMS, [opts])?;
         let word = rw(c, channel_state);
         let high = rh(c, seq + SQ_VOL_HI) as i16 as i32;

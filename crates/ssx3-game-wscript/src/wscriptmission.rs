@@ -15,9 +15,10 @@
 //!   colour at `+0x7c`.
 //!
 //! Calls into code that is still register-level are `gcall`s / `gvcall`s by address. The
-//! scratch frames the old bodies keep for the buffers they hand to callees (the name buffer, the
-//! trick count, the size and position vectors) are kept with the same layout below `sp`
-//! (`0x220` and `0x70` bytes), so the callees get the same pointers.
+//! buffers the old bodies hand to callees (the name buffer, the trick count, the size, position
+//! and extent vectors) are guest memory lent for the call (`scratch::lend`; `RefreshTrickList`
+//! keeps the old frame's size and offsets, so vectors a callee leaves unwritten read the same
+//! bytes); the label and mark lists and the tab and second-widget positions are Rust values.
 //!
 //! Floats: the position arithmetic (`+ 10.0` and the sums that lay the three tab widgets out)
 //! goes through [`FpuF32`] in the old operation order, since the results reach UI objects'
@@ -37,8 +38,8 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
 
@@ -157,27 +158,24 @@ const TEN: FpuF32 = FpuF32(0x4120_0000);
 /// "No highlight" word.
 const NO_HIGHLIGHT: u32 = 0xffff_ffff;
 
-// The scratch frame of `RefreshTrickList` (offsets from the new `sp`).
+// The guest block `RefreshTrickList` lends its callees: the old frame's size, with the name
+// buffer, the trick count and the vectors the callees fill at the old offsets (from its base).
+// A callee that leaves its vector unwritten (the boundary fakes) then leaves the same stack
+// bytes for both sides to read.
 const REFRESH_FRAME: u32 = 0x220;
-const F_LABELS: u32 = 0x0;
-const F_MARKS: u32 = 0x30;
 /// The name buffer, which doubles as the first size vector.
 const F_NAME: u32 = 0x60;
 const F_SIZE0: u32 = 0x60;
 const F_SIZE1: u32 = 0x70;
 const F_SIZE2: u32 = 0x80;
 const F_POS_W0: u32 = 0xa0;
-const F_POS_W1: u32 = 0xb0;
 const F_POS_W2: u32 = 0xc0;
-const F_POS_T0: u32 = 0xd0;
-const F_POS_T1: u32 = 0xe0;
-const F_POS_T2: u32 = 0xf0;
 const F_EXT_T0: u32 = 0x100;
 const F_EXT_T1: u32 = 0x110;
 const F_EXT_T2: u32 = 0x120;
 const F_COUNT: u32 = 0x130;
-// The scratch frame of `UpdateCost`.
-const COST_FRAME: u32 = 0x70;
+// The trick-count word `UpdateCost` lends `GetTrickTableEntry`.
+const COST_FRAME: u32 = 0x10;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -193,35 +191,35 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
-}
-
 /// A signed byte, sign-extended to a word (`lb`).
 fn rd_i8(c: &mut Cpu, a: u32) -> u32 {
     c.lb(a) as u32
 }
 
-/// Copy a float3 (12 bytes, at any alignment, as the `ldl`/`ldr`/`lw` pairs do).
-fn copy12(c: &mut Cpu, dst: u32, src: u32) {
+/// A float3 (12 bytes, at any alignment, as the `ldl`/`ldr`/`lw` pairs read it) as a Rust value.
+fn get12(c: &mut Cpu, src: u32) -> [u8; 12] {
     let mut bytes = [0u8; 12];
     for (i, b) in bytes.iter_mut().enumerate() {
         *b = c.lbu(src.wrapping_add(i as u32)) as u8;
     }
+    bytes
+}
+
+/// Store a float3 value (12 bytes, at any alignment).
+fn put12(c: &mut Cpu, dst: u32, bytes: &[u8; 12]) {
     for (i, b) in bytes.iter().enumerate() {
         c.sb(dst.wrapping_add(i as u32), *b as u64);
     }
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers the register-level
-/// callees fill); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// The `x` of a float3 value.
+fn x_of(v: &[u8; 12]) -> FpuF32 {
+    FpuF32(u32::from_le_bytes([v[0], v[1], v[2], v[3]]))
+}
+
+/// Set the `x` of a float3 value.
+fn set_x(v: &mut [u8; 12], x: FpuF32) {
+    v[..4].copy_from_slice(&x.0.to_le_bytes());
 }
 
 /// Finish a function with no result that made calls: the caller's return address back (nothing
@@ -291,35 +289,31 @@ fn set_tab(c: &mut Cpu, tab: u32, colour: u32, gp_off: u32) -> R<()> {
 /// colour the three tab objects (the colours by slot through a jump table) and lay the three
 /// tab widgets out left to right.
 pub fn cfe_state_uber_trick_refresh_trick_list(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, REFRESH_FRAME, |c, sp| refresh_trick_list(c, this, sp))
+    scratch::lend(c, REFRESH_FRAME, |c, sp| refresh_trick_list(c, this, sp))
 }
 
 fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let screen = gcall(c, UI_LIST_FIRST, [this.wrapping_add(THIS_LIST)])?;
-    let labels = sp.wrapping_add(F_LABELS);
-    let marks = sp.wrapping_add(F_MARKS);
+    let mut labels = [0u32; SHOWN as usize];
+    let mut marks = [0u32; SHOWN as usize];
     let name = sp.wrapping_add(F_NAME);
 
     // Clear the labels and the marks.
     for i in 0..SHOWN {
         gcall(c, SPRINTF, [name, FMT_LABEL, i])?;
         let label = find_object(c, screen, name)?;
+        labels[i as usize] = label;
         if label != 0 {
-            wr32(c, labels + 4 * i, label);
             gvcall(c, label, OBJ_VTABLE, SLOT_FLAG_A, &[1])?;
             gvcall(c, label, OBJ_VTABLE, SLOT_FLAG_B, &[0])?;
             wr32(c, label.wrapping_add(OBJ_INDEX), 0xffff_ffff);
-        } else {
-            wr32(c, labels + 4 * i, 0);
         }
         gcall(c, SPRINTF, [name, FMT_MARK, i])?;
         let mark = find_object(c, screen, name)?;
+        marks[i as usize] = mark;
         if mark != 0 {
-            wr32(c, marks + 4 * i, mark);
             gvcall(c, mark, OBJ_VTABLE, SLOT_FLAG_B, &[0])?;
             wr32(c, mark.wrapping_add(OBJ_INDEX), 0xffff_ffff);
-        } else {
-            wr32(c, marks + 4 * i, 0);
         }
     }
 
@@ -336,8 +330,9 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     )?;
     let who = player(c, this);
     let current = gcall(c, GET_UBER_TRICK_SLOT_VALUE, [iface, who, slot, 1])?;
+    // Read once: no later callee gets the count's address.
     let count = rd32(c, sp.wrapping_add(F_COUNT)) as i32;
-    let mut shown = 0u32;
+    let mut shown = 0usize;
     let mut entry = table.wrapping_add(TRICK_ENTRY_NAME);
     let mut j = 0i32;
     if count > 0 {
@@ -345,7 +340,7 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
             let who = player(c, this);
             let is_shown = gcall(c, TEST_UBER_TRICK_BIT_B, [iface, who, slot, j as u32])?;
             if is_shown != 0 {
-                let label = rd32(c, labels.wrapping_add(4 * shown));
+                let label = labels.get(shown).copied().unwrap_or(0);
                 if label != 0 {
                     let id = c.lhu(entry) as u32;
                     let text = gcall(c, TRICK_GET_GRAB_NAME, [id])?;
@@ -354,7 +349,7 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
                     gvcall(c, label, OBJ_VTABLE, SLOT_FLAG_A, &[0])?;
                     wr32(c, label.wrapping_add(OBJ_INDEX), j as u32);
                 }
-                let mark = rd32(c, marks.wrapping_add(4 * shown));
+                let mark = marks.get(shown).copied().unwrap_or(0);
                 if mark != 0 {
                     gvcall(c, mark, OBJ_VTABLE, SLOT_FLAG_B, &[1])?;
                     let who = player(c, this);
@@ -373,7 +368,6 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
             }
             j = j.wrapping_add(1);
             entry = entry.wrapping_add(TRICK_ENTRY_SIZE);
-            let count = rd32(c, sp.wrapping_add(F_COUNT)) as i32;
             if j >= count {
                 break;
             }
@@ -426,53 +420,54 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let w0 = find_object(c, screen, WIDGET_NAMES[0])?;
     let w1 = find_object(c, screen, WIDGET_NAMES[1])?;
     let w2 = find_object(c, screen, WIDGET_NAMES[2])?;
+    // The callees fill their vectors; only the `x` of each is used, read once after the call.
     gcall(c, UI_TEXT_GET_TEXT_SIZE, [w0, sp + F_SIZE0])?;
-    let x = rdf(c, sp + F_SIZE0) + TEN;
-    wrf(c, sp + F_SIZE0, x);
+    let size0 = rdf(c, sp + F_SIZE0) + TEN;
     gcall(c, UI_TEXT_GET_TEXT_SIZE, [w1, sp + F_SIZE1])?;
     gcall(c, UI_TEXT_GET_TEXT_SIZE, [w2, sp + F_SIZE2])?;
-    let x = rdf(c, sp + F_SIZE2) + TEN;
-    wrf(c, sp + F_SIZE2, x);
+    let size2 = rdf(c, sp + F_SIZE2) + TEN;
     gcall(c, UI_OBJECT_GET_WORLD_POSITION, [w0, sp + F_POS_W0])?;
+    let pos_w0_x = rdf(c, sp + F_POS_W0);
     gcall(c, UI_OBJECT_GET_WORLD_POSITION, [w2, sp + F_POS_W2])?;
-    copy12(c, sp + F_POS_T0, t0.wrapping_add(OBJ_POSITION));
-    copy12(c, sp + F_POS_T1, t1.wrapping_add(OBJ_POSITION));
-    copy12(c, sp + F_POS_T2, t2.wrapping_add(OBJ_POSITION));
+    let pos_w2_x = rdf(c, sp + F_POS_W2);
+    let mut pos_t0 = get12(c, t0.wrapping_add(OBJ_POSITION));
+    let mut pos_t1 = get12(c, t1.wrapping_add(OBJ_POSITION));
+    let mut pos_t2 = get12(c, t2.wrapping_add(OBJ_POSITION));
     gvcall(c, t0, OBJ_VTABLE, SLOT_GET_SIZE, &[sp + F_EXT_T0])?;
+    let ext0 = rdf(c, sp + F_EXT_T0);
     gvcall(c, t1, OBJ_VTABLE, SLOT_GET_SIZE, &[sp + F_EXT_T1])?;
+    let ext1_got = rdf(c, sp + F_EXT_T1);
     gvcall(c, t2, OBJ_VTABLE, SLOT_GET_SIZE, &[sp + F_EXT_T2])?;
 
     // The first two tabs start at the first widget's right edge; the second follows the first
-    // when it has a colour.
-    let start = rdf(c, sp + F_POS_W0) + rdf(c, sp + F_SIZE0);
-    wrf(c, sp + F_POS_T0, start);
-    wrf(c, sp + F_POS_T1, start);
+    // when it has a colour (else its extent is the zero vector's).
+    let start = pos_w0_x + size0;
+    set_x(&mut pos_t0, start);
+    set_x(&mut pos_t1, start);
     let has_second = rd32(c, t1.wrapping_add(OBJ_COLOUR)) != 0;
-    let ext0 = rdf(c, sp + F_EXT_T0);
-    if has_second {
-        let ext1 = rdf(c, sp + F_EXT_T1);
+    let ext1 = if has_second {
         let first_end = ext0 + TEN;
-        let ext1 = ext1 + TEN;
+        let ext1 = ext1_got + TEN;
         let second_start = start + first_end;
-        wrf(c, sp + F_EXT_T1, ext1);
-        wrf(c, sp + F_POS_T1, second_start);
+        set_x(&mut pos_t1, second_start);
+        ext1
     } else {
-        copy12(c, sp + F_EXT_T1, ZERO_VECTOR);
-    }
-    let third = rdf(c, sp + F_POS_W2) + rdf(c, sp + F_SIZE2);
-    wrf(c, sp + F_POS_T2, third);
-    copy12(c, t0.wrapping_add(OBJ_POSITION), sp + F_POS_T0);
-    copy12(c, t1.wrapping_add(OBJ_POSITION), sp + F_POS_T1);
-    copy12(c, t2.wrapping_add(OBJ_POSITION), sp + F_POS_T2);
+        x_of(&get12(c, ZERO_VECTOR))
+    };
+    let third = pos_w2_x + size2;
+    set_x(&mut pos_t2, third);
+    put12(c, t0.wrapping_add(OBJ_POSITION), &pos_t0);
+    put12(c, t1.wrapping_add(OBJ_POSITION), &pos_t1);
+    put12(c, t2.wrapping_add(OBJ_POSITION), &pos_t2);
     // The second widget follows the first one, its tabs and their extents.
-    copy12(c, sp + F_POS_W0, w0.wrapping_add(OBJ_POSITION));
-    copy12(c, sp + F_POS_W1, w1.wrapping_add(OBJ_POSITION));
-    let mut x = rdf(c, sp + F_POS_W0) + rdf(c, sp + F_SIZE0);
+    let pos_w0 = get12(c, w0.wrapping_add(OBJ_POSITION));
+    let mut pos_w1 = get12(c, w1.wrapping_add(OBJ_POSITION));
+    let mut x = x_of(&pos_w0) + size0;
     x = x + TEN;
-    x = x + rdf(c, sp + F_EXT_T0);
-    x = x + rdf(c, sp + F_EXT_T1);
-    wrf(c, sp + F_POS_W1, x);
-    copy12(c, w1.wrapping_add(OBJ_POSITION), sp + F_POS_W1);
+    x = x + ext0;
+    x = x + ext1;
+    set_x(&mut pos_w1, x);
+    put12(c, w1.wrapping_add(OBJ_POSITION), &pos_w1);
     Ok(())
 }
 
@@ -481,7 +476,7 @@ fn refresh_trick_list(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
 /// menu's rider slot under the main menu's, through `FE_FormatMoney`, into the cost text) and
 /// the player's money (into the money text), each only when the screen has that object.
 pub fn cfe_state_uber_trick_update_cost(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, COST_FRAME, |c, sp| update_cost(c, this, sp))
+    scratch::lend(c, COST_FRAME, |c, sp| update_cost(c, this, sp))
 }
 
 fn update_cost(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
@@ -546,6 +541,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
+    use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 

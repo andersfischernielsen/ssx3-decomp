@@ -16,6 +16,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,20 +97,10 @@ fn is_down(c: &mut Cpu) -> bool {
     rd(c, SEMA) == DOWN
 }
 
-/// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
-}
-
 /// `sceSifCallRpc(client, kind, 1, SEND, 0x10, SEND2, rsize, END_CALLBACK, 0)`: eight register
-/// arguments and the ninth (end parameter) at `sp+0`.
-fn call_rpc(c: &mut Cpu, frame: u32, kind: u32, rsize: u32) -> R<u32> {
-    with_stack(c, frame, |c, base| {
+/// arguments and the ninth (end parameter) at `sp+0`, in guest memory lent for the call.
+fn call_rpc(c: &mut Cpu, kind: u32, rsize: u32) -> R<u32> {
+    lend(c, 0x10, |c, base| {
         wr(c, base, 0);
         let args = [CLIENT, kind, 1, SEND, 0x10, SEND2, rsize, END_CALLBACK];
         const REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
@@ -122,8 +113,8 @@ fn call_rpc(c: &mut Cpu, frame: u32, kind: u32, rsize: u32) -> R<u32> {
 }
 
 /// A command's RPC: 0, or -2 after printing `fmt` with the failing result.
-fn send(c: &mut Cpu, frame: u32, kind: u32, rsize: u32, fmt: u32) -> R<i32> {
-    let rc = call_rpc(c, frame, kind, rsize)?;
+fn send(c: &mut Cpu, kind: u32, rsize: u32, fmt: u32) -> R<i32> {
+    let rc = call_rpc(c, kind, rsize)?;
     if rc != 0 {
         // `a2 = 1` and `a3 = SEND` are what the old body left in the registers (printf's
         // varargs; observable in the call log).
@@ -147,9 +138,9 @@ fn pending(c: &mut Cpu, kind: u32, kb: Option<u32>, out: u32) {
 ///
 /// A bind that does not complete after [`BIND_RETRIES`] calls halts.
 pub fn sce_usb_kb_init(c: &mut Cpu, count_out: u32) -> R<i32> {
-    // The old body's 0x100-byte frame: the count at sp+0, the sync result at sp+0xb0 (the
+    // Lent at the old body's 0x100-byte frame: the count at +0, the sync result at +0xb0 (the
     // driver writes through the pointers); callees see the same stack addresses.
-    with_stack(c, 0x100, |c, buf| init_body(c, buf, count_out))
+    lend(c, 0x100, |c, buf| init_body(c, buf, count_out))
 }
 
 fn init_body(c: &mut Cpu, buf: u32, count_out: u32) -> R<i32> {
@@ -247,7 +238,7 @@ pub fn sce_usb_kb_get_info(c: &mut Cpu, out: u32) -> R<i32> {
     if is_down(c) {
         return Ok(-1);
     }
-    let r = send(c, 0x30, KIND_GET_INFO, 0x90, 0x0049_82d0)?;
+    let r = send(c, KIND_GET_INFO, 0x90, 0x0049_82d0)?;
     if r == 0 {
         pending(c, KIND_GET_INFO, None, out);
     }
@@ -264,7 +255,7 @@ pub fn sce_usb_kb_read(c: &mut Cpu, idx: u32, out: u32) -> R<i32> {
         return Ok(BAD_INDEX);
     }
     c.bus.write8(SEND, idx as u8);
-    let r = send(c, 0x60, KIND_READ, 0x50, 0x0049_82f8)?;
+    let r = send(c, KIND_READ, 0x50, 0x0049_82f8)?;
     if r == 0 {
         pending(c, KIND_READ, Some(idx), out);
     }
@@ -281,7 +272,7 @@ pub fn sce_usb_kb_get_location(c: &mut Cpu, idx: i32, out: u32) -> R<i32> {
         return Ok(BAD_INDEX);
     }
     c.bus.write8(SEND, idx as u8);
-    let r = send(c, 0x60, KIND_GET_LOCATION, 0x10, 0x0049_8320)?;
+    let r = send(c, KIND_GET_LOCATION, 0x10, 0x0049_8320)?;
     if r == 0 {
         pending(c, KIND_GET_LOCATION, Some(idx as u32), out);
     }
@@ -299,7 +290,7 @@ pub fn sce_usb_kb_set_led_status(c: &mut Cpu, idx: i32, status: u32) -> R<i32> {
     }
     c.bus.write8(SEND, idx as u8);
     c.bus.write8(SEND + 1, status as u8);
-    let r = send(c, 0x50, KIND_LED_STATUS, 0x10, 0x0049_8350)?;
+    let r = send(c, KIND_LED_STATUS, 0x10, 0x0049_8350)?;
     if r == 0 {
         pending(c, KIND_LED_STATUS, Some(idx as u32), 0);
     }
@@ -327,7 +318,7 @@ pub fn sce_usb_kb_set_led_mode(c: &mut Cpu, idx: i32, mode: u32) -> R<i32> {
     );
     c.bus.write8(SEND, idx as u8);
     c.bus.write8(SEND + 1, mode as u8);
-    let r = send(c, 0x50, KIND_LED_MODE, 0x10, 0x0049_8380)?;
+    let r = send(c, KIND_LED_MODE, 0x10, 0x0049_8380)?;
     if r == 0 {
         pending(c, KIND_LED_MODE, Some(idx as u32), 0);
     }
@@ -383,7 +374,7 @@ pub fn sce_usb_kb_clear_rbuf(c: &mut Cpu, idx: u32) -> R<i32> {
         return Ok(BAD_INDEX);
     }
     c.bus.write8(SEND, idx as u8);
-    let r = send(c, 0x50, KIND_CLEAR_RBUF, 0, 0x0049_82f8)?;
+    let r = send(c, KIND_CLEAR_RBUF, 0, 0x0049_82f8)?;
     if r == 0 {
         let e = rd(c, BASE).wrapping_add(STRIDE.wrapping_mul(idx));
         for off in [0x34, 0x10, 0x14, 0x2c, 0x30] {
@@ -697,13 +688,14 @@ pub fn libusbkb_led_callback(c: &mut Cpu) -> i32 {
 /// none, anything else returns the codes missing from the previous report (`PREV`) after
 /// emptying the ring, and the report becomes the previous one.
 ///
-/// The current report (`cur`) lives in a scratch frame because the register-level
+/// The current report (`cur`) lives in lent guest memory because the register-level
 /// `libusbkb_ConvertKeyCodes` is handed pointers to its keys, and the previous report is a
 /// byte copy of it (including the unwritten bytes, as the original copies the whole struct).
 pub fn libusbkb_read_callback(c: &mut Cpu) -> R<i32> {
-    // The old body's 0x1a0-byte frame: `cur` at sp+0, the held-key conversion at sp+0x90, the
-    // popped key at sp+0x110.
-    with_stack(c, 0x1a0, read_callback_body)
+    // Lent at the old body's 0x1a0-byte frame: `cur` at +0, the held-key conversion at +0x90,
+    // the popped key at +0x110. The layout stays: the unwritten bytes of `cur` are copied into
+    // `PREV`.
+    lend(c, 0x1a0, read_callback_body)
 }
 
 fn read_callback_body(c: &mut Cpu, cur: u32) -> R<i32> {

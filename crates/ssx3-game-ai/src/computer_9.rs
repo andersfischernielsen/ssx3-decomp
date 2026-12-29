@@ -5,15 +5,17 @@
 //! members with the virtual base `cRider` (the pointer at `this + 0x18`) and the sub-objects' own
 //! virtual-base pointers, and before each step it rewires the vtable pointers of the virtual base
 //! (`vb + 0x6e8`, `vb + 0x6d0`, `vb + 0x6c0`): first to the static vtables of the class being
-//! destroyed, then to copies of them built in the destructor's frame (`0x48` and `0xb0` bytes,
+//! destroyed, then to copies of them built by the destructor (`0x48` and `0xb0` bytes,
 //! with the `this`-adjust halfword at `+8` of each copy shifted by `member - (vb - K)`).
 //! Register-level callees (the sub-object destructors and `Rider_dtor`) read the object through
-//! those pointers, so the copies are real guest-frame data: the frame is the old frame's size
-//! (`0x400`) with the copies at the old offsets (stage 0 at `sp+0x200/0x250`, stage 1 at
-//! `sp+0x100/0x150`, the rest at `sp+0/0x50`). The nineteen later stages are one table
+//! those pointers, so the copies are guest memory, lent for the destructor (`scratch::lend`:
+//! stage 0 at `+0x200/0x250`, stage 1 at `+0x100/0x150`, the rest at `+0/0x50`). The lend is the
+//! old frame's size (`0x400`, not the `0x300` the copies take): the copies' addresses reach guest
+//! RAM outside the stack (the virtual base's vtable pointers, which outlive the destructor), so
+//! they stay where the old body put them. The nineteen later stages are one table
 //! ([`Stage`]); the object's layout stays in guest RAM.
 //!
-//! `in_chrg` (`a1`, tested as the full 64-bit register): zero builds the stage-0 frame copy
+//! `in_chrg` (`a1`, tested as the full 64-bit register): zero builds the stage-0 copy
 //! (`cComputer` as a base subobject, `this - (vb - 0xf50)` is its adjust); bit 1 destroys the
 //! virtual base (`Rider_dtor(vb, 0)`); bit 0 deletes the object (`__builtin_delete`).
 //!
@@ -29,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -78,13 +81,13 @@ const VA_SIZE: u32 = 0x48;
 const VB_SIZE: u32 = 0xb0;
 const SLOT_DELTA: u32 = 8;
 
-/// The old frame: `sp - 0x400`.
-const FRAME: u32 = 0x400;
-/// Frame offsets of the copies of stage 0 and 1 (stages 2.. use `0` and `0x50`).
+/// The lent memory of the copies, as large as the old frame so that they keep their addresses.
+const COPIES: u32 = 0x400;
+/// Offsets of the copies of stage 0 and 1 in it (stages 2.. use `0` and `0x50`).
 const F_STAGE0: u32 = 0x200;
 const F_STAGE1: u32 = 0x100;
 const F_VB_COPY: u32 = 0x50;
-/// Stage 0's extra halfword (offset in the static `VB_0` vtable, frame offset of the shifted
+/// Stage 0's extra halfword (offset in the static `VB_0` vtable, lent offset of the shifted
 /// copy, inside the `0xb0`-byte copy at `+0x250`).
 const STAGE0_EXTRA: (u32, u32) = (0xa0, 0x2f0);
 
@@ -204,25 +207,15 @@ fn build_copies(
     delta
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`; `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- ComputerActorRider_dtor. ------------------------------------------------------------------
 
 /// `void ComputerActorRider_dtor(cComputer* this, long in_chrg)` (0x108fa8): rewire the virtual
-/// base's vtables (stage 0, with the frame copy only for `in_chrg == 0`), rewire again (stage 1),
+/// base's vtables (stage 0, with the copy only for `in_chrg == 0`), rewire again (stage 1),
 /// run the eleven member destructors, walk the remaining stages (the wipeout state's destructor
 /// after stage 18), then destroy the virtual base (`in_chrg & 2`) and delete the object
 /// (`in_chrg & 1`).
 pub fn computer_actor_rider_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> {
-    framed(c, FRAME, |c, fp| {
+    lend(c, COPIES, |c, fp| {
         let vb_at = this.wrapping_add(AI_VBASE);
 
         // Stage 0.
@@ -252,7 +245,7 @@ pub fn computer_actor_rider_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> 
             gcall(c, dtor, [this.wrapping_add(member), 0])?;
         }
 
-        // Stages 2.. (copies at the bottom of the frame): each stage's header is written right
+        // Stages 2.. (copies at the bottom of the lent memory): each stage's header is written right
         // after the previous stage's copies.
         let (da, db) = (fp, fp + F_VB_COPY);
         let at_of = |s: &Stage| this.wrapping_add(s.base).wrapping_add(s.off);

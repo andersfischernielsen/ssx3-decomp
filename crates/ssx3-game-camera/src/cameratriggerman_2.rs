@@ -13,10 +13,10 @@ use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, SP};
-use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::cell_walk::touched_cells;
 
 type R<T> = Result<T, Unwound>;
@@ -105,16 +105,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` with a frame of `size` bytes below `sp`; `sp` is restored.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The rider's position, by its virtual getter: a pointer.
 fn rider_position(c: &mut Cpu, cam: u32) -> R<u32> {
     let object = cam.wrapping_add(CAM_POSE);
@@ -190,14 +180,16 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
         mark_triggers(c, cell.others, list_addr, cam)
     })?;
 
-    framed(c, FRAME_SIZE, |c, frame| {
-        // Triggers that just became inactive: pop from the stack, apply the popped action or the
-        // matching trigger's action, then unlink the node.
-        let head = rd32(c, list_addr);
-        if head != 0 {
-            let stack = this
-                .wrapping_add(idx.wrapping_mul(MAN_STACK_STRIDE))
-                .wrapping_add(MAN_STACK);
+    // Triggers that just became inactive: pop from the stack, apply the popped action or the
+    // matching trigger's action, then unlink the node. `PopTriggerStack` answers in two words
+    // through pointers: lent guest memory, held over the whole walk as the old frame was (a pop
+    // that writes nothing leaves the last words).
+    let head = rd32(c, list_addr);
+    if head != 0 {
+        let stack = this
+            .wrapping_add(idx.wrapping_mul(MAN_STACK_STRIDE))
+            .wrapping_add(MAN_STACK);
+        lend(c, FRAME_SIZE, |c, frame| -> R<()> {
             let changed_ptr = frame.wrapping_add(FRAME_CHANGED);
             let out_ptr = frame.wrapping_add(FRAME_OUT);
             let mut node = head;
@@ -224,30 +216,31 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
                 }
                 node = gcall(c, REMOVE, [list_addr, node])?;
             }
-        }
+            Ok(())
+        })?;
+    }
 
-        // Triggers that just became active: push on the stack and apply the action.
-        let head = rd32(c, list_addr);
-        if head != 0 {
-            let stack = this
-                .wrapping_add(idx.wrapping_mul(MAN_STACK_STRIDE))
-                .wrapping_add(MAN_STACK);
-            let mut node = head;
-            while node != 0 {
-                let push = rd32(c, node.wrapping_add(LIST_NODE_PUSH_FLAG));
-                if push != 0 {
-                    let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
-                    let key = rd32(c, record.wrapping_add(RECORD_KEY));
-                    gcall(c, PUSH_TRIGGER, [stack, key])?;
-                    let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
-                    let action = rd32(c, record.wrapping_add(RECORD_ACTION_PUSH));
-                    gcall(c, APPLY_ACTION, [action, cam])?;
-                }
-                node = rd32(c, node.wrapping_add(LIST_NODE_NEXT));
+    // Triggers that just became active: push on the stack and apply the action.
+    let head = rd32(c, list_addr);
+    if head != 0 {
+        let stack = this
+            .wrapping_add(idx.wrapping_mul(MAN_STACK_STRIDE))
+            .wrapping_add(MAN_STACK);
+        let mut node = head;
+        while node != 0 {
+            let push = rd32(c, node.wrapping_add(LIST_NODE_PUSH_FLAG));
+            if push != 0 {
+                let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
+                let key = rd32(c, record.wrapping_add(RECORD_KEY));
+                gcall(c, PUSH_TRIGGER, [stack, key])?;
+                let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
+                let action = rd32(c, record.wrapping_add(RECORD_ACTION_PUSH));
+                gcall(c, APPLY_ACTION, [action, cam])?;
             }
+            node = rd32(c, node.wrapping_add(LIST_NODE_NEXT));
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // --- Adapter. ----------------------------------------------------------------------------------
@@ -278,6 +271,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 400;
     /// This unit's gate word and magic (`target/gate/native/n32/gates.tsv` row

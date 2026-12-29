@@ -10,16 +10,14 @@
 //! helpers/callbacks) stay `call_full` calls by address with whole 64-bit argument lanes and
 //! exact call order, so the call logs match the generated bodies'.
 //!
-//! The two heap builders keep their old 0x1b0/0x1a0 frames for their stack format buffer (the
-//! dumper keeps its old 0xb0-byte frame for the two stack varargs of each row callback); the
-//! buffers are typed-owned scratch lent to the print/header callees, never read back by typed
-//! code. The validation check keeps its old 0x20-byte frame only so an unwind at the link check
-//! leaves the stack as the old body did.
+//! The two heap builders lend their `char buf[0x100]` name buffer to the print/header callees,
+//! and the dumper lends the two stack varargs of each row callback for that call
+//! (`scratch::lend`); typed code never reads them back.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the scratch frames named above), stale argument registers for callees that ignore them,
-//! and event back-edge delivery inside the free-list walks (native code charges no cycles, so the
-//! 60 Hz boundary fixtures never make an event due). Kernel services: none.
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees that ignore them, and event back-edge delivery inside the
+//! free-list walks (native code charges no cycles, so the 60 Hz boundary fixtures never make an
+//! event due). Kernel services: none.
 #![allow(unused_assignments)]
 
 use crate::abi::arg64;
@@ -28,6 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,28 +122,17 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `size` bytes below `sp`; `sp` is restored on normal return and
-/// left lowered on an unwind, as the old prologue/epilogue pair did.
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// One row/total/header callback call: `regs` are a0..a3, t0..t3; `stack` carries the two stack
-/// varargs (`sp+0`, `sp+8`) when present.
+/// varargs (the callee's `sp+0`, `sp+8`, lent for the call) when present.
 fn call_callback(c: &mut Cpu, target: u32, regs: [u64; 8], stack: Option<(u32, u32)>) -> R<u64> {
-    if let Some((s0, s8)) = stack {
-        let sp = c.g[SP][0] as u32;
-        c.sw(sp, s0 as u64);
-        c.sw(sp.wrapping_add(8), s8 as u64);
+    match stack {
+        Some((s0, s8)) => lend(c, 0x10, |c, at| {
+            c.sw(at, s0 as u64);
+            c.sw(at.wrapping_add(8), s8 as u64);
+            call_full(c, target, regs)
+        }),
+        None => call_full(c, target, regs),
     }
-    call_full(c, target, regs)
 }
 
 fn state_name(c: &mut Cpu, valid: u64, table: u32) -> u64 {
@@ -185,8 +173,8 @@ pub fn mem_heap_create(
     if name_blocks != 0 {
         flags |= 0x1000;
     }
-    with_frame(c, 0x1b0, |c, frame| -> R<u64> {
-        let buf = frame;
+    // `char buf[0x100]`: the sentinel names, lent to `sprintf` and the block header initialiser.
+    lend(c, 0x100, |c, buf| -> R<u64> {
         let cls = mem_low.wrapping_add(0x10);
         let mut data = hdr_low.wrapping_add(BUILDER_DATA_BIAS);
         data = data.wrapping_add(mem_low);
@@ -391,8 +379,8 @@ pub fn mem_heap_add_region(c: &mut Cpu, id: u64, mem: u64, size: u64) -> R<u64> 
     let slot = MEM_HEAP_TABLE.wrapping_add(((id & 0x3f) as u32) << 2);
     let mem_low = mem as u32;
     let size_low = size as u32;
-    with_frame(c, 0x1a0, |c, frame| -> R<u64> {
-        let buf = frame;
+    // `char buf[0x100]`: the link/top names, lent to `sprintf` and the block header initialiser.
+    lend(c, 0x100, |c, buf| -> R<u64> {
         let cls = c.lw(slot) as u32;
         let ovh = c.lw(cls.wrapping_add(CLS_INFOSIZE));
         let ovh_low = ovh as u32;
@@ -528,100 +516,98 @@ pub fn mem_dump_default_heap(c: &mut Cpu) -> R<u64> {
 /// table. Returns the last callback's whole `v0`.
 pub fn mem_dump_heap_info(c: &mut Cpu, thing: u64, fmt: u64, cb_full: u64) -> R<u64> {
     let cb = cb_full as u32;
-    with_frame(c, 0xb0, |c, _frame| -> R<u64> {
-        let mut last = 0u64;
-        let mut total = 0u64;
-        let mut crc = 0u64;
-        last = call_callback(c, cb, [sx(STR_DUMP_HEADER), 0, 0, 0, 0, 0, 0, 0], None)?;
-        last = call_callback(c, cb, [sx(STR_DUMP_DASH), 0, 0, 0, 0, 0, 0, 0], None)?;
-        let id = (thing & 0x3f) as u32;
-        let slot = MEM_HEAP_TABLE.wrapping_add(id << 2);
-        let cls = c.lw(slot) as u32;
-        if cls == 0 {
-            last = call_callback(c, cb, [sx(STR_DUMP_NOT_INIT), 0, 0, 0, 0, 0, 0, 0], None)?;
-            return Ok(last);
-        }
-        let mut node = c.lw(cls.wrapping_add(CLS_BOTTOM)) as u32;
-        if node != 0 {
-            loop {
-                let data = node.wrapping_add(0x10);
-                let name_v = call_full(c, MEM_GET_BLOCK_NAME, [sx(data), 0, 0, 0, 0, 0, 0, 0])?;
-                let block_name = if name_v != 0 { name_v } else { sx(STR_EMPTY) };
-                let tag_v = call_full(c, MEM_GET_BLOCK_TAG, [sx(data), 0, 0, 0, 0, 0, 0, 0])?;
-                let flags = c.lhu(node.wrapping_add(BLK_FLAGS)) as u32;
-                let comment = if tag_v != 0 { tag_v } else { sx(STR_EMPTY) };
-                if flags & 0x4000 == 0 {
-                    let size = c.lw(node.wrapping_add(BLK_SIZE));
-                    crc = 0;
-                    if size != 0 && flags & 0x8000 == 0 {
-                        crc = call_full(c, EA_CRC16, [sx(data), size, 0xfbea, 0, 0, 0, 0, 0])?;
-                    }
-                    let valid = call_full(c, MEM_VALIDATE_BLOCK, [sx(node), 0, 0, 0, 0, 0, 0, 0])?;
-                    let next_raw = c.lw(node.wrapping_add(BLK_NEXT));
-                    let span = sx((next_raw as u32).wrapping_sub(node));
-                    let flags2 = c.lhu(node.wrapping_add(BLK_FLAGS));
-                    let state = state_name(c, valid, BLOCK_STATE_TABLE);
-                    let size2 = c.lw(node.wrapping_add(BLK_SIZE));
-                    last = call_callback(
-                        c,
-                        cb,
-                        [
-                            fmt,
-                            sx(STR_UNKNOWN),
-                            block_name,
-                            sx(data),
-                            size2,
-                            span,
-                            flags2,
-                            crc,
-                        ],
-                        Some((state as u32, comment as u32)),
-                    )?;
-                } else {
-                    let size = c.lw(node.wrapping_add(BLK_SIZE));
-                    if (size as i64) >= 17 && flags & 0x8000 == 0 {
-                        let crc_ptr = sx(node.wrapping_add(0x18));
-                        let crc_len = sx((size as u32).wrapping_sub(0x18));
-                        crc = call_full(c, EA_CRC16, [crc_ptr, crc_len, 0xfbea, 0, 0, 0, 0, 0])?;
-                    }
-                    total = sx((total as u32).wrapping_add(size as u32));
-                    let valid = call_full(c, MEM_VALIDATE_BLOCK, [sx(node), 0, 0, 0, 0, 0, 0, 0])?;
-                    let next_raw = c.lw(node.wrapping_add(BLK_NEXT));
-                    let span = sx((next_raw as u32).wrapping_sub(node));
-                    let flags2 = c.lhu(node.wrapping_add(BLK_FLAGS));
-                    let state = state_name(c, valid, BLOCK_STATE_TABLE);
-                    last = call_callback(
-                        c,
-                        cb,
-                        [
-                            fmt,
-                            sx(STR_FREE),
-                            sx(STR_DUMP_SPACE),
-                            sx(data),
-                            size,
-                            span,
-                            flags2,
-                            crc,
-                        ],
-                        Some((state as u32, STR_EMPTY)),
-                    )?;
+    let mut last = 0u64;
+    let mut total = 0u64;
+    let mut crc = 0u64;
+    last = call_callback(c, cb, [sx(STR_DUMP_HEADER), 0, 0, 0, 0, 0, 0, 0], None)?;
+    last = call_callback(c, cb, [sx(STR_DUMP_DASH), 0, 0, 0, 0, 0, 0, 0], None)?;
+    let id = (thing & 0x3f) as u32;
+    let slot = MEM_HEAP_TABLE.wrapping_add(id << 2);
+    let cls = c.lw(slot) as u32;
+    if cls == 0 {
+        last = call_callback(c, cb, [sx(STR_DUMP_NOT_INIT), 0, 0, 0, 0, 0, 0, 0], None)?;
+        return Ok(last);
+    }
+    let mut node = c.lw(cls.wrapping_add(CLS_BOTTOM)) as u32;
+    if node != 0 {
+        loop {
+            let data = node.wrapping_add(0x10);
+            let name_v = call_full(c, MEM_GET_BLOCK_NAME, [sx(data), 0, 0, 0, 0, 0, 0, 0])?;
+            let block_name = if name_v != 0 { name_v } else { sx(STR_EMPTY) };
+            let tag_v = call_full(c, MEM_GET_BLOCK_TAG, [sx(data), 0, 0, 0, 0, 0, 0, 0])?;
+            let flags = c.lhu(node.wrapping_add(BLK_FLAGS)) as u32;
+            let comment = if tag_v != 0 { tag_v } else { sx(STR_EMPTY) };
+            if flags & 0x4000 == 0 {
+                let size = c.lw(node.wrapping_add(BLK_SIZE));
+                crc = 0;
+                if size != 0 && flags & 0x8000 == 0 {
+                    crc = call_full(c, EA_CRC16, [sx(data), size, 0xfbea, 0, 0, 0, 0, 0])?;
                 }
-                last = call_callback(c, cb, [sx(STR_NL), 0, 0, 0, 0, 0, 0, 0], None)?;
-                node = c.lw(node.wrapping_add(BLK_NEXT)) as u32;
-                if node == 0 {
-                    break;
+                let valid = call_full(c, MEM_VALIDATE_BLOCK, [sx(node), 0, 0, 0, 0, 0, 0, 0])?;
+                let next_raw = c.lw(node.wrapping_add(BLK_NEXT));
+                let span = sx((next_raw as u32).wrapping_sub(node));
+                let flags2 = c.lhu(node.wrapping_add(BLK_FLAGS));
+                let state = state_name(c, valid, BLOCK_STATE_TABLE);
+                let size2 = c.lw(node.wrapping_add(BLK_SIZE));
+                last = call_callback(
+                    c,
+                    cb,
+                    [
+                        fmt,
+                        sx(STR_UNKNOWN),
+                        block_name,
+                        sx(data),
+                        size2,
+                        span,
+                        flags2,
+                        crc,
+                    ],
+                    Some((state as u32, comment as u32)),
+                )?;
+            } else {
+                let size = c.lw(node.wrapping_add(BLK_SIZE));
+                if (size as i64) >= 17 && flags & 0x8000 == 0 {
+                    let crc_ptr = sx(node.wrapping_add(0x18));
+                    let crc_len = sx((size as u32).wrapping_sub(0x18));
+                    crc = call_full(c, EA_CRC16, [crc_ptr, crc_len, 0xfbea, 0, 0, 0, 0, 0])?;
                 }
+                total = sx((total as u32).wrapping_add(size as u32));
+                let valid = call_full(c, MEM_VALIDATE_BLOCK, [sx(node), 0, 0, 0, 0, 0, 0, 0])?;
+                let next_raw = c.lw(node.wrapping_add(BLK_NEXT));
+                let span = sx((next_raw as u32).wrapping_sub(node));
+                let flags2 = c.lhu(node.wrapping_add(BLK_FLAGS));
+                let state = state_name(c, valid, BLOCK_STATE_TABLE);
+                last = call_callback(
+                    c,
+                    cb,
+                    [
+                        fmt,
+                        sx(STR_FREE),
+                        sx(STR_DUMP_SPACE),
+                        sx(data),
+                        size,
+                        span,
+                        flags2,
+                        crc,
+                    ],
+                    Some((state as u32, STR_EMPTY)),
+                )?;
+            }
+            last = call_callback(c, cb, [sx(STR_NL), 0, 0, 0, 0, 0, 0, 0], None)?;
+            node = c.lw(node.wrapping_add(BLK_NEXT)) as u32;
+            if node == 0 {
+                break;
             }
         }
-        last = call_callback(
-            c,
-            cb,
-            [sx(STR_DUMP_TOTAL), total, total, 0, 0, 0, 0, 0],
-            None,
-        )?;
-        last = call_callback(c, cb, [sx(STR_DUMP_DASH), 0, 0, 0, 0, 0, 0, 0], None)?;
-        Ok(last)
-    })
+    }
+    last = call_callback(
+        c,
+        cb,
+        [sx(STR_DUMP_TOTAL), total, total, 0, 0, 0, 0, 0],
+        None,
+    )?;
+    last = call_callback(c, cb, [sx(STR_DUMP_DASH), 0, 0, 0, 0, 0, 0, 0], None)?;
+    Ok(last)
 }
 
 // --- MEM_ValidateBlock (0x002522b0). -----------------------------------------------------------
@@ -631,49 +617,47 @@ pub fn mem_dump_heap_info(c: &mut Cpu, thing: u64, fmt: u64, cb_full: u64) -> R<
 /// block is usable, else 0 (or the second free-link check's whole result).
 pub fn mem_validate_block(c: &mut Cpu, blk: u64) -> R<u64> {
     let blk_low = blk as u32;
-    with_frame(c, 0x20, |c, _frame| -> R<u64> {
-        let gp = c.g[GP][0] as u32;
-        let tag = c.lhu(blk_low) as u32;
-        let flags = c.lhu(blk_low.wrapping_add(BLK_FLAGS)) as u32;
-        if tag == SIG_SENTINEL {
-            if flags & 0x8000 != 0 {
-                return Ok(1);
-            }
-            c.sw(gp.wrapping_sub(GP_MEM_ERROR_CODE), 2);
-            return Ok(0);
-        }
-        if tag == SIG_FREE {
-            if flags & 0x4000 == 0 {
-                return Ok(0);
-            }
-            let forward = c.lw(blk_low.wrapping_add(FREE_NEXT));
-            let r1 = call_full(c, MEM_IS_VALID_BLOCK_LINK, [forward, 0, 0, 0, 0, 0, 0, 0])?;
-            if r1 == 0 {
-                return Ok(0);
-            }
-            let backward = c.lw(blk_low.wrapping_add(FREE_PREV));
-            let r2 = call_full(c, MEM_IS_VALID_BLOCK_LINK, [backward, 0, 0, 0, 0, 0, 0, 0])?;
-            return Ok(r2);
-        }
-        if tag == SIG_ALLOC {
-            if flags & 0x2000 != 0 {
-                let size = c.lw(blk_low.wrapping_add(BLK_SIZE));
-                let at = (size as u32).wrapping_add(blk_low).wrapping_add(0x10);
-                let b0 = c.lbu(at) as u32;
-                let b1 = c.lbu(at.wrapping_add(1)) as u32;
-                let b2 = c.lbu(at.wrapping_add(2)) as u32;
-                let b3 = c.lbu(at.wrapping_add(3)) as u32;
-                let marker = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
-                if marker != END_MARKER {
-                    c.sw(gp.wrapping_sub(GP_MEM_ERROR_CODE), 3);
-                    return Ok(0);
-                }
-            }
+    let gp = c.g[GP][0] as u32;
+    let tag = c.lhu(blk_low) as u32;
+    let flags = c.lhu(blk_low.wrapping_add(BLK_FLAGS)) as u32;
+    if tag == SIG_SENTINEL {
+        if flags & 0x8000 != 0 {
             return Ok(1);
         }
-        c.sw(gp.wrapping_sub(GP_MEM_ERROR_CODE), 4);
-        Ok(0)
-    })
+        c.sw(gp.wrapping_sub(GP_MEM_ERROR_CODE), 2);
+        return Ok(0);
+    }
+    if tag == SIG_FREE {
+        if flags & 0x4000 == 0 {
+            return Ok(0);
+        }
+        let forward = c.lw(blk_low.wrapping_add(FREE_NEXT));
+        let r1 = call_full(c, MEM_IS_VALID_BLOCK_LINK, [forward, 0, 0, 0, 0, 0, 0, 0])?;
+        if r1 == 0 {
+            return Ok(0);
+        }
+        let backward = c.lw(blk_low.wrapping_add(FREE_PREV));
+        let r2 = call_full(c, MEM_IS_VALID_BLOCK_LINK, [backward, 0, 0, 0, 0, 0, 0, 0])?;
+        return Ok(r2);
+    }
+    if tag == SIG_ALLOC {
+        if flags & 0x2000 != 0 {
+            let size = c.lw(blk_low.wrapping_add(BLK_SIZE));
+            let at = (size as u32).wrapping_add(blk_low).wrapping_add(0x10);
+            let b0 = c.lbu(at) as u32;
+            let b1 = c.lbu(at.wrapping_add(1)) as u32;
+            let b2 = c.lbu(at.wrapping_add(2)) as u32;
+            let b3 = c.lbu(at.wrapping_add(3)) as u32;
+            let marker = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+            if marker != END_MARKER {
+                c.sw(gp.wrapping_sub(GP_MEM_ERROR_CODE), 3);
+                return Ok(0);
+            }
+        }
+        return Ok(1);
+    }
+    c.sw(gp.wrapping_sub(GP_MEM_ERROR_CODE), 4);
+    Ok(0)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

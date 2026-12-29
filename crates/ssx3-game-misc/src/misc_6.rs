@@ -12,13 +12,12 @@
 //!
 //! Floats: `logf` passes the raw `FpuF32` bits and calls the libm helpers with the exact `f12`
 //! lane; `HUD_DrawStretchedPanel` uses [`FpuF32`] arithmetic in the old operation order and sets
-//! `f12`..`f17` at each `HUD_DrawPanelSegment` call. `logf`'s exception record is a typed-owned
-//! `0x70`-byte scratch frame filled by the typed code and lent to the one `matherr` call (which
+//! `f12`..`f17` at each `HUD_DrawPanelSegment` call. `logf`'s exception record is filled by the
+//! typed code in guest memory lent (`scratch::lend`) to the one `matherr` call (which
 //! reads only `EXC_ARG1` and never writes the record; the old body's `EXC_ERR` readback is a
 //! local zero and `EXC_RETVAL` is carried in Rust because the callee does not write them).
-//! `HUD_DrawStretchedPanel` likewise fills its
-//! `0x80`-byte frame's 16-byte colour buffer and lends it to the read-only `HUD_DrawPanelSegment`
-//! colour argument.
+//! `HUD_DrawStretchedPanel` likewise lends a 16-byte colour buffer to the read-only
+//! `HUD_DrawPanelSegment` colour argument.
 //!
 //! `HUD_DrawMeterBar` (0x0021d1a0, n45) is native: the element getters and `HUD_AlignElemPos`
 //! are the owned `ssx3_game_fe::hud_elements` cores (`elem_position_value`, `elem_size_value`,
@@ -46,7 +45,7 @@
 //! lent to it is the probe point it searches around.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the read-only scratch frames above and the held bodies), event back-edge delivery timing in
+//! the lent buffers above and the held bodies), event back-edge delivery timing in
 //! `memcmp` (native code charges no cycles, so the 60 Hz boundary fixtures never make an event
 //! due), incidental register/LO/HI leftovers (except the computed `mult`/`div` LO/HI in
 //! `PATH_TrackSetVolume`), and stale argument registers for callees that ignore them. Kernel
@@ -66,6 +65,7 @@ use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::pathfinder::with_track;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::{TextureElement, read_texture_element};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_fe::hud_elements::{
@@ -87,19 +87,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` on a scratch frame of `bytes` bytes below `sp`, restored on normal completion (the
-/// old body's frame stays lowered when a callee unwinds).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -145,6 +132,8 @@ const LOG_NAME: u32 = LOGF_HI - 0x6f58;
 const LOG_IEEE: u64 = u64::MAX;
 const LOG_SVID: u64 = 0;
 const LOG_POSIX: u64 = 2;
+/// `struct exception`, lent to `matherr`.
+const LOG_EXC_SIZE: u32 = 0x28;
 const LOG_EXC_TYPE: u32 = 0x00;
 const LOG_EXC_NAME: u32 = 0x04;
 const LOG_EXC_ARG1: u32 = 0x08;
@@ -230,96 +219,96 @@ const SF_MODE_STREAMING: u64 = 1;
 /// zero as `SING` / other as `DOMAIN`, ask `matherr` (unless `_POSIX_`), set `errno` and return
 /// the exception's result as a float.
 pub fn logf(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
-    with_stack(c, 0x70, |c, frame| {
-        c.f[12] = x.0;
-        call_full(c, IEEE754_LOGF, [0; 8])?;
-        let result = FpuF32(c.f[0]);
-        c.f[0] = result.0;
-        let version = c.lw(LOG_VERSION);
-        if version == LOG_IEEE {
-            return Ok(result);
-        }
-        c.f[12] = x.0;
-        call_full(c, ISNANF, [0; 8])?;
-        c.f[0] = result.0;
-        if c.g[V0][0] != 0 {
-            return Ok(result);
-        }
-        c.f[0] = 0;
-        let positive = crate::abi::c_lt_s(c, FpuF32::ZERO, x);
-        if positive {
-            return Ok(result);
-        }
+    c.f[12] = x.0;
+    call_full(c, IEEE754_LOGF, [0; 8])?;
+    let result = FpuF32(c.f[0]);
+    c.f[0] = result.0;
+    let version = c.lw(LOG_VERSION);
+    if version == LOG_IEEE {
+        return Ok(result);
+    }
+    c.f[12] = x.0;
+    call_full(c, ISNANF, [0; 8])?;
+    c.f[0] = result.0;
+    if c.g[V0][0] != 0 {
+        return Ok(result);
+    }
+    c.f[0] = 0;
+    let positive = crate::abi::c_lt_s(c, FpuF32::ZERO, x);
+    if positive {
+        return Ok(result);
+    }
 
-        // Fill the exception record on the scratch frame.
-        c.sw(frame.wrapping_add(LOG_EXC_ERR), 0);
-        let name = LOG_NAME;
-        c.f[12] = x.0;
-        c.sw(frame.wrapping_add(LOG_EXC_NAME), name as u64);
-        let doubled = call_full(c, EXTENDSFDF2, [0; 8])?;
-        c.sd(frame.wrapping_add(LOG_EXC_ARG1), doubled);
-        c.sd(frame.wrapping_add(LOG_EXC_ARG2), doubled);
-        let retval = if version == LOG_SVID {
-            c.ld(LOG_MINUS_HUGE)
-        } else {
-            let huge = c.ld(LOG_HUGE_VAL);
-            call_full(c, SUBDF3, [0, huge, 0, 0, 0, 0, 0, 0])?
-        };
-        c.sd(frame.wrapping_add(LOG_EXC_RETVAL), retval);
+    // The exception record's values (lent to `matherr` below).
+    c.f[12] = x.0;
+    let doubled = call_full(c, EXTENDSFDF2, [0; 8])?;
+    let retval = if version == LOG_SVID {
+        c.ld(LOG_MINUS_HUGE)
+    } else {
+        let huge = c.ld(LOG_HUGE_VAL);
+        call_full(c, SUBDF3, [0, huge, 0, 0, 0, 0, 0, 0])?
+    };
 
-        // Classify and set errno.
-        c.f[0] = 0;
-        let zero = x.eq_s(FpuF32::ZERO);
-        crate::abi::set_fcc(c, zero);
-        let mut errno_value: u32 = 0;
-        let mut ask_matherr = false;
-        let mut reent: Option<u32> = None;
-        if zero {
-            let v = c.lw(LOG_VERSION);
-            c.sw(frame.wrapping_add(LOG_EXC_TYPE), LOG_SING as u64);
-            if v != LOG_POSIX {
-                ask_matherr = true;
-            } else {
-                call_full(c, GETREENT, [0; 8])?;
-                reent = Some(c.g[V0][0] as u32);
-                errno_value = LOG_ERANGE;
-            }
+    // Classify and set errno.
+    c.f[0] = 0;
+    let zero = x.eq_s(FpuF32::ZERO);
+    crate::abi::set_fcc(c, zero);
+    let mut errno_value: u32 = 0;
+    let mut ask_matherr = false;
+    let mut reent: Option<u32> = None;
+    let exc_type = if zero { LOG_SING } else { LOG_DOMAIN };
+    if zero {
+        let v = c.lw(LOG_VERSION);
+        if v != LOG_POSIX {
+            ask_matherr = true;
         } else {
-            let v = c.lw(LOG_VERSION);
-            c.sw(frame.wrapping_add(LOG_EXC_TYPE), LOG_DOMAIN as u64);
-            ask_matherr = v != LOG_POSIX;
-            errno_value = LOG_EDOM;
-        }
-        let mut set_errno = !ask_matherr || errno_value == LOG_ERANGE;
-        if ask_matherr {
-            call_full(c, MATHERR, [sx(frame), 0, 0, 0, 0, 0, 0, 0])?;
-            let handled = c.g[V0][0] != 0;
-            set_errno = !handled;
-        }
-        if set_errno {
-            let code = if errno_value == LOG_ERANGE {
-                LOG_ERANGE
-            } else {
-                call_full(c, GETREENT, [0; 8])?;
-                reent = Some(c.g[V0][0] as u32);
-                LOG_EDOM
-            };
-            if let Some(p) = reent {
-                c.sw(p, code as u64);
-            }
-        }
-        // `matherr` (0x40f878) returns 0 without writing `EXC_ERR` or `EXC_RETVAL`; the old
-        // body's readback of the zero `EXC_ERR` is a local zero, and `retval` is carried in
-        // Rust (written to the exception record for `matherr`'s `a0` layout).
-        let err: u32 = 0;
-        if err != 0 {
             call_full(c, GETREENT, [0; 8])?;
-            let p = c.g[V0][0] as u32;
-            c.sw(p, err as u64);
+            reent = Some(c.g[V0][0] as u32);
+            errno_value = LOG_ERANGE;
         }
-        call_full(c, TRUNCDFSF2, [retval, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(FpuF32(c.f[0]))
-    })
+    } else {
+        let v = c.lw(LOG_VERSION);
+        ask_matherr = v != LOG_POSIX;
+        errno_value = LOG_EDOM;
+    }
+    let mut set_errno = !ask_matherr || errno_value == LOG_ERANGE;
+    if ask_matherr {
+        // `matherr` takes the `struct exception` by address.
+        lend(c, LOG_EXC_SIZE, |c, exc| {
+            c.sw(exc.wrapping_add(LOG_EXC_ERR), 0);
+            c.sw(exc.wrapping_add(LOG_EXC_NAME), LOG_NAME as u64);
+            c.sd(exc.wrapping_add(LOG_EXC_ARG1), doubled);
+            c.sd(exc.wrapping_add(LOG_EXC_ARG2), doubled);
+            c.sd(exc.wrapping_add(LOG_EXC_RETVAL), retval);
+            c.sw(exc.wrapping_add(LOG_EXC_TYPE), exc_type as u64);
+            call_full(c, MATHERR, [sx(exc), 0, 0, 0, 0, 0, 0, 0])
+        })?;
+        let handled = c.g[V0][0] != 0;
+        set_errno = !handled;
+    }
+    if set_errno {
+        let code = if errno_value == LOG_ERANGE {
+            LOG_ERANGE
+        } else {
+            call_full(c, GETREENT, [0; 8])?;
+            reent = Some(c.g[V0][0] as u32);
+            LOG_EDOM
+        };
+        if let Some(p) = reent {
+            c.sw(p, code as u64);
+        }
+    }
+    // `matherr` (0x40f878) returns 0 without writing `EXC_ERR` or `EXC_RETVAL`; the old
+    // body's readback of the zero `EXC_ERR` is a local zero, and `retval` is carried in
+    // Rust (written to the exception record for `matherr`'s `a0` layout).
+    let err: u32 = 0;
+    if err != 0 {
+        call_full(c, GETREENT, [0; 8])?;
+        let p = c.g[V0][0] as u32;
+        c.sw(p, err as u64);
+    }
+    call_full(c, TRUNCDFSF2, [retval, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(FpuF32(c.f[0]))
 }
 
 // --- EIntr (0x42c0c0). -------------------------------------------------------------------------
@@ -449,7 +438,8 @@ pub fn hud_draw_stretched_panel(
     alpha_min: FpuF32,
     alpha_max: FpuF32,
 ) -> R<()> {
-    with_stack(c, 0x80, |c, frame| -> R<()> {
+    // The segments read the tinted colour copy through its address.
+    lend(c, 0x10, |c, tint| -> R<()> {
         let one = FpuF32::ONE;
         let two = FpuF32(HUD_TWO);
         let half = FpuF32(HUD_HALF);
@@ -458,8 +448,8 @@ pub fn hud_draw_stretched_panel(
 
         let lo = Addr(colour).read_u64_unaligned(c);
         let hi = Addr(colour.wrapping_add(8)).read_u64_unaligned(c);
-        c.sd(frame, lo);
-        c.sd(frame.wrapping_add(8), hi);
+        c.sd(tint, lo);
+        c.sd(tint.wrapping_add(8), hi);
         let red = FpuF32(lo as u32);
 
         let past_peak = crate::abi::c_lt_s(c, one, t);
@@ -477,7 +467,7 @@ pub fn hud_draw_stretched_panel(
         let y0 = Addr(pos.wrapping_add(4)).read_fpu(c);
         let grow_h = height0 * (scale_y - one);
         let grow_w = width0 * (scale_x - one);
-        c.sw(frame, u64::from(scaled_red.0));
+        c.sw(tint, u64::from(scaled_red.0));
         let half_h = grow_h * half;
         let half_w = grow_w * half;
         let y = y0 - half_h;
@@ -510,7 +500,7 @@ pub fn hud_draw_stretched_panel(
             let v0 = glow(c, hud, |e| FpuF32::from_f32(e.top));
             let v1 = glow(c, hud, |e| FpuF32::from_f32(e.bottom));
             let mid = (u0 + u1) * half;
-            hud_segment(c, hud, frame, pos, [cap, height, u0, v0, mid, v1])?;
+            hud_segment(c, hud, tint, pos, [cap, height, u0, v0, mid, v1])?;
 
             let px = Addr(pos).read_fpu(c) + cap;
             Addr(pos).write_fpu(c, px);
@@ -519,7 +509,7 @@ pub fn hud_draw_stretched_panel(
             let middle = width - wide_limit;
             let v0 = glow(c, hud, |e| FpuF32::from_f32(e.top));
             let v1 = glow(c, hud, |e| FpuF32::from_f32(e.bottom));
-            hud_segment(c, hud, frame, pos, [middle, height, mid, v0, mid, v1])?;
+            hud_segment(c, hud, tint, pos, [middle, height, mid, v0, mid, v1])?;
 
             let width = Addr(size).read_fpu(c);
             let px = Addr(pos).read_fpu(c);
@@ -530,14 +520,14 @@ pub fn hud_draw_stretched_panel(
             let v0 = glow(c, hud, |e| FpuF32::from_f32(e.top));
             let u1 = glow(c, hud, |e| FpuF32::from_f32(e.right));
             let v1 = glow(c, hud, |e| FpuF32::from_f32(e.bottom));
-            hud_segment(c, hud, frame, pos, [cap, height, mid, v0, u1, v1])?;
+            hud_segment(c, hud, tint, pos, [cap, height, mid, v0, u1, v1])?;
         } else {
             let height = Addr(size.wrapping_add(4)).read_fpu(c);
             let u0 = glow(c, hud, |e| FpuF32::from_f32(e.left));
             let v0 = glow(c, hud, |e| FpuF32::from_f32(e.top));
             let u1 = glow(c, hud, |e| FpuF32::from_f32(e.right));
             let v1 = glow(c, hud, |e| FpuF32::from_f32(e.bottom));
-            hud_segment(c, hud, frame, pos, [width, height, u0, v0, u1, v1])?;
+            hud_segment(c, hud, tint, pos, [width, height, u0, v0, u1, v1])?;
         }
         Ok(())
     })
@@ -807,7 +797,8 @@ pub fn hud_draw_meter_bar_with(
     let flags = (c.lw(flags_at) as u32 & 0xffff_fc1f) | ((blend << 5) & 0x3e0);
     c.sw(flags_at, flags as u64);
 
-    with_stack(c, 4 * MB_VERTEX, |c, quad| -> R<()> {
+    // The draw call reads the four vertices through their address.
+    lend(c, 4 * MB_VERTEX, |c, quad| -> R<()> {
         // The colour as ints (times 128) and the constant fields of the four vertices.
         let k = FpuF32(MB_COLOUR_SCALE);
         let alpha = (Addr(bar.colour).read_fpu(c) * k).to_i32() as u32;
@@ -1232,16 +1223,6 @@ fn pr_clamp(u: FpuF32, lo: FpuF32, hi: FpuF32) -> FpuF32 {
     if lo.le(u) { u.min(hi) } else { lo }
 }
 
-/// A scratch quadword below `sp`, lent to the rail search for one call.
-fn pr_framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// `int Rider_ProbeRail(Rider* self, const sVec4* target, const sVec4* dir)` (0x1086b8): whether a
 /// rail runs close to the rider's probe point. The probe is the current path node's position plus
 /// the probe offset, looking along the node rotation's forward axis; the near radius is
@@ -1325,7 +1306,7 @@ pub fn rider_probe_rail(c: &mut Cpu, me: u32, target_at: u32, dir_at: u32) -> R<
     let probe = pr_add(pos, pr_scale(fwd, pr_vu(u)));
     // The nearest rail around that point (the point is lent in a scratch quadword).
     let list = ssx3_ee_rt::cpu::sx(read_rider(c, me, |r| r.overlap_list));
-    let (count, hit) = pr_framed(c, 0x10, |c, buf| {
+    let (count, hit) = lend(c, 0x10, |c, buf| {
         pr_wrq(c, buf, probe);
         ssx3_game_intersect::worldsphtree_8::overlap_list_find_nearest_rail_hit(
             c,
@@ -3227,8 +3208,8 @@ mod approach_jump_tests {
 /// rotation (identity or random), the offset, the blend, the short-far flag, a target near / at
 /// mid range / far from the probe point, a direction parallel to the probe or not, and an overlap
 /// list with one plain rail whose mask passes or not, or with none. The overlap query is real on
-/// both sides (its calls are compared; the typed side lends a different scratch frame, which the
-/// RAM comparison skips). Branches: the first hit, parallel, no rail in the list, a rail beyond
+/// both sides (its calls are compared; the typed side lends its probe point elsewhere on the stack,
+/// which the RAM comparison skips). Branches: the first hit, parallel, no rail in the list, a rail beyond
 /// the near radius, a rail within it.
 #[cfg(test)]
 mod probe_rail_tests {

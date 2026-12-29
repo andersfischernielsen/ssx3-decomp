@@ -11,6 +11,7 @@ use crate::tags_3::{FieldString, string_value, tag_field_get_number};
 use crate::tags_4::{binary_words, text_words};
 use ssx3_ee_rt::cpu::{Cpu, reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -418,8 +419,8 @@ pub(crate) fn assign_names(
     Ok(())
 }
 
-/// Send one account request, then queue its event. Only the send sees a pointer to the record.
-/// Keep the original call depth on an unwind, including in the language and hardware queries.
+/// Send one account request, then queue its event. Only the send sees a pointer to the record,
+/// lent at the base of the old `frame`-byte frame.
 fn account_request(
     c: &mut Cpu,
     this: u64,
@@ -427,20 +428,19 @@ fn account_request(
     request: AccountRequest,
     build: impl FnOnce(&mut Cpu, &mut TagRecord) -> R<u64>,
 ) -> R<u64> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(frame);
-    c.g[SP][0] = sx(base);
     let mut record = TagRecord::new(RECORD_SIZE);
     let last_set = build(c, &mut record)?;
-    record.lend(c, base);
-    c.g[V0][0] = last_set;
-    c.f[12] = 20.0f32.to_bits();
-    c.g[A0][0] = this;
-    c.g[A1][0] = request.state;
-    c.g[A2][0] = sx(u32::from_be_bytes(request.command));
-    c.g[A3][0] = sx(base);
-    c.g[T0][0] = request.callback;
-    call_ptr(c, LOBBY_MAN_SEND_REQUEST, JOB_RA)?;
+    lend(c, frame, |c, base| {
+        record.lend(c, base);
+        c.g[V0][0] = last_set;
+        c.f[12] = 20.0f32.to_bits();
+        c.g[A0][0] = this;
+        c.g[A1][0] = request.state;
+        c.g[A2][0] = sx(u32::from_be_bytes(request.command));
+        c.g[A3][0] = sx(base);
+        c.g[T0][0] = request.callback;
+        call_ptr(c, LOBBY_MAN_SEND_REQUEST, JOB_RA)
+    })?;
 
     let head = if request.vtable_first {
         // Login writes the vtable first and loads the page of the allocation label into v0.
@@ -452,7 +452,6 @@ fn account_request(
     } else {
         post_plain_event(c, this as u32, request.event)?
     };
-    c.g[SP][0] = stack;
     Ok(head)
 }
 
@@ -1013,8 +1012,10 @@ mod tests {
     fn request_call(c: &mut Cpu, answer: u64) {
         let i = c.bus.read32(CALLS);
         c.bus.write32(CALLS, i + 1);
-        c.bus.write64(JOURNAL + 16 * i, c.g[SP][0]);
-        c.bus.write64(JOURNAL + 16 * i + 8, c.g[V0][0]);
+        c.bus
+            .write64(JOURNAL + 16 * i, crate::tags::sp_token(c.g[SP][0]));
+        c.bus
+            .write64(JOURNAL + 16 * i + 8, crate::tags::sp_token(c.g[V0][0]));
         if c.bus.read32(KEEP) != i {
             c.g[V0][0] = answer;
         }
@@ -1057,7 +1058,7 @@ mod tests {
         };
         send_request s06 OVERRIDE_0025B608 f_0025b608__generated |c| {
             for (i, r) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
-                c.bus.write64(SENT + 8 * i as u32, c.g[r][0]);
+                c.bus.write64(SENT + 8 * i as u32, crate::tags::sp_token(c.g[r][0]));
             }
             for i in 0..4 {
                 c.bus.write32(SENT + 0x240 + 4 * i, c.f[12 + i as usize]);
@@ -1101,7 +1102,8 @@ mod tests {
             c.bus.write64(RESULT + 16, c.g[RA][0]);
         }
         c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write64(RESULT + 24, c.g[SP][0]);
+        c.bus
+            .write64(RESULT + 24, crate::tags::sp_token(c.g[SP][0]));
         c.bus.write32(RESULT + 32, c.pc);
         c.bus.write32(RESULT + 36, c.f[0]);
         crate::tags::journal_vectors(c, VU);
@@ -1408,10 +1410,10 @@ pub(crate) mod lobby_fixture {
         assert!(at < CALL_LOG);
         put32(c, at, target as u32);
         put32(c, at + 4, c.f[0]);
-        c.bus.write64(at + 8, c.g[SP][0]);
-        c.bus.write64(at + 0x10, c.g[V0][0]);
+        c.bus.write64(at + 8, crate::tags::sp_token(c.g[SP][0]));
+        c.bus.write64(at + 0x10, crate::tags::sp_token(c.g[V0][0]));
         if target == DS_TIMETOSECS {
-            c.bus.write64(at + 0x18, c.g[A0][0]);
+            c.bus.write64(at + 0x18, crate::tags::sp_token(c.g[A0][0]));
             for i in 0..TIME_WORDS {
                 let word = c.bus.read32(c.g[A0][0] as u32 + 4 * i);
                 put32(c, at + 0x20 + 4 * i, word);
@@ -1454,6 +1456,13 @@ pub(crate) mod lobby_fixture {
         0x5a5a_1234_0000_0000 | sx(text(c, slot, &bytes))
     }
 
+    thread_local! {
+        /// `a0..t1` of the last logged call, as they were. The logs hold an address in the stack
+        /// window as one token (`sp_token`), since the original's frames and the typed side's
+        /// lends lie at different depths (#408).
+        static LAST_ARGS: std::cell::Cell<[u64; 6]> = const { std::cell::Cell::new([0; 6]) };
+    }
+
     fn log_text(c: &mut Cpu, at: u32) {
         let limit = c.bus.read32(LIMIT);
         let mut out = c.bus.read32(LOGGED);
@@ -1479,10 +1488,13 @@ pub(crate) mod lobby_fixture {
         // A float register that was written before the call instead of after it, or the other way
         // round, now differs.
         c.f[0] = 0x4100_0000 + i;
-        c.bus.write64(at + 8, c.g[SP][0]);
-        c.bus.write64(at + 0x10, c.g[V0][0]);
-        for (n, r) in [A0, A1, A2, A3, T0, T1].into_iter().take(args).enumerate() {
-            c.bus.write64(at + 0x18 + 8 * n as u32, c.g[r][0]);
+        c.bus.write64(at + 8, crate::tags::sp_token(c.g[SP][0]));
+        c.bus.write64(at + 0x10, crate::tags::sp_token(c.g[V0][0]));
+        let lanes = [A0, A1, A2, A3, T0, T1].map(|r| c.g[r][0]);
+        LAST_ARGS.with(|last| last.set(lanes));
+        for (n, &lane) in lanes.iter().take(args).enumerate() {
+            c.bus
+                .write64(at + 0x18 + 8 * n as u32, crate::tags::sp_token(lane));
         }
         for &r in texts {
             log_text(c, c.g[r][0] as u32);
@@ -1829,7 +1841,8 @@ pub(crate) mod lobby_fixture {
             c.bus.write64(RESULT + 8, c.g[V1][0]);
         }
         c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write64(RESULT + 0x18, c.g[SP][0]);
+        c.bus
+            .write64(RESULT + 0x18, crate::tags::sp_token(c.g[SP][0]));
         put32(c, RESULT + 0x20, c.pc);
         put32(c, RESULT + 0x24, c.f[0]);
         crate::tags::journal_vectors(c, VECTORS);
@@ -1853,7 +1866,7 @@ pub(crate) mod lobby_fixture {
         typed(c);
         let last = c.bus.read32(CALLS) - 1;
         let call = CALL_LOG + CALL_SIZE * last;
-        let lent = c.bus.read64(call + 0x18 + 0x10) as u32;
+        let lent = LAST_ARGS.with(|last| last.get())[2] as u32;
         let text: Vec<u8> = (lent..)
             .map(|at| c.bus.read8(at))
             .take_while(|&byte| byte != 0)
@@ -1864,14 +1877,18 @@ pub(crate) mod lobby_fixture {
                 assert_eq!(c.bus.read8(at), byte, "{at:#x} is outside the text");
             }
         }
-        assert_eq!(c.bus.read64(call + 8), sx(stack - frame));
+        // The call's `sp` is logged as the stack token.
+        let token = crate::tags::sp_token(sx(stack - frame));
+        assert_eq!(c.bus.read64(call + 8), token);
         let returned = c.bus.read32(STOP) == u32::MAX;
-        let (pc, sp) = if returned {
-            (ra, stack)
-        } else {
-            (UNWOUND + 4 * last, stack - frame)
-        };
-        assert_eq!((c.pc, c.g[SP][0]), (pc, sx(sp)));
+        let pc = if returned { ra } else { UNWOUND + 4 * last };
+        assert_eq!(c.pc, pc);
+        // An unwound original leaves its frame open; a typed body puts `sp` back.
+        let sp = c.g[SP][0] as u32;
+        assert!(
+            sp == stack || !returned && sp == stack - frame,
+            "sp {sp:#x}"
+        );
         Sent {
             text,
             v0: c.bus.read64(call + 0x10),

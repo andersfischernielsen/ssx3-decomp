@@ -2,7 +2,7 @@
 //! `list-n27-visualfx-boardwakefx-16`): the dynamic snow-spray effect constructor.
 //!
 //! The constructor installs the three owner hook pointers (on the `inCharge == 0` path it copies
-//! and patches the two static vtable tables into a scratch frame of the old body's size `0x190`
+//! and patches the two static vtable tables into a lent frame of the old body's size `0x190`
 //! and publishes the frame address into the owner's `+0x6e8`/`+0x6c0` fields), constructs the
 //! optional embedded rider, allocates the emitter array and the ten spray parameter blocks and
 //! fills the blocks with their fixed words, allocates the `BoneIndicies` block, and runs the
@@ -23,9 +23,10 @@
 use crate::abi::{arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::with_dynamic_spray_fx;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -639,18 +640,6 @@ fn copy_chunk(c: &mut Cpu, src: u32, dst: u32) {
     }
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Write the three hook pointers on the virtual base, then (when `in_charge == 0`) copy and
 /// delta-patch the two static vtable tables into `frame` and repoint `+0x6e8`/`+0x6c0`.
 fn install_rider_tables(c: &mut Cpu, this: u32, in_charge: u64, frame: u32) {
@@ -727,7 +716,9 @@ fn install_rider_tables(c: &mut Cpu, this: u32, in_charge: u64, frame: u32) {
 /// `cDynamicSprayFX_reset`, and return the whole incoming `this`.
 pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, FRAME_SIZE, |c, frame| {
+    // The table copies' addresses are published in the owner's hooks on the zero path: the old
+    // frame, its size and offsets, stays guest memory.
+    lend(c, FRAME_SIZE, |c, frame| {
         if in_charge_full != 0 {
             let rider = this.wrapping_add(RIDER_OFFSET);
             set_vbase(c, this.wrapping_add(FX_VBASE), rider);

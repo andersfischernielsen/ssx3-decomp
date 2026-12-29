@@ -24,12 +24,13 @@ use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::replay_state;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::wscript_state::with_wscript_man;
 
 type R<T> = Result<T, Unwound>;
@@ -1564,20 +1565,6 @@ const PF_FADE_STATE_EXTRA: u64 = 4;
 const COMM_TIMEOUT: u32 = 0x64;
 const COMM_TIMEOUT_MAX: u32 = 0x68;
 
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's read-only colour argument
-/// needs guest memory; nothing of the state lives there) and restores the stack pointer
-/// afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 /// The title fade of `OVScreenPauseFreeride_Update`: bounces the alpha (`+0xc8`) between 0 and 1
 /// by the speed (`+0xcc`), then sets the title widget's colour (its own colour with the alpha
 /// as first word) through a read-only vec4 lent below the stack pointer.
@@ -1601,7 +1588,7 @@ fn pause_freeride_fade(c: &mut Cpu, this: u64) -> R<()> {
         return Ok(());
     }
     let alpha = c.lw(at(this, PF_ALPHA));
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         for i in 0..0x10 {
             let byte = c.lbu(at(widget, WIDGET_COLOUR + i));
             c.sb(buffer + i, byte);

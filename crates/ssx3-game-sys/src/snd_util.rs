@@ -10,7 +10,7 @@
 //! lock, the config block, MIDI helpers, the SIF RPC), also the calls these functions make to
 //! each other (`SND_IsInitialised`, `SND_ISqrt`, `SND_NextPrimeDelay`), so the call logs match
 //! the old bodies'. Buffers a register-level callee fills (the handle walk's cursor, the options
-//! block) live in a small frame below `sp` for the duration of the call.
+//! block) are guest memory lent for the duration of the call (`scratch::lend`).
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! the register garbage the old bodies left (`v1`, `a1`.. and the saved registers). The wait of
@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -179,21 +180,11 @@ fn shl12(v: i32) -> i32 {
     ((v as u32) << 12) as i32
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// How many scanlines a wait lets pass before it halts (about a second).
 const WAIT_LINES: u32 = 263 * 60;
 
-/// The options block (`SndOptions`) is read into a frame of this size below `sp`.
+/// The options block (`SndOptions`, 0xd4 bytes) is read into guest memory of this size lent to
+/// `SND_GetConfig` and `SND_SetConfig`.
 const OPTIONS_FRAME: u32 = 0x100;
 
 // --- Queries and the options block. -----------------------------------------------------------
@@ -234,7 +225,7 @@ pub fn get_init_info(c: &mut Cpu, device: u32, out_heap: u32, out_size: u32) -> 
 /// `int SND_SetConfig64(u32 first, u32 second)` (0x3c5ed0): read the options block, store
 /// `first` at its `+0x64` and `second` at `+0x68`, write it back. Returns 0.
 pub fn set_config64(c: &mut Cpu, first: u32, second: u32) -> R<()> {
-    framed(c, OPTIONS_FRAME, |c, block| {
+    lend(c, OPTIONS_FRAME, |c, block| {
         gcall(c, GET_CONFIG, [block])?;
         wr32(c, block.wrapping_add(0x64), first);
         wr32(c, block.wrapping_add(0x68), second);
@@ -250,7 +241,7 @@ pub fn set_config_percent4b(c: &mut Cpu, index: u32, percent: FpuF32) -> R<i32> 
     if index != 0 {
         return Ok(-5);
     }
-    framed(c, OPTIONS_FRAME, |c, block| {
+    lend(c, OPTIONS_FRAME, |c, block| {
         gcall(c, GET_CONFIG, [block])?;
         let scaled = percent * FpuF32(0x42c8_0000);
         wr8(c, block.wrapping_add(0x4b), scaled.to_i32() as u32);
@@ -267,7 +258,7 @@ pub fn get_config_percent4b(c: &mut Cpu, index: u32, out: u32) -> R<i32> {
     if index != 0 {
         return Ok(-5);
     }
-    framed(c, OPTIONS_FRAME, |c, block| {
+    lend(c, OPTIONS_FRAME, |c, block| {
         gcall(c, GET_CONFIG, [block])?;
         let byte = rd8(c, block.wrapping_add(0x4b));
         let fraction = FpuF32::from_i32(byte as i32) * FpuF32(0x3c23_d70a);
@@ -279,7 +270,7 @@ pub fn get_config_percent4b(c: &mut Cpu, index: u32, out: u32) -> R<i32> {
 /// `int SND_SetConfigCC(u32 first, u32 second)` (0x3c5fd0): as [`set_config64`], for the words
 /// at `+0xcc` and `+0xd0`. Returns 0.
 pub fn set_config_cc(c: &mut Cpu, first: u32, second: u32) -> R<()> {
-    framed(c, OPTIONS_FRAME, |c, block| {
+    lend(c, OPTIONS_FRAME, |c, block| {
         gcall(c, GET_CONFIG, [block])?;
         wr32(c, block.wrapping_add(0xcc), first);
         wr32(c, block.wrapping_add(0xd0), second);
@@ -372,7 +363,7 @@ pub fn channel_key_off(c: &mut Cpu, handle: u32) -> R<u32> {
     if (first as i32) < 0 {
         return Ok(first);
     }
-    framed(c, 0x10, |c, cursor| {
+    lend(c, 0x10, |c, cursor| {
         wr32(c, cursor, u32::MAX);
         while gcall(c, NEXT_HANDLE_CHANNEL, [first, cursor])? != 0 {
             let index = rd32(c, cursor);
@@ -409,7 +400,7 @@ pub fn set_aux_send(c: &mut Cpu, handle: u32, send: u32, level: u32) -> R<u32> {
     if (first as i32) < 0 {
         return Ok(first);
     }
-    framed(c, 0x10, |c, cursor| {
+    lend(c, 0x10, |c, cursor| {
         wr32(c, cursor, u32::MAX);
         while gcall(c, NEXT_HANDLE_CHANNEL, [first, cursor])? != 0 {
             let index = rd32(c, cursor);
@@ -434,7 +425,7 @@ pub fn get_time_remaining(c: &mut Cpu, handle: u32) -> R<i32> {
     if (first as i32) < 0 {
         return Ok(-7);
     }
-    framed(c, 0x10, |c, cursor| {
+    lend(c, 0x10, |c, cursor| {
         let mut best: i32 = -7;
         wr32(c, cursor, u32::MAX);
         while gcall(c, NEXT_HANDLE_CHANNEL, [first, cursor])? != 0 {
@@ -558,7 +549,7 @@ pub struct SoundInfo {
 /// [`get_sound_info`] for typed callers, who want the rate and the length only. The header parser
 /// still fills records in guest memory; they live here, on the stack below the caller.
 pub fn get_sound_info_value(c: &mut Cpu, bank: u32, sound: u32) -> R<SoundInfo> {
-    framed(c, SOUND_INFO_STACK, |c, info| {
+    lend(c, SOUND_INFO_STACK, |c, info| {
         let (track, extra) = (info + SOUND_INFO_TRACK, info + SOUND_INFO_EXTRA);
         let code = get_sound_info(c, bank, sound, info, track, extra)?;
         let (rate, sample_count) = if code < 0 {
@@ -777,7 +768,7 @@ pub fn iop_call_rpc(c: &mut Cpu, command: u32, src: u32, size: u32) -> R<u32> {
     c.g[T1][0] = 0;
     c.g[T2][0] = 0;
     c.g[T3][0] = 0;
-    framed(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         // The ninth argument, on the stack.
         wr32(c, buf, 0);
         gcall(c, SIF_CALL_RPC, [RPC_CLIENT, command, mode, RPC_BUFFER])

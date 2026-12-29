@@ -53,6 +53,7 @@ use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::read_hud;
 use ssx3_game_base::pathfinder::{read_track, with_track};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
 };
@@ -82,18 +83,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 fn call_u64(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
     gcall(c, target, args)?;
     Ok(c.g[V0][0])
-}
-
-/// A one-call stack buffer bridge: `bytes` below `sp`, 16-byte aligned, restored on success.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // --- LensFX_DrawSun (0x002f4a08). --------------------------------------------------------------
@@ -257,7 +246,7 @@ pub fn lens_fx_draw_sun(c: &mut Cpu, fx: u32, vp: u32, second_view: u64) -> R<()
         c.sh(st.wrapping_add(0x10), tex_id as u64);
 
         // DrawSprite((x, y, 0, 1), (size, size), (0, 0), (1, 1), colour).
-        with_stack(c, 0x50, |c, buf| -> R<()> {
+        lend(c, 0x50, |c, buf| -> R<()> {
             wr32(c, buf, alpha.0);
             wr32(c, buf.wrapping_add(4), red.0);
             wr32(c, buf.wrapping_add(8), green.0);
@@ -797,7 +786,7 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
     });
     let above = line * base_y * scale[1] * HALF + offset;
     label_pos[1] = label_pos[1] - above;
-    with_stack(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         for (i, b) in digits.iter().chain(&[0u8]).enumerate() {
             c.sb(buf.wrapping_add(i as u32), *b as u64);
         }

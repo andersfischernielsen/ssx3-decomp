@@ -8,15 +8,14 @@
 //! included) so the call logs match the generated twins'; every register lane the old body passes
 //! (including whole 64-bit pointer/answer words) is forwarded.
 //!
-//! `LobbyApi_Terminate` builds its 16-byte `{'disc', reason}` event record in a scratch frame of
-//! the old size (`0x40`) below `sp` and lends it to the single terminate-callback call; the frame
-//! is restored when the body completes (left lowered on an unwind, as the old epilogue did).
-//!
-//! `LobbyApi_SelectList` (0x003e8368) builds the text of its `'sele'` packet (slot name and a
-//! suffix) in a scratch frame of the old size (`0x180`) and lends it to the one `ProtoAriesSend`.
+//! Guest memory is lent (`scratch::lend`) only to callees that take its address:
+//! `LobbyApi_Terminate`'s 16-byte `{'disc', reason}` event record to the terminate callback,
+//! `LobbyApi_SelectList`'s `'sele'` text (slot name and a suffix) and `LobbyApi_Connect`'s `'@dir'`
+//! text to their one `ProtoAriesSend`, and `LobbyApi_ProcessPings`'s old frame (every part of it
+//! goes to a callee) with its old layout.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
-//! (apart from the outgoing event scratch above), event delivery timing (the 60 Hz boundary
+//! (apart from the lent buffers above), event delivery timing (the 60 Hz boundary
 //! fixtures never make an event due), stale argument lanes for callees that do not read them.
 //! Kernel services: none.
 
@@ -27,10 +26,11 @@ use crate::lobbyapi_2::set_ping_text;
 use crate::tags::{TagRecord, append_text, strnzcpy_value, tag_field_find, write_text};
 use crate::tags_2::poll;
 use crate::tags_3::{string_value, tag_field_get_address};
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -175,19 +175,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes and left
-/// lowered when it unwinds, as the old prologue/epilogue pair did.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 // --- LobbyApi_ResetServerPing. -----------------------------------------------------------------
 
 /// `void LobbyApi_ResetServerPing(LobbyApi* api)` (0x3e7f58): clear `+0x20` and `+0x18`, set
@@ -272,7 +259,11 @@ pub fn lobby_api_process_pings(c: &mut Cpu, api: u64) -> R<u64> {
         }
         Ok((entry != 0).then_some(entry))
     };
-    request_frame(c, FRAME, |c, sp| {
+    // Every part of the old frame is lent to a callee: the reply text and its length word
+    // (`ProtoPingResponse`, which fills them and the time and sender words at `+0`), the name and
+    // the request record (`LobbyApi_PopPingRequest`, which fills the record), the event and the
+    // ping record (the request's callback). They keep their old offsets.
+    lend(c, FRAME, |c, sp| -> R<u64> {
         let lent = |offset| sx(sp.wrapping_add(offset));
         let [text, name_at] = [LENT_TEXT, LENT_NAME].map(|offset| sp.wrapping_add(offset));
         let mut name = Vec::new();
@@ -351,47 +342,51 @@ pub fn lobby_api_connect(
     [address, port]: [u64; 2],
     [callback, arg]: [u64; 2],
 ) -> R<u64> {
-    const FRAME: u32 = 0x140;
     const TEXT_SIZE: u32 = 0x100;
     /// How long the connection may take, in ms.
     const TIME_LIMIT: u32 = 120_000;
     let at = |offset: u32| (api as u32).wrapping_add(offset);
-    request_frame(c, FRAME, |c, sp| {
-        c.sw(at(LOBBY_API_PEER_HOST), address);
-        c.sw(at(LOBBY_API_PEER_PORT), port);
-        call_wide(c, LOBBY_API_FLUSH_REQUESTS, [api])?;
-        c.sw(at(LOBBY_API_SNAPSHOTS), 0);
-        call_wide(c, LOBBY_API_RESET_SERVER_PING_CALL, [api])?;
-        let key = sx(u32::from_be_bytes(*b"skey"));
-        if call_wide(c, LOBBY_API_ADD_REQUEST, [api, key, callback, arg])? == 0 {
-            return Ok(u64::MAX);
-        }
-        let connection = c.lw(at(LOBBY_API_ARIES));
-        call_wide(c, PROTO_ARIES_UNCONNECT, [connection])?;
-        let connection = c.lw(at(LOBBY_API_ARIES));
-        let peer = [LOBBY_API_PEER_HOST, LOBBY_API_PEER_PORT].map(|field| c.lw(at(field)));
-        call_wide(c, PROTO_ARIES_CONNECT, [connection, peer[0], peer[1]])?;
-        let peer = [LOBBY_API_PEER_HOST, LOBBY_API_PEER_PORT].map(|field| c.lw(at(field)));
-        let args = [api, sx(CONNECTING_FORMAT), peer[0], peer[1]];
-        call_wide(c, LOBBY_API_DEBUG_PRINTF, args)?;
-        let hello = strnzcpy_value(c, TEXT_SIZE, at(LOBBY_API_TAG_BUF));
-        write_text(c, sp, &hello[..hello.len() - 1]);
-        let connection = c.lw(at(LOBBY_API_ARIES));
-        let kind = sx(u32::from_be_bytes(*b"@dir"));
-        call_wide(c, PROTO_ARIES_SEND, [connection, kind, 0, sx(sp), u64::MAX])?;
-        c.sw(at(LOBBY_API_STATE_TAG), sx(u32::from_be_bytes(*b"rdir")));
-        let connection = c.lw(at(LOBBY_API_ARIES));
-        let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
-        let connection = c.lw(at(LOBBY_API_ARIES));
-        c.sw(
-            at(LOBBY_API_DEADLINE),
-            sx((now as u32).wrapping_add(TIME_LIMIT)),
-        );
-        let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
-        c.sw(at(LOBBY_API_LAST_UPDATE), now);
-        c.sb(at(LOBBY_API_DOWN_TEXT), 0);
-        Ok(0)
-    })
+    c.sw(at(LOBBY_API_PEER_HOST), address);
+    c.sw(at(LOBBY_API_PEER_PORT), port);
+    call_wide(c, LOBBY_API_FLUSH_REQUESTS, [api])?;
+    c.sw(at(LOBBY_API_SNAPSHOTS), 0);
+    call_wide(c, LOBBY_API_RESET_SERVER_PING_CALL, [api])?;
+    let key = sx(u32::from_be_bytes(*b"skey"));
+    if call_wide(c, LOBBY_API_ADD_REQUEST, [api, key, callback, arg])? == 0 {
+        return Ok(u64::MAX);
+    }
+    let connection = c.lw(at(LOBBY_API_ARIES));
+    call_wide(c, PROTO_ARIES_UNCONNECT, [connection])?;
+    let connection = c.lw(at(LOBBY_API_ARIES));
+    let peer = [LOBBY_API_PEER_HOST, LOBBY_API_PEER_PORT].map(|field| c.lw(at(field)));
+    call_wide(c, PROTO_ARIES_CONNECT, [connection, peer[0], peer[1]])?;
+    let peer = [LOBBY_API_PEER_HOST, LOBBY_API_PEER_PORT].map(|field| c.lw(at(field)));
+    let args = [api, sx(CONNECTING_FORMAT), peer[0], peer[1]];
+    call_wide(c, LOBBY_API_DEBUG_PRINTF, args)?;
+    let hello = strnzcpy_value(c, TEXT_SIZE, at(LOBBY_API_TAG_BUF));
+    let connection = c.lw(at(LOBBY_API_ARIES));
+    let kind = sx(u32::from_be_bytes(*b"@dir"));
+    // The text, NUL-terminated, lent to the send.
+    lend(c, TEXT_SIZE, |c, text| {
+        write_text(c, text, &hello[..hello.len() - 1]);
+        call_wide(
+            c,
+            PROTO_ARIES_SEND,
+            [connection, kind, 0, sx(text), u64::MAX],
+        )
+    })?;
+    c.sw(at(LOBBY_API_STATE_TAG), sx(u32::from_be_bytes(*b"rdir")));
+    let connection = c.lw(at(LOBBY_API_ARIES));
+    let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
+    let connection = c.lw(at(LOBBY_API_ARIES));
+    c.sw(
+        at(LOBBY_API_DEADLINE),
+        sx((now as u32).wrapping_add(TIME_LIMIT)),
+    );
+    let now = call_wide(c, PROTO_ARIES_TICK, [connection])?;
+    c.sw(at(LOBBY_API_LAST_UPDATE), now);
+    c.sb(at(LOBBY_API_DOWN_TEXT), 0);
+    Ok(0)
 }
 
 // --- LobbyApi_Terminate. -----------------------------------------------------------------------
@@ -402,30 +397,30 @@ pub fn lobby_api_connect(
 /// value the old epilogue leaves in `v0` (`0x64690000` without a callback, the callback's `v0`
 /// with one).
 pub fn lobby_api_terminate(c: &mut Cpu, api: u64, reason: u64, flags: u64) -> R<u64> {
-    with_frame(c, 0x40, |c, frame| -> R<u64> {
-        let api32 = api as u32;
-        c.sw(api32.wrapping_add(LOBBY_API_STATE_TAG), STATE_TERM as u64);
-        let events = c.lw(api32.wrapping_add(LOBBY_API_EVENTS)) | flags;
-        c.sw(api32.wrapping_add(LOBBY_API_EVENTS), events);
-        let _ = call_full(
-            c,
-            LOBBY_API_RESET_SERVER_PING_CALL,
-            [api, reason, flags, 0, 0, 0, 0, 0],
-        )?;
-        let callback = c.lw(api32.wrapping_add(LOBBY_API_TERM_CB));
-        if callback == 0 {
-            return Ok(DISC_V0_NO_CALLBACK as u64);
-        }
-        c.sw(frame, 3);
-        c.sw(frame.wrapping_add(4), DISC_EVENT_TAG as u64);
-        c.sw(frame.wrapping_add(8), reason);
-        c.sw(frame.wrapping_add(0xc), 0);
-        let term_arg = c.lw(api32.wrapping_add(LOBBY_API_TERM_ARG));
-        let target = callback as u32;
+    let api32 = api as u32;
+    c.sw(api32.wrapping_add(LOBBY_API_STATE_TAG), STATE_TERM as u64);
+    let events = c.lw(api32.wrapping_add(LOBBY_API_EVENTS)) | flags;
+    c.sw(api32.wrapping_add(LOBBY_API_EVENTS), events);
+    let _ = call_full(
+        c,
+        LOBBY_API_RESET_SERVER_PING_CALL,
+        [api, reason, flags, 0, 0, 0, 0, 0],
+    )?;
+    let callback = c.lw(api32.wrapping_add(LOBBY_API_TERM_CB));
+    if callback == 0 {
+        return Ok(DISC_V0_NO_CALLBACK as u64);
+    }
+    let term_arg = c.lw(api32.wrapping_add(LOBBY_API_TERM_ARG));
+    let target = callback as u32;
+    // The `{3, 'disc', reason, 0}` event record, lent to the callback.
+    lend(c, 0x10, |c, event| {
+        c.sw(event, 3);
+        c.sw(event.wrapping_add(4), DISC_EVENT_TAG as u64);
+        c.sw(event.wrapping_add(8), reason);
+        c.sw(event.wrapping_add(0xc), 0);
         // The old body leaves the event tag in v0 across the callback call.
         c.g[V0][0] = DISC_EVENT_TAG as u64;
-        let v0 = call_full(c, target, [api, sx(frame), term_arg, callback, 0, 0, 0, 0])?;
-        Ok(v0)
+        call_full(c, target, [api, sx(event), term_arg, callback, 0, 0, 0, 0])
     })
 }
 
@@ -681,60 +676,58 @@ pub fn lobby_api_destroy_list(c: &mut Cpu, api: u32, index: u64, list: u64) -> R
 /// `'conn'`, announce a named slot in a `'sele'` packet. Returns the slot's list word, 0 for `i` of
 /// 8 or more.
 ///
-/// Boundary: the `'sele'` packet text is lent in the frame to the one `ProtoAriesSend`.
+/// Boundary: the `'sele'` packet text is lent (`scratch::lend`) to the one `ProtoAriesSend`.
 pub fn lobby_api_select_list(c: &mut Cpu, api: u64, index: u64, select: u64) -> R<u64> {
     if index >= 8 {
         return Ok(0);
     }
     let api32 = api as u32;
-    with_frame(c, 0x180, |c, frame| {
-        // The slot's name: seven bytes of the lobby string table; the slots after the third are
-        // unnamed.
-        let name: Vec<u8> = match SLOT_NAMES.get(index as usize) {
-            Some(&at) => (0..7).map(|i| c.lbu(at + i) as u8).collect(),
-            None => vec![0],
-        };
-        let hashes = api32.wrapping_add(LOBBY_API_TABLES);
-        let lists = api32.wrapping_add(LOBBY_API_TABLES2);
-        let slot = (index as u32).wrapping_mul(LOBBY_SLOT_SIZE);
-        if select != 0 {
-            if c.lw(hashes.wrapping_add(slot)) == 0 {
-                let hash = call_full(c, LOBBY_HASH_CREATE, [0x3e8, 0x7d0, 0, 0, 0, 0, 0, 0])?;
-                c.sw(hashes.wrapping_add(slot), hash);
-                let list = call_full(c, LOBBY_LIST_CREATE, [0x64, 0x64, 0, 0, 0, 0, 0, 0])?;
-                c.sw(lists.wrapping_add(slot), list);
-                announce_slot(c, api32, frame, &name, SELECT_SUFFIX)?;
-            }
-        } else if c.lw(hashes.wrapping_add(slot)) != 0 {
-            let list_at = lists.wrapping_add(slot);
-            loop {
-                let hash = c.lw(hashes.wrapping_add(slot));
-                let popped = call_full(c, LOBBY_HASH_POP_ANY, [hash, 0, 0, 0, 0, 0, 0, 0])?;
-                if popped == 0 {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x003e_84d0);
-                }
-                let list = c.lw(list_at);
-                let removed = call_full(c, LOBBY_LIST_REMOVE, [list, popped, 0, 0, 0, 0, 0, 0])?;
-                call_full(c, LOBBY_MEM_FREE, [removed, 0, 0, 0, 0, 0, 0, 0])?;
-            }
-            let hash = c.lw(hashes.wrapping_add(slot));
-            call_full(c, LOBBY_HASH_DESTROY, [hash, 0, 0, 0, 0, 0, 0, 0])?;
-            c.sw(hashes.wrapping_add(slot), 0);
-            let list = c.lw(list_at);
-            call_full(c, LOBBY_LIST_DESTROY, [list, 0, 0, 0, 0, 0, 0, 0])?;
-            c.sw(list_at, 0);
-            announce_slot(c, api32, frame, &name, DESELECT_SUFFIX)?;
+    // The slot's name: seven bytes of the lobby string table; the slots after the third are
+    // unnamed.
+    let name: Vec<u8> = match SLOT_NAMES.get(index as usize) {
+        Some(&at) => (0..7).map(|i| c.lbu(at + i) as u8).collect(),
+        None => vec![0],
+    };
+    let hashes = api32.wrapping_add(LOBBY_API_TABLES);
+    let lists = api32.wrapping_add(LOBBY_API_TABLES2);
+    let slot = (index as u32).wrapping_mul(LOBBY_SLOT_SIZE);
+    if select != 0 {
+        if c.lw(hashes.wrapping_add(slot)) == 0 {
+            let hash = call_full(c, LOBBY_HASH_CREATE, [0x3e8, 0x7d0, 0, 0, 0, 0, 0, 0])?;
+            c.sw(hashes.wrapping_add(slot), hash);
+            let list = call_full(c, LOBBY_LIST_CREATE, [0x64, 0x64, 0, 0, 0, 0, 0, 0])?;
+            c.sw(lists.wrapping_add(slot), list);
+            announce_slot(c, api32, &name, SELECT_SUFFIX)?;
         }
-        Ok(c.lw(lists.wrapping_add(slot)))
-    })
+    } else if c.lw(hashes.wrapping_add(slot)) != 0 {
+        let list_at = lists.wrapping_add(slot);
+        loop {
+            let hash = c.lw(hashes.wrapping_add(slot));
+            let popped = call_full(c, LOBBY_HASH_POP_ANY, [hash, 0, 0, 0, 0, 0, 0, 0])?;
+            if popped == 0 {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x003e_84d0);
+            }
+            let list = c.lw(list_at);
+            let removed = call_full(c, LOBBY_LIST_REMOVE, [list, popped, 0, 0, 0, 0, 0, 0])?;
+            call_full(c, LOBBY_MEM_FREE, [removed, 0, 0, 0, 0, 0, 0, 0])?;
+        }
+        let hash = c.lw(hashes.wrapping_add(slot));
+        call_full(c, LOBBY_HASH_DESTROY, [hash, 0, 0, 0, 0, 0, 0, 0])?;
+        c.sw(hashes.wrapping_add(slot), 0);
+        let list = c.lw(list_at);
+        call_full(c, LOBBY_LIST_DESTROY, [list, 0, 0, 0, 0, 0, 0, 0])?;
+        c.sw(list_at, 0);
+        announce_slot(c, api32, &name, DESELECT_SUFFIX)?;
+    }
+    Ok(c.lw(lists.wrapping_add(slot)))
 }
 
 /// Send the `'sele'` packet `name` + `suffix` for a slot change, unless the state is `'offl'`,
 /// `'rdir'` or `'conn'` or the slot has no name.
-fn announce_slot(c: &mut Cpu, api: u32, frame: u32, name: &[u8], suffix: u32) -> R<()> {
+fn announce_slot(c: &mut Cpu, api: u32, name: &[u8], suffix: u32) -> R<()> {
     let state = c.lw(api.wrapping_add(LOBBY_API_STATE_TAG)) as u32;
     if matches!(state, STATE_OFFLINE | STATE_REDIR | STATE_CONNECTING) {
         return Ok(());
@@ -746,13 +739,16 @@ fn announce_slot(c: &mut Cpu, api: u32, frame: u32, name: &[u8], suffix: u32) ->
     let mut text = vec![first];
     text.extend(name[1..].iter().copied().take_while(|&byte| byte != 0));
     append_text(c, &mut text, suffix);
-    write_text(c, frame, &text);
     let aries = c.lw(api.wrapping_add(LOBBY_API_ARIES));
-    call_full(
-        c,
-        PROTO_ARIES_SEND,
-        [aries, TAG_SELE, 0, sx(frame), u64::MAX, 0, 0, 0],
-    )?;
+    // The text, NUL-terminated, lent to the send.
+    lend(c, text.len() as u32 + 1, |c, at| {
+        write_text(c, at, &text);
+        call_full(
+            c,
+            PROTO_ARIES_SEND,
+            [aries, TAG_SELE, 0, sx(at), u64::MAX, 0, 0, 0],
+        )
+    })?;
     Ok(())
 }
 

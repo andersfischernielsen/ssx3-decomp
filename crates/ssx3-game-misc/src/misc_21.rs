@@ -20,8 +20,8 @@
 //!
 //! `EA_DebugMessage` (0x003e6070) and `EA_FatalError` (0x003e60e8) format with the owned printf
 //! (`ssx3_game_sys::printf::sprintf_slots`: the saved `a1..t3` slots, then the caller's stack
-//! words) into a Rust `Vec`; the message goes to the guest in a lent stack buffer filled by the
-//! typed code (the abort-message hook is a registered function pointer, a real boundary; the
+//! words) into a Rust `Vec`; the message goes to the guest in a lent buffer (`scratch::lend`)
+//! filled by the typed code (the abort-message hook is a registered function pointer, a real boundary; the
 //! `Debug_Printf` calls only read it). `Serialize_ReadVec3` (0x002d25a0),
 //! `Serialize_ReadQuat` (0x002d26f8) and `Serialize_ReadString` (0x002d27b0) read the stream
 //! words and bytes with an owned stream reader (`stream_next_u32` / `stream_next_u8`: what
@@ -36,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::sprintf_slots;
 
 type R<T> = Result<T, Unwound>;
@@ -124,7 +125,7 @@ const STRCPY: u32 = 0x0041_66f4;
 
 /// `EA_DebugMessage` / `EA_FatalError`: the abort-message hook word, the `"%s"` argument the hook
 /// gets, the `Debug_Printf` formats (`"ERROR %s"`, `"FILE %s LINE %d"`), the abort file name and
-/// line words, and the old message buffer size.
+/// line words.
 const ABORT_HOOK: u32 = 0x0045_0dd8;
 const ABORT_HOOK_FMT: u32 = 0x0049_5ee8;
 const FATAL_ERROR_FMT: u32 = 0x0049_5ef0;
@@ -132,7 +133,6 @@ const FATAL_FILE_FMT: u32 = 0x0049_5f00;
 const ABORT_FILE_NAME: u32 = 0x0045_100c;
 const ABORT_LINE_NUM: u32 = 0x0045_1010;
 const FATAL_CHANNEL: u32 = 2;
-const MESSAGE_BUF: u32 = 0x200;
 const DEBUG_PRINTF: u32 = 0x003e_5d30;
 const EA_ABORT: u32 = 0x003e_4a10;
 const READ_MATRIX_HEAD: u32 = 0x002d_26b8;
@@ -1032,23 +1032,17 @@ fn a_serialize_read_string(c: &mut Cpu) {
 
 // --- EA_DebugMessage (0x003e6070) and EA_FatalError (0x003e60e8). ------------------------------
 
-/// Run `f` with a scratch buffer of at least `MESSAGE_BUF` bytes below `sp`, holding `message`
-/// and a NUL (typed code fills it; the callees only read it). The old frame stays lowered when a
-/// callee unwinds.
-fn with_message<T>(c: &mut Cpu, message: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let size = (message.len() as u32 + 1).max(MESSAGE_BUF).wrapping_add(15) & !15;
-    let base = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
+/// The bytes of `message` and its NUL (the guest memory a callee reads the text from).
+fn text_bytes(message: &[u8]) -> u32 {
+    message.len() as u32 + 1
+}
+
+/// Write `message` and a NUL at `at`.
+fn put_text(c: &mut Cpu, at: u32, message: &[u8]) {
     for (k, &b) in message.iter().enumerate() {
-        c.sb(base.wrapping_add(k as u32), u64::from(b));
+        c.sb(at.wrapping_add(k as u32), u64::from(b));
     }
-    c.sb(base.wrapping_add(message.len() as u32), 0);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
+    c.sb(at.wrapping_add(message.len() as u32), 0);
 }
 
 /// The formatted message of a varargs call: empty for a null (whole 64-bit) `fmt`, else `fmt`
@@ -1066,7 +1060,8 @@ fn abort_message(c: &mut Cpu, fmt_full: u64, regs: &[u64; 7], sp: u32) -> Vec<u8
 /// abort-message hook (`*0x450dd8`) as `hook("%s"-format, message)`.
 pub fn ea_debug_message(c: &mut Cpu, fmt_full: u64, regs: &[u64; 7], sp: u32) -> R<()> {
     let message = abort_message(c, fmt_full, regs, sp);
-    with_message(c, &message, |c, buf| {
+    lend(c, text_bytes(&message), |c, buf| {
+        put_text(c, buf, &message);
         let hook = c.lw(ABORT_HOOK) as u32;
         // The hook is a registered function pointer: the lent buffer is an ABI view.
         gcall(c, hook, [ABORT_HOOK_FMT, buf])?;
@@ -1093,7 +1088,9 @@ fn a_ea_debug_message(c: &mut Cpu) {
 /// (channel 2), then `EA_Abort`.
 pub fn ea_fatal_error(c: &mut Cpu, fmt_full: u64, regs: &[u64; 7], sp: u32) -> R<()> {
     let message = abort_message(c, fmt_full, regs, sp);
-    with_message(c, &message, |c, buf| {
+    // The prints read the message through its address.
+    lend(c, text_bytes(&message), |c, buf| {
+        put_text(c, buf, &message);
         gcall(c, DEBUG_PRINTF, [FATAL_CHANNEL, FATAL_ERROR_FMT, buf])?;
         let file = c.lw(ABORT_FILE_NAME) as u32;
         if file != 0 {

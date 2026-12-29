@@ -14,10 +14,10 @@
 //! instruction order. `f12`/`f13` are set exactly where the old bodies set them and never touched
 //! elsewhere (the oracle compares them at every call).
 //!
-//! Frames: the old frames' sizes are kept where a register-level callee gets a pointer into them
-//! (`Update`: 0xa0, the sine and cosine at `+0x40`/`+0x44`; `GetRiderDangerLevel`: 0x70, the
-//! avalanche record at `+0` and the position copy at `+0x20`; the destructor: 0x130, the vtable
-//! copies the rider keeps pointing at).
+//! Guest memory is lent (`scratch::lend`) only where a register-level callee gets a pointer
+//! (`Update`: the sine and cosine; `GetRiderDangerLevel`: the avalanche record at `+0` and the
+//! position copy at `+0x20`; the destructor of a base subobject: the vtable copies the rider keeps
+//! pointing at, in the old frame's 0x130 bytes so that they keep the old addresses).
 //!
 //! Not reproduced on purpose: cycle charges, the stack saves, the vector temporaries of the old
 //! frames, VU0 register / accumulator / Q / FCC leftovers, FPU register leftovers, and stale
@@ -30,12 +30,12 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{
     HandplantMotion, read_handplant_motion, with_handplant_motion,
 };
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -117,13 +117,12 @@ const HP_LVEL: u32 = 0x60;
 const AP_VEC10: u32 = 0x10;
 const AP_VEC20: u32 = 0x20;
 
-/// The frames of the old bodies.
-const UPDATE_FRAME: u32 = 0xa0;
-const DANGER_FRAME: u32 = 0x70;
-const DTOR_FRAME: u32 = 0x130;
-/// `Update`'s sine and cosine words.
-const F_SIN: u32 = 0x40;
-const F_COS: u32 = 0x44;
+/// The lent memory: `Update`'s sine and cosine words, `GetRiderDangerLevel`'s avalanche record
+/// and position copy, and the destructor's vtable copies (the old frame's size).
+const SINCOS_BYTES: u32 = 0x10;
+const DANGER_BYTES: u32 = 0x30;
+const DANGER_POS: u32 = 0x20;
+const DTOR_COPIES: u32 = 0x130;
 
 /// The `DangerMan`: the rider table, the tracked elements (`0x1c` bytes each from `+4`), their
 /// count, the live avalanche count and the per-player levels (`0xc` bytes each).
@@ -277,17 +276,6 @@ fn quat_mul(q: V4, r: V4) -> V4 {
     out
 }
 
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
-/// and fill, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The position the rider's getter answered: three words, read through a pointer that may point
 /// into the typed rider.
 fn read_pos(c: &mut Cpu, pos: u32) -> [u32; 3] {
@@ -391,118 +379,116 @@ pub fn rider_handplant_state_update_velocity(c: &mut Cpu, hp: u32) -> bool {
 /// predictor is stepped once, or, when it has landed moving along its `+0x20` quad, the rider's
 /// orientation is updated. The rider's world matrix is rebuilt at the end.
 pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
-    framed(c, UPDATE_FRAME, |c, buf| {
-        // The `_vb$6cRider` word: one read (no callee moves it).
-        let rider = vbase(c, hp + HP_RIDER);
-        let scale = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
-        let step = scale * lit(c, LIT_TICK);
-        let dur = hp_f(c, hp, |m| m.enter_sec);
-        let time = hp_f(c, hp, |m| m.elapsed_sec) + step;
-        with_handplant_motion(c, hp, |m| m.elapsed_sec = time.to_f32());
-        if time.le(dur) {
-            let u = time.div(dur);
-            let start = hp_quad(c, hp, |m| m.init_pos);
-            let target = hp_quad(c, hp, |m| m.spline_pos);
-            let diff = vsub(start, target);
-            let t = u * (u - FpuF32(F_2_0));
-            let pos = vadd(vscale(diff, vu(t)), start);
-            with_rider(c, rider, |x| x.position = floats(pos));
-            with_rider(c, rider, |x| x.position[3] = f32::from_bits(F_ONE));
-            let spin = hp_f(c, hp, |m| m.snap_rotation_rate);
-            let angle = (spin * step) * FpuF32(F_HALF);
-            c.f[12] = angle.0;
-            gcall(c, SINCOS, [buf + F_SIN, buf + F_COS, rider])?;
-            let sin = rdf(c, buf + F_SIN);
-            let cos = rdf(c, buf + F_COS);
-            let [ax, ay, az] = read_handplant_motion(c, hp, |m| {
-                let a = m.snap_rotation_axis;
-                [a[0], a[1], a[2]].map(FpuF32::from_f32)
-            });
-            let q = [vu(sin * ax), vu(sin * ay), vu(sin * az), vu(cos)];
-            let r = lanes(read_rider(c, rider, |x| x.rotation));
-            let res = quat_mul(q, r);
-            with_rider(c, rider, |x| x.rotation = floats(res));
-        } else {
-            let target = hp_quad(c, hp, |m| m.spline_pos);
-            with_rider(c, rider, |x| x.position = floats(target));
-            let zero = rdq(c, ZERO_VEC);
-            with_rider(c, rider, |x| x.velocity = floats(zero));
-            let mut vel_zero = true;
-            let exit_vel = read_handplant_motion(c, hp, |m| m.exit_vel);
-            for (i, lane) in exit_vel.into_iter().enumerate() {
-                let v = FpuF32::from_f32(lane);
-                let z = rdf(c, ZERO_VEC + 4 * i as u32);
-                if !v.eq_s(z) {
-                    vel_zero = false;
-                    break;
+    // The `_vb$6cRider` word: one read (no callee moves it).
+    let rider = vbase(c, hp + HP_RIDER);
+    let scale = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
+    let step = scale * lit(c, LIT_TICK);
+    let dur = hp_f(c, hp, |m| m.enter_sec);
+    let time = hp_f(c, hp, |m| m.elapsed_sec) + step;
+    with_handplant_motion(c, hp, |m| m.elapsed_sec = time.to_f32());
+    if time.le(dur) {
+        let u = time.div(dur);
+        let start = hp_quad(c, hp, |m| m.init_pos);
+        let target = hp_quad(c, hp, |m| m.spline_pos);
+        let diff = vsub(start, target);
+        let t = u * (u - FpuF32(F_2_0));
+        let pos = vadd(vscale(diff, vu(t)), start);
+        with_rider(c, rider, |x| x.position = floats(pos));
+        with_rider(c, rider, |x| x.position[3] = f32::from_bits(F_ONE));
+        let spin = hp_f(c, hp, |m| m.snap_rotation_rate);
+        let angle = (spin * step) * FpuF32(F_HALF);
+        c.f[12] = angle.0;
+        let (sin, cos) = lend(c, SINCOS_BYTES, |c, buf| -> R<(FpuF32, FpuF32)> {
+            gcall(c, SINCOS, [buf, buf + 4, rider])?;
+            Ok((rdf(c, buf), rdf(c, buf + 4)))
+        })?;
+        let [ax, ay, az] = read_handplant_motion(c, hp, |m| {
+            let a = m.snap_rotation_axis;
+            [a[0], a[1], a[2]].map(FpuF32::from_f32)
+        });
+        let q = [vu(sin * ax), vu(sin * ay), vu(sin * az), vu(cos)];
+        let r = lanes(read_rider(c, rider, |x| x.rotation));
+        let res = quat_mul(q, r);
+        with_rider(c, rider, |x| x.rotation = floats(res));
+    } else {
+        let target = hp_quad(c, hp, |m| m.spline_pos);
+        with_rider(c, rider, |x| x.position = floats(target));
+        let zero = rdq(c, ZERO_VEC);
+        with_rider(c, rider, |x| x.velocity = floats(zero));
+        let mut vel_zero = true;
+        let exit_vel = read_handplant_motion(c, hp, |m| m.exit_vel);
+        for (i, lane) in exit_vel.into_iter().enumerate() {
+            let v = FpuF32::from_f32(lane);
+            let z = rdf(c, ZERO_VEC + 4 * i as u32);
+            if !v.eq_s(z) {
+                vel_zero = false;
+                break;
+            }
+        }
+        if vel_zero {
+            // The velocity step reads and fills the part through the pointer.
+            let moved = c.lend_whole(&[hp], |c| gcall(c, UPDATE_VELOCITY, [hp]))? != 0;
+            if moved {
+                let up = rdq(c, UP_VEC);
+                let up5 = vscale(up, VuF32(F_5_0));
+                c.f[12] = lit(c, LIT_LAUNCH_TIME).0;
+                let target = hp_quad(c, hp, |m| m.spline_pos);
+                let launch = floats(vadd(target, up5));
+                with_handplant_motion(c, hp, |m| {
+                    m.air_predictor_pos = launch;
+                    m.air_predictor_vel = m.exit_vel;
+                });
+                let ap = read_rider(c, rider, |x| x.air_predictor);
+                c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
+                    gcall(c, AP_START_LAUNCH, [ap, hp + HP_LPOS, hp + HP_LVEL])
+                })?;
+                let mut i = 0u32;
+                loop {
+                    let ap = read_rider(c, rider, |x| x.air_predictor);
+                    if i >= 8 && landed(c, ap) {
+                        break;
+                    }
+                    c.f[12] = lit(c, LIT_AP_DT_LAUNCH).0;
+                    c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
+                        gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL])
+                    })?;
+                    i += 1;
                 }
             }
-            if vel_zero {
-                // The velocity step reads and fills the part through the pointer.
-                let moved = c.lend_whole(&[hp], |c| gcall(c, UPDATE_VELOCITY, [hp]))? != 0;
-                if moved {
-                    let up = rdq(c, UP_VEC);
-                    let up5 = vscale(up, VuF32(F_5_0));
-                    c.f[12] = lit(c, LIT_LAUNCH_TIME).0;
-                    let target = hp_quad(c, hp, |m| m.spline_pos);
-                    let launch = floats(vadd(target, up5));
-                    with_handplant_motion(c, hp, |m| {
-                        m.air_predictor_pos = launch;
-                        m.air_predictor_vel = m.exit_vel;
-                    });
-                    let ap = read_rider(c, rider, |x| x.air_predictor);
-                    c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
-                        gcall(c, AP_START_LAUNCH, [ap, hp + HP_LPOS, hp + HP_LVEL])
-                    })?;
-                    let mut i = 0u32;
-                    loop {
-                        let ap = read_rider(c, rider, |x| x.air_predictor);
-                        if i >= 8 && landed(c, ap) {
-                            break;
-                        }
-                        c.f[12] = lit(c, LIT_AP_DT_LAUNCH).0;
-                        c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
-                            gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL])
-                        })?;
-                        i += 1;
-                    }
-                }
+        } else {
+            let ap = read_rider(c, rider, |x| x.air_predictor);
+            if !landed(c, ap) {
+                let ap = read_rider(c, rider, |x| x.air_predictor);
+                c.f[12] = lit(c, LIT_AP_DT_STEP).0;
+                // The old body leaves the rider in `a3`.
+                c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
+                    gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL, rider])
+                })?;
             } else {
                 let ap = read_rider(c, rider, |x| x.air_predictor);
-                if !landed(c, ap) {
-                    let ap = read_rider(c, rider, |x| x.air_predictor);
-                    c.f[12] = lit(c, LIT_AP_DT_STEP).0;
-                    // The old body leaves the rider in `a3`.
-                    c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
-                        gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL, rider])
+                let n =
+                    read_air_predictor(c, ap, |x| x.guess_land_normal.map(|f| VuF32(f.to_bits())));
+                let vel = hp_quad(c, hp, |m| m.exit_vel);
+                let d = fp(vdot(n, vel));
+                if FpuF32::ZERO.lt(d) {
+                    let s = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
+                    c.f[12] = (s + s).0;
+                    let k = lit(c, LIT_ORIENT_SCALE);
+                    c.f[13] = (s * k).0;
+                    // The landing normal and velocity are fields of the typed predictor.
+                    c.peek_at(&[ap + AP_VEC20, ap + AP_VEC10], |c| {
+                        gcall(
+                            c,
+                            RIDER_UPDATE_ORIENTATION,
+                            [rider, ap + AP_VEC20, ap + AP_VEC10, rider],
+                        )
                     })?;
-                } else {
-                    let ap = read_rider(c, rider, |x| x.air_predictor);
-                    let n = read_air_predictor(c, ap, |x| {
-                        x.guess_land_normal.map(|f| VuF32(f.to_bits()))
-                    });
-                    let vel = hp_quad(c, hp, |m| m.exit_vel);
-                    let d = fp(vdot(n, vel));
-                    if FpuF32::ZERO.lt(d) {
-                        let s = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
-                        c.f[12] = (s + s).0;
-                        let k = lit(c, LIT_ORIENT_SCALE);
-                        c.f[13] = (s * k).0;
-                        // The landing normal and velocity are fields of the typed predictor.
-                        c.peek_at(&[ap + AP_VEC20, ap + AP_VEC10], |c| {
-                            gcall(
-                                c,
-                                RIDER_UPDATE_ORIENTATION,
-                                [rider, ap + AP_VEC20, ap + AP_VEC10, rider],
-                            )
-                        })?;
-                    }
                 }
             }
         }
-        gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
-        Ok(())
-    })
+    }
+    gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+    Ok(())
 }
 
 // --- DangerMan_GetRiderDangerLevel. -------------------------------------------------------------
@@ -514,115 +500,115 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
 /// Otherwise the first non-skipped tracked element (up to 64, while elements remain) whose
 /// radius reaches the rider's position answers the level; none answers 1.
 pub fn danger_man_get_rider_danger_level(c: &mut Cpu, man: u32, player: u32) -> R<u32> {
-    framed(c, DANGER_FRAME, |c, buf| {
-        let riders = rd32(c, man.wrapping_add(DM_RIDERS));
-        let slot = riders.wrapping_add(player << 2);
-        let lvl_at = man
-            .wrapping_add(player.wrapping_mul(DM_LEVEL_STRIDE))
-            .wrapping_add(DM_LEVEL);
-        let lvl = rd32(c, lvl_at) as i32;
-        let rider = rd32(c, slot.wrapping_add(RIDER_TABLE_BIAS));
-        if lvl == 0 {
-            return Ok(0);
-        }
-        let provider = rider.wrapping_add(R_PROVIDER);
-        let pos = gvcall(c, provider, 0, PROVIDER_GET_POSITION_SLOT, &[provider])?;
-        if rd32(c, man + DM_AVALANCHE) != 0 {
-            let p = read_pos(c, pos);
+    let riders = rd32(c, man.wrapping_add(DM_RIDERS));
+    let slot = riders.wrapping_add(player << 2);
+    let lvl_at = man
+        .wrapping_add(player.wrapping_mul(DM_LEVEL_STRIDE))
+        .wrapping_add(DM_LEVEL);
+    let lvl = rd32(c, lvl_at) as i32;
+    let rider = rd32(c, slot.wrapping_add(RIDER_TABLE_BIAS));
+    if lvl == 0 {
+        return Ok(0);
+    }
+    let provider = rider.wrapping_add(R_PROVIDER);
+    let pos = gvcall(c, provider, 0, PROVIDER_GET_POSITION_SLOT, &[provider])?;
+    if rd32(c, man + DM_AVALANCHE) != 0 {
+        let p = read_pos(c, pos);
+        let dist = lend(c, DANGER_BYTES, |c, buf| -> R<FpuF32> {
             for (i, w) in p.into_iter().enumerate() {
-                wr32(c, buf + 0x20 + 4 * i as u32, w);
+                wr32(c, buf + DANGER_POS + 4 * i as u32, w);
             }
-            gcall(c, AVALANCHE_INFO, [buf, buf + 0x20])?;
-            let dist = rdf(c, buf + AV_DISTANCE);
-            let near = lit(c, LIT_BAND_NEAR);
-            let mut band = 1i32;
-            if dist.lt(near) {
-                band = 3;
-            } else {
-                let far = lit(c, LIT_BAND_FAR);
-                if dist.lt(far) {
-                    band = 2;
-                }
-            }
-            if lvl < band {
-                return Ok(band as u32);
+            gcall(c, AVALANCHE_INFO, [buf, buf + DANGER_POS])?;
+            Ok(rdf(c, buf + AV_DISTANCE))
+        })?;
+        let near = lit(c, LIT_BAND_NEAR);
+        let mut band = 1i32;
+        if dist.lt(near) {
+            band = 3;
+        } else {
+            let far = lit(c, LIT_BAND_FAR);
+            if dist.lt(far) {
+                band = 2;
             }
         }
-        if lvl < 2 {
-            return Ok(1);
+        if lvl < band {
+            return Ok(band as u32);
         }
-        let count = rd32(c, man + DM_COUNT);
-        if count == 0 {
-            return Ok(1);
-        }
-        let [px, py, pz] = read_pos(c, pos).map(FpuF32);
-        let mut elem = man.wrapping_add(DM_ELEMENTS);
-        let mut i = 0i32;
-        let mut remaining = count;
-        let mut state = rd32(c, elem + EL_STATE);
-        loop {
-            if state == EL_SKIPPED {
+    }
+    if lvl < 2 {
+        return Ok(1);
+    }
+    let count = rd32(c, man + DM_COUNT);
+    if count == 0 {
+        return Ok(1);
+    }
+    let [px, py, pz] = read_pos(c, pos).map(FpuF32);
+    let mut elem = man.wrapping_add(DM_ELEMENTS);
+    let mut i = 0i32;
+    let mut remaining = count;
+    let mut state = rd32(c, elem + EL_STATE);
+    loop {
+        if state == EL_SKIPPED {
+            i += 1;
+        } else {
+            let rad = rdf(c, elem + EL_RADIUS);
+            let dx = rdf(c, elem + EL_POS) - px;
+            let rsq = rad * rad;
+            let dx2 = dx * dx;
+            remaining = remaining.wrapping_sub(1);
+            if rsq.lt(dx2) {
                 i += 1;
             } else {
-                let rad = rdf(c, elem + EL_RADIUS);
-                let dx = rdf(c, elem + EL_POS) - px;
-                let rsq = rad * rad;
-                let dx2 = dx * dx;
-                remaining = remaining.wrapping_sub(1);
-                if rsq.lt(dx2) {
+                let dy = rdf(c, elem + EL_POS + 4) - py;
+                let dy2 = dy * dy;
+                if rsq.lt(dy2) {
                     i += 1;
                 } else {
-                    let dy = rdf(c, elem + EL_POS + 4) - py;
-                    let dy2 = dy * dy;
-                    if rsq.lt(dy2) {
-                        i += 1;
-                    } else {
-                        let sum = dx2 + dy2;
-                        let dz = rdf(c, elem + EL_POS + 8) - pz;
-                        let dz2 = dz * dz;
-                        let sum = sum + dz2;
-                        if !rsq.lt(sum) {
-                            return Ok(lvl as u32);
-                        }
-                        i += 1;
+                    let sum = dx2 + dy2;
+                    let dz = rdf(c, elem + EL_POS + 8) - pz;
+                    let dz2 = dz * dz;
+                    let sum = sum + dz2;
+                    if !rsq.lt(sum) {
+                        return Ok(lvl as u32);
                     }
+                    i += 1;
                 }
             }
-            elem = elem.wrapping_add(EL_SIZE);
-            if i < EL_MAX && remaining != 0 {
-                state = rd32(c, elem + EL_STATE);
-                continue;
-            }
-            break;
         }
-        Ok(1)
-    })
+        elem = elem.wrapping_add(EL_SIZE);
+        if i < EL_MAX && remaining != 0 {
+            state = rd32(c, elem + EL_STATE);
+            continue;
+        }
+        break;
+    }
+    Ok(1)
 }
 
 // --- MissionRider_dtor. -------------------------------------------------------------------------
 
 /// `void MissionRider_dtor(MissionRider* self, int flags)` (0x1446f8): points the object and its
 /// rider at the MissionRider vtables; with flags zero (a base subobject) the script-object vtable
-/// (0x48 bytes) and the rider vtable (0xb0 bytes) are copied into the frame (`sp+0`, `sp+0x50`),
+/// (0x48 bytes) and the rider vtable (0xb0 bytes) are copied into lent memory (`+0`, `+0x50`),
 /// their `this` deltas (and the five more halfwords of the rider copy) relocated, and the rider's
-/// vtable words pointed at the copies (the rider keeps them after the return, so the frame has
-/// the old size and offsets). Then `Player_dtor(self, 0)`; flags bit 1 runs `Rider_dtor(rider, 0)`
-/// and bit 0 deletes `self`.
+/// vtable words pointed at the copies (the rider keeps them after the return, so the lend has the
+/// old frame's size: the copies keep the old addresses; `Player_dtor` runs while they are lent).
+/// Then `Player_dtor(self, 0)`; flags bit 1 runs `Rider_dtor(rider, 0)` and bit 0 deletes `self`.
 pub fn mission_rider_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    framed(c, DTOR_FRAME, |c, buf| {
-        let script_vt = VT_BASE.wrapping_sub(MR_SCRIPT_VT);
-        let rider_vt = VT_BASE.wrapping_sub(MR_RIDER_VT);
-        wr32(c, this + MR_VTABLE, VT_BASE.wrapping_sub(MR_OBJECT_VT));
-        // The `_vb$6cRider` word: one read (neither the copies nor the destructors move it).
-        let rider = vbase(c, this + MR_RIDER);
-        wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), script_vt);
-        wr32(
-            c,
-            rider.wrapping_add(R_SCRIPT_RIDER_VT),
-            VT_BASE.wrapping_sub(SCRIPT_RIDER_VT),
-        );
-        wr32(c, rider.wrapping_add(R_VT), rider_vt);
-        if flags == 0 {
+    let script_vt = VT_BASE.wrapping_sub(MR_SCRIPT_VT);
+    let rider_vt = VT_BASE.wrapping_sub(MR_RIDER_VT);
+    wr32(c, this + MR_VTABLE, VT_BASE.wrapping_sub(MR_OBJECT_VT));
+    // The `_vb$6cRider` word: one read (neither the copies nor the destructors move it).
+    let rider = vbase(c, this + MR_RIDER);
+    wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), script_vt);
+    wr32(
+        c,
+        rider.wrapping_add(R_SCRIPT_RIDER_VT),
+        VT_BASE.wrapping_sub(SCRIPT_RIDER_VT),
+    );
+    wr32(c, rider.wrapping_add(R_VT), rider_vt);
+    if flags == 0 {
+        return lend(c, DTOR_COPIES, |c, buf| {
             for i in 0..SCRIPT_VT_SIZE / 4 {
                 let w = rd32(c, script_vt.wrapping_add(4 * i));
                 wr32(c, buf.wrapping_add(4 * i), w);
@@ -641,16 +627,18 @@ pub fn mission_rider_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
                 let d = c.lhu(rider_vt.wrapping_add(off)) as u32;
                 c.sh(copy.wrapping_add(off), d.wrapping_add(delta) as u64);
             }
-        }
-        gcall(c, PLAYER_DTOR, [this, 0])?;
-        if flags & 2 != 0 {
-            gcall(c, RIDER_DTOR, [rider, 0])?;
-        }
-        if flags & 1 != 0 {
-            gcall(c, DELETE, [this])?;
-        }
-        Ok(())
-    })
+            gcall(c, PLAYER_DTOR, [this, 0])?;
+            Ok(())
+        });
+    }
+    gcall(c, PLAYER_DTOR, [this, 0])?;
+    if flags & 2 != 0 {
+        gcall(c, RIDER_DTOR, [rider, 0])?;
+    }
+    if flags & 1 != 0 {
+        gcall(c, DELETE, [this])?;
+    }
+    Ok(())
 }
 
 // --- RaceStateRace_Enter and the stubs. ---------------------------------------------------------
@@ -826,6 +814,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, maybe_stale};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (other modules of the crate hook the same slots); its

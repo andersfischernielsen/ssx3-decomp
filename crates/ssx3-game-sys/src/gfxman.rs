@@ -26,6 +26,7 @@ use crate::waits::{At, pass_cycles};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 /// `PS2GraphicsMan` fields (the manager is the object at `*0x4a5b80`). The names are the
 /// readers' guesses where the C++ gives none.
@@ -193,12 +194,14 @@ fn wait_while(c: &mut Cpu, head: u32, mut busy: impl FnMut(&mut Cpu) -> bool) {
 /// the two packet buffers, bring the display up, create the defer and texture managers and
 /// register the VBlank and VIF1 interrupt handlers.
 pub fn renderer_init(c: &mut Cpu, gm: u32) -> Flow {
+    // The 0x160-byte frame of the old body, lent with its offsets: the dither matrix copy, the
+    // brightness vector and the viewport rectangle live in it (callees take them by pointer).
+    lend(c, 0x160, |c, frame| renderer_init_in(c, gm, frame))
+}
+
+/// [`renderer_init`] with its lent buffers at `frame`.
+fn renderer_init_in(c: &mut Cpu, gm: u32, frame: u32) -> Flow {
     let gp = c.g[GP][0] as u32;
-    let sp = c.g[SP][0] as u32;
-    // The 0x160-byte frame of the old body: the dither matrix copy, the brightness vector and
-    // the viewport rectangle live in it (callees take them by pointer).
-    let frame = sp.wrapping_sub(0x160);
-    c.g[SP][0] = sx(frame);
     let matrix = at(frame, 0x50);
     let vector = at(frame, 0x90);
     let rect = at(frame, 0xa0);
@@ -400,19 +403,19 @@ pub fn renderer_init(c: &mut Cpu, gm: u32) -> Flow {
         vcall(c, gm, 0x3a0, &[i])?;
     }
     vcall(c, gm, 0x3a0, &[0xffff_ffff])?;
-    c.g[SP][0] = sx(sp);
     Ok(())
 }
 
 /// `void PS2GraphicsMan_EndFrame(PS2GraphicsMan* gm)` (0x377a10): set the viewport, render the
 /// frame into the current packet buffers, queue it for the kick and flip the buffers.
 pub fn end_frame(c: &mut Cpu, gm: u32) -> Flow {
-    let sp = c.g[SP][0] as u32;
-    // The 0x80-byte frame of the old body: the viewport rectangle at +0, the two results of
-    // `RenderFrame` at +0x10 / +0x14.
-    let frame = sp.wrapping_sub(0x80);
-    c.g[SP][0] = sx(frame);
+    // The 0x80-byte frame of the old body, lent with its offsets: the viewport rectangle at +0,
+    // the two results of `RenderFrame` at +0x10 / +0x14.
+    lend(c, 0x80, |c, frame| end_frame_in(c, gm, frame))
+}
 
+/// [`end_frame`] with its lent buffers at `frame`.
+fn end_frame_in(c: &mut Cpu, gm: u32, frame: u32) -> Flow {
     set_viewport(c, gm, frame)?;
     vcall(c, gm, 0x1b0, &[])?;
 
@@ -466,7 +469,6 @@ pub fn end_frame(c: &mut Cpu, gm: u32) -> Flow {
     g(c, target::TEX_MAN_END_FRAME, &[tex])?;
     set_viewport(c, gm, frame)?;
     g(c, target::INTC_TABLE_END_FRAME, &[INTC_TABLE])?;
-    c.g[SP][0] = sx(sp);
     Ok(())
 }
 

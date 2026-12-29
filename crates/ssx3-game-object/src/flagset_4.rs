@@ -9,19 +9,18 @@
 //! (same-unit calls included), so the call logs match the generated bodies'.
 //!
 //! The flag groups are typed state ([`crate::flagstate`]); `cFlagManager_GroupBuildMesh`
-//! (0x0034_b228) is typed here: the manager's virtual `GetQuad` call
-//! (slot 97 at `vt+0x308`/`0x30c`) is lent the `0x900`-byte frame as `a3 = frame+0x60`
-//! (positions), `t0 = frame` (texture coordinates) and `t1 = frame+0x20` (colours) and the body
-//! reads the `0x90` bytes of arrays back from the frame (the accepted `with_stack` bridge; the
-//! callee is register-level and not in this file). The bilinear rest positions go to the heap
-//! array `self->verts`, a typed array whose length the allocator's record of the block gives (a
-//! result nothing tracks is stored into the block, as the old body did); the `50 x 8`-byte uv
-//! array (`frame+0x90`) and the `50 x 16`-byte colour array
-//! (`frame+0x220`) are filled by typed code, `cFlagManager_GroupComputeVerts` (called by address;
-//! its owned core is in `flagset_3`) writes the `50 x 12`-byte animated vertices into the frame
-//! at `+0x600`, and the three are lent to the mesh's virtual vertex-fill call (slot 6 at
-//! `mesh->vt + 0x30`/`0x34`). The grid arithmetic runs on [`FpuF32`] in the old order; the old
-//! body's `f12`/`f13` leftovers at the last two calls are set as the old last vertex left them.
+//! (0x0034_b228) is typed here: the manager's virtual `GetQuad` call (slot 97 at
+//! `vt+0x308`/`0x30c`) is lent (`scratch::lend`) a `0x90`-byte quad as `a3 = +0x60` (positions),
+//! `t0 = +0` (texture coordinates) and `t1 = +0x20` (colours), read back once as Rust values. The
+//! bilinear rest positions go to the heap array `self->verts`, a typed array whose length the
+//! allocator's record of the block gives (a result nothing tracks is stored into the block, as the
+//! old body did); the texture coordinates and colours are Rust arrays copied into a second lent
+//! block (`50 x 8`-byte uv array at `+0`, `50 x 16`-byte colour array at `+0x190`),
+//! `cFlagManager_GroupComputeVerts` (called by address; its owned core is in `flagset_3`) writes
+//! the `50 x 12`-byte animated vertices into it at `+0x4b0`, and the three are lent to the mesh's
+//! virtual vertex-fill call (slot 6 at `mesh->vt + 0x30`/`0x34`). The grid arithmetic runs on
+//! [`FpuF32`] in the old order; the old body's `f12`/`f13` leftovers at the last two calls are set
+//! as the old last vertex left them.
 //!
 //! Floats: `Fence_ctor_3`'s norm/dot products run on [`VuF32`] in the old VU0 operation order and
 //! publish the old VF3/VF4/VF5/VF6.x/VF7/VF8/VF12/ACC/Q leftovers through `vu0_scratch`;
@@ -37,12 +36,12 @@
 use crate::abi::{arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::flagset::with_stack;
 use crate::flagstate::{FlagGroup, FlagVerts};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -120,16 +119,19 @@ const VERTS_NAME: u64 = 0x0048_e850;
 const VERTS_POOL_FLAGS: u64 = 0x2000_0000;
 const VERTEX_BYTES: u32 = 12;
 
-/// The old `cFlagManager_GroupBuildMesh` frame (`0x900`): `quv[4]` at `+0`, `qcol[4]` at `+0x20`,
-/// `pos[4]` at `+0x60` (what `GetQuad` writes), `uv[50]` at `+0x90`, `col[50]` at `+0x220`
-/// and the animated vertices at `+0x600`.
-const BUILD_FRAME: u32 = 0x900;
-const BUILD_QUV: u32 = 0x00;
-const BUILD_QCOL: u32 = 0x20;
-const BUILD_POS: u32 = 0x60;
-const BUILD_UV: u32 = 0x90;
-const BUILD_COL: u32 = 0x220;
-const BUILD_VERTS: u32 = 0x600;
+/// The quad lent to `GetQuad` (`0x90` bytes): `quv[4]` at `+0`, `qcol[4]` at `+0x20`, `pos[4]`
+/// at `+0x60`.
+const QUAD_BYTES: u32 = 0x90;
+const QUAD_UV: u32 = 0x00;
+const QUAD_COL: u32 = 0x20;
+const QUAD_POS: u32 = 0x60;
+/// The arrays lent to the mesh's vertex fill, 50 entries each as in the old frame: `uv[50]`
+/// (8 bytes each) at `+0`, `col[50]` (16 bytes) at `+0x190` and the animated vertices
+/// (12 bytes, filled by `GroupComputeVerts`) at `+0x4b0`.
+const MESH_UV: u32 = 0x000;
+const MESH_COL: u32 = 0x190;
+const MESH_VERTS: u32 = 0x4b0;
+const MESH_BYTES: u32 = MESH_VERTS + 50 * VERTEX_BYTES;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -548,8 +550,9 @@ fn bilinear(corners: [FpuF32; 4], fc: FpuF32, fr: FpuF32, wc: FpuF32, wr: FpuF32
 /// group's cloth mesh. Four random phases in [0, 1) (`+0x78`), the scroll cleared, the item's
 /// quad from `GetQuad`, an 8x2 grid (calm wind: both amounts below the threshold) or 8x5, the
 /// mesh (`CreateMesh`; none means done) and the heap vertex array, the bilinear fill of
-/// positions, texture coordinates and colours (alpha 1.0), `GroupComputeVerts` into the frame
-/// and the mesh's vertex-fill slot with the animated vertices, colours and texture coordinates.
+/// positions, texture coordinates and colours (alpha 1.0), `GroupComputeVerts` into a lent
+/// block and the mesh's vertex-fill slot with the animated vertices, colours and texture
+/// coordinates.
 ///
 /// Not reproduced on purpose: cycle charges, the empty constructor delay loops and the event
 /// back-edge delivery of the phase and grid loops.
@@ -571,146 +574,158 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
     let gp = c.g[GP][0] as u32;
     let mgr = rd32(c, gp.wrapping_add(GP_RENDER_CTX));
     let vt = rd32(c, mgr.wrapping_add(CTX_VTABLE));
-    with_stack(c, BUILD_FRAME, |c, frame| {
-        // item->GetQuad(0, pos, quv, qcol): the callee fills the three arrays in the frame.
-        let delta = c.lh(vt.wrapping_add(CTX_SLOT_GET_QUAD)) as u32;
-        let quad = rd32(c, vt.wrapping_add(CTX_SLOT_GET_QUAD + 4));
-        call_full(
-            c,
-            quad,
-            [
-                sx(mgr.wrapping_add(delta)),
-                item_full,
-                0,
-                sx(frame.wrapping_add(BUILD_POS)),
-                sx(frame.wrapping_add(BUILD_QUV)),
-                sx(frame.wrapping_add(BUILD_QCOL)),
-                0,
-                0,
-            ],
-        )?;
+    // item->GetQuad(0, pos, quv, qcol): the callee fills the three arrays of the lent quad,
+    // read back once.
+    let quad = lend(
+        c,
+        QUAD_BYTES,
+        |c, q| -> R<[u32; (QUAD_BYTES / 4) as usize]> {
+            let delta = c.lh(vt.wrapping_add(CTX_SLOT_GET_QUAD)) as u32;
+            let get_quad = rd32(c, vt.wrapping_add(CTX_SLOT_GET_QUAD + 4));
+            call_full(
+                c,
+                get_quad,
+                [
+                    sx(mgr.wrapping_add(delta)),
+                    item_full,
+                    0,
+                    sx(q.wrapping_add(QUAD_POS)),
+                    sx(q.wrapping_add(QUAD_UV)),
+                    sx(q.wrapping_add(QUAD_COL)),
+                    0,
+                    0,
+                ],
+            )?;
+            Ok(std::array::from_fn(|i| {
+                rd32(c, q.wrapping_add(4 * i as u32))
+            }))
+        },
+    )?;
+    let qf = |off: u32| FpuF32(quad[(off / 4) as usize]);
 
-        // 8x2 in a calm wind, else 8x5.
-        let calm = gp_float(c, GP_CALM_WIND);
-        let amps = c.read_object::<FlagGroup, _>(group, |g| g.amps);
-        let wind_x = FpuF32(amps[2]);
-        let rows: u32 = if wind_x.lt(calm) && FpuF32(amps[3]).lt(calm) {
-            2
-        } else {
-            5
-        };
-        let cols = GRID_COLS as i32;
-        let rows = rows as i32;
-        let col_scale = FpuF32::from_i32(cols.wrapping_sub(1));
-        let row_scale = FpuF32::from_i32(rows.wrapping_sub(1));
-        {
-            let g = c.object::<FlagGroup>(group);
-            g.cols = cols;
-            g.rows = rows;
-            g.col_span = col_scale.0;
-            g.row_span = row_scale.0;
+    // 8x2 in a calm wind, else 8x5.
+    let calm = gp_float(c, GP_CALM_WIND);
+    let amps = c.read_object::<FlagGroup, _>(group, |g| g.amps);
+    let wind_x = FpuF32(amps[2]);
+    let rows: u32 = if wind_x.lt(calm) && FpuF32(amps[3]).lt(calm) {
+        2
+    } else {
+        5
+    };
+    let cols = GRID_COLS as i32;
+    let rows = rows as i32;
+    let col_scale = FpuF32::from_i32(cols.wrapping_sub(1));
+    let row_scale = FpuF32::from_i32(rows.wrapping_sub(1));
+    {
+        let g = c.object::<FlagGroup>(group);
+        g.cols = cols;
+        g.rows = rows;
+        g.col_span = col_scale.0;
+        g.row_span = row_scale.0;
+    }
+
+    // mesh = ctx->CreateMesh(cols, rows, 0x60000000); none means done.
+    let vt = rd32(c, mgr.wrapping_add(CTX_VTABLE));
+    let delta = c.lh(vt.wrapping_add(CTX_SLOT_CREATE_MESH)) as u32;
+    let create = rd32(c, vt.wrapping_add(CTX_SLOT_CREATE_MESH + 4));
+    let mesh = call_full(
+        c,
+        create,
+        [
+            sx(mgr.wrapping_add(delta)),
+            sx(cols as u32),
+            sx(rows as u32),
+            GRID_FLAGS,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    c.object::<FlagGroup>(group).mesh = mesh as u32;
+    if mesh == 0 {
+        return Ok(());
+    }
+
+    // verts = new("Flag_Verts", 0x20000000) V3[cols * rows].
+    let (cols, rows) = c.read_object::<FlagGroup, _>(group, |g| (g.cols, g.rows));
+    let count = cols.wrapping_mul(rows);
+    let size = count.wrapping_mul(VERTEX_BYTES as i32);
+    let verts = call_full(
+        c,
+        OPERATOR_NEW_NAMED,
+        [sx(size as u32), VERTS_NAME, VERTS_POOL_FLAGS, 0, 0, 0, 0, 0],
+    )?;
+    c.object::<FlagGroup>(group).verts = verts as u32;
+    let verts_base = verts as u32;
+
+    // The bilinear fill over the grid: the group's typed rest vertices, the texture coordinates
+    // and the colours (alpha 1.0).
+    let cells = (cols.max(0) * rows.max(0)) as usize;
+    let mut last = (FpuF32::ZERO, FpuF32::ZERO);
+    let mut rest = vec![[0u32; 3]; cells];
+    let mut uv = vec![[0u32; 2]; cells];
+    let mut col = vec![[0u32; 4]; cells];
+    let mut index = 0usize;
+    for row in 0..rows.max(0) {
+        for column in 0..cols.max(0) {
+            let fc = FpuF32::from_i32(column).div(col_scale);
+            let fr = FpuF32::from_i32(row).div(row_scale);
+            let wc = FpuF32::ONE - fc;
+            let wr = FpuF32::ONE - fr;
+            for k in 0..3u32 {
+                let corners = std::array::from_fn(|j| qf(QUAD_POS + 12 * j as u32 + 4 * k));
+                rest[index][k as usize] = bilinear(corners, fc, fr, wc, wr).0;
+                if k == 2 {
+                    last = (wr, corners[1] * fc);
+                }
+            }
+            for k in 0..2u32 {
+                let corners = std::array::from_fn(|j| qf(QUAD_UV + 8 * j as u32 + 4 * k));
+                uv[index][k as usize] = bilinear(corners, fc, fr, wc, wr).0;
+            }
+            col[index][0] = FpuF32::ONE.0;
+            for k in 1..4u32 {
+                let corners = std::array::from_fn(|j| qf(QUAD_COL + 16 * j as u32 + 4 * k));
+                col[index][k as usize] = bilinear(corners, fc, fr, wc, wr).0;
+            }
+            index += 1;
         }
-
-        // mesh = ctx->CreateMesh(cols, rows, 0x60000000); none means done.
-        let vt = rd32(c, mgr.wrapping_add(CTX_VTABLE));
-        let delta = c.lh(vt.wrapping_add(CTX_SLOT_CREATE_MESH)) as u32;
-        let create = rd32(c, vt.wrapping_add(CTX_SLOT_CREATE_MESH + 4));
-        let mesh = call_full(
-            c,
-            create,
-            [
-                sx(mgr.wrapping_add(delta)),
-                sx(cols as u32),
-                sx(rows as u32),
-                GRID_FLAGS,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        c.object::<FlagGroup>(group).mesh = mesh as u32;
-        if mesh == 0 {
-            return Ok(());
+    }
+    // The old grid loop's last vertex left `1 - fr` in f12 and `pos1.z * fc` in f13.
+    c.f[12] = last.0.0;
+    c.f[13] = last.1.0;
+    // The allocator's record of the block gives the typed rest array its length. A result
+    // nothing tracks (no allocator handed it out) gets the old stores into the block.
+    if let Some(a) = c.array::<FlagVerts>(verts_base) {
+        a.0 = rest;
+    } else {
+        for (i, v) in rest.iter().enumerate() {
+            let at = verts_base.wrapping_add(VERTEX_BYTES * i as u32);
+            wr32(c, at, v[0]);
+            wr32(c, at.wrapping_add(4), v[1]);
+            wr32(c, at.wrapping_add(8), v[2]);
         }
+    }
 
-        // verts = new("Flag_Verts", 0x20000000) V3[cols * rows].
-        let (cols, rows) = c.read_object::<FlagGroup, _>(group, |g| (g.cols, g.rows));
-        let count = cols.wrapping_mul(rows);
-        let size = count.wrapping_mul(VERTEX_BYTES as i32);
-        let verts = call_full(
-            c,
-            OPERATOR_NEW_NAMED,
-            [sx(size as u32), VERTS_NAME, VERTS_POOL_FLAGS, 0, 0, 0, 0, 0],
-        )?;
-        c.object::<FlagGroup>(group).verts = verts as u32;
-        let verts_base = verts as u32;
-
-        // The bilinear fill over the grid, collected as the group's typed rest vertices.
-        let at = |off: u32| frame.wrapping_add(off);
-        let mut last = (FpuF32::ZERO, FpuF32::ZERO);
-        let mut index: u32 = 0;
-        let mut rest = vec![[0u32; 3]; (cols.max(0) * rows.max(0)) as usize];
-        for row in 0..rows.max(0) {
-            for col in 0..cols.max(0) {
-                let fc = FpuF32::from_i32(col).div(col_scale);
-                let fr = FpuF32::from_i32(row).div(row_scale);
-                let wc = FpuF32::ONE - fc;
-                let wr = FpuF32::ONE - fr;
-                for k in 0..3u32 {
-                    let corners = std::array::from_fn(|j| {
-                        FpuF32(rd32(c, at(BUILD_POS + 12 * j as u32 + 4 * k)))
-                    });
-                    rest[index as usize][k as usize] = bilinear(corners, fc, fr, wc, wr).0;
-                    if k == 2 {
-                        last = (wr, corners[1] * fc);
-                    }
-                }
-                for k in 0..2u32 {
-                    let corners = std::array::from_fn(|j| {
-                        FpuF32(rd32(c, at(BUILD_QUV + 8 * j as u32 + 4 * k)))
-                    });
-                    wr32(
-                        c,
-                        at(BUILD_UV + 8 * index + 4 * k),
-                        bilinear(corners, fc, fr, wc, wr).0,
-                    );
-                }
-                wr32(c, at(BUILD_COL + 16 * index), FpuF32::ONE.0);
-                for k in 1..4u32 {
-                    let corners = std::array::from_fn(|j| {
-                        FpuF32(rd32(c, at(BUILD_QCOL + 16 * j as u32 + 4 * k)))
-                    });
-                    wr32(
-                        c,
-                        at(BUILD_COL + 16 * index + 4 * k),
-                        bilinear(corners, fc, fr, wc, wr).0,
-                    );
-                }
-                index += 1;
+    // The texture coordinates, the colours and the animated vertices (`GroupComputeVerts`) are
+    // lent to the mesh's vertex fill.
+    lend(c, MESH_BYTES, |c, arrays| {
+        let at = |off: u32| arrays.wrapping_add(off);
+        for (i, w) in uv.iter().enumerate() {
+            for (k, v) in w.iter().enumerate() {
+                wr32(c, at(MESH_UV + 8 * i as u32 + 4 * k as u32), *v);
             }
         }
-        // The old grid loop's last vertex left `1 - fr` in f12 and `pos1.z * fc` in f13.
-        c.f[12] = last.0.0;
-        c.f[13] = last.1.0;
-        // The allocator's record of the block gives the typed rest array its length. A result
-        // nothing tracks (no allocator handed it out) gets the old stores into the block.
-        if let Some(a) = c.array::<FlagVerts>(verts_base) {
-            a.0 = rest;
-        } else {
-            for (i, v) in rest.iter().enumerate() {
-                let at = verts_base.wrapping_add(VERTEX_BYTES * i as u32);
-                wr32(c, at, v[0]);
-                wr32(c, at.wrapping_add(4), v[1]);
-                wr32(c, at.wrapping_add(8), v[2]);
+        for (i, w) in col.iter().enumerate() {
+            for (k, v) in w.iter().enumerate() {
+                wr32(c, at(MESH_COL + 16 * i as u32 + 4 * k as u32), *v);
             }
         }
-
-        // Animate the vertices once into the frame, then hand them to the mesh.
         call_full(
             c,
             FLAG_MANAGER_GROUP_COMPUTE_VERTS,
-            [group_full, sx(at(BUILD_VERTS)), 0, 0, 0, 0, 0, 0],
+            [group_full, sx(at(MESH_VERTS)), 0, 0, 0, 0, 0, 0],
         )?;
         let mesh = c.read_object::<FlagGroup, _>(group, |g| g.mesh);
         let mesh_vt = rd32(c, mesh.wrapping_add(MESH_VTABLE));
@@ -721,9 +736,9 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
             fill,
             [
                 sx(mesh.wrapping_add(delta)),
-                sx(at(BUILD_VERTS)),
-                sx(at(BUILD_COL)),
-                sx(at(BUILD_UV)),
+                sx(at(MESH_VERTS)),
+                sx(at(MESH_COL)),
+                sx(at(MESH_UV)),
                 0,
                 0,
                 0,
@@ -1282,6 +1297,9 @@ mod tests {
     /// switch that leaves the fake allocation unnoted.
     const G_CFG_WIND_MANAGER: u32 = G_CFG + 0x18;
     const G_CFG_NEW_UNTRACKED: u32 = G_CFG + 0x20;
+    /// The grid's cell count (`cols * rows`, from the `CreateMesh` arguments): how many entries
+    /// of each lent array the fill fake copies out.
+    const G_CFG_CELLS: u32 = G_CFG + 0x28;
     const G_JOURNAL: u32 = DATA + 0x81900;
     const G_GROUP: u32 = DATA + 0x81000;
     const G_ITEM: u32 = DATA + 0x81400;
@@ -1311,9 +1329,17 @@ mod tests {
         };
     }
 
+    /// A journaled register: a pointer into the stack window below the fixture's `sp` (the two
+    /// sides lay their lent buffers out differently there) is one token, as in the call log.
+    fn stack_token(v: u64) -> u64 {
+        let sp = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(sp.wrapping_sub(0x4000)..sp))
+    }
+
     fn journal2(c: &mut Cpu, slot: u32, vals: [u64; 4]) {
         for (i, v) in vals.into_iter().enumerate() {
-            c.bus.write64(G_JOURNAL + 0x20 * slot + 8 * i as u32, v);
+            c.bus
+                .write64(G_JOURNAL + 0x20 * slot + 8 * i as u32, stack_token(v));
         }
     }
 
@@ -1343,12 +1369,20 @@ mod tests {
 
     gated2!(fake_compute_verts s11 f_0034bca0__generated |c| {
         journal2(c, 1, [c.g[A0][0], c.g[A1][0], 0, 0]);
+        // Fifty animated vertices of known words, so the fill fake logs no stale stack bytes.
+        let verts = c.g[A1][0] as u32;
+        for i in 0..(50 * VERTEX_BYTES / 4) {
+            c.bus
+                .write32(verts.wrapping_add(4 * i), fakes::mix(0x5e47_1000 ^ i as u64) as u32);
+        }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     });
 
     gated2!(fake_create_mesh s11 f_0034e348__generated |c| {
         journal2(c, 2, [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
+        let cells = (c.g[A1][0] as u32).wrapping_mul(c.g[A2][0] as u32);
+        c.bus.write32(G_CFG_CELLS, cells);
         let v = c.bus.read64(G_CFG_MESH);
         c.g[V0][0] = v;
         c.pc = c.g[RA][0] as u32;
@@ -1356,12 +1390,13 @@ mod tests {
 
     gated2!(fake_fill s11 f_0034c2e0__generated |c| {
         journal2(c, 3, [c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
-        // verts[50] (a1, 0x258 bytes), col[50] (a2, 0x320 bytes), uv[50] (a3, 0x190 bytes):
-        // copied out of the stack window.
+        // The grid's entries of verts (a1, 12 bytes each), col (a2, 16 bytes) and uv (a3, 8
+        // bytes), copied out of the stack window (the entries past the grid are stale words).
+        let cells = c.bus.read32(G_CFG_CELLS).min(50);
         for (src, dst, len) in [
-            (c.g[A1][0] as u32, G_LOG, 0x258u32),
-            (c.g[A2][0] as u32, G_LOG + 0x400, 0x320),
-            (c.g[A3][0] as u32, G_LOG + 0x800, 0x190),
+            (c.g[A1][0] as u32, G_LOG, 12 * cells),
+            (c.g[A2][0] as u32, G_LOG + 0x400, 16 * cells),
+            (c.g[A3][0] as u32, G_LOG + 0x800, 8 * cells),
         ] {
             for i in 0..len {
                 let b = c.bus.read8(src.wrapping_add(i));
@@ -1424,8 +1459,9 @@ mod tests {
     // 0 (stops after storing the null mesh: no vertex allocation, grid or fill) and a mesh; the
     // four rand calls (whole v0 masked to 23 bits) into the phases; the scroll cleared; the quad
     // arrays pre-filled in the stack window as GetQuad would have written them (edge and random
-    // floats), so the bilinear positions (heap array, RAM), uv/col/animated-vertex arrays (copied
-    // out of the frame by the fill fake) are compared; the compute-verts call with the whole
+    // floats), so the bilinear positions (heap array, RAM), uv/col/animated-vertex arrays (the
+    // grid's entries copied out of the stack window by the fill fake; the compute fake writes
+    // known vertices) are compared; the compute-verts call with the whole
     // group pointer and the fill call with the mesh delta; signed deltas; high bits in both
     // incoming pointers (the item is forwarded whole to GetQuad).
 
@@ -1473,15 +1509,20 @@ mod tests {
                 put32(c, G_GROUP + GROUP_WIND_X, wx);
                 put32(c, G_GROUP + GROUP_WIND_Y, wy);
 
-                // What GetQuad would have written: quv[4], qcol[4], pos[4] (0x90 bytes).
-                let frame = (c.g[SP][0] as u32).wrapping_sub(BUILD_FRAME);
-                for i in 0..0x90 / 4 {
+                // What GetQuad would have written: quv[4], qcol[4], pos[4] (0x90 bytes), at the
+                // old body's frame (`sp - 0x900`) and in the quad the typed side lends
+                // (`sp - QUAD_BYTES`, aligned).
+                let sp = c.g[SP][0] as u32;
+                let frame = sp.wrapping_sub(0x900);
+                let lent = sp.wrapping_sub(QUAD_BYTES) & !0xf;
+                for i in 0..QUAD_BYTES / 4 {
                     let v = if seed % 3 == 0 {
                         r.edge_f32()
                     } else {
                         r.f32(200.0)
                     };
                     put32(c, frame + 4 * i, v);
+                    put32(c, lent + 4 * i, v);
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | G_GROUP as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | G_ITEM as u64;
@@ -1509,17 +1550,24 @@ mod tests {
         c.bus.write64(G_CFG_MESH, sx(G_MESH));
         c.bus.write64(G_CFG_NEW_RET, sx(G_HEAP));
         put32(&mut c, GAME_GP - GP_CALM_WIND, 0.01f32.to_bits());
-        // The frame `GetQuad` fills: positions, texture coordinates and colours.
-        let frame = (c.g[SP][0] as u32).wrapping_sub(BUILD_FRAME);
-        for i in 0..0x90 / 4 {
-            put32(&mut c, frame + 4 * i, (3.0 + i as f32).to_bits());
-        }
+        write_build_quad(&mut c);
         c
+    }
+
+    /// The quad `GetQuad` fills (the fake writes nothing), where the typed side lends it:
+    /// positions, texture coordinates and colours. Written before every build: the vertex
+    /// block an earlier build lent overlaps it.
+    fn write_build_quad(c: &mut Cpu) {
+        let lent = (c.g[SP][0] as u32).wrapping_sub(QUAD_BYTES) & !0xf;
+        for i in 0..QUAD_BYTES / 4 {
+            put32(c, lent + 4 * i, (3.0 + i as f32).to_bits());
+        }
     }
 
     /// Run the typed `GroupBuildMesh` on `G_GROUP`: the calls of an earlier build leave other
     /// arguments in the registers.
     fn build_again(c: &mut Cpu) {
+        write_build_quad(c);
         c.g[A0][0] = G_GROUP as u64;
         c.g[A1][0] = G_ITEM as u64;
         new_group_build_mesh(c);

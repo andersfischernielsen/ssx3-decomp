@@ -12,11 +12,12 @@
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order; the VU0 macro code
 //! (vector subtract, add, scale by a broadcast lane, the four-lane dot product built from `adda`
 //! / `madda` / `madd` with `vf6.x = 1`, `sqrt` and `rsqrt` by `vf0.w`) through [`VuF32`] lane by
-//! lane in the old instruction order. The gathered rider state stays in a scratch frame of the
-//! old size at the old offsets because the virtual methods fill it through pointers.
+//! lane in the old instruction order. The quads the target's virtual methods fill, the chase
+//! setup the update passes share and the action type `get_uint` fills are lent guest memory
+//! (`scratch::lend`), each read back once into Rust values.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames (except the gathered-state/update-info
-//! and trigger-type scratch buffers), VU0 register and accumulator leftovers, FCC leftovers, the
+//! Not reproduced on purpose: cycle charges, stack frames, VU0 register and accumulator
+//! leftovers, FCC leftovers, the
 //! scratch values left in registers and the argument registers the old bodies left stale for
 //! callees that do not read them.
 
@@ -29,6 +30,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{read_chase, with_chase};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,6 +98,8 @@ const INFO_WIPED_OUT: u32 = 0x58;
 const INFO_HANDPLANT: u32 = 0x5c;
 const INFO_AIRBORNE: u32 = 0x60;
 const INFO_RAILSLIDE: u32 = 0x64;
+/// `sizeof(cChaseSetup)`.
+const CHASE_SETUP_SIZE: u32 = 0x70;
 
 /// The action record offsets and defaults written before the type-specific readers.
 const ACTION_TYPE: u32 = 0x0;
@@ -201,16 +205,6 @@ fn vlength(a: V4) -> VuF32 {
     VuF32::sqrt(vdot(a, a))
 }
 
-/// Run `f` with `size` bytes of scratch below `sp`, as the old body's frame; `sp` is restored.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The function and adjusted `this` of the target object's vtable slot (`lh vt+slot`, `lw
 /// vt+slot+4`), reloading the target from `self + 0x30` as the old body does before each call.
 fn target_slot(c: &mut Cpu, me: u32, slot: u32) -> (u32, u32) {
@@ -221,11 +215,14 @@ fn target_slot(c: &mut Cpu, me: u32, slot: u32) -> (u32, u32) {
     (f, obj.wrapping_add(delta))
 }
 
-/// A hidden-output target method `fn(out, target + delta)`.
-fn target_out_call(c: &mut Cpu, me: u32, slot: u32, out: u32) -> R<()> {
-    let (f, this) = target_slot(c, me, slot);
-    gcall(c, f, [out, this])?;
-    Ok(())
+/// A hidden-output target method `fn(out, target + delta)`: the quad it fills in lent guest
+/// memory, read back once.
+fn target_out_quad(c: &mut Cpu, me: u32, slot: u32) -> R<V4> {
+    lend(c, 0x10, |c, out| -> R<V4> {
+        let (f, this) = target_slot(c, me, slot);
+        gcall(c, f, [out, this])?;
+        Ok(rdq(c, out))
+    })
 }
 
 /// A target getter `fn(target + delta)`, returning the whole 64-bit `v0` (the old bodies compare
@@ -252,120 +249,115 @@ pub fn chase_camera_algorithm_gather_rider_state(
     out: u32,
     tuning: [FpuF32; 8],
 ) -> R<u32> {
-    framed(c, 0x110, |c, buf| {
-        // Target velocity into the frame's first quad, and the rider's motion state.
-        target_out_call(c, me, SLOT_VELOCITY, buf)?;
-        let obj = read_chase(c, me, |a| a.target);
-        let rider = target_rider(c, obj);
-        gcall(c, RIDER_GET_MOTION_STATE, [rider])?;
-        let mode = c.g[V0][0];
+    // Target velocity (filled through a pointer), and the rider's motion state.
+    let mut v = target_out_quad(c, me, SLOT_VELOCITY)?;
+    let obj = read_chase(c, me, |a| a.target);
+    let rider = target_rider(c, obj);
+    gcall(c, RIDER_GET_MOTION_STATE, [rider])?;
+    let mode = c.g[V0][0];
 
-        // Below 27.8 m/s the last frame's velocity is kept, then stored back.
-        let threshold = lit(c, 0x6afc);
-        let mut v = rdq(c, buf);
-        if FpuF32(vlength(v).0).lt(threshold) {
-            v = read_chase(c, me, |a| lanes_of(a.last_original_vel));
-            wrq(c, buf, v);
+    // Below 27.8 m/s the last frame's velocity is kept, then stored back.
+    let threshold = lit(c, 0x6afc);
+    if FpuF32(vlength(v).0).lt(threshold) {
+        v = read_chase(c, me, |a| lanes_of(a.last_original_vel));
+    }
+    let horizontal = [v[0], v[1], VuF32::ZERO, v[3]];
+    with_chase(c, me, |a| a.last_original_vel = bits_of(v));
+    let dz = vsub(v, horizontal);
+
+    // Direction: the normalised velocity, or the zero-direction constant when it is zero.
+    let dot = vdot(v, v);
+    let dir = if FpuF32::ZERO.lt(FpuF32(dot.0)) {
+        let q = VuF32::rsqrt(VuF32::ONE, dot);
+        vscale(v, q)
+    } else {
+        rdq(c, ZERO_DIRECTION)
+    };
+
+    // Surface type picks the powder or the normal smoothing parameters.
+    let surface = target_getter(c, me, SLOT_SURFACE)?;
+    let powder = (surface as u32).wrapping_sub(2) < 2 || surface == 0xd;
+    let (lo, hi, t0, t1) = if powder {
+        (tuning[4], tuning[5], tuning[6], tuning[7])
+    } else {
+        (tuning[0], tuning[1], tuning[2], tuning[3])
+    };
+    let x = FpuF32(dir[2].0).abs();
+    let frac = if !t0.le(x) {
+        FpuF32::ZERO
+    } else if x.le(t1) {
+        (x - t0).div(t1 - t0)
+    } else {
+        FpuF32::ONE
+    };
+    let range = hi - lo;
+    let step = range * frac;
+    let r = lo + step;
+
+    // While airborne (mode 1) a slow horizontal velocity keeps the stored heading.
+    let mut w = horizontal;
+    if mode == 1 {
+        let threshold2 = lit(c, 0x6af8);
+        if FpuF32(vlength(w).0).lt(threshold2) {
+            w = read_chase(c, me, |a| lanes_of(a.last_horizontal_vel));
         }
-        let horizontal = [v[0], v[1], VuF32::ZERO, v[3]];
-        with_chase(c, me, |a| a.last_original_vel = bits_of(v));
-        let dz = vsub(v, horizontal);
+    }
 
-        // Direction: the normalised velocity, or the zero-direction constant when it is zero.
-        let dot = vdot(v, v);
-        let dir = if FpuF32::ZERO.lt(FpuF32(dot.0)) {
-            let q = VuF32::rsqrt(VuF32::ONE, dot);
-            vscale(v, q)
-        } else {
-            rdq(c, ZERO_DIRECTION)
-        };
+    // The old body leaves the smoothing factor and bounds in f12..f15 for the calls below.
+    c.f[12] = r.0;
+    c.f[13] = hi.0;
+    c.f[14] = t0.0;
+    c.f[15] = t1.0;
 
-        // Surface type picks the powder or the normal smoothing parameters.
-        let surface = target_getter(c, me, SLOT_SURFACE)?;
-        let powder = (surface as u32).wrapping_sub(2) < 2 || surface == 0xd;
-        let (lo, hi, t0, t1) = if powder {
-            (tuning[4], tuning[5], tuning[6], tuning[7])
-        } else {
-            (tuning[0], tuning[1], tuning[2], tuning[3])
-        };
-        let x = FpuF32(dir[2].0).abs();
-        let frac = if !t0.le(x) {
-            FpuF32::ZERO
-        } else if x.le(t1) {
-            (x - t0).div(t1 - t0)
-        } else {
-            FpuF32::ONE
-        };
-        let range = hi - lo;
-        let step = range * frac;
-        let r = lo + step;
+    // heading = heading * r + horizontal * (1 - r); position = heading + vertical rest.
+    let old_heading = read_chase(c, me, |a| lanes_of(a.last_horizontal_vel));
+    let heading = vadd(
+        vscale(old_heading, VuF32(r.0)),
+        vscale(w, VuF32((FpuF32::ONE - r).0)),
+    );
+    with_chase(c, me, |a| a.last_horizontal_vel = bits_of(heading));
+    let p = vadd(heading, dz);
 
-        // While airborne (mode 1) a slow horizontal velocity keeps the stored heading.
-        let mut w = horizontal;
-        if mode == 1 {
-            let threshold2 = lit(c, 0x6af8);
-            if FpuF32(vlength(w).0).lt(threshold2) {
-                w = read_chase(c, me, |a| lanes_of(a.last_horizontal_vel));
-            }
-        }
+    // Mode flags in the old store order.
+    wr32(c, out.wrapping_add(INFO_RAILSLIDE), (mode == 4) as u32);
+    wr32(c, out.wrapping_add(INFO_WIPED_OUT), (mode == 2) as u32);
+    wr32(c, out.wrapping_add(INFO_HANDPLANT), (mode == 5) as u32);
+    wr32(c, out.wrapping_add(INFO_AIRBORNE), (mode == 1) as u32);
+    wr32(c, out.wrapping_add(INFO_MOTION_STATE), mode as u32);
 
-        // The old body leaves the smoothing factor and bounds in f12..f15 for the calls below.
-        c.f[12] = r.0;
-        c.f[13] = hi.0;
-        c.f[14] = t0.0;
-        c.f[15] = t1.0;
+    // Boost and crouch target parameters (slots 17 and 18).
+    target_getter(c, me, SLOT_BOOST)?;
+    let boost = FpuF32(c.f[0]);
+    wrf(c, out.wrapping_add(INFO_BOOST), boost);
+    target_getter(c, me, SLOT_CROUCH)?;
+    let crouch = FpuF32(c.f[0]);
+    wrf(c, out.wrapping_add(INFO_CROUCH), crouch);
 
-        // heading = heading * r + horizontal * (1 - r); position = heading + vertical rest.
-        let old_heading = read_chase(c, me, |a| lanes_of(a.last_horizontal_vel));
-        let heading = vadd(
-            vscale(old_heading, VuF32(r.0)),
-            vscale(w, VuF32((FpuF32::ONE - r).0)),
-        );
-        with_chase(c, me, |a| a.last_horizontal_vel = bits_of(heading));
-        let p = vadd(heading, dz);
+    // The target position (slot 1) and the frame, then speed and visual boost.
+    let tpos = target_out_quad(c, me, SLOT_POSITION)?;
+    let saved = read_chase(c, me, |a| lanes_of(a.position));
+    let boost_read = rdf(c, out.wrapping_add(INFO_BOOST));
+    wrq(c, out.wrapping_add(INFO_SAVED_POS), saved);
+    wrq(c, out.wrapping_add(INFO_TARGET_POS), tpos);
+    let boost_positive = FpuF32::ZERO.lt(boost_read);
+    wrq(c, out.wrapping_add(INFO_VELOCITY), p);
+    let speed = FpuF32(vlength(rdq(c, out.wrapping_add(INFO_VELOCITY))).0);
+    wrf(c, out.wrapping_add(INFO_TARGET_SPEED), speed);
+    let visual = if boost_positive {
+        (boost_read + FpuF32::ONE) * FpuF32(0x3f00_0000)
+    } else {
+        FpuF32::ZERO
+    };
 
-        // Mode flags in the old store order.
-        wr32(c, out.wrapping_add(INFO_RAILSLIDE), (mode == 4) as u32);
-        wr32(c, out.wrapping_add(INFO_WIPED_OUT), (mode == 2) as u32);
-        wr32(c, out.wrapping_add(INFO_HANDPLANT), (mode == 5) as u32);
-        wr32(c, out.wrapping_add(INFO_AIRBORNE), (mode == 1) as u32);
-        wr32(c, out.wrapping_add(INFO_MOTION_STATE), mode as u32);
-
-        // Boost and crouch target parameters (slots 17 and 18).
-        target_getter(c, me, SLOT_BOOST)?;
-        let boost = FpuF32(c.f[0]);
-        wrf(c, out.wrapping_add(INFO_BOOST), boost);
-        target_getter(c, me, SLOT_CROUCH)?;
-        let crouch = FpuF32(c.f[0]);
-        wrf(c, out.wrapping_add(INFO_CROUCH), crouch);
-
-        // The target position (slot 1) and the frame, then speed and visual boost.
-        target_out_call(c, me, SLOT_POSITION, buf.wrapping_add(0x80))?;
-        let saved = read_chase(c, me, |a| lanes_of(a.position));
-        let tpos = rdq(c, buf.wrapping_add(0x80));
-        let boost_read = rdf(c, out.wrapping_add(INFO_BOOST));
-        wrq(c, out.wrapping_add(INFO_SAVED_POS), saved);
-        wrq(c, out.wrapping_add(INFO_TARGET_POS), tpos);
-        let boost_positive = FpuF32::ZERO.lt(boost_read);
-        wrq(c, out.wrapping_add(INFO_VELOCITY), p);
-        let speed = FpuF32(vlength(rdq(c, out.wrapping_add(INFO_VELOCITY))).0);
-        wrf(c, out.wrapping_add(INFO_TARGET_SPEED), speed);
-        let visual = if boost_positive {
-            (boost_read + FpuF32::ONE) * FpuF32(0x3f00_0000)
-        } else {
-            FpuF32::ZERO
-        };
-
-        // Mirror the three values into the algorithm, in the old read/write order.
-        let boost_out = rdf(c, out.wrapping_add(INFO_BOOST));
-        wrf(c, out.wrapping_add(INFO_VISUAL_BOOST), visual);
-        with_chase(c, me, |a| a.setup_boost = boost_out.0);
-        let visual_out = rdf(c, out.wrapping_add(INFO_VISUAL_BOOST));
-        with_chase(c, me, |a| a.setup_visual_boost = visual_out.0);
-        let flag = rd32(c, out.wrapping_add(INFO_HANDPLANT));
-        with_chase(c, me, |a| a.setup_target_handplanting = flag as i32);
-        Ok(flag)
-    })
+    // Mirror the three values into the algorithm, in the old read/write order.
+    let boost_out = rdf(c, out.wrapping_add(INFO_BOOST));
+    wrf(c, out.wrapping_add(INFO_VISUAL_BOOST), visual);
+    with_chase(c, me, |a| a.setup_boost = boost_out.0);
+    let visual_out = rdf(c, out.wrapping_add(INFO_VISUAL_BOOST));
+    with_chase(c, me, |a| a.setup_visual_boost = visual_out.0);
+    let flag = rd32(c, out.wrapping_add(INFO_HANDPLANT));
+    with_chase(c, me, |a| a.setup_target_handplanting = flag as i32);
+    Ok(flag)
 }
 
 // --- Default_3ChaseCameraAlgorithm_Update (0x176e10). ----------------------------------------
@@ -385,7 +377,8 @@ macro_rules! setf {
 /// local info block, then run the shared chase-camera passes with this camera's `.lit4` tuning
 /// constants and the fixed look-ahead, collision pull and low-speed-hold literals.
 pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xa0, |c, info| {
+    // The setup the passes hand each other by address: lent guest memory.
+    lend(c, CHASE_SETUP_SIZE, |c, info| -> R<()> {
         let f19 = lit(c, 0x6120);
         let f12 = lit(c, 0x611c);
         let f13 = lit(c, 0x6118);
@@ -551,78 +544,78 @@ fn alloc_action(c: &mut Cpu, size: u32, name: u32) -> R<u64> {
 /// with its default fields, let the type-specific reader fill it, store it in `*out` and return
 /// the bytes consumed. Unknown types read nothing and return the `get_uint` result whole.
 pub fn camera_trigger_read_action_2(c: &mut Cpu, reader: u32, out: u32) -> R<u64> {
-    framed(c, 0x70, |c, buf| {
-        gcall(c, READ_U32_2, [reader, buf])?;
+    // `get_uint` fills the type through a pointer: one lent word, read back once.
+    let (n_raw, ty) = lend(c, 0x10, |c, dst| -> R<(u64, i64)> {
+        gcall(c, READ_U32_2, [reader, dst])?;
         let n_raw = c.g[V0][0];
-        let ty = rd32(c, buf) as i32 as i64;
-        let n = n_raw as u32;
+        Ok((n_raw, rd32(c, dst) as i32 as i64))
+    })?;
+    let n = n_raw as u32;
+    let add = |bytes: u32| -> u64 { sx(n.wrapping_add(bytes)) };
 
-        let add = |bytes: u32| -> u64 { sx(n.wrapping_add(bytes)) };
-
-        match ty {
-            1 => {
-                let obj64 = alloc_action(c, ACTION_BOUNDED_SIZE, NAME_BOUNDED_ACTION)?;
-                let obj = obj64 as u32;
-                wr32(c, obj.wrapping_add(ACTION_VTABLE), VTABLE_BOUNDED_ACTION);
-                wr32(c, obj.wrapping_add(ACTION_TYPE), 1);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_C), 0x3f80_0000);
-                let gp_val = rd32(c, GP_BASE.wrapping_sub(0x643c));
-                wr32(c, obj.wrapping_add(ACTION_FIELD_14), gp_val);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_10), 0x43c8_0000);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_1C), 0x41c8_0000);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_18), 0x428c_0000);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_8), 0);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_24), 0);
-                copy_bytes(
-                    c,
-                    obj.wrapping_add(ACTION_FIELD_28),
-                    ACTION_BOUNDED_CONST,
-                    12,
-                );
-                wr32(c, obj.wrapping_add(ACTION_FIELD_20), 0);
-                let bytes = call_with_whole_a1(c, READ_ACTION_TYPE1, reader, obj64)?;
-                wr32(c, out, obj64 as u32);
-                Ok(add(bytes))
-            }
-            0 => {
-                let obj64 = alloc_action(c, ACTION_SWITCH_SIZE, NAME_SWITCH_ACTION)?;
-                let obj = obj64 as u32;
-                wr32(c, obj.wrapping_add(ACTION_VTABLE), VTABLE_SWITCH_ACTION);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_C), 0x3f80_0000);
-                wr32(c, obj.wrapping_add(ACTION_TYPE), 0);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_8), 0);
-                let bytes = call_with_whole_a1(c, READ_ACTION_TYPE0, reader, obj64)?;
-                wr32(c, out, obj64 as u32);
-                Ok(add(bytes))
-            }
-            2 => {
-                let obj64 = alloc_action(c, ACTION_SPLINE_SIZE, NAME_SPLINE_ACTION)?;
-                let obj = obj64 as u32;
-                let gp_val = rd32(c, GP_BASE.wrapping_sub(0x6438));
-                wr32(c, obj.wrapping_add(ACTION_VTABLE), VTABLE_SPLINE_ACTION);
-                wr32(c, obj.wrapping_add(ACTION_TYPE), 2);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_C), 0x3f80_0000);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_10), gp_val);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_18), 0x4080_0000);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_8), 0);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_14), 0);
-                wr32(c, obj.wrapping_add(ACTION_FIELD_1C), 0);
-                let bytes = call_with_whole_a1(c, READ_ACTION_TYPE2, reader, obj64)?;
-                wr32(c, out, obj64 as u32);
-                Ok(add(bytes))
-            }
-            3 => {
-                let obj64 = alloc_action(c, ACTION_NONE_SIZE, NAME_NONE_ACTION)?;
-                let obj = obj64 as u32;
-                wr32(c, obj.wrapping_add(ACTION_TYPE), 3);
-                wr32(c, obj.wrapping_add(ACTION_VTABLE), VTABLE_NONE_ACTION);
-                let bytes = call_with_whole_a1(c, READ_ACTION_TYPE3, reader, obj64)?;
-                wr32(c, out, obj64 as u32);
-                Ok(add(bytes))
-            }
-            _ => Ok(n_raw),
+    match ty {
+        1 => {
+            let obj64 = alloc_action(c, ACTION_BOUNDED_SIZE, NAME_BOUNDED_ACTION)?;
+            let obj = obj64 as u32;
+            wr32(c, obj.wrapping_add(ACTION_VTABLE), VTABLE_BOUNDED_ACTION);
+            wr32(c, obj.wrapping_add(ACTION_TYPE), 1);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_C), 0x3f80_0000);
+            let gp_val = rd32(c, GP_BASE.wrapping_sub(0x643c));
+            wr32(c, obj.wrapping_add(ACTION_FIELD_14), gp_val);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_10), 0x43c8_0000);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_1C), 0x41c8_0000);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_18), 0x428c_0000);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_8), 0);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_24), 0);
+            copy_bytes(
+                c,
+                obj.wrapping_add(ACTION_FIELD_28),
+                ACTION_BOUNDED_CONST,
+                12,
+            );
+            wr32(c, obj.wrapping_add(ACTION_FIELD_20), 0);
+            let bytes = call_with_whole_a1(c, READ_ACTION_TYPE1, reader, obj64)?;
+            wr32(c, out, obj64 as u32);
+            Ok(add(bytes))
         }
-    })
+        0 => {
+            let obj64 = alloc_action(c, ACTION_SWITCH_SIZE, NAME_SWITCH_ACTION)?;
+            let obj = obj64 as u32;
+            wr32(c, obj.wrapping_add(ACTION_VTABLE), VTABLE_SWITCH_ACTION);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_C), 0x3f80_0000);
+            wr32(c, obj.wrapping_add(ACTION_TYPE), 0);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_8), 0);
+            let bytes = call_with_whole_a1(c, READ_ACTION_TYPE0, reader, obj64)?;
+            wr32(c, out, obj64 as u32);
+            Ok(add(bytes))
+        }
+        2 => {
+            let obj64 = alloc_action(c, ACTION_SPLINE_SIZE, NAME_SPLINE_ACTION)?;
+            let obj = obj64 as u32;
+            let gp_val = rd32(c, GP_BASE.wrapping_sub(0x6438));
+            wr32(c, obj.wrapping_add(ACTION_VTABLE), VTABLE_SPLINE_ACTION);
+            wr32(c, obj.wrapping_add(ACTION_TYPE), 2);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_C), 0x3f80_0000);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_10), gp_val);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_18), 0x4080_0000);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_8), 0);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_14), 0);
+            wr32(c, obj.wrapping_add(ACTION_FIELD_1C), 0);
+            let bytes = call_with_whole_a1(c, READ_ACTION_TYPE2, reader, obj64)?;
+            wr32(c, out, obj64 as u32);
+            Ok(add(bytes))
+        }
+        3 => {
+            let obj64 = alloc_action(c, ACTION_NONE_SIZE, NAME_NONE_ACTION)?;
+            let obj = obj64 as u32;
+            wr32(c, obj.wrapping_add(ACTION_TYPE), 3);
+            wr32(c, obj.wrapping_add(ACTION_VTABLE), VTABLE_NONE_ACTION);
+            let bytes = call_with_whole_a1(c, READ_ACTION_TYPE3, reader, obj64)?;
+            wr32(c, out, obj64 as u32);
+            Ok(add(bytes))
+        }
+        _ => Ok(n_raw),
+    }
 }
 
 // --- Adapters. --------------------------------------------------------------------------------

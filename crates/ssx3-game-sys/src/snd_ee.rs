@@ -13,8 +13,8 @@
 //! The float argument registers `f12`/`f13` are set where the old bodies loaded a gain or level
 //! there (the mix callbacks take `f12`; the boundary oracle compares both registers at every
 //! call). The little stack buffers a callee reads through a pointer (the start parameters, the
-//! filter parameter pairs, the outputs array of `SND_EeMix`) are laid out below `sp` while the
-//! callee runs ([`with_stack`]).
+//! filter parameter pairs, the outputs array of `SND_EeMix`) are lent below `sp` while the
+//! callee runs (`scratch::lend`).
 //!
 //! `SND_EeThread` (0x3c19a8) was a never-ending loop around a semaphore wait; the thread is a
 //! job (`game/bx/loopjobs.rs: snd_job`) that waits for a count of IOP ticks in typed machine
@@ -30,6 +30,7 @@ use crate::snd_state::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -257,17 +258,6 @@ fn buses(c: &mut Cpu) -> i32 {
     rd8(c, MIXER + OUT_CHANNELS) as i32
 }
 
-/// Run `f` with a `size`-byte buffer on the guest stack (for a callee's pointer arguments);
-/// `sp` is restored.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    c.g[SP][0] = sx((saved as u32).wrapping_sub(size));
-    let buf = c.g[SP][0] as u32;
-    let r = f(c, buf);
-    c.g[SP][0] = saved;
-    r
-}
-
 fn is_zero(bits: u32) -> bool {
     FpuF32(bits).eq_s(FpuF32::ZERO)
 }
@@ -476,7 +466,7 @@ pub fn voice_start(c: &mut Cpu, p: VoiceStart) -> R<()> {
         let flag = rd8(c, RESAMPLE_MODE);
         let start_fn = rd32(c, start_slot);
         let node = rd32(c, ent + V_PUPS);
-        let result = with_stack(c, 0x30, |c, blk| {
+        let result = lend(c, 0x30, |c, blk| -> R<u32> {
             // `UNPACKINITPARAMS`: the arguments, the constant 1 (16-bit output), the voice, the
             // resampler mode and the result slot (the decoder's get-frame function).
             wr32(c, blk, p.a);
@@ -578,7 +568,7 @@ pub fn voice_set_highpass(c: &mut Cpu, voice: u32, cutoff: i32) -> R<()> {
         link_node(c, ent, ent + V_HIGHPASS)?;
     }
     let rate = output_rate(c);
-    with_stack(c, 0x10, |c, params| {
+    lend(c, 0x10, |c, params| {
         wr32(c, params, (cutoff as u32) << 8);
         wr32(c, params + 4, rate << 8);
         let node = rd32(c, ent + V_HIGHPASS);
@@ -615,7 +605,7 @@ pub fn voice_set_lowpass(c: &mut Cpu, voice: u32, cutoff: u32) -> R<()> {
         FpuF32(0x3f00_0000)
     };
     let cut = ((half + scaled).to_i32() as u32) << 7;
-    with_stack(c, 0x10, |c, params| {
+    lend(c, 0x10, |c, params| {
         wr32(c, params + 4, rate << 8);
         wr32(c, params, cut);
         wr32(c, params + 8, 0x100);
@@ -1000,7 +990,7 @@ pub fn mix_block(c: &mut Cpu, outs: u32, count: u32) -> R<()> {
 /// advances by the mixer's output step after each block.
 pub fn mix(c: &mut Cpu, outs: u32, len: i32) -> R<()> {
     let count = rd8(c, MIXER + OUT_CHANNELS);
-    with_stack(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         for i in 0..count {
             let p = rd32(c, outs.wrapping_add(4 * i));
             wr32(c, buf + 4 * i, p);
@@ -1708,7 +1698,7 @@ pub fn fx_build(c: &mut Cpu, rate: u32) -> R<()> {
     let table = gcall(c, SND_MEM_ALLOC, [(count as u32) << 2])?;
     wr32(c, FX_ENTRIES, table);
     if count > 0 {
-        with_stack(c, 0x10, |c, p| {
+        lend(c, 0x10, |c, p| -> R<()> {
             let mut rec = rd32(c, FX_REC_COPY);
             for i in 0..count as u32 {
                 rec = fx_build_node(c, rate, p, i, rec)?;

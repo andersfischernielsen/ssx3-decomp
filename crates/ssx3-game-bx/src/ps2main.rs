@@ -23,21 +23,20 @@
 //! `ssx_SystemInit`/`ssx_main`/`ssx_LoadExecPS2` are integer/pointer code only; their immediate
 //! float/doubleword constants are embedded from `.data`/`.lit4`.
 //!
-//! Accepted Rule 4 bridges (scratch frames below `sp`):
-//! - `Mat4_Adjoint`/`Mat4_Determinant`: a 0x10-byte frame only carries `Math_Det3x3`'s ninth
-//!   float argument at `sp + 0` (a fixed ABI argument, not a private local).
-//! - `ssx_SystemInit`: a 0x40-byte frame carries the 8-byte clock buffer at `frame + 0` written
-//!   by native `sceCdReadClock` (0x0040_2520, `ssx3-game-sys::cdvd`) and read back for the RNG
-//!   seed, and the 0x24-byte `sIoCfg_SysInit` settings block at `frame + 0x10` written by native
-//!   `EAFile_GetSettings` (0x003d_e928), patched by typed code and passed once to native
-//!   `EAFile_SetSettings` (0x003d_e9b8) (`ssx3-game-sys::eafile`). Frontier: `frame+0..frame+7`
-//!   and `frame+0x10..frame+0x33`.
+//! Guest memory lent to callees (`scratch::lend`, #408):
+//! - `Mat4_Adjoint`/`Mat4_Determinant`: `Math_Det3x3`'s ninth float argument at the callee's
+//!   `sp + 0` (a fixed ABI argument, not a private local).
+//! - `ssx_SystemInit`: the 8-byte clock buffer written by native `sceCdReadClock` (0x0040_2520,
+//!   `ssx3-game-sys::cdvd`) and read back once for the RNG seed, and the 0x24-byte
+//!   `sIoCfg_SysInit` settings block written by native `EAFile_GetSettings` (0x003d_e928),
+//!   patched by typed code and passed once to native `EAFile_SetSettings` (0x003d_e9b8), which
+//!   copies it (`ssx3-game-sys::eafile`).
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the accepted bridges above), stale argument registers for callees that ignore them, the VU0
-//! register/ACC/Q leftovers of `Quat_RotateTowards` (no known consumer reads them; the boundary
-//! oracle compares RAM and guest calls), and volatile FPU/FCC leftovers. Kernel services: none
-//! (all old callees are guest functions, now native owners in this crate or `ssx3-game-sys`).
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees that ignore them, the VU0 register/ACC/Q leftovers of
+//! `Quat_RotateTowards` (no known consumer reads them; the boundary oracle compares RAM and guest
+//! calls), and volatile FPU/FCC leftovers. Kernel services: none (all old callees are guest
+//! functions, now native owners in this crate or `ssx3-game-sys`).
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
@@ -45,6 +44,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -168,23 +168,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return and
-/// left lowered on an unwind, as the old prologue/epilogue pair did.
-pub(crate) fn with_frame<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
-) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -206,7 +189,7 @@ fn call_det3x3(c: &mut Cpu, args: [FpuF32; 9]) -> R<FpuF32> {
     for i in 0..8 {
         c.f[12 + i] = args[i].0;
     }
-    with_frame(c, 0x10, |c, frame| {
+    lend(c, 0x10, |c, frame| {
         c.sw(frame, args[8].0 as u64);
         call_ptr(c, MATH_DET3X3, JOB_RA)?;
         Ok(FpuF32(c.f[0]))
@@ -393,82 +376,83 @@ pub fn ssx_system_init(c: &mut Cpu) -> R<()> {
     }
     call_full(c, SCE_MC_INIT, [0; 8])?;
     call_full(c, SCE_PAD_INIT, [0; 8])?;
-    with_frame(c, 0x40, |c, frame| -> R<()> {
-        let clock = frame;
+    // `int clock[2]`, lent to `sceCdReadClock` and read back right after.
+    let (lo, hi) = lend(c, 0x10, |c, clock| {
         call_full(c, SCE_CD_READ_CLOCK, [sx(clock), 0, 0, 0, 0, 0, 0, 0])?;
-        let lo = rd32(c, clock);
-        let hi = rd32(c, clock.wrapping_add(4));
-        let seed = sx(lo ^ hi.wrapping_shl(3));
-        call_full(c, RAND_SEED_MAIN, [seed, 0, 0, 0, 0, 0, 0, 0])?;
-        call_full(c, THREAD_INIT, [0; 8])?;
-        let probe = call_full(c, MALLOC, [MALLOC_PROBE_SIZE as u64, 0, 0, 0, 0, 0, 0, 0])?;
-        let probe_low = probe as u32;
-        call_full(c, FREE, [probe, 0, 0, 0, 0, 0, 0, 0])?;
-        let heap = sx(
-            (probe_low.wrapping_add(MALLOC_HEAP_ALIGN) & !MALLOC_HEAP_ALIGN)
-                .wrapping_add(MALLOC_HEAP_SKEW),
-        );
-        let end = call_full(c, END_OF_HEAP, [0; 8])?;
-        let size = sx((end as u32).wrapping_sub(heap as u32));
-        call_full(c, MEM_INIT, [heap, size, 0, 0, 0, 0, 0, 0])?;
-        call_full(
-            c,
-            TIMER_SET_HBLANK_RATE,
-            [TIMER_HBLANK_RATE as u64, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        call_full(c, TIMER_INIT, [TIMER_INIT_ARG as u64, 0, 0, 0, 0, 0, 0, 0])?;
-        let cfg = frame.wrapping_add(0x10);
+        Ok((rd32(c, clock), rd32(c, clock.wrapping_add(4))))
+    })?;
+    let seed = sx(lo ^ hi.wrapping_shl(3));
+    call_full(c, RAND_SEED_MAIN, [seed, 0, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, THREAD_INIT, [0; 8])?;
+    let probe = call_full(c, MALLOC, [MALLOC_PROBE_SIZE as u64, 0, 0, 0, 0, 0, 0, 0])?;
+    let probe_low = probe as u32;
+    call_full(c, FREE, [probe, 0, 0, 0, 0, 0, 0, 0])?;
+    let heap = sx(
+        (probe_low.wrapping_add(MALLOC_HEAP_ALIGN) & !MALLOC_HEAP_ALIGN)
+            .wrapping_add(MALLOC_HEAP_SKEW),
+    );
+    let end = call_full(c, END_OF_HEAP, [0; 8])?;
+    let size = sx((end as u32).wrapping_sub(heap as u32));
+    call_full(c, MEM_INIT, [heap, size, 0, 0, 0, 0, 0, 0])?;
+    call_full(
+        c,
+        TIMER_SET_HBLANK_RATE,
+        [TIMER_HBLANK_RATE as u64, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    call_full(c, TIMER_INIT, [TIMER_INIT_ARG as u64, 0, 0, 0, 0, 0, 0, 0])?;
+    // `sIoCfg_SysInit cfg`, lent to `FILESYS_getopts` and `FILESYS_setopts` (which copies it).
+    lend(c, SETTINGS_SIZE, |c, cfg| {
         wr32(c, cfg, SETTINGS_SIZE);
         call_full(c, FILESYS_GETOPTS, [sx(cfg), 0, 0, 0, 0, 0, 0, 0])?;
         wr32(c, cfg.wrapping_add(SETTINGS_FN_A), FILESYS_FN_A_VALUE);
         wr32(c, cfg.wrapping_add(SETTINGS_FN_B), FILESYS_FN_B_VALUE);
         wr32(c, cfg.wrapping_add(SETTINGS_MODE), 2);
-        call_full(c, FILESYS_SETOPTS, [sx(cfg), 0, 0, 0, 0, 0, 0, 0])?;
-        call_full(
-            c,
-            FILESYS_INIT,
-            [
-                FILESYS_INIT_ARGS[0] as u64,
-                FILESYS_INIT_ARGS[1] as u64,
-                FILESYS_INIT_ARGS[2] as u64,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        call_full(
-            c,
-            ASYNCFILE_INIT,
-            [
-                ASYNCFILE_INIT_ARGS[0] as u64,
-                ASYNCFILE_INIT_ARGS[1] as u64,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        call_full(
-            c,
-            SYNCTASK_DEL,
-            [SYNCTASK_DEL_TASK as u64, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        call_full(
-            c,
-            SYNCTASK_ADD,
-            [SYNCTASK_ADD_TASK as u64, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        call_full(
-            c,
-            FILESYS_SETCURRENTPATH,
-            [CD_ROOT_PATH as u64, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        Ok(())
-    })
+        call_full(c, FILESYS_SETOPTS, [sx(cfg), 0, 0, 0, 0, 0, 0, 0])
+    })?;
+    call_full(
+        c,
+        FILESYS_INIT,
+        [
+            FILESYS_INIT_ARGS[0] as u64,
+            FILESYS_INIT_ARGS[1] as u64,
+            FILESYS_INIT_ARGS[2] as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    call_full(
+        c,
+        ASYNCFILE_INIT,
+        [
+            ASYNCFILE_INIT_ARGS[0] as u64,
+            ASYNCFILE_INIT_ARGS[1] as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    call_full(
+        c,
+        SYNCTASK_DEL,
+        [SYNCTASK_DEL_TASK as u64, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    call_full(
+        c,
+        SYNCTASK_ADD,
+        [SYNCTASK_ADD_TASK as u64, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    call_full(
+        c,
+        FILESYS_SETCURRENTPATH,
+        [CD_ROOT_PATH as u64, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
 }
 
 // --- ssx_main (0x0031af80). --------------------------------------------------------------------

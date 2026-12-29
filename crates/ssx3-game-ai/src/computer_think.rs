@@ -3,7 +3,7 @@
 use crate::abi::{arg64, ret};
 use crate::computer_2::computer_actor_rider_find_attack_side;
 use crate::guest::Addr;
-use crate::guest_calls::{R, answer, call, in_frame};
+use crate::guest_calls::{R, answer, call};
 use crate::ps2f::vu0_scratch::set_vf;
 use crate::ps2f::{Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -108,27 +108,25 @@ fn request_path_reset(c: &mut Cpu, ai: u64, control: u32) -> R<u64> {
 /// hitting back), then let the current behaviour steer.
 fn computer_actor_rider_think_cruise(c: &mut Cpu, ai: u64, control: u64) -> R<u64> {
     let (this, word) = (ai as u32, control as u32);
-    in_frame(c, 0x50, |c| {
-        request_path_reset(c, ai, word)?;
-        // `to_rail` (0xe20): cleared each think.
-        with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.to_rail = 0);
-        let attack = match computer_actor_rider_find_attack_side(c, this)? {
-            Some(false) => ATTACK_LEFT,
-            Some(true) => ATTACK_RIGHT,
-            None => match c.peek_at(&[this], |c| call(c, SHOULD_ATTACK_BACK, &[(A0, ai)]))? {
-                0 => 0,
-                _ => ATTACK_LEFT | ATTACK_RIGHT,
-            },
-        };
-        if attack != 0 {
-            c.lend_at(&[word], |c| {
-                let bits = c.lw(word) | attack;
-                c.sw(word, bits);
-            });
-        }
-        // The behaviour runs on the rider and reads the control word.
-        c.lend_at(&[this, word], |c| call_behaviour(c, this, control))
-    })
+    request_path_reset(c, ai, word)?;
+    // `to_rail` (0xe20): cleared each think.
+    with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.to_rail = 0);
+    let attack = match computer_actor_rider_find_attack_side(c, this)? {
+        Some(false) => ATTACK_LEFT,
+        Some(true) => ATTACK_RIGHT,
+        None => match c.peek_at(&[this], |c| call(c, SHOULD_ATTACK_BACK, &[(A0, ai)]))? {
+            0 => 0,
+            _ => ATTACK_LEFT | ATTACK_RIGHT,
+        },
+    };
+    if attack != 0 {
+        c.lend_at(&[word], |c| {
+            let bits = c.lw(word) | attack;
+            c.sw(word, bits);
+        });
+    }
+    // The behaviour runs on the rider and reads the control word.
+    c.lend_at(&[this, word], |c| call_behaviour(c, this, control))
 }
 
 /// A virtual behaviour takes its function, and a second delta, from vtable entry `index - 1`.
@@ -156,7 +154,7 @@ fn call_behaviour(c: &mut Cpu, ai: u32, control: u64) -> R<u64> {
 }
 
 fn computer_actor_rider_think_wipeout(c: &mut Cpu, ai: u64, control: u32) -> R<u64> {
-    in_frame(c, 0x20, |c| request_path_reset(c, ai, control))
+    request_path_reset(c, ai, control)
 }
 
 fn steer_target(c: &mut Cpu) {
@@ -255,7 +253,8 @@ mod tests {
             OWN_INDEX => seen[4] = c.g[A0][0],
             // The callee does not read the instance in a0.
             RIVAL_LEVEL => (seen[5], seen[6]) = (c.g[A1][0], c.g[A2][0]),
-            _ => (seen[3], seen[4]) = (c.g[SP][0], c.g[A0][0]),
+            // `sp` is not compared: the typed step keeps no frame.
+            _ => seen[4] = c.g[A0][0],
         }
         let behaviour = !search && !matches!(target, SHOULD_RESET_PATH | SHOULD_ATTACK_BACK);
         if behaviour {
@@ -358,13 +357,11 @@ mod tests {
             c.bus.write64(RESULT + 0x18, c.g[RA][0]);
         }
         c.bus.write64(RESULT, c.g[V0][0]);
-        if c.bus.read32(STOPPED_IN_SEARCH) == 0 {
-            c.bus.write64(RESULT + 8, c.g[SP][0]);
-        } else {
-            // The step's frame, and the one of the generated search.
-            let typed = TYPED_SIDE.with(|typed| typed.get());
-            let frames = if typed { 0x50 } else { 0x50 + 0xd0 };
-            assert_eq!(c.g[SP][0] as u32, c.bus.read32(ENTRY_SP) - frames);
+        // The typed steps keep no frame: they leave `sp` where they found it, also when a call
+        // unwinds. The old bodies' frames (and the generated search's) stay lowered after an
+        // unwind; that is not compared.
+        if TYPED_SIDE.with(|typed| typed.get()) || stop >= expected {
+            assert_eq!(c.g[SP][0] as u32, c.bus.read32(ENTRY_SP));
         }
     }
 
@@ -523,10 +520,12 @@ mod tests {
         let run = |seeds, stop| {
             fakes::boundary_mapped(
                 |c| {
+                    TYPED_SIDE.with(|typed| typed.set(false));
                     ssx3_ee::s00::f_0010b750__generated(c);
                     journal(c)
                 },
                 |c| {
+                    TYPED_SIDE.with(|typed| typed.set(true));
                     think_wipeout(c);
                     journal(c)
                 },

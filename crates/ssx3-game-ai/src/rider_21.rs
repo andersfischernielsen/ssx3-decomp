@@ -9,10 +9,10 @@
 //! arrays it keeps per slot) and the bolt database and profile stay in guest RAM at their layout,
 //! through the named offsets below. Every temporary the old bodies kept in registers or
 //! in their frames (the four "keep" marks of the stop pass, the event's position pointer, the
-//! sound ids) is a Rust value. What a register-level callee fills or reads through a pointer
-//! lives in a scratch frame below `sp` of the size the old frame gave it: `Rider_UpdateScriptSounds`
-//! two result words (the old frame had them at `sp+0x10` and `sp+0x14`), `Rider_LoadBoltModels` the
-//! 16-byte MDF archive and the 52-entry list (`sp+0` up to `sp+0xe0`, where the old frame saved `ra`).
+//! sound ids) is a Rust value. What a register-level callee fills or reads through a pointer is
+//! lent guest memory ([`ssx3_game_base::scratch::lend`]): `Rider_UpdateScriptSounds` the two
+//! result words of the sound lookup, `Rider_LoadBoltModels` the 16-byte MDF archive and the
+//! 52-entry list after it (0xe0 bytes).
 //!
 //! Floats: the only float is the event time compare of `Rider_UpdateScriptSounds` (`(float)node.frame
 //! == when`, `cvt.s.w` and `c.eq.s`), through [`FpuF32`]. `f12` (`when`) is left as it came in,
@@ -33,12 +33,13 @@ use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio_base};
 use ssx3_game_base::inseq_state::read_object_entry;
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -220,17 +221,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -390,7 +380,7 @@ pub fn rider_update_script_sounds(
             return Ok(());
         }
         let position = rider.wrapping_add(R_POSITION);
-        return framed(c, 0x20, |c, buf| {
+        return lend(c, 0x10, |c, buf| {
             // The two result words of the sound lookup: the game sound index and the type.
             let (index_out, type_out) = (buf, buf.wrapping_add(4));
             loop {
@@ -599,8 +589,8 @@ fn a_rider_get_equipped_bolts(c: &mut Cpu) {
 /// names, look the part up in the archive and add it as LOD `j` to the rider's anim model; close
 /// the archive.
 pub fn rider_load_bolt_models(c: &mut Cpu, rider: u32, mdf_data: u32) -> R<()> {
-    // The 16-byte archive and the 52-entry list below it, up to where the old frame saved `ra`.
-    framed(c, 0xe0, |c, buf| {
+    // The 16-byte archive and the 52-entry list after it.
+    lend(c, 0xe0, |c, buf| {
         let archive = buf;
         let list = buf.wrapping_add(0x10);
         gcall(c, MDF_CTOR, [archive])?;
@@ -656,6 +646,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
 
     /// The gate word of this module's fakes and its magic.

@@ -5,7 +5,7 @@
 //! the gp-relative `.sdata` literals stay in guest RAM at their real addresses and layouts, reached
 //! through the named offsets below. The part's `_vb$6cRider` word (`+0x0`) is read and written
 //! through `vbase`/`set_vbase` (the typed word once `RiderBase_ctor` adopted it). The constructor and destructor copy and delta-patch the two
-//! static vtable tables into a scratch frame of the old body's size (`0x1b0` / `0x130`) and publish
+//! static vtable tables into a lent frame of the old body's size (`0x1b0` / `0x130`) and publish
 //! its address into the owner's `+0x6e8`/`+0x6c0` fields on the in-charge-zero path. Calls into
 //! code that is still register-level stay whole-64-bit `call_full` calls by address (same-unit
 //! calls included), so the call logs match the generated bodies'; the parameter block is filled by
@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_particle_emitter};
 use ssx3_game_base::race::rider_handler::{read_board_spark_fx, with_board_spark_fx};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_render::graphicsman::{curve_a, curve_b, set_desc_time};
 
@@ -215,18 +216,6 @@ fn copy_chunk(c: &mut Cpu, src: u32, dst: u32) {
     }
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Write the three rider hook pointers on the virtual base (the stores land in the rider, never
 /// on the part's `_vb$6cRider` word, so it is read once).
 fn install_rider_hooks(c: &mut Cpu, this: u32) {
@@ -316,7 +305,9 @@ fn fill_params(c: &mut Cpu, this: u32, gp: u32) {
 /// run `cBoardSparkFX_Reset`, and return the whole incoming `self`.
 pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, CTOR_FRAME_SIZE, |c, frame| {
+    // The vtable copies' address is published in the rider and the vector goes to the flags call:
+    // the old frame, its size and offsets, stays guest memory.
+    lend(c, CTOR_FRAME_SIZE, |c, frame| {
         if in_charge != 0 {
             let rider = this.wrapping_add(RIDER_OFFSET);
             set_vbase(c, this.wrapping_add(FX_VBASE), rider);
@@ -468,7 +459,8 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
 /// bit 0 is set.
 pub fn board_spark_fx_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
     let this = this_full as u32;
-    with_frame(c, DTOR_FRAME_SIZE, |c, frame| {
+    // The vtable copies' address is published in the rider: the old frame stays guest memory.
+    lend(c, DTOR_FRAME_SIZE, |c, frame| {
         install_rider_hooks(c, this);
         if flags == 0 {
             copy_rider_tables(c, this, frame);

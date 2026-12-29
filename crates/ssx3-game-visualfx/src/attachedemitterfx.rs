@@ -32,6 +32,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneMatrix, MODEL_SKEL, skel_matrix};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{AttachedEmitterFx, read_attached_fx, read_rider, with_attached_fx};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -166,18 +167,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// A one-call stack buffer bridge: `bytes` below `sp` (16-byte aligned), restored afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = old;
-    }
-    result
 }
 
 /// `vf = v * scalar` as a VU multiply (all four lanes).
@@ -507,7 +496,8 @@ fn attached_emitter_fx_update_one(
 
     if !emit {
         let gp = gp32(c);
-        with_stack(c, 0x30, |c, base| -> R<()> {
+        // Real boundary: the spawn reads the position through `a1`.
+        lend(c, 0x10, |c, base| -> R<()> {
             c.bus.write128(base, pos.to_bits());
             c.f[12] = c.bus.read32(gp.wrapping_sub(GP_IDLE_STEP));
             let _ = gcall(c, DYNAMIC_EMITTER_SPAWN, [em, base])?;
@@ -536,7 +526,8 @@ fn attached_emitter_fx_update_one(
             emit_vel = vadd(emit_vel, turned);
         }
         let gp = gp32(c);
-        with_stack(c, 0x30, |c, base| -> R<()> {
+        // Real boundary: the spawn reads the position and the velocity through `a1` / `a2`.
+        lend(c, 0x20, |c, base| -> R<()> {
             c.bus.write128(base, pos.to_bits());
             c.bus.write128(base + 0x10, emit_vel.to_bits());
             c.f[12] = c.bus.read32(gp.wrapping_sub(GP_UPDATE_STEP));

@@ -37,7 +37,7 @@ fn fractal_1d(c: &mut Cpu, octaves: i64, x: FpuF32) -> Result<FpuF32, Unwound> {
 
 fn a_fractal_1d(c: &mut Cpu) {
     let (octaves, x) = (arg64(c, 0) as i64, FpuF32(c.f[12]));
-    enter(c, 0x50, |c| {
+    enter(c, |c| {
         c.f[0] = fractal_1d(c, octaves, x)?.0;
         Ok(())
     });

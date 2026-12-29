@@ -17,8 +17,8 @@
 //! named offsets below. Every counter, flag, vector and
 //! quaternion of the old body (it kept them in `s` registers and its frame) is a Rust value; the
 //! buffers a register-level callee reads or fills (the equipped-bolt list, the file size word, the
-//! pose matrix, the sine/cosine pair, the physics object's index and weight arrays) live in a
-//! scratch frame below `sp` (`framed`), as large as the old frame gave the callee.
+//! pose matrix, the sine/cosine pair, the physics object's index and weight arrays) are lent guest
+//! memory ([`ssx3_game_base::scratch::lend`]) for the calls that take them.
 //!
 //! Floats: the VU0 macro code (vector subtract and add, the quaternion product and the
 //! rotation) goes through [`VuF32`] in the old instruction order; the FPU code (the negated
@@ -45,6 +45,7 @@ use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{AirPredictor, Rider, RiderSphereTree, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::overlap_gather::overlap_list_gather_all_box;
 
 type R<T> = Result<T, Unwound>;
@@ -338,17 +339,6 @@ fn vrot(q: V4, v: V4) -> V4 {
     out
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); the callee's own frame lies below it and `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// `gcall` for a callee that answers a 64-bit value in `v0`.
 fn gcall64(c: &mut Cpu, f: u32, a: [u32; 4]) -> R<u64> {
     for (i, v) in a.iter().enumerate() {
@@ -448,8 +438,8 @@ fn load_alloc(c: &mut Cpu, rider: u32) -> R<()> {
 
 /// State 1: queue the equipped bolts' names and files on a fresh load list; state 2.
 fn load_queue(c: &mut Cpu, rider: u32) -> R<()> {
-    // The bolt list: the old frame gave `0x140` bytes.
-    framed(c, 0x140, |c, bolts| {
+    // The bolt list (at most 52 entries), lent.
+    lend(c, 0xd0, |c, bolts| {
         let n = gcall(c, GET_EQUIPPED_BOLTS, [rider, bolts])?;
         let skel = read_rider(c, rider, |x| x.anim_model);
         gcall(c, MODEL_SET_COUNT, [skel, n.wrapping_add(1), 1])?;
@@ -470,8 +460,8 @@ fn load_queue(c: &mut Cpu, rider: u32) -> R<()> {
 /// unpacked into its own allocation. A second pass starts the loads of entries with neither handle
 /// nor name, while fewer than ten are pending. State 3 once nothing is pending.
 fn load_poll(c: &mut Cpu, rider: u32) -> R<()> {
-    // The size word of `AsyncFile_Take` (`sp + 0x140` of the old frame, with room behind it).
-    framed(c, 0x20, |c, size_buf| {
+    // The size word of `AsyncFile_Take`, lent.
+    lend(c, 0x10, |c, size_buf| {
         let list = read_rider(c, rider, |x| x.load_list);
         let a = rd32(c, list.wrapping_add(LIST_COUNT_A));
         let b = rd32(c, list.wrapping_add(LIST_COUNT_B));
@@ -698,15 +688,9 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
     gcall(c, PLAY_ANIM, [anim, 5, 0])?;
     gcall(c, EVAL_POSE, [anim, 0])?;
 
-    // Scratch below `sp`: the pose matrix (0x40), the sine/cosine pair (8), the physics object's
-    // ten node indices (0x28) and ten weights (0x28).
-    framed(c, 0xb0, |c, buf| {
-        let mat = buf;
-        let sincos = buf.wrapping_add(0x40);
-        let indices = buf.wrapping_add(0x50);
-        let weights = buf.wrapping_add(0x80);
-
-        // The pose matrix: the identity pose data twice.
+    // The pose matrix (lent, 0x40 bytes) handed to both pose applications.
+    lend(c, 0x40, |c, mat| {
+        // The identity pose data twice.
         let q0 = rdq(c, POSE_DATA);
         let q1 = rdq(c, POSE_DATA.wrapping_add(0x10));
         wrq(c, mat, q0);
@@ -773,9 +757,10 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         });
         let gp = c.g[GP][0] as u32;
         c.f[12] = rd32(c, gp.wrapping_sub(LIT_ANGLE));
-        gcall(c, SIN_COS, [sincos, sincos.wrapping_add(4)])?;
-        let sin = rdf(c, sincos);
-        let cos = rdf(c, sincos.wrapping_add(4));
+        let (sin, cos) = lend(c, 0x10, |c, sincos| {
+            gcall(c, SIN_COS, [sincos, sincos.wrapping_add(4)])?;
+            Ok((rdf(c, sincos), rdf(c, sincos.wrapping_add(4))))
+        })?;
         let ax = rdf(c, ROOT_AXIS);
         let ay = rdf(c, ROOT_AXIS.wrapping_add(4));
         let az = rdf(c, ROOT_AXIS.wrapping_add(8));
@@ -789,36 +774,40 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         gcall(c, EVAL_POSE, [anim, 0])?;
         release_bones(c, skel);
         gcall(c, APPLY_POSE, [skel, mat])?;
+        Ok(())
+    })?;
 
-        // Conjugate rotations again, after the pose.
-        let nodes = [
-            (read_rider(c, rider, |x| x.bone_head) as u32),
-            rd32(c, rider.wrapping_add(R_NODE_8AC)),
-            (read_rider(c, rider, |x| x.bone_hips) as u32),
-        ];
-        for (k, node) in nodes.into_iter().enumerate() {
-            let b = bone(c, skel, node);
-            let q = conj_of_bone(&b);
-            wrq(c, rider.wrapping_add(R_CONJ_POSED[k]), q);
-        }
+    // Conjugate rotations again, after the pose.
+    let nodes = [
+        (read_rider(c, rider, |x| x.bone_head) as u32),
+        rd32(c, rider.wrapping_add(R_NODE_8AC)),
+        (read_rider(c, rider, |x| x.bone_hips) as u32),
+    ];
+    for (k, node) in nodes.into_iter().enumerate() {
+        let b = bone(c, skel, node);
+        let q = conj_of_bone(&b);
+        wrq(c, rider.wrapping_add(R_CONJ_POSED[k]), q);
+    }
 
-        // The part flags: the visibility of three groups of parts.
-        let flag_a = any_part(c, skel, &PARTS_A)?;
-        wr32(c, rider.wrapping_add(R_FLAG_A), flag_a as u32);
-        let flag_b = any_part(c, skel, &PARTS_B)?;
-        wr32(c, rider.wrapping_add(R_FLAG_B), flag_b as u32);
-        let flag_c = any_part(c, skel, &PARTS_C)?;
-        wr32(c, rider.wrapping_add(R_FLAG_C), flag_c as u32);
+    // The part flags: the visibility of three groups of parts.
+    let flag_a = any_part(c, skel, &PARTS_A)?;
+    wr32(c, rider.wrapping_add(R_FLAG_A), flag_a as u32);
+    let flag_b = any_part(c, skel, &PARTS_B)?;
+    wr32(c, rider.wrapping_add(R_FLAG_B), flag_b as u32);
+    let flag_c = any_part(c, skel, &PARTS_C)?;
+    wr32(c, rider.wrapping_add(R_FLAG_C), flag_c as u32);
 
-        // Bounds, the overlap list, the nearby lights.
-        gcall(c, UPDATE_BOUNDS, [rider, 0])?;
-        let (overlaps, min, max) =
-            read_rider(c, rider, |x| (x.overlap_list, x.bounds_min, x.bounds_max));
-        let corner = |v: [f32; 4]| [v[0], v[1], v[2]].map(FpuF32::from_f32);
-        overlap_list_gather_all_box(c, overlaps, corner(min), corner(max))?;
-        gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
+    // Bounds, the overlap list, the nearby lights.
+    gcall(c, UPDATE_BOUNDS, [rider, 0])?;
+    let (overlaps, min, max) =
+        read_rider(c, rider, |x| (x.overlap_list, x.bounds_min, x.bounds_max));
+    let corner = |v: [f32; 4]| [v[0], v[1], v[2]].map(FpuF32::from_f32);
+    overlap_list_gather_all_box(c, overlaps, corner(min), corner(max))?;
+    gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
 
-        // The physics object's nodes and weights.
+    // The physics object's ten node indices (`+0`) and ten weights (`+0x30`), lent.
+    lend(c, 0x60, |c, buf| {
+        let (indices, weights) = (buf, buf.wrapping_add(0x30));
         for (k, name) in PHYS_NAMES.into_iter().enumerate() {
             let v = gcall(c, FIND_NODE, [skel, 0, name])?;
             wr32(c, indices.wrapping_add(4 * k as u32), v);

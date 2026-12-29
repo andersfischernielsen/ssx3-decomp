@@ -6,13 +6,13 @@
 //! below does not set reach the callee as they came in, and `v0` holds what the original has in
 //! it at that point, so a callee that sets no result hands the same value on.
 //!
-//! Left out on purpose: cycle charges, the saved registers and the scratch registers. A callee
-//! that unwound ends the function with the stack still lowered.
+//! Left out on purpose: cycle charges, the old frames (they only saved registers) and the scratch
+//! registers.
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
@@ -35,19 +35,6 @@ const POOL_MAX: u64 = 0x200;
 /// The least alignment of a heap block.
 const HEAP_ALIGN: u64 = 0x10;
 
-const ALLOC_FRAME: u32 = 0x40;
-const FREE_FRAME: u32 = 0x10;
-
-/// Run `f` with `sp` lowered by the function's frame size. `sp` comes back when `f` returns; an
-/// unwind leaves it lowered.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    c.g[SP][0] = sx((stack as u32).wrapping_sub(size));
-    let v = f(c)?;
-    c.g[SP][0] = stack;
-    Ok(v)
-}
-
 /// Call `target` with the argument registers as they are; its whole `v0`.
 fn call(c: &mut Cpu, target: u32) -> R<u64> {
     call_ptr(c, target, JOB_RA)?;
@@ -61,45 +48,41 @@ fn call(c: &mut Cpu, target: u32) -> R<u64> {
 /// The callee gets the argument registers this does not set as they are, so they must still hold
 /// the four arguments: all of them for the pools, the offset for the heap.
 fn alloc_internal(c: &mut Cpu, size: u64, align: u64, flags: u64, offset: u64) -> R<u64> {
-    with_stack(c, ALLOC_FRAME, |c| {
-        let block = if offset == 0 && (1..=POOL_MAX).contains(&size) {
-            c.g[V0][0] = HEAP_ALIGN - 1;
-            call(c, MEM_POOL_ALLOC)?
+    let block = if offset == 0 && (1..=POOL_MAX).contains(&size) {
+        c.g[V0][0] = HEAP_ALIGN - 1;
+        call(c, MEM_POOL_ALLOC)?
+    } else {
+        c.g[A0][0] = MEM_HEAP;
+        c.g[A1][0] = align.max(HEAP_ALIGN);
+        c.g[A2][0] = size;
+        c.g[V0][0] = (align >= HEAP_ALIGN) as u64;
+        let allocate = if offset == 0 {
+            MEM_HEAP_MEMALIGN
         } else {
-            c.g[A0][0] = MEM_HEAP;
-            c.g[A1][0] = align.max(HEAP_ALIGN);
-            c.g[A2][0] = size;
-            c.g[V0][0] = (align >= HEAP_ALIGN) as u64;
-            let allocate = if offset == 0 {
-                MEM_HEAP_MEMALIGN
-            } else {
-                MEM_HEAP_MEMALIGN_OFFSET
-            };
-            call(c, allocate)?
+            MEM_HEAP_MEMALIGN_OFFSET
         };
-        // A new block: no typed object lives in it, and typed arrays in it learn their length
-        // here, whichever wrapper asked for it.
-        if block != 0 {
-            c.note_block(block as u32, size as u32);
-        }
-        if block != 0 && (flags as i64) < 0 {
-            c.g[A0][0] = block;
-            c.g[A1][0] = size;
-            call(c, EA_MEM_ZERO)?;
-        }
-        Ok(block)
-    })
+        call(c, allocate)?
+    };
+    // A new block: no typed object lives in it, and typed arrays in it learn their length
+    // here, whichever wrapper asked for it.
+    if block != 0 {
+        c.note_block(block as u32, size as u32);
+    }
+    if block != 0 && (flags as i64) < 0 {
+        c.g[A0][0] = block;
+        c.g[A1][0] = size;
+        call(c, EA_MEM_ZERO)?;
+    }
+    Ok(block)
 }
 
 /// `int MEM_Free(void* block)` (0x2523a8): free a block unless it is null. Returns 1.
 /// `a0` must still hold the block, which goes on in it.
 fn free(c: &mut Cpu, block: u64) -> R<u64> {
-    with_stack(c, FREE_FRAME, |c| {
-        if block != 0 {
-            call(c, EA_MEM_FREE)?;
-        }
-        Ok(1)
-    })
+    if block != 0 {
+        call(c, EA_MEM_FREE)?;
+    }
+    Ok(1)
 }
 
 /// Hand a result back to the caller; an unwind leaves the machine as it is.
@@ -159,10 +142,18 @@ mod tests {
         0x0102_0304_a5b6_c7d8,
     ];
 
-    /// Keep the whole `v0`, `sp` and `pc` a function ends with, returned or unwound.
+    /// `sp` and pointers into the frames below it as one token: the old bodies lower `sp` by
+    /// their frame (and leave it lowered when a callee unwinds), the typed ones keep no frame.
+    fn on_stack(v: u64) -> u64 {
+        let sp = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(sp - 0x4000..sp + 1))
+    }
+
+    /// Keep the whole `v0`, `sp` (as [`on_stack`] sees it) and `pc` a function ends with,
+    /// returned or unwound.
     fn keep(c: &mut Cpu, f: GuestFn) {
         f(c);
-        let ends = [c.g[V0][0], c.g[SP][0], c.pc as u64];
+        let ends = [c.g[V0][0], on_stack(c.g[SP][0]), c.pc as u64];
         for (i, v) in ends.into_iter().enumerate() {
             c.bus.write64(RESULT + 8 * i as u32, v);
         }
@@ -173,7 +164,8 @@ mod tests {
     fn answer(c: &mut Cpu, target: u32) {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
-        let registers = [V0, A0, A1, A2, A3, T0, T1, T2, T3, SP].map(|r| c.g[r][0]);
+        let mut registers = [V0, A0, A1, A2, A3, T0, T1, T2, T3, SP].map(|r| c.g[r][0]);
+        registers[9] = on_stack(registers[9]);
         let entry = [target as u64, c.pc as u64];
         for (i, v) in entry.into_iter().chain(registers).enumerate() {
             c.bus.write64(JOURNAL + 0x80 * n + 8 * i as u32, v);

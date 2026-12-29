@@ -1,8 +1,8 @@
-//! Calls from typed bodies to functions that take whole 64-bit registers, and the frame around them.
+//! Calls from typed bodies to functions that take whole 64-bit registers.
 
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 
 pub(crate) type R<T> = Result<T, Unwound>;
 
@@ -16,16 +16,6 @@ pub(crate) fn call(c: &mut Cpu, target: u32, registers: &[(usize, u64)]) -> R<u6
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with the guest stack lowered by `size`. An unwind leaves `sp` lowered, as compiled code
-/// does.
-pub(crate) fn in_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu) -> R<T>) -> R<T> {
-    let sp = c.g[SP][0];
-    c.g[SP][0] = sx((sp as u32).wrapping_sub(size));
-    let value = f(c)?;
-    c.g[SP][0] = sp;
-    Ok(value)
 }
 
 /// Run `body` and return its value to the caller as the whole `v0`. An unwind leaves everything as

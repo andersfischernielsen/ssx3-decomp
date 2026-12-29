@@ -16,7 +16,7 @@
 //!   inputs (`HUD_DrawSprite`, `HUD_DrawRect`, `Font_DrawText`, the time, panel, pip, hint, meter,
 //!   race-time and status draws), the BE library, `FE_FormatMoney`, `WScriptMan` and the virtual
 //!   calls. A vector they read through a pointer is written by typed code into scratch lent to
-//!   that one call ([`with_stack`]).
+//!   that one call (`scratch::lend`).
 //! - Producers whose output the old body read back from its frame are owned results: the element
 //!   getters and `HUD_AlignElemPos` (`hud_elements::*_value`), `Font_MeasureText`
 //!   (`measure_text_value`), `HUD_GetElemColorRotated` (`hud_get_elem_color_rotated_value`),
@@ -52,10 +52,11 @@ use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::read_hud;
 use ssx3_game_base::race::{Ai, GameModule, HudFx, read_hud_fx, read_metrix, read_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::view_count;
 use ssx3_game_sys::printf::sprintf_guest_format;
 
-pub use crate::festatesskip_2::{Rect, Wrapped, with_stack};
+pub use crate::festatesskip_2::{Rect, Wrapped};
 pub use ssx3_game_sys::printf::Arg;
 
 /// A call into register-level code that can unwind.
@@ -506,7 +507,7 @@ pub fn call_stack(
         go(c)
     } else {
         let bytes = (8 * stack.len() as u32 + 15) & !15;
-        with_stack(c, bytes, |c, out| {
+        lend(c, bytes, |c, out| {
             for (k, w) in stack.iter().enumerate() {
                 c.sd(out.wrapping_add(8 * k as u32), *w);
             }
@@ -540,7 +541,7 @@ pub fn sprintf_text(c: &mut Cpu, fmt: u32, args: &[Arg]) -> Vec<u8> {
 /// `bytes` and a NUL in scratch lent to `f` (a text a callee reads through a pointer).
 pub fn with_text<T>(c: &mut Cpu, bytes: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T>) -> Res<T> {
     let size = (bytes.len() as u32 + 16) & !15;
-    with_stack(c, size, |c, buffer| {
+    lend(c, size, |c, buffer| {
         for (i, b) in bytes.iter().enumerate() {
             c.sb(buffer.wrapping_add(i as u32), u64::from(*b));
         }
@@ -617,7 +618,7 @@ pub struct TextLerp {
 /// The owned `HUD_DrawTextLerp` (`festatesskip_2::hud_draw_text_lerp_rect`): its vectors are
 /// written into scratch lent to that one draw (it reads them through pointers).
 fn text_lerp(c: &mut Cpu, r: &HudRender, a: &TextLerp) -> Res<Rect> {
-    with_stack(c, 0x30, |c, buffer| {
+    lend(c, 0x30, |c, buffer| {
         let lend2 = |c: &mut Cpu, off: u32, v: Option<[FpuF32; 2]>| match v {
             Some(v) => {
                 lend_floats(c, buffer + off, &v);
@@ -717,7 +718,7 @@ pub fn draw_sprite(
     scale: [FpuF32; 2],
     colour: [FpuF32; 4],
 ) -> Res<()> {
-    with_stack(c, 0x40, |c, b| {
+    lend(c, 0x40, |c, b| {
         lend_floats(c, b, &pos);
         lend_floats(c, b + 0x10, &size);
         lend_floats(c, b + 0x20, &scale);
@@ -747,7 +748,7 @@ pub fn draw_rect(
     scale: [FpuF32; 2],
     colour: [FpuF32; 4],
 ) -> Res<()> {
-    with_stack(c, 0x40, |c, b| {
+    lend(c, 0x40, |c, b| {
         lend_floats(c, b, &pos);
         lend_floats(c, b + 0x10, &size);
         lend_floats(c, b + 0x20, &scale);

@@ -8,7 +8,8 @@
 //! them built in the destructor's frame (`0x48` and `0xb0` bytes, with the `this`-adjust
 //! halfword at `+8` of each copy shifted by `member - (vb - K)`). Register-level callees (the
 //! sub-object destructors and `Rider_dtor`) read the object through those pointers, so the
-//! copies are real guest-frame data: the frame is the old frame's size (`0x450`) with the
+//! copies are real guest data, lent for the whole destructor
+//! ([`ssx3_game_base::scratch::lend`]) in a block of the old frame's size (`0x450`) with the
 //! copies at the old offsets (stage 0 at `sp+0x200/0x250`, stage 1 at `sp+0x100/0x150`, the
 //! rest at `sp+0/0x50`). The fourteen stages are one table ([`Stage`]); the object's layout
 //! stays in guest RAM.
@@ -29,6 +30,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,7 +81,8 @@ const VA_SIZE: u32 = 0x48;
 const VB_SIZE: u32 = 0xb0;
 const SLOT_DELTA: u32 = 8;
 
-/// The old frame: `sp - 0x450`.
+/// The lent block of the copies (the old frame's size, so the dangling pointers the object
+/// keeps have their old values): `sp - 0x450`.
 const FRAME: u32 = 0x450;
 /// Frame offsets of the copies of stage 0 and 1 (stages 2.. use `0` and `0x50`).
 const F_STAGE0: u32 = 0x200;
@@ -221,16 +224,6 @@ fn build_copies(
     delta
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`; `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Player_dtor. ------------------------------------------------------------------------------
 
 /// `void Player_dtor(cPlayer* this, int flags)` (0x125eb8): rewire the virtual base's vtables
@@ -238,7 +231,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// eleven member destructors, walk the remaining stages (the wipeout state's destructor after
 /// stage 18), then destroy the virtual base (`flags & 2`) and delete the object (`flags & 1`).
 pub fn player_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    framed(c, FRAME, |c, fp| {
+    lend(c, FRAME, |c, fp| {
         let vb_at = this.wrapping_add(P_VBASE);
 
         // Stage 0.

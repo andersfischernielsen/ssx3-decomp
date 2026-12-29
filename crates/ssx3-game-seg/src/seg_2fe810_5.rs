@@ -6,10 +6,9 @@
 //! arrays stay in guest RAM at their real layouts, reached through the named offsets below.
 //! Calls into code that is still register-level (including the same-unit
 //! `libmpeg_SetupPredBlock`) go by address with whole 64-bit register lanes (`call_full`), so
-//! the call logs match the generated bodies'. `libmpeg_FormPredictions` lends its old `0xf0`-byte
-//! stack frame only for the four outgoing stack arguments of `libmpeg_SetupPredBlock` and its
-//! four-word `ref[2][2]` table. The macroblock's `PMV`/`mvfs`/`dmv` arrays are an owned
-//! [`MbVectors`] value (`lib_mpeg_form_predictions_value`; the guest-pointer entry reads them
+//! the call logs match the generated bodies'. `libmpeg_FormPredictions` lends guest memory only
+//! for the four outgoing stack arguments of each `libmpeg_SetupPredBlock` call (`lend`). The
+//! macroblock's `PMV`/`mvfs`/`dmv` arrays are an owned [`MbVectors`] value (`lib_mpeg_form_predictions_value`; the guest-pointer entry reads them
 //! and calls the core), and the dual-prime derivation is `dual_prime_value` (no output buffer).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, dead
@@ -23,6 +22,7 @@ use crate::seg_2fe810_7::dual_prime_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,8 +88,8 @@ const MSG_FORWARD_FIELD: u32 = 0x0049_7e38;
 const MSG_FORWARD_FRAME: u32 = 0x0049_7e58;
 const MSG_BACKWARD_FRAME: u32 = 0x0049_7e78;
 
-/// Old frame size of `libmpeg_FormPredictions` (outgoing stack arguments, `DMV`, `ref` table).
-const FORM_FRAME: u32 = 0xf0;
+/// Outgoing stack arguments of `libmpeg_SetupPredBlock` (`sp+0`, `+8`, `+0x10`, `+0x18`).
+const SETUP_ARGS: u32 = 0x20;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -101,17 +101,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restore `sp` on normal return (an
-/// unwinding callee leaves the frame open, as the old body's early return does).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
 }
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -338,8 +327,8 @@ fn a_lib_mpeg_setup_pred_block(c: &mut Cpu) {
 
 // --- libmpeg_FormPredictions (0x00404050). -----------------------------------------------------
 
-/// One `libmpeg_SetupPredBlock` call with its four stack arguments written into the current
-/// frame (`sp+0`, `sp+8`, `sp+0x10`, `sp+0x18`).
+/// One `libmpeg_SetupPredBlock` call with its four stack arguments in lent guest memory
+/// (the callee's `sp+0`, `sp+8`, `sp+0x10`, `sp+0x18`).
 #[allow(clippy::too_many_arguments)]
 fn call_setup_pred_block(
     c: &mut Cpu,
@@ -356,16 +345,17 @@ fn call_setup_pred_block(
     fld: u32,
     avg: u32,
 ) -> R<u64> {
-    let sp = c.g[SP][0] as u32;
-    c.sw(sp, dx as u64);
-    c.sw(sp.wrapping_add(8), dy as u64);
-    c.sw(sp.wrapping_add(0x10), fld as u64);
-    c.sw(sp.wrapping_add(0x18), avg as u64);
-    call_full(
-        c,
-        LIBMPEG_SETUP_PRED_BLOCK,
-        [dec, reference, a2, a3, t0, h, bx, by],
-    )
+    lend(c, SETUP_ARGS, |c, at| {
+        c.sw(at, dx as u64);
+        c.sw(at.wrapping_add(8), dy as u64);
+        c.sw(at.wrapping_add(0x10), fld as u64);
+        c.sw(at.wrapping_add(0x18), avg as u64);
+        call_full(
+            c,
+            LIBMPEG_SETUP_PRED_BLOCK,
+            [dec, reference, a2, a3, t0, h, bx, by],
+        )
+    })
 }
 
 fn call_errorf(c: &mut Cpu, dec: u64, msg: u32, mtype: u64) -> R<u64> {
@@ -422,361 +412,356 @@ pub fn lib_mpeg_form_predictions_value(
     mtype: u64,
     v: &MbVectors,
 ) -> R<u64> {
-    with_stack(c, FORM_FRAME, |c, _frame| {
-        let dec = dec_full as u32;
-        let cur0 = c.lw(dec.wrapping_add(DEC_SLOT_INDEX)) as u32;
-        let slot0 = cur0.wrapping_mul(DEC_SLOT_STRIDE);
-        c.sw(dec.wrapping_add(slot0).wrapping_add(SLOT_COUNT), 0);
-        let fwd = (mbtype & 8) != 0;
-        let mut sel: u32 = 1;
-        let mut avg: u32 = 0;
-        // The backward section stores 3 in v0 before testing its flag; every backward call
-        // overwrites it with its own result.
-        let mut final_v0: u64 = 3;
+    let dec = dec_full as u32;
+    let cur0 = c.lw(dec.wrapping_add(DEC_SLOT_INDEX)) as u32;
+    let slot0 = cur0.wrapping_mul(DEC_SLOT_STRIDE);
+    c.sw(dec.wrapping_add(slot0).wrapping_add(SLOT_COUNT), 0);
+    let fwd = (mbtype & 8) != 0;
+    let mut sel: u32 = 1;
+    let mut avg: u32 = 0;
+    // The backward section stores 3 in v0 before testing its flag; every backward call
+    // overwrites it with its own result.
+    let mut final_v0: u64 = 3;
 
-        if fwd || c.lw(dec.wrapping_add(DEC_STRUCT)) as u32 == 2 {
-            let mode = c.lw(dec.wrapping_add(DEC_FRAME_MODE)) as u32;
-            if mode == 3 {
-                if mtype == 2 || !fwd {
-                    let p0 = pm(v, 0);
-                    let p1 = pm(v, 1);
-                    let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
-                    let _ = call_setup_pred_block(
-                        c, dec_full, reference, 0, 0, 0, 16, bx_full, by_full, p0 as u32,
-                        p1 as u32, 0, 0,
-                    )?;
-                } else if mtype == 1 {
-                    let p1 = pm(v, 1);
-                    let p0 = pm(v, 0);
-                    let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
-                    let mv00 = fs(v, 0);
-                    let _ = call_setup_pred_block(
-                        c,
-                        dec_full,
-                        reference,
-                        mv00,
-                        0,
-                        0,
-                        8,
-                        bx_full,
-                        by_full,
-                        p0 as u32,
-                        asr(p1 as u32, 1),
-                        1,
-                        0,
-                    )?;
-                    let p11 = pm(v, 5);
-                    let p10 = pm(v, 4);
-                    let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
-                    let mv10 = fs(v, 2);
-                    let _ = call_setup_pred_block(
-                        c,
-                        dec_full,
-                        reference,
-                        mv10,
-                        1,
-                        0,
-                        8,
-                        bx_full,
-                        by_full,
-                        p10 as u32,
-                        asr(p11 as u32, 1),
-                        1,
-                        0,
-                    )?;
-                } else if mtype == 3 {
-                    let p1 = pm(v, 1);
-                    let p0 = pm(v, 0);
-                    let dp = dual_prime_value(
-                        c,
-                        dec,
-                        [v.dm_vector[0], v.dm_vector[1]],
-                        p0,
-                        sx(asr(p1 as u32, 1)),
-                    );
-                    let p1 = pm(v, 1);
-                    let p0 = pm(v, 0);
-                    let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
-                    let _ = call_setup_pred_block(
-                        c,
-                        dec_full,
-                        reference,
-                        0,
-                        0,
-                        0,
-                        8,
-                        bx_full,
-                        by_full,
-                        p0 as u32,
-                        asr(p1 as u32, 1),
-                        sel,
-                        0,
-                    )?;
-                    let dmv0 = dp.out[0];
-                    let dmv1 = dp.out[1];
-                    let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
-                    let _ = call_setup_pred_block(
-                        c, dec_full, reference, 1, 0, 0, 8, bx_full, by_full, dmv0, dmv1, sel, sel,
-                    )?;
-                    let p1 = pm(v, 1);
-                    let p0 = pm(v, 0);
-                    let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
-                    let _ = call_setup_pred_block(
-                        c,
-                        dec_full,
-                        reference,
-                        1,
-                        1,
-                        0,
-                        8,
-                        bx_full,
-                        by_full,
-                        p0 as u32,
-                        asr(p1 as u32, 1),
-                        sel,
-                        0,
-                    )?;
-                    let dmv20 = dp.out[2];
-                    let dmv21 = dp.out[3];
-                    let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
-                    let _ = call_setup_pred_block(
-                        c, dec_full, reference, 0, 1, 0, 8, bx_full, by_full, dmv20, dmv21, sel,
-                        sel,
-                    )?;
-                } else {
-                    let _ = call_errorf(c, dec_full, MSG_FORWARD_FIELD, mtype)?;
-                }
-                avg = 1;
-            } else {
-                let cur_b = (mode == 2) as u32;
-                let r00 = c.lw(dec.wrapping_add(DEC_REF_TABLE[0][0])) as u32;
-                let r01 = c.lw(dec.wrapping_add(DEC_REF_TABLE[0][1])) as u32;
-                let r10 = c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0])) as u32;
-                let r11 = c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1])) as u32;
-                let refs = [[r00, r01], [r10, r11]];
-                let structure = c.lw(dec.wrapping_add(DEC_STRUCT)) as u32;
-                sel = 0;
-                if structure == 2 {
-                    let flag = c.lw(dec.wrapping_add(DEC_FLAG_120)) as u32;
-                    if flag != 0 {
-                        let mv00 = fs(v, 0) as u32;
-                        sel = (cur_b != mv00) as u32;
-                    }
-                }
-                if mtype == 1 || !fwd {
-                    let which = fs(v, 0) as u32;
-                    let reference = refs[sel as usize][(which & 1) as usize];
-                    let p0 = pm(v, 0);
-                    let p1 = pm(v, 1);
-                    let _ = call_setup_pred_block(
-                        c,
-                        dec_full,
-                        sx(reference),
-                        0,
-                        0,
-                        0,
-                        16,
-                        bx_full,
-                        by_full,
-                        p0 as u32,
-                        p1 as u32,
-                        0,
-                        0,
-                    )?;
-                } else if mtype == 2 {
-                    let which = fs(v, 0) as u32;
-                    let reference = refs[sel as usize][(which & 1) as usize];
-                    let p1 = pm(v, 1);
-                    let p0 = pm(v, 0);
-                    let _ = call_setup_pred_block(
-                        c,
-                        dec_full,
-                        sx(reference),
-                        0,
-                        0,
-                        0,
-                        8,
-                        bx_full,
-                        by_full,
-                        p0 as u32,
-                        p1 as u32,
-                        0,
-                        0,
-                    )?;
-                    let structure2 = c.lw(dec.wrapping_add(DEC_STRUCT)) as u32;
-                    let mut flag = 0u32;
-                    if structure2 == 2 {
-                        flag = c.lw(dec.wrapping_add(DEC_FLAG_120)) as u32;
-                    }
-                    let mv10 = fs(v, 2) as u32;
-                    sel = if structure2 == 2 && flag != 0 && cur_b != mv10 {
-                        1
-                    } else {
-                        0
-                    };
-                    let reference = refs[sel as usize][(mv10 & 1) as usize];
-                    let p10 = pm(v, 4);
-                    let p11 = pm(v, 5);
-                    let _ = call_setup_pred_block(
-                        c,
-                        dec_full,
-                        sx(reference),
-                        0,
-                        0,
-                        8,
-                        8,
-                        bx_full,
-                        by_full,
-                        p10 as u32,
-                        p11 as u32,
-                        0,
-                        0,
-                    )?;
-                } else if mtype == 3 {
-                    sel = if c.lw(dec.wrapping_add(DEC_FLAG_120)) as u32 != 0 {
-                        1
-                    } else {
-                        0
-                    };
-                    let p0 = pm(v, 0);
-                    let p1 = pm(v, 1);
-                    let dp = dual_prime_value(c, dec, [v.dm_vector[0], v.dm_vector[1]], p0, p1);
-                    let p1 = pm(v, 1);
-                    let p0 = pm(v, 0);
-                    let reference = refs[0][(cur_b & 1) as usize];
-                    let _ = call_setup_pred_block(
-                        c,
-                        dec_full,
-                        sx(reference),
-                        0,
-                        0,
-                        0,
-                        16,
-                        bx_full,
-                        by_full,
-                        p0 as u32,
-                        p1 as u32,
-                        0,
-                        0,
-                    )?;
-                    let dmv0 = dp.out[0];
-                    let dmv1 = dp.out[1];
-                    let reference = refs[sel as usize][(1 - cur_b) as usize];
-                    let _ = call_setup_pred_block(
-                        c,
-                        dec_full,
-                        sx(reference),
-                        0,
-                        0,
-                        0,
-                        16,
-                        bx_full,
-                        by_full,
-                        dmv0,
-                        dmv1,
-                        0,
-                        1,
-                    )?;
-                } else {
-                    let _ = call_errorf(c, dec_full, MSG_FORWARD_FRAME, mtype)?;
-                }
-                avg = 1;
-            }
-        }
-
-        if (mbtype & 4) != 0 {
-            let mode = c.lw(dec.wrapping_add(DEC_FRAME_MODE)) as u32;
-            if mode == 3 {
-                sel = 1;
-                if mtype == 2 {
-                    let p1 = pm(v, 3);
-                    let p0 = pm(v, 2);
-                    let reference = c.lw(dec.wrapping_add(DEC_REF_BACKWARD));
-                    final_v0 = call_setup_pred_block(
-                        c, dec_full, reference, 0, 0, 0, 16, bx_full, by_full, p0 as u32,
-                        p1 as u32, 0, avg,
-                    )?;
-                } else {
-                    let p1 = pm(v, 3);
-                    let p0 = pm(v, 2);
-                    let reference = c.lw(dec.wrapping_add(DEC_REF_BACKWARD));
-                    let mv01 = fs(v, 1);
-                    call_setup_pred_block(
-                        c,
-                        dec_full,
-                        reference,
-                        mv01,
-                        0,
-                        0,
-                        8,
-                        bx_full,
-                        by_full,
-                        p0 as u32,
-                        asr(p1 as u32, 1),
-                        sel,
-                        avg,
-                    )?;
-                    let p11 = pm(v, 7);
-                    let p10 = pm(v, 6);
-                    let mv11 = fs(v, 3);
-                    let reference = c.lw(dec.wrapping_add(DEC_REF_BACKWARD));
-                    final_v0 = call_setup_pred_block(
-                        c,
-                        dec_full,
-                        reference,
-                        mv11,
-                        1,
-                        0,
-                        8,
-                        bx_full,
-                        by_full,
-                        p10 as u32,
-                        asr(p11 as u32, 1),
-                        sel,
-                        avg,
-                    )?;
-                }
+    if fwd || c.lw(dec.wrapping_add(DEC_STRUCT)) as u32 == 2 {
+        let mode = c.lw(dec.wrapping_add(DEC_FRAME_MODE)) as u32;
+        if mode == 3 {
+            if mtype == 2 || !fwd {
+                let p0 = pm(v, 0);
+                let p1 = pm(v, 1);
+                let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
+                let _ = call_setup_pred_block(
+                    c, dec_full, reference, 0, 0, 0, 16, bx_full, by_full, p0 as u32, p1 as u32, 0,
+                    0,
+                )?;
             } else if mtype == 1 {
-                let reference = if fs(v, 1) != 0 {
-                    c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1]))
+                let p1 = pm(v, 1);
+                let p0 = pm(v, 0);
+                let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
+                let mv00 = fs(v, 0);
+                let _ = call_setup_pred_block(
+                    c,
+                    dec_full,
+                    reference,
+                    mv00,
+                    0,
+                    0,
+                    8,
+                    bx_full,
+                    by_full,
+                    p0 as u32,
+                    asr(p1 as u32, 1),
+                    1,
+                    0,
+                )?;
+                let p11 = pm(v, 5);
+                let p10 = pm(v, 4);
+                let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
+                let mv10 = fs(v, 2);
+                let _ = call_setup_pred_block(
+                    c,
+                    dec_full,
+                    reference,
+                    mv10,
+                    1,
+                    0,
+                    8,
+                    bx_full,
+                    by_full,
+                    p10 as u32,
+                    asr(p11 as u32, 1),
+                    1,
+                    0,
+                )?;
+            } else if mtype == 3 {
+                let p1 = pm(v, 1);
+                let p0 = pm(v, 0);
+                let dp = dual_prime_value(
+                    c,
+                    dec,
+                    [v.dm_vector[0], v.dm_vector[1]],
+                    p0,
+                    sx(asr(p1 as u32, 1)),
+                );
+                let p1 = pm(v, 1);
+                let p0 = pm(v, 0);
+                let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
+                let _ = call_setup_pred_block(
+                    c,
+                    dec_full,
+                    reference,
+                    0,
+                    0,
+                    0,
+                    8,
+                    bx_full,
+                    by_full,
+                    p0 as u32,
+                    asr(p1 as u32, 1),
+                    sel,
+                    0,
+                )?;
+                let dmv0 = dp.out[0];
+                let dmv1 = dp.out[1];
+                let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
+                let _ = call_setup_pred_block(
+                    c, dec_full, reference, 1, 0, 0, 8, bx_full, by_full, dmv0, dmv1, sel, sel,
+                )?;
+                let p1 = pm(v, 1);
+                let p0 = pm(v, 0);
+                let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
+                let _ = call_setup_pred_block(
+                    c,
+                    dec_full,
+                    reference,
+                    1,
+                    1,
+                    0,
+                    8,
+                    bx_full,
+                    by_full,
+                    p0 as u32,
+                    asr(p1 as u32, 1),
+                    sel,
+                    0,
+                )?;
+                let dmv20 = dp.out[2];
+                let dmv21 = dp.out[3];
+                let reference = c.lw(dec.wrapping_add(DEC_REF_FORWARD));
+                let _ = call_setup_pred_block(
+                    c, dec_full, reference, 0, 1, 0, 8, bx_full, by_full, dmv20, dmv21, sel, sel,
+                )?;
+            } else {
+                let _ = call_errorf(c, dec_full, MSG_FORWARD_FIELD, mtype)?;
+            }
+            avg = 1;
+        } else {
+            let cur_b = (mode == 2) as u32;
+            let r00 = c.lw(dec.wrapping_add(DEC_REF_TABLE[0][0])) as u32;
+            let r01 = c.lw(dec.wrapping_add(DEC_REF_TABLE[0][1])) as u32;
+            let r10 = c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0])) as u32;
+            let r11 = c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1])) as u32;
+            let refs = [[r00, r01], [r10, r11]];
+            let structure = c.lw(dec.wrapping_add(DEC_STRUCT)) as u32;
+            sel = 0;
+            if structure == 2 {
+                let flag = c.lw(dec.wrapping_add(DEC_FLAG_120)) as u32;
+                if flag != 0 {
+                    let mv00 = fs(v, 0) as u32;
+                    sel = (cur_b != mv00) as u32;
+                }
+            }
+            if mtype == 1 || !fwd {
+                let which = fs(v, 0) as u32;
+                let reference = refs[sel as usize][(which & 1) as usize];
+                let p0 = pm(v, 0);
+                let p1 = pm(v, 1);
+                let _ = call_setup_pred_block(
+                    c,
+                    dec_full,
+                    sx(reference),
+                    0,
+                    0,
+                    0,
+                    16,
+                    bx_full,
+                    by_full,
+                    p0 as u32,
+                    p1 as u32,
+                    0,
+                    0,
+                )?;
+            } else if mtype == 2 {
+                let which = fs(v, 0) as u32;
+                let reference = refs[sel as usize][(which & 1) as usize];
+                let p1 = pm(v, 1);
+                let p0 = pm(v, 0);
+                let _ = call_setup_pred_block(
+                    c,
+                    dec_full,
+                    sx(reference),
+                    0,
+                    0,
+                    0,
+                    8,
+                    bx_full,
+                    by_full,
+                    p0 as u32,
+                    p1 as u32,
+                    0,
+                    0,
+                )?;
+                let structure2 = c.lw(dec.wrapping_add(DEC_STRUCT)) as u32;
+                let mut flag = 0u32;
+                if structure2 == 2 {
+                    flag = c.lw(dec.wrapping_add(DEC_FLAG_120)) as u32;
+                }
+                let mv10 = fs(v, 2) as u32;
+                sel = if structure2 == 2 && flag != 0 && cur_b != mv10 {
+                    1
                 } else {
-                    c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0]))
+                    0
                 };
+                let reference = refs[sel as usize][(mv10 & 1) as usize];
+                let p10 = pm(v, 4);
+                let p11 = pm(v, 5);
+                let _ = call_setup_pred_block(
+                    c,
+                    dec_full,
+                    sx(reference),
+                    0,
+                    0,
+                    8,
+                    8,
+                    bx_full,
+                    by_full,
+                    p10 as u32,
+                    p11 as u32,
+                    0,
+                    0,
+                )?;
+            } else if mtype == 3 {
+                sel = if c.lw(dec.wrapping_add(DEC_FLAG_120)) as u32 != 0 {
+                    1
+                } else {
+                    0
+                };
+                let p0 = pm(v, 0);
+                let p1 = pm(v, 1);
+                let dp = dual_prime_value(c, dec, [v.dm_vector[0], v.dm_vector[1]], p0, p1);
+                let p1 = pm(v, 1);
+                let p0 = pm(v, 0);
+                let reference = refs[0][(cur_b & 1) as usize];
+                let _ = call_setup_pred_block(
+                    c,
+                    dec_full,
+                    sx(reference),
+                    0,
+                    0,
+                    0,
+                    16,
+                    bx_full,
+                    by_full,
+                    p0 as u32,
+                    p1 as u32,
+                    0,
+                    0,
+                )?;
+                let dmv0 = dp.out[0];
+                let dmv1 = dp.out[1];
+                let reference = refs[sel as usize][(1 - cur_b) as usize];
+                let _ = call_setup_pred_block(
+                    c,
+                    dec_full,
+                    sx(reference),
+                    0,
+                    0,
+                    0,
+                    16,
+                    bx_full,
+                    by_full,
+                    dmv0,
+                    dmv1,
+                    0,
+                    1,
+                )?;
+            } else {
+                let _ = call_errorf(c, dec_full, MSG_FORWARD_FRAME, mtype)?;
+            }
+            avg = 1;
+        }
+    }
+
+    if (mbtype & 4) != 0 {
+        let mode = c.lw(dec.wrapping_add(DEC_FRAME_MODE)) as u32;
+        if mode == 3 {
+            sel = 1;
+            if mtype == 2 {
                 let p1 = pm(v, 3);
                 let p0 = pm(v, 2);
+                let reference = c.lw(dec.wrapping_add(DEC_REF_BACKWARD));
                 final_v0 = call_setup_pred_block(
                     c, dec_full, reference, 0, 0, 0, 16, bx_full, by_full, p0 as u32, p1 as u32, 0,
                     avg,
                 )?;
-            } else if mtype == 2 {
-                let reference = if fs(v, 1) != 0 {
-                    c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1]))
-                } else {
-                    c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0]))
-                };
-                let p0 = pm(v, 2);
+            } else {
                 let p1 = pm(v, 3);
+                let p0 = pm(v, 2);
+                let reference = c.lw(dec.wrapping_add(DEC_REF_BACKWARD));
+                let mv01 = fs(v, 1);
                 call_setup_pred_block(
-                    c, dec_full, reference, 0, 0, 0, 8, bx_full, by_full, p0 as u32, p1 as u32, 0,
+                    c,
+                    dec_full,
+                    reference,
+                    mv01,
+                    0,
+                    0,
+                    8,
+                    bx_full,
+                    by_full,
+                    p0 as u32,
+                    asr(p1 as u32, 1),
+                    sel,
                     avg,
                 )?;
-                let reference = if fs(v, 3) != 0 {
-                    c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1]))
-                } else {
-                    c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0]))
-                };
                 let p11 = pm(v, 7);
                 let p10 = pm(v, 6);
+                let mv11 = fs(v, 3);
+                let reference = c.lw(dec.wrapping_add(DEC_REF_BACKWARD));
                 final_v0 = call_setup_pred_block(
-                    c, dec_full, reference, 0, 0, 8, 8, bx_full, by_full, p10 as u32, p11 as u32,
-                    0, avg,
+                    c,
+                    dec_full,
+                    reference,
+                    mv11,
+                    1,
+                    0,
+                    8,
+                    bx_full,
+                    by_full,
+                    p10 as u32,
+                    asr(p11 as u32, 1),
+                    sel,
+                    avg,
                 )?;
-            } else {
-                final_v0 = call_errorf(c, dec_full, MSG_BACKWARD_FRAME, mtype)?;
             }
+        } else if mtype == 1 {
+            let reference = if fs(v, 1) != 0 {
+                c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1]))
+            } else {
+                c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0]))
+            };
+            let p1 = pm(v, 3);
+            let p0 = pm(v, 2);
+            final_v0 = call_setup_pred_block(
+                c, dec_full, reference, 0, 0, 0, 16, bx_full, by_full, p0 as u32, p1 as u32, 0, avg,
+            )?;
+        } else if mtype == 2 {
+            let reference = if fs(v, 1) != 0 {
+                c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1]))
+            } else {
+                c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0]))
+            };
+            let p0 = pm(v, 2);
+            let p1 = pm(v, 3);
+            call_setup_pred_block(
+                c, dec_full, reference, 0, 0, 0, 8, bx_full, by_full, p0 as u32, p1 as u32, 0, avg,
+            )?;
+            let reference = if fs(v, 3) != 0 {
+                c.lw(dec.wrapping_add(DEC_REF_TABLE[1][1]))
+            } else {
+                c.lw(dec.wrapping_add(DEC_REF_TABLE[1][0]))
+            };
+            let p11 = pm(v, 7);
+            let p10 = pm(v, 6);
+            final_v0 = call_setup_pred_block(
+                c, dec_full, reference, 0, 0, 8, 8, bx_full, by_full, p10 as u32, p11 as u32, 0,
+                avg,
+            )?;
+        } else {
+            final_v0 = call_errorf(c, dec_full, MSG_BACKWARD_FRAME, mtype)?;
         }
-        Ok(final_v0)
-    })
+    }
+    Ok(final_v0)
 }
 
 /// `libmpeg_FormPredictions` over the guest's pointers: reads the three arrays, runs the owned

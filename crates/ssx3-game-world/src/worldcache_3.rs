@@ -10,10 +10,10 @@
 //! register-level stay `gcall`/`call_full` calls by address (same-unit calls included), so the call
 //! logs match the generated twins'.
 //!
-//! `SectionAllocator_Alloc` (0x003a7878) is dispatcher-shaped at its two loop back edges
-//! (`0x003a792c` take and `0x003a7978` scan): it keeps the old `0x40`-byte resumable frame
-//! (callee-saved registers and `ra`) and the compatibility loop state in registers only for
-//! those resume points; every other local is a Rust value. All other functions use no guest
+//! `SectionAllocator_Alloc` (0x003a7878) is a plain Rust loop: an event due at its two old
+//! back edges (`0x003a792c` take and `0x003a7978` scan) is delivered in place, so nothing
+//! resumes at those heads (the adapter takes only the entry and hands other PCs to
+//! `jump_out`). The caller's `s0..s2` and `ra` are kept in Rust; no function here uses a guest
 //! frame.
 //!
 //! `cWorldCache_Load` (0x003a7fc0) is native: the three `cBXString` temporaries of its file name
@@ -23,8 +23,7 @@
 //!
 //! Floats: `cWorldCache_ctor`'s `cvt.s.w`/`mul.s`/`cvt.w.s` sequence uses [`FpuF32`];
 //! `cWorldCache_EvictLowestPriorityHull` compares priorities with [`FpuF32`]'s `c.lt.s` order.
-//! Not reproduced on purpose: cycle charges, guest stack frames (outside `SectionAllocator_Alloc`'s
-//! resumable frame), stale argument registers for callees that ignore them, register leftovers,
+//! Not reproduced on purpose: cycle charges, guest stack frames, stale argument registers for callees that ignore them, register leftovers,
 //! and event-delivery timing in the 60 Hz boundary fixtures (native code charges no cycles, so
 //! the fixtures never make an event due; the loop back-edge checks remain at the old heads).
 //! Kernel services: none.
@@ -32,7 +31,7 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
-use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::worldview::{set_streamer_section_priority, set_streamer_section_state};
@@ -137,7 +136,6 @@ const SECTION_ALLOC_ENTRY: u32 = 0x003a_7878;
 const SECTION_ALLOC_TAKE: u32 = 0x003a_792c;
 const SECTION_ALLOC_SCAN: u32 = 0x003a_7978;
 const SECTION_ALLOC_END: u32 = 0x003a_7a20;
-const SECTION_ALLOC_FRAME: u32 = 0x40;
 /// Where the pool's `AllocBlock` returns to: for an allocator without a block, and for a request
 /// no block has room for. Plugins read them (`docs/plugins.md`).
 const SECTION_ALLOC_FIRST_BLOCK: u32 = 0x003a_78a8;
@@ -316,25 +314,27 @@ fn alloc_new_tail(c: &mut Cpu, this: u32, size: u32) -> R<u32> {
     Ok(read_block(c, cur).data)
 }
 
-fn open_alloc_frame(c: &mut Cpu) -> u32 {
-    let frame = (c.g[SP][0] as u32).wrapping_sub(SECTION_ALLOC_FRAME);
-    c.g[SP][0] = sx(frame);
-    let ra = c.g[RA][0];
-    c.sq(S0, frame.wrapping_add(0x30));
-    c.sq(S1, frame.wrapping_add(0x20));
-    c.sq(S2, frame.wrapping_add(0x10));
-    c.sd(frame, ra);
-    frame
+/// The caller's callee-saved registers and `ra`, kept in Rust across the body: the body sets
+/// `s0..s2` (the pool hook reads the request size in `s1`) and its calls change `ra`.
+struct CallerRegs {
+    s: [[u64; 2]; 3],
+    ra: u64,
 }
 
-fn finish_alloc_frame(c: &mut Cpu, frame: u32) {
-    c.lq(S0, frame.wrapping_add(0x30));
-    c.lq(S1, frame.wrapping_add(0x20));
-    c.lq(S2, frame.wrapping_add(0x10));
-    let ra = c.ld(frame);
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(SECTION_ALLOC_FRAME));
-    c.pc = ra as u32;
+fn save_caller_regs(c: &Cpu) -> CallerRegs {
+    CallerRegs {
+        s: [c.g[S0], c.g[S1], c.g[S2]],
+        ra: c.g[RA][0],
+    }
+}
+
+/// The old epilogue: the callee-saved registers and `ra` back, and return to the caller.
+fn restore_caller_regs(c: &mut Cpu, saved: CallerRegs) {
+    for (r, v) in [S0, S1, S2].into_iter().zip(saved.s) {
+        c.g[r] = v;
+    }
+    c.g[RA][0] = saved.ra;
+    c.pc = saved.ra as u32;
 }
 
 /// TAKE stage (`0x003a792c`): commit the found block's used word and return its data pointer.
@@ -348,180 +348,89 @@ fn alloc_take(c: &mut Cpu, this: u32, block: u32, used: u32, pad: u32, plus_size
 
 /// SCAN loop from `0x003a7978`: walk the block list from the current block (skipping the block
 /// the entry fit already tried and failed on), taking the first fit or appending a new block.
-fn alloc_scan_loop(
-    c: &mut Cpu,
-    this_full: u64,
-    size_full: u64,
-    flags_full: u64,
-    align: u32,
-    first: u32,
-) -> R<u64> {
-    let this = this_full as u32;
-    let size = size_full as u32;
+fn alloc_scan_loop(c: &mut Cpu, this: u32, size: u32, align: u32, first: u32) -> R<u32> {
     loop {
-        let cur64 = sx(read_allocator(c, this, |a| a.current));
-        c.g[A3][0] = cur64;
-        c.g[T2][0] = cur64;
-        let block = cur64 as u32;
-        if c.g[A3][0] != sx(first) {
-            let used64 = sx(read_block(c, block).used);
-            c.g[T0][0] = used64;
-            c.g[T1][0] = 0;
-            let (fits, pad, plus_size) = alloc_fits(c, block, used64 as u32, align, size);
-            c.g[T1][0] = sx(pad);
-            c.g[V1][0] = sx(plus_size);
-            c.g[V0][0] = fits as u64;
+        let block = read_allocator(c, this, |a| a.current);
+        if block != first {
+            let used = read_block(c, block).used;
+            let (fits, pad, plus_size) = alloc_fits(c, block, used, align, size);
             if fits {
                 if event_due(c) {
-                    c.g[S0][0] = this_full;
-                    c.g[S1][0] = size_full;
-                    c.g[S2][0] = flags_full;
-                    c.g[A2][0] = sx(align);
-                    c.g[A3][0] = sx(block);
-                    c.g[T0][0] = used64;
-                    c.g[T1][0] = sx(pad);
-                    c.g[V1][0] = sx(plus_size);
-                    c.g[T4][0] = 0;
-                    if back_edge_unwinds(c, SECTION_ALLOC_TAKE) {
-                        return Err(Unwound);
-                    }
+                    deliver_event_here(c, SECTION_ALLOC_TAKE);
                 }
-                let ptr = alloc_take(c, this, block, used64 as u32, pad, plus_size);
-                return Ok(sx(ptr));
+                return Ok(alloc_take(c, this, block, used, pad, plus_size));
             }
         }
         let next = read_block(c, block).next;
         with_allocator(c, this, |a| a.current = next);
         if next == 0 {
-            let ptr = alloc_new_tail(c, this, size)?;
-            return Ok(sx(ptr));
+            return alloc_new_tail(c, this, size);
         }
         if event_due(c) {
-            c.g[S0][0] = this_full;
-            c.g[S1][0] = size_full;
-            c.g[S2][0] = flags_full;
-            c.g[T3][0] = sx(first);
-            c.g[A2][0] = sx(align);
-            c.g[T4][0] = 0;
-            if back_edge_unwinds(c, SECTION_ALLOC_SCAN) {
-                return Err(Unwound);
-            }
+            deliver_event_here(c, SECTION_ALLOC_SCAN);
         }
     }
 }
 
 /// `void* SectionAllocator_Alloc(SectionAllocator* this, int size, u32 flags)` (0x003a7878):
 /// `size` bytes aligned to `4 << (flags >> 24 & 15)`, from the current block, else the first
-/// other block with room, else a new block (unaligned at its start). Resumable at its two loop
-/// back edges (`0x003a792c` take, `0x003a7978` scan), keeping the old `0x40`-byte frame for the
-/// callee-saved registers and `ra` across a back-edge event unwind.
+/// other block with room, else a new block (unaligned at its start). A plain loop: the events
+/// due at its two old back edges (`0x003a792c` take, `0x003a7978` scan) are delivered in place.
+/// `s0..s2` hold `this`, `size` and `flags` as in the old body (the pool hook reads `s1`).
 pub fn section_allocator_alloc(
     c: &mut Cpu,
     this_full: u64,
     size_full: u64,
     flags_full: u64,
 ) -> R<u64> {
-    let frame = open_alloc_frame(c);
+    let saved = save_caller_regs(c);
     c.g[S0][0] = this_full;
     c.g[S1][0] = size_full;
     c.g[S2][0] = flags_full;
-    let this = this_full as u32;
-    let size = size_full as u32;
-    let flags = flags_full as u32;
+    let ptr = alloc(c, this_full as u32, size_full as u32, flags_full as u32)?;
+    restore_caller_regs(c, saved);
+    Ok(sx(ptr))
+}
 
+fn alloc(c: &mut Cpu, this: u32, size: u32, flags: u32) -> R<u32> {
     if read_allocator(c, this, |a| a.block_count) == 0 {
         let _ = alloc_new_block(c, this, SECTION_ALLOC_FIRST_BLOCK)?;
     }
-    let first64 = sx(read_allocator(c, this, |a| a.current));
-    let first = first64 as u32;
-    c.g[T3][0] = first64;
+    let first = read_allocator(c, this, |a| a.current);
     let align = 4u32.wrapping_shl((flags >> 24) & 0xf);
-    c.g[A2][0] = sx(align);
-    let used64 = sx(read_block(c, first).used);
-    c.g[A3][0] = used64;
-    c.g[T1][0] = 0;
-    let (fits, pad, plus_size) = alloc_fits(c, first, used64 as u32, align, size);
-    c.g[T1][0] = sx(pad);
-    c.g[V1][0] = sx(plus_size);
-    c.g[V0][0] = fits as u64;
+    let used = read_block(c, first).used;
+    let (fits, pad, plus_size) = alloc_fits(c, first, used, align, size);
     if fits {
         let data = read_block(c, first).data;
-        let new_used = (used64 as u32).wrapping_add(plus_size);
+        let new_used = used.wrapping_add(plus_size);
         with_block(c, first, |b| b.used = new_used);
-        let ptr = alloc_finish(c, this, data.wrapping_add(used64 as u32), pad);
-        finish_alloc_frame(c, frame);
-        return Ok(sx(ptr));
+        return Ok(alloc_finish(c, this, data.wrapping_add(used), pad));
     }
     let count_now = read_allocator(c, this, |a| a.block_count) as i64 as u64;
     if count_now < 2 {
-        let ptr = alloc_new_tail(c, this, size)?;
-        finish_alloc_frame(c, frame);
-        return Ok(sx(ptr));
+        return alloc_new_tail(c, this, size);
     }
     let head = with_allocator(c, this, |a| {
         a.current = a.head;
         a.head
     });
     if head == 0 {
-        let ptr = alloc_new_tail(c, this, size)?;
-        finish_alloc_frame(c, frame);
-        return Ok(sx(ptr));
+        return alloc_new_tail(c, this, size);
     }
-    c.g[T4][0] = 0;
-    let ret = alloc_scan_loop(c, this_full, size_full, flags_full, align, first)?;
-    finish_alloc_frame(c, frame);
-    Ok(ret)
-}
-
-/// Resume `SectionAllocator_Alloc` at the TAKE head `0x003a792c`: the frame and compatibility
-/// registers were left by the back-edge spill.
-fn section_allocator_alloc_take_resume(c: &mut Cpu) -> R<u64> {
-    let frame = c.g[SP][0] as u32;
-    let this = c.g[S0][0] as u32;
-    let block = c.g[A3][0] as u32;
-    let used = c.g[T0][0] as u32;
-    let pad = c.g[T1][0] as u32;
-    let plus_size = c.g[V1][0] as u32;
-    let ptr = alloc_take(c, this, block, used, pad, plus_size);
-    finish_alloc_frame(c, frame);
-    Ok(sx(ptr))
-}
-
-/// Resume `SectionAllocator_Alloc` at the SCAN head `0x003a7978`: read the compatibility loop
-/// state and continue the block scan.
-fn section_allocator_alloc_scan_resume(c: &mut Cpu) -> R<u64> {
-    let frame = c.g[SP][0] as u32;
-    let this_full = c.g[S0][0];
-    let size_full = c.g[S1][0];
-    let flags_full = c.g[S2][0];
-    let align = c.g[A2][0] as u32;
-    let first = c.g[T3][0] as u32;
-    let ret = alloc_scan_loop(c, this_full, size_full, flags_full, align, first)?;
-    finish_alloc_frame(c, frame);
-    Ok(ret)
+    alloc_scan_loop(c, this, size, align, first)
 }
 
 fn a_section_allocator_alloc(c: &mut Cpu) {
-    match c.pc {
-        SECTION_ALLOC_ENTRY => {
-            let this = arg64(c, 0);
-            let size = arg64(c, 1);
-            let flags = arg64(c, 2);
-            if let Ok(v) = section_allocator_alloc(c, this, size, flags) {
-                c.g[V0][0] = v;
-            }
-        }
-        SECTION_ALLOC_TAKE => {
-            if let Ok(v) = section_allocator_alloc_take_resume(c) {
-                c.g[V0][0] = v;
-            }
-        }
-        SECTION_ALLOC_SCAN => {
-            if let Ok(v) = section_allocator_alloc_scan_resume(c) {
-                c.g[V0][0] = v;
-            }
-        }
-        pc => c.jump_out(pc, SECTION_ALLOC_ENTRY, SECTION_ALLOC_END),
+    if c.pc != SECTION_ALLOC_ENTRY {
+        let pc = c.pc;
+        c.jump_out(pc, SECTION_ALLOC_ENTRY, SECTION_ALLOC_END);
+        return;
+    }
+    let this = arg64(c, 0);
+    let size = arg64(c, 1);
+    let flags = arg64(c, 2);
+    if let Ok(v) = section_allocator_alloc(c, this, size, flags) {
+        c.g[V0][0] = v;
     }
 }
 

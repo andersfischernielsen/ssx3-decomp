@@ -16,8 +16,8 @@
 //! matrix at `0x004ff1a0`.
 //!
 //! `Font_DrawTextCenteredF` (0x003929f8) and `Font_DrawTextRightF` (0x00392b40): the `sBXStr`
-//! temporary is a 4-byte stack cell lent to the typed `cBXString_FormatV`, read back once and passed
-//! to the draw call, then lent to `cBXString_dtor` (accepted bridge: one cell, lent call by call).
+//! temporary is a 4-byte cell of lent guest memory (`scratch::lend`) passed to the typed
+//! `cBXString_FormatV`, read back once and passed to the draw call, then to `cBXString_dtor`.
 //!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers; FPU/GPR
 //! and VU0 MAC/status leftovers on void paths; stale argument registers for callees that ignore
@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::read_font;
 use ssx3_game_base::lighting::{read_irradiance, read_player_lights, with_player_lights};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,8 +66,8 @@ const EA_MEM_FREE: u32 = 0x0031_7e98;
 
 /// The `gp`-relative slot holding the shared empty string.
 const GP_EMPTY_STRING: u32 = 0xda0;
-/// The old `0x40`-byte frame; the `sBXStr` cell is at its base.
-const BX_STR_FRAME: u32 = 0x40;
+/// The lent `cBXString` cell (its `sBXStr*` word at `+0`).
+const BX_STR_CELL: u32 = 0x10;
 /// `D_00500CA0`: the shared formatted-text buffer `Font_DrawTextF` uses.
 const FONT_TEXT_BUFFER: u32 = 0x0050_0ca0;
 /// `D_004FF1A0`: the identity matrix copied by `PS2GraphicsMan_LoadIdentity`.
@@ -281,19 +282,6 @@ pub fn font_draw_text_f(c: &mut Cpu, font: u64, fmt: u64, ap: u64, x: FpuF32, y:
 
 // --- Font_DrawTextCenteredF (0x003929f8). -------------------------------------------------------
 
-/// Run `f` with a guest stack frame of `bytes` below `sp` (restored only on success, as the
-/// generated epilogue does); `f` gets the frame's base.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Format `fmt`/`ap` into a temporary `cBXString` (the `sBXStr` cell starts as the shared empty
 /// string), draw its text with `draw(font, text, x, y)` and destroy it.
 fn draw_formatted(
@@ -305,7 +293,7 @@ fn draw_formatted(
     x: FpuF32,
     y: FpuF32,
 ) -> R<()> {
-    with_stack(c, BX_STR_FRAME, |c, cell| {
+    lend(c, BX_STR_CELL, |c, cell| {
         let empty = rd32(c, (c.g[GP][0] as u32).wrapping_add(GP_EMPTY_STRING));
         c.sw(cell, u64::from(empty));
         c.f[12] = x.0;

@@ -7,14 +7,15 @@
 //! tag-field readers run natively.
 //!
 //! Floats: none (the 20.0f timer stores are raw `0x41a0_0000` words; no FPU arithmetic).
-//! Not reproduced on purpose: cycle charges, stack frames and register saves (apart from the
-//! frames the lent texts lie in), and stale argument lanes for callees that ignore them.
+//! Not reproduced on purpose: cycle charges, stack frames and register saves (a record or text a
+//! callee reads is lent to that call alone, `scratch::lend`, at its old frame offset), and stale
+//! argument lanes for callees that ignore them.
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::tags::{TagRecord, write_text};
-use crate::tagsunk_2::{call_wide, request_frame, send_direct};
+use crate::tagsunk_2::{call_wide, send_direct};
 use crate::tagsunk_17::{
     GameStats, alloc_event, event_list, post_error, post_plain_event, post_reply_error,
     queue_event, reply_number, reply_status, reply_string, reply_text,
@@ -22,6 +23,7 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -74,6 +76,8 @@ const RANK_TABLE: u32 = 0x1ec;
 
 /// The room for the record of a request here.
 const RECORD_SIZE: u32 = 0x100;
+/// The old frame of the requests that lend a record at its bottom.
+const REQUEST_FRAME: u32 = 0x140;
 
 // Values of the lobby state.
 const STATE_DOWN: u32 = 0;
@@ -334,7 +338,6 @@ fn room_user_stats(
     index: u64,
     out: Option<u32>,
 ) -> R<Option<(RoomUserStats, u64)>> {
-    const FRAME: u32 = 0x70;
     const ENTRY_RANK_TEXT: u32 = 0x28;
     const ENTRY_WORD: u32 = 0x34;
     const ENTRY_STATS: u32 = 0x38;
@@ -347,43 +350,41 @@ fn room_user_stats(
             c.sw(out.wrapping_add(offset), value);
         }
     };
-    request_frame(c, FRAME, |c, _| {
-        let players = c.lw(this.wrapping_add(L_ROOM_LIST));
-        c.g[V0][0] = state;
-        let entry = call_wide(c, LOBBY_LIST_GET_AT, [players, index])?;
-        let mut text = 0;
-        if entry != 0 {
-            text = sx((entry as u32).wrapping_add(ENTRY_STATS));
-        }
-        let (word, rank);
-        if text != 0 {
-            word = c.lw((entry as u32).wrapping_add(ENTRY_WORD));
-            put(c, 0, word);
-            c.g[V0][0] = word;
-            let rank_text = sx((entry as u32).wrapping_add(ENTRY_RANK_TEXT));
-            rank = call_wide(c, ATOI, [rank_text])?;
-            put(c, 0x10, rank);
-        } else {
-            word = 0;
-            rank = 0;
-            put(c, 0, 0);
-            put(c, 0x10, 0);
-        }
-        let stats = GameStats::from_field(c, text);
-        put(c, 4, stats.wins.into());
-        put(c, 0xc, stats.disconnects.into());
-        put(c, 8, stats.games.into());
-        Ok(Some((
-            RoomUserStats {
-                word: word as u32,
-                wins: stats.wins,
-                games: stats.games,
-                disconnects: stats.disconnects,
-                rank: rank as u32,
-            },
-            sx(stats.games),
-        )))
-    })
+    let players = c.lw(this.wrapping_add(L_ROOM_LIST));
+    c.g[V0][0] = state;
+    let entry = call_wide(c, LOBBY_LIST_GET_AT, [players, index])?;
+    let mut text = 0;
+    if entry != 0 {
+        text = sx((entry as u32).wrapping_add(ENTRY_STATS));
+    }
+    let (word, rank);
+    if text != 0 {
+        word = c.lw((entry as u32).wrapping_add(ENTRY_WORD));
+        put(c, 0, word);
+        c.g[V0][0] = word;
+        let rank_text = sx((entry as u32).wrapping_add(ENTRY_RANK_TEXT));
+        rank = call_wide(c, ATOI, [rank_text])?;
+        put(c, 0x10, rank);
+    } else {
+        word = 0;
+        rank = 0;
+        put(c, 0, 0);
+        put(c, 0x10, 0);
+    }
+    let stats = GameStats::from_field(c, text);
+    put(c, 4, stats.wins.into());
+    put(c, 0xc, stats.disconnects.into());
+    put(c, 8, stats.games.into());
+    Ok(Some((
+        RoomUserStats {
+            word: word as u32,
+            wins: stats.wins,
+            games: stats.games,
+            disconnects: stats.disconnects,
+            rank: rank as u32,
+        },
+        sx(stats.games),
+    )))
 }
 
 // --- LobbyMan_ClearChallengeLock (0x25f740). ---------------------------------------------------
@@ -392,27 +393,26 @@ fn room_user_stats(
 /// Give up a game that is being set up by challenging nobody, then post `event` unless it is 0.
 /// A lobby that is down leaves `v0` as it was.
 pub fn lobby_man_clear_challenge_lock(c: &mut Cpu, this: u64, event: u64) -> R<u64> {
-    const FRAME: u32 = 0x140;
     let lobby = this as u32;
-    request_frame(c, FRAME, |c, sp| {
-        let state = rd32(c, lobby.wrapping_add(L_STATE));
-        if state == STATE_DOWN {
-            return Ok(c.g[V0][0]);
-        }
-        c.g[V0][0] = STATE_GAME_SETUP.into();
-        if state == STATE_GAME_SETUP {
-            start_reply_timer(c, lobby);
-            let mut record = TagRecord::new(RECORD_SIZE);
-            c.g[V0][0] = record.set_string(c, KEY_PERS.into(), ANYONE.into())?;
-            let command = u32::from_be_bytes(*b"chal");
-            send_direct(c, this, sp, &record, command, 0, 0)?;
-            c.sw(lobby.wrapping_add(L_STATE), STATE_READY.into());
-        }
-        if event == 0 {
-            return Ok(c.g[V0][0]);
-        }
-        post_plain_event(c, lobby, event as u32)
-    })
+    let state = rd32(c, lobby.wrapping_add(L_STATE));
+    if state == STATE_DOWN {
+        return Ok(c.g[V0][0]);
+    }
+    c.g[V0][0] = STATE_GAME_SETUP.into();
+    if state == STATE_GAME_SETUP {
+        start_reply_timer(c, lobby);
+        let mut record = TagRecord::new(RECORD_SIZE);
+        c.g[V0][0] = record.set_string(c, KEY_PERS.into(), ANYONE.into())?;
+        let command = u32::from_be_bytes(*b"chal");
+        lend(c, REQUEST_FRAME, |c, at| {
+            send_direct(c, this, at, &record, command, 0, 0)
+        })?;
+        c.sw(lobby.wrapping_add(L_STATE), STATE_READY.into());
+    }
+    if event == 0 {
+        return Ok(c.g[V0][0]);
+    }
+    post_plain_event(c, lobby, event as u32)
 }
 
 // --- LobbyMan_CancelQuickPlay (0x25eed8). ------------------------------------------------------
@@ -420,35 +420,34 @@ pub fn lobby_man_clear_challenge_lock(c: &mut Cpu, this: u64, event: u64) -> R<u
 /// `void* LobbyMan_CancelQuickPlay(LobbyMan* self)` (0x25eed8).
 /// Abort the game being set up, or withdraw a pending quick play, then post the event.
 pub fn lobby_man_cancel_quick_play(c: &mut Cpu, this: u64) -> R<u64> {
-    const FRAME: u32 = 0x140;
     const EVENT_QUICK_PLAY_CANCELLED: u32 = 0xe7;
     const ABORT_REASON: u64 = 2;
     let lobby = this as u32;
-    request_frame(c, FRAME, |c, sp| {
-        let state = rd32(c, lobby.wrapping_add(L_STATE));
-        if state == STATE_DOWN {
-            return Ok(STATE_GAME_SETUP.into());
-        }
-        c.g[V0][0] = STATE_READY.into();
-        if state == STATE_GAME_SETUP {
+    let state = rd32(c, lobby.wrapping_add(L_STATE));
+    if state == STATE_DOWN {
+        return Ok(STATE_GAME_SETUP.into());
+    }
+    c.g[V0][0] = STATE_READY.into();
+    if state == STATE_GAME_SETUP {
+        let setup = call_wide(c, NET_GET_GAME_SETUP, [])?;
+        if c.lw(setup as u32) != 0 {
+            c.g[V0][0] = STATE_READY.into();
             let setup = call_wide(c, NET_GET_GAME_SETUP, [])?;
-            if c.lw(setup as u32) != 0 {
-                c.g[V0][0] = STATE_READY.into();
-                let setup = call_wide(c, NET_GET_GAME_SETUP, [])?;
-                call_wide(c, NET_ABORT_GAME_SETUP, [setup, ABORT_REASON])?;
-            }
-        } else if state != STATE_READY {
-            let mut record = TagRecord::new(RECORD_SIZE);
-            c.g[V0][0] = record.set_string(c, KEY_KIND.into(), ANYONE.into())?;
-            start_reply_timer(c, lobby);
-            let command = u32::from_be_bytes(*b"quik");
-            let request = send_direct(c, this, sp, &record, command, QUICK_PLAY_CALLBACK, this)?;
-            c.sw(lobby.wrapping_add(L_REQUEST_ID), request);
+            call_wide(c, NET_ABORT_GAME_SETUP, [setup, ABORT_REASON])?;
         }
-        c.g[V0][0] = STATE_READY.into();
-        c.sw(lobby.wrapping_add(L_STATE), STATE_READY.into());
-        post_plain_event(c, lobby, EVENT_QUICK_PLAY_CANCELLED)
-    })
+    } else if state != STATE_READY {
+        let mut record = TagRecord::new(RECORD_SIZE);
+        c.g[V0][0] = record.set_string(c, KEY_KIND.into(), ANYONE.into())?;
+        start_reply_timer(c, lobby);
+        let command = u32::from_be_bytes(*b"quik");
+        let request = lend(c, REQUEST_FRAME, |c, at| {
+            send_direct(c, this, at, &record, command, QUICK_PLAY_CALLBACK, this)
+        })?;
+        c.sw(lobby.wrapping_add(L_REQUEST_ID), request);
+    }
+    c.g[V0][0] = STATE_READY.into();
+    c.sw(lobby.wrapping_add(L_STATE), STATE_READY.into());
+    post_plain_event(c, lobby, EVENT_QUICK_PLAY_CANCELLED)
 }
 
 // --- LobbyMan_SendChallenge (0x25f4c0). --------------------------------------------------------
@@ -457,6 +456,7 @@ pub fn lobby_man_cancel_quick_play(c: &mut Cpu, this: u64) -> R<u64> {
 /// Challenge a player, while the lobby is up, with a private message that describes the race: the
 /// track, the options, the version tag and one's own record.
 pub fn lobby_man_send_challenge(c: &mut Cpu, this: u64, name: u64, match_type: u64) -> R<u64> {
+    // The line is lent at its place in the old frame, which gave it 64 bytes.
     const FRAME: u32 = 0x120;
     const LINE: u32 = 0x40;
     const STATE_CHALLENGING: u32 = 0x16;
@@ -466,66 +466,67 @@ pub fn lobby_man_send_challenge(c: &mut Cpu, this: u64, name: u64, match_type: u
     const OPTION_B: u32 = 7;
     const OPTION_C: u32 = 8;
     let lobby = this as u32;
-    request_frame(c, FRAME, |c, sp| {
-        if rd32(c, lobby.wrapping_add(L_STATE)) == STATE_DOWN {
-            return Ok(0);
-        }
-        c.sw(lobby.wrapping_add(L_CHAL_FLAG), 1);
-        c.g[V0][0] = 1;
-        let peer = lobby.wrapping_add(L_PEER_NAME);
-        call_wide(c, C_BX_STRING_ASSIGN_CSTR, [sx(peer), name])?;
-        c.sw(lobby.wrapping_add(L_CHAL_ID), match_type);
+    if rd32(c, lobby.wrapping_add(L_STATE)) == STATE_DOWN {
+        return Ok(0);
+    }
+    c.sw(lobby.wrapping_add(L_CHAL_FLAG), 1);
+    c.g[V0][0] = 1;
+    let peer = lobby.wrapping_add(L_PEER_NAME);
+    call_wide(c, C_BX_STRING_ASSIGN_CSTR, [sx(peer), name])?;
+    c.sw(lobby.wrapping_add(L_CHAL_ID), match_type);
 
-        let world = c.lw(gp_minus(c, GP_WORLD));
-        c.g[V0][0] = world;
-        let interfaces = c.lw((world as u32).wrapping_add(WORLD_NET_IFACE));
-        call_wide(c, BE_GET_INTERFACE, [interfaces, RACE_INTERFACE])?;
-        let library = call_wide(c, BE_GET_BE, [])?;
-        let race = call_wide(c, BE_GET_INTERFACE, [library, 0])?;
-        let track = call_wide(c, BE_NEW_RACE_INT_GET_TRACK, [race])?;
+    let world = c.lw(gp_minus(c, GP_WORLD));
+    c.g[V0][0] = world;
+    let interfaces = c.lw((world as u32).wrapping_add(WORLD_NET_IFACE));
+    call_wide(c, BE_GET_INTERFACE, [interfaces, RACE_INTERFACE])?;
+    let library = call_wide(c, BE_GET_BE, [])?;
+    let race = call_wide(c, BE_GET_INTERFACE, [library, 0])?;
+    let track = call_wide(c, BE_NEW_RACE_INT_GET_TRACK, [race])?;
 
-        let options = rd32(c, MATCH_OPTIONS_WORD);
-        let option = |bit: u32| Arg::Int(u64::from(options >> bit & 1));
-        let comm_version = c.lw(COMM_VERSION_WORD);
-        let profile_rank = c.lw(LOCAL_PROFILE + PROFILE_WORD_RANK);
-        let profile_a = c.lb(LOCAL_PROFILE + PROFILE_BYTE_A);
-        let profile_b = c.lb(LOCAL_PROFILE + PROFILE_BYTE_B);
-        let comm = c.lw(gp_minus(c, GP_COMM));
-        let version = call_wide(c, C_COMM_SYSTEM_GET_VERSION_TAG, [comm])?;
-        let [stat_bc, stat_c0, stat_c4, stat_b8] = [L_CHAL_BC, L_CHAL_C0, L_CHAL_C4, L_CHAL_B8]
-            .map(|offset| Arg::Int(c.lw(lobby.wrapping_add(offset))));
-        let line = sprintf_guest_format(
-            c,
-            FMT_CHALLENGE,
-            &[
-                Arg::GuestStr(FMT_CHALLENGE_ARG),
-                Arg::Int(track),
-                Arg::Int(profile_a),
-                Arg::Int(profile_b),
-                Arg::Int(comm_version),
-                option(OPTION_A),
-                option(OPTION_C),
-                Arg::Int(profile_rank),
-                option(OPTION_B),
-                Arg::GuestStr(version as u32),
-                stat_bc,
-                stat_c0,
-                stat_c4,
-                stat_b8,
-            ],
-        );
-        // The original gave the line 64 bytes with its NUL and a longer one overwrote its saved
-        // registers. The two strings are constants of 18 bytes together, so the longest line has
-        // 119: 13 separators, 7 words of 11, 2 signed bytes of 4 and 3 digits for the options.
-        debug_assert!(line.len() < (FRAME - LINE) as usize);
+    let options = rd32(c, MATCH_OPTIONS_WORD);
+    let option = |bit: u32| Arg::Int(u64::from(options >> bit & 1));
+    let comm_version = c.lw(COMM_VERSION_WORD);
+    let profile_rank = c.lw(LOCAL_PROFILE + PROFILE_WORD_RANK);
+    let profile_a = c.lb(LOCAL_PROFILE + PROFILE_BYTE_A);
+    let profile_b = c.lb(LOCAL_PROFILE + PROFILE_BYTE_B);
+    let comm = c.lw(gp_minus(c, GP_COMM));
+    let version = call_wide(c, C_COMM_SYSTEM_GET_VERSION_TAG, [comm])?;
+    let [stat_bc, stat_c0, stat_c4, stat_b8] = [L_CHAL_BC, L_CHAL_C0, L_CHAL_C4, L_CHAL_B8]
+        .map(|offset| Arg::Int(c.lw(lobby.wrapping_add(offset))));
+    let line = sprintf_guest_format(
+        c,
+        FMT_CHALLENGE,
+        &[
+            Arg::GuestStr(FMT_CHALLENGE_ARG),
+            Arg::Int(track),
+            Arg::Int(profile_a),
+            Arg::Int(profile_b),
+            Arg::Int(comm_version),
+            option(OPTION_A),
+            option(OPTION_C),
+            Arg::Int(profile_rank),
+            option(OPTION_B),
+            Arg::GuestStr(version as u32),
+            stat_bc,
+            stat_c0,
+            stat_c4,
+            stat_b8,
+        ],
+    );
+    // The original gave the line 64 bytes with its NUL and a longer one overwrote its saved
+    // registers. The two strings are constants of 18 bytes together, so the longest line has
+    // 119: 13 separators, 7 words of 11, 2 signed bytes of 4 and 3 digits for the options.
+    // The lent line is as long as the text needs.
+    let peer_name = c.lw(peer);
+    let lent = (LINE + line.len() as u32 + 1).max(FRAME);
+    lend(c, lent, |c, sp| {
         let at = sp.wrapping_add(LINE);
         write_text(c, at, &line);
         c.g[V0][0] = sx(line.len() as u32);
-        let peer_name = c.lw(peer);
-        call_wide(c, LOBBY_MAN_SEND_PRIVATE_MESSAGE, [this, peer_name, sx(at)])?;
-        c.sw(lobby.wrapping_add(L_STATE), STATE_CHALLENGING.into());
-        Ok(STATE_CHALLENGING.into())
-    })
+        call_wide(c, LOBBY_MAN_SEND_PRIVATE_MESSAGE, [this, peer_name, sx(at)])
+    })?;
+    c.sw(lobby.wrapping_add(L_STATE), STATE_CHALLENGING.into());
+    Ok(STATE_CHALLENGING.into())
 }
 
 // --- LobbyMan_OnChalReply (0x25f8a0). ---------------------------------------------------------
@@ -533,45 +534,42 @@ pub fn lobby_man_send_challenge(c: &mut Cpu, this: u64, name: u64, match_type: u
 /// `void LobbyMan_OnChalReply(LobbyMan* self, sMessage* msg)` (0x25f8a0): lock the challenge the
 /// server took, or wait for the game it starts.
 pub fn lobby_man_on_chal_reply(c: &mut Cpu, this: u64, msg: u32) -> R<u64> {
-    const FRAME: u32 = 0x70;
     let lobby = this as u32;
     let state_at = lobby.wrapping_add(L_STATE);
-    request_frame(c, FRAME, |c, _| {
-        let mode = reply_string(c, msg, TAG_MODE, 0x10);
-        let failed = reply_status(c, msg) != 0;
-        let mode = mode.text();
-        if !failed && mode != b"chal" {
-            if mode == b"idle" {
-                return Ok(0);
-            }
-            if mode != b"play" {
-                return Ok(text_difference(mode, b"play"));
-            }
+    let mode = reply_string(c, msg, TAG_MODE, 0x10);
+    let failed = reply_status(c, msg) != 0;
+    let mode = mode.text();
+    if !failed && mode != b"chal" {
+        if mode == b"idle" {
+            return Ok(0);
         }
-        if c.lw(state_at) != STATE_CHALLENGE_HOST.into() {
-            return Ok(STATE_CHALLENGE_HOST.into());
+        if mode != b"play" {
+            return Ok(text_difference(mode, b"play"));
         }
-        if failed {
-            c.sw(state_at, STATE_READY.into());
-            c.g[V0][0] = STATE_READY.into();
-            call_wide(c, LOBBY_MAN_SEND_ABORT_CHAL, [this])?;
-            return post_reply_error(c, lobby, msg);
-        }
-        if mode == b"chal" {
-            let peer = c.lw(lobby.wrapping_add(L_PEER_NAME));
-            c.g[V0][0] = STATE_CHALLENGE_HOST.into();
-            return call_wide(
-                c,
-                LOBBY_MAN_SEND_LOCK_CHAL,
-                [this, peer, CHAL_LOCK_ID.into()],
-            );
-        }
-        c.sw(state_at, STATE_CHALLENGE_JOIN.into());
-        start_reply_timer(c, lobby);
-        let countdown = (c.g[GP][0] as u32).wrapping_add(GP_CHALLENGE_TIMER);
-        c.sw(countdown, TIME_20_F32.into());
-        Ok(STATE_CHALLENGE_JOIN.into())
-    })
+    }
+    if c.lw(state_at) != STATE_CHALLENGE_HOST.into() {
+        return Ok(STATE_CHALLENGE_HOST.into());
+    }
+    if failed {
+        c.sw(state_at, STATE_READY.into());
+        c.g[V0][0] = STATE_READY.into();
+        call_wide(c, LOBBY_MAN_SEND_ABORT_CHAL, [this])?;
+        return post_reply_error(c, lobby, msg);
+    }
+    if mode == b"chal" {
+        let peer = c.lw(lobby.wrapping_add(L_PEER_NAME));
+        c.g[V0][0] = STATE_CHALLENGE_HOST.into();
+        return call_wide(
+            c,
+            LOBBY_MAN_SEND_LOCK_CHAL,
+            [this, peer, CHAL_LOCK_ID.into()],
+        );
+    }
+    c.sw(state_at, STATE_CHALLENGE_JOIN.into());
+    start_reply_timer(c, lobby);
+    let countdown = (c.g[GP][0] as u32).wrapping_add(GP_CHALLENGE_TIMER);
+    c.sw(countdown, TIME_20_F32.into());
+    Ok(STATE_CHALLENGE_JOIN.into())
 }
 
 /// What `strcmp` answers for two texts without a NUL.
@@ -586,48 +584,45 @@ fn text_difference(a: &[u8], b: &[u8]) -> u64 {
 /// `void LobbyMan_OnUserStatsReply(LobbyMan* self, sMessage* msg)` (0x25eb00): report a player's
 /// texts and record. A `uusr` answer means there is no such player and is dropped.
 pub fn lobby_man_on_user_stats_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
-    const FRAME: u32 = 0x430;
     const EVENT_USER_STATS: u32 = 0x10d;
     const EVENT_SIZE: u32 = 0x164;
     const TEXT_M_AT: u32 = 8;
     const TEXT_N_AT: u32 = 0x28;
     const TEXT_A_AT: u32 = 0x48;
     const STATUS_UNKNOWN_USER: u32 = 0x7575_7372;
-    request_frame(c, FRAME, |c, _| {
-        let status = reply_status(c, msg);
-        if status == STATUS_UNKNOWN_USER.into() {
-            return Ok(status);
-        }
-        if status != 0 {
-            c.g[V0][0] = STATUS_UNKNOWN_USER.into();
-            return post_error(c, this, status);
-        }
-        let texts = [KEY_M, KEY_N, KEY_A].map(|key| reply_text(c, msg, key));
-        let count_f = reply_number(c, msg, KEY_F, u64::MAX);
-        let count_p = reply_number(c, msg, KEY_P, u64::MAX);
-        let text = reply_string(c, msg, KEY_S, 0x14);
-        let rank = reply_number(c, msg, KEY_R, 0) as u32;
-        let stats = GameStats::from_text(c, text.text());
-        c.g[V0][0] = sx(stats.games);
-        let event = alloc_event(c, EVENT_SIZE)?;
-        wr32(c, event.wrapping_add(4), CHAT_EVENT_VTABLE);
-        wr32(c, event, EVENT_USER_STATS);
-        c.sw(event.wrapping_add(0x148), count_p);
-        c.sw(event.wrapping_add(0x14c), count_f);
-        // A text longer than its field runs on into the next one, which is written after it. The
-        // last field has room for TEXT_SIZE bytes, up to the numbers at 0x148.
-        for (field, text) in [TEXT_M_AT, TEXT_N_AT, TEXT_A_AT].into_iter().zip(&texts) {
-            write_text(c, event.wrapping_add(field), text.text());
-        }
-        let head = event_list(c, this);
-        wr32(c, event.wrapping_add(0x150), rank);
-        wr32(c, event.wrapping_add(0x154), stats.wins);
-        wr32(c, event.wrapping_add(0x158), stats.games);
-        wr32(c, event.wrapping_add(0x15c), stats.disconnects);
-        c.sw(event.wrapping_add(0x160), count_f);
-        c.g[V0][0] = u64::from(stats.wins) << 32 | u64::from(rank);
-        queue_event(c, head, event)
-    })
+    let status = reply_status(c, msg);
+    if status == STATUS_UNKNOWN_USER.into() {
+        return Ok(status);
+    }
+    if status != 0 {
+        c.g[V0][0] = STATUS_UNKNOWN_USER.into();
+        return post_error(c, this, status);
+    }
+    let texts = [KEY_M, KEY_N, KEY_A].map(|key| reply_text(c, msg, key));
+    let count_f = reply_number(c, msg, KEY_F, u64::MAX);
+    let count_p = reply_number(c, msg, KEY_P, u64::MAX);
+    let text = reply_string(c, msg, KEY_S, 0x14);
+    let rank = reply_number(c, msg, KEY_R, 0) as u32;
+    let stats = GameStats::from_text(c, text.text());
+    c.g[V0][0] = sx(stats.games);
+    let event = alloc_event(c, EVENT_SIZE)?;
+    wr32(c, event.wrapping_add(4), CHAT_EVENT_VTABLE);
+    wr32(c, event, EVENT_USER_STATS);
+    c.sw(event.wrapping_add(0x148), count_p);
+    c.sw(event.wrapping_add(0x14c), count_f);
+    // A text longer than its field runs on into the next one, which is written after it. The
+    // last field has room for TEXT_SIZE bytes, up to the numbers at 0x148.
+    for (field, text) in [TEXT_M_AT, TEXT_N_AT, TEXT_A_AT].into_iter().zip(&texts) {
+        write_text(c, event.wrapping_add(field), text.text());
+    }
+    let head = event_list(c, this);
+    wr32(c, event.wrapping_add(0x150), rank);
+    wr32(c, event.wrapping_add(0x154), stats.wins);
+    wr32(c, event.wrapping_add(0x158), stats.games);
+    wr32(c, event.wrapping_add(0x15c), stats.disconnects);
+    c.sw(event.wrapping_add(0x160), count_f);
+    c.g[V0][0] = u64::from(stats.wins) << 32 | u64::from(rank);
+    queue_event(c, head, event)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

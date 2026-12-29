@@ -13,8 +13,7 @@
 //! functions stay calls by address (SongInstance_GetDuckToLoops in this file, too), but for the
 //! query [`bank_type`] and the formatting of a path, which run here.
 //!
-//! `MusicPlayer_LoadLoopBank` lends its callee the bank's path on the stack. It and
-//! `SPCH_NotifyPartCallback` keep the original's stack depth around their calls.
+//! `MusicPlayer_LoadLoopBank` lends its callee the bank's path on the stack.
 //! `BankMonitor_AddInstance` writes the 8-byte parameter pair through the old unaligned
 //! `sdl`/`sdr` pair (`write_u64_unaligned`), and `PATH_ServiceQueues` keeps the old loop's
 //! signed 64-bit comparisons and removal mode words (3 done, 1 timed out).
@@ -30,7 +29,7 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::guest_call::{self, call_words, loop_head, put_text};
+use crate::guest_call::{call_words, loop_head, put_text};
 use crate::ps2f::FpuF32;
 use crate::sound_state::{BankMonitorInstance, INSTANCE_SOURCE, member_fn_from_words};
 use ssx3_ee_rt::Cpu;
@@ -42,6 +41,7 @@ use ssx3_game_base::audio::{
     with_audio_base,
 };
 use ssx3_game_base::pathfinder::{read_player, read_request, with_player};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::printf::Arg;
 use ssx3_game_sys::speech::bank_type;
@@ -321,25 +321,28 @@ pub fn music_player_load_loop_bank(c: &mut Cpu, this: u32) -> R<()> {
     if loops == 0 {
         return Ok(());
     }
-    guest_call::with_stack(c, 0x130, |c| {
-        let index = call_words(c, SONG_INSTANCE_PICK_RANDOM_LOOP, &[u64::from(song)])? as u32;
-        let song = song_instance(c, this);
-        let config = rd32(c, song.wrapping_add(SONG_FIELD0));
-        let name = config
-            .wrapping_add(CONFIG_LOOP_NAMES)
-            .wrapping_add(index.wrapping_mul(LOOP_NAME_SIZE));
-        let path = c.g[SP][0];
+    let index = call_words(c, SONG_INSTANCE_PICK_RANDOM_LOOP, &[u64::from(song)])? as u32;
+    let song = song_instance(c, this);
+    let config = rd32(c, song.wrapping_add(SONG_FIELD0));
+    let name = config
+        .wrapping_add(CONFIG_LOOP_NAMES)
+        .wrapping_add(index.wrapping_mul(LOOP_NAME_SIZE));
+    // The bank's path, which `SndBankMan_LoadBank` reads: the old frame's 0x100-byte buffer.
+    lend(c, LOOP_PATH_SIZE, |c, path| {
         let parts = [song.wrapping_add(SONG_NAME), name];
-        put_text(c, path as u32, LOOP_FORMAT, &parts.map(Arg::GuestStr));
+        put_text(c, path, LOOP_FORMAT, &parts.map(Arg::GuestStr));
         // `cMusicSys::_vb$10cStreamSys`, then the stream system's `_vb$12cBankManager`.
         let root = vbase(c, this);
         let monitor = sx(vbase(c, root));
-        call_words(c, SND_BANK_LOAD_2, &[monitor, bank, path, LOAD_ID])?;
-        let song = song_instance(c, this);
-        wr32(c, song.wrapping_add(SONG_LOOP_LOADED), 1);
-        Ok(())
-    })
+        call_words(c, SND_BANK_LOAD_2, &[monitor, bank, sx(path), LOAD_ID])
+    })?;
+    let song = song_instance(c, this);
+    wr32(c, song.wrapping_add(SONG_LOOP_LOADED), 1);
+    Ok(())
 }
+
+/// The path buffer of [`music_player_load_loop_bank`].
+const LOOP_PATH_SIZE: u32 = 0x100;
 
 /// `int MusicPlayer_SetSongField50(MusicPlayer* self)` (0x2b46d0): sets the current song's
 /// `+0x50` word to 1 when there is one; returns 1.
@@ -524,33 +527,31 @@ pub fn spch_notify_part_callback(c: &mut Cpu, key: u64, data: u32, idx: u32, val
     if rd32(c, SPCH_HOOKS_B040_CB) == 0 {
         return Ok(());
     }
-    guest_call::with_stack(c, 0xa0, |c| {
-        let bank = bank_type(c, key as u32).unwrap_or(0);
-        let tag = c.lbu(data.wrapping_add(SPCH_BANK_TAG_OFFSET)) as u32;
-        let count = c.lbu(data.wrapping_add(SPCH_BANK_COUNT)) as u32 & 0xf;
-        let variant = data
-            .wrapping_add(SPCH_BANK_VARIANTS)
-            .wrapping_add(idx.wrapping_shl(1));
-        let track = data.wrapping_add((c.lhu(variant) as u32) << 2);
-        let events = data
-            .wrapping_add(SPCH_BANK_VARIANTS)
-            .wrapping_add((2 * tag + 3) & 0x3fc);
-        for i in 0..count {
-            let event = events.wrapping_add(i * SPCH_EVENT_SIZE);
-            let id = c.lbu(event);
-            let argument = c.lbu(event.wrapping_add(1)) as u32;
-            let kind = c.lbu(event.wrapping_add(2));
-            if matches!(kind, 0 | 3) && track_uses(c, track, argument) {
-                let hook = rd32(c, SPCH_HOOKS_B040_CB);
-                let value = c.lw(values.wrapping_add(argument << 2));
-                call_words(c, hook, &[key, id, value, bank.into()])?;
-            }
-            if i + 1 < count {
-                loop_head(c, 0x003d_b0d0);
-            }
+    let bank = bank_type(c, key as u32).unwrap_or(0);
+    let tag = c.lbu(data.wrapping_add(SPCH_BANK_TAG_OFFSET)) as u32;
+    let count = c.lbu(data.wrapping_add(SPCH_BANK_COUNT)) as u32 & 0xf;
+    let variant = data
+        .wrapping_add(SPCH_BANK_VARIANTS)
+        .wrapping_add(idx.wrapping_shl(1));
+    let track = data.wrapping_add((c.lhu(variant) as u32) << 2);
+    let events = data
+        .wrapping_add(SPCH_BANK_VARIANTS)
+        .wrapping_add((2 * tag + 3) & 0x3fc);
+    for i in 0..count {
+        let event = events.wrapping_add(i * SPCH_EVENT_SIZE);
+        let id = c.lbu(event);
+        let argument = c.lbu(event.wrapping_add(1)) as u32;
+        let kind = c.lbu(event.wrapping_add(2));
+        if matches!(kind, 0 | 3) && track_uses(c, track, argument) {
+            let hook = rd32(c, SPCH_HOOKS_B040_CB);
+            let value = c.lw(values.wrapping_add(argument << 2));
+            call_words(c, hook, &[key, id, value, bank.into()])?;
         }
-        Ok(())
-    })
+        if i + 1 < count {
+            loop_head(c, 0x003d_b0d0);
+        }
+    }
+    Ok(())
 }
 
 /// Whether an entry of the track at `track` is for `argument` or has it in one of its four

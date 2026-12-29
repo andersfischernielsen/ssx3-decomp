@@ -100,13 +100,13 @@ fn a_set_text(c: &mut Cpu) {
 fn a_show(c: &mut Cpu) {
     let (message, kind, text, style) = (arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
     let timer = farg(c, 0);
-    enter(c, 0x50, |c| show(c, message, kind, text, style, timer));
+    enter(c, |c| show(c, message, kind, text, style, timer));
 }
 
 fn a_show_number_delayed(c: &mut Cpu) {
     let (message, kind, number, style) = (arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
     let delay = farg(c, 0);
-    enter(c, 0x70, |c| {
+    enter(c, |c| {
         show_number_delayed(c, message, kind, number, style, delay)
     });
 }

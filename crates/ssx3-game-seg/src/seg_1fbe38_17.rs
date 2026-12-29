@@ -8,9 +8,9 @@
 //! Calls into code that is still register-level stay `call_full` calls by address with whole 64-bit
 //! argument lanes (the same shard callees included), so the call logs match the generated bodies'.
 //! The script parameter records are kept in Rust arrays and the template copy (`MEM_copy`) is still
-//! called with the old stack scratch destination for its real side effect and call log; the
-//! multi-particle record is written back into that stack buffer only to lend it to the one
-//! `CreateSlot` call (accepted Rule 4 bridge).
+//! called with a lent guest buffer of the copy's size (`scratch::lend`) for its real side effect
+//! and call log; the multi-particle record is written back into that buffer only to lend it to
+//! the one `CreateSlot` call (accepted Rule 4 bridge).
 //!
 //! Floats: the parameter integer-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`), and
 //! the multi-particle defaults are written as their exact float bit words. Not reproduced on
@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
@@ -238,19 +239,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -329,7 +317,7 @@ pub fn w_script_fn_section_event_command(
 ) -> R<u64> {
     let out = out_full as u32;
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x90, |c, frame| {
+    lend(c, SECTION_DEFAULTS_LEN, |c, vp| {
         let base = SECTION_DEFAULTS;
         let flag = gp.wrapping_add(GP_SECTION_DEFAULTS_FLAG);
         if c.lw(flag) == 0 {
@@ -338,7 +326,6 @@ pub fn w_script_fn_section_event_command(
             c.sw(base.wrapping_add(8), 0xffff_ffff);
             c.sw(flag, 1);
         }
-        let vp = frame.wrapping_add(0x10);
         call_full(
             c,
             MEM_COPY,
@@ -480,13 +467,12 @@ pub fn wscript_spawn_multi_particle(
 ) -> R<u64> {
     let out = out_full as u32;
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x150, |c, frame| {
+    lend(c, MULTIPARTICLE_RECORD_LEN, |c, buf| {
         let base = MULTIPARTICLE_DEFAULTS;
         let flag = gp.wrapping_add(GP_MULTIPARTICLE_DEFAULTS_FLAG);
         if c.lw(flag) == 0 {
             init_multi_particle_defaults(c, base, flag);
         }
-        let buf = frame.wrapping_add(0x10);
         call_full(
             c,
             MEM_COPY,

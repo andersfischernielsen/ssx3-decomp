@@ -18,20 +18,20 @@
 //! and callee-saved spills, and the stale argument registers the old bodies leave for callees
 //! that do not read them. Kernel services: none.
 //!
-//! `CameraTriggerMan_Parse` (0x16c228) (n47) is typed and installed. Its trigger-pointer slot is a
-//! Rust value (only `ReadTrigger` reads it, through its pointer, and never writes it); the
-//! stream cursor is the serializer's `void** stream` object: one word lent, as a scratch buffer,
-//! to the register-level `ReadVersion`, `ReadHeader` and `ReadTrigger` for the whole parse (the
+//! `CameraTriggerMan_Parse` (0x16c228) (n47) is typed and installed. Its trigger-pointer slot is
+//! lent to `ReadTrigger` (it reads it through its pointer and never writes it) and kept as a
+//! Rust value here; the stream cursor is the serializer's `void** stream` object: one word lent
+//! (`scratch::lend`) to the register-level `ReadVersion`, `ReadHeader` and `ReadTrigger` for the whole parse (the
 //! serializer library and the deeper trigger readers advance it through the pointer). The typed
 //! body never reads it back. It is the one place where such a lent stream object crosses
 //! several calls; the orchestrator should confirm that decision.
 //!
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::cameratriggerman_4::with_stack;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -283,7 +283,8 @@ pub fn camera_trigger_man_free_triggers(c: &mut Cpu, this: u32) -> R<()> {
 /// register-level readers for the whole parse (see the module header); the trigger pointer slot
 /// is lent to `ReadTrigger` and kept as a Rust value here.
 pub fn camera_trigger_man_parse(c: &mut Cpu, this: u32, buffer: u32) -> R<u64> {
-    with_stack(c, 0x10, |c, frame| {
+    // The cursor and the trigger slot go to the readers by address: lent guest memory.
+    lend(c, 0x10, |c, frame| -> R<u64> {
         let cursor = frame;
         let slot = frame.wrapping_add(4);
         wr32(c, cursor, buffer);

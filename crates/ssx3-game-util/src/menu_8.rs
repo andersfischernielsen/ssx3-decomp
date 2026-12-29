@@ -19,10 +19,11 @@
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the delay loops (the cursor quad
 //! of the name entry, the group constructor's countdown), stack frames, saved registers, the
-//! scratch values the old bodies left in registers. The vertex quads the name entry and the colour
-//! channel draw are built in a frame buffer with the old offsets; the fourth word of a vertex header
-//! is a stale stack word in the old body and stays unwritten (or copied from vertex 0, as the old
-//! body does) here.
+//! scratch values the old bodies left in registers. Buffers a callee fills or reads (texts, string
+//! objects, measured rectangles, vertex quads) are lent guest memory
+//! ([`ssx3_game_base::scratch::lend`]); the colour channel's rectangle, colour and bar copies are
+//! Rust values. The fourth word of a vertex header is a stale stack word in the old body and stays
+//! unwritten (or copied from vertex 0, as the old body does) here.
 
 use crate::abi::{arg, c_lt_s, div, mult, set_fcc, set_ret};
 use crate::call::{Unwound, call_ptr, gcall, gvcall};
@@ -32,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -151,6 +153,8 @@ const ROW_COLOR_OFF: u32 = 0x004d_53b0;
 const CHANNEL_NAMES: u32 = 0x0048_7470;
 const CHANNEL_MEASURE_FORMAT: u32 = 0x0048_6700;
 const CHANNEL_DRAW_FORMAT: u32 = 0x0048_6710;
+/// The colour channel draw's lent text buffer; the bar's vertices follow it.
+const CHANNEL_TEXT: u32 = 0x40;
 /// `MenuSys_FormatFloat`'s formats (`0x4a3998` ...).
 const FORMAT_BELOW_1: u32 = 0x004a_3998;
 const FORMAT_1: u32 = 0x004a_39a0;
@@ -217,17 +221,6 @@ fn gp(c: &Cpu) -> u32 {
     c.g[GP][0] as u32
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// A call whose fifth argument (`t0`) is set too.
 fn gcall5(c: &mut Cpu, f: u32, a: [u32; 4], t0: u32) -> R<u32> {
     c.g[T0][0] = sx(t0);
@@ -237,12 +230,25 @@ fn gcall5(c: &mut Cpu, f: u32, a: [u32; 4], t0: u32) -> R<u32> {
 /// Copy 16 bytes between addresses of any alignment (the old bodies' `ldl`/`ldr`, `sdl`/`sdr`
 /// pairs: both halves are loaded before the first store).
 fn copy16(c: &mut Cpu, dst: u32, src: u32) {
+    let w = read_words4(c, src);
+    write_words4(c, dst, w);
+}
+
+/// The 16 bytes at `src` read byte by byte, as four little-endian words.
+fn read_words4(c: &mut Cpu, src: u32) -> [u32; 4] {
     let mut b = [0u8; 16];
     for (i, x) in b.iter_mut().enumerate() {
         *x = c.lbu(src.wrapping_add(i as u32)) as u8;
     }
-    for (i, x) in b.iter().enumerate() {
-        c.sb(dst.wrapping_add(i as u32), *x as u64);
+    [0, 4, 8, 12].map(|k| u32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]))
+}
+
+/// Store four words at `dst` byte by byte (little-endian).
+fn write_words4(c: &mut Cpu, dst: u32, w: [u32; 4]) {
+    for (k, word) in w.iter().enumerate() {
+        for (i, x) in word.to_le_bytes().iter().enumerate() {
+            c.sb(dst.wrapping_add((4 * k + i) as u32), *x as u64);
+        }
     }
 }
 
@@ -583,7 +589,7 @@ pub fn menu_sys_float_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
 /// buffer (initialised from the empty string word `gp + 0xda0`), copied into `out` and destroyed
 /// (flags 2). Returns `out`.
 pub fn menu_sys_format_float(c: &mut Cpu, out: u32, value: FpuF32) -> R<u32> {
-    framed(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         c.f[12] = value.0;
         gcall(c, LOGF, [0u32; 0])?;
         let log_value = FpuF32(c.f[0]);
@@ -872,7 +878,7 @@ fn text_with_caret(c: &mut Cpu, item: u32, buf: u32) -> R<bool> {
 /// `MenuSysTextEditItem_Measure(out, item)` (0x2ce820, `cTextMenuItem::preRender`): the row measure
 /// of the item's caption (`+0x14`) and its text (with the caret) in a frame buffer. Returns `out`.
 pub fn menu_sys_text_edit_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
-    framed(c, 0x40, |c, buf| {
+    lend(c, 0x40, |c, buf| {
         text_with_caret(c, item, buf)?;
         let caption = rd32(c, item + IT_F14);
         let rect = buf + 0x30;
@@ -933,7 +939,7 @@ fn draw_tri_strip(c: &mut Cpu, count: u32, verts: u32) -> R<()> {
 /// from the cursor on to that of the text from the cursor + 1 on, 3 units high, 4 to 1 above `rect.y
 /// + rect.h - 6`, in the text colour times 127 (alpha 127); the shadow offset back to (0, 0).
 pub fn menu_sys_text_edit_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<()> {
-    framed(c, 0x110, |c, buf| {
+    lend(c, 0x110, |c, buf| {
         let focused = text_with_caret(c, item, buf)?;
         let owner = rd32(c, item + IT_OWNER);
         let style = if focused { COLOR_ON } else { COLOR_OFF };
@@ -1062,15 +1068,14 @@ pub fn menu_sys_color_channel_item_handle_input(c: &mut Cpu, item: u32) -> R<u32
 /// widest of the three channel names measured with the menu font, and the rectangle (0, 0, name
 /// width + text width + 144, line height * scale + 12). Returns `out`.
 pub fn menu_sys_color_channel_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
-    framed(c, 0x50, |c, buf| {
-        let text = buf + 0x10;
+    // Real boundary: the value's text is lent to `sprintf` and the width measure. The rectangle
+    // is a Rust value, copied to `out` at the end.
+    lend(c, 0x40, |c, text| {
         let index = rd32(c, item + IT_F18);
         let arr = rd32(c, item + IT_F14);
         let bits = rd32(c, arr.wrapping_add(index << 2));
         let d = extend_double(c, bits)?;
         call64(c, SPRINTF, &[sx(text), sx(CHANNEL_MEASURE_FORMAT), d])?;
-        wr32(c, buf, 0);
-        wr32(c, buf + 4, 0);
         let font = point_font(c, item);
         let (line, scale) = read_font(c, font, |f| {
             (
@@ -1078,7 +1083,7 @@ pub fn menu_sys_color_channel_item_measure(c: &mut Cpu, out: u32, item: u32) -> 
                 FpuF32::from_f32(f.base_scale[1]),
             )
         });
-        wr32(c, buf + 0xc, ((line * scale) + F_TWELVE).0);
+        let height = (line * scale) + F_TWELVE;
         let n2 = rd32(c, CHANNEL_NAMES + 8);
         let w2 = row_text_width(c, item, n2)?;
         let n0 = rd32(c, CHANNEL_NAMES);
@@ -1110,11 +1115,9 @@ pub fn menu_sys_color_channel_item_measure(c: &mut Cpu, out: u32, item: u32) -> 
             };
             row_text_width(c, item, pick)?
         };
-        wr32(c, buf + 8, name_width.0);
         let text_width = row_text_width(c, item, text)?;
-        let total = (rdf(c, buf + 8) + text_width) + F_144;
-        wr32(c, buf + 8, total.0);
-        copy16(c, out, buf);
+        let total = (name_width + text_width) + F_144;
+        write_words4(c, out, [0, 0, total.0, height.0]);
         Ok(out)
     })
 }
@@ -1128,9 +1131,11 @@ pub fn menu_sys_color_channel_item_measure(c: &mut Cpu, out: u32, item: u32) -> 
 /// colour with the channel at 1 (vertex colours `* 128`, alpha 128; draw state bits 2..6 = 1 when
 /// the colour's first float is exactly 1.0 else 5, texture -1); and a three vertex marker triangle
 /// (10 wide) at the channel's value, in the text colour. Both are triangle strips through `GrMan`'s
-/// vtable slot 71 from one frame buffer, vertices of 0x30 bytes from `+0x60`.
+/// vtable slot 71 from one lent buffer of four 0x30-byte vertices, after the value's text.
 pub fn menu_sys_color_channel_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<()> {
-    framed(c, 0x140, |c, buf| {
+    // Real boundary: the value's text (`sprintf`, the measure, `Font_DrawText`) and the vertices
+    // (the strip draws). The colour, the two bar colours and the bar's rectangle are Rust values.
+    lend(c, CHANNEL_TEXT + 4 * 0x30, |c, buf| {
         let menu = rd32(c, item);
         let vt = rd32(c, menu + PG_VTABLE);
         let delta = c.lh(vt + (VT_DRAW_BOX_FLAG * 8)) as u32;
@@ -1149,13 +1154,9 @@ pub fn menu_sys_color_channel_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<
             ROW_COLOR_ON
         };
         // The text colour (alpha 1 and three words) goes into the font, the shadow offset (2, 2).
-        wr32(c, buf, F_ONE.0);
         let (cr, cg, cb) = (rd32(c, rgb), rd32(c, rgb + 4), rd32(c, rgb + 8));
-        wr32(c, buf + 4, cr);
-        wr32(c, buf + 8, cg);
-        wr32(c, buf + 0xc, cb);
         let font = point_font(c, item);
-        let words = [0, 4, 8, 12].map(|o| f32::from_bits(rd32(c, buf + o)));
+        let words = [F_ONE.0, cr, cg, cb].map(f32::from_bits);
         with_font(c, font, |f| f.color = words);
         let font = point_font(c, item);
         with_font(c, font, |f| f.shadow_offset = [FpuF32(F_TWO).to_f32(); 2]);
@@ -1166,7 +1167,7 @@ pub fn menu_sys_color_channel_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<
         let y = (rdf(c, rect + 4) + F_SIX) - F_ONE;
         row_draw_text(c, item, name, x, y)?;
         // The value as text.
-        let text = buf + 0x20;
+        let text = buf;
         let index = rd32(c, item + IT_F18);
         let arr = rd32(c, item + IT_F14);
         let bits = rd32(c, arr.wrapping_add(index << 2));
@@ -1187,34 +1188,37 @@ pub fn menu_sys_color_channel_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<
         let row_bottom = rdf(c, rect + 4) + rdf(c, rect + 0xc);
         let arr = rd32(c, item + IT_F14);
         let index = rd32(c, item + IT_F18);
-        copy16(c, buf + 0x30, arr);
-        copy16(c, buf + 0x40, arr);
+        // The two colour copies back to back (the old frame's `+0x30` and `+0x40`): the channel
+        // set to 0 in the first and to 1 in the second. An index past the four channels reaches
+        // into the next copy, as in the old frame (past both copies it is not reproduced).
+        let colour = read_words4(c, arr);
+        let mut copies = [0u32; 8];
+        copies[..4].copy_from_slice(&colour);
+        copies[4..].copy_from_slice(&colour);
         let top = (row_bottom - F_SIX) - F_TEN;
-        let off = index << 2;
-        wr32(c, buf + 0x30 + off, 0);
-        wr32(c, buf + 0x40 + off, F_ONE.0);
-        wr32(c, buf + 0x50, bar_x.0);
-        wr32(c, buf + 0x58, F_EIGHTY.0);
-        wr32(c, buf + 0x54, top.0);
-        wr32(c, buf + 0x5c, F_TEN.0);
-        let scaled = |c: &mut Cpu, at: u32| (rdf(c, at) * F_128).to_i32() as u32;
+        if let Some(w) = copies.get_mut(index as usize) {
+            *w = 0;
+        }
+        if let Some(w) = copies.get_mut(index.wrapping_add(4) as usize) {
+            *w = F_ONE.0;
+        }
+        let scaled = |w: u32| (FpuF32(w) * F_128).to_i32() as u32;
         let ca = [
-            scaled(c, buf + 0x34),
-            scaled(c, buf + 0x38),
-            scaled(c, buf + 0x3c),
+            scaled(copies[1]),
+            scaled(copies[2]),
+            scaled(copies[3]),
             0x80,
         ];
         let cb2 = [
-            scaled(c, buf + 0x44),
-            scaled(c, buf + 0x48),
-            scaled(c, buf + 0x4c),
+            scaled(copies[5]),
+            scaled(copies[6]),
+            scaled(copies[7]),
             0x80,
         ];
-        let bx = rdf(c, buf + 0x50);
-        let by = rdf(c, buf + 0x54);
-        let bottom = by + rdf(c, buf + 0x5c);
-        let right = bx + rdf(c, buf + 0x58);
-        let verts = buf + 0x60;
+        let (bx, by) = (bar_x, top);
+        let bottom = by + F_TEN;
+        let right = bx + F_EIGHTY;
+        let verts = buf + CHANNEL_TEXT;
         put_vertex(c, verts, None, ca, bx, by);
         put_vertex(c, verts + 0x30, None, ca, bx, bottom);
         put_vertex(c, verts + 0x60, None, cb2, right, by);
@@ -1227,16 +1231,14 @@ pub fn menu_sys_color_channel_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<
         // The marker triangle at the channel's value.
         let index = rd32(c, item + IT_F18);
         let arr = rd32(c, item + IT_F14);
-        let width = rdf(c, buf + 0x58);
-        let bar_x = rdf(c, buf + 0x50);
         let value = rdf(c, arr.wrapping_add(index << 2));
-        let bar_y = rdf(c, buf + 0x54);
-        let mark = bar_x + (width * value);
+        let bar_y = by;
+        let mark = bx + (F_EIGHTY * value);
         let y_up = bar_y - F_SEVEN;
         let y_low = bar_y - FpuF32(F_TWO);
         let x_left = mark - F_FIVE;
         let x_right = mark + F_FIVE;
-        let (tr, tg, tb) = (rdf(c, buf + 4), rdf(c, buf + 8), rdf(c, buf + 0xc));
+        let (tr, tg, tb) = (FpuF32(cr), FpuF32(cg), FpuF32(cb));
         let ri = (tr * F_128).to_i32() as u32;
         let bi = (tb * F_128).to_i32() as u32;
         let gi = (tg * F_128).to_i32() as u32;
@@ -1904,13 +1906,15 @@ mod tests {
         log(c, 25, 3);
         answer(c, 0x59);
     });
-    // The triangle strip: the count and every word of the vertices (0x30 bytes each) are kept.
+    // The triangle strip: the count and every word of the vertices (0x30 bytes each) are kept,
+    // but the fourth header word, a stack word nobody writes (the two sides lend their buffers at
+    // different addresses), is logged as 0.
     gated!(f_strip, ssx3_ee::s09::f_002cad48__generated, c => {
         let (count, verts) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
         let n = log(c, 26, 2);
         let at = VLOG + 0xc0 * (n % 4);
         for i in 0..count.min(4) * 12 {
-            let w = c.bus.read32(verts + 4 * i);
+            let w = if i % 12 == 3 { 0 } else { c.bus.read32(verts + 4 * i) };
             c.bus.write32(at + 4 * i, w);
         }
         answer(c, 0x5a);

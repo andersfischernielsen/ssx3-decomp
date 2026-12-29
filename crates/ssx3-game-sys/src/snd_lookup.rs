@@ -10,7 +10,7 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
-use crate::guest_call::{call_words, with_stack};
+use crate::guest_call::call_words;
 use crate::snd_state::{max_banks, max_streams};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -63,9 +63,6 @@ const BANK_PATCHES: u32 = 0x14;
 const ERR_HANDLE: u32 = -8i32 as u32;
 /// The bank is still being loaded.
 const ERR_LOCKED: u32 = -18i32 as u32;
-
-/// The stack frame `SNDSTRM_Queue` opens.
-const QUEUE_FRAME: u32 = 0x10;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -139,9 +136,7 @@ pub fn get_stream(c: &mut Cpu, id: u64) -> u32 {
 /// arguments are handed on, and the answer handed back, as whole registers.
 pub fn queue(c: &mut Cpu, stream: u64, hold: u64, a2: u64, a3: u64) -> R<u64> {
     const MODE_RANGE: u64 = 0;
-    with_stack(c, QUEUE_FRAME, |c| {
-        call_words(c, QUEUE_REQUEST, &[stream, hold, a2, a3, MODE_RANGE])
-    })
+    call_words(c, QUEUE_REQUEST, &[stream, hold, a2, a3, MODE_RANGE])
 }
 
 // --- MIDI and speech. --------------------------------------------------------------------------
@@ -277,7 +272,7 @@ mod tests {
     }
 
     /// `SNDSTRM_QueueRequest`, gated: journals the four arguments it is handed, the mode (`t0`,
-    /// tested as a whole register), `sp` and the entry address, clobbers the caller-saved
+    /// tested as a whole register) and the entry address, clobbers the caller-saved
     /// registers, answers the whole doubleword at `ANSWER`, and returns or unwinds. With the gate
     /// off it runs what the slot held.
     fn fake_queue_request(c: &mut Cpu) {
@@ -290,7 +285,7 @@ mod tests {
         }
         let n = c.bus.read32(FAKE_N);
         c.bus.write32(FAKE_N, n + 1);
-        for (i, reg) in [A0, A1, A2, A3, T0, SP].into_iter().enumerate() {
+        for (i, reg) in [A0, A1, A2, A3, T0].into_iter().enumerate() {
             let v = c.g[reg][0];
             c.bus.write64(JOURNAL + 0x40 * n + 8 * i as u32, v);
         }
@@ -332,15 +327,14 @@ mod tests {
         fix(c, &mut r, seed);
     }
 
-    /// The whole `v0`, `pc` and the whole `sp` as the body leaves them.
+    /// The whole `v0` and `pc` as the body leaves them (`sp` is not compared: the typed side
+    /// keeps no frame).
     macro_rules! with_v0 {
         ($name:ident, $f:expr) => {
             fn $name(c: &mut Cpu) {
                 ($f)(c);
-                let (v0, sp) = (c.g[V0][0], c.g[SP][0]);
-                c.bus.write64(RESULT, v0);
+                c.bus.write64(RESULT, c.g[V0][0]);
                 c.bus.write32(RESULT + 8, c.pc);
-                c.bus.write64(RESULT + 0x10, sp);
             }
         };
     }
@@ -523,8 +517,9 @@ mod tests {
         check(0x003b_78d8, old_queue, new_queue, &[7], &[], &queue_fix);
     }
 
-    /// The one call unwinds: `pc` is the unwind address, and `sp` (still lowered), `v0`, the
-    /// journal and the fixture range are as the old body leaves them.
+    /// The one call unwinds: `pc` is the unwind address, and `v0`, the journal and the fixture
+    /// range are as the old body leaves them (`sp` is not compared: the old body leaves its frame
+    /// open, the typed one has none).
     #[test]
     fn queue_unwinds() {
         for seed in 0..SEEDS / 8 {
@@ -532,11 +527,9 @@ mod tests {
                 let mut c = fresh();
                 setup(&mut c, seed, 0x003b_78d8, &queue_fix);
                 c.bus.write32(UNWIND_AT, 0);
-                let sp = c.g[SP][0];
                 f(&mut c);
                 assert_eq!(c.bus.read32(FAKE_N), 1, "seed {seed}: calls");
                 assert_eq!(c.pc, 0xdead_0000, "seed {seed}: pc");
-                assert_eq!(c.g[SP][0], sx(sp as u32 - QUEUE_FRAME), "seed {seed}: sp");
                 (0..SPAN / 4)
                     .map(|i| c.bus.read32(BASE + 4 * i))
                     .collect::<Vec<u32>>()

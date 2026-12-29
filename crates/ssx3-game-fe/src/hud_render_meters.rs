@@ -29,6 +29,7 @@ use ssx3_game_base::font::read_font;
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::wscript_state::{read_wscript_man, the_wscript_man};
 use ssx3_game_render::text_draw::measure_bytes_value;
 
@@ -112,24 +113,13 @@ fn halt(c: &mut Cpu, pc: u32, message: &str) -> Res<()> {
     Err(Unwound)
 }
 
-/// The outgoing-argument room a lent buffer leaves at the bottom of the scratch (a call made
-/// while a buffer is lent writes its stack arguments at `sp + 0 ..`).
-const OUTGOING: u32 = 0x40;
-
-/// Runs `f` with `bytes` of scratch (16-byte aligned) lent for the call it makes; the callee's
-/// stack arguments go below it.
-fn lend<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> Res<T>) -> Res<T> {
-    sk::with_stack(c, bytes + OUTGOING, |c, base| f(c, base + OUTGOING))
-}
-
 /// Lends the floats `lanes` back to back; `f` gets the buffer's address.
 fn lend_floats<T>(
     c: &mut Cpu,
     lanes: &[FpuF32],
     f: impl FnOnce(&mut Cpu, u32) -> Res<T>,
 ) -> Res<T> {
-    let bytes = (4 * lanes.len() as u32 + 0xf) & !0xf;
-    lend(c, bytes, |c, at| {
+    lend(c, 4 * lanes.len() as u32, |c, at| {
         for (i, lane) in lanes.iter().enumerate() {
             c.sw(at.wrapping_add(4 * i as u32), u64::from(lane.0));
         }
@@ -139,8 +129,7 @@ fn lend_floats<T>(
 
 /// Lends `text` as a NUL-terminated string; `f` gets its address (a whole register).
 fn lend_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T>) -> Res<T> {
-    let bytes = (text.len() as u32 + 1 + 0xf) & !0xf;
-    lend(c, bytes, |c, at| {
+    lend(c, text.len() as u32 + 1, |c, at| {
         for (i, byte) in text.iter().enumerate() {
             c.sb(at.wrapping_add(i as u32), u64::from(*byte));
         }

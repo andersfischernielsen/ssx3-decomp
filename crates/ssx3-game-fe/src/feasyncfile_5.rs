@@ -19,6 +19,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 // ---------------------------------------------------------------------------------------------
 // Shared helpers.
@@ -1367,25 +1368,9 @@ const STR_TEXT_PLAYER_NAME_ROW: u32 = 0x0046_3108;
 const STR_TEXT_SELECT_ROW: u32 = 0x0046_3ad8;
 const STR_PS2X_ROW: u32 = 0x004a_1b60;
 
-/// Runs `f` with `bytes` of scratch below the stack pointer (lent to one callee).
-fn with_stack<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[ssx3_ee_rt::cpu::reg::SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !15;
-    c.g[ssx3_ee_rt::cpu::reg::SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[ssx3_ee_rt::cpu::reg::SP][0] = stack;
-    }
-    result
-}
-
 /// `widget->setColour(&colour)` (slot 0x58 reads the vector by pointer).
 fn set_colour(c: &mut Cpu, widget: u64, colour: [f32; 4]) -> Flow {
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| -> Flow {
         for (i, value) in colour.iter().enumerate() {
             c.sw(buffer + 4 * i as u32, u64::from(value.to_bits()));
         }
@@ -1869,7 +1854,7 @@ pub fn chat_room_v31(c: &mut Cpu, this: u64, event: u64, param: u64) -> Result<u
                 let mut name = c_bytes(c, at(this, chat::NAME));
                 name.truncate(0x1f);
                 call(c, CHAT_REFRESH_PLAYER_LIST, &[this, 1])?;
-                with_stack(c, 0x30, |c, buffer| {
+                lend(c, 0x30, |c, buffer| -> Flow {
                     for (i, byte) in name.iter().enumerate() {
                         c.sb(buffer + i as u32, u64::from(*byte));
                     }

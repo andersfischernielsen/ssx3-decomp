@@ -7,8 +7,8 @@
 //! placed position, the ground normal, the rotation quaternions, the angles) are Rust values and
 //! its constants are Rust constants. The only guest memory it lays out is what the register-level
 //! callees read and fill through pointers (the world line, the hit record, the segment's
-//! endpoints, the sine/cosine pair): a [`PlaceScratch`] the thin adapter ([`rider_place_framed`])
-//! puts below `sp` and hands to the body. State a callee may change (the controller, the stance,
+//! endpoints, the sine/cosine pair), lent ([`ssx3_game_base::scratch::lend`]) for the calls that
+//! take them and read back right after. State a callee may change (the controller, the stance,
 //! the position, the rotation, the up axis) is read from guest RAM where the old body read it,
 //! after the call, never held in a local across one; only the caller's `pos` and `dir` vectors
 //! are taken once, at entry.
@@ -28,7 +28,7 @@ use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_handler::{
@@ -37,6 +37,7 @@ use ssx3_game_base::race::rider_handler::{
 use ssx3_game_base::race::{
     Ai, GameCamera, GameModule, IntHint, read_rider, with_hint, with_rider,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::view_camera;
 use ssx3_game_intersect::overlap_gather::overlap_list_gather_all_box;
 
@@ -292,13 +293,12 @@ fn asin(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
 }
 
 /// `Math_SinCos(&s, &c, angle)` through the register-level callee, which writes its answers to
-/// the pair of words in `scratch`: `(sin, cos)`.
-fn sin_cos(c: &mut Cpu, angle: FpuF32, scratch: PlaceScratch) -> R<(FpuF32, FpuF32)> {
-    let at = scratch.sin_cos();
-    fcall(c, MATH_SIN_COS, angle, &[at, at.wrapping_add(4)])?;
-    let sin = rdf(c, at);
-    let cos = rdf(c, at.wrapping_add(4));
-    Ok((sin, cos))
+/// a lent pair of words: `(sin, cos)`.
+fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
+    lend(c, 0x10, |c, at| {
+        fcall(c, MATH_SIN_COS, angle, &[at, at.wrapping_add(4)])?;
+        Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
+    })
 }
 
 /// `BELibrary_GetInterface(BELibrary_GetInstance(), kind)`.
@@ -469,84 +469,15 @@ fn clear_hint(c: &mut Cpu, hint: u32) {
     with_hint(c, hint, IntHint::clear);
 }
 
-/// The guest memory the register-level callees of `Rider_Place` read and fill through pointers,
-/// laid out by the thin adapter ([`with_place_scratch`]) below `sp`, where the callees' own
-/// frames cannot reach it. The body keeps nothing of its own here: it writes the segment's
-/// endpoints for the world line, and reads back what the callees answer (the hit record and the
-/// sine and cosine). The sizes are those of the old frame: the hit record (`sWsRayHit`, 0x80
-/// bytes) and the world line (`cWorldLine`, 0xb0 bytes) are moved as quadwords.
-#[derive(Clone, Copy)]
-pub struct PlaceScratch(u32);
-
-impl PlaceScratch {
-    const SEGMENT_FROM: u32 = 0x00;
-    const SEGMENT_TO: u32 = 0x10;
-    const HIT: u32 = 0x20;
-    const HIT_SIZE: u32 = 0x80;
-    const LINE: u32 = 0xa0;
-    const LINE_SIZE: u32 = 0xb0;
-    const SIN_COS: u32 = 0x150;
-    const SIN_COS_SIZE: u32 = 0x10;
-    /// The bytes of guest stack the scratch takes (a multiple of 16).
-    pub const SIZE: u32 = 0x160;
-    /// The hit record's position and normal quadwords.
-    const HIT_POSITION: u32 = 0x00;
-    const HIT_NORMAL: u32 = 0x10;
-
-    /// The scratch at `base`, `SIZE` bytes of 16-byte aligned guest stack below the `sp` the
-    /// callees run with.
-    pub fn at(base: u32) -> PlaceScratch {
-        PlaceScratch(base)
-    }
-
-    fn segment_from(self) -> u32 {
-        self.0.wrapping_add(Self::SEGMENT_FROM)
-    }
-
-    fn segment_to(self) -> u32 {
-        self.0.wrapping_add(Self::SEGMENT_TO)
-    }
-
-    fn hit_position(self) -> u32 {
-        self.0.wrapping_add(Self::HIT + Self::HIT_POSITION)
-    }
-
-    fn hit_normal(self) -> u32 {
-        self.0.wrapping_add(Self::HIT + Self::HIT_NORMAL)
-    }
-
-    fn hit(self) -> u32 {
-        self.0.wrapping_add(Self::HIT)
-    }
-
-    fn line(self) -> u32 {
-        self.0.wrapping_add(Self::LINE)
-    }
-
-    fn sin_cos(self) -> u32 {
-        self.0.wrapping_add(Self::SIN_COS)
-    }
-}
-
-const _: () = {
-    assert!(PlaceScratch::SEGMENT_TO == PlaceScratch::SEGMENT_FROM + 0x10);
-    assert!(PlaceScratch::HIT == PlaceScratch::SEGMENT_TO + 0x10);
-    assert!(PlaceScratch::LINE == PlaceScratch::HIT + PlaceScratch::HIT_SIZE);
-    assert!(PlaceScratch::SIN_COS == PlaceScratch::LINE + PlaceScratch::LINE_SIZE);
-    assert!(PlaceScratch::SIZE == PlaceScratch::SIN_COS + PlaceScratch::SIN_COS_SIZE);
-    assert!(PlaceScratch::SIZE.is_multiple_of(16));
-};
-
-/// Run `f` with a [`PlaceScratch`] laid out below `sp`; the callees' frames lie below it and
-/// `sp` is put back, also when a callee unwinds.
-pub fn with_place_scratch<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu, PlaceScratch) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(PlaceScratch::SIZE);
-    c.g[SP][0] = sx(base);
-    let r = f(c, PlaceScratch::at(base));
-    c.g[SP][0] = old;
-    r
-}
+/// The drop ray's lent block: the segment's endpoints (`+0`, `+0x10`), the hit record
+/// (`sWsRayHit`, 0x80 bytes at `+0x20`: the position, then the normal) and the world line
+/// (`cWorldLine`, 0xb0 bytes at `+0xa0`).
+const RAY_BLOCK: u32 = 0x150;
+const RB_FROM: u32 = 0x00;
+const RB_TO: u32 = 0x10;
+const RB_HIT: u32 = 0x20;
+const RB_LINE: u32 = 0xa0;
+const HIT_NORMAL: u32 = 0x10;
 
 /// `atan2(y, x)` as the old body computes it: `atan(y / x)` turned by a half turn on the left
 /// half plane, and a quarter turn (or `y`) on the axis.
@@ -568,36 +499,22 @@ fn heading(c: &mut Cpu, x: FpuF32, y: FpuF32) -> R<FpuF32> {
 
 /// The ray the drop casts: the position `pos` moved along the up axis from far below to
 /// `RAY_ABOVE`; a hit at or beyond the surface gives its (position, normal).
-fn drop_ray(c: &mut Cpu, scratch: PlaceScratch, pos: V4) -> R<Option<(V4, V4)>> {
+fn drop_ray(c: &mut Cpu, pos: V4) -> R<Option<(V4, V4)>> {
     let axis = rdq(c, AXIS);
-    wrq(
-        c,
-        scratch.segment_from(),
-        vadd(pos, vscale(axis, RAY_BELOW)),
-    );
-    wrq(c, scratch.segment_to(), vadd(pos, vscale(axis, RAY_ABOVE)));
-    fcall(
-        c,
-        SEGMENT_CTOR,
-        RAY_RADIUS,
-        &[
-            scratch.line(),
-            scratch.segment_from(),
-            scratch.segment_to(),
-            2,
-        ],
-    )?;
-    let world = gp_word(c, GP_WORLD);
-    let game = rd32(c, world.wrapping_add(WORLD_GAME));
-    let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
-    let distance = gcall_f0(
-        c,
-        TERRAIN_INTERSECT,
-        &[nash, scratch.line(), scratch.hit(), 0],
-    )?;
-    Ok(FpuF32::ZERO
-        .le(distance)
-        .then(|| (rdq(c, scratch.hit_position()), rdq(c, scratch.hit_normal()))))
+    lend(c, RAY_BLOCK, |c, buf| {
+        let (from, to) = (buf.wrapping_add(RB_FROM), buf.wrapping_add(RB_TO));
+        let (hit, line) = (buf.wrapping_add(RB_HIT), buf.wrapping_add(RB_LINE));
+        wrq(c, from, vadd(pos, vscale(axis, RAY_BELOW)));
+        wrq(c, to, vadd(pos, vscale(axis, RAY_ABOVE)));
+        fcall(c, SEGMENT_CTOR, RAY_RADIUS, &[line, from, to, 2])?;
+        let world = gp_word(c, GP_WORLD);
+        let game = rd32(c, world.wrapping_add(WORLD_GAME));
+        let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
+        let distance = gcall_f0(c, TERRAIN_INTERSECT, &[nash, line, hit, 0])?;
+        Ok(FpuF32::ZERO
+            .le(distance)
+            .then(|| (rdq(c, hit), rdq(c, hit.wrapping_add(HIT_NORMAL)))))
+    })
 }
 
 /// `void Rider_Place(cRider* self, Vec* pos, Vec* dir, int anim, float drop)` (0x11d660,
@@ -613,8 +530,7 @@ fn drop_ray(c: &mut Cpu, scratch: PlaceScratch, pos: V4) -> R<Option<(V4, V4)>> 
 /// below 2) resets its camera.
 ///
 /// `pos` and `dir` are the vectors the guest pointers address (taken at entry), `dir` as its
-/// (x, y); `hold` is `f12` as it comes in. `scratch` is where the register-level callees read
-/// and fill what they take pointers to (see [`PlaceScratch`]).
+/// (x, y); `hold` is `f12` as it comes in.
 ///
 /// Guest state a callee may change (the animation controller `+0x784`, the stance, the
 /// position, the rotation, the up axis) is never held across a call: it is read where the old
@@ -626,7 +542,6 @@ pub fn rider_place(
     dir: (FpuF32, FpuF32),
     anim_id: u32,
     hold: FpuF32,
-    scratch: PlaceScratch,
 ) -> R<()> {
     let zero = FpuF32::ZERO;
     // The ground normal: the up axis as it is before the first callee, until the drop hits.
@@ -644,7 +559,7 @@ pub fn rider_place(
     // The drop: ground position and normal, then `hold` above it.
     let mut p = pos;
     if zero.le(hold) {
-        if let Some((hit, normal)) = drop_ray(c, scratch, pos)? {
+        if let Some((hit, normal)) = drop_ray(c, pos)? {
             p = hit;
             n = normal;
         }
@@ -654,7 +569,7 @@ pub fn rider_place(
     // The position and the rotation: the heading about the up axis, then the tilt.
     let half = (angle - YAW_OFFSET) * HALF;
     with_rider(c, rider, |r| r.position = floats(p));
-    let (sin, cos) = sin_cos(c, half, scratch)?;
+    let (sin, cos) = sin_cos(c, half)?;
     let axis = rdq(c, AXIS);
     with_rider(c, rider, |r| {
         r.use_root_pose_override = 0;
@@ -665,7 +580,7 @@ pub fn rider_place(
     if TILT_MIN.lt(FpuF32(length.0)) {
         let unit = vscale(tilt, VuF32::div(VuF32::ONE, length));
         let tilt_half = asin(c, FpuF32(length.0).min(FpuF32::ONE))? * HALF;
-        let (sin, cos) = sin_cos(c, tilt_half, scratch)?;
+        let (sin, cos) = sin_cos(c, tilt_half)?;
         with_rider(c, rider, |r| {
             let heading_rot = lanes(r.rotation);
             r.rotation = floats(quat_mul(axis_quat(unit, sin, cos), heading_rot));
@@ -732,7 +647,7 @@ pub fn rider_place(
     let yaw = if stance == 0 { -zero } else { -PI };
     let origin = rdq(c, ORIGIN);
     with_anim(c, anim, |a| a.orientation_offset[0] = floats(origin));
-    let (sin, cos) = sin_cos(c, yaw * HALF, scratch)?;
+    let (sin, cos) = sin_cos(c, yaw * HALF)?;
     let axis = rdq(c, AXIS);
     let rot = floats(axis_quat(axis, sin, cos));
     with_anim(c, anim, |a| a.orientation_offset[1] = rot);
@@ -773,21 +688,6 @@ pub fn rider_place(
     Ok(())
 }
 
-/// [`rider_place`] with its [`PlaceScratch`] laid out on the guest stack, for callers that hold
-/// the vectors as values.
-pub fn rider_place_framed(
-    c: &mut Cpu,
-    rider: u32,
-    pos: V4,
-    dir: (FpuF32, FpuF32),
-    anim_id: u32,
-    hold: FpuF32,
-) -> R<()> {
-    with_place_scratch(c, |c, scratch| {
-        rider_place(c, rider, pos, dir, anim_id, hold, scratch)
-    })
-}
-
 /// The adapter for the register-level callers: the vectors are read through the pointers in
 /// `a1` and `a2` and the drop height is `f12`.
 fn a_rider_place(c: &mut Cpu) {
@@ -799,7 +699,7 @@ fn a_rider_place(c: &mut Cpu) {
         let pos = rdq(c, pos_ptr);
         (pos, (rdf(c, dir_ptr), rdf(c, dir_ptr.wrapping_add(4))))
     });
-    if rider_place_framed(c, rider, pos, dir, anim, hold).is_ok() {
+    if rider_place(c, rider, pos, dir, anim, hold).is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -816,6 +716,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
     use std::cell::Cell;
     use std::thread::LocalKey;
@@ -916,7 +817,7 @@ mod tests {
 
     /// The buffers a register-level callee is handed lie in the caller's frame, at or above the
     /// `sp` the callee runs with (its own frame lies below and cannot reach them), and do not
-    /// overlap each other: the old body's frame (0x230 bytes) and the native scratch both pass.
+    /// overlap each other: the old body's frame (0x230 bytes) and the lent buffers both pass.
     fn assert_caller_buffers(c: &Cpu, buffers: &[(u32, u32)]) {
         let sp = reg32(c, ssx3_ee_rt::cpu::reg::SP);
         for (i, &(p, len)) in buffers.iter().enumerate() {

@@ -645,45 +645,43 @@ impl PlayPosition {
 /// status, volume and play position up to date, or with `reset` mark every one dirty. Returns the
 /// `v0` that `SND_Unlock` leaves.
 pub fn path_plat_refresh_status(c: &mut Cpu, reset: u32) -> R<u64> {
-    guest_call::with_stack(c, 0x170, |c| {
-        gcall(c, SND_LOCK, [])?;
-        for idx in 0..PATH_PLAYER_COUNT {
-            if idx != 0 && event_due(c) {
-                deliver_event_here(c, 0x002a_eff0);
-            }
-            let player = rd32(c, player_base(idx));
-            if player == 0 {
-                continue;
-            }
-            if reset != 0 {
-                with_player(c, player, |p| {
-                    p.status = 0;
-                    p.dirty = 1;
-                });
-                continue;
-            }
-            let handle = with_player(c, player, |p| {
-                p.busy = 1;
-                p.handle
-            });
-            let position = if (handle as i32) < 0 {
-                PlayPosition::UNKNOWN
-            } else if read_player(c, player, |p| p.is_bank) != 0 {
-                refresh_bank_player(c, player, handle)?
-            } else {
-                refresh_stream_player(c, player, handle)?
-            };
-            with_player(c, player, |p| {
-                p.elapsed = position.elapsed_ms;
-                p.remaining = position.remaining_ms;
-                p.status = position.status;
-                p.dirty = 0;
-            });
+    gcall(c, SND_LOCK, [])?;
+    for idx in 0..PATH_PLAYER_COUNT {
+        if idx != 0 && event_due(c) {
+            deliver_event_here(c, 0x002a_eff0);
         }
-        // `SND_Unlock` may leave `v0` alone; the game has the players' upper address half in it.
-        c.g[V0][0] = u64::from(PATH_PLAYERS & 0xffff_0000);
-        guest_call::call_words(c, SND_UNLOCK, &[])
-    })
+        let player = rd32(c, player_base(idx));
+        if player == 0 {
+            continue;
+        }
+        if reset != 0 {
+            with_player(c, player, |p| {
+                p.status = 0;
+                p.dirty = 1;
+            });
+            continue;
+        }
+        let handle = with_player(c, player, |p| {
+            p.busy = 1;
+            p.handle
+        });
+        let position = if (handle as i32) < 0 {
+            PlayPosition::UNKNOWN
+        } else if read_player(c, player, |p| p.is_bank) != 0 {
+            refresh_bank_player(c, player, handle)?
+        } else {
+            refresh_stream_player(c, player, handle)?
+        };
+        with_player(c, player, |p| {
+            p.elapsed = position.elapsed_ms;
+            p.remaining = position.remaining_ms;
+            p.status = position.status;
+            p.dirty = 0;
+        });
+    }
+    // `SND_Unlock` may leave `v0` alone; the game has the players' upper address half in it.
+    c.g[V0][0] = u64::from(PATH_PLAYERS & 0xffff_0000);
+    guest_call::call_words(c, SND_UNLOCK, &[])
 }
 
 /// A player of a bank's sound `patch`, which it plays as its first request.

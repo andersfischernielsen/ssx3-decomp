@@ -1,17 +1,20 @@
-//! `src/misc.cpp`: the one hand-written replacement left of that unit, the EATimer addresses, and
-//! fixtures of the camera and rider code.
+//! `src/misc.cpp`: the EATimer addresses and fixtures of the camera and rider code. The one entry
+//! left, `f_003A39DC` (0x3a39dc), is a jump-table fragment of `UIVector_SetAnimParams` (0x3a3808),
+//! which is installed typed; it halts (`fragment_unreachable`, `docs/porting/fragments.tsv`).
 
 #[cfg(test)]
 use crate::abi;
 #[cfg(test)]
 use crate::abi::r32;
 
+use crate::game::fe::ovstatereplay::fragment_unreachable;
 #[cfg(test)]
 use crate::guest::Addr;
 #[cfg(test)]
 use crate::ps2f::FpuF32;
-use ssx3_ee as ee;
+#[cfg(test)]
 use ssx3_ee_rt::Cpu;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
@@ -25,9 +28,8 @@ use ssx3_ee_rt::vu0::Y;
 #[cfg(test)]
 use ssx3_ee_rt::vu0::Z;
 
-/// Replacements in this unit: (address, function, name).
-pub const OVERRIDES: &[(u32, GuestFn, &str)] =
-    &[(0x003a_39dc, store_f1_tail_003a39e0, "f_003A39DC")];
+/// Replacements in this unit: (address, function, name). The entry is a fragment.
+pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[(0x003a_39dc, fragment_unreachable, "f_003A39DC")];
 
 /// EE timer 1 registers.
 pub(crate) const T1_COUNT: u32 = 0x1000_0800;
@@ -235,21 +237,8 @@ pub(crate) fn bow_accumulate_impact(c: &mut Cpu) {
     c.g[A0][0] = Addr(rider.wrapping_add(bow_rider::ANIM)).lw(c);
 }
 
-/// The 4-byte stub at 0x3a39dc: stores `f1` at `t0 + 0x64`, then falls into
-/// the code at 0x3a39e0 (a tail jump).
-pub fn store_f1_tail_003a39e0(c: &mut Cpu) {
-    c.cycles += 1;
-    c.swc1(1, (c.g[T0][0] as u32).wrapping_add(0x64));
-    c.pc = 0x003a_39e0;
-    ee::s13::f_003a39e0(c);
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::difftest::check;
-
-    use crate::difftest::DATA;
-    use crate::difftest::fakes::machine;
     use ssx3_ee_rt::cpu::sx;
 
     use super::*;
@@ -334,28 +323,6 @@ pub(crate) mod tests {
         assert!(
             (at_240 - at_60).abs() < 1e-5,
             "240 Hz {at_240} vs 60 Hz {at_60}"
-        );
-    }
-
-    /// The 4-byte stub: the store of `f1` and the dispatcher's tail (the
-    /// index test fails at once, so it returns to `ra`).
-    #[test]
-    fn store_f1_tail_003a39e0_matches() {
-        check(
-            ee::s13::f_003a39dc__generated,
-            store_f1_tail_003a39e0,
-            200,
-            &|c, seed| {
-                let mut r = machine(c, seed, 0x003a_39dc, 0);
-                c.g[T0][0] = (DATA + 0x100) as u64;
-                c.f[1] = if seed % 2 == 0 {
-                    r.edge_f32()
-                } else {
-                    r.f32(100.0)
-                };
-                c.g[T2][0] = 5;
-                c.g[A1][0] = 3;
-            },
         );
     }
 }

@@ -10,10 +10,11 @@
 //!   put back to the base class's table, then `WorldObj_dtor(this, flags)`.
 //!
 //! The hash is typed (`ssx3_game_base::nash`): its collision cache is read through `read_hash`.
-//! The buffers the callees read (the query, the two segment vectors, the hit array) are at the old
-//! frame's address and offsets. `pos.z` is read again after the walk (the first read only makes
-//! the segment). `this` and `flags` of the destructor are kept whole; every other argument is
-//! addressed by its low word.
+//! The buffers the callees read (the segment, the query, the two segment vectors, the hit array
+//! and its count) are guest memory lent below `sp` (`scratch::lend`), at the old frame's
+//! offsets. `pos.z` is read again after the walk (the first read only makes the segment). `this`
+//! and `flags` of the destructor are kept whole; every other argument is addressed by its low
+//! word.
 //!
 //! The probe parameter is `t = (z + 20 - lo) / (hi - lo)`, clamped as the old body does (`0 <= t`:
 //! `min(t, 1)`, else `0`). It is about `0.5` for an ordinary `z` and `1` where `z - 100000` and
@@ -33,6 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::read_hash;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,10 +61,12 @@ const POS_Z: u32 = 0x08;
 /// The segment's range along z, and the height above `pos.z` the probe parameter is taken at.
 const RANGE: FpuF32 = FpuF32(0x47c3_5000);
 const PROBE_HEIGHT: FpuF32 = FpuF32(0x41a0_0000);
-/// The Nash frame (the old body's): the `CollSegment` at `+0`, the query (it reuses the first
-/// segment vector's place) at `+0xb0`, the second segment vector at `+0xc0`, the hit records
-/// (`0x80` bytes, up to `MAX_HITS`) and the hit count.
-const NASH_FRAME: u32 = 0x2190;
+/// The guest memory the probe lends its callees, at the old frame's offsets: the `CollSegment`
+/// at `+0`, the query (it reuses the first segment vector's place) at `+0xb0`, the second segment
+/// vector at `+0xc0`, the hit records (`0x80` bytes, up to `MAX_HITS`) and the hit count. It is
+/// the old frame's size, so the buffers keep the old address: the walk's callees store pointers
+/// to them in guest RAM.
+const NASH_LENT: u32 = 0x2190;
 const QUERY: u32 = 0xb0;
 const VEC_B: u32 = 0xc0;
 const HITS: u32 = 0xd0;
@@ -104,17 +108,6 @@ fn call_raw(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<()> {
     call_ptr(c, f, JOB_RA)
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame); `sp` is put
-/// back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Nash_ProbeVertical. ---------------------------------------------------------------------
 
 /// Whether the hit `cand`, at the same distance from `pos.z` as the best hit so far `best`, is
@@ -154,7 +147,7 @@ pub fn nash_probe_vertical(c: &mut Cpu, nash: u32, pos: u32, out_p: u32, out_n: 
     } else {
         FpuF32::ZERO
     };
-    framed(c, NASH_FRAME, |c, sp| {
+    lend(c, NASH_LENT, |c, sp| {
         let x = rd32(c, pos);
         let y = rd32(c, plus(pos, 4));
         let query = plus(sp, QUERY);
@@ -270,11 +263,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 // --- Tests. ----------------------------------------------------------------------------------
 
-/// Where the old walk of `Nash_ProbeVertical` has its frames, below the probe's own.
+/// Where the old walk of `Nash_ProbeVertical` has its frames, below the probe's lent buffers.
 #[cfg(test)]
 pub(crate) fn walk_frames() -> std::ops::Range<u32> {
     use crate::difftest::SP;
-    SP - 0x4000..SP - NASH_FRAME
+    SP - 0x4000..SP - NASH_LENT
 }
 
 #[cfg(test)]
@@ -854,7 +847,7 @@ pub(crate) mod tests {
             } else {
                 other += 1;
             }
-            let frame = top - NASH_FRAME;
+            let frame = top - NASH_LENT;
             for k in 1..calls {
                 let patch = get32(&mut c, slot_of(k) + REGS + 8);
                 cells[((patch - PATCHES) / PATCH_SIZE) as usize] = true;

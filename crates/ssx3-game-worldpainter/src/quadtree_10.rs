@@ -9,9 +9,8 @@
 //! (same-unit calls included) so the call logs match the generated bodies. The iterative split
 //! loop and merge comparisons are typed; no guest stack frame is built. `ISTR_*` forwards whole
 //! 64-bit lanes to `operator new`, `MEM_Free`, `MEM_copy`, the cMemMan mutex and
-//! `cMemMan_internalResizeBlock`. `LocStringTable_RemapId` lends a 2-byte key slot in a 0x20-byte
-//! `with_stack` scratch buffer to legacy `bsearch`, the same size the old frame gave it (accepted
-//! stack bridge for a single call).
+//! `cMemMan_internalResizeBlock`. `LocStringTable_RemapId` lends a 2-byte key slot
+//! (`scratch::lend`, 16 bytes) to legacy `bsearch` (accepted stack bridge for a single call).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the old
 //! cycle-driven event checks at loop back edges (native code charges no cycles, so the 60 Hz
@@ -24,10 +23,11 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{
-    reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0},
+    reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0},
     sx,
 };
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,8 +71,8 @@ const ISTR_DATA: u32 = 0x0048_6098;
 /// `cMemMan_m_mutex` (`0x540000 - 0x7500`).
 const MEM_MAN_MUTEX: u32 = 0x0053_8b00;
 
-/// `LocStringTable_RemapId` frame size and the key slot it lends to `bsearch`.
-const REMAP_FRAME_SIZE: u32 = 0x20;
+/// The key slot `LocStringTable_RemapId` lends to `bsearch` (a 16-bit key, 16-byte block).
+const REMAP_KEY_BYTES: u32 = 0x10;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -94,19 +94,6 @@ fn rd_le32(c: &mut Cpu, addr: u32) -> u32 {
     let b2 = c.bus.read8(addr.wrapping_add(2)) as u32;
     let b3 = c.bus.read8(addr.wrapping_add(3)) as u32;
     b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
-}
-
-/// Run `f` with a fresh guest stack frame of `size` bytes; the frame stays allocated on an
-/// unwind, as in the generated body's early return.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- cPS2MemCard leaf slots (0x2c67a8, 0x2c67e0, 0x2d37d8, 0x2d3920, 0x2d3928, 0x2d3970,
@@ -492,7 +479,7 @@ pub fn loc_string_table_compare_id_003dbac8(c: &mut Cpu, key_full: u64, entry_fu
 /// after the found key (big-endian bytes at entry+2/+3) or -1 when absent.
 pub fn loc_string_table_remap_id(c: &mut Cpu, key_full: u64, index_full: u64) -> R<u64> {
     let key = key_full as u16;
-    with_stack(c, REMAP_FRAME_SIZE, |c, frame| {
+    scratch::lend(c, REMAP_KEY_BYTES, |c, frame| {
         c.sh(frame, key as u64);
         let index = index_full as u32;
         let count = rd_le32(c, index.wrapping_add(8));

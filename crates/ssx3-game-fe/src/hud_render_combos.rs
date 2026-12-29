@@ -15,7 +15,7 @@
 //! game's.
 
 use crate::call::gcall;
-use crate::festatesskip_2::{at, gp_float, with_stack};
+use crate::festatesskip_2::{at, gp_float};
 use crate::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
     elem_size_value,
@@ -29,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::hud::read_hud;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::Arg;
 
 const ONE: FpuF32 = FpuF32::ONE;
@@ -118,18 +119,9 @@ fn signed_byte(v: u64) -> u64 {
     sx((((v as u32) << 24) as i32 >> 24) as u32)
 }
 
-/// Run `f` with `bytes` of scratch below `sp`. The first 0x40 bytes under `sp` stay free: a call
-/// made through the outgoing-argument area writes its stack words at `sp + 0..`, which must not
-/// land on the scratch.
-fn scratch<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> Res<T>) -> Res<T> {
-    const OUTGOING: u32 = 0x40;
-    with_stack(c, bytes + OUTGOING, |c, base| f(c, base + OUTGOING))
-}
-
 /// Lend `text` (NUL-terminated) to `f` as a guest string.
 fn with_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T>) -> Res<T> {
-    let size = (text.len() as u32 + 1 + 0xf) & !0xf;
-    scratch(c, size, |c, base| {
+    lend(c, text.len() as u32 + 1, |c, base| {
         for (i, byte) in text.iter().enumerate() {
             c.sb(base + i as u32, u64::from(*byte));
         }
@@ -160,7 +152,7 @@ fn with_sprite_vectors<T>(
     v: &SpriteVectors,
     f: impl FnOnce(&mut Cpu, [u32; 4]) -> Res<T>,
 ) -> Res<T> {
-    scratch(c, 0x30, |c, base| {
+    lend(c, 0x30, |c, base| {
         let (pos, size, scale, colour) = (base, base + 8, base + 0x10, base + 0x20);
         store_floats(c, pos, &v.position);
         store_floats(c, size, &v.size);

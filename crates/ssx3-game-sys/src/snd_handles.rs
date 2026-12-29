@@ -16,7 +16,7 @@
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::guest_call::{call_words, with_stack};
+use crate::guest_call::call_words;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -199,26 +199,24 @@ pub fn service(c: &mut Cpu, rate: u64) -> R<u32> {
     if due < ticks {
         return Ok(scaled);
     }
-    with_stack(c, 0x30, |c| {
-        loop {
-            call_words(c, TICK, &[])?;
-            if due < rd32(c, STATE + ST_TICKS) {
-                return Ok(1);
-            }
+    loop {
+        call_words(c, TICK, &[])?;
+        if due < rd32(c, STATE + ST_TICKS) {
+            return Ok(1);
         }
-    })
+    }
 }
 
 /// `void SND_DefaultLock(void)` (0x3b5860): the driver's default lock hook, which takes its
 /// recursive mutex. Returns the whole register `SND_MutexLock` leaves in `v0`.
 pub fn default_lock(c: &mut Cpu) -> R<u64> {
-    with_stack(c, 0x10, |c| call_words(c, MUTEX_LOCK, &[]))
+    call_words(c, MUTEX_LOCK, &[])
 }
 
 /// `void SND_DefaultUnlock(void)` (0x3b5880): the driver's default unlock hook, which gives its
 /// recursive mutex back. Returns the whole register `SND_MutexUnlock` leaves in `v0`.
 pub fn default_unlock(c: &mut Cpu) -> R<u64> {
-    with_stack(c, 0x10, |c| call_words(c, MUTEX_UNLOCK, &[]))
+    call_words(c, MUTEX_UNLOCK, &[])
 }
 
 // --- Handles. -----------------------------------------------------------------------------------
@@ -315,46 +313,42 @@ fn walk_step(c: &mut Cpu, first: u32, cursor: &mut WalkCursor<'_>) -> bool {
 /// once on reaching a channel that already has this pitch: the channels after it are left as
 /// they are. The stored `u16` is compared with the whole `pitch` register.
 pub fn set_pitch(c: &mut Cpu, handle: u64, pitch: u64) -> R<u64> {
-    with_stack(c, 0x60, |c| {
-        let first = call_words(c, HANDLE_TO_CHANNEL, &[handle])?;
-        if (first as i64) < 0 {
-            return Ok(first);
+    let first = call_words(c, HANDLE_TO_CHANNEL, &[handle])?;
+    if (first as i64) < 0 {
+        return Ok(first);
+    }
+    let mut index = WALK_START;
+    while next_handle_channel_value(c, first as u32, &mut index) {
+        let slot = channel_at(c, index).wrapping_add(CH_SET_PITCH);
+        if c.lhu(slot) == pitch {
+            return Ok(0);
         }
-        let mut index = WALK_START;
-        while next_handle_channel_value(c, first as u32, &mut index) {
-            let slot = channel_at(c, index).wrapping_add(CH_SET_PITCH);
-            if c.lhu(slot) == pitch {
-                return Ok(0);
-            }
-            c.sh(slot, pitch);
-            gcall(c, CHANNEL_CALC_PITCH, [index])?;
-            gcall(c, CHANNEL_APPLY_PITCH, [index])?;
-        }
-        Ok(first)
-    })
+        c.sh(slot, pitch);
+        gcall(c, CHANNEL_CALC_PITCH, [index])?;
+        gcall(c, CHANNEL_APPLY_PITCH, [index])?;
+    }
+    Ok(first)
 }
 
 /// `int SND_Stop(int handle)` (0x3b89e0): stop the voices of every channel of a handle. Returns
 /// the handle's first channel or the error of `SND_HandleToChannel`, as the whole register.
 pub fn stop(c: &mut Cpu, handle: u64) -> R<u64> {
-    with_stack(c, 0x30, |c| {
-        let first = call_words(c, HANDLE_TO_CHANNEL, &[handle])?;
-        if (first as i64) < 0 {
-            return Ok(first);
-        }
-        let mut index = WALK_START;
-        while next_handle_channel_value(c, first as u32, &mut index) {
-            gcall(c, CHANNEL_STOP_VOICES, [index])?;
-        }
-        Ok(first)
-    })
+    let first = call_words(c, HANDLE_TO_CHANNEL, &[handle])?;
+    if (first as i64) < 0 {
+        return Ok(first);
+    }
+    let mut index = WALK_START;
+    while next_handle_channel_value(c, first as u32, &mut index) {
+        gcall(c, CHANNEL_STOP_VOICES, [index])?;
+    }
+    Ok(first)
 }
 
 /// `int SND_IsHandleDone(int handle)` (0x3b8ab8): 1 when the handle no longer names a playing
 /// sound (`SND_HandleToChannel` answers a negative word), else 0. The handle is passed on as the
 /// whole register.
 pub fn is_handle_done(c: &mut Cpu, handle: u64) -> R<u32> {
-    let channel = with_stack(c, 0x10, |c| call_words(c, HANDLE_TO_CHANNEL, &[handle]))?;
+    let channel = call_words(c, HANDLE_TO_CHANNEL, &[handle])?;
     Ok(channel as u32 >> 31)
 }
 
@@ -364,22 +358,20 @@ pub fn is_handle_done(c: &mut Cpu, handle: u64) -> R<u32> {
 /// the handle's first channel or the error of `SND_HandleToChannel`, as the whole register.
 pub fn set_pan(c: &mut Cpu, handle: u64, azimuth: u32, elevation: u64) -> R<u64> {
     let elevation = (elevation as i64).clamp(ELEVATION_MIN, ELEVATION_MAX) as u64;
-    with_stack(c, 0x70, |c| {
-        let first = call_words(c, HANDLE_TO_CHANNEL, &[handle])?;
-        if (first as i64) < 0 {
-            return Ok(first);
-        }
-        let mut index = WALK_START;
-        while next_handle_channel_value(c, first as u32, &mut index) {
-            let ch = channel_at(c, index);
-            let patch_azimuth = c.lhu(ch.wrapping_add(CH_PATCH_AZIMUTH)) as u32;
-            c.sh(ch.wrapping_add(CH_ELEVATION), elevation);
-            let turned = patch_azimuth.wrapping_add(azimuth);
-            c.sh(ch.wrapping_add(CH_AZIMUTH), turned as u64);
-            gcall(c, CHANNEL_APPLY_PAN, [index])?;
-        }
-        Ok(first)
-    })
+    let first = call_words(c, HANDLE_TO_CHANNEL, &[handle])?;
+    if (first as i64) < 0 {
+        return Ok(first);
+    }
+    let mut index = WALK_START;
+    while next_handle_channel_value(c, first as u32, &mut index) {
+        let ch = channel_at(c, index);
+        let patch_azimuth = c.lhu(ch.wrapping_add(CH_PATCH_AZIMUTH)) as u32;
+        c.sh(ch.wrapping_add(CH_ELEVATION), elevation);
+        let turned = patch_azimuth.wrapping_add(azimuth);
+        c.sh(ch.wrapping_add(CH_AZIMUTH), turned as u64);
+        gcall(c, CHANNEL_APPLY_PAN, [index])?;
+    }
+    Ok(first)
 }
 
 /// `int SND_InitPlayParams(SNDPLAYOPTS* opts)` (0x3ba020): fill a block of play options with the
@@ -549,7 +541,7 @@ pub fn channel_calc_pitch(c: &mut Cpu, index: u32) -> R<u32> {
             let level = c.lb(lfo.wrapping_add(at)) as u32;
             cents = cents.wrapping_add(control_cents(level, depth));
         }
-        let factor = with_stack(c, 0x20, |c| gcall(c, CENTS_TO_PITCH, [cents]))?;
+        let factor = gcall(c, CENTS_TO_PITCH, [cents])?;
         c.sh(cache, factor as u64);
     }
     let cached = c.lhu(cache) as u32;
@@ -696,12 +688,13 @@ mod tests {
     const MUT_AT: u32 = BASE + 0x0c;
     const MUT_ADDR: u32 = BASE + 0x10;
     const MUT_VAL: u32 = BASE + 0x14;
-    /// What the function left: `v0`, `pc`, `sp`, `f0`, `f1`.
+    /// What the function left: `v0`, `pc`, (unused), `f0`, `f1`. `sp` is not compared: the typed
+    /// side keeps no frame.
     const RESULT: u32 = BASE + 0x20;
     /// The fakes' whole `v0` by call index.
     const ANSWERS: u32 = BASE + 0x40;
-    /// By call index (0x20 bytes each): the whole `a0` where the callee reads it, `sp` and the
-    /// entry address.
+    /// By call index (0x20 bytes each): the whole `a0` where the callee reads it and the entry
+    /// address.
     const JOURNAL: u32 = BASE + 0x400;
     const JOURNAL_LEN: u32 = 16;
 
@@ -820,8 +813,6 @@ mod tests {
             let a0 = c.g[A0][0];
             c.bus.write64(entry, a0);
         }
-        let sp = c.g[SP][0];
-        c.bus.write64(entry + 8, sp);
         // The entry address: another one inside the callee reaches the same function.
         c.bus.write32(entry + 0x10, c.pc);
         effect(c);
@@ -1033,8 +1024,9 @@ mod tests {
 
     /// Forced unwinds: for every call index below `calls`, the fake at that index unwinds. Where
     /// the run reaches it, both bodies must stop there: no later call, nothing stored after it,
-    /// `pc` the unwind address, `sp` as the old body leaves it, and the same memory (journal
-    /// included). Every index must be reached on some seed.
+    /// `pc` the unwind address, the same `v0` and the same memory (journal included). `sp` is
+    /// not compared: the old body leaves its frame open, the typed one has none. Every index
+    /// must be reached on some seed.
     fn unwinds(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), fix: &Fix, calls: u32) {
         let mut reached = vec![0u32; calls as usize];
         for seed in 0..SEEDS / 8 {
@@ -1056,12 +1048,11 @@ mod tests {
                     let then = AT_UNWIND.with(|a| a.take());
                     let now = snapshot(&mut c);
                     assert!(then == now, "{at}: stored after it");
-                    ends.push((now, c.g[SP][0], c.g[V0][0]));
+                    ends.push((now, c.g[V0][0]));
                 }
                 match &ends[..] {
                     [a, b] => {
-                        assert_eq!(a.1, b.1, "seed {seed} unwind at call {n}: sp");
-                        assert_eq!(a.2, b.2, "seed {seed} unwind at call {n}: v0");
+                        assert_eq!(a.1, b.1, "seed {seed} unwind at call {n}: v0");
                         assert!(a.0 == b.0, "seed {seed} unwind at call {n}: memory");
                         reached[n as usize] += 1;
                     }
@@ -1078,15 +1069,13 @@ mod tests {
         );
     }
 
-    /// Whole `v0`, `pc` and `sp` into `RESULT`, after a return and after an unwind.
+    /// Whole `v0` and `pc` into `RESULT`, after a return and after an unwind.
     macro_rules! with_v0 {
         ($name:ident, $f:expr) => {
             fn $name(c: &mut Cpu) {
                 ($f)(c);
-                let (v0, sp) = (c.g[V0][0], c.g[SP][0]);
-                c.bus.write64(RESULT, v0);
+                c.bus.write64(RESULT, c.g[V0][0]);
                 c.bus.write32(RESULT + 8, c.pc);
-                c.bus.write64(RESULT + 0x10, sp);
             }
         };
     }

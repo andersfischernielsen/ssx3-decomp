@@ -12,16 +12,16 @@
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges (except the DMA wait rounds, which
 //! advance to the next event at most one scanline so a stuck channel cannot spin forever),
-//! guest stack frames and saved registers (apart from the DMA buffer frame of
-//! `libmpeg_CheckOutputBuffer` and the resume frame of `libmpeg_ExtraBitInformation`), event
+//! guest stack frames and saved registers (`libmpeg_CheckOutputBuffer` lends only the message
+//! buffer `sprintf` fills and `libmpeg_Error` reads), event
 //! back-edge delivery timing (the 60 Hz boundary fixtures never make an event due), and stale
 //! argument registers for callees that ignore them. Kernel services: none; no function is held
 //! out of `TYPED`.
 //!
 //! `libmpeg_ExtraBitInformation` is dispatcher-shaped in the generated body (an event can unwind
-//! at the loop head `0x0040_7a28`). Its adapter keeps a small private resume frame below `sp`
-//! holding the sys pointer and caller `ra`, so a re-entry at `0x0040_7a28` finishes the flush and
-//! resumes the loop, and restores the caller exactly as the old epilogue did.
+//! at the loop head `0x0040_7a28`). It is a plain Rust loop now: its adapter accepts only the
+//! entry, halts with a message on a resume at the old loop head and sends other pcs to
+//! `jump_out`.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -138,9 +139,6 @@ const QUANT_ERR_SECOND: u32 = 0x0049_8038;
 const EB_ENTRY: u32 = 0x0040_7a10;
 const EB_HEAD: u32 = 0x0040_7a28;
 const EB_END: u32 = 0x0040_7a58;
-const EB_FRAME: u32 = 0x20;
-const EB_SAVED_SYS: u32 = 0x0;
-const EB_SAVED_RA: u32 = 0x10;
 
 /// DMA wait heads and one NTSC scanline of the wait-round bound (about a second of rounds).
 const COPY_WAIT_TO_HEAD: u32 = 0x0040_83d0;
@@ -168,19 +166,6 @@ fn call1(c: &mut Cpu, target: u32, a0: u64) -> R<u64> {
 
 fn call2(c: &mut Cpu, target: u32, a0: u64, a1: u64) -> R<u64> {
     call_full(c, target, [a0, a1, 0, 0, 0, 0, 0, 0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return and
-/// left lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 #[inline]
@@ -301,8 +286,7 @@ fn extra_bit_information_loop(c: &mut Cpu, sys_full: u64) -> R<()> {
 }
 
 /// `void libmpeg_ExtraBitInformation(MpegDec* sys)` (0x407a10): while a one-bit flag reads set,
-/// flush eight bits and read the next flag. The adapter handles the loop-head resume address
-/// `0x0040_7a28` used after an event unwind.
+/// flush eight bits and read the next flag.
 pub fn extra_bit_information(c: &mut Cpu, sys_full: u64) -> R<()> {
     extra_bit_information_loop(c, sys_full)
 }
@@ -311,33 +295,17 @@ fn a_libmpeg_extra_bit_information(c: &mut Cpu) {
     match c.pc {
         EB_ENTRY => {
             let sys_full = arg64(c, 0);
-            let sp0 = c.g[SP][0];
-            let frame = (sp0 as u32).wrapping_sub(EB_FRAME);
-            c.g[SP][0] = sx(frame);
-            c.sd(frame.wrapping_add(EB_SAVED_SYS), sys_full);
-            c.sd(frame.wrapping_add(EB_SAVED_RA), c.g[RA][0]);
-            let r = extra_bit_information(c, sys_full);
-            if r.is_ok() {
-                let ra = c.ld(frame.wrapping_add(EB_SAVED_RA));
+            let ra = c.g[RA][0];
+            if extra_bit_information(c, sys_full).is_ok() {
                 c.g[RA][0] = ra;
-                c.g[SP][0] = sx(frame.wrapping_add(EB_FRAME));
                 c.pc = ra as u32;
             }
         }
-        EB_HEAD => {
-            let frame = c.g[SP][0] as u32;
-            let sys_full = c.ld(frame.wrapping_add(EB_SAVED_SYS));
-            let r = (|| -> R<()> {
-                call2(c, LIBMPEG_FLUSH_BITS, sys_full, 8)?;
-                extra_bit_information_loop(c, sys_full)
-            })();
-            if r.is_ok() {
-                let ra = c.ld(frame.wrapping_add(EB_SAVED_RA));
-                c.g[RA][0] = ra;
-                c.g[SP][0] = sx(frame.wrapping_add(EB_FRAME));
-                c.pc = ra as u32;
-            }
-        }
+        EB_HEAD => (c.hooks.fatal)(
+            c,
+            EB_HEAD,
+            "libmpeg_ExtraBitInformation: resumed at a loop head (nothing resumes a loop now)",
+        ),
         pc => c.jump_out(pc, EB_ENTRY, EB_END),
     }
 }
@@ -550,9 +518,12 @@ fn a_libmpeg_copyright_extension(c: &mut Cpu) {
 
 // --- libmpeg_CheckOutputBuffer (0x4081d8). -----------------------------------------------------
 
+/// `libmpeg_CheckOutputBuffer`'s message buffer (the old 256-byte stack buffer).
+const MESSAGE_BYTES: u32 = 0x100;
+
 /// `int libmpeg_CheckOutputBuffer(MpegDec* dec, int* picSize)` (0x4081d8): whether the picture
-/// fits the decoder's output buffer; when it does not, formats the required size into the old
-/// 256-byte stack buffer and reports it through `libmpeg_Error`. Returns the fits flag.
+/// fits the decoder's output buffer; when it does not, formats the required size into a lent
+/// 256-byte buffer and reports it through `libmpeg_Error`. Returns the fits flag.
 pub fn check_output_buffer(c: &mut Cpu, dec_full: u64, pic_full: u64) -> R<u64> {
     let dec = dec_full as u32;
     let pic = pic_full as u32;
@@ -579,15 +550,16 @@ pub fn check_output_buffer(c: &mut Cpu, dec_full: u64, pic_full: u64) -> R<u64> 
     if fits != 0 {
         return Ok(fits);
     }
-    with_frame(c, 0x130, |c, frame| {
+    // The message buffer is lent: `sprintf` fills it and `libmpeg_Error` reads it.
+    lend(c, MESSAGE_BYTES, |c, msg| -> R<u64> {
         let a3 = c.lw(pic.wrapping_add(PIC_F08));
         let a2 = c.lw(pic.wrapping_add(PIC_F04));
         call_full(
             c,
             SPRINTF,
-            [sx(frame), CHECK_OUTPUT_FMT as u64, a2, a3, 0, 0, 0, 0],
+            [sx(msg), CHECK_OUTPUT_FMT as u64, a2, a3, 0, 0, 0, 0],
         )?;
-        call_full(c, LIBMPEG_ERROR, [dec_full, sx(frame), 0, 0, 0, 0, 0, 0])?;
+        call_full(c, LIBMPEG_ERROR, [dec_full, sx(msg), 0, 0, 0, 0, 0, 0])?;
         Ok(fits)
     })
 }

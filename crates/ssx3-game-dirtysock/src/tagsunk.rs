@@ -6,9 +6,10 @@
 //! through the named field offsets below. The calls that stay are made by address. The tag-field
 //! readers run natively.
 //!
-//! Accepted Rule 4 bridge: `TagFieldSetStringEscaped` builds the escaped string in Rust and lends
-//! it to its single `TagFieldSetString` call, in a frame of the old size (`0x140`) or as much
-//! larger as a long text needs; the old `strcpy` call is folded out (dropped in the boundary map).
+//! `TagFieldSetStringEscaped` builds the escaped string in Rust and lends it (`scratch::lend`) to
+//! its single `TagFieldSetString` call, at the base of a frame of the old size (`0x140`) or as
+//! much larger as a long text needs; the old `strcpy` call is folded out (dropped in the boundary
+//! map). The requests lend their records to the send alone, at the old frames' bases.
 //!
 //! The three reply callbacks (`LobbyMan_OnEditAccountReply`, `LobbyMan_OnLostByEmailReply`,
 //! `LobbyMan_OnLostByNameReply`) share one native reply builder; their old private list-head
@@ -16,7 +17,7 @@
 //!
 //! Floats: `LobbyMan_SendRequest` only copies its `f12` argument raw to `self+0xe0` (no arithmetic;
 //! passed as `FpuF32` and stored with `sw`). Not reproduced on purpose: cycle charges, guest stack
-//! frames and register saves (apart from the escaped-string scratch frame), event back-edge
+//! frames and register saves, event back-edge
 //! delivery timing (native code charges no cycles), and the unreachable placement-new `node + 8 ==
 //! 0` skip branch (only taken for pointer `0xfffffff8`). Kernel services: none.
 
@@ -24,14 +25,15 @@ use crate::abi::{arg, arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
-use crate::tags::{TagRecord, lend_field, write_text};
+use crate::tags::{TagRecord, field_lend, write_text};
 use crate::tags_2::escaped_text;
 use crate::tags_3::{FieldString, string_value};
-use crate::tagsunk_2::{call_wide, request_frame, send_direct, send_request};
+use crate::tagsunk_2::{call_wide, send_direct, send_request};
 use crate::tagsunk_17::{NameLoops, assign_names, post_plain_event, reply_text};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -115,30 +117,21 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `size` bytes below `sp`; `sp` is restored when `f` completes
-/// normally (an unwinding callee leaves the frame open, as the old epilogue did).
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- TagFieldSetStringEscaped. -----------------------------------------------------------------
 
 /// `int TagFieldSetStringEscaped(char* buf, int size, const char* key, const char* value)`
-/// (0x259288): store `value` with `TagFieldSetString`, or its escaped copy from this frame. The
-/// original had room for 255 characters of the copy, this makes the room the text needs.
+/// (0x259288): store `value` with `TagFieldSetString`, or its escaped copy, lent at the old
+/// frame's base. The original had room for 255 characters of the copy, this lends the room the
+/// text needs.
 pub fn tag_field_set_string_escaped(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     const FRAME: u32 = 0x140;
     let set = |c: &mut Cpu, value| call_wide(c, TAG_FIELD_SET_STRING, [a0, a1, a2, value]);
     match escaped_text(c, a3 as u32) {
-        Some(text) => lend_field(c, FRAME, 0, &text, |c, at| set(c, sx(at))),
-        None => with_frame(c, FRAME, |c, _| set(c, a3)),
+        Some(text) => lend(c, field_lend(FRAME, 0, &text), |c, at| {
+            write_text(c, at, &text);
+            set(c, sx(at))
+        }),
+        None => set(c, a3),
     }
 }
 
@@ -520,13 +513,14 @@ pub fn lobby_man_on_lost_by_name_reply(c: &mut Cpu, this: u64, reply: u64) -> R<
 pub fn lobby_man_send_chat(c: &mut Cpu, this: u64, text: u64) -> R<u64> {
     const FRAME: u32 = 0x220;
     const KEY_TEXT: u64 = 0x004a_3010;
-    request_frame(c, FRAME, |c, sp| {
-        if c.lw((this as u32).wrapping_add(L_STATE)) == 0 {
-            return Ok(0);
-        }
-        let mut record = TagRecord::new(0x200);
-        c.g[V0][0] = record.set_string_escaped(c, KEY_TEXT, text)?;
-        let command = u32::from_be_bytes(*b"mesg");
+    if c.lw((this as u32).wrapping_add(L_STATE)) == 0 {
+        return Ok(0);
+    }
+    let mut record = TagRecord::new(0x200);
+    c.g[V0][0] = record.set_string_escaped(c, KEY_TEXT, text)?;
+    let command = u32::from_be_bytes(*b"mesg");
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, FRAME, |c, sp| {
         send_direct(c, this, sp, &record, command, 0, 0)
     })
 }
@@ -556,30 +550,31 @@ pub fn lobby_man_edit_account(c: &mut Cpu, this: u64, info: u32) -> R<u64> {
     const KEY_SPAM: u64 = 0x004a_3048;
     const KEY_MAIL: u64 = 0x004a_3050;
     let lobby = this as u32;
-    request_frame(c, FRAME, |c, sp| {
-        let field = |c: &mut Cpu, offset| c.lw(info.wrapping_add(offset));
-        let mut record = TagRecord::new(0x200);
-        let name = c.lw(lobby.wrapping_add(USER_NAME));
-        record.set_string(c, KEY_NAME, name)?;
-        if field(c, PASSWORD_CHANGED) != 0 {
-            let password = c.lw(lobby.wrapping_add(PASSWORD));
-            record.set_string(c, KEY_PASS, password)?;
-            let new_password = field(c, NEW_PASSWORD);
-            record.set_string(c, KEY_CHNG, new_password)?;
-        }
-        if field(c, SPAM_CHANGED) != 0 {
-            let yn = |flag: u64| Arg::Int(u64::from(if flag != 0 { b'Y' } else { b'N' }));
-            let prefs = [yn(field(c, SPAM0)), yn(field(c, SPAM1))];
-            let spam = sprintf_guest_format(c, SPAM_FORMAT, &prefs);
-            record.set_bytes(c, KEY_SPAM, &spam)?;
-        }
-        // The mail flag is the last value in v0 before the send, unless its field is set.
-        c.g[V0][0] = if field(c, MAIL_CHANGED) != 0 {
-            let mail = field(c, NEW_MAIL);
-            record.set_string(c, KEY_MAIL, mail)?
-        } else {
-            0
-        };
+    let field = |c: &mut Cpu, offset| c.lw(info.wrapping_add(offset));
+    let mut record = TagRecord::new(0x200);
+    let name = c.lw(lobby.wrapping_add(USER_NAME));
+    record.set_string(c, KEY_NAME, name)?;
+    if field(c, PASSWORD_CHANGED) != 0 {
+        let password = c.lw(lobby.wrapping_add(PASSWORD));
+        record.set_string(c, KEY_PASS, password)?;
+        let new_password = field(c, NEW_PASSWORD);
+        record.set_string(c, KEY_CHNG, new_password)?;
+    }
+    if field(c, SPAM_CHANGED) != 0 {
+        let yn = |flag: u64| Arg::Int(u64::from(if flag != 0 { b'Y' } else { b'N' }));
+        let prefs = [yn(field(c, SPAM0)), yn(field(c, SPAM1))];
+        let spam = sprintf_guest_format(c, SPAM_FORMAT, &prefs);
+        record.set_bytes(c, KEY_SPAM, &spam)?;
+    }
+    // The mail flag is the last value in v0 before the send, unless its field is set.
+    c.g[V0][0] = if field(c, MAIL_CHANGED) != 0 {
+        let mail = field(c, NEW_MAIL);
+        record.set_string(c, KEY_MAIL, mail)?
+    } else {
+        0
+    };
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, FRAME, |c, sp| {
         send_request(
             c,
             this,
@@ -588,9 +583,9 @@ pub fn lobby_man_edit_account(c: &mut Cpu, this: u64, info: u32) -> R<u64> {
             STATE_EDIT_ACCOUNT,
             u32::from_be_bytes(*b"edit"),
             EDIT_ACCOUNT_CALLBACK,
-        )?;
-        post_plain_event(c, lobby, EVENT_EDITING_ACCOUNT)
-    })
+        )
+    })?;
+    post_plain_event(c, lobby, EVENT_EDITING_ACCOUNT)
 }
 
 // --- TagFieldGetStringUnescaped (0x259310) and LobbyMan_ParseNameSuggestions (0x25bc48). -------
@@ -646,18 +641,19 @@ pub fn lobby_man_parse_name_suggestions(c: &mut Cpu, this: u32, msg: u32) -> R<u
     const KEY_OPTS: u32 = 0x004a_3090;
     const SUGGESTIONS: u32 = 0x274;
     const NUM_SUGGESTIONS: u32 = 0x284;
-    request_frame(c, FRAME, |c, sp| {
-        let names = reply_text(c, msg, KEY_OPTS);
-        c.g[V0][0] = names.result;
-        let count = this.wrapping_add(NUM_SUGGESTIONS);
-        let slots = this.wrapping_add(SUGGESTIONS);
-        let loops = NameLoops {
-            next_name: 0x0025_bca0,
-            next_byte: 0x0025_bcb8,
-        };
-        assign_names(c, loops, count, slots, sp, names.text())?;
-        Ok(c.g[V0][0])
-    })
+    let names = reply_text(c, msg, KEY_OPTS);
+    c.g[V0][0] = names.result;
+    let count = this.wrapping_add(NUM_SUGGESTIONS);
+    let slots = this.wrapping_add(SUGGESTIONS);
+    let loops = NameLoops {
+        next_name: 0x0025_bca0,
+        next_byte: 0x0025_bcb8,
+    };
+    // Each name is copied for its string's assignment into memory lent at the old frame's base.
+    lend(c, FRAME, |c, sp| {
+        assign_names(c, loops, count, slots, sp, names.text())
+    })?;
+    Ok(c.g[V0][0])
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -2077,12 +2073,14 @@ mod request_tests {
                     (at..).zip(text).all(|(at, &byte)| c.bus.read8(at) == byte)
                 };
                 if value as u32 != 0 {
-                    // The setter's own frame lies right under this one.
+                    // The setter's own frame lies right under the lent copy, or under the caller.
+                    let quoted = c.bus.read8(value as u32) == b'\'';
+                    let below = if quoted { frame } else { 0 };
                     assert!(
-                        begins(&mut c, sp - frame - SETTER_FRAME, b"TEXT="),
+                        begins(&mut c, sp - below - SETTER_FRAME, b"TEXT="),
                         "case {case}"
                     );
-                    if c.bus.read8(value as u32) == b'\'' {
+                    if quoted {
                         assert!(begins(&mut c, sp - frame, b"`'"), "case {case}");
                     }
                 }

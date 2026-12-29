@@ -20,11 +20,12 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
 
@@ -123,20 +124,6 @@ fn find_named(c: &mut Cpu, owner: u64, name: u32) -> R<u64> {
     let hash = call(c, STR_HASH, &[name as u64])?;
     let screen = rd(c, owner, SCREEN);
     call(c, FIND_OBJECT, &[screen, hash])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (the text buffers a chain of legacy
-/// string callees fill and read; the typed body itself never reads them) and restores the stack
-/// pointer afterwards. The size is the old frame's: `sp` up to its lowest register save.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// The localised string for the key `name` (`SSXApp->FELocale->getStringByHash(StrHash(name))`):
@@ -730,7 +717,7 @@ fn guest_wide(c: &mut Cpu, address: u32) -> Vec<u16> {
 /// `f` calls (the accepted Rule 4 bridge: a register-level setter reads the text through a
 /// pointer); the buffer is not read back.
 fn lend_wide<T>(c: &mut Cpu, units: &[u16], f: impl FnOnce(&mut Cpu, u64) -> R<T>) -> R<T> {
-    with_stack(c, 2 * units.len() as u32 + 0x10, |c, buffer| {
+    lend(c, 2 * units.len() as u32 + 0x10, |c, buffer| {
         for (k, &unit) in units.iter().enumerate() {
             c.sh(buffer + 2 * k as u32, u64::from(unit));
         }
@@ -741,7 +728,7 @@ fn lend_wide<T>(c: &mut Cpu, units: &[u16], f: impl FnOnce(&mut Cpu, u64) -> R<T
 
 /// [`lend_wide`] for a byte string.
 fn lend_bytes<T>(c: &mut Cpu, bytes: &[u8], f: impl FnOnce(&mut Cpu, u64) -> R<T>) -> R<T> {
-    with_stack(c, bytes.len() as u32 + 0x10, |c, buffer| {
+    lend(c, bytes.len() as u32 + 0x10, |c, buffer| {
         for (k, &byte) in bytes.iter().enumerate() {
             c.sb(buffer + k as u32, u64::from(byte));
         }

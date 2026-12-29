@@ -26,7 +26,8 @@
 //! the callee in `f12..f17`.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the focus loops, stack frames
-//! and saved registers (the group's rectangle scratch lives in a small frame below `sp`), the
+//! and saved registers (a buffer a callee fills or reads is lent guest memory,
+//! [`ssx3_game_base::scratch::lend`]; the rest are Rust values), the
 //! scratch values the old bodies left in registers. The quad's vertices are written word by word
 //! (the old body used `sq`, which also rounds an unaligned pointer down; the game's vertex
 //! arrays are 16-byte aligned). `MenuSysItem_HandleInput` maps the key codes as the generated
@@ -42,6 +43,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -148,16 +150,8 @@ fn slot(items: u32, index: u32) -> u32 {
     items.wrapping_add(index << 2)
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
+/// The size of an `sRect` (four floats), the record the measure methods fill.
+const RECT_BYTES: u32 = 0x10;
 
 // --- The item. ---------------------------------------------------------------------------------
 
@@ -506,7 +500,7 @@ pub fn menu_sys_build_quad(c: &mut Cpu, v: u32, r: u32, t: u32) -> R<u32> {
 /// and the shown row otherwise; the width is the widest row, rows other than the shown one
 /// counting 20 more. `out` is (0, 0, width, height). Returns `out`.
 pub fn menu_sys_group_item_measure(c: &mut Cpu, out: u32, this: u32) -> R<u32> {
-    framed(c, 0x20, |c, buf| {
+    lend(c, RECT_BYTES, |c, buf| {
         let owner = rd32(c, this + GR_OWNER);
         let sys = rd32(c, owner + PG_SYS);
         wr32(c, this + GR_SYS, sys);
@@ -1156,7 +1150,7 @@ pub fn menu_sys_int8_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
 pub fn menu_sys_int8_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<u32> {
     let cell = rd32(c, item + IT_F18);
     let value = c.lb(cell) as u32;
-    framed(c, 0xa0, |c, buf| {
+    lend(c, 0xa0, |c, buf| {
         gcall(c, SPRINTF, [buf, INT_FORMAT, value])?;
         let text = rd32(c, item + IT_F14);
         gcall5(c, ITEM_DRAW_ROW, [item, ctx, text, 0], buf)
@@ -1205,7 +1199,7 @@ pub fn menu_sys_int_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
 pub fn menu_sys_int_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<u32> {
     let cell = rd32(c, item + IT_F18);
     let value = rd32(c, cell);
-    framed(c, 0xa0, |c, buf| {
+    lend(c, 0xa0, |c, buf| {
         gcall(c, SPRINTF, [buf, INT_FORMAT, value])?;
         let text = rd32(c, item + IT_F14);
         gcall5(c, ITEM_DRAW_ROW, [item, ctx, text, 0], buf)
@@ -1733,7 +1727,7 @@ fn wscript_man(c: &mut Cpu) -> u32 {
 /// `void MenuSysFloatItem_Draw(item, ctx)` (0x2ce100): the text of `*value * scale + bias` in a
 /// string object (a frame buffer), the row drawn with it, the string destroyed (`flags` 2).
 pub fn menu_sys_float_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<()> {
-    framed(c, 0x40, |c, buf| {
+    lend(c, 0x40, |c, buf| {
         let cell = rd32(c, item + IT_F18);
         let scale = rdf(c, item + IT_F24);
         let value = rdf(c, cell);
@@ -1758,7 +1752,7 @@ pub fn menu_sys_float_range_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<
 /// as a double through `sprintf` into a frame buffer, the row drawn with it. Returns the row's
 /// result.
 pub fn menu_sys_float_range_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<u32> {
-    framed(c, 0xb0, |c, buf| {
+    lend(c, 0xb0, |c, buf| {
         let g = gp(c);
         let degrees = rdf(c, g.wrapping_sub(GP_DEGREES));
         let cell = rd32(c, item + IT_F18);
@@ -1881,7 +1875,7 @@ pub fn menu_sys_group_item_on_focus(c: &mut Cpu, this: u32, mode: u32) -> R<()> 
 /// (`+0x18`) into a frame buffer; the width grows by 36 and the height is at least 29. Returns
 /// `out`.
 pub fn menu_sys_color_swatch_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
-    framed(c, 0x30, |c, buf| {
+    lend(c, RECT_BYTES, |c, buf| {
         let text = rd32(c, item + IT_F18);
         gcall5(c, ITEM_MEASURE_ROW, [buf, item, text, 0], 0)?;
         let width = rdf(c, buf + 8) + FpuF32(SWATCH_EXTRA_W);
@@ -1910,7 +1904,7 @@ fn vector_doubles(c: &mut Cpu, item: u32) -> R<[u64; 3]> {
 /// `MenuSysVectorLabelItem_Measure(out, item)` (0x2d0450): the vector's three floats formatted
 /// with `sprintf` into a frame buffer, the row measure of it. Returns `out`.
 pub fn menu_sys_vector_label_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
-    framed(c, 0xe0, |c, buf| {
+    lend(c, 0xe0, |c, buf| {
         let d = vector_doubles(c, item)?;
         call64(c, SPRINTF, &[sx(buf), sx(VECTOR_FORMAT), d[0], d[1], d[2]])?;
         let text = rd32(c, item + IT_F18);
@@ -1922,7 +1916,7 @@ pub fn menu_sys_vector_label_item_measure(c: &mut Cpu, out: u32, item: u32) -> R
 /// `MenuSysVectorLabelItem_Draw(item, ctx)` (0x2d0500): as the measure, the row drawn. Returns the
 /// row's result.
 pub fn menu_sys_vector_label_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<u32> {
-    framed(c, 0xe0, |c, buf| {
+    lend(c, 0xe0, |c, buf| {
         let d = vector_doubles(c, item)?;
         call64(c, SPRINTF, &[sx(buf), sx(VECTOR_FORMAT), d[0], d[1], d[2]])?;
         let text = rd32(c, item + IT_F18);
@@ -2221,13 +2215,29 @@ fn set_font_color(c: &mut Cpu, font: u32, src: u32) {
 /// Copy 16 bytes between addresses of any alignment (the old bodies' `ldl`/`ldr`, `sdl`/`sdr`
 /// pairs: both halves are loaded before the first store).
 fn copy16(c: &mut Cpu, dst: u32, src: u32) {
+    let b = read16(c, src);
+    write16(c, dst, &b);
+}
+
+/// The 16 bytes at `src` (a rectangle), read byte by byte.
+fn read16(c: &mut Cpu, src: u32) -> [u8; 16] {
     let mut b = [0u8; 16];
     for (i, x) in b.iter_mut().enumerate() {
         *x = c.lbu(src.wrapping_add(i as u32)) as u8;
     }
+    b
+}
+
+/// Store 16 bytes at `dst` byte by byte.
+fn write16(c: &mut Cpu, dst: u32, b: &[u8; 16]) {
     for (i, x) in b.iter().enumerate() {
         c.sb(dst.wrapping_add(i as u32), *x as u64);
     }
+}
+
+/// The width (`+8`) of a rectangle held as bytes.
+fn rect_width(b: &[u8; 16]) -> FpuF32 {
+    FpuF32(u32::from_le_bytes([b[8], b[9], b[10], b[11]]))
 }
 
 /// `void MenuSysItem_OnFocus(item, mode)` (0x2ca368): nothing. (`OnBlur` at 0x2ca370 is the
@@ -2486,7 +2496,7 @@ pub fn menu_sys_item_draw_row(
     } else {
         (COLOR_OFF, ROW_COLOR_OFF)
     };
-    framed(c, 0x10, |c, color| {
+    lend(c, 0x10, |c, color| {
         wr32(c, color, F_ONE.0);
         for k in 0..3 {
             let v = rd32(c, rgb + 4 * k);
@@ -2676,7 +2686,7 @@ pub fn menu_sys_page_draw(c: &mut Cpu, page: u32) -> R<()> {
         DRAW_MIN_RECTS
     };
     // The measure result, then one rectangle per item.
-    framed(c, 0x10 + 16 * entries, |c, buf| {
+    lend(c, 0x10 + 16 * entries, |c, buf| {
         let rect_of = |i: u32| buf.wrapping_add(0x10).wrapping_add(i << 4);
         let half = FpuF32(0x3f00_0000);
         let mut max_w = FpuF32::ZERO;
@@ -2838,7 +2848,7 @@ fn fill_color_vertices(c: &mut Cpu, v: u32, n: u32, a: i32, r: i32, g: i32, b: i
 /// corners, four edges and the middle are drawn with `drawTexturedScreenQuad`, the texture
 /// windows in quarters. The vertices keep the colour (times 128, truncated) in their words.
 pub fn menu_sys_page_draw_frame(c: &mut Cpu, page: u32, rect: u32, col: u32) -> R<()> {
-    framed(c, 0xe0, |c, buf| {
+    lend(c, 0xe0, |c, buf| {
         let (quad_r, quad_t) = (buf + 0xc0, buf + 0xd0);
         let k128 = FpuF32(0x4300_0000);
         let comp = |c: &mut Cpu, i: u32| (rdf(c, col + 4 * i) * k128).to_i32();
@@ -2903,15 +2913,16 @@ pub fn menu_sys_page_draw_frame(c: &mut Cpu, page: u32, rect: u32, col: u32) -> 
 /// manager (slot 71): a bar pair on one side of the box and a point on the other. The draw
 /// state's halfword at `+0x10` becomes -1 and word `+4` bits 2-6 become 1.
 fn scroll_arrow(c: &mut Cpu, page: u32, rect: u32, below: bool) -> R<()> {
-    framed(c, 0x150, |c, buf| {
-        gvcall(c, page, PG_VTABLE, VT_DRAW_BOX, &[rect, COLOR_ON])?;
-        let gm = rd32(c, GRMAN_PTR);
-        let top = rd32(c, gm + GM_TOP);
-        c.sh(top + 0x10, 0xffff);
-        let gm = rd32(c, GRMAN_PTR);
-        let top = rd32(c, gm + GM_TOP);
-        let w4 = rd32(c, top + 4);
-        wr32(c, top + 4, (w4 & 0xffff_ff83) | 0x4);
+    gvcall(c, page, PG_VTABLE, VT_DRAW_BOX, &[rect, COLOR_ON])?;
+    let gm = rd32(c, GRMAN_PTR);
+    let top = rd32(c, gm + GM_TOP);
+    c.sh(top + 0x10, 0xffff);
+    let gm = rd32(c, GRMAN_PTR);
+    let top = rd32(c, gm + GM_TOP);
+    let w4 = rd32(c, top + 4);
+    wr32(c, top + 4, (w4 & 0xffff_ff83) | 0x4);
+    // Real boundary: the six strip vertices (0x30 bytes each) lent to the tri-strip method.
+    lend(c, 6 * 0x30, |c, buf| {
         let k128 = FpuF32(0x4300_0000);
         let r = (rdf(c, ROW_COLOR_ON) * k128).to_i32();
         let g = (rdf(c, ROW_COLOR_ON + 4) * k128).to_i32();
@@ -3136,27 +3147,23 @@ pub fn menu_sys_bool_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
     if on != 0 {
         let off = rd32(c, item + IT_F1C);
         if off != 0 {
-            // The old frame size, so the scratch rectangle has the old address (the row-measure
-            // recorder logs it).
-            return framed(c, 0x70, |c, buf| {
-                let scratch = buf + 0x20;
+            // The row measure fills the lent scratch rectangle; both answers are Rust copies.
+            let (first, second) = lend(c, RECT_BYTES, |c, scratch| {
                 let caption = rd32(c, item + IT_F14);
                 gcall5(c, ITEM_MEASURE_ROW, [scratch, item, caption, 0], on)?;
-                copy16(c, buf, scratch);
+                let first = read16(c, scratch);
                 let caption = rd32(c, item + IT_F14);
                 let off = rd32(c, item + IT_F1C);
                 gcall5(c, ITEM_MEASURE_ROW, [scratch, item, caption, 0], off)?;
-                copy16(c, buf + 0x10, scratch);
-                let first = rdf(c, buf + 8);
-                let second = rdf(c, buf + 0x18);
-                let wider = if c_lt_s(c, second, first) {
-                    buf
-                } else {
-                    buf + 0x10
-                };
-                copy16(c, out, wider);
-                Ok(out)
-            });
+                Ok((first, read16(c, scratch)))
+            })?;
+            let wider = if c_lt_s(c, rect_width(&second), rect_width(&first)) {
+                first
+            } else {
+                second
+            };
+            write16(c, out, &wider);
+            return Ok(out);
         }
     }
     let caption = rd32(c, item + IT_F14);
@@ -3398,9 +3405,8 @@ pub fn menu_sys_enum_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
 /// at `+0x1c`, count at `+0x18`); the result is the rectangle of the widest (a later one replaces
 /// the best only when strictly wider). Returns `out`.
 pub fn menu_sys_enum_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
-    // The frame has the old body's size, so the scratch rectangle sits at the same address.
-    framed(c, 0x70, |c, buf| {
-        let (best, scratch) = (buf, buf + 0x10);
+    // The row measure fills the lent scratch rectangle; the widest so far is a Rust copy.
+    let best = lend(c, RECT_BYTES, |c, scratch| {
         let caption = rd32(c, item + IT_F14);
         gcall5(
             c,
@@ -3409,7 +3415,7 @@ pub fn menu_sys_enum_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
             ENUM_DEFAULT_TEXT,
         )?;
         let mut count = rd32(c, item + IT_F18) as i32;
-        copy16(c, best, scratch);
+        let mut best = read16(c, scratch);
         let mut i: i32 = 0;
         if count > 0 {
             loop {
@@ -3418,9 +3424,8 @@ pub fn menu_sys_enum_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
                 let caption = rd32(c, item + IT_F14);
                 gcall5(c, ITEM_MEASURE_ROW, [scratch, item, caption, 0], label)?;
                 let wider = rdf(c, scratch + 8);
-                let widest = rdf(c, best + 8);
-                if c_lt_s(c, widest, wider) {
-                    copy16(c, best, scratch);
+                if c_lt_s(c, rect_width(&best), wider) {
+                    best = read16(c, scratch);
                 }
                 count = rd32(c, item + IT_F18) as i32;
                 i = i.wrapping_add(1);
@@ -3429,9 +3434,10 @@ pub fn menu_sys_enum_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
                 }
             }
         }
-        copy16(c, out, best);
-        Ok(out)
-    })
+        Ok(best)
+    })?;
+    write16(c, out, &best);
+    Ok(out)
 }
 
 /// The row draw of the items that show their caption only: `MenuSysItem_DrawRow(item, ctx, 0,
@@ -5206,14 +5212,14 @@ mod tests {
         n
     }
 
+    /// A logged register: an address inside the stack window is one token (the two sides lend
+    /// their buffers at different addresses).
+    fn logged(v: u64) -> u32 {
+        crate::difftest::vectors::value_or_stack(v, &(TEST_SP - 0x4000..TEST_SP)) as u32
+    }
+
     fn regs5(c: &Cpu) -> [u32; 5] {
-        [
-            c.g[A0][0] as u32,
-            c.g[A1][0] as u32,
-            c.g[A2][0] as u32,
-            c.g[A3][0] as u32,
-            c.g[T0][0] as u32,
-        ]
+        [A0, A1, A2, A3, T0].map(|r| logged(c.g[r][0]))
     }
 
     /// `MenuSysItem_DrawRow`: records its five arguments, answers a number of its call index.
@@ -5638,7 +5644,7 @@ mod tests {
         let regs = [A0, A1, A2, A3, T0];
         let mut v = [0u64; 8];
         for (i, r) in regs.iter().enumerate().take(nargs) {
-            v[i] = c.g[*r][0] as u32 as u64;
+            v[i] = logged(c.g[*r][0]) as u64;
         }
         v[5] = c.f[12] as u64;
         v[6] = c.f[13] as u64;

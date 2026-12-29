@@ -21,11 +21,12 @@
 
 use crate::abi::arg;
 use crate::call::Unwound;
-use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at, with_stack};
+use crate::guest_call::{call_words, loop_head, put_bytes, return_to, text_at};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::softfp::truncdfsf2;
 
 type R<T> = Result<T, Unwound>;
@@ -39,17 +40,12 @@ const EA_MEM_FREE: u32 = 0x0031_7e98;
 const ATOF: u32 = 0x0041_87a0;
 const STRTOL: u32 = 0x0041_e9e0;
 
-// --- The game's stack frames, for the calls above. ---------------------------------------------
+// --- The text of a number. ---------------------------------------------------------------------
 
-const OPEN_FRAME: u32 = 0x40;
-const CLOSE_FRAME: u32 = 0x30;
-/// `IniParser_GetInt` and `IniParser_GetFloat`.
-const GET_FRAME: u32 = 0x30;
-/// `IniParser_ReadInt` or `IniParser_ReadFloat`, `sscanf` and `__svfscanf`.
-const SCAN_FRAME: u32 = 0x30 + 0xf0 + 0x320;
-/// Where the last of these keeps the text of a number, and how much of it.
-const SCAN_TEXT: u32 = 0x100;
+/// How much of a word `__svfscanf` keeps for a number. The text, with its NUL, is lent on the
+/// stack to the game's `strtol` or `atof`.
 const SCAN_LONGEST: usize = 0x15d;
+const SCAN_LENT: u32 = SCAN_LONGEST as u32 + 1;
 
 // --- Loop heads. -------------------------------------------------------------------------------
 
@@ -85,24 +81,22 @@ pub(crate) struct IniParser {
 impl IniParser {
     /// `IniParser_ctor` (0x2a77f8): load the file whose path is at `path`.
     pub(crate) fn open(c: &mut Cpu, path: u64) -> R<Self> {
-        with_stack(c, OPEN_FRAME, |c| {
-            let size = call_words(c, EA_FILE_GET_PATH_SIZE, &[path])?;
-            let mut base = 0;
-            if size != 0 {
-                let with_nul = sx((size as u32).wrapping_add(1));
-                let text = [with_nul, path, TEXT_ALLOC_FLAGS, 0];
-                let buffer = call_words(c, OPERATOR_NEW_NAMED, &text)?;
-                call_words(c, EA_FILE_LOAD_FILE_INTO_EX, &[path, buffer, with_nul])?;
-                base = buffer as u32;
-                c.sb(base.wrapping_add(size as u32), 0);
-            }
-            Ok(Self {
-                size: size as u32,
-                base,
-                cursor: base,
-                token: Vec::new(),
-                record: None,
-            })
+        let size = call_words(c, EA_FILE_GET_PATH_SIZE, &[path])?;
+        let mut base = 0;
+        if size != 0 {
+            let with_nul = sx((size as u32).wrapping_add(1));
+            let text = [with_nul, path, TEXT_ALLOC_FLAGS, 0];
+            let buffer = call_words(c, OPERATOR_NEW_NAMED, &text)?;
+            call_words(c, EA_FILE_LOAD_FILE_INTO_EX, &[path, buffer, with_nul])?;
+            base = buffer as u32;
+            c.sb(base.wrapping_add(size as u32), 0);
+        }
+        Ok(Self {
+            size: size as u32,
+            base,
+            cursor: base,
+            token: Vec::new(),
+            record: None,
         })
     }
 
@@ -110,12 +104,9 @@ impl IniParser {
     /// which the allocator may leave alone, and 0 after.
     pub(crate) fn close(self, c: &mut Cpu, v0: u64) -> R<()> {
         c.g[V0][0] = v0;
-        with_stack(c, CLOSE_FRAME, |c| {
-            if self.base != 0 {
-                call_words(c, EA_MEM_FREE, &[sx(self.base)])?;
-            }
-            Ok(())
-        })?;
+        if self.base != 0 {
+            call_words(c, EA_MEM_FREE, &[sx(self.base)])?;
+        }
         c.g[V0][0] = 0;
         Ok(())
     }
@@ -261,7 +252,7 @@ impl IniParser {
             return Ok(None);
         }
         self.read_token(c);
-        with_stack(c, GET_FRAME, |c| self.token_as_int(c))
+        self.token_as_int(c)
     }
 
     /// `IniParser_GetFloat` (0x2a8070): if the last word is `key`, the bits of the number behind
@@ -271,7 +262,7 @@ impl IniParser {
             return Ok(None);
         }
         self.read_token(c);
-        with_stack(c, GET_FRAME, |c| self.token_as_float(c))
+        self.token_as_float(c)
     }
 
     /// The number that `sscanf` finds at the start of the last word with `%d`.
@@ -441,8 +432,7 @@ fn float_at_start(word: &[u8]) -> Option<&[u8]> {
 /// Let the game's `function` make a number of `text`, which it gets as `sscanf` passes it, before
 /// `args`.
 fn convert(c: &mut Cpu, function: u32, text: &[u8], args: &[u64]) -> R<u64> {
-    with_stack(c, SCAN_FRAME, |c| {
-        let at = (c.g[SP][0] as u32).wrapping_add(SCAN_TEXT);
+    lend(c, SCAN_LENT, |c, at| {
         put_bytes(c, at, text);
         // What the game has in `v0`: the call may leave it.
         c.g[V0][0] = text.len() as u64;

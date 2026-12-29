@@ -13,8 +13,8 @@
 //! Floats: the phase multiply, the unsigned screen width/height conversions (the old body's
 //! signed/unsigned `cvt.s.w` paths) and the `(sin + 1) * 9` sprite size use [`FpuF32`] in the old
 //! operation order; every value written to the vectors and to the colour is the exact PS2 bit
-//! pattern. The vector buffers handed to `DrawSprite3D` live in a `0x40`-byte guest scratch frame
-//! (the old frame's scratch space up to its saved `ra` at `+0x40`).
+//! pattern. The vector buffers handed to `DrawSprite3D` live in `0x40` bytes of lent guest memory
+//! (`scratch::lend`), only for the draw.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the old
 //! body's callee-saved float temporaries (`f20`/`f21`), stale argument registers for callees that
@@ -26,6 +26,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -75,8 +76,7 @@ const SLOT_POP_MATRIX: u32 = 32;
 const SLOT_LOAD_MATRIX: u32 = 34;
 const SLOT_DRAW_SPRITE3D: u32 = 78;
 
-/// The old frame's scratch space (`sp` up to the saved `ra` at `+0x40`) and the vector buffer
-/// offsets inside it.
+/// The guest memory lent for the `DrawSprite3D` vectors and the buffer offsets inside it.
 const FRAME_SIZE: u32 = 0x40;
 const SIZE_OFFSET: u32 = 0x00;
 const POS_OFFSET: u32 = 0x10;
@@ -109,19 +109,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` returns normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// Copy the 20-byte `RenderState` from `src` to `dst`, loading all bytes before any store as the
@@ -169,82 +156,83 @@ fn width_or_height_to_f32(wide: u64) -> FpuF32 {
 /// Returns the popped state pointer (the old body's live `v0`).
 pub fn load_indicator_render(c: &mut Cpu, this: u32) -> R<u32> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, FRAME_SIZE, |c, frame| {
-        // Push a copy of the current render state.
-        let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        let top = rd32(c, gfx.wrapping_add(GFX_CUR_STATE));
-        copy_render_state(c, top.wrapping_add(STATE_SIZE), top);
-        let next = rd32(c, gfx.wrapping_add(GFX_CUR_STATE)).wrapping_add(STATE_SIZE);
-        wr32(c, gfx.wrapping_add(GFX_CUR_STATE), next);
+    // Push a copy of the current render state.
+    let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
+    let top = rd32(c, gfx.wrapping_add(GFX_CUR_STATE));
+    copy_render_state(c, top.wrapping_add(STATE_SIZE), top);
+    let next = rd32(c, gfx.wrapping_add(GFX_CUR_STATE)).wrapping_add(STATE_SIZE);
+    wr32(c, gfx.wrapping_add(GFX_CUR_STATE), next);
 
-        // PushView, PushMatrix, LoadMatrix(identity).
-        let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        gvcall(c, gfx, GFX_VTABLE, SLOT_PUSH_VIEW, &[])?;
-        let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        gvcall(c, gfx, GFX_VTABLE, SLOT_PUSH_MATRIX, &[])?;
+    // PushView, PushMatrix, LoadMatrix(identity).
+    let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
+    gvcall(c, gfx, GFX_VTABLE, SLOT_PUSH_VIEW, &[])?;
+    let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
+    gvcall(c, gfx, GFX_VTABLE, SLOT_PUSH_MATRIX, &[])?;
 
-        // Reset the new top from the default render state and patch its bits.
-        let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        let new_top = rd32(c, gfx.wrapping_add(GFX_CUR_STATE));
-        copy_render_state(c, new_top, DEFAULT_RENDER_STATE);
-        patch_state_word(c, gfx, STATE_W1, 0xfe7f_ffff, 0x0100_0000);
-        patch_state_word(c, gfx, STATE_W1, 0xffcf_ffff, 0);
-        patch_state_word(c, gfx, STATE_W1, 0xfff0_0fff, 0x0001_4000);
-        patch_state_word(c, gfx, STATE_W1, 0xffff_ff83, 0x0000_0014);
-        patch_state_word(c, gfx, STATE_W2, 0xffff_ffff, 0x0000_03e0);
+    // Reset the new top from the default render state and patch its bits.
+    let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
+    let new_top = rd32(c, gfx.wrapping_add(GFX_CUR_STATE));
+    copy_render_state(c, new_top, DEFAULT_RENDER_STATE);
+    patch_state_word(c, gfx, STATE_W1, 0xfe7f_ffff, 0x0100_0000);
+    patch_state_word(c, gfx, STATE_W1, 0xffcf_ffff, 0);
+    patch_state_word(c, gfx, STATE_W1, 0xfff0_0fff, 0x0001_4000);
+    patch_state_word(c, gfx, STATE_W1, 0xffff_ff83, 0x0000_0014);
+    patch_state_word(c, gfx, STATE_W2, 0xffff_ffff, 0x0000_03e0);
 
-        let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        gvcall(c, gfx, GFX_VTABLE, SLOT_LOAD_MATRIX, &[IDENTITY_MATRIX])?;
+    let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
+    gvcall(c, gfx, GFX_VTABLE, SLOT_LOAD_MATRIX, &[IDENTITY_MATRIX])?;
 
-        // Screen width and height. The old body caches the slot-23 `this` and function-pointer
-        // address before the width call.
-        let gfx_w = rd32(c, gp.wrapping_sub(GP_GFX));
-        let vt_w = rd32(c, gfx_w.wrapping_add(GFX_VTABLE));
-        let delta23 = c.lh(vt_w.wrapping_add(VT_SET_VIEWPORT)) as u32;
-        let fn23_addr = vt_w.wrapping_add(VT_SET_VIEWPORT + 4);
-        let delta10 = c.lh(vt_w.wrapping_add(VT_SCREEN_WIDTH)) as u32;
-        let set_viewport_this = gfx_w.wrapping_add(delta23);
-        let width_fn = rd32(c, vt_w.wrapping_add(VT_SCREEN_WIDTH + 4));
-        let width_this = gfx_w.wrapping_add(delta10);
-        let width_wide = call_full(c, width_fn, [sx(width_this), 0, 0, 0, 0, 0, 0, 0])?;
-        let width = width_or_height_to_f32(width_wide);
+    // Screen width and height. The old body caches the slot-23 `this` and function-pointer
+    // address before the width call.
+    let gfx_w = rd32(c, gp.wrapping_sub(GP_GFX));
+    let vt_w = rd32(c, gfx_w.wrapping_add(GFX_VTABLE));
+    let delta23 = c.lh(vt_w.wrapping_add(VT_SET_VIEWPORT)) as u32;
+    let fn23_addr = vt_w.wrapping_add(VT_SET_VIEWPORT + 4);
+    let delta10 = c.lh(vt_w.wrapping_add(VT_SCREEN_WIDTH)) as u32;
+    let set_viewport_this = gfx_w.wrapping_add(delta23);
+    let width_fn = rd32(c, vt_w.wrapping_add(VT_SCREEN_WIDTH + 4));
+    let width_this = gfx_w.wrapping_add(delta10);
+    let width_wide = call_full(c, width_fn, [sx(width_this), 0, 0, 0, 0, 0, 0, 0])?;
+    let width = width_or_height_to_f32(width_wide);
 
-        let gfx_h = rd32(c, gp.wrapping_sub(GP_GFX));
-        let vt_h = rd32(c, gfx_h.wrapping_add(GFX_VTABLE));
-        let delta11 = c.lh(vt_h.wrapping_add(VT_SCREEN_HEIGHT)) as u32;
-        let height_fn = rd32(c, vt_h.wrapping_add(VT_SCREEN_HEIGHT + 4));
-        let height_this = gfx_h.wrapping_add(delta11);
-        let height_wide = call_full(c, height_fn, [sx(height_this), 0, 0, 0, 0, 0, 0, 0])?;
-        let height = width_or_height_to_f32(height_wide);
+    let gfx_h = rd32(c, gp.wrapping_sub(GP_GFX));
+    let vt_h = rd32(c, gfx_h.wrapping_add(GFX_VTABLE));
+    let delta11 = c.lh(vt_h.wrapping_add(VT_SCREEN_HEIGHT)) as u32;
+    let height_fn = rd32(c, vt_h.wrapping_add(VT_SCREEN_HEIGHT + 4));
+    let height_this = gfx_h.wrapping_add(delta11);
+    let height_wide = call_full(c, height_fn, [sx(height_this), 0, 0, 0, 0, 0, 0, 0])?;
+    let height = width_or_height_to_f32(height_wide);
 
-        // SetViewport(0, 0, width, height, 1).
-        c.f[12] = FpuF32::ZERO.0;
-        c.f[13] = FpuF32::ZERO.0;
-        c.f[14] = width.0;
-        c.f[15] = height.0;
-        let fn23 = rd32(c, fn23_addr);
-        call_full(c, fn23, [sx(set_viewport_this), 1, 0, 0, 0, 0, 0, 0])?;
+    // SetViewport(0, 0, width, height, 1).
+    c.f[12] = FpuF32::ZERO.0;
+    c.f[13] = FpuF32::ZERO.0;
+    c.f[14] = width.0;
+    c.f[15] = height.0;
+    let fn23 = rd32(c, fn23_addr);
+    call_full(c, fn23, [sx(set_viewport_this), 1, 0, 0, 0, 0, 0, 0])?;
 
-        // SetOrtho(0, 0, 640, 480, 0, 1, 1, 0).
-        c.f[12] = FpuF32::ZERO.0;
-        c.f[13] = FpuF32::ZERO.0;
-        c.f[14] = FpuF32(F_640).0;
-        c.f[15] = FpuF32(F_480).0;
-        c.f[16] = FpuF32::ZERO.0;
-        c.f[17] = FpuF32::ONE.0;
-        let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        gvcall(c, gfx, GFX_VTABLE, SLOT_SET_ORTHO, &[1, 0])?;
+    // SetOrtho(0, 0, 640, 480, 0, 1, 1, 0).
+    c.f[12] = FpuF32::ZERO.0;
+    c.f[13] = FpuF32::ZERO.0;
+    c.f[14] = FpuF32(F_640).0;
+    c.f[15] = FpuF32(F_480).0;
+    c.f[16] = FpuF32::ZERO.0;
+    c.f[17] = FpuF32::ONE.0;
+    let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
+    gvcall(c, gfx, GFX_VTABLE, SLOT_SET_ORTHO, &[1, 0])?;
 
-        // sin(phase * 2*pi), then the pulsing sprite width (sin + 1) * 9.
-        let phase = FpuF32(rd32(c, this.wrapping_add(LOAD_INDICATOR_PHASE)));
-        let two_pi = FpuF32(rd32(c, gp.wrapping_sub(GP_TWO_PI)));
-        c.f[12] = (phase * two_pi).0;
-        gcall(c, MATH_COS, [])?;
-        let pulse = FpuF32(c.f[0]);
-        let plus_one = pulse + FpuF32::ONE;
-        let size_x = plus_one * FpuF32(F_9);
+    // sin(phase * 2*pi), then the pulsing sprite width (sin + 1) * 9.
+    let phase = FpuF32(rd32(c, this.wrapping_add(LOAD_INDICATOR_PHASE)));
+    let two_pi = FpuF32(rd32(c, gp.wrapping_sub(GP_TWO_PI)));
+    c.f[12] = (phase * two_pi).0;
+    gcall(c, MATH_COS, [])?;
+    let pulse = FpuF32(c.f[0]);
+    let plus_one = pulse + FpuF32::ONE;
+    let size_x = plus_one * FpuF32(F_9);
 
-        // Build the vectors handed to DrawSprite3D.
+    // Build the vectors handed to DrawSprite3D, in lent guest memory (it reads them by
+    // address).
+    lend(c, FRAME_SIZE, |c, frame| {
         let size_ptr = frame.wrapping_add(SIZE_OFFSET);
         let pos_ptr = frame.wrapping_add(POS_OFFSET);
         let uv0_ptr = frame.wrapping_add(UV0_OFFSET);
@@ -286,19 +274,19 @@ pub fn load_indicator_render(c: &mut Cpu, this: u32) -> R<u32> {
                 uv1_ptr,
                 this.wrapping_add(LOAD_INDICATOR_COLOUR),
             ],
-        )?;
+        )
+    })?;
 
-        // PopMatrix, PopView, pop the render state.
-        let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        gvcall(c, gfx, GFX_VTABLE, SLOT_POP_MATRIX, &[])?;
-        let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        gvcall(c, gfx, GFX_VTABLE, SLOT_POP_VIEW, &[])?;
-        let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
-        let current = rd32(c, gfx.wrapping_add(GFX_CUR_STATE));
-        let popped = current.wrapping_sub(STATE_SIZE);
-        wr32(c, gfx.wrapping_add(GFX_CUR_STATE), popped);
-        Ok(popped)
-    })
+    // PopMatrix, PopView, pop the render state.
+    let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
+    gvcall(c, gfx, GFX_VTABLE, SLOT_POP_MATRIX, &[])?;
+    let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
+    gvcall(c, gfx, GFX_VTABLE, SLOT_POP_VIEW, &[])?;
+    let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
+    let current = rd32(c, gfx.wrapping_add(GFX_CUR_STATE));
+    let popped = current.wrapping_sub(STATE_SIZE);
+    wr32(c, gfx.wrapping_add(GFX_CUR_STATE), popped);
+    Ok(popped)
 }
 
 // --- Adapter. ----------------------------------------------------------------------------------

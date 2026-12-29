@@ -1,21 +1,20 @@
 //! What the audio system reads from the configuration files: the sound banks of the front end and
 //! of a race (`BANKS.INF`), the volume mixes (`MIX.INF`) and the playlists (`PLAYLIST.INF`).
 //!
-//! The parser and the texts it gives are Rust values. The path of a sound bank is lent to the
-//! loader on the stack, where the game has it. A text that is too long for the game's buffer is
-//! cut to it. When a key has no value, the game uses the one before it, and so does this; before
-//! the first one it uses what its stack happens to hold, and here nothing is stored or called.
+//! The parser and the texts it gives are Rust values. The path of a sound bank and the name of a
+//! song are lent to the function that takes them (`scratch::lend`). A text that is too long for
+//! the game's buffer is cut to it. When a key has no value, the game uses the one before it, and
+//! so does this; before the first one it uses what its stack happens to hold, and here nothing is
+//! stored or called.
 //!
 //! The audio system stays in guest memory, and calls to other game functions go by address. The
-//! functions keep the game's stack depth around their calls and its event checks at loop heads.
+//! functions keep the game's event checks at loop heads.
 //! Floats: only the time of a mix, from milliseconds, with [`FpuF32`].
 
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::crowd_config::crowd_audio_load;
-use crate::guest_call::{
-    call_words, gp_word, loop_head, put_bytes, return_to, text_at, with_stack,
-};
+use crate::guest_call::{call_words, gp_word, loop_head, put_bytes, return_to, text_at};
 use crate::ini_parser::{IniParser, cut};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -23,6 +22,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{AudioMix, SsxAudio, read_audio, with_audio};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -137,28 +137,22 @@ fn bank_manager(c: &mut Cpu, audio: u32) -> u64 {
     sx(vbase(c, streams))
 }
 
-/// Load the bank `file` of the directory `base` into `slot`. Its path is lent in the `size` bytes
-/// at `offset` from `sp`.
-fn load_bank(
-    c: &mut Cpu,
-    audio: u32,
-    slot: u64,
-    [base, file]: [&[u8]; 2],
-    (offset, size): (u32, usize),
-) -> R<()> {
-    let at = (c.g[SP][0] as u32).wrapping_add(offset);
+/// Load the bank `file` of the directory `base` into `slot`. Its path, cut to the game's buffer
+/// of `size` bytes, is lent to the loader.
+fn load_bank(c: &mut Cpu, audio: u32, slot: u64, [base, file]: [&[u8]; 2], size: usize) -> R<()> {
     let path = [b"data/", base, file].concat();
-    put_bytes(c, at, cut(&path, size));
-    let manager = bank_manager(c, audio);
-    call_words(c, BANK_MAN_LOAD_BANK, &[manager, slot, sx(at), 0])?;
+    lend(c, size as u32, |c, at| {
+        put_bytes(c, at, cut(&path, size));
+        let manager = bank_manager(c, audio);
+        call_words(c, BANK_MAN_LOAD_BANK, &[manager, slot, sx(at), 0])
+    })?;
     Ok(())
 }
 
 /// `void SSXAudioSystem_LoadFrontEndAudio(SSXAudioSystem*)` (0x285fb0): load the sound bank of the
 /// front end, start its music, and go back to the radio mode that was chosen.
 fn load_front_end_audio(c: &mut Cpu, audio: u64) -> R<()> {
-    const FRAME: u32 = 0xa20;
-    const PATH: (u32, usize) = (0x970, 0x40);
+    const BANK_PATH_SIZE: usize = 0x40;
     const GLOBAL_HEAD: u32 = 0x0028_6028;
     const FRONT_END_HEAD: u32 = 0x0028_6088;
     const MUSIC_BANK: u64 = 12;
@@ -168,64 +162,61 @@ fn load_front_end_audio(c: &mut Cpu, audio: u64) -> R<()> {
     const MUSIC_CHANNEL: u64 = 1;
     let at = audio as u32;
     let music = sx(at.wrapping_add(MUSIC));
-    with_stack(c, FRAME, |c| {
-        call_words(c, SETUP_CHANNEL_GAINS, &[audio, 0])?;
-        call_words(c, SET_MODE, &[audio, 1])?;
-        let path = gp_word(c, GP_BANKS_PATH);
-        let mut file = IniParser::open(c, path)?;
-        let mut base = None;
-        if file.find_section(c, b"GLOBAL") {
-            while !file.at_section_end(c) {
-                loop_head(c, GLOBAL_HEAD);
-                file.read_token(c);
-                base = file.text(c, "BASEPATH", BASE_PATH_SIZE).or(base);
-            }
+    call_words(c, SETUP_CHANNEL_GAINS, &[audio, 0])?;
+    call_words(c, SET_MODE, &[audio, 1])?;
+    let path = gp_word(c, GP_BANKS_PATH);
+    let mut file = IniParser::open(c, path)?;
+    let mut base = None;
+    if file.find_section(c, b"GLOBAL") {
+        while !file.at_section_end(c) {
+            loop_head(c, GLOBAL_HEAD);
+            file.read_token(c);
+            base = file.text(c, "BASEPATH", BASE_PATH_SIZE).or(base);
         }
-        file.rewind(c);
-        if file.find_section(c, b"FE") {
-            let mut bank = None;
-            while !file.at_section_end(c) {
-                loop_head(c, FRONT_END_HEAD);
-                file.read_token(c);
-                base = file.text(c, "BASEPATH", BASE_PATH_SIZE).or(base);
-                if file.token_is("MAIN") {
-                    bank = file.text(c, "MAIN", BANK_FILE_SIZE).or(bank);
-                    if let (Some(base), Some(bank)) = (&base, &bank) {
-                        load_bank(c, at, 0, [base, bank], PATH)?;
-                    }
+    }
+    file.rewind(c);
+    if file.find_section(c, b"FE") {
+        let mut bank = None;
+        while !file.at_section_end(c) {
+            loop_head(c, FRONT_END_HEAD);
+            file.read_token(c);
+            base = file.text(c, "BASEPATH", BASE_PATH_SIZE).or(base);
+            if file.token_is("MAIN") {
+                bank = file.text(c, "MAIN", BANK_FILE_SIZE).or(bank);
+                if let (Some(base), Some(bank)) = (&base, &bank) {
+                    load_bank(c, at, 0, [base, bank], BANK_PATH_SIZE)?;
                 }
             }
         }
+    }
 
-        c.f[12] = 0.5f32.to_bits();
-        c.f[13] = 1.0f32.to_bits();
-        call_words(c, SET_FADE_MODE, &[audio, FADE_MODE])?;
-        // The method's offset is from before the call for the gain, its function from after it.
-        let methods = rd32(c, at.wrapping_add(MUSIC_METHODS));
-        let method = methods.wrapping_add(METHOD_PLAY);
-        let player = sx((music as u32).wrapping_add(c.lh(method) as u32));
-        let gain = call_words(c, GET_CHANNEL_GAIN_PTR, &[audio, MUSIC_CHANNEL, 0])?;
-        let play = rd32(c, method.wrapping_add(4));
-        let song = [player, FRONT_END_MUSIC.into(), MUSIC_BANK, gain, 1];
-        call_words(c, play, &song)?;
-        call_words(c, MUSIC_PLAYER_SET_SONG_TAG, &[music, SONG_TAG])?;
-        let mode = read_audio(c, at, |a| a.radio_mode_id);
-        with_audio(c, at, |a| {
-            a.front_end_music_mode = GAIN_SET as i32;
-            a.front_end_radio_mode_id = mode;
-        });
-        // What the game has in `v0`: the call may leave it.
-        c.g[V0][0] = GAIN_SET;
-        let left = call_words(c, RESUME_GAME_AUDIO, &[audio])?;
-        file.close(c, left)
-    })
+    c.f[12] = 0.5f32.to_bits();
+    c.f[13] = 1.0f32.to_bits();
+    call_words(c, SET_FADE_MODE, &[audio, FADE_MODE])?;
+    // The method's offset is from before the call for the gain, its function from after it.
+    let methods = rd32(c, at.wrapping_add(MUSIC_METHODS));
+    let method = methods.wrapping_add(METHOD_PLAY);
+    let player = sx((music as u32).wrapping_add(c.lh(method) as u32));
+    let gain = call_words(c, GET_CHANNEL_GAIN_PTR, &[audio, MUSIC_CHANNEL, 0])?;
+    let play = rd32(c, method.wrapping_add(4));
+    let song = [player, FRONT_END_MUSIC.into(), MUSIC_BANK, gain, 1];
+    call_words(c, play, &song)?;
+    call_words(c, MUSIC_PLAYER_SET_SONG_TAG, &[music, SONG_TAG])?;
+    let mode = read_audio(c, at, |a| a.radio_mode_id);
+    with_audio(c, at, |a| {
+        a.front_end_music_mode = GAIN_SET as i32;
+        a.front_end_radio_mode_id = mode;
+    });
+    // What the game has in `v0`: the call may leave it.
+    c.g[V0][0] = GAIN_SET;
+    let left = call_words(c, RESUME_GAME_AUDIO, &[audio])?;
+    file.close(c, left)
 }
 
 /// `void SSXAudioSystem_LoadWorldAudio(SSXAudioSystem*)` (0x2862a8): load the sound banks of a
 /// race, set the memory of the two that come and go, and load the crowd and the grunts.
 fn load_world_audio(c: &mut Cpu, audio: u64) -> R<()> {
-    const FRAME: u32 = 0xad0;
-    const PATH: (u32, usize) = (0x9b0, 0x70);
+    const BANK_PATH_SIZE: usize = 0x70;
     const GLOBAL_HEAD: u32 = 0x0028_6360;
     const SECTION_HEAD: u32 = 0x0028_63c0;
     const KEY_HEAD: u32 = 0x0028_63f0;
@@ -246,153 +237,144 @@ fn load_world_audio(c: &mut Cpu, audio: u64) -> R<()> {
     const RESERVED: [(u64, u64); 2] = [(3, 0x1_9000), (12, 0x6_a400)];
     const CROWD_VOICES: u32 = 5;
     let at = audio as u32;
-    with_stack(c, FRAME, |c| {
-        call_words(c, SETUP_CHANNEL_GAINS, &[audio, 1])?;
-        let queue = bank_manager(c, at);
-        call_words(c, LOAD_QUEUE_ALLOC_ASYNC_BUFFER, &[queue, 0, 0])?;
-        with_audio(c, at, |a| a.next_used_bank = 0);
-        c.sb(at.wrapping_add(SWAP_BANK_NAME), 0);
+    call_words(c, SETUP_CHANNEL_GAINS, &[audio, 1])?;
+    let queue = bank_manager(c, at);
+    call_words(c, LOAD_QUEUE_ALLOC_ASYNC_BUFFER, &[queue, 0, 0])?;
+    with_audio(c, at, |a| a.next_used_bank = 0);
+    c.sb(at.wrapping_add(SWAP_BANK_NAME), 0);
 
-        let path = gp_word(c, GP_BANKS_PATH);
-        let mut file = IniParser::open(c, path)?;
-        let mut global_base = None;
-        if file.find_section(c, b"GLOBAL") {
-            while !file.at_section_end(c) {
-                loop_head(c, GLOBAL_HEAD);
-                file.read_token(c);
-                global_base = file.text(c, "BASEPATH", BASE_PATH_SIZE).or(global_base);
-            }
+    let path = gp_word(c, GP_BANKS_PATH);
+    let mut file = IniParser::open(c, path)?;
+    let mut global_base = None;
+    if file.find_section(c, b"GLOBAL") {
+        while !file.at_section_end(c) {
+            loop_head(c, GLOBAL_HEAD);
+            file.read_token(c);
+            global_base = file.text(c, "BASEPATH", BASE_PATH_SIZE).or(global_base);
         }
-        file.rewind(c);
-        let (mut base, mut bank) = (None, None);
-        while file.next_section(c) {
-            loop_head(c, SECTION_HEAD);
-            if file.token() != SECTION {
+    }
+    file.rewind(c);
+    let (mut base, mut bank) = (None, None);
+    while file.next_section(c) {
+        loop_head(c, SECTION_HEAD);
+        if file.token() != SECTION {
+            continue;
+        }
+        if let Some(global_base) = &global_base {
+            put_bytes(c, at.wrapping_add(SWAP_BANK_BASE), global_base);
+            base = Some(global_base.clone());
+        }
+        while !file.at_section_end(c) {
+            loop_head(c, KEY_HEAD);
+            file.read_token(c);
+            base = file.text(c, "BASEPATH", BASE_PATH_SIZE).or(base);
+            let Some((key, slot)) = SLOTS.into_iter().find(|(key, _)| file.token_is(key)) else {
                 continue;
-            }
-            if let Some(global_base) = &global_base {
-                put_bytes(c, at.wrapping_add(SWAP_BANK_BASE), global_base);
-                base = Some(global_base.clone());
-            }
-            while !file.at_section_end(c) {
-                loop_head(c, KEY_HEAD);
-                file.read_token(c);
-                base = file.text(c, "BASEPATH", BASE_PATH_SIZE).or(base);
-                let Some((key, slot)) = SLOTS.into_iter().find(|(key, _)| file.token_is(key))
-                else {
-                    continue;
-                };
-                bank = file.text(c, key, BANK_FILE_SIZE).or(bank);
-                if let (Some(base), Some(bank)) = (&base, &bank) {
-                    load_bank(c, at, slot, [base, bank], PATH)?;
-                }
+            };
+            bank = file.text(c, key, BANK_FILE_SIZE).or(bank);
+            if let (Some(base), Some(bank)) = (&base, &bank) {
+                load_bank(c, at, slot, [base, bank], BANK_PATH_SIZE)?;
             }
         }
+    }
 
-        for (slot, size) in RESERVED {
-            let manager = bank_manager(c, at);
-            let bank = [manager, slot, size, 0, 0];
-            call_words(c, BANK_MAN_SET_BANK_MEMORY, &bank)?;
-        }
-        let library = call_words(c, BE_LIBRARY_GET_INSTANCE, &[])?;
-        call_words(c, BE_LIBRARY_GET_INTERFACE, &[library, 0])?;
-        let two_crowds = c.lb(RACE_KIND) == RACE_KIND_TWO_CROWDS;
-        let crowds = if two_crowds { 2 } else { 1 };
-        let path = gp_word(c, GP_CROWD_PATH);
-        crowd_audio_load(c, audio, path, SECTION, crowds, CROWD_VOICES)?;
-        call_words(c, LOAD_GRUNT_BANK, &[audio, 0])?;
-        with_audio(c, at, |a| a.race_music_on = 1);
-        file.close(c, 1)
-    })
+    for (slot, size) in RESERVED {
+        let manager = bank_manager(c, at);
+        let bank = [manager, slot, size, 0, 0];
+        call_words(c, BANK_MAN_SET_BANK_MEMORY, &bank)?;
+    }
+    let library = call_words(c, BE_LIBRARY_GET_INSTANCE, &[])?;
+    call_words(c, BE_LIBRARY_GET_INTERFACE, &[library, 0])?;
+    let two_crowds = c.lb(RACE_KIND) == RACE_KIND_TWO_CROWDS;
+    let crowds = if two_crowds { 2 } else { 1 };
+    let path = gp_word(c, GP_CROWD_PATH);
+    crowd_audio_load(c, audio, path, SECTION, crowds, CROWD_VOICES)?;
+    call_words(c, LOAD_GRUNT_BANK, &[audio, 0])?;
+    with_audio(c, at, |a| a.race_music_on = 1);
+    file.close(c, 1)
 }
 
 /// `void SSXAudioSystem_LoadVolumeConfig(SSXAudioSystem*)` (0x287fc8): read the volume mixes, one
 /// from each section. A volume without a key is 100, a time 0.
 fn load_volume_config(c: &mut Cpu, audio: u32) -> R<()> {
-    const FRAME: u32 = 0x8d0;
     const DEFAULTS_HEAD: u32 = 0x0028_8060;
     const SECTION_HEAD: u32 = 0x0028_82f8;
     const KEY_HEAD: u32 = 0x0028_80a0;
     let mix_count = |c: &mut Cpu| read_audio(c, audio, |a| a.num_audio_mixes);
-    with_stack(c, FRAME, |c| {
-        let path = gp_word(c, GP_MIX_PATH);
-        with_audio(c, audio, |a| a.num_audio_mixes = 0);
-        let mut file = IniParser::open(c, path)?;
-        for index in 0..MIX_LIMIT {
-            if index != 0 {
-                loop_head(c, DEFAULTS_HEAD);
-            }
-            with_audio(c, audio, |a| {
-                for offset in (0..MIX_TIME).step_by(4) {
-                    set_mix_word(
-                        &mut a.audio_mixes[index as usize],
-                        offset,
-                        FULL_VOLUME as u32,
-                    );
-                }
-                set_mix_word(&mut a.audio_mixes[index as usize], MIX_TIME, 0);
-            });
+    let path = gp_word(c, GP_MIX_PATH);
+    with_audio(c, audio, |a| a.num_audio_mixes = 0);
+    let mut file = IniParser::open(c, path)?;
+    for index in 0..MIX_LIMIT {
+        if index != 0 {
+            loop_head(c, DEFAULTS_HEAD);
         }
+        with_audio(c, audio, |a| {
+            for offset in (0..MIX_TIME).step_by(4) {
+                set_mix_word(
+                    &mut a.audio_mixes[index as usize],
+                    offset,
+                    FULL_VOLUME as u32,
+                );
+            }
+            set_mix_word(&mut a.audio_mixes[index as usize], MIX_TIME, 0);
+        });
+    }
 
-        let mut value = None;
-        while mix_count(c) < MIX_LIMIT as i32 && file.next_section(c) {
-            loop_head(c, SECTION_HEAD);
-            while !file.at_section_end(c) {
-                loop_head(c, KEY_HEAD);
-                file.read_token(c);
-                let volumes = (0..).step_by(4).zip(MIX_VOLUMES);
-                let mut keys = volumes.chain([(MIX_TIME, "TIME")]);
-                let Some((offset, key)) = keys.find(|(_, key)| file.token_is(key)) else {
-                    continue;
-                };
-                value = file.int(c, key)?.or(value);
-                let Some(value) = value else { continue };
-                let stored = if offset == MIX_TIME {
-                    let scale = gp_word(c, GP_TIME_SCALE.wrapping_neg());
-                    (FpuF32::from_i32(value as i32) * FpuF32(scale as u32)).0
-                } else {
-                    value
-                };
-                with_audio(c, audio, |a| {
-                    let mix = &mut a.audio_mixes[a.num_audio_mixes as usize];
-                    set_mix_word(mix, offset, stored);
-                });
-            }
+    let mut value = None;
+    while mix_count(c) < MIX_LIMIT as i32 && file.next_section(c) {
+        loop_head(c, SECTION_HEAD);
+        while !file.at_section_end(c) {
+            loop_head(c, KEY_HEAD);
+            file.read_token(c);
+            let volumes = (0..).step_by(4).zip(MIX_VOLUMES);
+            let mut keys = volumes.chain([(MIX_TIME, "TIME")]);
+            let Some((offset, key)) = keys.find(|(_, key)| file.token_is(key)) else {
+                continue;
+            };
+            value = file.int(c, key)?.or(value);
+            let Some(value) = value else { continue };
+            let stored = if offset == MIX_TIME {
+                let scale = gp_word(c, GP_TIME_SCALE.wrapping_neg());
+                (FpuF32::from_i32(value as i32) * FpuF32(scale as u32)).0
+            } else {
+                value
+            };
             with_audio(c, audio, |a| {
-                a.num_audio_mixes = a.num_audio_mixes.wrapping_add(1)
+                let mix = &mut a.audio_mixes[a.num_audio_mixes as usize];
+                set_mix_word(mix, offset, stored);
             });
         }
-        file.close(c, 0)
-    })
+        with_audio(c, audio, |a| {
+            a.num_audio_mixes = a.num_audio_mixes.wrapping_add(1)
+        });
+    }
+    file.close(c, 0)
 }
 
 /// `void SSXAudioSystem_ReadPlaylistNames(SSXAudioSystem*)` (0x289470): read the names of the
 /// playlists, if their file is there.
 fn read_playlist_names(c: &mut Cpu, audio: u32) -> R<()> {
-    const FRAME: u32 = 0x840;
     const NAME_HEAD: u32 = 0x0028_94b0;
     let count = |c: &mut Cpu| read_audio(c, audio, |a| a.num_play_lists);
-    with_stack(c, FRAME, |c| {
-        let path = gp_word(c, GP_PLAYLIST_PATH);
-        let exists = call_words(c, EA_FILE_PATH_EXISTS, &[path])? != 0;
-        if !exists {
-            with_audio(c, audio, |a| a.num_play_lists = 0);
-            return Ok(());
-        }
-        let path = gp_word(c, GP_PLAYLIST_PATH);
-        let mut file = IniParser::open(c, path)?;
+    let path = gp_word(c, GP_PLAYLIST_PATH);
+    let exists = call_words(c, EA_FILE_PATH_EXISTS, &[path])? != 0;
+    if !exists {
         with_audio(c, audio, |a| a.num_play_lists = 0);
-        while count(c) < PLAYLISTS as i32 && file.next_section(c) {
-            // The game picks the place before its event check, and counts after it.
-            let name = playlist_name(audio, count(c) as u32);
-            loop_head(c, NAME_HEAD);
-            put_bytes(c, name, cut(file.token(), PLAYLIST_NAME_SIZE));
-            with_audio(c, audio, |a| {
-                a.num_play_lists = a.num_play_lists.wrapping_add(1)
-            });
-        }
-        file.close(c, 0)
-    })
+        return Ok(());
+    }
+    let path = gp_word(c, GP_PLAYLIST_PATH);
+    let mut file = IniParser::open(c, path)?;
+    with_audio(c, audio, |a| a.num_play_lists = 0);
+    while count(c) < PLAYLISTS as i32 && file.next_section(c) {
+        // The game picks the place before its event check, and counts after it.
+        let name = playlist_name(audio, count(c) as u32);
+        loop_head(c, NAME_HEAD);
+        put_bytes(c, name, cut(file.token(), PLAYLIST_NAME_SIZE));
+        with_audio(c, audio, |a| {
+            a.num_play_lists = a.num_play_lists.wrapping_add(1)
+        });
+    }
+    file.close(c, 0)
 }
 
 /// Where the audio system has the name of playlist `index`.
@@ -404,51 +386,48 @@ fn playlist_name(audio: u32, index: u32) -> u32 {
 /// `void SSXAudioSystem_LoadPlaylist(SSXAudioSystem*, const char* name)` (0x289520): make the
 /// songs of the playlist `name` the ones that the music player picks from.
 fn load_playlist(c: &mut Cpu, audio: u32, name: u32) -> R<()> {
-    const FRAME: u32 = 0x8b0;
-    const SONG_NAME: u32 = 0x810;
     const SONG_HEAD: u32 = 0x0028_9588;
     const SEARCH_HEAD: u32 = 0x0028_95e8;
     let music = sx(audio.wrapping_add(MUSIC));
-    with_stack(c, FRAME, |c| {
-        call_words(c, MUSIC_PLAYER_CLEAR_PLAYLIST, &[music])?;
-        let path = gp_word(c, GP_PLAYLIST_PATH);
-        let mut file = IniParser::open(c, path)?;
-        let name = text_at(c, name, usize::MAX);
-        if file.find_section_prefix(c, &name) {
-            file.skip_section_headers(c);
-            let mut song = None;
-            while !file.at_section_end(c) {
-                loop_head(c, SONG_HEAD);
-                file.read_token(c);
-                if !file.token_is("SONG") {
-                    continue;
-                }
-                song = file.text(c, "SONG", SONG_NAME_SIZE).or(song);
-                if let Some(song) = &song {
-                    let at = (c.g[SP][0] as u32).wrapping_add(SONG_NAME);
+    call_words(c, MUSIC_PLAYER_CLEAR_PLAYLIST, &[music])?;
+    let path = gp_word(c, GP_PLAYLIST_PATH);
+    let mut file = IniParser::open(c, path)?;
+    let name = text_at(c, name, usize::MAX);
+    if file.find_section_prefix(c, &name) {
+        file.skip_section_headers(c);
+        let mut song = None;
+        while !file.at_section_end(c) {
+            loop_head(c, SONG_HEAD);
+            file.read_token(c);
+            if !file.token_is("SONG") {
+                continue;
+            }
+            song = file.text(c, "SONG", SONG_NAME_SIZE).or(song);
+            if let Some(song) = &song {
+                lend(c, SONG_NAME_SIZE as u32, |c, at| {
                     put_bytes(c, at, song);
-                    call_words(c, MUSIC_PLAYER_ENABLE_SONG_BY_NAME, &[music, sx(at)])?;
-                }
+                    call_words(c, MUSIC_PLAYER_ENABLE_SONG_BY_NAME, &[music, sx(at)])
+                })?;
             }
         }
+    }
 
-        with_audio(c, audio, |a| a.play_list_index = PLAYLISTS as i32);
-        for index in 0..PLAYLISTS {
-            if text_at(c, playlist_name(audio, index), name.len() + 1) == name {
-                with_audio(c, audio, |a| a.play_list_index = index as i32);
-                break;
-            }
-            loop_head(c, SEARCH_HEAD);
+    with_audio(c, audio, |a| a.play_list_index = PLAYLISTS as i32);
+    for index in 0..PLAYLISTS {
+        if text_at(c, playlist_name(audio, index), name.len() + 1) == name {
+            with_audio(c, audio, |a| a.play_list_index = index as i32);
+            break;
         }
-        c.g[V0][0] = 0;
-        call_words(c, MUSIC_PLAYER_EMPTY_PLAYLIST_HOOK, &[music])?;
-        let songs = with_audio(c, audio, |a| {
-            let songs = a.music_active_map;
-            a.music_default_active_map = songs;
-            songs
-        });
-        file.close(c, songs)
-    })
+        loop_head(c, SEARCH_HEAD);
+    }
+    c.g[V0][0] = 0;
+    call_words(c, MUSIC_PLAYER_EMPTY_PLAYLIST_HOOK, &[music])?;
+    let songs = with_audio(c, audio, |a| {
+        let songs = a.music_active_map;
+        a.music_default_active_map = songs;
+        songs
+    });
+    file.close(c, songs)
 }
 
 // --- Register adapters. ------------------------------------------------------------------------

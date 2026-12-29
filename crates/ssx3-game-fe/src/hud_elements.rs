@@ -9,12 +9,13 @@
 //! by number when the answer lands on what it is made from.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{Flow, Unwound, sp};
+use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::read_texture_element;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -305,8 +306,20 @@ struct Alignment {
 }
 
 /// Draw a texture from `position`, `size` times `scale` large. The renderer gets the four
-/// vertices in this function's stack frame.
-fn draw_sprite(c: &mut Cpu, texture: u32, [position, size, scale, colour]: [u32; 4]) -> Flow {
+/// vertices by address: they are lent guest memory at the bottom of the original's 0xe0-byte
+/// frame, which keeps the word of each vertex nobody sets where the original had it.
+fn draw_sprite(c: &mut Cpu, texture: u32, place: [u32; 4]) -> Flow {
+    lend(c, 0xe0, |c, vertices| {
+        draw_sprite_at(c, texture, place, vertices)
+    })
+}
+
+fn draw_sprite_at(
+    c: &mut Cpu,
+    texture: u32,
+    [position, size, scale, colour]: [u32; 4],
+    vertices: u32,
+) -> Flow {
     let global = (c.g[GP][0] as u32).wrapping_sub(renderer::BELOW_GP);
     let renderer = c.bus.read32(global);
     let image = read_texture_element(c, texture, |e| e.source_shape as i64 as u64);
@@ -324,7 +337,6 @@ fn draw_sprite(c: &mut Cpu, texture: u32, [position, size, scale, colour]: [u32;
     };
     // The first number of the colour goes last.
     let colour = [channel(1), channel(2), channel(3), channel(0)];
-    let vertices = sp(c);
     for i in 0..4 {
         let vertex = vertices + vertex::SIZE * i;
         for (at, v) in (0..).step_by(4).zip(colour) {
@@ -436,7 +448,7 @@ fn a_align_position(c: &mut Cpu) {
         horizontal: c.g[T1][0],
         vertical: c.g[T2][0],
     };
-    enter(c, 0x70, |c| {
+    enter(c, |c| {
         let mut numbers =
             |c: &mut Cpu, axis: u32| place.map(|pair| float(c, pair.wrapping_add(4 * axis)));
         // Each axis is stored before the next one's numbers are read: the answer can land on them.
@@ -459,7 +471,7 @@ fn a_align_position(c: &mut Cpu) {
 fn a_draw_sprite(c: &mut Cpu) {
     let texture = arg64(c, 1);
     let place = [arg(c, 2), arg(c, 3), c.g[T0][0] as u32, c.g[T1][0] as u32];
-    enter(c, 0xe0, |c| {
+    enter(c, |c| {
         if texture == 0 {
             return Ok(());
         }

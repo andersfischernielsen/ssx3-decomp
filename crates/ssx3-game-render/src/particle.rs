@@ -15,9 +15,9 @@
 //! counter. The render-state copies keep the old unaligned qword pairs and aligned-down word.
 //!
 //! `DynamicEmitter_Load` (0x0037_1318): the 0x14-byte stream record is read by the data object's
-//! `read` virtual (`vt+0x10/+0x14`) into a buffer lent from the stack for that one call (the
-//! stream's own ABI: the callee fills the caller's buffer); its five words are copied into the
-//! emitter at once.
+//! `read` virtual (`vt+0x10/+0x14`) into lent guest memory (`scratch::lend`) for that one call
+//! (the stream's own ABI: the callee fills the caller's buffer); its five words are read back
+//! once, right after the call, and stored into the emitter.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, the `mult` LO/HI leftovers of
@@ -37,6 +37,7 @@ use ssx3_game_base::emitter::{
     with_dyn_emitter, with_particle_emitter,
 };
 use ssx3_game_base::emitter_rings::{read_quad, write_colour, write_quad};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -157,18 +158,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Lend `bytes` of stack to one call (restored only on success).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// The stream's `read(buf, len)` virtual (`{ i16 delta; i16; u32 fn }` at `vt+0x10`).
 const STREAM_READ: u32 = 0x10;
 
@@ -178,7 +167,8 @@ const STREAM_READ: u32 = 0x10;
 pub fn dynamic_emitter_load(c: &mut Cpu, this_full: u64, data_full: u64) -> R<()> {
     let this = this_full as u32;
     let data = data_full as u32;
-    with_stack(c, 0x40, |c, buf| {
+    // The 20-byte record is lent to the read virtual and read back once.
+    let (a, b, rec_c, rec_d, rec_e) = lend(c, 0x20, |c, buf| -> R<(f32, f32, u32, u32, u32)> {
         let vt = c.bus.read32(data);
         let delta = c.lh(vt.wrapping_add(STREAM_READ)) as u32;
         let read = c.bus.read32(vt.wrapping_add(STREAM_READ + 4));
@@ -196,22 +186,24 @@ pub fn dynamic_emitter_load(c: &mut Cpu, this_full: u64, data_full: u64) -> R<()
                 0,
             ],
         )?;
-        let a = f32::from_bits(c.bus.read32(buf));
-        let b = f32::from_bits(c.bus.read32(buf.wrapping_add(4)));
-        let rec_c = c.bus.read32(buf.wrapping_add(8));
-        let rec_d = c.bus.read32(buf.wrapping_add(0xc));
-        let rec_e = c.bus.read32(buf.wrapping_add(0x10));
-        with_dyn_emitter(c, this, |d| {
-            d.duration = a;
-            d.sub_emitter_id = rec_e as i32;
-            d.initialized = rec_d;
-            d.enabled = rec_c;
-        });
-        with_particle_emitter(c, this.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
-            p.end_time = b
-        });
-        Ok(())
-    })
+        Ok((
+            f32::from_bits(c.bus.read32(buf)),
+            f32::from_bits(c.bus.read32(buf.wrapping_add(4))),
+            c.bus.read32(buf.wrapping_add(8)),
+            c.bus.read32(buf.wrapping_add(0xc)),
+            c.bus.read32(buf.wrapping_add(0x10)),
+        ))
+    })?;
+    with_dyn_emitter(c, this, |d| {
+        d.duration = a;
+        d.sub_emitter_id = rec_e as i32;
+        d.initialized = rec_d;
+        d.enabled = rec_c;
+    });
+    with_particle_emitter(c, this.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
+        p.end_time = b
+    });
+    Ok(())
 }
 
 #[inline]

@@ -17,10 +17,10 @@
 //!
 //! `Avalanche_WriteHistoryFile` (0x002d83b8) and `Avalanche_LoadHistoryFile` (0x002d87d0) are
 //! typed too: the course's file name is formatted in Rust (`sprintf_guest_format`) and lent to
-//! the owned `ea_file_open_value` core as a NUL-terminated `with_stack` buffer, the open handle
+//! the owned `ea_file_open_value` core as a NUL-terminated `scratch::lend` buffer, the open handle
 //! is a Rust value (no out-word), and `ea_file_read`/`ea_file_close` are called directly. The
 //! only lent cells are the source buffers of `Avalanche_WriteData` (the magic, the size and the
-//! 16-bit headers), a `with_stack` buffer typed code fills and lends to one call.
+//! 16-bit headers), a `scratch::lend` buffer typed code fills and lends to one call.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::eafile::{ea_file_close, ea_file_open_value, ea_file_read};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -308,18 +309,6 @@ pub fn avalanche_export_history_files(c: &mut Cpu) -> R<()> {
 
 // --- The history files (0x002d83b8, 0x002d87d0). -----------------------------------------------
 
-/// Run `f` with a lent frame of `bytes` bytes below `sp` (the accepted `with_stack` bridge).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = old;
-    }
-    result
-}
-
 /// The history file path of the current course: `sprintf(buf, "%s%s.j", locationFile, suffix)`
 /// as owned bytes, from the location interface's file name.
 fn history_path(c: &mut Cpu, suffix: u32) -> R<Vec<u8>> {
@@ -337,7 +326,7 @@ fn history_path(c: &mut Cpu, suffix: u32) -> R<Vec<u8>> {
 /// Run `f` with `path` lent as a NUL-terminated guest string (the file layer takes a pointer).
 fn with_path<T>(c: &mut Cpu, path: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     let bytes = (path.len() as u32 + 1 + 15) & !15;
-    with_stack(c, bytes, |c, buf| {
+    lend(c, bytes, |c, buf| {
         for (i, b) in path.iter().enumerate() {
             c.sb(buf.wrapping_add(i as u32), *b as u64);
         }
@@ -405,7 +394,7 @@ fn history_size(c: &mut Cpu, list: u32) -> u32 {
 fn write_history_body(c: &mut Cpu, direct: u64, fd: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     // `cell`: the lent source words of `Avalanche_WriteData`: +0 header, +4 magic, +8 size.
-    with_stack(c, 0x10, |c, cell| {
+    lend(c, 0x10, |c, cell| {
         let header = cell;
         let list = rd32(c, gp.wrapping_add(GP_AVALANCHE_LIST));
         let size = history_size(c, list);

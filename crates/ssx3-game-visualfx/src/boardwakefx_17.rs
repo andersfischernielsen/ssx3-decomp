@@ -3,7 +3,7 @@
 //!
 //! Guest objects and their vtable tables stay in guest RAM at their original addresses and
 //! layouts, reached through the named offsets below. The destructors' inline base-class
-//! unwinding copies the two static tables into a scratch frame of the old body's size
+//! unwinding copies the two static tables into a lent frame (`scratch::lend`) of the old body's size
 //! (`0x130` bytes, or `0x150` for `cDynamicSprayFX`) and patches the two halfword offsets at
 //! `frame+8` and `frame+0x58`; the frame address stays live because it is published into the
 //! owner's `+0x6e8`/`+0x6c0` hook fields (accepted stack bridge). Calls into code that is still
@@ -28,6 +28,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, read_speed_boost_fx,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -119,18 +120,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// Write the owner's three hook fields, then (when `flags_full == 0`) copy and patch the two
@@ -228,7 +217,9 @@ fn gp_word(c: &mut Cpu, offset: u32) -> u32 {
 /// scratch frame; call the rider destructor for flag bit 1 and delete `self` for bit 0.
 pub fn c_player_pulse_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, PULSE_FRAME, |c, frame| {
+    // The table copies' addresses are published in the owner's hooks on the zero path: the old
+    // frame, its size and offsets, stays guest memory.
+    lend(c, PULSE_FRAME, |c, frame| {
         destructor_head(
             c,
             frame,
@@ -266,7 +257,9 @@ pub fn c_transition_man_start_2(c: &mut Cpu, this_full: u64, a1: u64, a2: u64) -
 /// for bit 0.
 pub fn c_speed_boost_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, SPEED_FRAME, |c, frame| {
+    // The table copies' addresses are published in the owner's hooks on the zero path: the old
+    // frame, its size and offsets, stays guest memory.
+    lend(c, SPEED_FRAME, |c, frame| {
         destructor_head(
             c,
             frame,
@@ -302,7 +295,9 @@ pub fn c_speed_boost_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u
 /// call the rider destructor for flag bit 1 and delete `self` for bit 0.
 pub fn board_wake_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, BOARD_WAKE_FRAME, |c, frame| {
+    // The table copies' addresses are published in the owner's hooks on the zero path: the old
+    // frame, its size and offsets, stays guest memory.
+    lend(c, BOARD_WAKE_FRAME, |c, frame| {
         destructor_head(
             c,
             frame,
@@ -339,7 +334,9 @@ pub fn board_wake_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64
 /// and `+0x7c` buffers, call the rider destructor for flag bit 1 and delete `self` for bit 0.
 pub fn cdynamic_spray_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, DYNAMIC_FRAME, |c, frame| {
+    // The table copies' addresses are published in the owner's hooks on the zero path: the old
+    // frame, its size and offsets, stays guest memory.
+    lend(c, DYNAMIC_FRAME, |c, frame| {
         destructor_head(
             c,
             frame,

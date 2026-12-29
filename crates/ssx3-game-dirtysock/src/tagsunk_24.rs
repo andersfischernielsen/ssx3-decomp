@@ -14,18 +14,20 @@
 //!
 //! The loops check for events. Only the tests of `BuddyMan_OnChallengeReceived` make one due.
 //!
-//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves,
-//! and stale argument registers for callees that ignore them. Kernel services: none.
+//! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves
+//! (the challenger vector's insert gets its slot word lent, `scratch::lend`, at the old frame
+//! offset), and stale argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::{arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags_2::poll;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use crate::tagsunk_23::{add_temporary_entry, lobby_manager, post_buddy_event, push_pointer};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
@@ -327,51 +329,52 @@ pub fn buddy_man_on_challenge_received(c: &mut Cpu, this: u64, challenge: &Chall
     ];
     let name = challenge.name;
     let stacked = |c: &mut Cpu, at: u32| c.lw(challenge.stack.wrapping_add(at));
-    request_frame(c, FRAME, |c, sp| {
-        let lobby = lobby_manager(c);
-        let own_name = c.lw((lobby as u32).wrapping_add(LOBBY_PERSONA));
-        c.g[V0][0] = lobby;
-        if call_wide(c, STRCASECMP, [own_name, name])? == 0 {
-            return Ok(0);
+    let lobby = lobby_manager(c);
+    let own_name = c.lw((lobby as u32).wrapping_add(LOBBY_PERSONA));
+    c.g[V0][0] = lobby;
+    if call_wide(c, STRCASECMP, [own_name, name])? == 0 {
+        return Ok(0);
+    }
+    while call_wide(c, BUDDY_MAN_HAS_CHALLENGER, [this, name])? != 0 {
+        poll(c, REMOVE_HEAD);
+        call_wide(c, BUDDY_MAN_REMOVE_CHALLENGER, [this, name])?;
+    }
+    let known = call_wide(c, BUDDY_MAN_FIND_ROSTER_ENTRY, [this, name])?;
+    if known as i64 >= 0 {
+        let blocked = call_wide(c, BUDDY_MAN_IS_BLOCKED_AT, [this, known])?;
+        if blocked != 0 {
+            return Ok(blocked);
         }
-        while call_wide(c, BUDDY_MAN_HAS_CHALLENGER, [this, name])? != 0 {
-            poll(c, REMOVE_HEAD);
-            call_wide(c, BUDDY_MAN_REMOVE_CHALLENGER, [this, name])?;
-        }
-        let known = call_wide(c, BUDDY_MAN_FIND_ROSTER_ENTRY, [this, name])?;
-        if known as i64 >= 0 {
-            let blocked = call_wide(c, BUDDY_MAN_IS_BLOCKED_AT, [this, known])?;
-            if blocked != 0 {
-                return Ok(blocked);
-            }
-        } else if !add_temporary_entry(c, this, name, TEMPORARY_HEAD, 2)? {
-            c.g[V0][0] = 2;
-        }
+    } else if !add_temporary_entry(c, this, name, TEMPORARY_HEAD, 2)? {
+        c.g[V0][0] = 2;
+    }
 
-        let args = [CHALLENGER_SIZE, CHALLENGER_TAG, ALLOC_FLAGS, 0];
-        let challenger = call_wide(c, EA_MEM_ALLOC, args)?;
-        let at = challenger as u32;
-        c.sw(at.wrapping_add(0x3c), CHALLENGER_VTABLE);
-        c.g[V0][0] = CHALLENGER_VTABLE;
-        call_wide(c, CBXSTRING_CTOR_CSTR, [challenger, name])?;
-        let text = stacked(c, STACK_TEXT);
-        call_wide(c, CBXSTRING_CTOR_CSTR, [sx(at.wrapping_add(4)), text])?;
-        for (to, word) in (at.wrapping_add(8)..).step_by(4).zip(challenge.words) {
-            c.sw(to, word);
-        }
-        for (from, to) in STACK_WORDS {
-            let word = stacked(c, from);
-            c.sw(at.wrapping_add(to), word);
-        }
-        let vector = (this as u32).wrapping_add(BUDDY_CHALLENGERS);
+    let args = [CHALLENGER_SIZE, CHALLENGER_TAG, ALLOC_FLAGS, 0];
+    let challenger = call_wide(c, EA_MEM_ALLOC, args)?;
+    let at = challenger as u32;
+    c.sw(at.wrapping_add(0x3c), CHALLENGER_VTABLE);
+    c.g[V0][0] = CHALLENGER_VTABLE;
+    call_wide(c, CBXSTRING_CTOR_CSTR, [challenger, name])?;
+    let text = stacked(c, STACK_TEXT);
+    call_wide(c, CBXSTRING_CTOR_CSTR, [sx(at.wrapping_add(4)), text])?;
+    for (to, word) in (at.wrapping_add(8)..).step_by(4).zip(challenge.words) {
+        c.sw(to, word);
+    }
+    for (from, to) in STACK_WORDS {
+        let word = stacked(c, from);
+        c.sw(at.wrapping_add(to), word);
+    }
+    let vector = (this as u32).wrapping_add(BUDDY_CHALLENGERS);
+    // The insert gets the challenger in a word of the old frame.
+    let end = lend(c, FRAME, |c, sp| {
         let slot = sp.wrapping_add(LENT_SLOT);
-        let end = push_pointer(c, vector, challenger, slot, CHALLENGER_VECTOR_INSERT, |c| {
+        push_pointer(c, vector, challenger, slot, CHALLENGER_VECTOR_INSERT, |c| {
             stacked(c, 0x28)
-        })?;
-        let lobby = lobby_manager(c) as u32;
-        c.g[V0][0] = end;
-        post_buddy_event(c, lobby, EVENT_CHALLENGE)
-    })
+        })
+    })?;
+    let lobby = lobby_manager(c) as u32;
+    c.g[V0][0] = end;
+    post_buddy_event(c, lobby, EVENT_CHALLENGE)
 }
 
 /// `void LobbyMan_SetupNetRace(void* peerSession, int ctrlId, int cancelFlag)` (0x259098): pick

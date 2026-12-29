@@ -15,15 +15,14 @@
 //! not depend on `ssx3-game-util`); its matrices are multiplied with the VU0 MAC operation
 //! order on [`VuF32`]. The two VU0 matrix/vector bodies (`applyForce` and
 //! `updateIntersectInfo`) use the same lane arithmetic; the old VU0 register leftovers are not
-//! reproduced (no consumer is known, the boundary oracle compares RAM and calls). The two
-//! scratch frames (`Floating_v49`'s bound-box pair and `Floating_save`'s four-byte flag) are
-//! filled by typed code and lent to one call each (accepted Rule 4 bridge).
+//! reproduced (no consumer is known, the boundary oracle compares RAM and calls).
+//! `Floating_v49`'s bound-box pair and `Floating_save`'s four-byte flag are Rust values lent
+//! (`scratch::lend`) to one call each.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames and saved registers (apart from those
-//! two scratch buffers), the old VU0 register/VF/ACC leftovers, the FPU register leftovers,
-//! event delivery in the `BuildMatrices` loop (the 60 Hz boundary fixtures never make an event
-//! due), and the stale argument registers left for callees that do not read them. Kernel
-//! services: none.
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers, the old VU0
+//! register/VF/ACC leftovers, the FPU register leftovers, event delivery in the `BuildMatrices`
+//! loop (the 60 Hz boundary fixtures never make an event due), and the stale argument registers
+//! left for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
@@ -32,6 +31,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -283,19 +283,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// The clamp helper of `Floating_v15`: `if low <= x { min(x, high) } else { low }`.
 fn clamp_fpu(x: FpuF32, low: FpuF32, high: FpuF32) -> FpuF32 {
     if low.le(x) { x.min(high) } else { low }
@@ -321,39 +308,40 @@ pub fn floating_free_bound_box(c: &mut Cpu, this: u64) -> R<()> {
 /// min/max and notify the spatial hash, or run the base update when there is no box info.
 pub fn floating_v49(c: &mut Cpu, this: u64) -> R<()> {
     let this_lo = this as u32;
-    with_frame(c, 0x80, |c, frame| {
-        let info_full = c.lw(this_lo.wrapping_add(NODE_BOX));
-        if info_full == 0 {
-            call_full(c, MOD_OBJ_V49, [this, 0, 0, 0, 0, 0, 0, 0])?;
-            return Ok(());
-        }
-        let info = info_full as u32;
-        let old_min = rdq(c, info);
-        let inst1_full = c.lw(this_lo.wrapping_add(NODE_INSTANCE));
-        let old_max = rdq(c, info.wrapping_add(BOX_MAX));
-        let inst1 = inst1_full as u32;
-        wrq(c, frame.wrapping_add(0x20), old_min);
-        wrq(c, frame.wrapping_add(0x30), old_max);
-        let min = [
-            VuF32(rd32(c, inst1.wrapping_add(INST_MIN))),
-            VuF32(rd32(c, inst1.wrapping_add(INST_MIN + 4))),
-            VuF32(rd32(c, inst1.wrapping_add(INST_MIN + 8))),
-            VuF32(FpuF32::ONE.0),
-        ];
-        wrq(c, frame, min);
-        let max = [
-            VuF32(rd32(c, inst1.wrapping_add(INST_MAX))),
-            VuF32(rd32(c, inst1.wrapping_add(INST_MAX + 4))),
-            VuF32(rd32(c, inst1.wrapping_add(INST_MAX + 8))),
-            VuF32(FpuF32::ONE.0),
-        ];
-        wrq(c, frame.wrapping_add(BOX_MAX), max);
-        wrq(c, info, min);
-        wrq(c, info.wrapping_add(BOX_MAX), max);
-        let inst2_full = c.lw(this_lo.wrapping_add(NODE_INSTANCE));
-        // `World_GetNash` takes no arguments (it reads its singleton from `gp`); the old body
-        // calls it with whatever `lq` left in `a0`/`a1` from the scratch quad.
-        let base = call_full(c, WORLD_GET_NASH, [0; 8])?;
+    let info_full = c.lw(this_lo.wrapping_add(NODE_BOX));
+    if info_full == 0 {
+        call_full(c, MOD_OBJ_V49, [this, 0, 0, 0, 0, 0, 0, 0])?;
+        return Ok(());
+    }
+    let info = info_full as u32;
+    let old_min = rdq(c, info);
+    let inst1_full = c.lw(this_lo.wrapping_add(NODE_INSTANCE));
+    let old_max = rdq(c, info.wrapping_add(BOX_MAX));
+    let inst1 = inst1_full as u32;
+    let min = [
+        VuF32(rd32(c, inst1.wrapping_add(INST_MIN))),
+        VuF32(rd32(c, inst1.wrapping_add(INST_MIN + 4))),
+        VuF32(rd32(c, inst1.wrapping_add(INST_MIN + 8))),
+        VuF32(FpuF32::ONE.0),
+    ];
+    let max = [
+        VuF32(rd32(c, inst1.wrapping_add(INST_MAX))),
+        VuF32(rd32(c, inst1.wrapping_add(INST_MAX + 4))),
+        VuF32(rd32(c, inst1.wrapping_add(INST_MAX + 8))),
+        VuF32(FpuF32::ONE.0),
+    ];
+    wrq(c, info, min);
+    wrq(c, info.wrapping_add(BOX_MAX), max);
+    let inst2_full = c.lw(this_lo.wrapping_add(NODE_INSTANCE));
+    // `World_GetNash` takes no arguments (it reads its singleton from `gp`); the old body
+    // calls it with whatever `lq` left in `a0`/`a1` from the scratch quad.
+    let base = call_full(c, WORLD_GET_NASH, [0; 8])?;
+    // The new box (`+0`/`+0x10`) and the old box (`+0x20`/`+0x30`) are lent to the hash update.
+    lend(c, 0x40, |c, boxes| {
+        wrq(c, boxes, min);
+        wrq(c, boxes.wrapping_add(0x10), max);
+        wrq(c, boxes.wrapping_add(0x20), old_min);
+        wrq(c, boxes.wrapping_add(0x30), old_max);
         call_full(
             c,
             SPATIAL_HASH_UPDATE,
@@ -361,16 +349,16 @@ pub fn floating_v49(c: &mut Cpu, this: u64) -> R<()> {
                 base,
                 0,
                 inst2_full,
-                sx(frame),
-                sx(frame.wrapping_add(0x20)),
+                sx(boxes),
+                sx(boxes.wrapping_add(0x20)),
                 0,
                 0,
                 0,
             ],
-        )?;
-        call_full(c, FLOATING_FREE_BOUND_BOX, [this, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+        )
+    })?;
+    call_full(c, FLOATING_FREE_BOUND_BOX, [this, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(())
 }
 
 // --- Floating_v15. -----------------------------------------------------------------------------
@@ -451,45 +439,46 @@ pub fn floating_v15(c: &mut Cpu, this: u32) -> u32 {
 // --- Floating_Save. ---------------------------------------------------------------------------
 
 /// `void Floating_Save(Floating* self, Stream* stream)` (0x34fa88): save the modifier base,
-/// write a 4-byte flag (`self + 0x78 != 0`) into a scratch frame word and pass it to the
+/// write a 4-byte flag (`self + 0x78 != 0`) into a lent word and pass it to the
 /// stream's virtual `Write(this, src, size)` slot, then the 0x48-byte block at `self + 0x2c`.
 /// Both slot reads are fresh (the first `Write` may change the stream's v-table).
 pub fn floating_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let this_lo = this as u32;
     let stream_lo = stream as u32;
-    with_frame(c, 0x40, |c, frame| {
-        call_full(c, MOD_OBJ_SAVE, [this, stream, 0, 0, 0, 0, 0, 0])?;
-        let vt = c.lw(stream_lo) as u32;
-        let has = (0u64 < c.lw(this_lo.wrapping_add(NODE_BOX))) as u64;
-        let delta = c.lh(vt.wrapping_add(STREAM_VTABLE_DELTA));
-        let target_full = c.lw(vt.wrapping_add(STREAM_VTABLE_FN));
-        let a0 = sx(stream_lo.wrapping_add(delta as u32));
-        c.sw(frame, has);
+    call_full(c, MOD_OBJ_SAVE, [this, stream, 0, 0, 0, 0, 0, 0])?;
+    let vt = c.lw(stream_lo) as u32;
+    let has = (0u64 < c.lw(this_lo.wrapping_add(NODE_BOX))) as u64;
+    let delta = c.lh(vt.wrapping_add(STREAM_VTABLE_DELTA));
+    let target_full = c.lw(vt.wrapping_add(STREAM_VTABLE_FN));
+    let a0 = sx(stream_lo.wrapping_add(delta as u32));
+    // The flag word is lent to the first `Write`.
+    lend(c, 4, |c, flag| {
+        c.sw(flag, has);
         call_full(
             c,
             target_full as u32,
-            [a0, sx(frame), 4, target_full, 0, 0, 0, 0],
-        )?;
-        let vt = c.lw(stream_lo) as u32;
-        let delta = c.lh(vt.wrapping_add(STREAM_VTABLE_DELTA));
-        let target_full2 = c.lw(vt.wrapping_add(STREAM_VTABLE_FN));
-        let a0 = sx(stream_lo.wrapping_add(delta as u32));
-        call_full(
-            c,
-            target_full2 as u32,
-            [
-                a0,
-                sx(this_lo.wrapping_add(SAVE_BLOCK)),
-                SAVE_BLOCK_LEN as u64,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        Ok(())
-    })
+            [a0, sx(flag), 4, target_full, 0, 0, 0, 0],
+        )
+    })?;
+    let vt = c.lw(stream_lo) as u32;
+    let delta = c.lh(vt.wrapping_add(STREAM_VTABLE_DELTA));
+    let target_full2 = c.lw(vt.wrapping_add(STREAM_VTABLE_FN));
+    let a0 = sx(stream_lo.wrapping_add(delta as u32));
+    call_full(
+        c,
+        target_full2 as u32,
+        [
+            a0,
+            sx(this_lo.wrapping_add(SAVE_BLOCK)),
+            SAVE_BLOCK_LEN as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    Ok(())
 }
 
 // --- Floating_AllocBoundBox. -------------------------------------------------------------------

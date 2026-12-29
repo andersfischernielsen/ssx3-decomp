@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -116,19 +117,6 @@ fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -
 /// A virtual call on a UI widget or state (the vtable pointer sits at `+8`).
 fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
     vcall(c, widget, VTABLE, slot, args)
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's buffer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// Eight bytes at `address` as `ldl`/`ldr` (an unaligned doubleword) read them.
@@ -836,7 +824,7 @@ pub fn mem_card_ui_confirm_overwrite(c: &mut Cpu) -> R<u64> {
     let buffer = pa1::new_temp_string(c, pa1::NAME_STRING_SIZE)?;
     let app = gpw(c, pa1::APP_GP);
     let manager = call(c, pa1::GET_MC_MANAGER, &[app])?;
-    with_stack(c, 0x50, |c, name| {
+    lend(c, 0x50, |c, name| -> R<()> {
         let card = rd(c, manager, pa1::MC_CARD);
         let slot = rd(c, manager, pa1::MC_SLOT);
         vcall(c, card, 0, pa1::CARD_SLOT_NAME, &[slot, sx(name), card])?;
@@ -879,7 +867,7 @@ pub fn mem_card_ui_on_load_failed(c: &mut Cpu) -> R<u64> {
     let app = gpw(c, pa1::APP_GP);
     let manager = call(c, pa1::GET_MC_MANAGER, &[app])?;
     let buffer = pa1::new_temp_string(c, pa1::TEMP_STRING_SIZE)?;
-    with_stack(c, 0x200, |c, name| {
+    lend(c, 0x200, |c, name| -> R<()> {
         let device = rd(c, manager, pa1::MC_DEVICE);
         call(c, pa1::DEVICE_NUMBER_STRING, &[manager, sx(name), device])?;
         let text = pa1::locale_string(c, pa1::TEXT_LOAD_FAILED, 0)?;
@@ -902,7 +890,7 @@ pub fn mem_card_ui_on_save_failed(c: &mut Cpu) -> R<u64> {
     let buffer = pa1::new_temp_string(c, pa1::TEMP_STRING_SIZE)?;
     let fe = pa1::fe_instance(c);
     wr(c, fe, pa1::FE_POPUP_TYPE, 0xb);
-    with_stack(c, 0x200, |c, name| {
+    lend(c, 0x200, |c, name| -> R<()> {
         let device = rd(c, manager, pa1::MC_DEVICE);
         call(c, pa1::DEVICE_NUMBER_STRING, &[manager, sx(name), device])?;
         let text = pa1::locale_string(c, pa1::TEXT_SAVE_FAILED, 0)?;
@@ -924,7 +912,7 @@ pub fn mem_card_ui_on_card_not_detected(c: &mut Cpu) -> R<u64> {
     let app = gpw(c, pa1::APP_GP);
     let manager = call(c, pa1::GET_MC_MANAGER, &[app])?;
     let buffer = pa1::new_temp_string(c, pa1::TEMP_STRING_SIZE)?;
-    let fe = with_stack(c, 0x200, |c, name| {
+    let fe = lend(c, 0x200, |c, name| -> R<u64> {
         let device = rd(c, manager, pa1::MC_DEVICE);
         call(c, pa1::DEVICE_NUMBER_STRING, &[manager, sx(name), device])?;
         let text = pa1::locale_string(c, pa1::TEXT_NOT_DETECTED, 0)?;
@@ -968,7 +956,7 @@ pub fn mem_card_ui_on_save_corrupt(c: &mut Cpu) -> R<u64> {
     let app = gpw(c, pa1::APP_GP);
     let manager = call(c, pa1::GET_MC_MANAGER, &[app])?;
     let buffer = pa1::new_temp_string(c, pa1::TEMP_STRING_SIZE)?;
-    with_stack(c, 0x400, |c, names| {
+    lend(c, 0x400, |c, names| -> R<()> {
         let device = rd(c, manager, pa1::MC_DEVICE);
         call(c, pa1::DEVICE_NUMBER_STRING, &[manager, sx(names), device])?;
         let card = rd(c, manager, pa1::MC_CARD);
@@ -1286,7 +1274,7 @@ mod pa2 {
 /// `MemCardUI_ShowCorruptSave` (0x1d7190): the selected save is corrupt. Asks Yes/No (No selected)
 /// with `kT_MEMCorruptSavePS2` formatted with the card's name; popup type "corrupt delete".
 pub fn mem_card_ui_show_corrupt_save(c: &mut Cpu) -> R<u64> {
-    with_stack(c, pa2::NAME_BUFFER, |c, name| {
+    lend(c, pa2::NAME_BUFFER, |c, name| {
         let name = sx(name);
         let manager = pa2::get_manager(c)?;
         let buffer = pa2::new_temp_string(c, pa2::TEMP_STRING_SIZE)?;
@@ -1323,7 +1311,7 @@ value_adapter!(mem_card_ui_on_load_aborted_a, mem_card_ui_on_load_aborted);
 /// `MemCardUI_ConfirmFormat` (0x1d7318): the card is unformatted. Asks Yes/No (No selected) with
 /// `kT_MEMFormatCardPS2` formatted with the card's name; popup type "format".
 pub fn mem_card_ui_confirm_format(c: &mut Cpu) -> R<u64> {
-    with_stack(c, pa2::NAME_BUFFER, |c, name| {
+    lend(c, pa2::NAME_BUFFER, |c, name| {
         let name = sx(name);
         let buffer = pa2::new_temp_string(c, pa2::TEMP_STRING_SIZE)?;
         let manager = pa2::get_manager(c)?;
@@ -1358,7 +1346,7 @@ value_adapter!(mem_card_ui_on_format_done_a, mem_card_ui_on_format_done);
 /// `MemCardUI_OnFormatFailed` (0x1d7548): formatting failed. Shows `kT_MEMFEFormatFailed` with
 /// the card's name as a single "Continue" option; popup type "format fail".
 pub fn mem_card_ui_on_format_failed(c: &mut Cpu) -> R<u64> {
-    with_stack(c, pa2::NAME_BUFFER, |c, name| {
+    lend(c, pa2::NAME_BUFFER, |c, name| {
         let name = sx(name);
         let buffer = pa2::new_temp_string(c, pa2::TEMP_STRING_SIZE)?;
         let manager = pa2::get_manager(c)?;
@@ -1392,7 +1380,7 @@ pub fn mem_card_ui_confirm_delete(c: &mut Cpu) -> R<u64> {
         }
         return Ok(state);
     }
-    with_stack(c, pa2::NAME_BUFFER, |c, name| {
+    lend(c, pa2::NAME_BUFFER, |c, name| {
         let name = sx(name);
         let buffer = pa2::new_temp_string(c, pa2::TEMP_STRING_SIZE)?;
         let fe = pa2::fe(c);
@@ -1419,7 +1407,7 @@ value_adapter!(mem_card_ui_confirm_delete_a, mem_card_ui_confirm_delete);
 /// `MemCardUI_OnCardNotDetected2` (0x1d77e8): no card. Shows `kT_MEMOVNotDetectedPS2` with the
 /// card's name as a two-option popup labelled "Retry" (0) and "Cancel" (1); popup type "invalid".
 pub fn mem_card_ui_on_card_not_detected2(c: &mut Cpu) -> R<u64> {
-    with_stack(c, pa2::NAME_BUFFER, |c, name| {
+    lend(c, pa2::NAME_BUFFER, |c, name| {
         let name = sx(name);
         let manager = pa2::get_manager(c)?;
         let buffer = pa2::new_temp_string(c, pa2::TEMP_STRING_SIZE)?;
@@ -1443,7 +1431,7 @@ value_adapter!(
 /// the card's name and the space the save needs (the card's slot 0xb8) as a single "Continue"
 /// option; popup type "free space".
 pub fn mem_card_ui_on_not_enough_space(c: &mut Cpu) -> R<u64> {
-    with_stack(c, pa2::NAME_BUFFER, |c, name| {
+    lend(c, pa2::NAME_BUFFER, |c, name| {
         let name = sx(name);
         let manager = pa2::get_manager(c)?;
         let buffer = pa2::new_temp_string(c, pa2::TEMP_STRING_SIZE)?;
@@ -1468,7 +1456,7 @@ value_adapter!(
 /// `MemCardUI_OnNotEnoughSpace2` (0x1d7b18): as `OnNotEnoughSpace`, with the message built in a
 /// stack buffer (the card name follows it) instead of a temporary string; nothing to free.
 pub fn mem_card_ui_on_not_enough_space2(c: &mut Cpu) -> R<u64> {
-    with_stack(c, pa2::MESSAGE_AND_NAME_BUFFER, |c, base| {
+    lend(c, pa2::MESSAGE_AND_NAME_BUFFER, |c, base| {
         let message = sx(base);
         let name = sx(base.wrapping_add(pa2::NAME_AFTER_MESSAGE));
         let manager = pa2::get_manager(c)?;
@@ -1513,7 +1501,7 @@ value_adapter!(mem_card_ui_on_name_exists_a, mem_card_ui_on_name_exists);
 /// `kT_MEMDifferentMemcardPS2` with the card's name as a single "Continue" option (popup type
 /// "card changed"), sets the state to checking.
 pub fn mem_card_ui_on_different_card(c: &mut Cpu) -> R<u64> {
-    with_stack(c, pa2::NAME_BUFFER, |c, name| {
+    lend(c, pa2::NAME_BUFFER, |c, name| {
         let name = sx(name);
         let manager = pa2::get_manager(c)?;
         pa2::device_name(c, manager, name)?;
@@ -1564,7 +1552,7 @@ value_adapter!(mem_card_ui_on_delete_done_a, mem_card_ui_on_delete_done);
 /// `MemCardUI_OnDeleteFailed` (0x1d8020): the delete failed. Shows `kT_MEMOVDeleteFailedError`
 /// with the card's name as a single "Continue" option; popup type "delete fail". Returns 0.
 pub fn mem_card_ui_on_delete_failed(c: &mut Cpu) -> R<u64> {
-    with_stack(c, pa2::NAME_BUFFER, |c, name| {
+    lend(c, pa2::NAME_BUFFER, |c, name| -> R<u64> {
         let name = sx(name);
         let buffer = pa2::new_temp_string(c, pa2::TEMP_STRING_SIZE)?;
         let manager = pa2::get_manager(c)?;
@@ -1750,8 +1738,8 @@ leaf_adapter!(mem_card_ui_take_flag_1ec_a, mem_card_ui_take_flag_1ec);
 // below); the singletons are the memory-card front-end object (`gp - 0x10c8`) and the application
 // object (`gp - 0x848`) whose card manager every method fetches with `MCManager_Get`. Calls into
 // code that is not typed here stay address bridges; every temporary is a Rust local. The two
-// functions that build a text in a stack buffer (`ShowStatus`, `SetMode`) lend the old frame's
-// buffer (the callee writes it, a later call reads it) through `with_stack`.
+// functions that build a text in a stack buffer (`ShowStatus`, `SetMode`) lend the buffer (the
+// callee writes it, a later call reads it) through `lend`.
 
 mod pb {
     use super::*;
@@ -1959,9 +1947,9 @@ pub fn mem_card_state_show_message(
         )?;
         let fe = gpw(c, pb::GP_FE);
         let engine = rd(c, fe, ENGINE);
-        // The ninth argument travels at the caller's `sp + 0`: lend the old frame's slot.
-        let popup = with_stack(c, 0x90, |c, frame| {
-            c.sw(frame, t2);
+        // The ninth argument travels at the caller's `sp + 0`: lend its slot.
+        let popup = lend(c, 0x10, |c, slot| {
+            c.sw(slot, t2);
             call(c, pb::POPUP_CTOR, &[memory, engine, fe, a1, a2, a3, t0, t1])
         })?;
         wr(c, this, pb::POPUP, popup);
@@ -2327,7 +2315,7 @@ value_adapter!(
 /// goes into a 0x640-byte buffer which the state's show-text hook displays; the popup is open.
 /// Returns 1.
 pub fn mem_card_state_show_status(c: &mut Cpu, this: u64) -> R<u64> {
-    with_stack(c, 0x660, |c, buffer| {
+    lend(c, 0x660, |c, buffer| -> R<u64> {
         let buffer = sx(buffer);
         let app = gpw(c, pb::GP_APP);
         let manager = call(c, pb::MCMANAGER_GET, &[app])?;
@@ -2727,7 +2715,7 @@ fn mcsb_set_mode_text(c: &mut Cpu, this: u64, manager: Option<u64>) -> R<()> {
             call(c, pb::MCMANAGER_GET, &[app])?
         }
     };
-    with_stack(c, 0x270, |c, buffer| {
+    lend(c, 0x270, |c, buffer| -> R<()> {
         let buffer = sx(buffer);
         let slot = rd(c, manager, pb::MGR_SLOT_INDEX);
         call(c, pb::FORMAT_SLOT_NAME, &[manager, buffer, slot])?;
@@ -3554,7 +3542,7 @@ mod dsd {
 /// ones until a call sets them); the callees mostly ignore them, the boundary test compares them.
 pub fn device_select_display_status(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<()> {
     use dsd::*;
-    with_stack(c, FRAME_BYTES, |c, frame| {
+    lend(c, FRAME_BYTES, |c, frame| -> R<()> {
         let frame = sx(frame);
         let app = gpw(c, -0x848);
         let manager = call(c, pc::WORLD_GET, &[app, a1, a2, a3])?;
@@ -3830,7 +3818,7 @@ fn ds_init_labels(c: &mut Cpu, this: u64, text: u64) -> R<()> {
 /// second on are hidden and their label widget (second `sprintf` name) is cleared.
 fn ds_init_slots(c: &mut Cpu, this: u64) -> R<()> {
     let text = pc::lookup_text(c, pc::S_SLOT_TEXT)?;
-    with_stack(c, 0x20, |c, buffer| {
+    lend(c, 0x20, |c, buffer| -> R<()> {
         let buffer = sx(buffer);
         for index in 1u32..5 {
             call(
@@ -3877,7 +3865,7 @@ pub fn popup_confirm_rebuild(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) 
         pc::POPUP_APPLY_CONFIG,
         &[this, addi(this, pc::popup::OPTIONS as i32)],
     )?;
-    with_stack(c, 0x10, |c, scale| {
+    lend(c, 0x10, |c, scale| {
         let low = load64(c, at(this, pc::popup::BACKGROUND_SCALE));
         let high = rd(c, this, pc::popup::BACKGROUND_SCALE + 8);
         store64(c, scale, low);
@@ -4154,7 +4142,7 @@ const_adapter!(videos_get_icon_path_a, videos_get_icon_path);
 /// `cFEStateRewardGalleryVideos_v26(this, index)` (0x1d1670): finds the gallery texture named by
 /// the first four characters of item `index`'s record (`strncpy` into a scratch name, terminated).
 pub fn videos_v26(c: &mut Cpu, this: u64, index: u64, a3: u64) -> R<u64> {
-    with_stack(c, 0x10, |c, name| {
+    lend(c, 0x10, |c, name| {
         let item = add32(this, (index as u32) << 2);
         let record = rd(c, item, pc::videos::ITEMS);
         let source = rd(c, record, 8);
@@ -4581,7 +4569,7 @@ mod pd {
         let word = rd(c, gfx, 0x1068);
         c.sh(at(state, 0x10), word);
         let gfx = gpw(c, GFX);
-        with_stack(c, 0xb0, |c, buffer| {
+        lend(c, 0xb0, |c, buffer| {
             let words: [(u32, u32); 14] = [
                 (0x00, pos_x.0),
                 (0x04, k0),
@@ -5173,7 +5161,7 @@ pub fn replay_menu_update_camera_text(c: &mut Cpu, this: u64) -> R<u64> {
     let game = rd(c, app, pd::APP_GAME);
     let replay = pd::game_replay(c, game);
     let camera = rd(c, replay, pd::replay::CAMERA);
-    with_stack(c, 0x30, |c, buffer| {
+    lend(c, 0x30, |c, buffer| {
         if camera < 9 {
             let (source, length) = NAMES[camera as usize];
             for i in 0..length {

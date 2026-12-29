@@ -9,9 +9,9 @@
 //! 64-bit argument lanes, so the call logs match the generated body's; the v-table and slot are
 //! read fresh before every strip call.
 //!
-//! `PS2BezierMan_DebugDrawGrid` builds its 64-entry `tBxVertex` array (`0x30` bytes each) in a
-//! scratch frame of the old `0xc80` bytes at `frame+0` and lends it to the single
-//! `RenderLineStrip` call (accepted Rule 4 bridge: typed-filled scratch, one call, not read back).
+//! `PS2BezierMan_DebugDrawGrid` builds its 64-entry `tBxVertex` array (`0x30` bytes each) in lent
+//! guest memory (`scratch::lend`) for the `RenderLineStrip` calls, which read it; the body never
+//! reads it back.
 //!
 //! Floats: none. Every vertex, packet and state word is moved as raw bits; the only constant is
 //! `1.0f` (`0x3f80_0000`). `PS2BezierMan_EmitPatchProjectorPasses` mirrors the old body's 20-byte
@@ -30,6 +30,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -100,8 +101,8 @@ const PATCH_COUNT_6X6: u32 = 0x3c9c;
 const PATCH_COUNT_8X8: u32 = 0x4a60;
 const PATCH_COUNT_MIXED: u32 = 0x4d84;
 
-/// The debug grid's old frame: 64 `tBxVertex` entries (0xc00 bytes) at `frame+0`.
-const DEBUG_GRID_FRAME: u32 = 0xc80;
+/// The debug grid's vertex array: 64 `tBxVertex` entries, lent to `RenderLineStrip`.
+const DEBUG_GRID_VERTICES: u32 = 64 * VERTEX_STRIDE;
 
 /// Loop heads for back-edge event delivery.
 const DEBUG_GRID_ROW_LOOP_HEAD: u32 = 0x0038_c5d8;
@@ -137,19 +138,6 @@ fn wr64_unaligned(c: &mut Cpu, a: u32, v: u64) {
     for (i, byte) in b.into_iter().enumerate() {
         c.bus.write8(a.wrapping_add(i as u32), byte);
     }
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -209,7 +197,7 @@ pub fn ps2_bezier_man_debug_draw_grid(
     let n_low = n_full as u32;
     let n_signed = n_full as i64;
 
-    with_frame(c, DEBUG_GRID_FRAME, |c, frame| -> R<()> {
+    lend(c, DEBUG_GRID_VERTICES, |c, frame| -> R<()> {
         let gp = c.g[GP][0] as u32;
         let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS_MAN));
 

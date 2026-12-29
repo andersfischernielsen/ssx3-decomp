@@ -12,12 +12,11 @@
 //! Floats: the box extent and the VU0 `vsub`/`vadd` of the two root translations happen on
 //! [`VuF32`] (the PS2 VU float model, bit-exact including truncated lanes).
 //!
-//! Accepted Rule 4 bridge: the old `0xa0`-byte frame is replaced by a scratch frame of the same
-//! size carrying the new box at `+0` and the old box snapshot at `+0x20`, filled by typed code
-//! and lent to the single `SpatialHash_Update` call.
+//! The new box and the old box snapshot are Rust values; only the single `SpatialHash_Update`
+//! call gets them as guest memory, lent for that call (`scratch::lend`: new box at `+0`, old box
+//! at `+0x20`).
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the box scratch pair), VU0/FPU register leftovers, and stale argument registers for callees
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, VU0/FPU register leftovers, and stale argument registers for callees
 //! that ignore them. Kernel services: none.
 
 use crate::abi::arg64;
@@ -26,6 +25,7 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -55,10 +55,9 @@ const VT_GET_ROOT_TRANSFORM: u32 = 24 * 8;
 const MATRIX_ROW: u32 = 0x10;
 const TRANSLATION_ROW: u32 = 3 * MATRIX_ROW;
 
-/// The old frame size and the old-box snapshot offset inside it (`SpatialHash_Update` takes the
-/// new box at `sp` and the old box at `sp + 0x20`).
-const FRAME_BYTES: u32 = 0xa0;
-const FRAME_OLD_BOX: u32 = 0x20;
+/// The box pair lent to `SpatialHash_Update`: the new box at `+0`, the old box at `+0x20`.
+const BOX_PAIR_BYTES: u32 = 0x40;
+const PAIR_OLD_BOX: u32 = 0x20;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -102,18 +101,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// `nodePos(self)`: read the v-table at `self + 0xc`, call its slot-24 `getRootTransform()` with
 /// the signed delta applied to `self`, and return the translation-row address (`result + 0x30`).
 fn node_pos(c: &mut Cpu, this_full: u64) -> R<u32> {
@@ -135,36 +122,36 @@ fn node_pos(c: &mut Cpu, this_full: u64) -> R<u32> {
 /// spatial hash with the new box and the old snapshot; without an info block run `ModObj_v50`.
 pub fn floating_v50(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    with_frame(c, FRAME_BYTES, |c, frame| -> R<()> {
-        let info_full = c.lw(this.wrapping_add(NODE_INFO));
-        if info_full == 0 {
-            call_full(c, MOD_OBJ_V50, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-            return Ok(());
-        }
-        let info = info_full as u32;
-        let old_min = rdq(c, info);
-        let old_max = rdq(c, info.wrapping_add(INFO_BOX_MAX));
-        wrq(c, frame.wrapping_add(FRAME_OLD_BOX), old_min);
-        wrq(c, frame.wrapping_add(FRAME_OLD_BOX + INFO_BOX_MAX), old_max);
-        let radius = c.bus.read32(info.wrapping_add(INFO_RADIUS));
-        let ext: V4 = [VuF32(radius), VuF32(radius), VuF32(radius), VuF32::ZERO];
+    let info_full = c.lw(this.wrapping_add(NODE_INFO));
+    if info_full == 0 {
+        call_full(c, MOD_OBJ_V50, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+        return Ok(());
+    }
+    let info = info_full as u32;
+    let old_min = rdq(c, info);
+    let old_max = rdq(c, info.wrapping_add(INFO_BOX_MAX));
+    let radius = c.bus.read32(info.wrapping_add(INFO_RADIUS));
+    let ext: V4 = [VuF32(radius), VuF32(radius), VuF32(radius), VuF32::ZERO];
 
-        let np1 = node_pos(c, this_full)?;
-        let pos1 = rdq(c, np1);
-        let min = vsub(pos1, ext);
-        wrq(c, frame, min);
+    let np1 = node_pos(c, this_full)?;
+    let pos1 = rdq(c, np1);
+    let min = vsub(pos1, ext);
 
-        let np2 = node_pos(c, this_full)?;
-        let pos2 = rdq(c, np2);
-        let max = vadd(pos2, ext);
-        let info2 = c.lw(this.wrapping_add(NODE_INFO)) as u32;
-        wrq(c, frame.wrapping_add(INFO_BOX_MAX), max);
-        wrq(c, info2, min);
-        wrq(c, info2.wrapping_add(INFO_BOX_MAX), max);
+    let np2 = node_pos(c, this_full)?;
+    let pos2 = rdq(c, np2);
+    let max = vadd(pos2, ext);
+    let info2 = c.lw(this.wrapping_add(NODE_INFO)) as u32;
+    wrq(c, info2, min);
+    wrq(c, info2.wrapping_add(INFO_BOX_MAX), max);
 
-        // The instance pointer is read after the box stores: the info block may alias the node.
-        let instance_full = c.lw(this.wrapping_add(NODE_INSTANCE));
-        let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
+    // The instance pointer is read after the box stores: the info block may alias the node.
+    let instance_full = c.lw(this.wrapping_add(NODE_INSTANCE));
+    let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
+    lend(c, BOX_PAIR_BYTES, |c, pair| -> R<()> {
+        wrq(c, pair, min);
+        wrq(c, pair.wrapping_add(INFO_BOX_MAX), max);
+        wrq(c, pair.wrapping_add(PAIR_OLD_BOX), old_min);
+        wrq(c, pair.wrapping_add(PAIR_OLD_BOX + INFO_BOX_MAX), old_max);
         call_full(
             c,
             SPATIAL_HASH_UPDATE,
@@ -172,8 +159,8 @@ pub fn floating_v50(c: &mut Cpu, this_full: u64) -> R<()> {
                 nash,
                 0,
                 instance_full,
-                sx(frame),
-                sx(frame.wrapping_add(FRAME_OLD_BOX)),
+                sx(pair),
+                sx(pair.wrapping_add(PAIR_OLD_BOX)),
                 0,
                 0,
                 0,

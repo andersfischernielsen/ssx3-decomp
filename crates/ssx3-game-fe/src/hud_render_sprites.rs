@@ -23,7 +23,7 @@
 //!
 //! Floats follow the old op order through [`FpuF32`] (they reach guest memory and callees).
 
-use crate::festatesskip_2::{gp_float, gp_word, rd, with_stack};
+use crate::festatesskip_2::{gp_float, gp_word, rd};
 use crate::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
     elem_size_value,
@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 
 // ---------------------------------------------------------------------------------------------
 // What the old body called and read.
@@ -92,9 +93,6 @@ const TEXT_MISSION_SUCCESS: u64 = 0x0046_ec18;
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 const TWO: FpuF32 = FpuF32(0x4000_0000);
 const TEN: FpuF32 = FpuF32(0x4120_0000);
-
-/// The outgoing-argument area a lent buffer must stay clear of (the stack words of a call).
-const OUTGOING: u32 = 0x30;
 
 // ---------------------------------------------------------------------------------------------
 // Small helpers.
@@ -163,8 +161,7 @@ fn bridge(c: &mut Cpu, target: u32, regs: [u64; 8], fregs: &[FpuF32], stack: &[u
 
 /// Lend `text` (NUL-terminated) to one callee.
 fn lend_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u32) -> Res<T>) -> Res<T> {
-    with_stack(c, OUTGOING + text.len() as u32 + 1, |c, buffer| {
-        let at = buffer + OUTGOING;
+    lend(c, text.len() as u32 + 1, |c, at| {
         for (i, byte) in text.iter().enumerate() {
             c.sb(at + i as u32, u64::from(*byte));
         }
@@ -277,8 +274,7 @@ pub fn time_bonus(c: &mut Cpu, r: &HudRender, it: &Item, kind: u32) -> Res<()> {
     let at_text = bottom_middle(aligned, size);
     let k = gp_float(c, -0x56a8);
     let time_scale = scaled(scale, k);
-    with_stack(c, OUTGOING + 0x20, |c, buffer| {
-        let place = buffer + OUTGOING;
+    lend(c, 0x20, |c, place| {
         put(c, place, &at_text);
         put(c, place + 8, &time_scale);
         put(c, place + 0x10, &colour);
@@ -441,8 +437,7 @@ pub fn trick_lerp(c: &mut Cpu, r: &HudRender, it: &Item, kind: u32) -> Res<()> {
         FpuF32::ONE
     };
     let centre = [rect[0] + rect[2] * HALF, rect[1] + rect[3] * HALF];
-    with_stack(c, OUTGOING + 0x10, |c, buffer| {
-        let place = buffer + OUTGOING;
+    lend(c, 0x10, |c, place| -> Res<()> {
         put(c, place, &centre);
         put(c, place + 8, &[p, p]);
         bridge(
@@ -495,8 +490,7 @@ fn faded_sprite(
     colour[0] = alpha;
     let layer = c.lb(element.wrapping_add(0x22));
     set_layer(c, layer);
-    with_stack(c, OUTGOING + 0x30, |c, buffer| {
-        let place = buffer + OUTGOING;
+    lend(c, 0x30, |c, place| {
         put(c, place, &aligned);
         put(c, place + 8, &size);
         put(c, place + 0x10, &scale);

@@ -11,10 +11,9 @@
 //! `RollerModifier_SetAngularMomentum`, same-unit included) stay `call_full` calls by address
 //! with whole 64-bit argument lanes so the call logs match the generated bodies'.
 //!
-//! `RollerModifier_ResolveContact` and `RollerModifier_InitBody` build their old stack scratch
-//! areas with `with_frame` (`0x100` and `0x90` bytes, same offsets as the old frames) and lend the
-//! arm/impulse vectors to `ApplyImpulse` and the source vector to `SetAngularMomentum` (accepted
-//! Rule 4 bridges: the typed code fills the buffer and passes it to one call).
+//! `RollerModifier_ResolveContact` and `RollerModifier_InitBody` compute their vectors in Rust and
+//! lend (`scratch::lend`) the arm/impulse pair to each `ApplyImpulse` call and the source vector
+//! to `SetAngularMomentum`.
 //!
 //! Floats: every VU0 operation (`vmul`, `vadd`, `vsub`, dot products, `vsqrt`, `vrsqrt`, `vdiv`,
 //! `vopmula`/`vopmsub` cross products and the quaternion derivative) runs on [`VuF32`] in the old
@@ -24,7 +23,7 @@
 //! read them.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the accepted scratch frames), the old VU0/FPU register and condition-bit leftovers, the
+//! the lent vectors), the old VU0/FPU register and condition-bit leftovers, the
 //! incidental void `v0` leftovers (`lq`/`qmfc2` scratch words), and stale argument registers for
 //! callees that ignore them. Kernel services: none.
 
@@ -34,6 +33,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -76,11 +76,6 @@ const A1_SCALAR_30: u32 = 0x30;
 /// GP-relative float constants read by the old bodies.
 const GP_SCALE_5000: u32 = 0x29f0;
 const GP_FRICTION_EPS: u32 = 0x2a00;
-
-/// Old scratch offsets for the `ResolveContact` frame.
-const SCRATCH_ARM: u32 = 0x00;
-const SCRATCH_NORMAL_IMP: u32 = 0x20;
-const SCRATCH_FRICTION_IMP: u32 = 0x40;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -217,17 +212,27 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when the body unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
+/// `RollerModifier_ApplyImpulse(body, &arm, &impulse)` by address, the two vectors lent.
+fn apply_impulse(c: &mut Cpu, body_full: u64, arm: V4, impulse: V4) -> R<()> {
+    lend(c, 0x20, |c, at| {
+        wrq(c, at, arm);
+        wrq(c, at.wrapping_add(0x10), impulse);
+        call_full(
+            c,
+            APPLY_IMPULSE,
+            [
+                body_full,
+                sx(at) as u64,
+                sx(at.wrapping_add(0x10)) as u64,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        Ok(())
+    })
 }
 
 // --- RollerModifier_MemberCtorStub (0x35cfe8). ------------------------------------------------
@@ -379,106 +384,72 @@ pub fn roller_modifier_resolve_contact(
     mu: FpuF32,
 ) -> R<()> {
     let body = body_full as u32;
-    with_frame(c, 0x100, |c, frame| {
-        // arm = point - body.pos; stored at frame+0 for the later calls.
-        let arm = vsub(rdq(c, point), rdq(c, body.wrapping_add(BODY_POS)));
-        wrq(c, frame.wrapping_add(SCRATCH_ARM), arm);
+    // arm = point - body.pos, handed to both impulse calls.
+    let arm = vsub(rdq(c, point), rdq(c, body.wrapping_add(BODY_POS)));
 
-        // vp = vel + angVel x arm; normalVel = dot(vp, n).
-        let vp = vadd(
-            rdq(c, body.wrapping_add(BODY_VEL)),
-            vcross(rdq(c, body.wrapping_add(BODY_ANG_VEL)), arm),
-        );
-        let mut normal = rdq(c, normal_ptr);
-        let normal_vel = vdot(vp, normal);
-        c.f[12] = normal_vel.0;
+    // vp = vel + angVel x arm; normalVel = dot(vp, n).
+    let vp = vadd(
+        rdq(c, body.wrapping_add(BODY_VEL)),
+        vcross(rdq(c, body.wrapping_add(BODY_ANG_VEL)), arm),
+    );
+    let mut normal = rdq(c, normal_ptr);
+    let normal_vel = vdot(vp, normal);
+    c.f[12] = normal_vel.0;
 
-        let mut live_normal_vel = normal_vel;
-        if !mu.eq_s(FpuF32::ZERO) {
-            // tangentVel = vp - n * normalVel.
-            let scaled_n = vscale(normal, VuF32(normal_vel.0));
-            let eps = rdf(c, (c.g[GP][0] as u32).wrapping_sub(GP_FRICTION_EPS));
-            let tangent = vsub(vp, scaled_n);
-            let speed = vlen(tangent);
-            c.f[13] = speed.0;
+    let mut live_normal_vel = normal_vel;
+    if !mu.eq_s(FpuF32::ZERO) {
+        // tangentVel = vp - n * normalVel.
+        let scaled_n = vscale(normal, VuF32(normal_vel.0));
+        let eps = rdf(c, (c.g[GP][0] as u32).wrapping_sub(GP_FRICTION_EPS));
+        let tangent = vsub(vp, scaled_n);
+        let speed = vlen(tangent);
+        c.f[13] = speed.0;
 
-            if eps.lt(FpuF32(speed.0)) {
-                let q_inv = VuF32::div(VuF32::ONE, speed);
-                let dir = vscale(tangent, q_inv);
+        if eps.lt(FpuF32(speed.0)) {
+            let q_inv = VuF32::div(VuF32::ONE, speed);
+            let dir = vscale(tangent, q_inv);
 
-                let num = (-mu) * FpuF32(speed.0);
-                let cross1 = vcross(arm, dir);
-                let mid = mul_inv_inertia(c, body, cross1);
-                let cross2 = vcross(mid, arm);
-                let dot = vdot(dir, cross2);
-                let inv_mass = rdf(c, body.wrapping_add(BODY_INV_MASS));
-                let denom = inv_mass + FpuF32(dot.0);
-                let j = num.div(denom);
-                let imp = vscale(dir, VuF32(j.0));
-                wrq(c, frame.wrapping_add(SCRATCH_FRICTION_IMP), imp);
+            let num = (-mu) * FpuF32(speed.0);
+            let cross1 = vcross(arm, dir);
+            let mid = mul_inv_inertia(c, body, cross1);
+            let cross2 = vcross(mid, arm);
+            let dot = vdot(dir, cross2);
+            let inv_mass = rdf(c, body.wrapping_add(BODY_INV_MASS));
+            let denom = inv_mass + FpuF32(dot.0);
+            let j = num.div(denom);
+            let imp = vscale(dir, VuF32(j.0));
+            apply_impulse(c, body_full, arm, imp)?;
 
-                call_full(
-                    c,
-                    APPLY_IMPULSE,
-                    [
-                        body_full,
-                        sx(frame) as u64,
-                        sx(frame.wrapping_add(SCRATCH_FRICTION_IMP)) as u64,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
-                )?;
-
-                // Recompute the point velocity after the friction impulse.
-                let point2 = rdq(c, point);
-                let arm2 = vsub(point2, rdq(c, body.wrapping_add(BODY_POS)));
-                let vp2 = vadd(
-                    rdq(c, body.wrapping_add(BODY_VEL)),
-                    vcross(rdq(c, body.wrapping_add(BODY_ANG_VEL)), arm2),
-                );
-                normal = rdq(c, normal_ptr);
-                let normal_vel2 = vdot(vp2, normal);
-                c.f[12] = normal_vel2.0;
-                if FpuF32::ZERO.lt(FpuF32(normal_vel2.0)) {
-                    return Ok(());
-                }
-                live_normal_vel = normal_vel2;
+            // Recompute the point velocity after the friction impulse.
+            let point2 = rdq(c, point);
+            let arm2 = vsub(point2, rdq(c, body.wrapping_add(BODY_POS)));
+            let vp2 = vadd(
+                rdq(c, body.wrapping_add(BODY_VEL)),
+                vcross(rdq(c, body.wrapping_add(BODY_ANG_VEL)), arm2),
+            );
+            normal = rdq(c, normal_ptr);
+            let normal_vel2 = vdot(vp2, normal);
+            c.f[12] = normal_vel2.0;
+            if FpuF32::ZERO.lt(FpuF32(normal_vel2.0)) {
+                return Ok(());
             }
+            live_normal_vel = normal_vel2;
         }
+    }
 
-        // Normal impulse: j = -(restitution + 1) * normalVel / (invMass + dot(...)).
-        normal = rdq(c, normal_ptr);
-        let cross_n = vcross(arm, normal);
-        let mid = mul_inv_inertia(c, body, cross_n);
-        let cross_2 = vcross(mid, arm);
-        let dot = vdot(normal, cross_2);
-        let inv_mass = rdf(c, body.wrapping_add(BODY_INV_MASS));
-        let denom = inv_mass + FpuF32(dot.0);
-        let rest_plus_one = restitution + FpuF32::ONE;
-        let num = (-rest_plus_one) * FpuF32(live_normal_vel.0);
-        let j = num.div(denom);
-        let imp = vscale(normal, VuF32(j.0));
-        wrq(c, frame.wrapping_add(SCRATCH_NORMAL_IMP), imp);
-
-        call_full(
-            c,
-            APPLY_IMPULSE,
-            [
-                body_full,
-                sx(frame) as u64,
-                sx(frame.wrapping_add(SCRATCH_NORMAL_IMP)) as u64,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        Ok(())
-    })
+    // Normal impulse: j = -(restitution + 1) * normalVel / (invMass + dot(...)).
+    normal = rdq(c, normal_ptr);
+    let cross_n = vcross(arm, normal);
+    let mid = mul_inv_inertia(c, body, cross_n);
+    let cross_2 = vcross(mid, arm);
+    let dot = vdot(normal, cross_2);
+    let inv_mass = rdf(c, body.wrapping_add(BODY_INV_MASS));
+    let denom = inv_mass + FpuF32(dot.0);
+    let rest_plus_one = restitution + FpuF32::ONE;
+    let num = (-rest_plus_one) * FpuF32(live_normal_vel.0);
+    let j = num.div(denom);
+    let imp = vscale(normal, VuF32(j.0));
+    apply_impulse(c, body_full, arm, imp)
 }
 
 // --- RollerModifier_InitBody (0x35dde8). ------------------------------------------------------
@@ -491,50 +462,49 @@ pub fn roller_modifier_resolve_contact(
 pub fn roller_modifier_init_body(c: &mut Cpu, this: u32, a1_full: u64) -> R<()> {
     let body = this;
     let a1 = a1_full as u32;
-    with_frame(c, 0x90, |c, frame| {
-        let gp = c.g[GP][0] as u32;
-        let f0 = rdf(c, gp.wrapping_sub(GP_SCALE_5000));
-        let divisor = rdf(c, body.wrapping_add(BODY_SCALE_INPUT));
-        let quotient = f0.div(divisor);
-        let hundred = FpuF32(0x42c8_0000);
-        let mut factor = quotient + hundred;
-        let six_hundred = FpuF32(0x4416_0000);
-        let clamp = six_hundred.lt(factor);
-        wr32(c, body.wrapping_add(BODY_FLAG_28), 0);
-        if clamp {
-            factor = six_hundred;
-        }
+    let gp = c.g[GP][0] as u32;
+    let f0 = rdf(c, gp.wrapping_sub(GP_SCALE_5000));
+    let divisor = rdf(c, body.wrapping_add(BODY_SCALE_INPUT));
+    let quotient = f0.div(divisor);
+    let hundred = FpuF32(0x42c8_0000);
+    let mut factor = quotient + hundred;
+    let six_hundred = FpuF32(0x4416_0000);
+    let clamp = six_hundred.lt(factor);
+    wr32(c, body.wrapping_add(BODY_FLAG_28), 0);
+    if clamp {
+        factor = six_hundred;
+    }
 
-        // v = (a1->+0x10) * (a1->+0x30) * 0.5, then z += factor (VU add).
-        let row0 = rdq(c, a1.wrapping_add(A1_ROW_10));
-        let scalar = VuF32(rd32(c, a1.wrapping_add(A1_SCALAR_30)));
-        let scaled0 = vscale(row0, scalar);
-        let half = VuF32::div(VuF32::ONE, VuF32(0x4000_0000));
-        let vec0 = vscale(scaled0, half);
-        let offset = [VuF32::ZERO, VuF32::ZERO, VuF32(factor.0), VuF32::ZERO];
-        let vec = vadd(vec0, offset);
+    // v = (a1->+0x10) * (a1->+0x30) * 0.5, then z += factor (VU add).
+    let row0 = rdq(c, a1.wrapping_add(A1_ROW_10));
+    let scalar = VuF32(rd32(c, a1.wrapping_add(A1_SCALAR_30)));
+    let scaled0 = vscale(row0, scalar);
+    let half = VuF32::div(VuF32::ONE, VuF32(0x4000_0000));
+    let vec0 = vscale(scaled0, half);
+    let offset = [VuF32::ZERO, VuF32::ZERO, VuF32(factor.0), VuF32::ZERO];
+    let vec = vadd(vec0, offset);
 
-        // body+0x50 = v / body+0x70; body+0xb0 = v.
-        let q = VuF32::div(
-            VuF32::ONE,
-            VuF32(rd32(c, body.wrapping_add(BODY_FACTOR_70))),
-        );
-        let scaled = vscale(vec, q);
-        wrq(c, body.wrapping_add(BODY_ROW_50), scaled);
-        wrq(c, body.wrapping_add(BODY_ROW_B0), vec);
+    // body+0x50 = v / body+0x70; body+0xb0 = v.
+    let q = VuF32::div(
+        VuF32::ONE,
+        VuF32(rd32(c, body.wrapping_add(BODY_FACTOR_70))),
+    );
+    let scaled = vscale(vec, q);
+    wrq(c, body.wrapping_add(BODY_ROW_50), scaled);
+    wrq(c, body.wrapping_add(BODY_ROW_B0), vec);
 
-        // source = (a1->+0x20) * 10.0, stored at frame+0 for the call.
-        let row1 = rdq(c, a1.wrapping_add(A1_ROW_20));
-        let ten = VuF32(0x4120_0000);
-        let source = vscale(row1, ten);
-        wrq(c, frame, source);
-
+    // source = (a1->+0x20) * 10.0, lent to the call.
+    let row1 = rdq(c, a1.wrapping_add(A1_ROW_20));
+    let ten = VuF32(0x4120_0000);
+    let source = vscale(row1, ten);
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, source);
         call_full(
             c,
             SET_ANGULAR_MOMENTUM,
             [
                 sx(body.wrapping_add(BODY_SUBBODY)) as u64,
-                sx(frame) as u64,
+                sx(at) as u64,
                 0x4120_0000,
                 a1_full,
                 0,
@@ -542,23 +512,23 @@ pub fn roller_modifier_init_body(c: &mut Cpu, this: u32, a1_full: u64) -> R<()> 
                 0,
                 0,
             ],
-        )?;
+        )
+    })?;
 
-        let dot1 = vdot(
-            rdq(c, body.wrapping_add(BODY_ROW_B0)),
-            rdq(c, body.wrapping_add(BODY_ROW_50)),
-        );
-        let dot2 = vdot(
-            rdq(c, body.wrapping_add(BODY_ROW_C0)),
-            rdq(c, body.wrapping_add(BODY_ROW_60)),
-        );
-        wrf(
-            c,
-            body.wrapping_add(BODY_ENERGY),
-            FpuF32(dot1.0) + FpuF32(dot2.0),
-        );
-        Ok(())
-    })
+    let dot1 = vdot(
+        rdq(c, body.wrapping_add(BODY_ROW_B0)),
+        rdq(c, body.wrapping_add(BODY_ROW_50)),
+    );
+    let dot2 = vdot(
+        rdq(c, body.wrapping_add(BODY_ROW_C0)),
+        rdq(c, body.wrapping_add(BODY_ROW_60)),
+    );
+    wrf(
+        c,
+        body.wrapping_add(BODY_ENERGY),
+        FpuF32(dot1.0) + FpuF32(dot2.0),
+    );
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

@@ -9,9 +9,9 @@
 //! at their real addresses and layouts, reached through the named offsets below. Calls into code
 //! that is still register-level stay `call_full` calls by address with whole 64-bit argument
 //! lanes, and the node v-table queries use the slot's signed halfword `this` adjustment. Each
-//! script factory copies its template into a stack scratch buffer of the old frame's size and
-//! fills the parameter block in place; the buffer is handed to the attach check and constructor
-//! calls.
+//! script factory copies its template into lent guest memory (`scratch::lend`) and fills the
+//! parameter block in place; the block is handed to the attach check and constructor calls, which
+//! keep its address, so the lend keeps the old frame's size and the block its offset (`+0x10`).
 //!
 //! Floats: parameter int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`), matching the
 //! old bits; the template `.lit4` reads stay guest-word reads. Not reproduced on purpose: cycle
@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{node_instance, node_type};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::{read_wscript_man, the_wscript_man, wscript_inst};
 
@@ -112,19 +113,6 @@ const TYPE_DEAD_FADE: u64 = 0x16;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -361,7 +349,7 @@ pub fn world_obj_factory_dead_node(c: &mut Cpu, node_full: u64, ev_full: u64) ->
 
 /// `Result* WorldObjFactory_AnimTeeter(Result* out, int n, Arg* params)` (0x2fb498): initialise
 /// the 44-byte teeter template once (`gp+0x24d8`; the torque/damp and spring words come from
-/// `gp-0x339c` / `gp-0x3398`, the trailing byte is preserved), copy it into the stack block,
+/// `gp-0x339c` / `gp-0x3398`, the trailing byte is preserved), copy it into the lent block,
 /// fill from the script arguments (type table `0x445ed0`), resolve the instance, offer the
 /// block to `checkActiveNode` (type 4) when the instance has an active node, else allocate
 /// (0x80 bytes, constructor 0x3421a0), then copy `luno_gLunoNil` to `out` and return the whole
@@ -374,7 +362,7 @@ pub fn world_obj_factory_anim_teeter(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0xa0, |c, frame| {
+    lend(c, 0xa0, |c, frame| -> R<u64> {
         let buf = frame.wrapping_add(0x10);
         let flag = gp.wrapping_add(ANIM_TEETER_FLAG);
         if rd32(c, flag) == 0 {
@@ -429,14 +417,14 @@ pub fn world_obj_factory_anim_teeter(
 
 /// `Result* WorldObjFactory_Debounce(Result* out, int n, Arg* params)` (0x2fc7d0): initialise
 /// the 20-byte debounce template once (`gp+0x24fc`, trailing byte preserved), copy it into the
-/// stack block, fill from the script arguments (type table `0x445fb0`), resolve the instance,
+/// lent block, fill from the script arguments (type table `0x445fb0`), resolve the instance,
 /// offer the block to `checkActiveNode` (type 0) when it has an active node, else allocate
 /// (0x34 bytes, constructor 0x342c08 with `t0 = 0`), then copy `luno_gLunoNil` to `out` and
 /// return the whole incoming `out`.
 pub fn world_obj_factory_debounce(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x90, |c, frame| {
+    lend(c, 0x90, |c, frame| -> R<u64> {
         let buf = frame.wrapping_add(0x10);
         let flag = gp.wrapping_add(DEBOUNCE_FLAG);
         if rd32(c, flag) == 0 {
@@ -483,7 +471,7 @@ pub fn world_obj_factory_debounce(c: &mut Cpu, out_full: u64, count: u64, params
 
 /// `Result* WorldObjFactory_MeshAnim(Result* out, int n, Arg* params)` (0x2fcff0): initialise
 /// the 64-byte mesh-animation template once (`gp+0x250c`; the drag word comes from
-/// `gp-0x338c`, the trailing byte is preserved), copy it into the stack block, fill from the
+/// `gp-0x338c`, the trailing byte is preserved), copy it into the lent block, fill from the
 /// script arguments (type table `0x446060`), resolve the instance, offer the block to
 /// `checkActiveNode` (type 11) when it has an active node, else allocate (0x6c0 bytes,
 /// constructor 0x351b40 with the manager's collide info and `t1 = 0`), then copy
@@ -491,7 +479,7 @@ pub fn world_obj_factory_debounce(c: &mut Cpu, out_full: u64, count: u64, params
 pub fn world_obj_factory_mesh_anim(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0xb0, |c, frame| {
+    lend(c, 0xb0, |c, frame| -> R<u64> {
         let buf = frame.wrapping_add(0x10);
         let flag = gp.wrapping_add(MESH_ANIM_FLAG);
         if rd32(c, flag) == 0 {

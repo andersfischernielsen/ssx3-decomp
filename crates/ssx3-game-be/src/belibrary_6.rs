@@ -34,6 +34,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -112,18 +113,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion.
-fn with_scratch<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old_sp = c.g[SP][0];
-    let base = (old_sp as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = sx((old_sp as u32).wrapping_add(bytes));
-    }
-    r
 }
 
 // --- Bolts_CountChildren (0x14d4c8). ----------------------------------------------------------
@@ -562,10 +551,10 @@ pub fn bolts_set_bolt_field_0c(
 // --- Bolts_FindTable2Entries_Wrapper (0x14daa0). ----------------------------------------------
 
 /// `Entry* Bolts_FindTable2Entries_Wrapper(db, group, key)` (0x14daa0): forward to
-/// `Bolts_FindTable2Entries` with a 32-bit out-count in a `0x20`-byte scratch frame, returning
-/// the callee's whole 64-bit `v0`.
+/// `Bolts_FindTable2Entries` with a 32-bit out-count lent to it (nobody reads the count),
+/// returning the callee's whole 64-bit `v0`.
 pub fn bolts_find_table2_entries_wrapper(c: &mut Cpu, db: u64, group: u64, key: u64) -> R<u64> {
-    with_scratch(c, 0x20, |c, base| {
+    lend(c, 0x10, |c, base| {
         call_full(
             c,
             BOLTS_FIND_TABLE2_ENTRIES,
@@ -1448,8 +1437,8 @@ mod tests {
     }
 
     // --- Bolts_FindTable2Entries_Wrapper. -------------------------------------------------------
-    // Branches reached: forwarding of whole a0-a2 with a3 replaced by the wrapper's 0x20-byte
-    // frame pointer, callee answer returned whole 64-bit (including nonzero high word), unwound
+    // Branches reached: forwarding of whole a0-a2 with a3 replaced by a pointer into the stack
+    // (the old frame's word, the typed side's lent word), callee answer returned whole 64-bit (including nonzero high word), unwound
     // callee call. Not reached: none.
 
     pair!(

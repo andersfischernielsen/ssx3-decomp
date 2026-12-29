@@ -56,6 +56,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{STREAM_SYS, read_audio_base, with_audio, with_audio_base};
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_sys::ealib::big_find_entry_value;
 
@@ -236,54 +237,56 @@ pub fn stream_array_ctor(
     let bank = vbase(c, t);
     wr32(c, bank.wrapping_add(BM_VPTR), VT_BANK_MGR_STREAM);
 
-    if in_charge == 0 {
-        // g++ 2.95's not-in-charge vtable fix-up: two stack copies with rebased slot-1 deltas.
-        let sp = c.g[SP][0] as u32;
-        let scratch = sp.wrapping_sub(0xc0);
-        let sound_copy = scratch;
-        let bank_copy = scratch.wrapping_add(0x20);
+    // The not-in-charge vtable copies live in the old frame and their addresses stay in the
+    // object's vptrs: the frame is lent at its old size and offsets until the body ends.
+    scratch::lend(c, 0xc0, |c, scratch| -> R<u64> {
+        if in_charge == 0 {
+            // g++ 2.95's not-in-charge vtable fix-up: two stack copies with rebased slot-1 deltas.
+            let sound_copy = scratch;
+            let bank_copy = scratch.wrapping_add(0x20);
 
-        copy_table(c, VT_SOUND_SYS_STREAM, sound_copy, 4);
-        let raw1 = c.lhu(VT_SOUND_SYS_STREAM.wrapping_add(8)) as u32;
-        let bank1 = vbase(c, t);
-        let sound1 = vbase(c, bank1.wrapping_add(BM_SOUND_SYS_PTR));
-        wr32(c, sound1.wrapping_add(4), sound_copy);
-        let bank2 = vbase(c, t);
-        let sound2 = vbase(c, bank2.wrapping_add(BM_SOUND_SYS_PTR));
-        let adjust1 = t.wrapping_sub(sound2.wrapping_sub(SA_SOUND_SYS));
-        let delta1 = raw1.wrapping_add(adjust1);
-        copy_table(c, VT_BANK_MGR_STREAM, bank_copy, 7);
-        c.sh(sound_copy.wrapping_add(8), delta1 as u64);
-        wr32(c, bank2.wrapping_add(BM_VPTR), bank_copy);
-        let raw2 = c.lhu(VT_BANK_MGR_STREAM.wrapping_add(8)) as u32;
-        let bank3 = vbase(c, t);
-        let adjust2 = t.wrapping_sub(bank3.wrapping_sub(SA_BANK_MANAGER));
-        let delta2 = raw2.wrapping_add(adjust2);
-        c.sh(bank_copy.wrapping_add(8), delta2 as u64);
-    }
+            copy_table(c, VT_SOUND_SYS_STREAM, sound_copy, 4);
+            let raw1 = c.lhu(VT_SOUND_SYS_STREAM.wrapping_add(8)) as u32;
+            let bank1 = vbase(c, t);
+            let sound1 = vbase(c, bank1.wrapping_add(BM_SOUND_SYS_PTR));
+            wr32(c, sound1.wrapping_add(4), sound_copy);
+            let bank2 = vbase(c, t);
+            let sound2 = vbase(c, bank2.wrapping_add(BM_SOUND_SYS_PTR));
+            let adjust1 = t.wrapping_sub(sound2.wrapping_sub(SA_SOUND_SYS));
+            let delta1 = raw1.wrapping_add(adjust1);
+            copy_table(c, VT_BANK_MGR_STREAM, bank_copy, 7);
+            c.sh(sound_copy.wrapping_add(8), delta1 as u64);
+            wr32(c, bank2.wrapping_add(BM_VPTR), bank_copy);
+            let raw2 = c.lhu(VT_BANK_MGR_STREAM.wrapping_add(8)) as u32;
+            let bank3 = vbase(c, t);
+            let adjust2 = t.wrapping_sub(bank3.wrapping_sub(SA_BANK_MANAGER));
+            let delta2 = raw2.wrapping_add(adjust2);
+            c.sh(bank_copy.wrapping_add(8), delta2 as u64);
+        }
 
-    with_audio_base(c, t, STREAM_SYS, |a| a.stream_num_streams = count as i32);
-    let size = count.wrapping_shl(2);
-    let allocated = gcall(c, OPERATOR_NEW, [size, STREAM_ARRAY_TAG, 0, 0])?;
-    with_audio_base(c, t, STREAM_SYS, |a| a.stream_instance = allocated);
+        with_audio_base(c, t, STREAM_SYS, |a| a.stream_num_streams = count as i32);
+        let size = count.wrapping_shl(2);
+        let allocated = gcall(c, OPERATOR_NEW, [size, STREAM_ARRAY_TAG, 0, 0])?;
+        with_audio_base(c, t, STREAM_SYS, |a| a.stream_instance = allocated);
 
-    let n = i64::from(stream_count(c, t));
-    if n > 0 {
-        let mut base = stream_table(c, t);
-        let mut i: u32 = 0;
-        loop {
-            let slot = base.wrapping_add(i.wrapping_shl(2));
-            wr32(c, slot, 0);
-            i = i.wrapping_add(1);
-            let count_now = i64::from(stream_count(c, t));
-            if (sx(i) as i64) < count_now {
-                base = stream_table(c, t);
-            } else {
-                break;
+        let n = i64::from(stream_count(c, t));
+        if n > 0 {
+            let mut base = stream_table(c, t);
+            let mut i: u32 = 0;
+            loop {
+                let slot = base.wrapping_add(i.wrapping_shl(2));
+                wr32(c, slot, 0);
+                i = i.wrapping_add(1);
+                let count_now = i64::from(stream_count(c, t));
+                if (sx(i) as i64) < count_now {
+                    base = stream_table(c, t);
+                } else {
+                    break;
+                }
             }
         }
-    }
-    Ok(this)
+        Ok(this)
+    })
 }
 
 /// `cStreamSys::STREAM_Create(int streamIndex, float *volControl, int memType, int buffSpace)`
@@ -503,53 +506,55 @@ pub fn ssx_audio_system_base_ctor(
     let bank = vbase(c, p);
     wr32(c, bank.wrapping_add(BM_VPTR), VT_BANK_MGR_CTRL);
 
-    if in_charge == 0 {
-        let sp = c.g[SP][0] as u32;
-        let scratch = sp.wrapping_sub(0x100);
-        let sound_copy = scratch;
-        let monitor_copy = scratch.wrapping_add(0x20);
-        let manager_copy = scratch.wrapping_add(0x60);
+    // The not-in-charge vtable copies live in the old frame and their addresses stay in the
+    // object's vptrs: the frame is lent at its old size and offsets until the body ends.
+    scratch::lend(c, 0x100, |c, scratch| -> R<u64> {
+        if in_charge == 0 {
+            let sound_copy = scratch;
+            let monitor_copy = scratch.wrapping_add(0x20);
+            let manager_copy = scratch.wrapping_add(0x60);
 
-        copy_table(c, VT_SOUND_SYS_CTRL, sound_copy, 4);
-        let p1 = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
-        let bank1 = vbase(c, p1);
-        let sound1 = vbase(c, bank1.wrapping_add(BM_SOUND_SYS_PTR));
-        let raw1 = c.lhu(VT_SOUND_SYS_CTRL.wrapping_add(8)) as u32;
-        wr32(c, sound1.wrapping_add(4), sound_copy);
-        let p2 = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
-        let bank2 = vbase(c, p2);
-        let sound2 = vbase(c, bank2.wrapping_add(BM_SOUND_SYS_PTR));
-        let adjust1 = t.wrapping_sub(sound2.wrapping_sub(CTRL_SOUND_SYS_AT));
-        let delta1 = raw1.wrapping_add(adjust1);
+            copy_table(c, VT_SOUND_SYS_CTRL, sound_copy, 4);
+            let p1 = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
+            let bank1 = vbase(c, p1);
+            let sound1 = vbase(c, bank1.wrapping_add(BM_SOUND_SYS_PTR));
+            let raw1 = c.lhu(VT_SOUND_SYS_CTRL.wrapping_add(8)) as u32;
+            wr32(c, sound1.wrapping_add(4), sound_copy);
+            let p2 = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
+            let bank2 = vbase(c, p2);
+            let sound2 = vbase(c, bank2.wrapping_add(BM_SOUND_SYS_PTR));
+            let adjust1 = t.wrapping_sub(sound2.wrapping_sub(CTRL_SOUND_SYS_AT));
+            let delta1 = raw1.wrapping_add(adjust1);
 
-        copy_table(c, VT_BANK_MONITOR_CTRL, monitor_copy, 8);
-        c.sh(sound_copy.wrapping_add(8), delta1 as u64);
-        let bank2b = vbase(c, p2);
-        wr32(c, bank2b.wrapping_add(BM_MONITOR_VPTR), monitor_copy);
+            copy_table(c, VT_BANK_MONITOR_CTRL, monitor_copy, 8);
+            c.sh(sound_copy.wrapping_add(8), delta1 as u64);
+            let bank2b = vbase(c, p2);
+            wr32(c, bank2b.wrapping_add(BM_MONITOR_VPTR), monitor_copy);
 
-        let p3 = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
-        let raw_e1 = c.lhu(VT_BANK_MONITOR_CTRL.wrapping_add(8)) as u32;
-        let raw_e5 = c.lhu(VT_BANK_MONITOR_CTRL.wrapping_add(0x28)) as u32;
-        let bank3 = vbase(c, p3);
-        let adjust2 = t.wrapping_sub(bank3.wrapping_sub(CTRL_BANK_MANAGER_AT));
-        let delta_e1 = raw_e1.wrapping_add(adjust2);
-        let delta_e5 = raw_e5.wrapping_add(adjust2);
+            let p3 = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
+            let raw_e1 = c.lhu(VT_BANK_MONITOR_CTRL.wrapping_add(8)) as u32;
+            let raw_e5 = c.lhu(VT_BANK_MONITOR_CTRL.wrapping_add(0x28)) as u32;
+            let bank3 = vbase(c, p3);
+            let adjust2 = t.wrapping_sub(bank3.wrapping_sub(CTRL_BANK_MANAGER_AT));
+            let delta_e1 = raw_e1.wrapping_add(adjust2);
+            let delta_e5 = raw_e5.wrapping_add(adjust2);
 
-        copy_table(c, VT_BANK_MGR_CTRL, manager_copy, 7);
-        c.sh(monitor_copy.wrapping_add(8), delta_e1 as u64);
-        c.sh(monitor_copy.wrapping_add(0x28), delta_e5 as u64);
-        let raw3 = c.lhu(VT_BANK_MGR_CTRL.wrapping_add(8)) as u32;
-        let bank3b = vbase(c, p3);
-        let delta3 = raw3.wrapping_add(adjust2);
-        wr32(c, bank3b.wrapping_add(BM_VPTR), manager_copy);
-        c.sh(manager_copy.wrapping_add(8), delta3 as u64);
-    }
+            copy_table(c, VT_BANK_MGR_CTRL, manager_copy, 7);
+            c.sh(monitor_copy.wrapping_add(8), delta_e1 as u64);
+            c.sh(monitor_copy.wrapping_add(0x28), delta_e5 as u64);
+            let raw3 = c.lhu(VT_BANK_MGR_CTRL.wrapping_add(8)) as u32;
+            let bank3b = vbase(c, p3);
+            let delta3 = raw3.wrapping_add(adjust2);
+            wr32(c, bank3b.wrapping_add(BM_VPTR), manager_copy);
+            c.sh(manager_copy.wrapping_add(8), delta3 as u64);
+        }
 
-    wr32(c, t.wrapping_add(CTRL_MUSIC_VPTR), VT_CTRL_MUSIC);
-    wr32(c, t.wrapping_add(CTRL_SPEECH_VPTR), VT_CTRL_SPEECH);
-    wr32(c, t.wrapping_add(CTRL_VPTR_0C), VT_CTRL_0C);
-    with_audio(c, t, |a| a.exec_flag = 0);
-    Ok(this)
+        wr32(c, t.wrapping_add(CTRL_MUSIC_VPTR), VT_CTRL_MUSIC);
+        wr32(c, t.wrapping_add(CTRL_SPEECH_VPTR), VT_CTRL_SPEECH);
+        wr32(c, t.wrapping_add(CTRL_VPTR_0C), VT_CTRL_0C);
+        with_audio(c, t, |a| a.exec_flag = 0);
+        Ok(this)
+    })
 }
 
 /// `cStreamInstance::cStreamInstance1(cSndPlayOpts *p, char *mem, int size, int n, int maxChunks)`
@@ -635,13 +640,11 @@ pub fn stream_buffer_ctor_2(
 /// `float cStreamInstance::GetTime()` (0x002aa0c0, `StreamBuffer_GetRequestPosition`): the
 /// played milliseconds of the current request while it plays, else 0.0.
 pub fn stream_buffer_get_request_position(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    guest_call::with_stack(c, 0x20, |c| {
-        let request = stream_buffer_get_request_status_value(c, this)?;
-        Ok(if request.state == STATE_PLAYING {
-            status_float(request.position_ms)
-        } else {
-            FpuF32::ZERO
-        })
+    let request = stream_buffer_get_request_status_value(c, this)?;
+    Ok(if request.state == STATE_PLAYING {
+        status_float(request.position_ms)
+    } else {
+        FpuF32::ZERO
     })
 }
 
@@ -649,30 +652,24 @@ pub fn stream_buffer_get_request_position(c: &mut Cpu, this: u32) -> R<FpuF32> {
 /// `StreamBuffer_HasBuffered`): whether the stream has at least `min_ms` milliseconds buffered.
 /// `min_ms` is compared as a whole signed register.
 pub fn stream_buffer_has_buffered(c: &mut Cpu, this: u32, min_ms: u64) -> R<bool> {
-    guest_call::with_stack(c, 0x30, |c| {
-        let stream = stream_buffer_get_status_value(c, this)?;
-        Ok(i64::from(stream.buffered_ms as i32) >= min_ms as i64)
-    })
+    let stream = stream_buffer_get_status_value(c, this)?;
+    Ok(i64::from(stream.buffered_ms as i32) >= min_ms as i64)
 }
 
 /// `bool cStreamInstance::IsCurrRequestedRead()` (0x002aa188, `StreamBuffer_IsRequestPending`):
 /// whether the current request is still queued.
 pub fn stream_buffer_is_request_pending(c: &mut Cpu, this: u32) -> R<bool> {
-    guest_call::with_stack(c, 0x20, |c| {
-        Ok(stream_buffer_get_request_status_value(c, this)?.state == STATE_QUEUED)
-    })
+    Ok(stream_buffer_get_request_status_value(c, this)?.state == STATE_QUEUED)
 }
 
 /// `void cStreamInstance::ReleaseHold()` (0x002aa1e8, `StreamBuffer_ClearPrebuffer`): let the
 /// stream's current request play without waiting for more data. Returns the `v0` that
 /// `SNDSTRM_modifyhold` leaves.
 pub fn stream_buffer_clear_prebuffer(c: &mut Cpu, this: u32) -> R<u64> {
-    guest_call::with_stack(c, 0x20, |c| {
-        let stream = stream_buffer_get_status_value(c, this)?;
-        // `SNDSTRM_modifyhold` may leave `v0` alone; the game has the status code in it.
-        c.g[V0][0] = sx(stream.code);
-        guest_call::call_words(c, SNDSTRM_MODIFY_HOLD, &[sx(stream.request_handle), 0])
-    })
+    let stream = stream_buffer_get_status_value(c, this)?;
+    // `SNDSTRM_modifyhold` may leave `v0` alone; the game has the status code in it.
+    c.g[V0][0] = sx(stream.code);
+    guest_call::call_words(c, SNDSTRM_MODIFY_HOLD, &[sx(stream.request_handle), 0])
 }
 
 /// `void cStreamInstance::ReleaseHold1(int requestHandle)` (0x002aa240,
@@ -686,13 +683,11 @@ pub fn stream_buffer_clear_prebuffer_handle(c: &mut Cpu, handle: u32) -> R<()> {
 /// the sum of the current request's played and remaining milliseconds while it plays, else 0.0.
 /// They are added as 32-bit integers.
 pub fn stream_buffer_get_request_length(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    guest_call::with_stack(c, 0x20, |c| {
-        let request = stream_buffer_get_request_status_value(c, this)?;
-        Ok(if request.state == STATE_PLAYING {
-            status_float(request.position_ms.wrapping_add(request.remaining_ms))
-        } else {
-            FpuF32::ZERO
-        })
+    let request = stream_buffer_get_request_status_value(c, this)?;
+    Ok(if request.state == STATE_PLAYING {
+        status_float(request.position_ms.wrapping_add(request.remaining_ms))
+    } else {
+        FpuF32::ZERO
     })
 }
 
@@ -727,19 +722,17 @@ pub fn stream_buffer_queue_from_big(
     element: u32,
     off: u32,
 ) -> R<u64> {
-    guest_call::with_stack(c, 0x50, |c| {
-        let big_file = rd32(c, this.wrapping_add(SB_BIG_HEADER));
-        if big_file == 0 {
-            return Ok(0);
-        }
-        let entry = big_find_entry_value(c, big_file, 0, element)?;
-        // `SNDSTRM_queuefile` may leave `v0` alone; the game has the lookup's answer in it.
-        c.g[V0][0] = sx(entry.name);
-        let handle = sx(rd32(c, this.wrapping_add(SB_HANDLE)));
-        let name = sx(this.wrapping_add(SB_BIG_NAME));
-        let off = sx(off.wrapping_add(entry.offset));
-        guest_call::call_words(c, SNDSTRM_QUEUE_FILE, &[handle, hold_time, name, off])
-    })
+    let big_file = rd32(c, this.wrapping_add(SB_BIG_HEADER));
+    if big_file == 0 {
+        return Ok(0);
+    }
+    let entry = big_find_entry_value(c, big_file, 0, element)?;
+    // `SNDSTRM_queuefile` may leave `v0` alone; the game has the lookup's answer in it.
+    c.g[V0][0] = sx(entry.name);
+    let handle = sx(rd32(c, this.wrapping_add(SB_HANDLE)));
+    let name = sx(this.wrapping_add(SB_BIG_NAME));
+    let off = sx(off.wrapping_add(entry.offset));
+    guest_call::call_words(c, SNDSTRM_QUEUE_FILE, &[handle, hold_time, name, off])
 }
 
 /// `int cStreamInstance::TimeMult(int multAmount)` (0x002aa448,

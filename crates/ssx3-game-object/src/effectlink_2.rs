@@ -3,11 +3,10 @@
 //! particle modifier's transfer hook.
 //!
 //! `FlexBridge_ctor` (0x00346350) is typed here: the virtual `world->GetMeshQuad` call (slot 97,
-//! `vt+0x308`/`0x30c`) fills the stack arrays `pts[4]` (`0x30` bytes at `frame+0`), `uv[4]`
-//! (`0x20` bytes at `frame+0x30`) and `col[4]` (`0x40` bytes at `frame+0x50`) of a `with_frame`
-//! buffer sized as the old `0xe0`-byte frame, lent to that one virtual call (accepted bridge: the
-//! target is not known statically); the constructor reads `pts[0]` and `pts[1]` back as Rust
-//! values to compute the spring length passed as `f12` to `FlexBridge_SpringsInit`.
+//! `vt+0x308`/`0x30c`) fills the arrays `pts[4]` (`0x30` bytes at `+0`), `uv[4]` (`0x20` bytes at
+//! `+0x30`) and `col[4]` (`0x40` bytes at `+0x50`) of a `0x90`-byte buffer lent
+//! (`scratch::lend`) to that one virtual call; the constructor reads `pts[0]` and `pts[1]` back
+//! once as Rust values to compute the spring length passed as `f12` to `FlexBridge_SpringsInit`.
 //!
 //! `FlexBridge_ctor_2` (0x003464e0) constructs the instance-node base with all four incoming
 //! lanes, republishes the flex-bridge v-table at `+0xc`, loads the springs from the stream at
@@ -29,6 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -91,49 +91,41 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
+/// The bytes lent to `GetMeshQuad`: `pts[4]` (3 floats each, `+0`), `uv[4]` (`+0x30`) and
+/// `col[4]` (`+0x50`).
+const QUAD_BYTES: u32 = 0x90;
 
 // --- FlexBridge_ctor. --------------------------------------------------------------------------
 
 /// `FlexBridge* FlexBridge_ctor(FlexBridge* self, int bucket, int a2, int a3)` (0x346350), the
 /// level-data constructor: the world-object base (the incoming lanes and kind 5), the
 /// flex-bridge v-table, the springs, texture id 12 and rail height 100; the instance's end quad
-/// (`GetMeshQuad`, filling `pts`/`uv`/`col` in the lent 0xe0-byte frame) gives the spring length
+/// (`GetMeshQuad`, filling `pts`/`uv`/`col` in a lent buffer) gives the spring length
 /// (the distance from `pts[0]` to `pts[1]`, in `f12`) for `SpringsInit(self + 0x50, a3)`; then the
 /// mesh is built, the midpoints and vertices updated, and the instance's flags get bit 1 cleared
 /// and bit 2 set, bit 5 cleared and bit 6 set. Returns the whole incoming `self`.
 pub fn flex_bridge_ctor(c: &mut Cpu, this_full: u64, bucket: u64, a2: u64, a3: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, 0xe0, |c, frame| {
-        call_full(
-            c,
-            WORLD_OBJ_CTOR,
-            [this_full, bucket, NODE_KIND, a2, 0, 0, 0, 0],
-        )?;
-        c.sw(this.wrapping_add(NODE_VTABLE), sx(FLEX_BRIDGE_VTABLE));
-        let springs = sx(this.wrapping_add(NODE_SPRINGS));
-        call_full(c, SPRINGS_CTOR, [springs, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(NODE_TEXTURE), TEXTURE_ID as u64);
-        c.sw(this.wrapping_add(NODE_HEIGHT), HEIGHT_BITS as u64);
+    call_full(
+        c,
+        WORLD_OBJ_CTOR,
+        [this_full, bucket, NODE_KIND, a2, 0, 0, 0, 0],
+    )?;
+    c.sw(this.wrapping_add(NODE_VTABLE), sx(FLEX_BRIDGE_VTABLE));
+    let springs = sx(this.wrapping_add(NODE_SPRINGS));
+    call_full(c, SPRINGS_CTOR, [springs, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(this.wrapping_add(NODE_TEXTURE), TEXTURE_ID as u64);
+    c.sw(this.wrapping_add(NODE_HEIGHT), HEIGHT_BITS as u64);
 
-        // `pts[4]` (3 floats each) at frame+0, `uv[4]` at +0x30, `col[4]` at +0x50.
-        let gp = c.g[GP][0] as u32;
-        let gfx = c.lw(gp.wrapping_add(GP_GFX_MANAGER)) as u32;
-        let world = c.lw(gfx.wrapping_add(GFX_WORLD)) as u32;
-        let instance = c.lw(this.wrapping_add(NODE_INSTANCE));
-        let delta = c.lh(world.wrapping_add(WORLD_GET_QUAD)) as u32;
-        let quad_fn = c.lw(world.wrapping_add(WORLD_GET_QUAD + 4)) as u32;
+    // `pts[4]`, `uv[4]` and `col[4]` are lent to `GetMeshQuad`; `pts[0]` and `pts[1]` are read
+    // back once.
+    let gp = c.g[GP][0] as u32;
+    let gfx = c.lw(gp.wrapping_add(GP_GFX_MANAGER)) as u32;
+    let world = c.lw(gfx.wrapping_add(GFX_WORLD)) as u32;
+    let instance = c.lw(this.wrapping_add(NODE_INSTANCE));
+    let delta = c.lh(world.wrapping_add(WORLD_GET_QUAD)) as u32;
+    let quad_fn = c.lw(world.wrapping_add(WORLD_GET_QUAD + 4)) as u32;
+    let p = lend(c, QUAD_BYTES, |c, quad| -> R<[FpuF32; 6]> {
         call_full(
             c,
             quad_fn,
@@ -141,35 +133,36 @@ pub fn flex_bridge_ctor(c: &mut Cpu, this_full: u64, bucket: u64, a2: u64, a3: u
                 sx(gfx.wrapping_add(delta)),
                 instance,
                 0,
-                sx(frame),
-                sx(frame.wrapping_add(0x30)),
-                sx(frame.wrapping_add(0x50)),
+                sx(quad),
+                sx(quad.wrapping_add(0x30)),
+                sx(quad.wrapping_add(0x50)),
                 0,
                 0,
             ],
         )?;
-        let pt = |c: &mut Cpu, at: u32| FpuF32(c.bus.read32(frame.wrapping_add(at)));
-        let (x0, y0, z0) = (pt(c, 0), pt(c, 4), pt(c, 8));
-        let (x1, y1, z1) = (pt(c, 0xc), pt(c, 0x10), pt(c, 0x14));
-        let (dx, dy, dz) = (x1 - x0, y1 - y0, z1 - z0);
-        let length = (dx * dx + dy * dy + dz * dz).sqrt();
-        c.f[12] = length.0;
-        call_full(c, SPRINGS_INIT, [springs, a3, 0, 0, 0, 0, 0, 0])?;
+        Ok(std::array::from_fn(|i| {
+            FpuF32(c.bus.read32(quad.wrapping_add(4 * i as u32)))
+        }))
+    })?;
+    let [x0, y0, z0, x1, y1, z1] = p;
+    let (dx, dy, dz) = (x1 - x0, y1 - y0, z1 - z0);
+    let length = (dx * dx + dy * dy + dz * dz).sqrt();
+    c.f[12] = length.0;
+    call_full(c, SPRINGS_INIT, [springs, a3, 0, 0, 0, 0, 0, 0])?;
 
-        call_full(c, BUILD_MESH, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        call_full(c, INIT_SEGMENT_MIDPOINTS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        call_full(c, UPDATE_VERTS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, BUILD_MESH, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, INIT_SEGMENT_MIDPOINTS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, UPDATE_VERTS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
 
-        // The instance flags: bit 1 cleared and bit 2 set, then (a fresh load) bit 5 cleared
-        // and bit 6 set.
-        let flags_at = (c.lw(this.wrapping_add(NODE_INSTANCE)) as u32).wrapping_add(INSTANCE_FLAGS);
-        let flags = c.lw(flags_at) as u32;
-        c.sw(flags_at, ((flags & !2) | 4) as u64);
-        let flags_at = (c.lw(this.wrapping_add(NODE_INSTANCE)) as u32).wrapping_add(INSTANCE_FLAGS);
-        let flags = c.lw(flags_at) as u32;
-        c.sw(flags_at, ((flags & !0x20) | 0x40) as u64);
-        Ok(this_full)
-    })
+    // The instance flags: bit 1 cleared and bit 2 set, then (a fresh load) bit 5 cleared
+    // and bit 6 set.
+    let flags_at = (c.lw(this.wrapping_add(NODE_INSTANCE)) as u32).wrapping_add(INSTANCE_FLAGS);
+    let flags = c.lw(flags_at) as u32;
+    c.sw(flags_at, ((flags & !2) | 4) as u64);
+    let flags_at = (c.lw(this.wrapping_add(NODE_INSTANCE)) as u32).wrapping_add(INSTANCE_FLAGS);
+    let flags = c.lw(flags_at) as u32;
+    c.sw(flags_at, ((flags & !0x20) | 0x40) as u64);
+    Ok(this_full)
 }
 
 // --- FlexBridge_ctor_2. ------------------------------------------------------------------------
@@ -513,8 +506,8 @@ mod tests {
     // Straight line (no branches): world-object base with the whole incoming `self`/`bucket`/`a2`
     // lanes and kind 5, v-table and springs constructor, texture id and rail height, the
     // `GetMeshQuad` virtual call (signed delta extremes; the render-context fake writes nothing,
-    // so the end quad is the fixture's stack words, random or edge-case floats, read by both
-    // sides at the same addresses), the spring length (`f12`, compared with the call) for
+    // so the end quad is the fixture's stack words, random or edge-case floats, written where each
+    // side reads them), the spring length (`f12`, compared with the call) for
     // `SpringsInit(self + 0x50, a3)` with the whole `a3` lane, mesh build, midpoints, vertex
     // update, and the instance flags (every bit pattern of the fixture's flags word). Not
     // reached: an unwind in any of the calls (the boundary fakes cannot unwind).
@@ -544,6 +537,9 @@ mod tests {
             c.bus.write32(GFX + GFX_WORLD, WVT);
             set_slot(c, WVT, WORLD_GET_QUAD, delta_for(seed, &mut r), T_QUAD);
             c.bus.write32(SELF + NODE_INSTANCE, INST);
+            // The old body's arrays sit at its frame (`sp - 0xe0`), the typed side's in the
+            // buffer it lends (`sp - QUAD_BYTES`, 16-byte aligned): the render-context fake
+            // writes nothing, so both get the same `pts[0]`/`pts[1]` words.
             let frame = SP - 0xe0;
             for k in 0..(0x90 / 4) {
                 let v = if seed % 3 == 0 {
@@ -552,6 +548,11 @@ mod tests {
                     r.f32(100.0)
                 };
                 c.bus.write32(frame + 4 * k, v);
+            }
+            let lent = SP.wrapping_sub(QUAD_BYTES) & !0xf;
+            for k in 0..6 {
+                let v = c.bus.read32(frame + 4 * k);
+                c.bus.write32(lent + 4 * k, v);
             }
             c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
             c.g[A1][0] = full64(&mut r);

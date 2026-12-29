@@ -17,10 +17,11 @@
 //! `sceMcMkdir`) go through `gcall` by address, so the install table decides what they reach.
 
 use crate::abi;
-use crate::call::{Unwound, gcall, sp};
+use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 /// The command lock: true from a successful `PollSema` of the old code until its `SignalSema`
 /// (an RPC that failed to start, a synchronous command's end, `sceMcSync` seeing a command done).
@@ -164,13 +165,10 @@ fn call_rpc(
     c.g[T1][0] = sx(RECV);
     c.g[T2][0] = recv_len as u64;
     c.g[T3][0] = sx(end_fn);
-    let old_sp = sp(c);
-    let top = old_sp.wrapping_sub(0x10);
-    c.g[SP][0] = sx(top);
-    wr(c, top, end_param);
-    let r = gcall(c, SIF_CALL_RPC, [CLIENT, fno, mode, cmd]);
-    c.g[SP][0] = sx(old_sp);
-    Ok(r? as i32)
+    lend(c, 0x10, |c, top| -> Result<i32, Unwound> {
+        wr(c, top, end_param);
+        Ok(gcall(c, SIF_CALL_RPC, [CLIENT, fno, mode, cmd])? as i32)
+    })
 }
 
 /// Start a command: success records it as the outstanding one, failure gives the lock back.

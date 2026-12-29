@@ -5,9 +5,9 @@
 //! Object state stays in guest RAM at the game's layout, reached through the named offsets
 //! below. Calls into code that is still register-level go through `call_full` by address with
 //! whole 64-bit argument lanes (same-unit calls included so the call logs match the generated
-//! twins). `MeshAnim_Render` builds one 4x4 matrix per bone in a private frame of the old size
-//! (`0x610`) and lends that buffer to its single draw call (accepted Rule 4 bridge; the old VU0
-//! math is evaluated in Rust with [`VuF32`]). `MeshAnim_Update` folds its `Math_SinCos` calls
+//! twins). `MeshAnim_Render` builds one 4x4 matrix per bone in its `sImMtx mats[24]`, guest
+//! memory lent to its single draw call (`scratch::lend`; the old VU0 math is evaluated in Rust
+//! with [`VuF32`]). `MeshAnim_Update` folds its `Math_SinCos` calls
 //! into the same pure PS2 sin/cos core as `ssx3_game_util::math_sincos` (mirrored here because
 //! this crate does not depend on `ssx3-game-util`), and evaluates the quaternion product and
 //! renormalisation with [`VuF32`] in the old operation order.
@@ -18,7 +18,7 @@
 //! in the old MAC order.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the render matrix buffer and the stack extent of the calls), the old VU0 VF/ACC/Q register
+//! the lent render matrix buffer), the old VU0 VF/ACC/Q register
 //! leftovers, the FPU register leftovers, event back-edge delivery timing (native code charges
 //! no cycles; the 60 Hz boundary fixtures never make an event due), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{read_frame, with_frame as with_anim_frame};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::shared_textures;
 use ssx3_game_base::world::current_cache;
 use ssx3_game_base::world_tables::table_word;
@@ -118,7 +119,8 @@ const NODE_UPDATE_HEAD_SPIN: u32 = 0x0035_25b0;
 const NODE_UPDATE_HEAD_MOVE: u32 = 0x0035_2688;
 const RENDER_HEAD_PARTS: u32 = 0x0035_2878;
 const RENDER_HEAD_BONES: u32 = 0x0035_2940;
-const RENDER_FRAME: u32 = 0x610;
+/// `sImMtx mats[24]`: the bone matrices lent to the skinned-mesh draw call.
+const RENDER_MATS_BYTES: u32 = 24 * 0x40;
 
 /// The pure `Math_SinCos` core constants (the same as `ssx3_game_util::math_sincos`).
 const TWO_OVER_PI: FpuF32 = FpuF32(0x3f22_f983);
@@ -151,19 +153,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `size` bytes below `sp`; `sp` is restored when `f` returns
-/// normally and left lowered when it unwinds (the old epilogue).
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 fn rdq(c: &mut Cpu, a: u32) -> V4 {
@@ -501,8 +490,8 @@ fn bone_matrix(c: &mut Cpu, rot_addr: u32, pos_addr: u32, out: u32) {
 
 /// `void MeshAnim_Render(MeshAnim* self)` (0x352810): nothing when the fade is <= 0 or any of
 /// the model's parts belongs to an object not visible in the frame visibility table. Otherwise
-/// build one 0x40-byte matrix per bone (rotation quaternion + raw translation row) in the old
-/// `0x610`-byte frame and call the graphics manager's skinned-mesh draw slot (`+0x2f8`) with
+/// build one 0x40-byte matrix per bone (rotation quaternion + raw translation row) in the lent
+/// `mats[24]` and call the graphics manager's skinned-mesh draw slot (`+0x2f8`) with
 /// `alpha` in `f12`, `a3 = D_004FF1A0`, matrices in `t0`, `t1 = 0`, `t2 = 0x420`.
 pub fn mesh_anim_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let me = this_full as u32;
@@ -510,50 +499,50 @@ pub fn mesh_anim_render(c: &mut Cpu, this_full: u64) -> R<()> {
     if fade.le(FpuF32::ZERO) {
         return Ok(());
     }
-    with_frame(c, RENDER_FRAME, |c, frame| -> R<()> {
-        let model_full = c.lw(me.wrapping_add(NODE_MODEL));
-        let model = model_full as u32;
-        let skeleton = c.lw(model.wrapping_add(MODEL_SKELETON));
-        let counts = c.lw((skeleton as u32).wrapping_add(SKELETON_LIST));
-        let part_count = c.lw(counts as u32);
-        if (part_count as i64) > 0 {
-            let cache = current_cache(c);
-            let (textures, count) = shared_textures(c, cache);
-            let count_word = sx(count);
-            let parts = c.lw(model.wrapping_add(MODEL_PARTS));
-            let mut next_part = sx((parts as u32).wrapping_add(PART_STRIDE));
-            let mut t2: u64 = 0;
-            loop {
-                let part = c.lw(next_part as u32);
-                let id_raw = c.lh((part as u32).wrapping_add(PART_ID));
-                let id = sx((id_raw as u32) & 0x00ff_ffff);
-                let visible = if count_word < id {
-                    false
-                } else {
-                    let at = sx(((id as u32) << 2).wrapping_add(textures));
-                    let flags = table_word(c, at as u32) as i32 as i64 as u64;
-                    (flags & VIS_MASK_HIGH) != 0
-                };
-                if !visible {
-                    return Ok(());
-                }
-                t2 = sx((t2 as u32).wrapping_add(1));
-                if !((t2 as i64) < (part_count as i64)) {
-                    break;
-                }
-                next_part = sx((next_part as u32).wrapping_add(PART_STRIDE));
-                if event_due(c) {
-                    deliver_event_here(c, RENDER_HEAD_PARTS);
-                }
+    let model_full = c.lw(me.wrapping_add(NODE_MODEL));
+    let model = model_full as u32;
+    let skeleton = c.lw(model.wrapping_add(MODEL_SKELETON));
+    let counts = c.lw((skeleton as u32).wrapping_add(SKELETON_LIST));
+    let part_count = c.lw(counts as u32);
+    if (part_count as i64) > 0 {
+        let cache = current_cache(c);
+        let (textures, count) = shared_textures(c, cache);
+        let count_word = sx(count);
+        let parts = c.lw(model.wrapping_add(MODEL_PARTS));
+        let mut next_part = sx((parts as u32).wrapping_add(PART_STRIDE));
+        let mut t2: u64 = 0;
+        loop {
+            let part = c.lw(next_part as u32);
+            let id_raw = c.lh((part as u32).wrapping_add(PART_ID));
+            let id = sx((id_raw as u32) & 0x00ff_ffff);
+            let visible = if count_word < id {
+                false
+            } else {
+                let at = sx(((id as u32) << 2).wrapping_add(textures));
+                let flags = table_word(c, at as u32) as i32 as i64 as u64;
+                (flags & VIS_MASK_HIGH) != 0
+            };
+            if !visible {
+                return Ok(());
+            }
+            t2 = sx((t2 as u32).wrapping_add(1));
+            if !((t2 as i64) < (part_count as i64)) {
+                break;
+            }
+            next_part = sx((next_part as u32).wrapping_add(PART_STRIDE));
+            if event_due(c) {
+                deliver_event_here(c, RENDER_HEAD_PARTS);
             }
         }
+    }
 
+    lend(c, RENDER_MATS_BYTES, |c, mats| -> R<()> {
         let skeleton = c.lw(model.wrapping_add(MODEL_SKELETON));
         let skel_lo = skeleton as u32;
         let bone_count = c.lw(skel_lo.wrapping_add(SKELETON_COUNT));
         if (bone_count as i64) > 0 {
             let mut a0 = sx(me.wrapping_add(NODE_POSITIONS));
-            let mut v1 = sx(frame);
+            let mut v1 = sx(mats);
             let mut i: u64 = 0;
             loop {
                 let pos = a0 as u32;
@@ -593,7 +582,7 @@ pub fn mesh_anim_render(c: &mut Cpu, this_full: u64) -> R<()> {
         let _ = call_full(
             c,
             slot.func as u32,
-            [a0, model_full, mesh_full, a3, sx(frame), 0, DRAW_PARAM, 0],
+            [a0, model_full, mesh_full, a3, sx(mats), 0, DRAW_PARAM, 0],
         )?;
         Ok(())
     })
@@ -608,136 +597,134 @@ pub fn mesh_anim_render(c: &mut Cpu, this_full: u64) -> R<()> {
 /// (`position += velocity`, `velocity.z += gravity * -980 * dt`).
 pub fn mesh_anim_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let me = this_full as u32;
-    with_frame(c, 0xb0, |c, _frame| -> R<()> {
-        let timer = rdf(c, me.wrapping_add(NODE_FADE));
-        let mut current = timer;
-        if FpuF32::ZERO.lt(timer) {
-            let timer_obj = c.lw((c.g[GP][0] as u32).wrapping_add(GP_FRAME_TIMER));
-            let dt = FpuF32(c.bus.read32((timer_obj as u32).wrapping_add(FRAME_DELTA)));
-            let next = timer - dt;
-            c.bus.write32(me.wrapping_add(NODE_FADE), next.0);
-            if next.le(FpuF32::ZERO) {
-                let vt = c.lw(me.wrapping_add(NODE_VTABLE));
-                let slot = VSlot::read(c, vt, NODE_KILL_SLOT);
-                let a0 = sx(me.wrapping_add(slot.delta as u32));
-                let _ = call_full(c, slot.func as u32, [a0, 1, 0, 0, 0, 0, 0, 0])?;
-                return Ok(());
-            }
-            current = rdf(c, me.wrapping_add(NODE_FADE));
-        }
-        if !FpuF32::ZERO.lt(current) {
+    let timer = rdf(c, me.wrapping_add(NODE_FADE));
+    let mut current = timer;
+    if FpuF32::ZERO.lt(timer) {
+        let timer_obj = c.lw((c.g[GP][0] as u32).wrapping_add(GP_FRAME_TIMER));
+        let dt = FpuF32(c.bus.read32((timer_obj as u32).wrapping_add(FRAME_DELTA)));
+        let next = timer - dt;
+        c.bus.write32(me.wrapping_add(NODE_FADE), next.0);
+        if next.le(FpuF32::ZERO) {
+            let vt = c.lw(me.wrapping_add(NODE_VTABLE));
+            let slot = VSlot::read(c, vt, NODE_KILL_SLOT);
+            let a0 = sx(me.wrapping_add(slot.delta as u32));
+            let _ = call_full(c, slot.func as u32, [a0, 1, 0, 0, 0, 0, 0, 0])?;
             return Ok(());
         }
+        current = rdf(c, me.wrapping_add(NODE_FADE));
+    }
+    if !FpuF32::ZERO.lt(current) {
+        return Ok(());
+    }
 
-        let model = c.lw(me.wrapping_add(NODE_MODEL)) as u32;
-        let skel = c.lw(model.wrapping_add(MODEL_SKELETON));
-        let skel_lo = skel as u32;
-        let count = c.lw(skel_lo.wrapping_add(SKELETON_COUNT));
-        if (count as i64) > 0 {
-            let mut rot = sx(me.wrapping_add(NODE_ROTATIONS));
-            let mut spin = sx(me.wrapping_add(NODE_SPIN));
-            let mut i: u64 = 0;
-            loop {
-                let angle = FpuF32(c.bus.read32(spin as u32)) * FpuF32(HALF_F32);
-                let (sin, cos) = sin_cos(angle);
-                spin = sx((spin as u32).wrapping_add(4));
-                i = sx((i as u32).wrapping_add(1));
-                let rot_lo = rot as u32;
-                let axis_x = FpuF32(
-                    c.bus
-                        .read32(rot_lo.wrapping_add(NODE_AXES - NODE_ROTATIONS)),
-                );
-                let axis_y = FpuF32(
-                    c.bus
-                        .read32(rot_lo.wrapping_add(NODE_AXES - NODE_ROTATIONS + 4)),
-                );
-                let axis_z = FpuF32(
-                    c.bus
-                        .read32(rot_lo.wrapping_add(NODE_AXES - NODE_ROTATIONS + 8)),
-                );
-                let q = [
-                    VuF32((sin * axis_x).0),
-                    VuF32((sin * axis_y).0),
-                    VuF32((sin * axis_z).0),
-                    VuF32(cos.0),
-                ];
-                let old_rot = rdq(c, rot_lo);
-                let new_rot = qmul(old_rot, q);
-                let sq = [
-                    new_rot[0] * new_rot[0],
-                    new_rot[1] * new_rot[1],
-                    new_rot[2] * new_rot[2],
-                    new_rot[3] * new_rot[3],
-                ];
-                let one = VuF32::ONE;
-                let acc = sq[0] + sq[1];
-                let acc = VuF32::madd(acc, one, sq[2]);
-                let norm = VuF32::madd(acc, one, sq[3]);
-                let inv = VuF32::rsqrt(one, norm);
-                let normalized = [
-                    new_rot[0] * inv,
-                    new_rot[1] * inv,
-                    new_rot[2] * inv,
-                    new_rot[3] * inv,
-                ];
-                wrq(c, rot_lo, normalized);
-                let n = c.lw(skel_lo.wrapping_add(SKELETON_COUNT));
-                let more = (i as i64) < (n as i64);
-                rot = sx((rot as u32).wrapping_add(0x10));
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, NODE_UPDATE_HEAD_SPIN);
-                }
+    let model = c.lw(me.wrapping_add(NODE_MODEL)) as u32;
+    let skel = c.lw(model.wrapping_add(MODEL_SKELETON));
+    let skel_lo = skel as u32;
+    let count = c.lw(skel_lo.wrapping_add(SKELETON_COUNT));
+    if (count as i64) > 0 {
+        let mut rot = sx(me.wrapping_add(NODE_ROTATIONS));
+        let mut spin = sx(me.wrapping_add(NODE_SPIN));
+        let mut i: u64 = 0;
+        loop {
+            let angle = FpuF32(c.bus.read32(spin as u32)) * FpuF32(HALF_F32);
+            let (sin, cos) = sin_cos(angle);
+            spin = sx((spin as u32).wrapping_add(4));
+            i = sx((i as u32).wrapping_add(1));
+            let rot_lo = rot as u32;
+            let axis_x = FpuF32(
+                c.bus
+                    .read32(rot_lo.wrapping_add(NODE_AXES - NODE_ROTATIONS)),
+            );
+            let axis_y = FpuF32(
+                c.bus
+                    .read32(rot_lo.wrapping_add(NODE_AXES - NODE_ROTATIONS + 4)),
+            );
+            let axis_z = FpuF32(
+                c.bus
+                    .read32(rot_lo.wrapping_add(NODE_AXES - NODE_ROTATIONS + 8)),
+            );
+            let q = [
+                VuF32((sin * axis_x).0),
+                VuF32((sin * axis_y).0),
+                VuF32((sin * axis_z).0),
+                VuF32(cos.0),
+            ];
+            let old_rot = rdq(c, rot_lo);
+            let new_rot = qmul(old_rot, q);
+            let sq = [
+                new_rot[0] * new_rot[0],
+                new_rot[1] * new_rot[1],
+                new_rot[2] * new_rot[2],
+                new_rot[3] * new_rot[3],
+            ];
+            let one = VuF32::ONE;
+            let acc = sq[0] + sq[1];
+            let acc = VuF32::madd(acc, one, sq[2]);
+            let norm = VuF32::madd(acc, one, sq[3]);
+            let inv = VuF32::rsqrt(one, norm);
+            let normalized = [
+                new_rot[0] * inv,
+                new_rot[1] * inv,
+                new_rot[2] * inv,
+                new_rot[3] * inv,
+            ];
+            wrq(c, rot_lo, normalized);
+            let n = c.lw(skel_lo.wrapping_add(SKELETON_COUNT));
+            let more = (i as i64) < (n as i64);
+            rot = sx((rot as u32).wrapping_add(0x10));
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, NODE_UPDATE_HEAD_SPIN);
             }
         }
+    }
 
-        let count = c.lw(skel_lo.wrapping_add(SKELETON_COUNT));
-        if (count as i64) > 0 {
-            let mut vel = sx(me.wrapping_add(NODE_VELOCITIES));
-            let mut i: u64 = 0;
-            loop {
-                let vel_lo = vel as u32;
-                let pos_lo = vel_lo.wrapping_sub(NODE_VELOCITIES - NODE_POSITIONS);
-                let p = rdq(c, pos_lo);
-                let v = rdq(c, vel_lo);
-                wrq(
-                    c,
-                    pos_lo,
-                    [p[0] + v[0], p[1] + v[1], p[2] + v[2], p[3] + v[3]],
-                );
-                i = sx((i as u32).wrapping_add(1));
-                let gravity = rdf(c, me.wrapping_add(NODE_GRAVITY));
-                let timer_obj = c.lw((c.g[GP][0] as u32).wrapping_add(GP_FRAME_TIMER));
-                let g = gravity * FpuF32(NEG_980_BITS);
-                let dt = FpuF32(c.bus.read32((timer_obj as u32).wrapping_add(FRAME_DELTA)));
-                let dz = g * dt;
-                let v3 = rdq(c, vel_lo);
-                let zero = VuF32::ZERO;
-                wrq(
-                    c,
-                    vel_lo,
-                    [
-                        v3[0] + zero,
-                        v3[1] + zero,
-                        v3[2] + VuF32(dz.0),
-                        v3[3] + zero,
-                    ],
-                );
-                let n = c.lw(skel_lo.wrapping_add(SKELETON_COUNT));
-                let more = (i as i64) < (n as i64);
-                vel = sx((vel as u32).wrapping_add(0x10));
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, NODE_UPDATE_HEAD_MOVE);
-                }
+    let count = c.lw(skel_lo.wrapping_add(SKELETON_COUNT));
+    if (count as i64) > 0 {
+        let mut vel = sx(me.wrapping_add(NODE_VELOCITIES));
+        let mut i: u64 = 0;
+        loop {
+            let vel_lo = vel as u32;
+            let pos_lo = vel_lo.wrapping_sub(NODE_VELOCITIES - NODE_POSITIONS);
+            let p = rdq(c, pos_lo);
+            let v = rdq(c, vel_lo);
+            wrq(
+                c,
+                pos_lo,
+                [p[0] + v[0], p[1] + v[1], p[2] + v[2], p[3] + v[3]],
+            );
+            i = sx((i as u32).wrapping_add(1));
+            let gravity = rdf(c, me.wrapping_add(NODE_GRAVITY));
+            let timer_obj = c.lw((c.g[GP][0] as u32).wrapping_add(GP_FRAME_TIMER));
+            let g = gravity * FpuF32(NEG_980_BITS);
+            let dt = FpuF32(c.bus.read32((timer_obj as u32).wrapping_add(FRAME_DELTA)));
+            let dz = g * dt;
+            let v3 = rdq(c, vel_lo);
+            let zero = VuF32::ZERO;
+            wrq(
+                c,
+                vel_lo,
+                [
+                    v3[0] + zero,
+                    v3[1] + zero,
+                    v3[2] + VuF32(dz.0),
+                    v3[3] + zero,
+                ],
+            );
+            let n = c.lw(skel_lo.wrapping_add(SKELETON_COUNT));
+            let more = (i as i64) < (n as i64);
+            vel = sx((vel as u32).wrapping_add(0x10));
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, NODE_UPDATE_HEAD_MOVE);
             }
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

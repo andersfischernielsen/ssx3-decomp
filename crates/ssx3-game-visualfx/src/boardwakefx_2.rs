@@ -20,8 +20,8 @@
 //! Typed, awaiting installation (test-only `CANDIDATES`): `cDynamicSprayFX_UpdateEmitter0`
 //! (0x002e0ee8) and `cDynamicSprayFX_UpdateEmitter3` (0x002dfe88). The scatter offset is no longer a
 //! guest out-value: [`scatter_emit_position_value`] returns it as an owned vector, the emitters
-//! add it in Rust, and the position and velocity they build are lent, in a one-call `with_stack`
-//! frame, to `DynamicEmitter_SpawnAt` (0x003717c0, still reached by address). The register
+//! add it in Rust, and the position and velocity they build are lent, for one call
+//! (`scratch::lend`), to `DynamicEmitter_SpawnAt` (0x003717c0, still reached by address). The register
 //! adapter `scatterEmitPosition` keeps its guest out pointer (a fixture aliases it with the
 //! sources and the random-state block, which a value core cannot reproduce).
 //!
@@ -46,6 +46,7 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     DynamicSprayFx, read_board_wake_fx, read_dynamic_spray_fx, with_dynamic_spray_fx,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -429,19 +430,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// so an unwound callee leaves the frame open as the old body did.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0] as u32;
-    let base = old.wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = sx(base.wrapping_add(bytes));
-    }
-    result
-}
-
 /// VU0 four-lane dot product: componentwise products, then the x-lane FMAC
 /// `((p.x + p.y) + p.z) + p.w` in the old operation order.
 fn vu_dot(a: V4, b: V4) -> FpuF32 {
@@ -489,6 +477,34 @@ fn rider_trail_point(c: &mut Cpu, fx: u32) -> R<u32> {
     Ok(v0 as u32)
 }
 
+/// `DynamicEmitter_SpawnAt(emitter, &pos, &vel, &fx.colour, flag)` with `f12` already set: the
+/// callee reads the position and velocity through pointers, so they are lent to it, and the
+/// colour from the part (lent read-only).
+fn spawn_lent(c: &mut Cpu, emitter: u64, pos: V4, vel: V4, fx: u32, flag: u64) -> R<()> {
+    lend(c, 0x20, |c, lent| {
+        wrq(c, lent, pos);
+        wrq(c, lent.wrapping_add(0x10), vel);
+        let colour = fx.wrapping_add(FX_COLOUR);
+        c.peek_at(&[colour], |c| {
+            call_full(
+                c,
+                DYNAMIC_EMITTER_SPAWN_AT,
+                [
+                    emitter,
+                    sx(lent),
+                    sx(lent.wrapping_add(0x10)),
+                    sx(colour),
+                    flag,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        })
+    })?;
+    Ok(())
+}
+
 /// Spawn through `DynamicEmitter_SpawnAt` with the idle arguments (no velocity, no colour).
 fn spawn_idle(c: &mut Cpu, emitter: u64, fx: u32, dt: FpuF32) -> R<()> {
     c.f[12] = dt.0;
@@ -511,7 +527,7 @@ fn spawn_idle(c: &mut Cpu, emitter: u64, fx: u32, dt: FpuF32) -> R<()> {
 /// `fx.pos + fx.dir * 15` plus the scatter offset, the velocity is the rider's trail point times
 /// curve `+0xd8` plus the rider's up vector times `+0xdc` plus (up times `+0xe0`) times the speed,
 /// passed with the colour `fx+0x90` and flag 1; otherwise keep the emitter alive at `fx.pos`.
-/// The position and velocity are lent to the one spawn call in a scratch frame.
+/// The position and velocity are lent to the one spawn call.
 pub fn dynamic_spray_fx_update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
     // The emitter's settings are the rider's surface row it keeps (`fx + 0xd0`), inside the
     // typed surface cache: it only reads them.
@@ -543,52 +559,31 @@ fn update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
         return spawn_idle(c, emitter, fx, dt);
     }
 
-    with_stack(c, 0xb0, |c, base| {
-        let dir = spray_q(c, fx, |s| s.board_up);
-        let start = vadd(
-            spray_q(c, fx, |s| s.board_pos),
-            vscale(dir, VuF32(0x4170_0000)),
-        );
-        let pos = scatter_emit_position_value(c, fx, start).pos;
+    let dir = spray_q(c, fx, |s| s.board_up);
+    let start = vadd(
+        spray_q(c, fx, |s| s.board_pos),
+        vscale(dir, VuF32(0x4170_0000)),
+    );
+    let pos = scatter_emit_position_value(c, fx, start).pos;
 
-        let trail = rider_trail_point(c, fx)?;
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let d8 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_D8)));
-        let trail_v = vscale(c.peek_at(&[trail], |c| rdq(c, trail)), d8);
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let dc = VuF32(c.bus.read32(curves.wrapping_add(CURVE_DC)));
-        let obj = vbase(c, fx.wrapping_add(FX_OBJ));
-        let up_dc = vscale(rider_up(c, obj), dc);
-        let sum = vadd(trail_v, up_dc);
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let e0 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_E0)));
-        let obj = vbase(c, fx.wrapping_add(FX_OBJ));
-        let up_e0 = vscale(rider_up(c, obj), e0);
-        let speed = VuF32(spray_f(c, fx, |s| s.abs_speed).0);
-        let vel = vadd(sum, vscale(up_e0, speed));
+    let trail = rider_trail_point(c, fx)?;
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let d8 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_D8)));
+    let trail_v = vscale(c.peek_at(&[trail], |c| rdq(c, trail)), d8);
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let dc = VuF32(c.bus.read32(curves.wrapping_add(CURVE_DC)));
+    let obj = vbase(c, fx.wrapping_add(FX_OBJ));
+    let up_dc = vscale(rider_up(c, obj), dc);
+    let sum = vadd(trail_v, up_dc);
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let e0 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_E0)));
+    let obj = vbase(c, fx.wrapping_add(FX_OBJ));
+    let up_e0 = vscale(rider_up(c, obj), e0);
+    let speed = VuF32(spray_f(c, fx, |s| s.abs_speed).0);
+    let vel = vadd(sum, vscale(up_e0, speed));
 
-        wrq(c, base, pos);
-        wrq(c, base.wrapping_add(0x10), vel);
-        c.f[12] = c.bus.read32(gp.wrapping_sub(0x3af8));
-        let colour = fx.wrapping_add(FX_COLOUR);
-        c.peek_at(&[colour], |c| {
-            call_full(
-                c,
-                DYNAMIC_EMITTER_SPAWN_AT,
-                [
-                    emitter,
-                    sx(base),
-                    sx(base.wrapping_add(0x10)),
-                    sx(colour),
-                    1,
-                    0,
-                    0,
-                    0,
-                ],
-            )
-        })?;
-        Ok(())
-    })
+    c.f[12] = c.bus.read32(gp.wrapping_sub(0x3af8));
+    spawn_lent(c, emitter, pos, vel, fx, 1)
 }
 
 // --- cDynamicSprayFX_UpdateEmitter3 (0x002dfe88). ----------------------------------------------
@@ -602,7 +597,7 @@ fn update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
 /// times curve `+0x390` plus the rider's up vector times `+0x394` plus (up times `+0x398`) times
 /// the speed plus (the side vector, forward x up flipped by `fx+0xb4 < 0`) times `+0x39c` times
 /// the speed. Otherwise the emitter is only kept alive at `fx.pos`. The position and velocity are
-/// lent to the one spawn call in a scratch frame.
+/// lent to the one spawn call.
 pub fn dynamic_spray_update_emitter3(c: &mut Cpu, fx: u32) -> R<()> {
     // The emitter reads the rider's surface row it keeps (`fx + 0xd0`), inside the typed
     // surface cache.
@@ -632,109 +627,88 @@ fn update_emitter3(c: &mut Cpu, fx: u32) -> R<()> {
 
 /// The spawn branch of [`dynamic_spray_update_emitter3`].
 fn emitter3_spawn(c: &mut Cpu, gp: u32, fx: u32, slot: u64) -> R<()> {
-    with_stack(c, 0x110, |c, base| {
-        let one = FpuF32::ONE;
-        let zero = FpuF32::ZERO;
-        let dir = spray_q(c, fx, |s| s.board_up);
-        let start = vadd(
-            spray_q(c, fx, |s| s.board_pos),
-            vscale(dir, VuF32(0x4170_0000)),
-        );
-        let pos = scatter_emit_position_value(c, fx, start).pos;
+    let one = FpuF32::ONE;
+    let zero = FpuF32::ZERO;
+    let dir = spray_q(c, fx, |s| s.board_up);
+    let start = vadd(
+        spray_q(c, fx, |s| s.board_pos),
+        vscale(dir, VuF32(0x4170_0000)),
+    );
+    let pos = scatter_emit_position_value(c, fx, start).pos;
 
-        // f6 = min(|axis . forward| * 1.5, 1): the alignment ramp.
-        let rider = vbase(c, fx.wrapping_add(FX_OBJ));
-        let axis = rider_axis(c, rider);
-        let forward_c0 = spray_q(c, fx, |s| s.velocity_dir);
-        let aligned = vu_dot(axis, forward_c0).abs() * FpuF32(0x3fc0_0000);
-        let f6 = if aligned.lt(one) { aligned } else { one };
+    // f6 = min(|axis . forward| * 1.5, 1): the alignment ramp.
+    let rider = vbase(c, fx.wrapping_add(FX_OBJ));
+    let axis = rider_axis(c, rider);
+    let forward_c0 = spray_q(c, fx, |s| s.velocity_dir);
+    let aligned = vu_dot(axis, forward_c0).abs() * FpuF32(0x3fc0_0000);
+    let f6 = if aligned.lt(one) { aligned } else { one };
 
-        // The spawn-interval ramps.
-        let l2 = rdf(c, gp.wrapping_sub(0x3b7c));
-        let l3 = rdf(c, gp.wrapping_sub(0x3b78));
-        let edge = (FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[3].cur)).abs() - l2)
-            * FpuF32(0x4040_0000);
-        let l4 = rdf(c, gp.wrapping_sub(0x3b74));
-        let lean = (spray_f(c, fx, |s| s.edge_lean).abs() - l3) * l4;
-        let edge_ramp = if zero.le(edge) { edge.min(one) } else { zero };
-        let sum = lean + f6;
-        let l5 = rdf(c, gp.wrapping_sub(0x3b70));
-        let scaled = edge_ramp * l5;
-        let sum_ramp = if zero.le(sum) { sum.min(one) } else { zero };
-        let mut chance = if scaled.lt(sum_ramp) {
-            if zero.le(sum) { sum.min(one) } else { zero }
-        } else {
-            scaled
-        };
-        let l6 = rdf(c, gp.wrapping_sub(0x3b6c));
-        let speed_ramp = (spray_f(c, fx, |s| s.speed) * l6 - FpuF32(0x41a0_0000))
-            * rdf(c, gp.wrapping_sub(0x3b68));
-        let speed_ramp = if zero.le(speed_ramp) {
-            speed_ramp.min(one)
-        } else {
-            zero
-        };
-        chance = chance * speed_ramp;
+    // The spawn-interval ramps.
+    let l2 = rdf(c, gp.wrapping_sub(0x3b7c));
+    let l3 = rdf(c, gp.wrapping_sub(0x3b78));
+    let edge = (FpuF32::from_f32(read_rider(c, rider, |r| r.slewed[3].cur)).abs() - l2)
+        * FpuF32(0x4040_0000);
+    let l4 = rdf(c, gp.wrapping_sub(0x3b74));
+    let lean = (spray_f(c, fx, |s| s.edge_lean).abs() - l3) * l4;
+    let edge_ramp = if zero.le(edge) { edge.min(one) } else { zero };
+    let sum = lean + f6;
+    let l5 = rdf(c, gp.wrapping_sub(0x3b70));
+    let scaled = edge_ramp * l5;
+    let sum_ramp = if zero.le(sum) { sum.min(one) } else { zero };
+    let mut chance = if scaled.lt(sum_ramp) {
+        if zero.le(sum) { sum.min(one) } else { zero }
+    } else {
+        scaled
+    };
+    let l6 = rdf(c, gp.wrapping_sub(0x3b6c));
+    let speed_ramp =
+        (spray_f(c, fx, |s| s.speed) * l6 - FpuF32(0x41a0_0000)) * rdf(c, gp.wrapping_sub(0x3b68));
+    let speed_ramp = if zero.le(speed_ramp) {
+        speed_ramp.min(one)
+    } else {
+        zero
+    };
+    chance = chance * speed_ramp;
 
-        // The second draw decides the spawn flag (passed on as `t0`).
-        let state_at = gp.wrapping_add(GP_RANDOM_STATE);
-        let state = lcg(c.lw(state_at) as u32);
-        c.sw(state_at, state as u64);
-        let flag = (FpuF32(state) - one).lt(chance) as u64;
+    // The second draw decides the spawn flag (passed on as `t0`).
+    let state_at = gp.wrapping_add(GP_RANDOM_STATE);
+    let state = lcg(c.lw(state_at) as u32);
+    c.sw(state_at, state as u64);
+    let flag = (FpuF32(state) - one).lt(chance) as u64;
 
-        // The side vector: forward x up, flipped for a negative `fx+0xb4`.
-        let forward = spray_q(c, fx, |s| s.board_forward);
-        let up = rider_up(c, rider);
-        let cross = vu_cross(forward, up);
-        let side = if spray_f(c, fx, |s| s.edge_lean).lt(zero) {
-            vscale(cross, VuF32(0xbf80_0000))
-        } else {
-            cross
-        };
+    // The side vector: forward x up, flipped for a negative `fx+0xb4`.
+    let forward = spray_q(c, fx, |s| s.board_forward);
+    let up = rider_up(c, rider);
+    let cross = vu_cross(forward, up);
+    let side = if spray_f(c, fx, |s| s.edge_lean).lt(zero) {
+        vscale(cross, VuF32(0xbf80_0000))
+    } else {
+        cross
+    };
 
-        let trail = rider_trail_point(c, fx)?;
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let s390 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_390)));
-        let trail_v = vscale(c.peek_at(&[trail], |c| rdq(c, trail)), s390);
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let s394 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_394)));
-        let obj = vbase(c, fx.wrapping_add(FX_OBJ));
-        let up394 = vscale(rider_up(c, obj), s394);
-        let sum1 = vadd(trail_v, up394);
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let s398 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_398)));
-        let obj = vbase(c, fx.wrapping_add(FX_OBJ));
-        let up398 = vscale(rider_up(c, obj), s398);
-        let speed = VuF32(spray_f(c, fx, |s| s.abs_speed).0);
-        let sum2 = vadd(sum1, vscale(up398, speed));
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let s39c = VuF32(c.bus.read32(curves.wrapping_add(CURVE_39C)));
-        let speed = VuF32(spray_f(c, fx, |s| s.abs_speed).0);
-        let vel = vadd(sum2, vscale(vscale(side, s39c), speed));
+    let trail = rider_trail_point(c, fx)?;
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let s390 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_390)));
+    let trail_v = vscale(c.peek_at(&[trail], |c| rdq(c, trail)), s390);
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let s394 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_394)));
+    let obj = vbase(c, fx.wrapping_add(FX_OBJ));
+    let up394 = vscale(rider_up(c, obj), s394);
+    let sum1 = vadd(trail_v, up394);
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let s398 = VuF32(c.bus.read32(curves.wrapping_add(CURVE_398)));
+    let obj = vbase(c, fx.wrapping_add(FX_OBJ));
+    let up398 = vscale(rider_up(c, obj), s398);
+    let speed = VuF32(spray_f(c, fx, |s| s.abs_speed).0);
+    let sum2 = vadd(sum1, vscale(up398, speed));
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let s39c = VuF32(c.bus.read32(curves.wrapping_add(CURVE_39C)));
+    let speed = VuF32(spray_f(c, fx, |s| s.abs_speed).0);
+    let vel = vadd(sum2, vscale(vscale(side, s39c), speed));
 
-        wrq(c, base, pos);
-        wrq(c, base.wrapping_add(0x20), vel);
-        // `f12` is `f20`, the literal `gp-0x3b68` (the old body's last `lwc1 f20`).
-        c.f[12] = c.bus.read32(gp.wrapping_sub(0x3b68));
-        let colour = fx.wrapping_add(FX_COLOUR);
-        c.peek_at(&[colour], |c| {
-            call_full(
-                c,
-                DYNAMIC_EMITTER_SPAWN_AT,
-                [
-                    slot,
-                    sx(base),
-                    sx(base.wrapping_add(0x20)),
-                    sx(colour),
-                    flag,
-                    0,
-                    0,
-                    0,
-                ],
-            )
-        })?;
-        Ok(())
-    })
+    // `f12` is `f20`, the literal `gp-0x3b68` (the old body's last `lwc1 f20`).
+    c.f[12] = c.bus.read32(gp.wrapping_sub(0x3b68));
+    spawn_lent(c, slot, pos, vel, fx, flag)
 }
 
 // --- cDynamicSprayFX_Reset (0x002df3b0). -------------------------------------------------------

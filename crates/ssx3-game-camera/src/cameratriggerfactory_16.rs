@@ -11,8 +11,8 @@
 //! string/BigFile constructors and destructors, `World_SdbHasSections` and the BE queries) stay
 //! `gcall`/`call_ptr`s by address so the call logs match the old bodies'. Scratch buffers that
 //! a callee fills (`boundBox`, the target position/forward vectors, the sine/cosine pair, the
-//! BXString/BigFile/section-name records) live in a frame of the old size and offsets below
-//! `sp`; `sp` is restored afterwards.
+//! BXString/BigFile/section-name records) are lent guest memory (`scratch::lend`), read back at
+//! once.
 //!
 //! Floats: the FPU arithmetic and the inlined `atan2`/wrap sequences go through [`FpuF32`] in
 //! the old operation order; the VU0 macro vector arithmetic goes through [`VuF32`] lane by lane
@@ -23,9 +23,10 @@
 //! answers).
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside guest-state loops, stack
-//! frames except the scratch buffers above, callee-saved spills, VU0 register/accumulator
-//! leftovers, FCC leftovers and the stale argument registers the old bodies leave for callees
-//! that do not read them. Kernel services: none.
+//! frames (only the lent buffers above; the copies of the target position and forward vector
+//! the base reset stored in its frame, which nothing read), callee-saved spills, VU0
+//! register/accumulator leftovers, FCC leftovers and the stale argument registers the old bodies
+//! leave for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, set_reg, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
@@ -35,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 /// Four VU lanes (x, y, z, w).
@@ -100,15 +102,21 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame base); `sp`
-/// is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// A query `f(out, this)` that fills the quadword at `out` (lent guest memory); returns it.
+fn quad_query(c: &mut Cpu, f: u32, this: u32) -> R<V4> {
+    lend(c, 0x10, |c, out| -> R<V4> {
+        gcall(c, f, [out, this])?;
+        Ok(rdq(c, out))
+    })
+}
+
+/// `Math_SinCos(x, &sin, &cos)` (`x` in `f12`): the two words it writes, lent and read back.
+fn sin_cos(c: &mut Cpu, x: FpuF32) -> R<(FpuF32, FpuF32)> {
+    c.f[12] = x.0;
+    lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
+    })
 }
 
 fn gp_f32(c: &mut Cpu, off: u32) -> FpuF32 {
@@ -238,7 +246,7 @@ const LOCATION_BIGFILE: u32 = 0x44;
 /// ask `World_SdbHasSections` about the one section `name` and return its `bFound` word (0 when
 /// the lookup fails).
 pub fn debug_menu_add_world_if_missing(c: &mut Cpu, this: u32, name: u32, tag: u32) -> R<u32> {
-    framed(c, 0xb0, |c, frame| {
+    lend(c, 0x40, |c, frame| -> R<u32> {
         let base = frame;
         let s = frame.wrapping_add(0x10);
         let bf = frame.wrapping_add(0x20);
@@ -304,66 +312,66 @@ pub fn camera_trigger_find_boundary_point(
     pos: u32,
     step: FpuF32,
 ) -> R<()> {
-    framed(c, 0xc0, |c, frame| {
-        // Volume box into frame+0x10 (min) and frame+0x20 (max).
-        let vt = rd32(c, vol.wrapping_add(VOLUME_VTABLE));
-        let box_delta = c.lh(vt.wrapping_add(VOLUME_BOX_SLOT)) as u32;
-        let box_fn = rd32(c, vt.wrapping_add(VOLUME_BOX_SLOT).wrapping_add(4));
-        let box_out = frame.wrapping_add(0x10);
+    // The volume's box (min, max), filled through a pointer: lent guest memory.
+    let vt = rd32(c, vol.wrapping_add(VOLUME_VTABLE));
+    let box_delta = c.lh(vt.wrapping_add(VOLUME_BOX_SLOT)) as u32;
+    let box_fn = rd32(c, vt.wrapping_add(VOLUME_BOX_SLOT).wrapping_add(4));
+    let (min, max) = lend(c, 0x20, |c, box_out| -> R<(V4, V4)> {
         gcall(c, box_fn, [box_out, vol.wrapping_add(box_delta)])?;
+        Ok((rdq(c, box_out), rdq(c, box_out.wrapping_add(0x10))))
+    })?;
+    let center = vscale(vadd(min, max), VuF32(0x3f00_0000));
+    let pos_v = rdq(c, pos);
+    let dir = vsub(pos_v, center);
+    let mut a = pos_v;
+    let mut b = center;
+    let mut k = FpuF32(0x4000_0000);
 
-        let min = rdq(c, frame.wrapping_add(0x10));
-        let max = rdq(c, frame.wrapping_add(0x20));
-        let center = vscale(vadd(min, max), VuF32(0x3f00_0000));
-        let pos_v = rdq(c, pos);
-        let dir = vsub(pos_v, center);
-        let mut a = pos_v;
-        let mut b = center;
-        let mut k = FpuF32(0x4000_0000);
-
-        loop {
-            wrq(c, frame.wrapping_add(0x20), a);
-            let vt = rd32(c, vol.wrapping_add(VOLUME_VTABLE));
-            let delta = c.lh(vt.wrapping_add(VOLUME_CONTAINS_SLOT)) as u32;
-            let f = rd32(c, vt.wrapping_add(VOLUME_CONTAINS_SLOT).wrapping_add(4));
-            let inside = call_full2(c, f, vol.wrapping_add(delta), frame.wrapping_add(0x20))? != 0;
-            if !inside {
-                break;
-            }
-            b = a;
-            let off = vscale(dir, VuF32(k.0));
-            k = k + k;
-            a = vadd(center, off);
+    loop {
+        let inside = volume_contains(c, vol, a)? != 0;
+        if !inside {
+            break;
         }
+        b = a;
+        let off = vscale(dir, VuF32(k.0));
+        k = k + k;
+        a = vadd(center, off);
+    }
 
-        let diff = vsub(a, b);
-        let len = VuF32::sqrt(vdot(diff, diff));
-        let quotient = FpuF32(len.0).div(step);
-        c.f[12] = quotient.0;
-        gcall(c, LOGF, NO_ARGS)?;
-        let n = FpuF32(c.f[0]).to_i32().wrapping_add(1);
+    let diff = vsub(a, b);
+    let len = VuF32::sqrt(vdot(diff, diff));
+    let quotient = FpuF32(len.0).div(step);
+    c.f[12] = quotient.0;
+    gcall(c, LOGF, NO_ARGS)?;
+    let n = FpuF32(c.f[0]).to_i32().wrapping_add(1);
 
-        if n > 0 {
-            let mut steps = n;
-            while steps > 0 {
-                let mid = vscale(vadd(a, b), VuF32(0x3f00_0000));
-                let mid_at = frame.wrapping_add(0x40);
-                wrq(c, mid_at, mid);
-                let vt = rd32(c, vol.wrapping_add(VOLUME_VTABLE));
-                let delta = c.lh(vt.wrapping_add(VOLUME_CONTAINS_SLOT)) as u32;
-                let f = rd32(c, vt.wrapping_add(VOLUME_CONTAINS_SLOT).wrapping_add(4));
-                let r = call_full2(c, f, vol.wrapping_add(delta), mid_at)?;
-                if r == 0 {
-                    a = mid;
-                } else {
-                    b = mid;
-                }
-                steps -= 1;
+    if n > 0 {
+        let mut steps = n;
+        while steps > 0 {
+            let mid = vscale(vadd(a, b), VuF32(0x3f00_0000));
+            let r = volume_contains(c, vol, mid)?;
+            if r == 0 {
+                a = mid;
+            } else {
+                b = mid;
             }
+            steps -= 1;
         }
+    }
 
-        wrq(c, out, a);
-        Ok(())
+    wrq(c, out, a);
+    Ok(())
+}
+
+/// The volume's `containsPoint` (slot 7) of the point `p`, which it reads through a pointer (a
+/// lent quadword); its whole `v0`.
+fn volume_contains(c: &mut Cpu, vol: u32, p: V4) -> R<u64> {
+    let vt = rd32(c, vol.wrapping_add(VOLUME_VTABLE));
+    let delta = c.lh(vt.wrapping_add(VOLUME_CONTAINS_SLOT)) as u32;
+    let f = rd32(c, vt.wrapping_add(VOLUME_CONTAINS_SLOT).wrapping_add(4));
+    lend(c, 0x10, |c, at| -> R<u64> {
+        wrq(c, at, p);
+        call_full2(c, f, vol.wrapping_add(delta), at)
     })
 }
 
@@ -414,154 +422,134 @@ const LIT_WRAP_2PI: u32 = 0x63f8;
 /// forward*LeadDistance, derive heading/pitch from the forward vector with the two inlined
 /// `atan2`s and angle wraps, place the eye at focus - dir*IdealDist and call update (slot 5).
 pub fn bounded_camera_algorithm_base_reset_for_rider(c: &mut Cpu, this: u32, key: u64) -> R<()> {
-    framed(c, 0xc0, |c, frame| {
-        let target = rd32(c, this.wrapping_add(SELF_TARGET));
-        let owner = target_rider(c, target);
-        let rider = owner.wrapping_add(RIDER_OBJECT);
-        let rider_vt = rd32(c, rider);
-        let rider_delta = c.lh(rider_vt.wrapping_add(RIDER_INDEX_SLOT)) as u32;
-        let index_fn = rd32(c, rider_vt.wrapping_add(RIDER_INDEX_SLOT).wrapping_add(4));
-        let got = call_full_args(c, index_fn, sx(rider.wrapping_add(rider_delta)), 0, 0, 0)?;
-        if got != key {
-            return Ok(());
+    let target = rd32(c, this.wrapping_add(SELF_TARGET));
+    let owner = target_rider(c, target);
+    let rider = owner.wrapping_add(RIDER_OBJECT);
+    let rider_vt = rd32(c, rider);
+    let rider_delta = c.lh(rider_vt.wrapping_add(RIDER_INDEX_SLOT)) as u32;
+    let index_fn = rd32(c, rider_vt.wrapping_add(RIDER_INDEX_SLOT).wrapping_add(4));
+    let got = call_full_args(c, index_fn, sx(rider.wrapping_add(rider_delta)), 0, 0, 0)?;
+    if got != key {
+        return Ok(());
+    }
+
+    let target = rd32(c, this.wrapping_add(SELF_TARGET));
+    let vt = rd32(c, target);
+    let delta = c.lh(vt.wrapping_add(TARGET_POSITION_SLOT)) as u32;
+    let fn_pos = rd32(c, vt.wrapping_add(TARGET_POSITION_SLOT).wrapping_add(4));
+    let pos_v = quad_query(c, fn_pos, target.wrapping_add(delta))?;
+
+    let target = rd32(c, this.wrapping_add(SELF_TARGET));
+    let vt = rd32(c, target);
+    let delta = c.lh(vt.wrapping_add(TARGET_FORWARD_SLOT)) as u32;
+    let fn_fwd = rd32(c, vt.wrapping_add(TARGET_FORWARD_SLOT).wrapping_add(4));
+    let front = quad_query(c, fn_fwd, target.wrapping_add(delta))?;
+    let height = rdf(c, this.wrapping_add(SELF_HEIGHT));
+
+    let up = rdq(c, WORLD_UP);
+    let mut a = vadd(pos_v, vscale(up, VuF32(height.0)));
+    let lead = rdf(c, this.wrapping_add(SELF_LEAD_DIST));
+    a = vadd(a, vscale(front, VuF32(lead.0)));
+
+    let bx = FpuF32(front[0].0);
+    let by = FpuF32(front[1].0);
+    let bz = FpuF32(front[2].0);
+    let zero = FpuF32::ZERO;
+
+    // Heading: atan2(b.y, b.x) with the zero-x and negative-x quadrant corrections.
+    let heading = if bx.eq_s(zero) {
+        if by.eq_s(zero) {
+            by
+        } else if zero.le(by) {
+            gp_f32(c, LIT_HEADING_POS_HALF_PI)
+        } else {
+            gp_f32(c, LIT_HEADING_NEG_HALF_PI)
         }
-
-        let out_buf = frame.wrapping_add(0x30);
-
-        let target = rd32(c, this.wrapping_add(SELF_TARGET));
-        let vt = rd32(c, target);
-        let delta = c.lh(vt.wrapping_add(TARGET_POSITION_SLOT)) as u32;
-        let fn_pos = rd32(c, vt.wrapping_add(TARGET_POSITION_SLOT).wrapping_add(4));
-        gcall(c, fn_pos, [out_buf, target.wrapping_add(delta)])?;
-        let pos_v = rdq(c, out_buf);
-
-        let target = rd32(c, this.wrapping_add(SELF_TARGET));
-        wrq(c, frame, pos_v);
-        let vt = rd32(c, target);
-        let delta = c.lh(vt.wrapping_add(TARGET_FORWARD_SLOT)) as u32;
-        let fn_fwd = rd32(c, vt.wrapping_add(TARGET_FORWARD_SLOT).wrapping_add(4));
-        gcall(c, fn_fwd, [out_buf, target.wrapping_add(delta)])?;
-        let front = rdq(c, out_buf);
-        let height = rdf(c, this.wrapping_add(SELF_HEIGHT));
-        wrq(c, frame.wrapping_add(0x10), front);
-
-        let up = rdq(c, WORLD_UP);
-        let mut a = vadd(pos_v, vscale(up, VuF32(height.0)));
-        let lead = rdf(c, this.wrapping_add(SELF_LEAD_DIST));
-        a = vadd(a, vscale(front, VuF32(lead.0)));
-
-        let bx = FpuF32(front[0].0);
-        let by = FpuF32(front[1].0);
-        let bz = FpuF32(front[2].0);
-        let zero = FpuF32::ZERO;
-
-        // Heading: atan2(b.y, b.x) with the zero-x and negative-x quadrant corrections.
-        let heading = if bx.eq_s(zero) {
-            if by.eq_s(zero) {
-                by
-            } else if zero.le(by) {
-                gp_f32(c, LIT_HEADING_POS_HALF_PI)
+    } else {
+        c.f[12] = by.div(bx).0;
+        gcall(c, MATH_ATAN, NO_ARGS)?;
+        let atan = FpuF32(c.f[0]);
+        if bx.lt(zero) {
+            if zero.lt(by) {
+                atan + gp_f32(c, LIT_HEADING_PI_ADD)
             } else {
-                gp_f32(c, LIT_HEADING_NEG_HALF_PI)
+                atan - gp_f32(c, LIT_HEADING_PI_SUB)
             }
         } else {
-            c.f[12] = by.div(bx).0;
-            gcall(c, MATH_ATAN, NO_ARGS)?;
-            let atan = FpuF32(c.f[0]);
-            if bx.lt(zero) {
-                if zero.lt(by) {
-                    atan + gp_f32(c, LIT_HEADING_PI_ADD)
-                } else {
-                    atan - gp_f32(c, LIT_HEADING_PI_SUB)
-                }
+            atan
+        }
+    };
+
+    // Heading wrap: h - floor(h / 2pi + 0.5) * 2pi.
+    let scaled = heading * gp_f32(c, LIT_HEADING_INV_2PI) + FpuF32(0x3f00_0000);
+    let trunc = FpuF32::from_i32(scaled.to_i32());
+    let floor = if scaled.lt(trunc) {
+        trunc - FpuF32(0x3f80_0000)
+    } else {
+        trunc
+    };
+    let wrapped_heading = heading - floor * gp_f32(c, LIT_2PI);
+
+    // Horizontal length and the pitch atan2.
+    let len = (bx * bx + by * by).sqrt();
+    wrf(c, this.wrapping_add(SELF_HEADING), wrapped_heading);
+
+    let pitch_angle = if !len.eq_s(zero) {
+        c.f[12] = bz.div(len).0;
+        gcall(c, MATH_ATAN, NO_ARGS)?;
+        let atan = FpuF32(c.f[0]);
+        if len.lt(zero) {
+            if zero.lt(bz) {
+                atan + gp_f32(c, LIT_PITCH_PI_ADD)
             } else {
-                atan
+                atan - gp_f32(c, LIT_PITCH_PI_SUB)
             }
-        };
-
-        // Heading wrap: h - floor(h / 2pi + 0.5) * 2pi.
-        let scaled = heading * gp_f32(c, LIT_HEADING_INV_2PI) + FpuF32(0x3f00_0000);
-        let trunc = FpuF32::from_i32(scaled.to_i32());
-        let floor = if scaled.lt(trunc) {
-            trunc - FpuF32(0x3f80_0000)
         } else {
-            trunc
-        };
-        let wrapped_heading = heading - floor * gp_f32(c, LIT_2PI);
+            atan
+        }
+    } else if bz.eq_s(zero) {
+        bz
+    } else if zero.le(bz) {
+        gp_f32(c, LIT_PITCH_POS_HALF_PI)
+    } else {
+        gp_f32(c, LIT_PITCH_NEG_HALF_PI)
+    };
 
-        // Horizontal length and the pitch atan2.
-        let len = (bx * bx + by * by).sqrt();
-        wrf(c, this.wrapping_add(SELF_HEADING), wrapped_heading);
+    // Pitch wrap and store.
+    let pitch_limit = rdf(c, this.wrapping_add(SELF_PITCH_LIMIT));
+    let pitch_scale = rdf(c, this.wrapping_add(SELF_PITCH_SCALE));
+    let mm = (-pitch_limit) * gp_f32(c, LIT_DEG_TO_RAD);
+    let raw_pitch = pitch_angle * (-pitch_scale) + mm;
+    let shifted = raw_pitch * gp_f32(c, LIT_INV_2PI) + FpuF32(0x3f00_0000);
+    let trunc = FpuF32::from_i32(shifted.to_i32());
+    let floor = if shifted.lt(trunc) {
+        trunc - FpuF32(0x3f80_0000)
+    } else {
+        trunc
+    };
+    let wrapped_pitch = raw_pitch - floor * gp_f32(c, LIT_WRAP_2PI);
 
-        let pitch_angle = if !len.eq_s(zero) {
-            c.f[12] = bz.div(len).0;
-            gcall(c, MATH_ATAN, NO_ARGS)?;
-            let atan = FpuF32(c.f[0]);
-            if len.lt(zero) {
-                if zero.lt(bz) {
-                    atan + gp_f32(c, LIT_PITCH_PI_ADD)
-                } else {
-                    atan - gp_f32(c, LIT_PITCH_PI_SUB)
-                }
-            } else {
-                atan
-            }
-        } else if bz.eq_s(zero) {
-            bz
-        } else if zero.le(bz) {
-            gp_f32(c, LIT_PITCH_POS_HALF_PI)
-        } else {
-            gp_f32(c, LIT_PITCH_NEG_HALF_PI)
-        };
+    let heading_now = rdf(c, this.wrapping_add(SELF_HEADING));
+    wrf(c, this.wrapping_add(SELF_PITCH), wrapped_pitch);
 
-        // Pitch wrap and store.
-        let pitch_limit = rdf(c, this.wrapping_add(SELF_PITCH_LIMIT));
-        let pitch_scale = rdf(c, this.wrapping_add(SELF_PITCH_SCALE));
-        let mm = (-pitch_limit) * gp_f32(c, LIT_DEG_TO_RAD);
-        let raw_pitch = pitch_angle * (-pitch_scale) + mm;
-        let shifted = raw_pitch * gp_f32(c, LIT_INV_2PI) + FpuF32(0x3f00_0000);
-        let trunc = FpuF32::from_i32(shifted.to_i32());
-        let floor = if shifted.lt(trunc) {
-            trunc - FpuF32(0x3f80_0000)
-        } else {
-            trunc
-        };
-        let wrapped_pitch = raw_pitch - floor * gp_f32(c, LIT_WRAP_2PI);
+    // SinCos(heading) and SinCos(-pitch).
+    let (s0, c0) = sin_cos(c, heading_now)?;
+    let pitch_now = rdf(c, this.wrapping_add(SELF_PITCH));
+    let (s1, c1) = sin_cos(c, -pitch_now)?;
+    let dir_x = c1 * c0;
+    let dir_y = c1 * s0;
+    let dir_z = -s1;
+    let ideal = rdf(c, this.wrapping_add(SELF_IDEAL_DIST));
+    let dir = [VuF32(dir_x.0), VuF32(dir_y.0), VuF32(dir_z.0), VuF32::ZERO];
+    let scaled_dir = vscale(dir, VuF32(ideal.0));
+    let eye = vsub(a, scaled_dir);
 
-        let heading_now = rdf(c, this.wrapping_add(SELF_HEADING));
-        wrf(c, this.wrapping_add(SELF_PITCH), wrapped_pitch);
-
-        // SinCos(heading) and SinCos(-pitch) into the scratch frame.
-        let sin_cos = frame.wrapping_add(0x60);
-        c.f[12] = heading_now.0;
-        gcall(c, MATH_SIN_COS, [sin_cos, frame.wrapping_add(0x64)])?;
-        let pitch_now = rdf(c, this.wrapping_add(SELF_PITCH));
-        c.f[12] = (-pitch_now).0;
-        gcall(
-            c,
-            MATH_SIN_COS,
-            [frame.wrapping_add(0x68), frame.wrapping_add(0x6c)],
-        )?;
-
-        let c1 = rdf(c, frame.wrapping_add(0x6c));
-        let c0 = rdf(c, frame.wrapping_add(0x64));
-        let s0 = rdf(c, frame.wrapping_add(0x60));
-        let s1 = rdf(c, frame.wrapping_add(0x68));
-        let dir_x = c1 * c0;
-        let dir_y = c1 * s0;
-        let dir_z = -s1;
-        let ideal = rdf(c, this.wrapping_add(SELF_IDEAL_DIST));
-        let dir = [VuF32(dir_x.0), VuF32(dir_y.0), VuF32(dir_z.0), VuF32::ZERO];
-        let scaled_dir = vscale(dir, VuF32(ideal.0));
-        let eye = vsub(a, scaled_dir);
-
-        let vt = rd32(c, this.wrapping_add(SELF_VTABLE));
-        wrq(c, this.wrapping_add(SELF_EYE), eye);
-        let update_delta = c.lh(vt.wrapping_add(UPDATE_SLOT)) as u32;
-        let update_fn = rd32(c, vt.wrapping_add(UPDATE_SLOT).wrapping_add(4));
-        gcall(c, update_fn, [this.wrapping_add(update_delta)])?;
-        Ok(())
-    })
+    let vt = rd32(c, this.wrapping_add(SELF_VTABLE));
+    wrq(c, this.wrapping_add(SELF_EYE), eye);
+    let update_delta = c.lh(vt.wrapping_add(UPDATE_SLOT)) as u32;
+    let update_fn = rd32(c, vt.wrapping_add(UPDATE_SLOT).wrapping_add(4));
+    gcall(c, update_fn, [this.wrapping_add(update_delta)])?;
+    Ok(())
 }
 
 // --- DebugMenu_DispatchItemOp (0x17a158). ------------------------------------------------------

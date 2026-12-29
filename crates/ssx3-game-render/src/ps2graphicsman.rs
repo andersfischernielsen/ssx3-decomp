@@ -11,24 +11,23 @@
 //!
 //! `TexMan_BindTextures` (0x00368660): the uploads are decided in Rust (the two texture slots,
 //! their format-dependent heap, address and clut allocations); the upload cursor and the GIF
-//! block handle are Rust values that are lent as the old frame's two cells (`frame+0x10` and
-//! `frame+0x14`, the frame keeps its size so the callees receive the same pointers) to the three
-//! packet emitters (`TexMan_EmitImageUpload`, `TexMan_EmitClutUpload`, `TexMan_EmitTex0`) that
-//! take them by pointer. Accepted bridge: filled by typed code before each call and read back right
-//! after; the emitters have no cursor-value cores yet.
+//! block handle are two guest words lent (`scratch::lend`) to the three packet emitters
+//! (`TexMan_EmitImageUpload`, `TexMan_EmitClutUpload`, `TexMan_EmitTex0`) that take them by
+//! pointer. Accepted bridge: filled by typed code before each call and read back right after; the
+//! emitters have no cursor-value cores yet.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the typed scratch frames used for outgoing stack arguments and the one-call path3 cell),
-//! `mult` LO/HI leftovers are kept where the old body computes with `mult`, stale argument
-//! registers for callees that ignore them, and event back-edge delivery timing in loops (native
-//! code charges no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel
-//! services: none.
+//! the lent outgoing stack arguments and cursor cells), `mult` LO/HI leftovers are kept where the
+//! old body computes with `mult`, stale argument registers for callees that ignore them, and event
+//! back-edge delivery timing in loops (native code charges no cycles, so the 60 Hz boundary
+//! fixtures never make an event due). Kernel services: none.
 
 use crate::abi::{arg, arg64, mult, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -127,19 +126,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 #[inline]
 fn wr16(c: &mut Cpu, a: u32, v: u16) {
     c.bus.write16(a, v);
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -327,15 +313,15 @@ pub fn tex_man_unlock_vram(c: &mut Cpu, this: u32, index: u32) -> u64 {
 // --- TexMan_LockTexture (0x367cd0). ------------------------------------------------------------
 
 /// `void TexMan_LockTexture(int a0, int a1, int a2, int a3)` (0x367cd0): load a texture with
-/// fixed lock parameters (`pixels=0`, name `D_004A4068`, residency 3, owned 0, id -1). The four
-/// outgoing stack words are laid out at the old `0x30`-byte frame offsets. Returns the callee's
-/// whole 64-bit `v0`.
+/// fixed lock parameters (`pixels=0`, name `D_004A4068`, residency 3, owned 0, id -1), the four
+/// outgoing stack words in lent guest memory. Returns the callee's whole 64-bit `v0`.
 pub fn tex_man_lock_texture(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
-    with_frame(c, 0x30, |c, frame| {
-        wr32(c, frame.wrapping_add(8), 3);
-        wr32(c, frame.wrapping_add(0x18), 0xffff_ffff);
-        wr32(c, frame, 0);
-        wr32(c, frame.wrapping_add(0x10), 0);
+    // The callee reads its four stack arguments at `sp + 0x00..0x18`.
+    lend(c, 0x20, |c, args| {
+        wr32(c, args.wrapping_add(8), 3);
+        wr32(c, args.wrapping_add(0x18), 0xffff_ffff);
+        wr32(c, args, 0);
+        wr32(c, args.wrapping_add(0x10), 0);
         call_full(
             c,
             TEX_MAN_LOAD_TEXTURE,
@@ -365,7 +351,7 @@ pub fn tex_man_emit_path3_window(c: &mut Cpu, cursor: u32) -> u32 {
 /// `void TexMan_EmitClutUpload(Ps2UpMgr* this, int idx, ulong** dma, ulong** gif)` (0x3684f0):
 /// build the `0xB0`-byte CLUT-upload GIF packet for `this->texs[idx]` at `*gif`, append a PATH3
 /// tag at `*dma` through `TexMan_EmitPath3Window`, advance both cursors. The path3 cursor cell is
-/// a one-call scratch word at the old frame's `sp+0`; the returned `v0` is the sign-extended new
+/// one lent guest word for that call; the returned `v0` is the sign-extended new
 /// `*dma` cursor.
 pub fn tex_man_emit_clut_upload(
     c: &mut Cpu,
@@ -387,45 +373,46 @@ pub fn tex_man_emit_clut_upload(
         (0x10, 0x10, 0x40)
     };
     let p = rd32(c, gif_cell);
-    with_frame(c, 0x50, |c, frame| {
-        wr32(c, frame, saved_d);
-        c.bus.write64(p.wrapping_add(0x18), 0xe);
-        c.bus
-            .write64(p.wrapping_add(0x10), (0x1000_0000u64 << 32) | 4);
-        c.bus.write64(p, 0x1000_0006);
-        c.bus.write64(p.wrapping_add(8), 0);
-        let dbp = rd32(c, tex.wrapping_add(UP_TEX_DBP));
-        c.bus.write64(p.wrapping_add(0x28), 0x50);
-        c.bus.write64(p.wrapping_add(0x38), 0x51);
-        c.bus.write64(p.wrapping_add(0x40), (h << 32) | w);
-        c.bus.write64(p.wrapping_add(0x48), 0x52);
-        c.bus.write64(p.wrapping_add(0x58), 0x53);
-        c.bus.write64(p.wrapping_add(0x60), qwc | (0x8000u64 << 44));
-        c.bus.write64(
-            p.wrapping_add(0x20),
-            ((dbp as u64) << 32) | (0x8000u64 << 33),
-        );
-        c.bus.write64(p.wrapping_add(0x30), 0);
-        c.bus.write64(p.wrapping_add(0x50), 0);
-        c.bus.write64(p.wrapping_add(0x68), 0);
-        let addr = rd32(c, tex.wrapping_add(UP_TEX_ADDR));
-        c.bus.write64(p.wrapping_add(0x78), 0);
-        c.bus.write64(p.wrapping_add(0x88), 0);
-        c.bus.write64(p.wrapping_add(0xa0), 0);
-        c.bus.write64(
-            p.wrapping_add(0x70),
-            0x3000_0000u64 | qwc | ((addr as u64) << 32),
-        );
-        c.bus.write64(p.wrapping_add(0x80), 0x1000_0002);
-        c.bus
-            .write64(p.wrapping_add(0x90), (0x1000_0000u64 << 32) | 0x8001);
-        c.bus.write64(p.wrapping_add(0x98), 0xe);
-        c.bus.write64(p.wrapping_add(0xa8), 0x3f);
-        let new_d = gcall(c, TEX_MAN_EMIT_PATH3_WINDOW, [this, frame])?;
-        wr32(c, dma, new_d);
-        wr32(c, gif_cell, p.wrapping_add(0xb0));
-        Ok(new_d)
-    })
+    c.bus.write64(p.wrapping_add(0x18), 0xe);
+    c.bus
+        .write64(p.wrapping_add(0x10), (0x1000_0000u64 << 32) | 4);
+    c.bus.write64(p, 0x1000_0006);
+    c.bus.write64(p.wrapping_add(8), 0);
+    let dbp = rd32(c, tex.wrapping_add(UP_TEX_DBP));
+    c.bus.write64(p.wrapping_add(0x28), 0x50);
+    c.bus.write64(p.wrapping_add(0x38), 0x51);
+    c.bus.write64(p.wrapping_add(0x40), (h << 32) | w);
+    c.bus.write64(p.wrapping_add(0x48), 0x52);
+    c.bus.write64(p.wrapping_add(0x58), 0x53);
+    c.bus.write64(p.wrapping_add(0x60), qwc | (0x8000u64 << 44));
+    c.bus.write64(
+        p.wrapping_add(0x20),
+        ((dbp as u64) << 32) | (0x8000u64 << 33),
+    );
+    c.bus.write64(p.wrapping_add(0x30), 0);
+    c.bus.write64(p.wrapping_add(0x50), 0);
+    c.bus.write64(p.wrapping_add(0x68), 0);
+    let addr = rd32(c, tex.wrapping_add(UP_TEX_ADDR));
+    c.bus.write64(p.wrapping_add(0x78), 0);
+    c.bus.write64(p.wrapping_add(0x88), 0);
+    c.bus.write64(p.wrapping_add(0xa0), 0);
+    c.bus.write64(
+        p.wrapping_add(0x70),
+        0x3000_0000u64 | qwc | ((addr as u64) << 32),
+    );
+    c.bus.write64(p.wrapping_add(0x80), 0x1000_0002);
+    c.bus
+        .write64(p.wrapping_add(0x90), (0x1000_0000u64 << 32) | 0x8001);
+    c.bus.write64(p.wrapping_add(0x98), 0xe);
+    c.bus.write64(p.wrapping_add(0xa8), 0x3f);
+    // The path3 cursor cell, lent to `TexMan_EmitPath3Window`, which advances it.
+    let new_d = lend(c, 0x10, |c, cell| {
+        wr32(c, cell, saved_d);
+        gcall(c, TEX_MAN_EMIT_PATH3_WINDOW, [this, cell])
+    })?;
+    wr32(c, dma, new_d);
+    wr32(c, gif_cell, p.wrapping_add(0xb0));
+    Ok(new_d)
 }
 
 // --- TexMan_BindTextures (0x368660). ------------------------------------------------------------
@@ -461,8 +448,9 @@ pub fn tex_man_bind_textures(
     if (a as i64) < 0 && (b as i64) < 0 {
         return Ok(());
     }
-    with_frame(c, 0xe0, |c, frame| -> R<()> {
-        let (cur_cell, gif_cell) = (frame + 0x10, frame + 0x14);
+    // The upload cursor and the GIF block cells, lent to the packet emitters that advance them.
+    lend(c, 0x10, |c, cells| -> R<()> {
+        let (cur_cell, gif_cell) = (cells, cells.wrapping_add(4));
         let gp = c.g[GP][0] as u32;
         let cur0 = rd32(c, pp);
         wr32(c, cur_cell, cur0);

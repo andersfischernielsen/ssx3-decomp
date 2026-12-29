@@ -14,26 +14,27 @@
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order, the VU0 macro code
 //! (vector add, subtract, scale by a register, the four-lane length, the cross product) through
 //! [`VuF32`] lane by lane in the old instruction order. The vector scratch of the old bodies is a
-//! Rust value, except where a register-level callee reads or fills it (the gathered rider state
-//! and the owner rig's outputs live in a frame of the old size at the old offsets).
+//! Rust value, except where a register-level callee reads or fills it through a pointer (the
+//! gathered rider state and the owner rig's outputs): those are lent guest memory
+//! (`scratch::lend`), read back at once.
 //!
 //! The one-time static set-up is a data table (the colour, flag and index records the game
 //! initialises at boot): the stores are kept in the old order, the values that come from the
 //! constant pool are read from guest memory when stored.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery, stack frames (except the two
-//! above), VU0 register and accumulator leftovers, FCC leftovers, the register arguments the
-//! old bodies left set for callees that do not read them (the shake presets' filler registers,
-//! the stale `a1`..`a3` of the spline library calls) and the scratch values left in registers.
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames (only the lent buffers
+//! above), VU0 register and accumulator leftovers, FCC leftovers, the register arguments the old
+//! bodies left set for callees that do not read them (the shake presets' filler registers, the
+//! stale `a1`..`a3` of the spline library calls) and the scratch values left in registers.
 
 use crate::abi::{arg, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{read_chase, with_chase};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -209,17 +210,6 @@ fn vcross(a: V4, b: V4) -> V4 {
     ]
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// A maths library call with the argument in `f12` and the result in `f0`.
 fn math(c: &mut Cpu, f: u32, x: FpuF32) -> R<FpuF32> {
     c.f[12] = x.0;
@@ -228,13 +218,15 @@ fn math(c: &mut Cpu, f: u32, x: FpuF32) -> R<FpuF32> {
 }
 
 /// A rig method of the shape `fn(out, rig + delta)`: slot at byte offset `vt_off` of the rig's
-/// vtable (`{ short delta; short; fn }`).
-fn rig_quad_call(c: &mut Cpu, rig: u32, vt_off: u32, out: u32) -> R<()> {
+/// vtable (`{ short delta; short; fn }`). The method fills `out`, a lent quadword; returns it.
+fn rig_quad(c: &mut Cpu, rig: u32, vt_off: u32) -> R<V4> {
     let vt = rd32(c, rig);
     let delta = c.lh(vt.wrapping_add(vt_off)) as u32;
     let f = rd32(c, vt.wrapping_add(vt_off + 4));
-    gcall(c, f, [out, rig.wrapping_add(delta)])?;
-    Ok(())
+    lend(c, 0x10, |c, out| -> R<V4> {
+        gcall(c, f, [out, rig.wrapping_add(delta)])?;
+        Ok(rdq(c, out))
+    })
 }
 
 /// `cCSICubicSpline_Evaluate(spline, t)`.
@@ -725,14 +717,9 @@ const POST: &[(Dest, Value, Width)] = &[
 /// `+0x20` and the eye on the orbit around it (`cos`, `sin` of the angle times the radius
 /// `gp - 0x6bb4` in the frame, `gp - 0x6bb0` along world up) at `+0x40`.
 ///
-/// The gathered state (`info`, its direction at `+0x20`) and the two rig outputs live in a
-/// 0x140-byte frame at the old offsets (info at +0x0, the forward vector at +0x80, the focus at
-/// +0xa0): the register-level callees fill them.
+/// The gathered state (`info`, 0x68 bytes, its direction at `+0x20`) and the two rig outputs
+/// are lent guest memory the register-level callees fill, each read back once.
 pub fn matrix_chase_camera_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0x140, |c, buf| matrix_update(c, this, buf))
-}
-
-fn matrix_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     // The tuning constants of `GatherRiderState`.
     for (reg, off) in [
         (12, 0x6be4),
@@ -746,20 +733,21 @@ fn matrix_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     ] {
         c.f[reg] = lit(c, off).0;
     }
-    gcall(c, GATHER_RIDER_STATE, [this, buf])?;
+    let gathered = lend(c, 0x70, |c, info| -> R<V4> {
+        gcall(c, GATHER_RIDER_STATE, [this, info])?;
+        Ok(rdq(c, info + INFO_DIRECTION))
+    })?;
 
     // The horizontal direction: the gathered one when it is long enough, else the rig's forward
     // vector, else the world side vector.
     let min = lit(c, 0x6bc4);
     let abs = |v: VuF32| FpuF32(v.0).abs();
-    let gathered = rdq(c, buf + INFO_DIRECTION);
     let moving = min.lt(abs(gathered[0])) || min.lt(abs(gathered[1]));
     let mut dir = if moving {
         gathered
     } else {
         let rig = read_chase(c, this, |a| a.target);
-        rig_quad_call(c, rig, RIG_FORWARD, buf + 0x80)?;
-        let forward = rdq(c, buf + 0x80);
+        let forward = rig_quad(c, rig, RIG_FORWARD)?;
         if abs(forward[0]).lt(min) && abs(forward[1]).lt(min) {
             rdq(c, WORLD_SIDE)
         } else {
@@ -776,8 +764,7 @@ fn matrix_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
 
     // The focus: the rig's, plus a zero lift (up * 0).
     let rig = read_chase(c, this, |a| a.target);
-    rig_quad_call(c, rig, RIG_FOCUS, buf + 0xa0)?;
-    let rig_focus = rdq(c, buf + 0xa0);
+    let rig_focus = rig_quad(c, rig, RIG_FOCUS)?;
     let focus = vadd(rig_focus, vscale(up, VuF32::ZERO));
     with_chase(c, this, |a| a.target_pos = uq(focus));
 
@@ -883,13 +870,9 @@ pub fn spline_camera_ctor(
 /// `+0x20` is the rig's focus, `+0x3c4` up along world up, plus `+0x3c0` along the rig's forward
 /// vector.
 ///
-/// The two rig outputs live in a 0xf0-byte frame at the old offsets (the focus at +0x20, the
-/// forward vector at +0x50).
+/// The rig fills its two outputs (the focus, the forward vector) through pointers: lent
+/// quadwords, each read back once.
 pub fn spline_camera_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xf0, |c, buf| spline_update(c, this, buf))
-}
-
-fn spline_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let dt = lit(c, 0x6b60);
     let time = rdf(c, this + SC_TIME);
     let end = rdf(c, this + SC_END);
@@ -910,15 +893,13 @@ fn spline_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
 
     // The focus: the rig's, lifted along world up, and led along the rig's forward vector.
     let rig = read_chase(c, this, |a| a.target);
-    rig_quad_call(c, rig, RIG_FOCUS, buf + 0x20)?;
-    let rig_focus = rdq(c, buf + 0x20);
+    let rig_focus = rig_quad(c, rig, RIG_FOCUS)?;
     let height = rdf(c, this + SC_HEIGHT);
     let up = rdq(c, WORLD_UP);
     let lifted = vadd(rig_focus, vscale(up, vu(height)));
     let rig = read_chase(c, this, |a| a.target);
     let lead = rdf(c, this + SC_LEAD);
-    rig_quad_call(c, rig, RIG_FORWARD, buf + 0x50)?;
-    let forward = rdq(c, buf + 0x50);
+    let forward = rig_quad(c, rig, RIG_FORWARD)?;
     let focus = vadd(lifted, vscale(forward, vu(lead)));
     with_chase(c, this, |a| a.target_pos = uq(focus));
     Ok(())
@@ -1128,6 +1109,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 150;
     /// The gate word of the fakes (the real bodies run when it is off).

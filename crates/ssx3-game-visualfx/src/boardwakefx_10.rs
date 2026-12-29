@@ -5,18 +5,18 @@
 //! `LensFX_ProjectSource` (0x002e2b00) and `LensFX_UpdateSourceVisibility` (0x002e3130) are
 //! native: the screen/occlusion out-values the projector and occlusion virtual slots
 //! (`*(gp+0x2a90)+0x10d8` slots `+0x2d8`/`+0x2e0`, `lens+0x649c` slot `+0x20`) write are lent
-//! `with_stack` buffers filled by those calls and read back afterwards (accepted boundary views:
+//! `scratch::lend` buffers filled by those calls and read back afterwards (accepted boundary views:
 //! the slots are real virtual boundaries); everything the body derives from them (sample
 //! rectangle, clipped rectangle, flare radius, projected offset, horizontal screen offset,
 //! per-source and per-element visibility) is plain Rust over [`FpuF32`]/[`VuF32`].
 //!
 //! `SnowFall_Update` (0x002e5da0) builds the two 0x40-byte weather records in a `0x120`-byte
-//! `with_stack` frame from the gp override block or the sixteen world-painter weather getters,
+//! lent frame (the old one's place and size) from the gp override block or the sixteen world-painter weather getters,
 //! passes each record's first value to the view's splash manager as `f12`, and lends the records
 //! (typed-filled, read-only to `SnowBox_Update`) to the twelve snow boxes. `SnowFall_Render`
-//! (0x002e6008) computes the current rider's movement in VU0, pushes and patches the renderer
+//! (0x002e6008) computes the current rider's movement ([`VuF32`] `vsub`), pushes and patches the renderer
 //! state, copies the view matrix returned by the renderer's `+0x118` slot and replaces its
-//! translation row from `0x004ff130`, computes the rider-colour tint on [`FpuF32`], then wraps
+//! translation row from `0x004ff130` (movement and matrix lent to the boxes), computes the rider-colour tint on [`FpuF32`], then wraps
 //! and renders every box owned by the current rider.
 //!
 //! Typed state: the lens manager's view count, busy word and vtable word (`+0x6490..+0x64a0`)
@@ -30,7 +30,8 @@
 //! bodies'. The loops have no event back-edges (native code charges no cycles). Not reproduced
 //! on purpose: cycle charges, guest stack frames and saved registers, stale argument lanes for
 //! callees that ignore them, and the incidental `v0` of `SnowFall_Update` (the old body's last
-//! callee/loaded word). Kernel services: none.
+//! callee/loaded word), and `SnowFall_Render`'s VU0 leftovers (`vf1`..`vf5` of the movement
+//! subtract and the matrix copy). Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -40,9 +41,9 @@ use crate::snowstate::{SnowBox, SnowFall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_ee_rt::vu0::Src;
 use ssx3_game_base::lens::{lens_vptr, read_lens_views};
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::{current_view, view_camera, view_count};
 
 type R<T> = Result<T, Unwound>;
@@ -109,7 +110,11 @@ const RENDER_STATE_TEMPLATE: u32 = 0x0050_1420;
 const VIEW_ORIGIN: u32 = 0x004f_f130;
 #[cfg(test)]
 const RIDER_COLOUR: u32 = 0x80;
-const SNOW_RENDER_FRAME: u32 = 0xf0;
+/// What `SnowFall_Render` lends the boxes: the movement (`SnowBox_WrapOffset`) and the view
+/// matrix (`SnowBox_Render`).
+const RENDER_LENT_MOVE: u32 = 0x00;
+const RENDER_LENT_MATRIX: u32 = 0x10;
+const RENDER_LENT: u32 = 0x50;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -161,18 +166,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// A stack buffer bridge: `bytes` below `sp` (16-byte aligned), restored on success.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 // --- LensFX_ProjectSource (0x2e2b00). ----------------------------------------------------------
 
 /// `gp + 0x2a90`: the camera / graphics object; its projector vtable pointer sits at `+0x10d8`.
@@ -216,7 +209,7 @@ fn wr_f(c: &mut Cpu, a: u32, v: FpuF32) {
 /// screen offset normalised to -1..1. A source behind the near plane stays visible but off
 /// screen.
 ///
-/// The projector's out-vectors live in a lent 0x50-byte `with_stack` buffer (the real virtual
+/// The projector's out-vectors live in a lent 0x50-byte buffer (`scratch::lend`) (the real virtual
 /// boundary): the homogeneous source point at `+0x00`, the projected screen vector at `+0x10`,
 /// the offset-projected input at `+0x30` and its projection at `+0x40`.
 pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<()> {
@@ -232,7 +225,7 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
     ];
 
     // Boundary: the projector virtual slots read and write these lent buffers.
-    with_stack(c, 0x50, |c, buf| {
+    lend(c, 0x50, |c, buf| {
         let point = buf;
         let scr = buf.wrapping_add(0x10);
         let probe_in = buf.wrapping_add(0x30);
@@ -430,7 +423,7 @@ fn occlusion_query(c: &mut Cpu, lens: u32, at: u32, out: u32) -> R<u64> {
 /// or else copies the value from the matching source element (at `+0x6088 + 0x3000 i`), into
 /// its target's `+0x40` (the old code indexes the target by `+ 4 i`, kept).
 ///
-/// The query outputs live in a lent 8-byte `with_stack` buffer (a real virtual boundary).
+/// The query outputs live in a lent 8-byte buffer (`scratch::lend`) (a real virtual boundary).
 /// Returns the old body's final `v0` (the busy word; the occlusion word when no list loop runs;
 /// else `(lists << 2)` sign-extended), which `LensFX_UpdateCallback` passes on.
 pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
@@ -445,7 +438,7 @@ pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
     let mut v0 = occlusion_on;
 
     // Boundary: the occlusion slot writes the lent query outputs (`+0` sources, `+4` elements).
-    with_stack(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         if occlusion_on != 0 && (count as i64) > 0 {
             let mut i: u32 = 0;
             loop {
@@ -521,7 +514,10 @@ pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
 /// getters for kind 6 (view 0) or 7, pass the record's `f[0]` to that view's splash manager as
 /// `f12`, then update each of the twelve snow boxes with the record selected by its view index.
 pub fn snowfall_update(c: &mut Cpu, this: u32) -> R<()> {
-    with_stack(c, SNOW_FALL_FRAME, |c, base| -> R<()> {
+    // The boxes read the records through their addresses. The records keep the old frame's place
+    // and size: a box whose view has no record (no views) reads the stale words there, as the old
+    // body's did.
+    lend(c, SNOW_FALL_FRAME, |c, base| -> R<()> {
         let gp = c.g[GP][0] as u32;
         let app = c.lw(gp.wrapping_sub(GP_APP)) as u32;
         let game = c.lw(app.wrapping_add(0x84)) as u32;
@@ -616,105 +612,99 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
     if disable != 0 {
         return Ok(disable);
     }
-    with_stack(c, SNOW_RENDER_FRAME, |c, base| -> R<u64> {
-        let gp = c.g[GP][0] as u32;
-        // The current rider k and its movement since the last frame.
-        let world = c.lw(gp.wrapping_sub(GP_WORLD_APP)) as u32;
-        let game = c.lw(world.wrapping_add(0x84)) as u32;
-        let manager = c.read_object::<GameModule, _>(game, |g| g.view_man);
-        // `m_uiCurrentView` (sign-extended as the old `lw`) and `PlayerCamera[k]`.
-        let k_full = sx(current_view(c, manager));
-        let k = k_full as u32;
-        let rider = view_camera(c, manager, k);
-        let t0 = base;
-        let t10 = base.wrapping_add(0x10);
-        let t20 = base.wrapping_add(0x20);
-        // The view camera's eye (`GameCamera.eye`).
-        let eye = c.read_object::<GameCamera, _>(rider, |g| g.eye);
-        let pos = eye.iter().rev().fold(0u128, |a, &w| a << 32 | w as u128);
-        // The typed last-eye vector of this view (the view manager holds
-        // two cameras, so the current view is always one of the two).
-        let old = c.read_object::<SnowFall, _>(this, |f| f.last_eye[k as usize]);
-        let old_pos = old.iter().rev().fold(0u128, |a, &w| a << 32 | w as u128);
-        c.bus.write128(t0, pos);
-        c.bus.write128(t10, old_pos);
-        c.lqc2(3, t0);
-        c.lqc2(4, t10);
-        c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, t20);
-        let move_delta = c.bus.read128(t20);
-        c.bus.write128(t10, move_delta);
-        let rc = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
-        c.object::<SnowFall>(this).last_eye[k as usize] = eye;
+    let gp = c.g[GP][0] as u32;
+    // The current rider k and its movement since the last frame.
+    let world = c.lw(gp.wrapping_sub(GP_WORLD_APP)) as u32;
+    let game = c.lw(world.wrapping_add(0x84)) as u32;
+    let manager = c.read_object::<GameModule, _>(game, |g| g.view_man);
+    // `m_uiCurrentView` (sign-extended as the old `lw`) and `PlayerCamera[k]`.
+    let k_full = sx(current_view(c, manager));
+    let k = k_full as u32;
+    let rider = view_camera(c, manager, k);
+    // The view camera's eye (`GameCamera.eye`).
+    let eye = c.read_object::<GameCamera, _>(rider, |g| g.eye);
+    // The typed last-eye vector of this view (the view manager holds
+    // two cameras, so the current view is always one of the two).
+    let old = c.read_object::<SnowFall, _>(this, |f| f.last_eye[k as usize]);
+    // `vsub.xyzw`: the movement since the last frame.
+    let move_delta: [u32; 4] = std::array::from_fn(|i| (VuF32(eye[i]) - VuF32(old[i])).0);
+    let rc = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
+    c.object::<SnowFall>(this).last_eye[k as usize] = eye;
 
-        // Push the render state: duplicate the top, then load the template.
-        let top = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        copy_render_state20(c, top, top.wrapping_add(RENDER_STATE_BYTES));
-        let old_top = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let new_top = old_top.wrapping_add(RENDER_STATE_BYTES);
-        c.sw(rc.wrapping_add(RENDERER_STATE_TOP), sx(new_top));
-        copy_render_state20(c, RENDER_STATE_TEMPLATE, new_top);
+    // Push the render state: duplicate the top, then load the template.
+    let top = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    copy_render_state20(c, top, top.wrapping_add(RENDER_STATE_BYTES));
+    let old_top = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let new_top = old_top.wrapping_add(RENDER_STATE_BYTES);
+    c.sw(rc.wrapping_add(RENDERER_STATE_TOP), sx(new_top));
+    copy_render_state20(c, RENDER_STATE_TEMPLATE, new_top);
 
-        // Word 1: bit 22 set; word 2: bits 5..9 = 7.
-        let st = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let v = (rd32(c, st.wrapping_add(4)) & 0xffbf_ffff) | 0x0040_0000;
-        wr32(c, st.wrapping_add(4), v);
-        let st = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let v = (rd32(c, st.wrapping_add(8)) & 0xffff_fc1f) | 0xe0;
-        wr32(c, st.wrapping_add(8), v);
+    // Word 1: bit 22 set; word 2: bits 5..9 = 7.
+    let st = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let v = (rd32(c, st.wrapping_add(4)) & 0xffbf_ffff) | 0x0040_0000;
+    wr32(c, st.wrapping_add(4), v);
+    let st = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let v = (rd32(c, st.wrapping_add(8)) & 0xffff_fc1f) | 0xe0;
+    wr32(c, st.wrapping_add(8), v);
 
-        // Word 1 bits 2..6: 7 with the fog flag, else 5.
-        let fog = c.lw(gp.wrapping_add(GP_FOG_FLAG)) != 0;
-        let st = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let v = (rd32(c, st.wrapping_add(4)) & 0xffff_ff83) | if fog { 0x1c } else { 0x14 };
-        wr32(c, st.wrapping_add(4), v);
+    // Word 1 bits 2..6: 7 with the fog flag, else 5.
+    let fog = c.lw(gp.wrapping_add(GP_FOG_FLAG)) != 0;
+    let st = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let v = (rd32(c, st.wrapping_add(4)) & 0xffff_ff83) | if fog { 0x1c } else { 0x14 };
+    wr32(c, st.wrapping_add(4), v);
 
-        // Word 1 bits 0..1 = 2; word 2 bits 10..28 cleared; texture.
-        let st = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let v = (rd32(c, st.wrapping_add(4)) & 0xffff_fffc) | 2;
-        wr32(c, st.wrapping_add(4), v);
-        let st = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let v = rd32(c, st.wrapping_add(8)) & 0xe000_03ff;
-        wr32(c, st.wrapping_add(8), v);
-        let top = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let tex = c.lw(rc.wrapping_add(RENDERER_STATE_TEX));
-        c.sh(top.wrapping_add(0x10), tex);
+    // Word 1 bits 0..1 = 2; word 2 bits 10..28 cleared; texture.
+    let st = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let v = (rd32(c, st.wrapping_add(4)) & 0xffff_fffc) | 2;
+    wr32(c, st.wrapping_add(4), v);
+    let st = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let v = rd32(c, st.wrapping_add(8)) & 0xe000_03ff;
+    wr32(c, st.wrapping_add(8), v);
+    let top = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let tex = c.lw(rc.wrapping_add(RENDERER_STATE_TEX));
+    c.sh(top.wrapping_add(0x10), tex);
 
-        // The view matrix (renderer vtable +0x118) into frame+0x30.
-        let vt = c.lw(rc.wrapping_add(RENDERER_VTABLE)) as u32;
-        let delta = c.lh(vt.wrapping_add(RENDERER_GET_VIEW)) as u32;
-        let method = c.lw(vt.wrapping_add(RENDERER_GET_VIEW + 4)) as u32;
-        let this_arg = sx(rc.wrapping_add(delta));
-        let viewed = call_full(c, method, [this_arg, 0, 0, 0, 0, 0, 0, 0])?;
-        let src = viewed as u32;
-        let mat = base.wrapping_add(0x30);
-        for i in 0..4u32 {
-            c.lqc2(1 + i as usize, src.wrapping_add(0x10 * i));
+    // The view matrix (renderer vtable +0x118), its translation row replaced by the origin.
+    let vt = c.lw(rc.wrapping_add(RENDERER_VTABLE)) as u32;
+    let delta = c.lh(vt.wrapping_add(RENDERER_GET_VIEW)) as u32;
+    let method = c.lw(vt.wrapping_add(RENDERER_GET_VIEW + 4)) as u32;
+    let this_arg = sx(rc.wrapping_add(delta));
+    let viewed = call_full(c, method, [this_arg, 0, 0, 0, 0, 0, 0, 0])?;
+    let src = viewed as u32;
+    let mut view_rows = [0u128; 4];
+    for (i, row) in view_rows.iter_mut().enumerate() {
+        *row = c.bus.read128(src.wrapping_add(0x10 * i as u32));
+    }
+    view_rows[3] = c.bus.read128(VIEW_ORIGIN);
+
+    // The tint: rider colour (+0x80) * scale - 0.5.
+    let gp_now = c.g[GP][0] as u32;
+    let world2 = c.lw(gp_now.wrapping_sub(GP_WORLD_APP)) as u32;
+    let game2 = c.lw(world2.wrapping_add(0x84)) as u32;
+    let manager2 = c.read_object::<GameModule, _>(game2, |g| g.view_man);
+    let k2 = current_view(c, manager2);
+    let rider2 = view_camera(c, manager2, k2);
+    // The view camera's direction (`GameCamera.direction`).
+    let colour = c.read_object::<GameCamera, _>(rider2, |g| g.direction);
+    let scale = FpuF32(c.lw(gp_now.wrapping_sub(GP_TINT_SCALE)) as u32);
+    let offset = FpuF32(0xbf00_0000);
+    let tint_r = (FpuF32(colour[0]) * scale) + offset;
+    let tint_g = (FpuF32(colour[1]) * scale) + offset;
+    let tint_b = (FpuF32(colour[2]) * scale) + offset;
+
+    // The twelve snow boxes, taken once: wrapping/rendering a box
+    // cannot change the manager's slots. The wrap reads the movement and the render the matrix
+    // through their addresses: they are lent.
+    let boxes = c.read_object::<SnowFall, _>(this, |f| f.boxes);
+    lend(c, RENDER_LENT, |c, lent| -> R<()> {
+        let moved = lent.wrapping_add(RENDER_LENT_MOVE);
+        let mat = lent.wrapping_add(RENDER_LENT_MATRIX);
+        for (i, w) in move_delta.iter().enumerate() {
+            wr32(c, moved.wrapping_add(4 * i as u32), *w);
         }
-        for i in 0..4u32 {
-            c.sqc2(1 + i as usize, mat.wrapping_add(0x10 * i));
+        for (i, row) in view_rows.iter().enumerate() {
+            c.bus.write128(mat.wrapping_add(0x10 * i as u32), *row);
         }
-        let origin = c.bus.read128(VIEW_ORIGIN);
-        c.bus.write128(base.wrapping_add(0x60), origin);
-
-        // The tint: rider colour (+0x80) * scale - 0.5.
-        let gp_now = c.g[GP][0] as u32;
-        let world2 = c.lw(gp_now.wrapping_sub(GP_WORLD_APP)) as u32;
-        let game2 = c.lw(world2.wrapping_add(0x84)) as u32;
-        let manager2 = c.read_object::<GameModule, _>(game2, |g| g.view_man);
-        let k2 = current_view(c, manager2);
-        let rider2 = view_camera(c, manager2, k2);
-        // The view camera's direction (`GameCamera.direction`).
-        let colour = c.read_object::<GameCamera, _>(rider2, |g| g.direction);
-        let scale = FpuF32(c.lw(gp_now.wrapping_sub(GP_TINT_SCALE)) as u32);
-        let offset = FpuF32(0xbf00_0000);
-        let tint_r = (FpuF32(colour[0]) * scale) + offset;
-        let tint_g = (FpuF32(colour[1]) * scale) + offset;
-        let tint_b = (FpuF32(colour[2]) * scale) + offset;
-
-        // The twelve snow boxes, taken once: wrapping/rendering a box
-        // cannot change the manager's slots.
-        let boxes = c.read_object::<SnowFall, _>(this, |f| f.boxes);
         for (i, &current) in boxes.iter().enumerate() {
             if current != 0 {
                 let owner = sx(c.read_object::<SnowBox, _>(current, |b| b.view));
@@ -722,16 +712,7 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
                     call_full(
                         c,
                         SNOW_BOX_WRAP_OFFSET,
-                        [
-                            sx(current),
-                            sx(base.wrapping_add(0x10)) as u64,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                        ],
+                        [sx(current), sx(moved) as u64, 0, 0, 0, 0, 0, 0],
                     )?;
                     let box_full2 = sx(current);
                     c.f[12] = tint_r.0;
@@ -748,13 +729,14 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
                 break;
             }
         }
+        Ok(())
+    })?;
 
-        // Pop the render state.
-        let top = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let popped = sx(top.wrapping_sub(RENDER_STATE_BYTES));
-        c.sw(rc.wrapping_add(RENDERER_STATE_TOP), popped);
-        Ok(popped)
-    })
+    // Pop the render state.
+    let top = c.lw(rc.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let popped = sx(top.wrapping_sub(RENDER_STATE_BYTES));
+    c.sw(rc.wrapping_add(RENDERER_STATE_TOP), popped);
+    Ok(popped)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

@@ -8,8 +8,8 @@
 //! into code that is still register-level stay `call_full` calls by address with whole 64-bit
 //! argument lanes (same-unit calls included), so the call logs match the generated bodies'. The
 //! bind-block parameter loop has its 8-byte default block in a Rust `[u32; 4]` value; `MEM_copy` is
-//! still called with a stack scratch destination for the call log, but the typed body reads the
-//! source words directly and does not read callee-written stack scratch.
+//! still called with a lent guest destination (`scratch::lend`) for the call log, but the typed
+//! body reads the source words directly and does not read the copy.
 //!
 //! Floats: the rider-speed functions use [`VuF32`] in the old VU0 order (`vaddw` -> `vmul` ->
 //! `vadday` -> `vmaddaz` -> `vmaddw` -> `vsqrt`) and [`FpuF32`] for the scaled `mul_s`; the bind
@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{RAILSLIDE_MOTION, read_railslide_motion};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
@@ -246,19 +247,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -292,24 +280,18 @@ fn vec_len(v: [VuF32; 4]) -> VuF32 {
 }
 
 /// The shared static-init/copy/fill body of the bind-block script functions. Returns the
-/// 4-word parameter block; `MEM_copy` is called with the old frame's `frame+0x10` as destination,
+/// 4-word parameter block; `MEM_copy` is called with a lent 8-byte destination for the call log,
 /// while the typed block itself is read directly from the default record source.
-fn prepare_bind_block(
-    c: &mut Cpu,
-    gp: u32,
-    b: &BindBlock,
-    count: u64,
-    params: u64,
-    frame: u32,
-) -> R<[u32; 4]> {
+fn prepare_bind_block(c: &mut Cpu, gp: u32, b: &BindBlock, count: u64, params: u64) -> R<[u32; 4]> {
     if rd32(c, gp.wrapping_add(b.flag)) == 0 {
         c.sw(gp.wrapping_add(b.src), b.default_word as u64);
         c.sw(gp.wrapping_add(b.flag), 1);
     }
     let src = gp.wrapping_add(b.src);
     let mut block = [rd32(c, src), rd32(c, src.wrapping_add(4)), 0, 0];
-    let dst = frame.wrapping_add(0x10);
-    crate::call::gcall(c, MEM_COPY, &[dst, src, 8][..])?;
+    lend(c, 0x10, |c, dst| {
+        crate::call::gcall(c, MEM_COPY, &[dst, src, 8][..])
+    })?;
 
     if (count as i64) > 0 {
         let kinds_base = gp.wrapping_add(b.kinds);
@@ -373,17 +355,15 @@ pub fn wscript_fn_mission_stop_process(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, &MISSION_STOP_PROCESS, count, params, frame)?;
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        call_full(
-            c,
-            WSCRIPT_MAN_MISSION_COMMAND,
-            [sx(manager), sx(block[0]), 0, u64::MAX, 0, 0, 0, 0],
-        )?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    let block = prepare_bind_block(c, gp, &MISSION_STOP_PROCESS, count, params)?;
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    call_full(
+        c,
+        WSCRIPT_MAN_MISSION_COMMAND,
+        [sx(manager), sx(block[0]), 0, u64::MAX, 0, 0, 0, 0],
+    )?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_StopProcess (0x302ce8). ---------------------------------------------------------
@@ -394,17 +374,15 @@ pub fn wscript_fn_mission_stop_process(
 pub fn wscript_fn_stop_process(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, &STOP_PROCESS, count, params, frame)?;
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        call_full(
-            c,
-            WSCRIPT_MAN_PROCESS_COMMAND,
-            [sx(manager), sx(block[0]), 0, 0, 0, 0, 0, 0],
-        )?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    let block = prepare_bind_block(c, gp, &STOP_PROCESS, count, params)?;
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    call_full(
+        c,
+        WSCRIPT_MAN_PROCESS_COMMAND,
+        [sx(manager), sx(block[0]), 0, 0, 0, 0, 0, 0],
+    )?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_NextTask (0x302df0). ------------------------------------------------------------
@@ -415,17 +393,15 @@ pub fn wscript_fn_stop_process(c: &mut Cpu, out_full: u64, count: u64, params: u
 pub fn wscript_fn_next_task(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, &NEXT_TASK, count, params, frame)?;
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        call_full(
-            c,
-            WSCRIPT_MAN_PROCESS_COMMAND,
-            [sx(manager), sx(block[0]), 2, 0, 0, 0, 0, 0],
-        )?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    let block = prepare_bind_block(c, gp, &NEXT_TASK, count, params)?;
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    call_full(
+        c,
+        WSCRIPT_MAN_PROCESS_COMMAND,
+        [sx(manager), sx(block[0]), 2, 0, 0, 0, 0, 0],
+    )?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_IsRiderInState (0x302ef8) and _2 (0x3037b0). -----------------------------------
@@ -443,64 +419,62 @@ fn rider_query(
     q: &RiderQueryConfig,
 ) -> R<Option<u64>> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, &q.block, count, params, frame)?;
-        let app = rd32(c, gp.wrapping_sub(GP_APP));
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let game = rd32(c, app.wrapping_add(APP_GAME));
-        let ai = game_ai(c, game);
-        let being = read_wscript_man(c, manager, |m| m.being) as u32;
-        let rider = ai_rider(c, ai, being);
-        let rider_core = if rider == 0 { 0 } else { rider };
-        let vp0 = sx(block[0]);
-        let res = if vp0 >= 0x13 {
-            0u64
+    let block = prepare_bind_block(c, gp, &q.block, count, params)?;
+    let app = rd32(c, gp.wrapping_sub(GP_APP));
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    let ai = game_ai(c, game);
+    let being = read_wscript_man(c, manager, |m| m.being) as u32;
+    let rider = ai_rider(c, ai, being);
+    let rider_core = if rider == 0 { 0 } else { rider };
+    let vp0 = sx(block[0]);
+    let res = if vp0 >= 0x13 {
+        0u64
+    } else {
+        let at = q.table.wrapping_add((vp0 as u32).wrapping_shl(2));
+        let target_full = sx(rd32(c, at));
+        let target = target_full as u32;
+        if target == q.entry {
+            (c.hooks.fatal)(
+                c,
+                q.entry,
+                "rider query jump table entry restarts the function",
+            );
+            return Ok(None);
+        }
+        let query = if q.quirk == Some(target) {
+            Some(4u32)
         } else {
-            let at = q.table.wrapping_add((vp0 as u32).wrapping_shl(2));
-            let target_full = sx(rd32(c, at));
-            let target = target_full as u32;
-            if target == q.entry {
-                (c.hooks.fatal)(
-                    c,
-                    q.entry,
-                    "rider query jump table entry restarts the function",
-                );
+            q.targets
+                .iter()
+                .position(|&t| t == target)
+                .map(|i| i as u32)
+        };
+        match query {
+            Some(n) => call_full(
+                c,
+                RIDER_DISPATCH_QUERY_TABLE,
+                [sx(rider_core), n as u64, 0, 0, 0, 0, 0, 0],
+            )?,
+            None => {
+                // The old body's computed jump out of the switch: leave the registers its
+                // dispatch held and hand control to the jump-out hook.
+                c.g[A0][0] = target_full;
+                c.g[A1][0] = 1;
+                c.g[A2][0] = sx(rider_core);
+                c.g[A3][0] = vp0;
+                c.g[V0][0] = sx(q.table);
+                c.g[V1][0] = sx(q.table.wrapping_add((vp0 as u32).wrapping_shl(2)));
+                c.jump_out(target, q.entry, q.end);
                 return Ok(None);
             }
-            let query = if q.quirk == Some(target) {
-                Some(4u32)
-            } else {
-                q.targets
-                    .iter()
-                    .position(|&t| t == target)
-                    .map(|i| i as u32)
-            };
-            match query {
-                Some(n) => call_full(
-                    c,
-                    RIDER_DISPATCH_QUERY_TABLE,
-                    [sx(rider_core), n as u64, 0, 0, 0, 0, 0, 0],
-                )?,
-                None => {
-                    // The old body's computed jump out of the switch: leave the registers its
-                    // dispatch held and hand control to the jump-out hook.
-                    c.g[A0][0] = target_full;
-                    c.g[A1][0] = 1;
-                    c.g[A2][0] = sx(rider_core);
-                    c.g[A3][0] = vp0;
-                    c.g[V0][0] = sx(q.table);
-                    c.g[V1][0] = sx(q.table.wrapping_add((vp0 as u32).wrapping_shl(2)));
-                    c.jump_out(target, q.entry, q.end);
-                    return Ok(None);
-                }
-            }
-        };
-        let self_word = self_full as u32;
-        c.sw(self_word.wrapping_add(LUNO_TYPE), 1);
-        let ptr = call_full(c, LUNO_REGISTER_AS_INT, [self_full, 0, 0, 0, 0, 0, 0, 0])? as u32;
-        c.sw(ptr, res);
-        Ok(Some(self_full))
-    })
+        }
+    };
+    let self_word = self_full as u32;
+    c.sw(self_word.wrapping_add(LUNO_TYPE), 1);
+    let ptr = call_full(c, LUNO_REGISTER_AS_INT, [self_full, 0, 0, 0, 0, 0, 0, 0])? as u32;
+    c.sw(ptr, res);
+    Ok(Some(self_full))
 }
 
 pub fn wscript_fn_is_rider_in_state(
@@ -674,21 +648,19 @@ pub fn wscript_fn_get_rider_state_info(c: &mut Cpu, self_full: u64) -> R<u64> {
 /// return it through `LunoVMRegister_AsInt(self)`.
 pub fn wscript_fn_get_event_arg(c: &mut Cpu, self_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let block = prepare_bind_block(c, gp, &EVENT_ARG, count, params, frame)?;
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being = read_wscript_man(c, manager, |m| m.being) as u32;
-        let res = call_full(
-            c,
-            WSCRIPT_MAN_GET_EVENT_ARG,
-            [sx(manager), sx(being), sx(block[0]), 0, 0, 0, 0, 0],
-        )?;
-        let self_word = self_full as u32;
-        c.sw(self_word.wrapping_add(LUNO_TYPE), 1);
-        let ptr = call_full(c, LUNO_REGISTER_AS_INT, [self_full, 0, 0, 0, 0, 0, 0, 0])? as u32;
-        c.sw(ptr, res);
-        Ok(self_full)
-    })
+    let block = prepare_bind_block(c, gp, &EVENT_ARG, count, params)?;
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    let being = read_wscript_man(c, manager, |m| m.being) as u32;
+    let res = call_full(
+        c,
+        WSCRIPT_MAN_GET_EVENT_ARG,
+        [sx(manager), sx(being), sx(block[0]), 0, 0, 0, 0, 0],
+    )?;
+    let self_word = self_full as u32;
+    c.sw(self_word.wrapping_add(LUNO_TYPE), 1);
+    let ptr = call_full(c, LUNO_REGISTER_AS_INT, [self_full, 0, 0, 0, 0, 0, 0, 0])? as u32;
+    c.sw(ptr, res);
+    Ok(self_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

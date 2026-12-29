@@ -9,6 +9,11 @@
 //!
 //! [`check`] runs a [`Row`] as it is; with callees that leave `v0` alone and an event due at every
 //! loop head; and with every call unwinding in turn.
+//!
+//! As in [`fakes::boundary`], the frames below the fixture's `sp` are each side's own: their RAM is
+//! not compared, a pointer into them (in a call's arguments, a stack argument, `v0`) counts as one
+//! token, and `sp` is not compared after an unwinding call (the old body leaves its frame open,
+//! the typed side puts back what it lent with `scratch::lend`).
 
 use crate::difftest::fakes::{self, Map, mix};
 use crate::difftest::{self, DATA, Rng};
@@ -200,7 +205,8 @@ pub(crate) fn answer(c: &mut Cpu, target: u32, lanes: usize, looks: &[Look]) {
             Dropped | Answers => continue,
             Stack(offset) => {
                 let at = c.g[SP][0] as u32 + offset;
-                c.bus.read32(at).to_le_bytes().to_vec()
+                let word = on_stack_token(c.bus.read32(at).into()) as u32;
+                word.to_le_bytes().to_vec()
             }
             Text(i) if words[i] == 0 => Vec::new(),
             Text(i) => text_at(c, words[i] as u32),
@@ -215,10 +221,16 @@ pub(crate) fn answer(c: &mut Cpu, target: u32, lanes: usize, looks: &[Look]) {
             }
         });
     }
+    // Pointers into the frames count as one token: the two sides lay them out differently.
+    let words = words.map(on_stack_token);
     let pointer = suite().virtuals.iter().any(|(at, ..)| *at == target);
     let dropped = looks.iter().any(|look| matches!(look, Dropped | Answers));
     let answers = dropped || suite().always_answer && !pointer;
-    let v0 = if answers { 0 } else { c.g[V0][0] };
+    let v0 = if answers {
+        0
+    } else {
+        on_stack_token(c.g[V0][0])
+    };
     let (n, time, effect) = with_script(|s| {
         let n = s.calls.len();
         assert!(n < MAX_CALLS, "{n} calls");
@@ -281,6 +293,12 @@ pub(crate) fn stand_in(c: &mut Cpu, body: GuestFn, stores: bool) {
 
 pub(crate) fn on_stack(at: u64) -> bool {
     STACK.contains(&(at as u32))
+}
+
+/// A register value, or one token for a pointer into the frames below the fixture's `sp`
+/// ([`difftest::vectors::value_or_stack`], as [`fakes::boundary`] counts them).
+fn on_stack_token(v: u64) -> u64 {
+    difftest::vectors::value_or_stack(v, &STACK)
 }
 
 /// Memory for the strings of the generated bodies, for `operator new` inside a stand-in.
@@ -403,8 +421,6 @@ pub(crate) struct Suite {
     pub produces: fn(&[u64; 7]) -> bool,
     /// Loop heads that are not compared.
     pub silent: &'static [Range<u32>],
-    /// Callees whose typed caller lends them texts below its frame.
-    pub lent_below: &'static [u32],
     /// Sets up the shared objects.
     pub prepare: fn(&mut Cpu, &mut Script),
 }
@@ -455,7 +471,7 @@ fn run(c: &mut Cpu, body: GuestFn) -> (Outcome, Script) {
     let outcome = Outcome {
         calls: std::mem::take(&mut script.calls),
         events: std::mem::take(&mut script.events),
-        v0: c.g[V0][0],
+        v0: on_stack_token(c.g[V0][0]),
         f0: c.f[0],
         pc: c.pc,
         sp: c.g[SP][0],
@@ -511,8 +527,9 @@ fn compare(mode: Mode) {
     );
 }
 
-/// On each seed, every call unwinds in turn. Both bodies stop there with the same calls, memory,
-/// `pc` and `sp`, and store nothing after it.
+/// On each seed, every call unwinds in turn. Both bodies stop there with the same calls, memory
+/// and `pc`, and store nothing after it. `sp` is not compared: the old body leaves its frame
+/// below it, while the typed side puts back what it lent (`scratch::lend`).
 fn unwinds(seeds: u32) {
     let row = row();
     let mut unwound = BTreeSet::new();
@@ -560,13 +577,7 @@ fn unwinds(seeds: u32) {
             assert_same(&old.0.calls, &typed.0.calls, &at);
             assert_eq!(old.0.v0, typed.0.v0, "{at}: v0");
             assert!(old.2 == typed.2, "{at}: memory differs");
-            let target = old.0.calls.last().map(|call| call.target);
-            if target.is_some_and(|at| suite().lent_below.contains(&at)) {
-                assert!(typed.0.sp < old.0.sp, "{at}: sp");
-            } else {
-                assert_eq!(old.0.sp, typed.0.sp, "{at}: sp");
-            }
-            unwound.extend(target);
+            unwound.extend(old.0.calls.last().map(|call| call.target));
         }
     }
     let all_seeds = difftest::seed_count(seeds) == seeds;

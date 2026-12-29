@@ -11,7 +11,7 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
 
 #[cfg(test)]
 mod tests {
-    use crate::call::{JOB_RA, Unwound, gcall};
+    use crate::call::{Unwound, gcall};
     use crate::difftest::{DATA, SP, fresh};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, RA, T0};
@@ -23,8 +23,7 @@ mod tests {
     const CD_READ: u32 = 0x003e_4648;
     const DEFAULT_DEVICE: u32 = 0x0045_0c44;
 
-    /// `EAFile_PlatformRead`'s frame, and where it returns from the call it makes.
-    const READ_FRAME: u32 = 0x10;
+    /// Where `EAFile_PlatformRead` returns from the call it makes.
     const READ_RET: u32 = 0x003e_33a0;
     /// Where a call that switches guest threads ends up.
     const SWITCHED: u32 = 0xdead_0000;
@@ -34,7 +33,7 @@ mod tests {
     const FIRST: u32 = DATA + 0x100;
     const SECOND: u32 = DATA + 0x200;
 
-    /// A call the read made: the function, `a0`, `t0`, `ra` and `sp`, and the word at `sp`.
+    /// A call the read made: the function, `a0`, `t0`, `ra` and `sp`.
     #[derive(Debug, PartialEq)]
     struct Call {
         target: u32,
@@ -42,7 +41,6 @@ mod tests {
         t0: u32,
         ra: u32,
         sp: u32,
-        saved: u32,
     }
 
     static CALLS: Mutex<Vec<Call>> = Mutex::new(Vec::new());
@@ -51,14 +49,12 @@ mod tests {
 
     fn note(c: &mut Cpu, target: u32) {
         let [a0, t0, ra, sp] = [A0, T0, RA, SP_REG].map(|r| c.g[r][0] as u32);
-        let saved = c.bus.read32(sp);
         CALLS.lock().unwrap().push(Call {
             target,
             a0,
             t0,
             ra,
             sp,
-            saved,
         });
     }
 
@@ -89,7 +85,7 @@ mod tests {
     /// `EAFile_PlatformRead` as it is installed in the game, with the native file layer in front:
     /// a native file's read and one issued by its completion, then a completion that switches
     /// threads, then a CD handle, which the layer passes to [`super::eafile_platform_read`] and
-    /// whose read switches threads. Both ways leave `sp` lowered by the original's frame.
+    /// whose read switches threads. Neither way moves `sp`.
     fn reads_in_the_installed_layer() {
         assert!(crate::install() > 0);
         assert!(crate::native_files::install());
@@ -111,8 +107,7 @@ mod tests {
             a0: 1,
             t0: 0,
             ra: READ_RET,
-            sp: SP - READ_FRAME,
-            saved: JOB_RA,
+            sp: SP,
         };
         c.g[T0][0] = 0;
         assert_eq!(gcall(c, PLATFORM_READ, [native, FIRST, 0, 4]).ok(), Some(1));
@@ -124,22 +119,18 @@ mod tests {
         let switched = gcall(c, PLATFORM_READ, [native, FIRST, 4, 4]);
         assert!(matches!(switched, Err(Unwound)));
         assert_eq!(c.pc, SWITCHED);
-        assert_eq!(c.g[SP_REG][0] as u32, SP - READ_FRAME);
+        assert_eq!(c.g[SP_REG][0] as u32, SP);
         assert_eq!(CALLS.lock().unwrap()[2..], [completed()]);
 
-        c.g[SP_REG][0] = SP as u64;
         let switched = gcall(c, PLATFORM_READ, [1 << 24 | 5, FIRST, 0, 4]);
         assert!(matches!(switched, Err(Unwound)));
         assert_eq!(c.pc, SWITCHED);
-        assert_eq!(c.g[SP_REG][0] as u32, SP - READ_FRAME);
+        assert_eq!(c.g[SP_REG][0] as u32, SP);
         let calls = CALLS.lock().unwrap();
         let [_, _, _, cd] = &calls[..] else {
             panic!("{calls:?}");
         };
-        assert_eq!(
-            (cd.target, cd.a0, cd.t0, cd.sp),
-            (CD_READ, 5, 1, SP - READ_FRAME)
-        );
+        assert_eq!((cd.target, cd.a0, cd.t0, cd.sp), (CD_READ, 5, 1, SP));
     }
 
     /// Installing changes the whole process, so the test runs itself again alone in a child.

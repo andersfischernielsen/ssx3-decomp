@@ -10,16 +10,16 @@
 //! included).
 //!
 //! Floats: all shape math goes through `FpuF32` in the exact operation order of the twin (the
-//! listener delta and the zone/refresh lengths use the same VU0 macro sequence and stack-vector
-//! scratch layout as the old body); the raw bits of curve fields and `f12`/`f13` arguments are
-//! passed on where the old body leaves them. The position buffer (`sp+0x20`) that the typed emitter
-//! fills and lends to `WorldTriggerManager_AddTrigger` is a scratch frame below `sp`; the
-//! record-pointer arrays and point lists are Rust values.
+//! listener delta and the zone/refresh lengths use the same VU0 macro sequence as the old body,
+//! with the vectors set and read in the VU0 registers directly); the raw bits of curve fields and
+//! `f12`/`f13` arguments are passed on where the old body leaves them. The emitter position that
+//! `WorldTriggerManager_AddTrigger` is given the address of is lent in guest memory
+//! (`scratch::lend`); the record-pointer arrays and point lists are Rust values.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and register saves (apart from the
-//! scratch vectors and the lent position buffer), event delivery in the loops (native code
-//! charges no cycles), the stale argument registers left for callees that ignore them, FPU/VU
-//! scratch residue and the `v0` leftovers of void functions. Kernel services: none.
+//! lent position), the old bodies' stack copies of the vectors, event delivery in the loops
+//! (native code charges no cycles), the stale argument registers left for callees that ignore
+//! them, FPU/VU scratch residue and the `v0` leftovers of void functions. Kernel services: none.
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
@@ -27,11 +27,12 @@ use crate::ps2f::FpuF32;
 use crate::sound_state::{WorldSoundList, WorldTriggerInstance, WorldTriggerManager};
 use ssx3_ee_rt::Cpu;
 
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_game_base::audio::read_audio;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::scratch;
 use ssx3_game_intersect::cell_walk::cells_at;
 
 type R<T> = Result<T, Unwound>;
@@ -146,18 +147,6 @@ fn put_vec3(c: &mut Cpu, a: u32, v: [FpuF32; 3]) {
     wr32(c, a.wrapping_add(8), v[2].0);
 }
 
-/// Run `f` with a scratch buffer of `size` bytes below `sp`; restore `sp` only when `f` succeeded.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// The VU0 xyz length of `vf3` (`vlen_vf3` + `cfc2`), as the old bodies compute it.
 fn vlen_vf3(c: &mut Cpu, gpr: usize) {
     c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
@@ -170,29 +159,26 @@ fn vlen_vf3(c: &mut Cpu, gpr: usize) {
     c.cfc2(gpr, 22);
 }
 
-/// `listener - pos` through VU0: the position (w = 0) goes to `tmp`, the delta is stored at
-/// `delta` and copied with `lq`/`sq` to `out` (16-byte aligned scratch vectors).
-fn listener_delta(
-    c: &mut Cpu,
-    listener: [u32; 4],
-    pos: [FpuF32; 3],
-    tmp: u32,
-    delta: u32,
-    out: u32,
-) -> [FpuF32; 3] {
-    wr32(c, tmp.wrapping_add(0xc), 0);
-    put_vec3(c, tmp, pos);
-    // The listener value goes through the (later overwritten) delta scratch into `vf3`.
-    for (i, w) in listener.iter().enumerate() {
-        wr32(c, delta.wrapping_add(4 * i as u32), *w);
-    }
-    c.lqc2(3, delta);
-    c.lqc2(4, tmp);
+/// The quadword `lq` leaves in `v0` (the old bodies move a vector through it).
+fn set_v0_quad(c: &mut Cpu, v: [u32; 4]) {
+    c.g[V0][0] = u64::from(v[0]) | (u64::from(v[1]) << 32);
+    c.g[V0][1] = u64::from(v[2]) | (u64::from(v[3]) << 32);
+}
+
+/// `listener - pos` through VU0: the listener goes to `vf3`, the position (w = 0) to `vf4`, the
+/// delta to `vf5` and through `v0` (the old `lq`/`sq` copy). Returns the whole delta quadword.
+fn listener_delta(c: &mut Cpu, listener: [u32; 4], pos: [FpuF32; 3]) -> [u32; 4] {
+    c.vu0().set_vf(3, listener);
+    c.vu0().set_vf(4, [pos[0].0, pos[1].0, pos[2].0, 0]);
     c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-    c.sqc2(5, delta);
-    c.lq(V0, delta);
-    c.sq(V0, out);
-    vec3(c, out)
+    let delta = c.vu0().vf(5);
+    set_v0_quad(c, delta);
+    delta
+}
+
+/// The xyz of a quadword as floats.
+fn xyz(v: [u32; 4]) -> [FpuF32; 3] {
+    [FpuF32(v[0]), FpuF32(v[1]), FpuF32(v[2])]
 }
 
 // --- cWorldSound_ProcessEmitter (0x002b7908). ---------------------------------------------------
@@ -202,6 +188,8 @@ fn emitter_pos(c: &mut Cpu, base: [FpuF32; 3], rec: u32) -> [FpuF32; 3] {
     [base[0] + off[0], base[1] + off[1], base[2] + off[2]]
 }
 
+/// `WorldTriggerManager_AddTrigger`, which is given the address of the emitter position: the
+/// position is lent to it in guest memory.
 fn add_trigger(
     c: &mut Cpu,
     source: u32,
@@ -209,17 +197,20 @@ fn add_trigger(
     a2: u32,
     id: u32,
     flag: u32,
-    pos_ptr: u32,
+    pos: [FpuF32; 3],
 ) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let manager = rd32(c, gp.wrapping_add(GP_TRIGGER_MANAGER));
     let object = rd32(c, source.wrapping_add(EMITTER_OBJECT));
-    gcall(
-        c,
-        WORLD_TRIGGER_MANAGER_ADD_TRIGGER,
-        [manager, object, index, a2, id, flag, pos_ptr],
-    )?;
-    Ok(())
+    scratch::lend(c, 0x10, |c, pos_ptr| -> R<()> {
+        put_vec3(c, pos_ptr, pos);
+        gcall(
+            c,
+            WORLD_TRIGGER_MANAGER_ADD_TRIGGER,
+            [manager, object, index, a2, id, flag, pos_ptr],
+        )?;
+        Ok(())
+    })
 }
 
 fn process_sphere(
@@ -231,19 +222,9 @@ fn process_sphere(
     a2: u32,
     rec: u32,
     base: [FpuF32; 3],
-    scratch: u32,
 ) -> R<()> {
     let pos = emitter_pos(c, base, rec);
-    let pos_ptr = scratch + 0x20;
-    put_vec3(c, pos_ptr, pos);
-    let d = listener_delta(
-        c,
-        listener,
-        pos,
-        scratch + 0x60,
-        scratch + 0x70,
-        scratch + 0x40,
-    );
+    let d = xyz(listener_delta(c, listener, pos));
     let dist = (((d[0] * d[0]) + (d[1] * d[1])) + (d[2] * d[2])).sqrt();
     let radius = rf(c, rec.wrapping_add(EMITTER_RADIUS));
     let adist = dist.abs();
@@ -255,7 +236,7 @@ fn process_sphere(
     gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
     c.f[12] = c.f[0];
     let id = rd32(c, rec.wrapping_add(EMITTER_ID));
-    add_trigger(c, source, index, a2, id, 1, pos_ptr)
+    add_trigger(c, source, index, a2, id, 1, pos)
 }
 
 fn process_ellipsoid(
@@ -267,19 +248,9 @@ fn process_ellipsoid(
     a2: u32,
     rec: u32,
     base: [FpuF32; 3],
-    scratch: u32,
 ) -> R<()> {
     let pos = emitter_pos(c, base, rec);
-    let pos_ptr = scratch + 0x20;
-    put_vec3(c, pos_ptr, pos);
-    let d = listener_delta(
-        c,
-        listener,
-        pos,
-        scratch + 0x50,
-        scratch + 0x60,
-        scratch + 0x40,
-    );
+    let d = xyz(listener_delta(c, listener, pos));
     let one = FpuF32(ONE_F32);
     let zero = FpuF32::ZERO;
     let a = vec3(c, rec.wrapping_add(EMITTER_ELL_AXIS));
@@ -328,7 +299,7 @@ fn process_ellipsoid(
     gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
     c.f[12] = c.f[0];
     let id = rd32(c, rec.wrapping_add(EMITTER_ID));
-    add_trigger(c, source, index, a2, id, 1, pos_ptr)
+    add_trigger(c, source, index, a2, id, 1, pos)
 }
 
 fn process_cone(
@@ -340,12 +311,9 @@ fn process_cone(
     a2: u32,
     rec: u32,
     base: [FpuF32; 3],
-    scratch: u32,
     half_pi: FpuF32,
 ) -> R<()> {
     let pos = emitter_pos(c, base, rec);
-    let pos_ptr = scratch + 0x20;
-    put_vec3(c, pos_ptr, pos);
     let l = [
         FpuF32(listener[0]),
         FpuF32(listener[1]),
@@ -386,7 +354,7 @@ fn process_cone(
     gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
     c.f[12] = (dist_falloff * FpuF32(c.f[0])).0;
     let id = rd32(c, rec.wrapping_add(EMITTER_ID));
-    add_trigger(c, source, index, a2, id, 1, pos_ptr)
+    add_trigger(c, source, index, a2, id, 1, pos)
 }
 
 fn process_zone(
@@ -398,20 +366,10 @@ fn process_zone(
     a2: u32,
     rec: u32,
     base: [FpuF32; 3],
-    scratch: u32,
 ) -> R<()> {
     let pos = emitter_pos(c, base, rec);
-    let pos_ptr = scratch + 0x20;
-    put_vec3(c, pos_ptr, pos);
-    listener_delta(
-        c,
-        listener,
-        pos,
-        scratch + 0x50,
-        scratch + 0x60,
-        scratch + 0x40,
-    );
-    c.lqc2(3, scratch + 0x40);
+    let delta = listener_delta(c, listener, pos);
+    c.vu0().set_vf(3, delta);
     vlen_vf3(c, V1);
     c.mtc1(V1, 0);
     let dist = FpuF32(c.f[0]);
@@ -432,7 +390,7 @@ fn process_zone(
         (one - adist) * ten
     };
     c.f[12] = volume.0;
-    add_trigger(c, source, index, a2, id, 0, pos_ptr)
+    add_trigger(c, source, index, a2, id, 0, pos)
 }
 
 /// `void cWorldSound_ProcessEmitter(cWorldSound* self, Vec4* listener, int a2, Emitter* source)`
@@ -459,65 +417,61 @@ pub fn c_world_sound_process_emitter_at(
     index: u32,
     source: u32,
 ) -> R<()> {
-    with_stack(c, 0x80, |c, scratch| -> R<()> {
-        let object = rd32(c, source.wrapping_add(EMITTER_OBJECT));
-        let data = rd32(c, source.wrapping_add(EMITTER_DATA));
-        let base = vec3(c, object.wrapping_add(OBJECT_POS));
-        let skip = rd32(c, data.wrapping_add(EMITTER_SKIP_WORDS));
-        let count = rd32(c, data.wrapping_add(EMITTER_COUNT)) as i32;
-        let mut rec_ptr = data
-            .wrapping_add(EMITTER_RECORDS)
-            .wrapping_add(skip.wrapping_mul(4));
-        let mut records: Vec<u32> = Vec::new();
-        if count > 0 {
+    let object = rd32(c, source.wrapping_add(EMITTER_OBJECT));
+    let data = rd32(c, source.wrapping_add(EMITTER_DATA));
+    let base = vec3(c, object.wrapping_add(OBJECT_POS));
+    let skip = rd32(c, data.wrapping_add(EMITTER_SKIP_WORDS));
+    let count = rd32(c, data.wrapping_add(EMITTER_COUNT)) as i32;
+    let mut rec_ptr = data
+        .wrapping_add(EMITTER_RECORDS)
+        .wrapping_add(skip.wrapping_mul(4));
+    let mut records: Vec<u32> = Vec::new();
+    if count > 0 {
+        records.push(rec_ptr);
+        let mut remaining = count;
+        loop {
+            let kind = rd32(c, rec_ptr.wrapping_add(EMITTER_KIND)) as i32;
+            let size = match kind {
+                0 => EMITTER_SIZE_SPHERE,
+                1 => EMITTER_SIZE_ELLIPSOID,
+                2 => EMITTER_SIZE_CONE,
+                3 => EMITTER_SIZE_ZONE,
+                _ => 0,
+            };
+            rec_ptr = rec_ptr.wrapping_add(size);
+            remaining -= 1;
+            if remaining == 0 {
+                break;
+            }
             records.push(rec_ptr);
-            let mut remaining = count;
-            loop {
-                let kind = rd32(c, rec_ptr.wrapping_add(EMITTER_KIND)) as i32;
-                let size = match kind {
-                    0 => EMITTER_SIZE_SPHERE,
-                    1 => EMITTER_SIZE_ELLIPSOID,
-                    2 => EMITTER_SIZE_CONE,
-                    3 => EMITTER_SIZE_ZONE,
-                    _ => 0,
-                };
-                rec_ptr = rec_ptr.wrapping_add(size);
-                remaining -= 1;
-                if remaining == 0 {
-                    break;
-                }
-                records.push(rec_ptr);
+        }
+    }
+    if count <= 0 {
+        return Ok(());
+    }
+    let half_pi = rf(c, (c.g[GP][0] as u32).wrapping_sub(GP_HALF_PI));
+    let mut i: u32 = 0;
+    while (i as i64) < (count as i64) {
+        let rec = records[i as usize];
+        let kind = rd32(c, rec.wrapping_add(EMITTER_KIND)) as i32;
+        match kind {
+            0 => {
+                process_sphere(c, self_, listener, source, i, index, rec, base)?;
             }
-        }
-        if count <= 0 {
-            return Ok(());
-        }
-        let half_pi = rf(c, (c.g[GP][0] as u32).wrapping_sub(GP_HALF_PI));
-        let mut i: u32 = 0;
-        while (i as i64) < (count as i64) {
-            let rec = records[i as usize];
-            let kind = rd32(c, rec.wrapping_add(EMITTER_KIND)) as i32;
-            match kind {
-                0 => {
-                    process_sphere(c, self_, listener, source, i, index, rec, base, scratch)?;
-                }
-                1 => {
-                    process_ellipsoid(c, self_, listener, source, i, index, rec, base, scratch)?;
-                }
-                2 => {
-                    process_cone(
-                        c, self_, listener, source, i, index, rec, base, scratch, half_pi,
-                    )?;
-                }
-                3 => {
-                    process_zone(c, self_, listener, source, i, index, rec, base, scratch)?;
-                }
-                _ => {}
+            1 => {
+                process_ellipsoid(c, self_, listener, source, i, index, rec, base)?;
             }
-            i = i.wrapping_add(1);
+            2 => {
+                process_cone(c, self_, listener, source, i, index, rec, base, half_pi)?;
+            }
+            3 => {
+                process_zone(c, self_, listener, source, i, index, rec, base)?;
+            }
+            _ => {}
         }
-        Ok(())
-    })
+        i = i.wrapping_add(1);
+    }
+    Ok(())
 }
 
 /// The listener position behind `pos`. The only caller, `GameModule_Update`'s
@@ -542,44 +496,28 @@ pub fn world_sound_refresh_nearby_emitters(c: &mut Cpu, list: u32, pos: u32) -> 
 /// `cWorldSound_RefreshNearbyEmitters` with the listener position (e.g. `GameCamera.eye`) as a
 /// value.
 pub fn world_sound_refresh_nearby_emitters_at(c: &mut Cpu, list: u32, pos: [u32; 4]) -> R<()> {
-    with_stack(c, 0x40, |c, base| -> R<()> {
-        let flag = FpuF32(c.read_object::<WorldSoundList, _>(list, |l| l.pos[3]));
-        if !flag.eq_s(FpuF32::ZERO) {
-            // The vector math works on a stack copy whose address can fall on the list's
-            // own remembered position; that field is lent to it for the block.
-            let moved = c.peek_at(&[list.wrapping_add(0x110)], |c| {
-                refresh_moved(c, list, pos, base)
-            })?;
-            if !moved {
-                return Ok(());
-            }
-        }
-        refresh_query(c, list, pos)
-    })
+    let flag = FpuF32(c.read_object::<WorldSoundList, _>(list, |l| l.pos[3]));
+    if !flag.eq_s(FpuF32::ZERO) && !refresh_moved(c, list, pos) {
+        return Ok(());
+    }
+    refresh_query(c, list, pos)
 }
 
-/// Whether the listener moved more than 10 units since the last build (the stack-copy
-/// vector math of the old body).
-fn refresh_moved(c: &mut Cpu, list: u32, pos: [u32; 4], base: u32) -> R<bool> {
+/// Whether the listener moved more than 10 units since the last build (the old body's VU0
+/// vector math: `pos - near` in `vf5`, through `v0` into `vf3`, then its length).
+fn refresh_moved(c: &mut Cpu, list: u32, pos: [u32; 4]) -> bool {
     c.sync_object(list);
-    for (i, w) in pos.iter().enumerate() {
-        wr32(c, base.wrapping_add(0x10 + 4 * i as u32), *w);
-    }
-    c.lqc2(3, base + 0x10);
+    c.vu0().set_vf(3, pos);
     let near = c.read_object::<WorldSoundList, _>(list, |l| l.pos);
-    for (i, w) in near.iter().enumerate() {
-        wr32(c, base.wrapping_add(0x20 + 4 * i as u32), *w);
-    }
-    c.lqc2(4, base + 0x20);
+    c.vu0().set_vf(4, near);
     c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-    c.sqc2(5, base + 0x10);
-    c.lq(V0, base + 0x10);
-    c.sq(V0, base);
-    c.lqc2(3, base);
+    let delta = c.vu0().vf(5);
+    set_v0_quad(c, delta);
+    c.vu0().set_vf(3, delta);
     vlen_vf3(c, V1);
     c.mtc1(V1, 0);
     let ten = FpuF32(TEN_F32);
-    Ok(ten.lt(FpuF32(c.f[0])))
+    ten.lt(FpuF32(c.f[0]))
 }
 
 /// Fill the list again: the emitters of the cells that hold `pos`.
@@ -717,6 +655,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::sound_state::adopt_stale;
+    use ssx3_ee_rt::cpu::sx;
 
     const GATE: u32 = DATA + 0x2600;
     const MAGIC: u32 = 0x5e20_0051;

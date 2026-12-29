@@ -20,6 +20,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A2, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_render::text_draw::{measure_bytes_value, measure_text_value};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -879,24 +880,6 @@ fn store64(c: &mut Cpu, address: u32, value: u64) {
     }
 }
 
-/// A byte buffer that only register-level callees fill or read (an out rectangle, a copied
-/// string, a vector handed by pointer): `size` bytes below the caller's stack, lowered for the
-/// duration of `body` so the callees' own frames stay below it.
-fn with_buffer<R>(
-    c: &mut Cpu,
-    size: u32,
-    body: impl FnOnce(&mut Cpu, u32) -> Result<R, Unwound>,
-) -> Result<R, Unwound> {
-    let stack = c.g[ssx3_ee_rt::cpu::reg::SP][0];
-    let buffer = (stack as u32).wrapping_sub(size) & !15;
-    c.g[ssx3_ee_rt::cpu::reg::SP][0] = sx(buffer);
-    let result = body(c, buffer);
-    if result.is_ok() {
-        c.g[ssx3_ee_rt::cpu::reg::SP][0] = stack;
-    }
-    result
-}
-
 /// `lwc1`: the float word at `address`.
 fn float_at(c: &mut Cpu, address: u32) -> FpuF32 {
     FpuF32(c.lw(address) as u32)
@@ -1218,7 +1201,7 @@ pub fn keyboard_popup_update_cursor(c: &mut Cpu, this: u64) -> Flow {
     }
     let cursor_widget = find_widget(c, this, NAME_CURSOR)?;
     // The position record is filled here and lent to the widget's setter, a virtual slot.
-    with_buffer(c, 0x10, |c, base| {
+    lend(c, 0x10, |c, base| {
         for (i, word) in position.iter().enumerate() {
             c.sw(base.wrapping_add(4 * i as u32), *word as u64);
         }
@@ -1563,7 +1546,7 @@ fn with_c_string<R>(
     body: impl FnOnce(&mut Cpu, u32) -> Result<R, Unwound>,
 ) -> Result<R, Unwound> {
     let size = ((bytes.len() as u32 + 1) + 15) & !15;
-    with_buffer(c, size, |c, buffer| {
+    lend(c, size, |c, buffer| {
         for (i, byte) in bytes.iter().enumerate() {
             c.sb(buffer.wrapping_add(i as u32), u64::from(*byte));
         }
@@ -1575,7 +1558,7 @@ fn with_c_string<R>(
 /// Tint `widget` (`UIObject` slot 0x58: `SetColor(const float[4])`) with `{first, 0, 0, 0}`; the
 /// colour record is a buffer the register-level callee reads.
 fn tint_widget(c: &mut Cpu, widget: u64, first: u32) -> Flow {
-    with_buffer(c, 0x10, |c, record| {
+    lend(c, 0x10, |c, record| -> Flow {
         c.sw(record, first as u64);
         c.sw(record.wrapping_add(4), 0);
         c.sw(record.wrapping_add(8), 0);
@@ -1919,7 +1902,7 @@ pub fn keyboard_popup_append_quick_message(c: &mut Cpu, this: u64, key: u64) -> 
     let room = if (room as i64) < 0 { 0 } else { room as usize };
     bytes.truncate(room);
     bytes.push(0);
-    with_buffer(c, (bytes.len() as u32).max(0x40), |c, base| {
+    lend(c, (bytes.len() as u32).max(0x40), |c, base| {
         for (i, byte) in bytes.iter().enumerate() {
             c.sb(base.wrapping_add(i as u32), u64::from(*byte));
         }

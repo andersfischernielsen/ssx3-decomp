@@ -20,8 +20,8 @@
 //! and stored in the old order, so overlapping objects give the same result.
 //!
 //! Not reproduced on purpose: cycle charges, the event check at the loops' back edges, stack
-//! frames (the two velocity scalers keep their 0x60-byte frame, for the buffer `applyBoost`
-//! gets), saved registers and the callee-saved `f20`, the VU0 registers and the FPU condition
+//! frames (the two velocity scalers lend `applyBoost` the quad it reads, `scratch::lend`), saved
+//! registers and the callee-saved `f20`, the VU0 registers and the FPU condition
 //! bit, `v0` of the void functions, and the stale argument registers the old bodies leave for
 //! callees that take fewer arguments (the constructors' `a3`, the `a1` of the getter and
 //! `isComputer` calls, the kill script's `a1`, the base saver's `a3`): the callees read none of
@@ -78,6 +78,7 @@ use ssx3_game_base::obj_node::{
     AnimObjectPart, is_typed_node, node_flags, node_instance, node_type, read_anim_node,
     read_anim_object, set_node_flags, with_anim_node, with_anim_object,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -303,17 +304,6 @@ fn ticks_per_second(c: &mut Cpu, rate: u32) -> FpuF32 {
     FpuF32::from_i32(rd32(c, at(rate, RATE_PER_SECOND)) as i32)
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// reads, at the offset the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Call the guest function at `f` with the whole 64-bit registers `a0`..`a3`; its whole `v0`.
 fn call64(c: &mut Cpu, f: u32, args: [u64; 4]) -> R<u64> {
     for (reg, v) in [A0, A1, A2, A3].into_iter().zip(args) {
@@ -433,18 +423,19 @@ pub fn boost_update(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 /// The velocity of `obj`, scaled by one plus the float at `this + factor_at` and by the
-/// seconds per tick, applied back through a buffer of the frame (`Boost_v48`,
+/// seconds per tick, applied back through a quad lent to `applyBoost` (`Boost_v48`,
 /// `BoostModifier_v08`: `applyDrag`).
 fn scale_velocity(c: &mut Cpu, this: u32, obj: u64, factor_at: u32) -> R<()> {
-    framed(c, 0x60, |c, buf| {
-        let velocity = vcall(c, obj as u32, 0, BEING_GET_VELOCITY, [0; 3])? as u32;
-        let gain = rdf(c, at(this, factor_at)) + FpuF32::ONE;
-        // The velocity lies in the rider; `lqc2` drops the pointer's low four bits.
-        let velocity = c.peek_at(&[velocity & !0xf], |c| rdq(c, velocity));
-        let scaled = scale(velocity, VuF32(gain.0));
-        call64(c, WORLD_GET_SECONDS_PER_TICK, [0; 4])?;
-        let per_tick = VuF32(c.f[0]);
-        wrq(c, buf, scale(scaled, per_tick));
+    let velocity = vcall(c, obj as u32, 0, BEING_GET_VELOCITY, [0; 3])? as u32;
+    let gain = rdf(c, at(this, factor_at)) + FpuF32::ONE;
+    // The velocity lies in the rider; `lqc2` drops the pointer's low four bits.
+    let velocity = c.peek_at(&[velocity & !0xf], |c| rdq(c, velocity));
+    let scaled = scale(velocity, VuF32(gain.0));
+    call64(c, WORLD_GET_SECONDS_PER_TICK, [0; 4])?;
+    let per_tick = VuF32(c.f[0]);
+    let push = scale(scaled, per_tick);
+    lend(c, 0x10, |c, buf| {
+        wrq(c, buf, push);
         vcall(c, obj as u32, 0, BEING_APPLY_BOOST, [sx(buf), 0, 0])?;
         Ok(())
     })

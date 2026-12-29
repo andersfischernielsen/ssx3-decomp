@@ -16,10 +16,11 @@ use crate::abi::{arg64, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_10::finish_checksum;
-use crate::tagsunk_2::{call_through, call_wide, request_frame};
+use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -531,24 +532,24 @@ pub fn slogin_verify_icon_checksum(c: &mut Cpu, icon: u64) -> R<u64> {
     const ICON_CHECKSUM: u32 = 0x0836_c71d;
     const WRONG_ICON: u64 = 0x15;
     const CHECKSUM_FAILED: u64 = 0x18;
-    request_frame(c, FRAME, |c, sp| {
-        let iface = call_wide(c, CRC32_GET_INTERFACE, [])? as u32;
-        let reset = c.lw(iface.wrapping_add(RESET));
-        if call_through(c, reset, [])? != 0 {
-            return Ok(CHECKSUM_FAILED);
-        }
-        let update = c.lw(iface.wrapping_add(UPDATE));
-        if call_through(c, update, [icon, ICON_BYTES])? != 0 {
-            return Ok(CHECKSUM_FAILED);
-        }
-        let finish = c.lw(iface.wrapping_add(FINISH));
-        let Ok(digest) = finish_checksum(c, finish, sp)? else {
-            return Ok(CHECKSUM_FAILED);
-        };
-        let checksum = rd32(c, digest.wrapping_add(4));
-        let same = rd32(c, checksum) == ICON_CHECKSUM;
-        Ok(if same { 0 } else { WRONG_ICON })
-    })
+    let iface = call_wide(c, CRC32_GET_INTERFACE, [])? as u32;
+    let reset = c.lw(iface.wrapping_add(RESET));
+    if call_through(c, reset, [])? != 0 {
+        return Ok(CHECKSUM_FAILED);
+    }
+    let update = c.lw(iface.wrapping_add(UPDATE));
+    if call_through(c, update, [icon, ICON_BYTES])? != 0 {
+        return Ok(CHECKSUM_FAILED);
+    }
+    let finish = c.lw(iface.wrapping_add(FINISH));
+    // A `finish` other than the game's own fills the digest address into a lent word (at the old
+    // frame's address).
+    let Ok(digest) = lend(c, FRAME, |c, sp| finish_checksum(c, finish, sp))? else {
+        return Ok(CHECKSUM_FAILED);
+    };
+    let checksum = rd32(c, digest.wrapping_add(4));
+    let same = rd32(c, checksum) == ICON_CHECKSUM;
+    Ok(if same { 0 } else { WRONG_ICON })
 }
 
 /// `int SLogin_Create(const void* icon, const char* account_and_password)` (0x3f7f48): copy the

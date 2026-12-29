@@ -13,15 +13,8 @@
 //! Floats: the power curves use [`FpuF32`] in the old instruction order (`mov.s` copies the bits,
 //! `mul.s` goes through the PS2 float helper). No other function does FPU arithmetic.
 //!
-//! Held out of `TYPED` under Rule 4 (the old register-level body stays in `ssx3-game`):
-//! - `f_003A39DC` (`store_f1_tail_003a39e0`, 0x003a39dc): a four-byte jump-table handler of the
-//!   `UIVector` copy dispatcher (`cUIVector::setChannelDataKCP`, table `0x0049_4140`). It stores
-//!   `f1` at `t0+0x64` and tail-jumps into the loop tail `0x003a_39e0`; when `t2 + 1 < a1` the
-//!   loop tail jumps to the loop head `0x003a_3820` inside the held dispatcher
-//!   `UIVector_SetAnimParams` (`0x003a_3808`). Exact frontier: the continuation `0x003a_39e0`,
-//!   the loop head `0x003a_3820`, the handler table `0x0049_4140` and the fragment's register
-//!   contract (`a1` count, `a2` pointer, `t2` index, `t0` object, `f1`). It cannot be installed
-//!   as a complete typed function without that dispatcher, so its old body stays installed.
+//! `f_003A39DC` (0x003a39dc) is a jump-table fragment of the `UIVector` copy dispatcher, which
+//! is installed typed: the fragment is unreachable and its entry halts (`docs/porting/fragments.tsv`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the stack
 //! word the throw tails write below `sp`, stale argument registers for callees that ignore them,

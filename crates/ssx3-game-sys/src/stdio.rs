@@ -36,6 +36,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -227,15 +228,17 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-/// Run `f` with `size` bytes of guest stack (`sp` is restored): the memory a callee is given
-/// pointers into. `f` gets the base of the block.
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    c.g[SP][0] = sx((saved as u32).wrapping_sub(size));
-    let base = c.g[SP][0] as u32;
-    let r = f(c, base);
-    c.g[SP][0] = saved;
-    r
+/// Guest memory lent to `_fstat_r` for a `struct stat` (the stub writes up to `+0x50`; this is
+/// the old `__smakebuf` frame, never less than the record).
+const STAT_LEND: u32 = 0x90;
+
+/// `_fstat_r(reent, fd, &st)` on a lent `struct stat`: its result, the mode word (`+4`) and the
+/// size (`+0x10`), read right after the call.
+fn fstat_lent(c: &mut Cpu, reent: u32, fd: u32) -> R<(u32, u32, u64)> {
+    lend(c, STAT_LEND, |c, st| {
+        let r = gcall(c, FSTAT_R, [reent, fd, st])?;
+        Ok((r, lw(c, st + 4), c.ld(st + 0x10)))
+    })
 }
 
 /// Nothing can continue: halt with `what`.
@@ -639,7 +642,7 @@ pub fn write_r(c: &mut Cpu, reent: u32, fd: u32, buf: u32, n: u32) -> R<u32> {
 /// resolve the mode with `__sflags`, take a free `FILE` from `__sfp`, open it with `_open_r`
 /// (0 back on failure, after marking the `FILE` free again) and seek to the end for append.
 pub fn fopen_r(c: &mut Cpu, reent: u32, file: u32, mode: u32) -> R<u32> {
-    with_frame(c, 0x10, |c, oflags| {
+    lend(c, 0x10, |c, oflags| {
         let sflags = gcall(c, SFLAGS, [reent, mode, oflags])?;
         if sflags == 0 {
             return Ok(0);
@@ -699,7 +702,9 @@ pub fn fwalk(c: &mut Cpu, reent: u32, f: u32) -> R<u32> {
 /// varargs (`a2`, `a3`, `t0`..`t3` as 8-byte slots, `f12`, `f14`, `f16`, `f18` in the four words
 /// before them) into a guest va_list and call `_vfprintf_r` on the reent's stdout.
 pub fn printf_r(c: &mut Cpu, reent: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]) -> R<u32> {
-    with_frame(c, 0x40, |c, spill| {
+    lend(c, 0x40, |c, spill| {
+        // The old frame's size and offsets: the va list runs on into the caller's stack
+        // arguments at the old `sp`.
         for (i, v) in va.iter().enumerate() {
             c.sd(spill + 0x10 + 8 * i as u32, *v);
         }
@@ -865,7 +870,7 @@ fn fetch(c: &mut Cpu, ap: &mut u32, flags: u32, signed: bool) -> u64 {
 /// integer-only printf of this build. Returns the number of characters produced (a count that
 /// keeps growing when a string stream is full).
 pub fn vfiprintf_r(c: &mut Cpu, fp: u32, fmt: u32, ap: u32) -> R<u32> {
-    with_frame(c, FRAME, |c, base| vfiprintf_body(c, base, fp, fmt, ap))
+    lend(c, FRAME, |c, base| vfiprintf_body(c, base, fp, fmt, ap))
 }
 
 fn vfiprintf_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) -> R<u32> {
@@ -1325,7 +1330,9 @@ pub fn vsnprintf(c: &mut Cpu, buf: u32, n: u32, fmt: u32, ap: u32) -> u32 {
 /// and `vfprintf` formats into it. `va` are `a1`, `a2`, `a3`, `t0`..`t3` (the old body's
 /// 8-byte slots from `sp+0x58`), `fregs` `f12`..`f18` in the four words before them.
 pub fn printf(c: &mut Cpu, fmt: u32, va: [u64; 7], fregs: [u32; 4]) -> R<u32> {
-    with_frame(c, 0x90, |c, f| {
+    lend(c, 0x90, |c, f| {
+        // The old frame's size and offsets: the va list runs on into the caller's stack
+        // arguments at the old `sp`.
         for (i, v) in va.iter().enumerate() {
             c.sd(f + 0x58 + 8 * i as u32, *v);
         }
@@ -1344,7 +1351,9 @@ pub fn printf(c: &mut Cpu, fmt: u32, va: [u64; 7], fregs: [u32; 4]) -> R<u32> {
 /// `str` (read function `eofread`, length measured by `strlen`) handed to `__svfscanf`. `va`
 /// are `a2`, `a3`, `t0`..`t3`, `fregs` `f12`..`f18`.
 pub fn sscanf(c: &mut Cpu, s: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]) -> R<u32> {
-    with_frame(c, 0xf0, |c, f| {
+    lend(c, 0xf0, |c, f| {
+        // The old frame's size and offsets: the va list runs on into the caller's stack
+        // arguments at the old `sp`.
         for (i, v) in va.iter().enumerate() {
             c.sd(f + 0xc0 + 8 * i as u32, *v);
         }
@@ -1501,8 +1510,9 @@ pub fn vfprintf_insert_thousands_sep(
         return Err(stuck(c, "InsertThousandsSep: end before start"));
     }
     let n = end - start;
+    // The digits are built in guest memory lent to `memcpy` (`n + 10` bytes at most).
     let alloc = n.wrapping_add(0x19) >> 4 << 4;
-    with_frame(c, 0x80 + alloc, |c, buf| {
+    lend(c, alloc, |c, buf| {
         // The scan: 0 plain digits, 1 a '.' seen, 2 an exponent; `point` is the '.' (or `end`).
         let mut state = 0u32;
         let mut point = end;
@@ -1864,36 +1874,31 @@ fn sccl_with(c: &mut Cpu, fmt: u32, put: &mut dyn FnMut(&mut Cpu, i32, u32)) -> 
 /// (`__SNBF`); an unbuffered one is left as it is, others also get `__SNPT` (0x800), or
 /// `__SOPT` (0x400) with a block size of 0x400 for a regular file with the `__sseek` cookie.
 pub fn smakebuf(c: &mut Cpu, fp: u32) -> R<()> {
-    with_frame(c, 0x90, |c, st| {
-        let one = fp + 0x43;
-        if lhu(c, fp + FP_FLAGS) & 0x2 != 0 {
-            sw(c, fp + FP_BF_SIZE, 1);
-            sw(c, fp + FP_BF_BASE, one);
-            sw(c, fp + FP_P, one);
-            return Ok(());
-        }
-        let mut extra = 0x800;
-        let fd = lh(c, fp + FP_FILE) as i32;
-        if fd >= 0 {
-            let reent = lw(c, fp + FP_DATA);
-            let r = gcall(c, FSTAT_R, [reent, fd as u32, st])?;
-            if (r as i32) >= 0 {
-                let mode = lw(c, st + 4);
-                if mode & 0xf000 == 0x8000 && lw(c, fp + FP_SEEK) == SSEEK {
-                    sw(c, fp + FP_BLKSIZE, 0x400);
-                    extra = 0x400;
-                }
-            }
-        }
-        let flags = lhu(c, fp + FP_FLAGS);
-        sh(c, fp + FP_FLAGS, flags | extra);
-        let flags = lhu(c, fp + FP_FLAGS);
-        sw(c, fp + FP_BF_BASE, one);
+    let one = fp + 0x43;
+    if lhu(c, fp + FP_FLAGS) & 0x2 != 0 {
         sw(c, fp + FP_BF_SIZE, 1);
-        sh(c, fp + FP_FLAGS, flags | 0x2);
+        sw(c, fp + FP_BF_BASE, one);
         sw(c, fp + FP_P, one);
-        Ok(())
-    })
+        return Ok(());
+    }
+    let mut extra = 0x800;
+    let fd = lh(c, fp + FP_FILE) as i32;
+    if fd >= 0 {
+        let reent = lw(c, fp + FP_DATA);
+        let (r, mode, _) = fstat_lent(c, reent, fd as u32)?;
+        if (r as i32) >= 0 && mode & 0xf000 == 0x8000 && lw(c, fp + FP_SEEK) == SSEEK {
+            sw(c, fp + FP_BLKSIZE, 0x400);
+            extra = 0x400;
+        }
+    }
+    let flags = lhu(c, fp + FP_FLAGS);
+    sh(c, fp + FP_FLAGS, flags | extra);
+    let flags = lhu(c, fp + FP_FLAGS);
+    sw(c, fp + FP_BF_BASE, one);
+    sw(c, fp + FP_BF_SIZE, 1);
+    sh(c, fp + FP_FLAGS, flags | 0x2);
+    sw(c, fp + FP_P, one);
+    Ok(())
 }
 
 /// `int __srefill(FILE *fp)` (0x417648): 0 with the buffer refilled (or the pushed-back bytes
@@ -1988,10 +1993,10 @@ struct Seek {
 /// `int fseek(FILE *fp, long offset, int whence)` (0x417008): -1 with `errno` (29 without a
 /// seek method, 22 for a bad whence) or 0.
 pub fn fseek(c: &mut Cpu, fp: u32, offset: u32, whence: u32) -> R<u32> {
-    with_frame(c, 0x100, |c, st| fseek_body(c, st, fp, offset, whence))
+    fseek_body(c, fp, offset, whence)
 }
 
-fn fseek_body(c: &mut Cpu, st: u32, fp: u32, offset: u32, whence: u32) -> R<u32> {
+fn fseek_body(c: &mut Cpu, fp: u32, offset: u32, whence: u32) -> R<u32> {
     if lw(c, fp + FP_DATA) == 0 {
         let r = lw(c, REENT_PTR);
         sw(c, fp + FP_DATA, r);
@@ -2057,7 +2062,7 @@ fn fseek_body(c: &mut Cpu, st: u32, fp: u32, offset: u32, whence: u32) -> R<u32>
         sw(c, reent, 0x16);
         return Ok(u32::MAX);
     }
-    fseek_positioned(c, st, &k)
+    fseek_positioned(c, &k)
 }
 
 /// A seek the buffer cannot satisfy or a stream that cannot be optimised: flush, then seek to
@@ -2079,7 +2084,7 @@ fn fseek_flushed(c: &mut Cpu, k: &Seek) -> R<u32> {
     Ok(0)
 }
 
-fn fseek_positioned(c: &mut Cpu, st: u32, k: &Seek) -> R<u32> {
+fn fseek_positioned(c: &mut Cpu, k: &Seek) -> R<u32> {
     let fp = k.fp;
     if lw(c, fp + FP_BF_BASE) == 0 {
         gcall(c, SMAKEBUF, [fp])?;
@@ -2094,8 +2099,8 @@ fn fseek_positioned(c: &mut Cpu, st: u32, k: &Seek) -> R<u32> {
         if k.seek == SSEEK {
             let fd = lh(c, fp + FP_FILE) as i32;
             if fd >= 0 {
-                let r = gcall(c, FSTAT_R, [k.reent, fd as u32, st])?;
-                if r == 0 && lw(c, st + 4) & 0xf000 == 0x8000 {
+                let (r, mode, _) = fstat_lent(c, k.reent, fd as u32)?;
+                if r == 0 && mode & 0xf000 == 0x8000 {
                     sw(c, fp + FP_BLKSIZE, 0x400);
                     let f = lhu(c, fp + FP_FLAGS);
                     sh(c, fp + FP_FLAGS, f | 0x400);
@@ -2113,8 +2118,7 @@ fn fseek_positioned(c: &mut Cpu, st: u32, k: &Seek) -> R<u32> {
         k.offset
     } else {
         let fd = lh(c, fp + FP_FILE);
-        let r = gcall(c, FSTAT_R, [k.reent, fd, st])?;
-        let size = c.ld(st + 0x10);
+        let (r, _, size) = fstat_lent(c, k.reent, fd)?;
         if r != 0 {
             return fseek_flushed(c, k);
         }
@@ -2743,7 +2747,7 @@ fn float_conversion(
 /// newlib's printf engine with floats. As [`vfiprintf_r`] (`ap` is a block of 8-byte slots), and
 /// the reent argument is unused (the multibyte decoder takes `_impure_ptr`).
 pub fn vfprintf_r(c: &mut Cpu, fp: u32, fmt: u32, ap: u32) -> R<u32> {
-    with_frame(c, FRAME, |c, base| vfprintf_r_body(c, base, fp, fmt, ap))
+    lend(c, FRAME, |c, base| vfprintf_r_body(c, base, fp, fmt, ap))
 }
 
 fn vfprintf_r_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) -> R<u32> {

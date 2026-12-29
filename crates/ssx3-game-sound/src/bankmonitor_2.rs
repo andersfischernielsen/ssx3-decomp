@@ -604,10 +604,8 @@ pub fn song_instance_pick_random_loop(c: &mut Cpu, this: u32) -> R<u32> {
 /// `int SongInstance_GetRequestStatus(SongInstance* s, sRequestStatus* out)` (0x002b25c8): what
 /// the driver knows about the request the song's stream plays.
 pub fn song_instance_get_request_status(c: &mut Cpu, this: u64, out: u32) -> R<u64> {
-    guest_call::with_stack(c, 0x30, |c| {
-        let request = playing_request(c, this)?;
-        guest_call::call_words(c, SNDSTRM_GET_REQUEST_STATUS, &[sx(request), sx(out)])
-    })
+    let request = playing_request(c, this)?;
+    guest_call::call_words(c, SNDSTRM_GET_REQUEST_STATUS, &[sx(request), sx(out)])
 }
 
 /// [`song_instance_get_request_status`] for typed callers.
@@ -626,13 +624,11 @@ fn playing_request(c: &mut Cpu, this: u64) -> R<u32> {
 /// `float SongInstance_GetPositionMs(SongInstance* self)` (0x002b2600): how far the song's
 /// request is while it plays, else 0.
 pub fn song_instance_get_position_ms(c: &mut Cpu, this: u64) -> R<FpuF32> {
-    guest_call::with_stack(c, 0x20, |c| {
-        let request = song_request_status(c, this)?;
-        Ok(if request.state == REQUEST_PLAYING {
-            FpuF32::from_i32(request.position_ms as i32)
-        } else {
-            FpuF32::ZERO
-        })
+    let request = song_request_status(c, this)?;
+    Ok(if request.state == REQUEST_PLAYING {
+        FpuF32::from_i32(request.position_ms as i32)
+    } else {
+        FpuF32::ZERO
     })
 }
 

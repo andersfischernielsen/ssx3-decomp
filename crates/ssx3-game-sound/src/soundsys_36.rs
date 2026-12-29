@@ -32,6 +32,7 @@ use ssx3_game_base::audio::{
     read_ps2_sound_manager, with_audio, with_ps2_sound_manager,
 };
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
@@ -323,18 +324,6 @@ fn call_8(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with the old frame of `size` bytes below `sp`; restore `sp` on success.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- SSXAudioSystem_PASay20C4. -----------------------------------------------------------------
 
 /// `int SSXAudioSystem_PASay20C4(SSXAudioSystem* self, rider, a2, a3)` (0x002a34d0): the PA
@@ -472,7 +461,9 @@ pub fn ssx_audio_system_section_speech_timer_callback(c: &mut Cpu, this: u32) ->
 /// block, clear the MIDI singleton, shut down SNDMIDI, run the base destructor, and per flag
 /// bit 1 destroy the bank manager and sound-manager reference, per bit 0 delete `self`.
 pub fn midi_banks_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_stack(c, 0x90, |c, frame| {
+    // The `flags == 0` vtable copies live in this frame and their addresses stay in the
+    // objects' vtable words: the whole old frame is lent, at its old size and offsets.
+    scratch::lend(c, 0x90, |c, frame| -> R<()> {
         wr32(c, this.wrapping_add(MB_BANKSYS_VT), VT_BANKSYS);
         let owner = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
         let sub = vbase(c, owner.wrapping_add(MB_OWNER_MONITOR));

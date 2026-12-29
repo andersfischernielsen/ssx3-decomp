@@ -3,26 +3,26 @@
 //! update/updateSpaceNode/save helpers.
 //!
 //! `FlexBridge_Render` (0x00347b80) and `FlexBridge_BuildMesh` (0x003466a0) are typed here too.
-//! Both lend a `with_frame` buffer (sized as the old frame) to virtual render-context slots
-//! whose targets are not known statically: `Render` lends the 0x40-byte `sPair` that slot 43
-//! (`vt+0x158`/`0x15c`) writes through its hidden `a0` pointer to the cull slot 93
-//! (`vt+0x2e8`/`0x2ec`) in `a3`; `BuildMesh` lends the `pos[4]`/`uvs[4]`/`cols[4]` arrays that
-//! `world->GetMeshQuad` (slot 97, `world+0x308`/`0x30c`) fills at `frame+0`/`0x30`/`0x50`, reads
-//! them back as Rust values to interpolate the grid, and passes `pos` on to the grid mesh's
-//! vertex-fill slot 6. The old-box snapshot at `frame+0x90` is typed-filled and lent to the
-//! single `SpatialHash_Update` call. The per-segment loops and the busy-work of the old body
-//! (pipeline-delay loops, event delivery on the back edges) are not reproduced.
+//! Both lend guest memory (`scratch::lend`) to virtual render-context slots whose targets are not
+//! known statically: `Render` lends the 0x40-byte `sPair` that slot 43 (`vt+0x158`/`0x15c`) writes
+//! through its hidden `a0` pointer to the cull slot 93 (`vt+0x2e8`/`0x2ec`) in `a3`; `BuildMesh`
+//! lends the `pos[4]`/`uvs[4]`/`cols[4]` arrays that `world->GetMeshQuad` (slot 97,
+//! `world+0x308`/`0x30c`) fills at `+0`/`0x30`/`0x50`, reads them back once as Rust values to
+//! interpolate the grid, and passes `pos` on to the grid mesh's vertex-fill slot 6. The old-box
+//! snapshot is typed-filled and lent to the single `SpatialHash_Update` call. The per-segment loops
+//! and the busy-work of the old body (pipeline-delay loops, event delivery on the back edges) are
+//! not reproduced.
 //!
 //! The installed bodies keep guest layouts where other register-level code reads them, compute
 //! vector arithmetic with [`VuF32`] in the original VU0 operation order, and call code that is
 //! still register-level by address through whole 64-bit lanes (`call_full`). `FlexRail_Save`
 //! and `FlexBridge_Save` reload the stream v-table after each callee that can replace it;
 //! `FlexRail_Update` reloads the node v-table between its two virtual calls.
-//! `FlexRail_UpdateSpaceNode`'s old-box snapshot is a typed-filled 0x20-byte stack buffer lent to
-//! the single `SpatialHash_Insert` call (accepted bridge).
+//! `FlexRail_UpdateSpaceNode`'s old-box snapshot is a Rust value lent (0x20 bytes) to the single
+//! `SpatialHash_Insert` call.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (except the
-//! accepted snapshot), VU0/FPR register leftovers, event delivery in the midpoint loop (the
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, VU0/FPR
+//! register leftovers, event delivery in the midpoint loop (the
 //! 60 Hz fixtures never make an event due), and stale argument registers for callees that ignore
 //! them. Kernel services: none.
 
@@ -32,6 +32,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 
 type R<T> = Result<T, Unwound>;
@@ -192,29 +193,19 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
+/// The end quads `GetMeshQuad` fills: `pos[4]` (3 floats each) at `+0`, `uvs[4]` (2 floats) at
+/// `+0x30`, `cols[4]` (a, r, g, b) at `+0x50`.
+const QUAD_BYTES: u32 = 0x90;
 
 // --- FlexBridge_Render (0x347b80). -------------------------------------------------------------
 
 /// `void FlexBridge_Render(FlexBridge* self)` (0x347b80): draw the bridge's model unless its
-/// resources are not streamed in or the view cull rejects its box (`self + 0x90`/`+0xa0`). The
-/// cull slot gets the view matrix the view slot wrote into a 0x40-byte buffer (a `with_frame`
-/// buffer sized as the old 0xb0-byte frame, lent to the two calls); a culled node returns when
-/// the cull answers exactly 1. Otherwise a draw-state record (mode 5) is pushed on the
-/// graphics manager's stack, the node's own handler (`self + 0x78`) draws the model with the
-/// node's matrix (node slot 24), or the render context's draw-model slot does when it has none,
-/// and the record is popped.
+/// resources are not streamed in or the view cull rejects its box (`self + 0x90`/`+0xa0`). The cull
+/// slot gets the view matrix the view slot wrote into a lent 0x40-byte buffer; a culled node
+/// returns when the cull answers exactly 1. Otherwise a draw-state record (mode 5) is pushed on the
+/// graphics manager's stack, the node's own handler (`self + 0x78`) draws the model with the node's
+/// matrix (node slot 24), or the render context's draw-model slot does when it has none, and the
+/// record is popped.
 pub fn flex_bridge_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
@@ -230,7 +221,7 @@ pub fn flex_bridge_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let cull_delta = c.lh(world.wrapping_add(WORLD_CULL)) as u32;
     let view_delta = c.lh(world.wrapping_add(WORLD_VIEW)) as u32;
     let view_fn = rd32(c, world.wrapping_add(WORLD_VIEW + 4));
-    let culled = with_frame(c, 0xb0, |c, view| {
+    let culled = lend(c, 0x40, |c, view| -> R<bool> {
         call_full(
             c,
             view_fn,
@@ -337,10 +328,6 @@ fn lerp(a: FpuF32, b: FpuF32, t: FpuF32, inv: FpuF32) -> FpuF32 {
     a + ((b - a) * t) * inv
 }
 
-fn fpu(c: &mut Cpu, at: u32) -> FpuF32 {
-    FpuF32(c.bus.read32(at))
-}
-
 fn vec_of(x: FpuF32, y: FpuF32, z: FpuF32, w: u32) -> Vec4 {
     Vec4 {
         x: VuF32(x.0),
@@ -354,11 +341,11 @@ fn vec_of(x: FpuF32, y: FpuF32, z: FpuF32, w: u32) -> Vec4 {
 /// `n = self->count` spring nodes: `2n` vertices in two rows and `2(n - 1)` triangles. The grid
 /// mesh (world slot 76) and the point, normal and index buffers are allocated; the two end
 /// quads of the instance (`GetMeshQuad`, world slot 97, filling `pos[4]`, `uvs[4]` and `cols[4]`
-/// in a lent 0x1b0-byte frame at `+0`/`+0x30`/`+0x50`) are interpolated with `t = i / (n - 1)`
+/// in a lent 0x90-byte block at `+0`/`+0x30`/`+0x50`) are interpolated with `t = i / (n - 1)`
 /// into the points, uvs and colours of both rows; the mesh fills its vertices (mesh slot 6, with
 /// `pos` in `a1`); the temporary uv and colour buffers are freed; the box is the instance's box
 /// grown by 100 on every side, and the spatial hash is updated with the box and the unexpanded
-/// copy (typed-filled at `frame+0x90`); the indices are two triangles per quad.
+/// copy (typed-filled and lent); the indices are two triangles per quad.
 pub fn flex_bridge_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
@@ -366,36 +353,36 @@ pub fn flex_bridge_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
     let n = rd32(c, this.wrapping_add(NODE_COUNT));
     let ntris = n.wrapping_sub(1).wrapping_shl(1);
     let nverts = n.wrapping_shl(1);
-    with_frame(c, 0x1b0, |c, frame| {
-        let world = rd32(c, gfx.wrapping_add(GFX_WORLD));
-        let grid_delta = c.lh(world.wrapping_add(WORLD_GRID_MESH)) as u32;
-        let grid_fn = rd32(c, world.wrapping_add(WORLD_GRID_MESH + 4));
-        let mesh = call_full(
-            c,
-            grid_fn,
-            [
-                sx(gfx.wrapping_add(grid_delta)),
-                sx(n),
-                2,
-                ALLOC_PERSISTENT,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        c.sw(this.wrapping_add(NODE_MESH), mesh);
-        let pts0 = alloc(c, n.wrapping_shl(5), NAME_PTS0, ALLOC_PERSISTENT)?;
-        c.sw(this.wrapping_add(NODE_PTS), pts0 as u64);
-        let pts1 = alloc(c, nverts.wrapping_shl(4), NAME_PTS1, ALLOC_PERSISTENT)?;
-        c.sw(this.wrapping_add(NODE_NRM), pts1 as u64);
-        let idx = alloc(c, ntris.wrapping_mul(3), NAME_IDX, ALLOC_PERSISTENT)?;
-        c.sw(this.wrapping_add(NODE_IDX), idx as u64);
-        let uv = alloc(c, nverts.wrapping_shl(3), NAME_UV, ALLOC_TEMP)?;
-        let col = alloc(c, nverts.wrapping_shl(4), NAME_COL, ALLOC_TEMP)?;
+    let world = rd32(c, gfx.wrapping_add(GFX_WORLD));
+    let grid_delta = c.lh(world.wrapping_add(WORLD_GRID_MESH)) as u32;
+    let grid_fn = rd32(c, world.wrapping_add(WORLD_GRID_MESH + 4));
+    let mesh = call_full(
+        c,
+        grid_fn,
+        [
+            sx(gfx.wrapping_add(grid_delta)),
+            sx(n),
+            2,
+            ALLOC_PERSISTENT,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    c.sw(this.wrapping_add(NODE_MESH), mesh);
+    let pts0 = alloc(c, n.wrapping_shl(5), NAME_PTS0, ALLOC_PERSISTENT)?;
+    c.sw(this.wrapping_add(NODE_PTS), pts0 as u64);
+    let pts1 = alloc(c, nverts.wrapping_shl(4), NAME_PTS1, ALLOC_PERSISTENT)?;
+    c.sw(this.wrapping_add(NODE_NRM), pts1 as u64);
+    let idx = alloc(c, ntris.wrapping_mul(3), NAME_IDX, ALLOC_PERSISTENT)?;
+    c.sw(this.wrapping_add(NODE_IDX), idx as u64);
+    let uv = alloc(c, nverts.wrapping_shl(3), NAME_UV, ALLOC_TEMP)?;
+    let col = alloc(c, nverts.wrapping_shl(4), NAME_COL, ALLOC_TEMP)?;
 
-        // The end quads: `pos[4]` (3 floats each) at frame+0, `uvs[4]` (2 floats) at +0x30,
-        // `cols[4]` (a, r, g, b) at +0x50, filled by the render context.
+    lend(c, QUAD_BYTES, |c, frame| {
+        // The end quads, filled by the render context and read back once; `pos` is handed on
+        // to the mesh's vertex fill.
         let (pos, uvs, cols) = (frame, frame.wrapping_add(0x30), frame.wrapping_add(0x50));
         let world = rd32(c, gfx.wrapping_add(GFX_WORLD));
         let def = rd32(c, this.wrapping_add(NODE_DEF));
@@ -415,6 +402,9 @@ pub fn flex_bridge_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
                 0,
             ],
         )?;
+        let q: [u32; (QUAD_BYTES / 4) as usize] =
+            std::array::from_fn(|i| rd32(c, frame.wrapping_add(4 * i as u32)));
+        let qf = |at: u32| FpuF32(q[(at.wrapping_sub(frame) / 4) as usize]);
 
         if (n as i32) > 0 {
             let inv = FpuF32::ONE.div(FpuF32::from_i32((n as i32).wrapping_sub(1)));
@@ -428,8 +418,8 @@ pub fn flex_bridge_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
                     let mut lane = [FpuF32::ZERO; 3];
                     for (k, l) in lane.iter_mut().enumerate() {
                         let k = 4 * k as u32;
-                        let from = fpu(c, pos.wrapping_add(a + k));
-                        let to = fpu(c, pos.wrapping_add(b + k));
+                        let from = qf(pos.wrapping_add(a + k));
+                        let to = qf(pos.wrapping_add(b + k));
                         *l = lerp(from, to, t, inv);
                     }
                     let v = vec_of(lane[0], lane[1], lane[2], ONE_BITS);
@@ -446,8 +436,8 @@ pub fn flex_bridge_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
                     ),
                 ] {
                     for k in 0..2u32 {
-                        let from = fpu(c, uvs.wrapping_add(a + 4 * k));
-                        let to = fpu(c, uvs.wrapping_add(b + 4 * k));
+                        let from = qf(uvs.wrapping_add(a + 4 * k));
+                        let to = qf(uvs.wrapping_add(b + 4 * k));
                         let v = lerp(from, to, t, inv);
                         c.sw(uv.wrapping_add(dst).wrapping_add(4 * k), v.0 as u64);
                     }
@@ -458,8 +448,8 @@ pub fn flex_bridge_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
                     let to = col.wrapping_add(dst);
                     c.sw(to, ONE_BITS as u64);
                     for k in 1..4u32 {
-                        let from = fpu(c, cols.wrapping_add(a + 4 * k));
-                        let end = fpu(c, cols.wrapping_add(b + 4 * k));
+                        let from = qf(cols.wrapping_add(a + 4 * k));
+                        let end = qf(cols.wrapping_add(b + 4 * k));
                         let v = lerp(from, end, t, inv);
                         c.sw(to.wrapping_add(4 * k), v.0 as u64);
                     }
@@ -489,43 +479,44 @@ pub fn flex_bridge_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
                 0,
                 0,
             ],
-        )?;
-        if uv != 0 {
-            call_full(c, OPERATOR_DELETE, [sx(uv), 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        if col != 0 {
-            call_full(c, OPERATOR_DELETE, [sx(col), 0, 0, 0, 0, 0, 0, 0])?;
-        }
+        )
+    })?;
+    if uv != 0 {
+        call_full(c, OPERATOR_DELETE, [sx(uv), 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    if col != 0 {
+        call_full(c, OPERATOR_DELETE, [sx(col), 0, 0, 0, 0, 0, 0, 0])?;
+    }
 
-        // The box: the instance's box (w = 1) grown by 100; the spatial hash gets the new box
-        // and the unexpanded copy at `frame+0x90`.
-        let def = rd32(c, this.wrapping_add(NODE_DEF));
-        let lane = |c: &mut Cpu, at: u32, k: u32| VuF32(c.bus.read32(at.wrapping_add(4 * k)));
-        let min = Vec4 {
-            x: lane(c, def.wrapping_add(DEF_MIN), 0),
-            y: lane(c, def.wrapping_add(DEF_MIN), 1),
-            z: lane(c, def.wrapping_add(DEF_MIN), 2),
-            w: VuF32(ONE_BITS),
-        };
-        let max = Vec4 {
-            x: lane(c, def.wrapping_add(DEF_MAX), 0),
-            y: lane(c, def.wrapping_add(DEF_MAX), 1),
-            z: lane(c, def.wrapping_add(DEF_MAX), 2),
-            w: VuF32(ONE_BITS),
-        };
-        let old_box = frame.wrapping_add(0x90);
+    // The box: the instance's box (w = 1) grown by 100; the spatial hash gets the new box
+    // and the unexpanded copy, lent to it.
+    let def = rd32(c, this.wrapping_add(NODE_DEF));
+    let lane = |c: &mut Cpu, at: u32, k: u32| VuF32(c.bus.read32(at.wrapping_add(4 * k)));
+    let min = Vec4 {
+        x: lane(c, def.wrapping_add(DEF_MIN), 0),
+        y: lane(c, def.wrapping_add(DEF_MIN), 1),
+        z: lane(c, def.wrapping_add(DEF_MIN), 2),
+        w: VuF32(ONE_BITS),
+    };
+    let max = Vec4 {
+        x: lane(c, def.wrapping_add(DEF_MAX), 0),
+        y: lane(c, def.wrapping_add(DEF_MAX), 1),
+        z: lane(c, def.wrapping_add(DEF_MAX), 2),
+        w: VuF32(ONE_BITS),
+    };
+    let margin = Vec4 {
+        x: VuF32(BOX_MARGIN_BITS),
+        y: VuF32(BOX_MARGIN_BITS),
+        z: VuF32(BOX_MARGIN_BITS),
+        w: VuF32::ZERO,
+    };
+    wrq(c, this.wrapping_add(NODE_BOX), vsub(min, margin));
+    wrq(c, this.wrapping_add(NODE_BOX_MAX), vadd(max, margin));
+    let def = rd32(c, this.wrapping_add(NODE_DEF));
+    let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
+    lend(c, 2 * VEC_SIZE, |c, old_box| {
         wrq(c, old_box, min);
         wrq(c, old_box.wrapping_add(VEC_SIZE), max);
-        let margin = Vec4 {
-            x: VuF32(BOX_MARGIN_BITS),
-            y: VuF32(BOX_MARGIN_BITS),
-            z: VuF32(BOX_MARGIN_BITS),
-            w: VuF32::ZERO,
-        };
-        wrq(c, this.wrapping_add(NODE_BOX), vsub(min, margin));
-        wrq(c, this.wrapping_add(NODE_BOX_MAX), vadd(max, margin));
-        let def = rd32(c, this.wrapping_add(NODE_DEF));
-        let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
         call_full(
             c,
             SPATIAL_HASH_UPDATE,
@@ -539,38 +530,38 @@ pub fn flex_bridge_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
                 0,
                 0,
             ],
-        )?;
+        )
+    })?;
 
-        // Indices: per quad of the strip, (v, v + n, v + 1) and (v + n, v + n + 1, v + 1).
-        if (ntris.wrapping_sub(1) as i32) > 0 {
-            let limit = ntris.wrapping_sub(1) as i32;
-            let idx = rd32(c, this.wrapping_add(NODE_IDX));
-            let (mut at, mut v, mut seen) = (idx, 0u32, 0i32);
-            loop {
-                let base = v.wrapping_add(n);
-                for (k, b) in [
-                    v,
-                    base,
-                    v.wrapping_add(1),
-                    base,
-                    base.wrapping_add(1),
-                    v.wrapping_add(1),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    c.sb(at.wrapping_add(k as u32), b as u64);
-                }
-                seen = seen.wrapping_add(2);
-                v = v.wrapping_add(1);
-                at = at.wrapping_add(6);
-                if !(seen < limit) {
-                    break;
-                }
+    // Indices: per quad of the strip, (v, v + n, v + 1) and (v + n, v + n + 1, v + 1).
+    if (ntris.wrapping_sub(1) as i32) > 0 {
+        let limit = ntris.wrapping_sub(1) as i32;
+        let idx = rd32(c, this.wrapping_add(NODE_IDX));
+        let (mut at, mut v, mut seen) = (idx, 0u32, 0i32);
+        loop {
+            let base = v.wrapping_add(n);
+            for (k, b) in [
+                v,
+                base,
+                v.wrapping_add(1),
+                base,
+                base.wrapping_add(1),
+                v.wrapping_add(1),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                c.sb(at.wrapping_add(k as u32), b as u64);
+            }
+            seen = seen.wrapping_add(2);
+            v = v.wrapping_add(1);
+            at = at.wrapping_add(6);
+            if !(seen < limit) {
+                break;
             }
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // --- FlexBridge_InitSegmentMidpoints (0x346d38). -----------------------------------------------
@@ -700,34 +691,36 @@ pub fn flex_rail_update(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- FlexRail_UpdateSpaceNode (0x348058). ------------------------------------------------------
 
-/// `void FlexRail_UpdateSpaceNode(FlexRail* self)` (0x348058): snapshot the rail box into a
-/// scratch frame, call the node's slot-50 box update, then insert the updated box into the
+/// `void FlexRail_UpdateSpaceNode(FlexRail* self)` (0x348058): snapshot the rail box, call the
+/// node's slot-50 box update, then insert the updated box into the
 /// spatial hash with the old box (`SpatialHash_Update(world, 2, id, box, &old)`).
 pub fn flex_rail_update_space_node(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    with_frame(c, 0x50, |c, frame| {
-        // The old body reads the max half of the box first, then the min half.
-        let max = rdq(c, this.wrapping_add(RAIL_BOX_MAX));
-        let min = rdq(c, this.wrapping_add(RAIL_BOX_MIN));
-        wrq(c, frame, min);
-        wrq(c, frame.wrapping_add(BOX_OLD_MAX), max);
-        let vt = rd32(c, this.wrapping_add(RAIL_VTABLE));
-        let slot = VSlot::read(c, vt as u64, RAIL_SLOT_SPACE);
-        call_full(
-            c,
-            slot.func as u32,
-            [slot.this(this_full), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
-        let id = c.lw(this.wrapping_add(RAIL_ID));
-        let bbox = sx(this.wrapping_add(RAIL_BOX_MIN));
+    // The old box, snapshot before the slot updates it (the old body reads the max half
+    // first, then the min half).
+    let max = rdq(c, this.wrapping_add(RAIL_BOX_MAX));
+    let min = rdq(c, this.wrapping_add(RAIL_BOX_MIN));
+    let vt = rd32(c, this.wrapping_add(RAIL_VTABLE));
+    let slot = VSlot::read(c, vt as u64, RAIL_SLOT_SPACE);
+    call_full(
+        c,
+        slot.func as u32,
+        [slot.this(this_full), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
+    let id = c.lw(this.wrapping_add(RAIL_ID));
+    let bbox = sx(this.wrapping_add(RAIL_BOX_MIN));
+    // The snapshot is lent to the hash update.
+    lend(c, 2 * VEC_SIZE, |c, old| {
+        wrq(c, old, min);
+        wrq(c, old.wrapping_add(BOX_OLD_MAX), max);
         call_full(
             c,
             SPATIAL_HASH_UPDATE,
-            [nash, 2, id, bbox, sx(frame), 0, 0, 0],
-        )?;
-        Ok(())
-    })
+            [nash, 2, id, bbox, sx(old), 0, 0, 0],
+        )
+    })?;
+    Ok(())
 }
 
 // --- FlexRail_Save (0x348b40). ----------------------------------------------------------------
@@ -1691,7 +1684,7 @@ mod tests {
     // skipped), 1 (one point, `1 / 0` interpolation factor, no index quad), 2, 3, 6 and 7
     // (several segments, loop back edge taken and not taken); random and edge-case floats in
     // the lent `pos`/`uvs`/`cols` arrays (the render-context fake writes nothing, so the arrays
-    // are the fixture's stack words, read by both sides at the same addresses); the temporary
+    // are the fixture's stack words, written where each side reads them); the temporary
     // uv and colour buffers null (no free) or not; the fill slot, `GetMeshQuad` and grid
     // creation with signed deltas; unwinds after the quad, fill, `GetNash` and the hash update.
     // Not reached: unwinds inside the allocations and the frees (the fakes of this module cannot
@@ -1717,14 +1710,18 @@ mod tests {
             put32(c, DEF + DEF_MIN + 4 * k, r.f32(500.0));
             put32(c, DEF + DEF_MAX + 4 * k, r.f32(500.0));
         }
+        // The old body's quads at its frame (`sp - 0x1b0`), the typed side's in the block it
+        // lends (`sp - QUAD_BYTES`, aligned).
         let frame = SP - 0x1b0;
-        for k in 0..(0x90 / 4) {
+        let lent = SP.wrapping_sub(QUAD_BYTES) & !0xf;
+        for k in 0..(QUAD_BYTES / 4) {
             let v = if seed % 3 == 0 {
                 r.edge_f32()
             } else {
                 r.f32(3.0)
             };
             put32(c, frame + 4 * k, v);
+            put32(c, lent + 4 * k, v);
         }
         put32(c, CFG + CFG_UV_NULL, (seed % 4 == 1) as u32);
         put32(c, CFG + CFG_COL_NULL, (seed % 5 == 2) as u32);

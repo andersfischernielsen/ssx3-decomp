@@ -12,8 +12,8 @@
 //! stream's virtual `read`) is still register-level and stays a `gcall` / `gvcall` by address;
 //! the arguments are the registers the old bodies left set (`t0` / `t1` of the path queries are
 //! set before the call, `gcall` leaves them alone). The buffers the path queries fill and read
-//! (`Rider_InitTrackPaths`, `Rider_SnapToNearestAIPath`, `RiderBase_LoadState`) are real guest
-//! frames at the old frames' relative offsets (`framed`).
+//! (`Rider_InitTrackPaths`, `Rider_SnapToNearestAIPath`, `RiderBase_LoadState`) are lent guest
+//! memory (`scratch::lend`), only the words the callees receive.
 //!
 //! Floats: FPU arithmetic through [`FpuF32`] in the old operation order, the VU0 macro code
 //! (vector difference, sum, scale and the squared length) through [`VuF32`] lane by lane, as the
@@ -40,6 +40,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{
     Ai, Rider, read_rider, read_track_path, with_hint, with_path_info, with_rider,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_patch;
 
@@ -276,17 +277,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the old frame's offsets from `sp`); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Rider_GetStartDistToFinish. ----------------------------------------------------------------
 
 /// `float Rider_GetStartDistToFinish(Rider *self)` (0x113130): the float at `+0x4d8`.
@@ -411,12 +401,12 @@ pub fn ai_reset_rider_relations(c: &mut Cpu, ai: u32) -> R<()> {
 
 // --- Rider_InitTrackPaths. ----------------------------------------------------------------------
 
-/// The old frame: `sp - 0xa0`; the direction at `+0`, the position at `+0x10`, the first path
-/// query's second output at `+0x40`.
-const INIT_FRAME: u32 = 0xa0;
+/// The lent buffer: the direction at `+0`, the position at `+0x10`, the first path query's second
+/// output at `+0x20`.
+const INIT_BYTES: u32 = 0x30;
 const INIT_DIR: u32 = 0;
 const INIT_POS: u32 = 0x10;
-const INIT_OUT: u32 = 0x40;
+const INIT_OUT: u32 = 0x20;
 
 /// `void Rider_InitTrackPaths(Rider *self, int place)` (0x112180, `cRider::initPath`): find the
 /// rider's start marker; with `place` (the whole 64-bit register is tested) put the rider at
@@ -425,13 +415,13 @@ const INIT_OUT: u32 = 0x40;
 /// distances (`+0x4d0`, `+0x4d4`), the path parameters (`+0x4c0`, `+0x4c4`) and the aim point
 /// (`+0x4a0`).
 pub fn rider_init_track_paths(c: &mut Cpu, this: u32, place: u64) -> R<()> {
-    framed(c, INIT_FRAME, |c, fp| {
+    lend(c, INIT_BYTES, |c, fp| {
         let id = read_rider(c, this, |r| r.ai_index) as u32;
         let marker = gcall(c, FIND_MARKER, [PATHS, 1, id])?;
         let dir = at(fp, INIT_DIR);
         let pos = at(fp, INIT_POS);
         if place != 0 {
-            // The marker's direction (`w` = 0) and position (`w` = 1.0) as vectors in the frame.
+            // The marker's direction (`w` = 0) and position (`w` = 1.0) as vectors in the buffer.
             for k in 0..3 {
                 let w = rd32(c, at(marker, M_DIR + 4 * k));
                 wr32(c, at(dir, 4 * k), w);
@@ -513,16 +503,16 @@ pub fn rider_init_track_paths(c: &mut Cpu, this: u32, place: u64) -> R<()> {
 
 // --- Rider_SnapToNearestAIPath. -----------------------------------------------------------------
 
-/// The old frame: `sp - 0x100`; the candidate paths at `+0`, the closest point at `+0x20`, the
-/// aim point at `+0x30`, the look-ahead point at `+0x40`, the closest distance at `+0x60`, the
-/// path parameters at `+0x64` / `+0x68`.
-const SNAP_FRAME: u32 = 0x100;
+/// The lent buffer: the candidate paths at `+0` (six words), the closest point at `+0x20`, the
+/// aim point at `+0x30`, the look-ahead point at `+0x40`, the closest distance at `+0x50`, the
+/// path parameters at `+0x54` / `+0x58` (one quadword, as in the old frame's `+0x60`).
+const SNAP_BYTES: u32 = 0x60;
 const SNAP_CLOSEST: u32 = 0x20;
 const SNAP_AIM: u32 = 0x30;
 const SNAP_AHEAD: u32 = 0x40;
-const SNAP_DISTANCE: u32 = 0x60;
-const SNAP_PARAM: u32 = 0x64;
-const SNAP_PARAM_2: u32 = 0x68;
+const SNAP_DISTANCE: u32 = 0x50;
+const SNAP_PARAM: u32 = 0x54;
+const SNAP_PARAM_2: u32 = 0x58;
 /// At most this many candidate paths are asked for.
 const SNAP_MAX_PATHS: u32 = 6;
 
@@ -535,7 +525,7 @@ const SNAP_MAX_PATHS: u32 = 6;
 /// already) and the aim data is refreshed (`+0xabc`'s cursor, `+0x490`, `+0x4a0`, `+0x4c0`,
 /// `+0x4c4`), but only when the rider had an AI path to begin with.
 pub fn rider_snap_to_nearest_ai_path(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, SNAP_FRAME, |c, fp| {
+    lend(c, SNAP_BYTES, |c, fp| {
         let here = at(this, R_POS);
         let mut best_path = 0u32;
 
@@ -636,11 +626,11 @@ pub fn rider_snap_to_nearest_ai_path(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- RiderBase_LoadState. ------------------------------------------------------------------------
 
-/// The old frame: `sp - 0x50`; the string ids at `+0`, the two resource ids at `+0x10` / `+0x14`.
-const LOAD_FRAME: u32 = 0x50;
+/// The lent buffer: the path ids at `+0`, the two resource ids at `+8` / `+0xc`.
+const LOAD_BYTES: u32 = 0x10;
 const LS_STRINGS: u32 = 0;
-const LS_ID_A: u32 = 0x10;
-const LS_ID_B: u32 = 0x14;
+const LS_ID_A: u32 = 0x8;
+const LS_ID_B: u32 = 0xc;
 /// The rider part's fields: the model (`+0x780`), the animation (`+0x784`), the air predictor
 /// (`+0x788`), the focus box (`+0x78c`), the metrics (`+0x790`), the two resource slots (`+0x864`,
 /// `+0x868`), the block the stream fills first (`0x6c0` bytes).
@@ -696,7 +686,7 @@ fn read_resource(
 /// (copied from the part's position), and finally the animation pose, the model's bone matrices
 /// and the sphere tree.
 pub fn rider_base_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
-    framed(c, LOAD_FRAME, |c, fp| {
+    lend(c, LOAD_BYTES, |c, fp| {
         let part = vbase(c, at(this, R_PART));
         stream_read(c, stream, part, P_BLOCK_SIZE)?;
         let objects: [(fn(&Rider) -> u32, u32); 4] = [
@@ -965,12 +955,21 @@ mod tests {
     /// the quadword each register in `deref` points at (only the registers the callee really
     /// reads: the others are stale).
     fn snap(c: &mut Cpu, tag: u32, n: usize, t: usize, deref: &[usize]) {
+        // A pointer into the stack window as one token: the two sides lay their stack buffers
+        // out differently.
+        let tok = |p: u32| {
+            if (STACK - 0x4000..STACK).contains(&p) {
+                0x5ac
+            } else {
+                p
+            }
+        };
         let mut w = vec![tag];
         for r in [A0, A1, A2, A3].into_iter().take(n) {
-            w.push(c.g[r][0] as u32);
+            w.push(tok(c.g[r][0] as u32));
         }
         for r in [T0, T1].into_iter().take(t) {
-            w.push(c.g[r][0] as u32);
+            w.push(tok(c.g[r][0] as u32));
         }
         w.push(c.f[12]);
         w.push(c.f[13]);

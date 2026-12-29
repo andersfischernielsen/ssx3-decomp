@@ -17,14 +17,13 @@
 //! the real display-mode tables through the same page-row rule the generated dispatch tables
 //! encode.
 //!
-//! Rule 4 bridge: `PS2GraphicsMan_v87` keeps the old `0x410`-byte stack frame for the 17-entry
-//! vertex buffer (0x30 bytes each, colour ints at +0x10..+0x1c, position at +0x20..+0x2f) that it
-//! fills and lends to the v-table draw call. `PS2GraphicsMan_v48` and `PS2GraphicsMan_v49` keep
-//! their old frame sizes (`0xc0`/`0x20`) while the legacy upload callees read the outgoing stack
-//! arguments at `sp+0`/`sp+8`.
+//! Lent guest memory (`scratch::lend`): `PS2GraphicsMan_v87` fills the 17-entry vertex buffer
+//! (0x30 bytes each, colour ints at +0x10..+0x1c, position at +0x20..+0x2f) in lent memory for
+//! the v-table draw call; `PS2GraphicsMan_v48` and `PS2GraphicsMan_v49` lend their two outgoing
+//! stack arguments, which the upload callees read at `sp+0`/`sp+8`.
 //!
-//! Not reproduced on purpose: cycle charges; guest saved registers and frame scratch other than
-//! the vertex buffer and outgoing stack arguments; the old VU0 VF/ACC leftovers and FPU
+//! Not reproduced on purpose: cycle charges; guest stack frames and saved registers (apart from
+//! the lent vertex buffer and outgoing stack arguments); the old VU0 VF/ACC leftovers and FPU
 //! scratch/condition bit; stale argument registers for callees that ignore them (for example
 //! `a3` of `Gs_IsValidFramePsm` and `a1`..`a3` of the no-argument v-table state calls); the
 //! kernel cache flush `FlushCache` in `Renderer_SetDisplayMode`; and event back-edge timing (native
@@ -40,6 +39,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -108,8 +108,11 @@ const V87_FAR: u32 = 0x2758;
 const V87_NEAR: u32 = 0x2754;
 const V87_VERTS_HEAD: u32 = 0x0038_23f0;
 const V87_RING_HEAD: u32 = 0x0038_2430;
-const V87_VERTS: u32 = 0x60;
 const V87_VERT_SIZE: u32 = 0x30;
+/// The vertex buffer: 16 ring points at most, and the closing point.
+const V87_VERTS_BYTES: u32 = 17 * V87_VERT_SIZE;
+/// The two outgoing stack arguments of the v48/v49 upload calls (`sp+0`, `sp+8`).
+const STACK_ARGS_BYTES: u32 = 0x10;
 const V87_SLOT_MATRIX: u32 = 0x118;
 const V87_SLOT_BEGIN: u32 = 0xf8;
 const V87_SLOT_END: u32 = 0x128;
@@ -126,19 +129,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered on unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn display_magh(disp_width: u64) -> Option<u64> {
@@ -470,85 +460,74 @@ fn v48_clut_format(
 /// `"unpack"` buffer and freed afterwards. Calls v-table slot +0x188 with `(a1, pixels, width,
 /// height, header >> 28, psm, has_clut)` and the CLUT and `a3` on the callee stack.
 pub fn ps2_graphics_man_v48(c: &mut Cpu, this: u32, a1: u32, shape_full: u64, a3: u32) -> R<()> {
-    with_frame(c, 0xc0, |c, frame| -> R<()> {
-        let shape = shape_full as u32;
-        let format = c.lbu(shape);
-        let mut psm = 0u64;
-        let mut has_clut = 0u64;
-        let mut clut = 0u64;
-        if format == 2 {
+    let shape = shape_full as u32;
+    let format = c.lbu(shape);
+    let mut psm = 0u64;
+    let mut has_clut = 0u64;
+    let mut clut = 0u64;
+    if format == 2 {
+        let head = c.lw(shape) as u32;
+        let (p, h, cl) = v48_clut_format(c, shape, head, 9, 0xa);
+        psm = p;
+        has_clut = h;
+        clut = cl;
+    } else if format < 3 {
+        if format == 1 {
             let head = c.lw(shape) as u32;
-            let (p, h, cl) = v48_clut_format(c, shape, head, 9, 0xa);
+            let (p, h, cl) = v48_clut_format(c, shape, head, 0xb, 0xc);
             psm = p;
             has_clut = h;
             clut = cl;
-        } else if format < 3 {
-            if format == 1 {
-                let head = c.lw(shape) as u32;
-                let (p, h, cl) = v48_clut_format(c, shape, head, 0xb, 0xc);
-                psm = p;
-                has_clut = h;
-                clut = cl;
-            }
-        } else if format == 3 {
-            psm = 2;
-        } else if format == 5 {
-            psm = 0;
         }
+    } else if format == 3 {
+        psm = 2;
+    } else if format == 5 {
+        psm = 0;
+    }
 
-        let first_byte = c.lbu(shape.wrapping_add(0x10));
-        let shape_10 = sx(shape.wrapping_add(0x10));
-        let mut allocated = false;
-        let mut tmp_full = 0u64;
-        let pixels: u64;
-        let header: u64;
-        if first_byte == 0x10 {
-            let second = c.lbu(shape.wrapping_add(0x11));
-            if second == 0xfb {
-                allocated = true;
-                let b2 = c.lbu(shape.wrapping_add(0x12)) as u32;
-                let b3 = c.lbu(shape.wrapping_add(0x13)) as u32;
-                let b4 = c.lbu(shape.wrapping_add(0x14)) as u32;
-                let size = sx((b2 << 16) | (b3 << 8) | b4);
-                let new_size = sx(size.wrapping_add(0x10) as u32);
-                tmp_full = call_full(
-                    c,
-                    OPERATOR_NEW_NAMED,
-                    [
-                        new_size,
-                        sx(UNPACK_NAME),
-                        0xffff_ffff_8000_0100,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
-                )?;
-                let tmp_low = tmp_full as u32;
-                let _ = call_full(c, EA_MEM_MOVE, [tmp_full, shape_full, 0x10, 0, 0, 0, 0, 0])?;
-                let payload = sx(tmp_low.wrapping_add(0x10));
-                let _ = call_full(c, EAC_UNPACK, [shape_10, payload, 0, 0, 0, 0, 0, 0])?;
-                let first = c.lbu(tmp_low) & 0x7f;
-                let flags_word = c.lw(tmp_low.wrapping_add(0xc)) & 0x1000;
-                c.sb(tmp_low, first);
-                if flags_word == 0 {
-                    pixels = payload;
-                    header = c.lw(shape.wrapping_add(0xc));
-                } else {
-                    let off = c.lw(tmp_low.wrapping_add(0x10));
-                    header = c.lw(shape.wrapping_add(0xc));
-                    pixels = sx(tmp_low.wrapping_add(off as u32));
-                }
+    let first_byte = c.lbu(shape.wrapping_add(0x10));
+    let shape_10 = sx(shape.wrapping_add(0x10));
+    let mut allocated = false;
+    let mut tmp_full = 0u64;
+    let pixels: u64;
+    let header: u64;
+    if first_byte == 0x10 {
+        let second = c.lbu(shape.wrapping_add(0x11));
+        if second == 0xfb {
+            allocated = true;
+            let b2 = c.lbu(shape.wrapping_add(0x12)) as u32;
+            let b3 = c.lbu(shape.wrapping_add(0x13)) as u32;
+            let b4 = c.lbu(shape.wrapping_add(0x14)) as u32;
+            let size = sx((b2 << 16) | (b3 << 8) | b4);
+            let new_size = sx(size.wrapping_add(0x10) as u32);
+            tmp_full = call_full(
+                c,
+                OPERATOR_NEW_NAMED,
+                [
+                    new_size,
+                    sx(UNPACK_NAME),
+                    0xffff_ffff_8000_0100,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )?;
+            let tmp_low = tmp_full as u32;
+            let _ = call_full(c, EA_MEM_MOVE, [tmp_full, shape_full, 0x10, 0, 0, 0, 0, 0])?;
+            let payload = sx(tmp_low.wrapping_add(0x10));
+            let _ = call_full(c, EAC_UNPACK, [shape_10, payload, 0, 0, 0, 0, 0, 0])?;
+            let first = c.lbu(tmp_low) & 0x7f;
+            let flags_word = c.lw(tmp_low.wrapping_add(0xc)) & 0x1000;
+            c.sb(tmp_low, first);
+            if flags_word == 0 {
+                pixels = payload;
+                header = c.lw(shape.wrapping_add(0xc));
             } else {
-                let h = c.lw(shape.wrapping_add(0xc));
-                header = h;
-                if h & 0x1000 != 0 {
-                    let off = c.lw(shape.wrapping_add(0x10));
-                    pixels = sx(shape.wrapping_add(off as u32));
-                } else {
-                    pixels = shape_10;
-                }
+                let off = c.lw(tmp_low.wrapping_add(0x10));
+                header = c.lw(shape.wrapping_add(0xc));
+                pixels = sx(tmp_low.wrapping_add(off as u32));
             }
         } else {
             let h = c.lw(shape.wrapping_add(0xc));
@@ -560,15 +539,26 @@ pub fn ps2_graphics_man_v48(c: &mut Cpu, this: u32, a1: u32, shape_full: u64, a3
                 pixels = shape_10;
             }
         }
+    } else {
+        let h = c.lw(shape.wrapping_add(0xc));
+        header = h;
+        if h & 0x1000 != 0 {
+            let off = c.lw(shape.wrapping_add(0x10));
+            pixels = sx(shape.wrapping_add(off as u32));
+        } else {
+            pixels = shape_10;
+        }
+    }
 
-        let vt_ptr = c.lw(this.wrapping_add(GM_DISPLAY)) as u32;
-        let delta = c.lh(vt_ptr.wrapping_add(UPLOAD_SLOT));
-        let method = c.lw(vt_ptr.wrapping_add(UPLOAD_SLOT + 4)) as u32;
-        let receiver = sx(this.wrapping_add(delta as u32));
-        c.sw(frame, clut);
-        c.sw(frame.wrapping_add(8), sx(a3));
-        let shape_h4 = c.lh(shape.wrapping_add(4));
-        let shape_h6 = c.lh(shape.wrapping_add(6));
+    let vt_ptr = c.lw(this.wrapping_add(GM_DISPLAY)) as u32;
+    let delta = c.lh(vt_ptr.wrapping_add(UPLOAD_SLOT));
+    let method = c.lw(vt_ptr.wrapping_add(UPLOAD_SLOT + 4)) as u32;
+    let receiver = sx(this.wrapping_add(delta as u32));
+    let shape_h4 = c.lh(shape.wrapping_add(4));
+    let shape_h6 = c.lh(shape.wrapping_add(6));
+    lend(c, STACK_ARGS_BYTES, |c, args| -> R<()> {
+        c.sw(args, clut);
+        c.sw(args.wrapping_add(8), sx(a3));
         let _ = call_full(
             c,
             method,
@@ -583,11 +573,12 @@ pub fn ps2_graphics_man_v48(c: &mut Cpu, this: u32, a1: u32, shape_full: u64, a3
                 has_clut,
             ],
         )?;
-        if allocated {
-            let _ = call_full(c, MEM_FREE, [tmp_full, 0, 0, 0, 0, 0, 0, 0])?;
-        }
         Ok(())
-    })
+    })?;
+    if allocated {
+        let _ = call_full(c, MEM_FREE, [tmp_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
 }
 
 fn a_ps2_graphics_man_v48(c: &mut Cpu) {
@@ -603,7 +594,7 @@ fn a_ps2_graphics_man_v48(c: &mut Cpu) {
 
 /// `void PS2GraphicsMan::v49(int a1, .., int t3, int stack0, int stack1)` (0x37d318):
 /// `TexMan_UpdateTextureData` on the texture manager at `+0x18f4` with the same register
-/// arguments and the two stack arguments copied down into its frame.
+/// arguments and the two stack arguments lent again at the callee's `sp`.
 pub fn ps2_graphics_man_v49(
     c: &mut Cpu,
     this: u32,
@@ -617,10 +608,10 @@ pub fn ps2_graphics_man_v49(
     stack0: u32,
     stack1: u32,
 ) -> R<()> {
-    with_frame(c, 0x20, |c, frame| -> R<()> {
-        c.sw(frame, stack0 as u64);
-        c.sw(frame.wrapping_add(8), stack1 as u64);
-        let texman = c.lw(this.wrapping_add(GM_TEXTURES));
+    let texman = c.lw(this.wrapping_add(GM_TEXTURES));
+    lend(c, STACK_ARGS_BYTES, |c, args| -> R<()> {
+        c.sw(args, stack0 as u64);
+        c.sw(args.wrapping_add(8), stack1 as u64);
         let _ = call_full(
             c,
             TEX_MAN_UPDATE_TEXTURE_DATA,
@@ -690,105 +681,105 @@ pub fn ps2_graphics_man_v87(
         (Some(4), Some(1)),
         (Some(6), Some(3)),
     ];
-    with_frame(c, 0x410, |c, frame| -> R<()> {
-        let (delta, method) = v87_vtable(c, this, V87_SLOT_MATRIX);
-        let receiver = sx(this.wrapping_add(delta as u32));
-        let matrix_ret = call_full(c, method, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
-        let matrix = matrix_ret as u32;
+    let (delta, method) = v87_vtable(c, this, V87_SLOT_MATRIX);
+    let receiver = sx(this.wrapping_add(delta as u32));
+    let matrix_ret = call_full(c, method, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
+    let matrix = matrix_ret as u32;
 
-        let mut rows = [[VuF32::ZERO; 4]; 4];
-        for r in 0..4u32 {
-            rows[r as usize] = q_lanes(c.bus.read128(matrix.wrapping_add(0x10 * r)));
-        }
-        let center_q = q_lanes(c.bus.read128(center));
-        let mut center_out = [VuF32::ZERO; 4];
-        for l in 0..4usize {
-            let mut acc = rows[0][l] * center_q[0];
-            acc = VuF32::madd(acc, rows[1][l], center_q[1]);
-            acc = VuF32::madd(acc, rows[2][l], center_q[2]);
-            center_out[l] = VuF32::madd(acc, rows[3][l], center_q[3]);
-        }
+    let mut rows = [[VuF32::ZERO; 4]; 4];
+    for r in 0..4u32 {
+        rows[r as usize] = q_lanes(c.bus.read128(matrix.wrapping_add(0x10 * r)));
+    }
+    let center_q = q_lanes(c.bus.read128(center));
+    let mut center_out = [VuF32::ZERO; 4];
+    for l in 0..4usize {
+        let mut acc = rows[0][l] * center_q[0];
+        acc = VuF32::madd(acc, rows[1][l], center_q[1]);
+        acc = VuF32::madd(acc, rows[2][l], center_q[2]);
+        center_out[l] = VuF32::madd(acc, rows[3][l], center_q[3]);
+    }
 
-        let gp = c.g[GP][0] as u32;
-        let far = FpuF32(c.bus.read32(gp.wrapping_sub(V87_FAR)));
-        let beyond = far.lt(FpuF32(center_out[2].0));
-        if beyond {
-            // The old body's `lq v0, center` leaves the transformed centre quad in v0.
-            c.g[V0][0] = (center_out[0].0 as u64) | ((center_out[1].0 as u64) << 32);
-            c.g[V0][1] = (center_out[2].0 as u64) | ((center_out[3].0 as u64) << 32);
-            return Ok(());
-        }
+    let gp = c.g[GP][0] as u32;
+    let far = FpuF32(c.bus.read32(gp.wrapping_sub(V87_FAR)));
+    let beyond = far.lt(FpuF32(center_out[2].0));
+    if beyond {
+        // The old body's `lq v0, center` leaves the transformed centre quad in v0.
+        c.g[V0][0] = (center_out[0].0 as u64) | ((center_out[1].0 as u64) << 32);
+        c.g[V0][1] = (center_out[2].0 as u64) | ((center_out[3].0 as u64) << 32);
+        return Ok(());
+    }
 
-        let step: u32 = if (segments as i64) > 0 {
-            segments as u32
+    let step: u32 = if (segments as i64) > 0 {
+        segments as u32
+    } else {
+        let z = FpuF32(center_out[2].0);
+        if FpuF32(0x44fa_0000).lt(z) {
+            4
         } else {
-            let z = FpuF32(center_out[2].0);
-            if FpuF32(0x44fa_0000).lt(z) {
-                4
-            } else {
-                let near = FpuF32(c.bus.read32(gp.wrapping_sub(V87_NEAR)));
-                if !near.lt(z) { 1 } else { 2 }
-            }
-        };
-
-        // The unit ring, built on first use.
-        if c.lw(gp.wrapping_add(V87_RING_BUILT)) == 0 {
-            let mut fregs = [0u32; 8];
-            fregs[0] = 0x3f80_0000;
-            fregs[7] = 0xbf80_0000;
-            fregs[2] = c.bus.read32(gp.wrapping_sub(0x2750));
-            fregs[3] = c.bus.read32(gp.wrapping_sub(0x274c));
-            fregs[1] = c.bus.read32(gp.wrapping_sub(0x2748));
-            fregs[6] = c.bus.read32(gp.wrapping_sub(0x2744));
-            fregs[4] = c.bus.read32(gp.wrapping_sub(0x2740));
-            fregs[5] = c.bus.read32(gp.wrapping_sub(0x273c));
-            for (i, (x, y)) in RING_POINTS.iter().copied().enumerate() {
-                let point = V87_RING + 0x10 * i as u32;
-                let xv = match x {
-                    Some(f) => fregs[f],
-                    None => 0,
-                };
-                let yv = match y {
-                    Some(f) => fregs[f],
-                    None => 0,
-                };
-                c.bus.write32(point, xv);
-                c.bus.write32(point.wrapping_add(4), yv);
-                c.bus.write32(point.wrapping_add(8), 0);
-                c.bus.write32(point.wrapping_add(0xc), 0);
-            }
-            c.sw(gp.wrapping_add(V87_RING_BUILT), 1);
+            let near = FpuF32(c.bus.read32(gp.wrapping_sub(V87_NEAR)));
+            if !near.lt(z) { 1 } else { 2 }
         }
+    };
 
-        // Untextured render state.
-        let state = c.lw(this.wrapping_add(GM_CUR_STATE)) as u32;
-        c.sh(state.wrapping_add(0x10), u64::MAX);
-        let state2 = c.lw(this.wrapping_add(GM_CUR_STATE)) as u32;
-        let flags = (c.lw(state2.wrapping_add(4)) & PRIM_MASK) | STATE_FLAGS;
-        c.sw(state2.wrapping_add(4), flags);
-
-        let (delta, method) = v87_vtable(c, this, V87_SLOT_BEGIN);
-        let receiver = sx(this.wrapping_add(delta as u32));
-        let _ = call_full(c, method, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
-        let (delta, method) = v87_vtable(c, this, V87_SLOT_END);
-        let receiver = sx(this.wrapping_add(delta as u32));
-        let _ = call_full(c, method, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
-
-        // The 17-element vertex array's empty constructor loop.
-        for _ in 0..16 {
-            if event_due(c) {
-                deliver_event_here(c, V87_VERTS_HEAD);
-            }
+    // The unit ring, built on first use.
+    if c.lw(gp.wrapping_add(V87_RING_BUILT)) == 0 {
+        let mut fregs = [0u32; 8];
+        fregs[0] = 0x3f80_0000;
+        fregs[7] = 0xbf80_0000;
+        fregs[2] = c.bus.read32(gp.wrapping_sub(0x2750));
+        fregs[3] = c.bus.read32(gp.wrapping_sub(0x274c));
+        fregs[1] = c.bus.read32(gp.wrapping_sub(0x2748));
+        fregs[6] = c.bus.read32(gp.wrapping_sub(0x2744));
+        fregs[4] = c.bus.read32(gp.wrapping_sub(0x2740));
+        fregs[5] = c.bus.read32(gp.wrapping_sub(0x273c));
+        for (i, (x, y)) in RING_POINTS.iter().copied().enumerate() {
+            let point = V87_RING + 0x10 * i as u32;
+            let xv = match x {
+                Some(f) => fregs[f],
+                None => 0,
+            };
+            let yv = match y {
+                Some(f) => fregs[f],
+                None => 0,
+            };
+            c.bus.write32(point, xv);
+            c.bus.write32(point.wrapping_add(4), yv);
+            c.bus.write32(point.wrapping_add(8), 0);
+            c.bus.write32(point.wrapping_add(0xc), 0);
         }
+        c.sw(gp.wrapping_add(V87_RING_BUILT), 1);
+    }
 
-        let radius_v = VuF32(radius.0);
-        let color128 = FpuF32(0x4300_0000);
+    // Untextured render state.
+    let state = c.lw(this.wrapping_add(GM_CUR_STATE)) as u32;
+    c.sh(state.wrapping_add(0x10), u64::MAX);
+    let state2 = c.lw(this.wrapping_add(GM_CUR_STATE)) as u32;
+    let flags = (c.lw(state2.wrapping_add(4)) & PRIM_MASK) | STATE_FLAGS;
+    c.sw(state2.wrapping_add(4), flags);
+
+    let (delta, method) = v87_vtable(c, this, V87_SLOT_BEGIN);
+    let receiver = sx(this.wrapping_add(delta as u32));
+    let _ = call_full(c, method, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
+    let (delta, method) = v87_vtable(c, this, V87_SLOT_END);
+    let receiver = sx(this.wrapping_add(delta as u32));
+    let _ = call_full(c, method, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
+
+    // The 17-element vertex array's empty constructor loop.
+    for _ in 0..16 {
+        if event_due(c) {
+            deliver_event_here(c, V87_VERTS_HEAD);
+        }
+    }
+
+    let radius_v = VuF32(radius.0);
+    let color128 = FpuF32(0x4300_0000);
+    let step_shift = step << 4;
+    lend(c, V87_VERTS_BYTES, |c, verts| -> R<()> {
         let mut t0: u32 = 0;
         let mut count: u32 = 0;
-        let step_shift = step << 4;
         let mut ring_addr = V87_RING;
-        let mut color_addr = frame.wrapping_add(V87_VERTS);
-        let mut pos_addr = frame.wrapping_add(V87_VERTS + 0x20);
+        let mut color_addr = verts;
+        let mut pos_addr = verts.wrapping_add(0x20);
         loop {
             let r_raw = c.bus.read32(rgba.wrapping_add(4));
             t0 = t0.wrapping_add(step);
@@ -826,9 +817,7 @@ pub fn ps2_graphics_man_v87(
 
         // The closing vertex (ring point 0), then draw.
         let total = count.wrapping_add(1);
-        let close = frame
-            .wrapping_add(V87_VERTS)
-            .wrapping_add(count.wrapping_mul(V87_VERT_SIZE));
+        let close = verts.wrapping_add(count.wrapping_mul(V87_VERT_SIZE));
         let a_raw = c.bus.read32(rgba);
         let r_raw = c.bus.read32(rgba.wrapping_add(4));
         let g_raw = c.bus.read32(rgba.wrapping_add(8));
@@ -851,17 +840,17 @@ pub fn ps2_graphics_man_v87(
 
         let (delta, method) = v87_vtable(c, this, V87_SLOT_DRAW);
         let receiver = sx(this.wrapping_add(delta as u32));
-        let verts = frame.wrapping_add(V87_VERTS);
         let _ = call_full(c, method, [receiver, sx(total), sx(verts), 0, 0, 0, 0, 0])?;
-
-        let state = c.lw(this.wrapping_add(GM_CUR_STATE)) as u32;
-        let flags = (c.lw(state.wrapping_add(4)) & PRIM_MASK) | STATE_FLAGS;
-        c.sw(state.wrapping_add(4), flags);
-        let (delta, method) = v87_vtable(c, this, V87_SLOT_PASS_END);
-        let receiver = sx(this.wrapping_add(delta as u32));
-        let _ = call_full(c, method, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
-    })
+    })?;
+
+    let state = c.lw(this.wrapping_add(GM_CUR_STATE)) as u32;
+    let flags = (c.lw(state.wrapping_add(4)) & PRIM_MASK) | STATE_FLAGS;
+    c.sw(state.wrapping_add(4), flags);
+    let (delta, method) = v87_vtable(c, this, V87_SLOT_PASS_END);
+    let receiver = sx(this.wrapping_add(delta as u32));
+    let _ = call_full(c, method, [receiver, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(())
 }
 
 fn a_ps2_graphics_man_v87(c: &mut Cpu) {
@@ -1225,7 +1214,11 @@ mod tests {
             v0 = Some(c.bus.read64(CFG_MATRIX_RET));
         } else if target == V87_DRAW_TARGET {
             c.bus.write64(V87_VJOURNAL, c.g[A1][0]);
-            c.bus.write64(V87_VJOURNAL + 8, c.g[A2][0]);
+            // The vertex buffer pointer is lent stack: one token, as `fakes::boundary` counts it
+            // (the two sides place the buffer at different depths).
+            let top = crate::difftest::SP;
+            let verts = crate::difftest::vectors::value_or_stack(c.g[A2][0], &(top - 0x4000..top));
+            c.bus.write64(V87_VJOURNAL + 8, verts);
             c.bus.write64(V87_VJOURNAL + 0x10, c.g[A3][0]);
             let count = (c.g[A1][0] as u32).min(17);
             let ptr = c.g[A2][0] as u32;
@@ -1585,7 +1578,7 @@ mod tests {
 
     // --- PS2GraphicsMan_v49. ------------------------------------------------------------------
     // Branches reached: all eight register lanes (including noncanonical high halves) forwarded
-    // unchanged, the two caller stack words copied to the callee frame and journalled, the
+    // unchanged, the two caller stack words lent at the callee's `sp` and journalled, the
     // texture manager loaded from `this+0x18f4`, full 64-bit callee v0 passed through, and a
     // caller unwind at the call.
 
@@ -1645,6 +1638,13 @@ mod tests {
         fakes::boundary(old_v87, new_v87, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0038_2170);
             c.hooks.miss = virtual_miss;
+            // The draw journal copies whole vertices, including the S/T/Q words neither body
+            // writes; the old body's buffer sat deeper in its frame than the lent one does, so
+            // both must find the same stale bytes below `sp`.
+            let sp = c.g[SP][0] as u32;
+            for a in (sp.wrapping_sub(0x1000)..sp).step_by(4) {
+                put32(c, a, 0);
+            }
             put32(c, GAME_GP.wrapping_sub(V87_FAR), 0x453b_8000);
             put32(c, GAME_GP.wrapping_sub(V87_NEAR), 0x443b_8000);
             put32(c, GAME_GP.wrapping_sub(0x2750), 0x3ec2_8f5c);

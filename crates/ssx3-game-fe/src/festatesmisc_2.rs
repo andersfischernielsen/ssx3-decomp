@@ -28,10 +28,11 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameModule, ai_table_word};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::splash::{
     MAX_ELEMENTS, SplashCrystal, SplashDrop, SplashManager, read_crystal, read_drop, read_splash,
     with_crystal, with_drop, with_splash,
@@ -132,19 +133,6 @@ fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -
 /// A virtual call on a UI widget (the vtable pointer sits at `+8`).
 fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
     vcall(c, widget, VTABLE, slot, args)
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's read-only argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// `StrHash` of a constant string at `address`.
@@ -1167,7 +1155,7 @@ value_adapter!(buy_attrib_update_money_a, buy_attrib_update_money, this = 0);
 
 /// Lends `text` (NUL-terminated) below `sp` for one `SetString(widget, text)` call.
 fn set_string_text(c: &mut Cpu, widget: u64, text: &str) -> R<u64> {
-    with_stack(c, 0x40, |c, buffer| {
+    lend(c, 0x40, |c, buffer| {
         for (i, byte) in text.bytes().enumerate() {
             c.sb(buffer.wrapping_add(i as u32), byte as u64);
         }
@@ -1242,7 +1230,7 @@ value_adapter!(
 /// Sets one bar widget: the vector `(x, 12.0, 0.0)` is lent below `sp` for the setter call (slot
 /// `0xa8`), then the widget is shown.
 fn buy_attrib_set_bar(c: &mut Cpu, widget: u64, x: FpuF32) -> R<()> {
-    with_stack(c, 0x10, |c, vector| {
+    lend(c, 0x10, |c, vector| -> R<()> {
         c.sw(vector, x.0 as u64);
         c.sw(vector.wrapping_add(4), BAR_HEIGHT as u64);
         c.sw(vector.wrapping_add(8), 0);
@@ -1461,7 +1449,7 @@ pub fn trophy_on_widget_action(c: &mut Cpu, this: u64, widget: u64, action: u64)
         return Ok(None);
     }
     if action == 5 {
-        with_stack(c, 0x10, |c, vector| {
+        lend(c, 0x10, |c, vector| -> R<()> {
             c.sw(vector, 0x3f80_0000);
             c.sw(vector.wrapping_add(4), 0x3f80_0000);
             c.sw(vector.wrapping_add(8), 0);
@@ -1565,7 +1553,7 @@ pub fn final_standings_recv_chat_message(c: &mut Cpu, this: u64) -> R<u64> {
     let field_c4 = c.lhu(at(line, CHAT_LINE_FIELD_C4));
     let field_c6 = c.lhu(at(line, CHAT_LINE_FIELD_C6));
     let empty = (width == 0) as u64;
-    with_stack(c, 0x10, |c, cell| {
+    lend(c, 0x10, |c, cell| {
         let cell = sx(cell);
         call(c, BX_STRING_CTOR_CSTR, &[cell, NET_STATE_PREFIX as u64])?;
         call(c, BX_STRING_APPEND_CSTR, &[cell, STR_CHAT_SEPARATOR as u64])?;
@@ -2142,7 +2130,7 @@ pub fn splash_add_drop(c: &mut Cpu, this: u64, position: u64, a2: u64) -> R<u64>
     };
     let drop = sx(SplashManager::drop_at(manager, index));
     let word = c.peek_span(position as u32, 8, |c| load64(c, position as u32));
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         store64(c, buffer, word);
         call(c, SPLASH_INIT_DROP, &[drop, sx(buffer), a2])
     })?;
@@ -2480,7 +2468,7 @@ pub fn splash_spawn_crystals(c: &mut Cpu, this: u64, position: u64, count: u64) 
             let r2 = rng_float(rng_next(c));
             let x = x + (negative_c1 + span_x * r1);
             let y = y + (negative_c2 + span_y * r2);
-            with_stack(c, 0x10, |c, buffer| {
+            lend(c, 0x10, |c, buffer| {
                 c.sw(buffer, x.0 as u64);
                 c.sw(buffer.wrapping_add(4), y.0 as u64);
                 call(c, SPLASH_INIT_CRYSTAL, &[crystal, sx(buffer), index])
@@ -2536,7 +2524,7 @@ pub fn splash_emit_pending(c: &mut Cpu, this: u64) -> R<Option<u64>> {
                 number = 1;
             }
             pending = sub32(pending, number);
-            with_stack(c, 0x10, |c, buffer| {
+            lend(c, 0x10, |c, buffer| {
                 c.sw(buffer, x.0 as u64);
                 c.sw(buffer.wrapping_add(4), y.0 as u64);
                 call(c, SPLASH_SPAWN_CRYSTALS, &[this, sx(buffer), number])
@@ -2544,7 +2532,7 @@ pub fn splash_emit_pending(c: &mut Cpu, this: u64) -> R<Option<u64>> {
         } else {
             let speed = gp_f(c, 0x11a8);
             pending = addi(pending, -1);
-            with_stack(c, 0x20, |c, buffer| {
+            lend(c, 0x20, |c, buffer| {
                 c.sw(buffer, x.0 as u64);
                 c.sw(buffer.wrapping_add(4), y.0 as u64);
                 let range = buffer.wrapping_add(0x10);
@@ -2619,7 +2607,7 @@ fn render_draw(
     let receiver = sx((renderer as u32).wrapping_add(delta as u32));
     let size_ptr = at(particle, data_at);
     c.peek_at(&[size_ptr], |c| {
-        with_stack(c, 0x30, |c, buffer| {
+        lend(c, 0x30, |c, buffer| {
             for (lane, value) in colour.iter().enumerate() {
                 c.sw(buffer.wrapping_add(4 * lane as u32), *value as u64);
             }

@@ -9,8 +9,9 @@
 //! game object chain and the other records the register-level code still reads stay in guest RAM
 //! at their layout, through the named offsets below. Everything the
 //! old bodies parked on their stacks is a Rust value, except the buffers a register-level callee
-//! fills or reads (`ScriptRider_ReadFields`, `Math_SinCos`, the wind impulse), which live in a
-//! scratch frame below `sp` of the size the old frame gave them (below its lowest register save).
+//! fills or reads (`ScriptRider_ReadFields`, `Math_SinCos`, the wind impulse), which are lent
+//! guest memory ([`ssx3_game_base::scratch::lend`]) for the time of their calls (the script
+//! fields take the old frame's 0x30 bytes below its lowest register save).
 //!
 //! Floats: FPU code goes through [`FpuF32`] in the old operation order; the VU0 code of the wind
 //! force (`vmul`, the `adda`/`madda`/`madd` dot product, `vmulx`) through [`VuF32`].
@@ -31,7 +32,7 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::rider_handler::{
@@ -39,6 +40,7 @@ use ssx3_game_base::race::rider_handler::{
 };
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -200,17 +202,6 @@ fn rate_step_60(c: &mut Cpu, x: FpuF32) -> FpuF32 {
     }
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -339,7 +330,7 @@ pub fn rider_update_from_script(
     if read_rider(c, r, |x| x.is_in_nis) == 0 {
         return Ok(());
     }
-    framed(c, 0x30, |c, buf| {
+    lend(c, 0x30, |c, buf| {
         gcall(c, READ_FIELDS, [script, buf])?;
         c.f[12] = f12;
         c.f[13] = f13;
@@ -361,33 +352,33 @@ fn a_rider_update_from_script(c: &mut Cpu) {
 
 // --- Quat_FromEuler (0x1241c0). ------------------------------------------------------------------
 
-/// `Math_SinCos(angle)` into the scratch pair at `at`: the sine and the cosine.
-fn sin_cos(c: &mut Cpu, angle: FpuF32, at: u32) -> R<(FpuF32, FpuF32)> {
+/// `Math_SinCos(angle)` into a lent pair: the sine and the cosine.
+fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
     c.f[12] = angle.0;
-    gcall(c, MATH_SIN_COS, [at, at + 4])?;
-    Ok((rdf(c, at), rdf(c, at + 4)))
+    lend(c, 0x10, |c, at| {
+        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        Ok((rdf(c, at), rdf(c, at + 4)))
+    })
 }
 
 /// `void Quat_FromEuler(_, Quat* out, float x, float y, float z)` (`out` in `a1`, the angles in
 /// `f12`..`f14`): the quaternion `(x, y, z, w)` from the half-angle sines and cosines of the
 /// three angles (z first, then y, then x).
 pub fn quat_from_euler(c: &mut Cpu, out: u32, x: FpuF32, y: FpuF32, z: FpuF32) -> R<()> {
-    let q = framed(c, 0x30, |c, buf| {
-        let (s1, c1) = sin_cos(c, z * HALF, buf + 0x10)?;
-        let (s2, c2) = sin_cos(c, y * HALF, buf + 0x18)?;
-        let (s3, c3) = sin_cos(c, x * HALF, buf + 0x20)?;
-        let c1c2 = c1 * c2;
-        let c2c3 = c2 * c3;
-        let s1s2 = s1 * s2;
-        let s2s3 = s2 * s3;
-        let t1 = c1 * s2;
-        let t2 = s1 * c2;
-        let qx = s1 * c2c3 - c1 * s2s3;
-        let qy = t1 * c3 + t2 * s3;
-        let qw = c1 * c2c3 + s1 * s2s3;
-        let qz = c1c2 * s3 - s1s2 * c3;
-        Ok([VuF32(qx.0), VuF32(qy.0), VuF32(qz.0), VuF32(qw.0)])
-    })?;
+    let (s1, c1) = sin_cos(c, z * HALF)?;
+    let (s2, c2) = sin_cos(c, y * HALF)?;
+    let (s3, c3) = sin_cos(c, x * HALF)?;
+    let c1c2 = c1 * c2;
+    let c2c3 = c2 * c3;
+    let s1s2 = s1 * s2;
+    let s2s3 = s2 * s3;
+    let t1 = c1 * s2;
+    let t2 = s1 * c2;
+    let qx = s1 * c2c3 - c1 * s2s3;
+    let qy = t1 * c3 + t2 * s3;
+    let qw = c1 * c2c3 + s1 * s2s3;
+    let qz = c1c2 * s3 - s1s2 * c3;
+    let q = [VuF32(qx.0), VuF32(qy.0), VuF32(qz.0), VuF32(qw.0)];
     wrq(c, out, q);
     Ok(())
 }
@@ -616,9 +607,9 @@ pub fn rider_apply_wind_force(c: &mut Cpu, r: u32) -> R<()> {
     let k = lit(c, LIT_WIND_IMPULSE);
     let impulse = vscale(vscale(dir, VuF32(diff.0)), VuF32(k.0));
     let base = r.wrapping_add(R_BASE);
-    framed(c, 0x40, |c, buf| {
-        wrq(c, buf + 0x10, impulse);
-        gvcall(c, base, 0, SLOT_ADD_IMPULSE, &[buf + 0x10, base])?;
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, impulse);
+        gvcall(c, base, 0, SLOT_ADD_IMPULSE, &[at, base])?;
         Ok(())
     })
 }
@@ -846,6 +837,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::hold_live;
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::race::{
         Rider, RiderMetrix,

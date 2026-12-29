@@ -32,8 +32,8 @@ fn lit_set_words(c: &mut Cpu, light: u32) -> Vec<u128> {
 }
 
 /// `ClipTestBox` (graphics-manager slot 93): the box `min..max` (w = 1)
-/// against `matrix`: 0 inside, 1 outside, 2 straddling. The box goes on
-/// the guest stack.
+/// against `matrix`: 0 inside, 1 outside, 2 straddling. The two corners
+/// and a computed matrix are lent to the method (it reads them by address).
 fn clip_test_box(
     c: &mut Cpu,
     gm: u32,
@@ -43,24 +43,21 @@ fn clip_test_box(
     matrix_at: u32,
     ret: u32,
 ) -> u32 {
-    let sp = c.g[SP][0] as u32;
-    let frame = sp - 0x80;
-    c.g[SP][0] = frame as i32 as i64 as u64;
     let corner = |c: &mut Cpu, a: u32| -> V { [r32(c, a), r32(c, a + 4), r32(c, a + 8), vu0::ONE] };
     let (lo, hi) = (corner(c, min), corner(c, max));
-    wv(c, frame, &lo);
-    wv(c, frame + 0x10, &hi);
-    let m = match matrix {
-        Some(m) => {
-            wm(c, frame + 0x20, &m);
-            frame + 0x20
-        }
-        None => matrix_at,
-    };
-    let (this, f) = vmethod(c, gm, 0x2ec);
-    let r = guest_call(c, f, &[this, frame, frame + 0x10, m], ret);
-    c.g[SP][0] = sp as i32 as i64 as u64;
-    r
+    ssx3_game_base::scratch::lend(c, 0x60, |c, at| {
+        wv(c, at, &lo);
+        wv(c, at + 0x10, &hi);
+        let m = match matrix {
+            Some(m) => {
+                wm(c, at + 0x20, &m);
+                at + 0x20
+            }
+            None => matrix_at,
+        };
+        let (this, f) = vmethod(c, gm, 0x2ec);
+        guest_call(c, f, &[this, at, at + 0x10, m], ret)
+    })
 }
 
 /// A graphics-manager virtual method: (`this` adjusted, function).

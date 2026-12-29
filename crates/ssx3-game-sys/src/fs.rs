@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -122,19 +123,17 @@ fn slot_index(slot: u32) -> u32 {
 }
 
 /// `sceSifCallRpc(client, fno, 0, send, ssize, recv, rsize, 0, 0)`: whether the send was
-/// accepted (`>= 0`). The ninth argument is the caller's `sp[0]`, so the call gets a frame.
+/// accepted (`>= 0`). The ninth argument is the caller's `sp[0]`: a lent stack-argument slot.
 fn rpc(c: &mut Cpu, fno: u32, send: u32, ssize: u32, rsize: u32) -> R<bool> {
-    let sp = c.g[SP][0];
-    let frame = (sp as u32).wrapping_sub(0x10);
-    c.g[SP][0] = sx(frame);
-    sw(c, frame, 0);
-    let args = [CLIENT, fno, 0, send, ssize, RECV, rsize, 0];
-    for (reg, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(args) {
-        c.g[reg][0] = sx(v);
-    }
-    call_ptr(c, SIF_CALL_RPC, JOB_RA)?;
-    c.g[SP][0] = sp;
-    Ok((c.g[V0][0] as i64) >= 0)
+    lend(c, 0x10, |c, at| -> R<bool> {
+        sw(c, at, 0);
+        let args = [CLIENT, fno, 0, send, ssize, RECV, rsize, 0];
+        for (reg, v) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().zip(args) {
+            c.g[reg][0] = sx(v);
+        }
+        call_ptr(c, SIF_CALL_RPC, JOB_RA)?;
+        Ok((c.g[V0][0] as i64) >= 0)
+    })
 }
 
 /// The accept word the IOP answered the send with.

@@ -431,13 +431,11 @@ fn stream_buffer_set_pan(c: &mut Cpu, this: u32, left: u32, right: u32) -> R<()>
 /// `int StreamBuffer_GetCurrentRequest(StreamBuffer* self)` (0x2aa210): the handle of the request
 /// the buffer's stream is playing, or -1 when the stream holds none.
 fn stream_buffer_get_current_request(c: &mut Cpu, this: u32) -> R<i32> {
-    guest_call::with_stack(c, 0x20, |c| {
-        let stream = stream_buffer_get_status_value(c, this)?;
-        Ok(if stream.state == 0 {
-            -1
-        } else {
-            stream.request_handle as i32
-        })
+    let stream = stream_buffer_get_status_value(c, this)?;
+    Ok(if stream.state == 0 {
+        -1
+    } else {
+        stream.request_handle as i32
     })
 }
 
@@ -479,22 +477,20 @@ fn stream_buffer_set_pitch(c: &mut Cpu, this: u32, pitch: u32) -> R<()> {
 /// The three arguments are whole registers because the driver gets them unchanged. Returns the
 /// `v0` that `SNDSTRM_Queue` leaves.
 fn stream_buffer_queue(c: &mut Cpu, this: u32, hold: u64, name: u64, off: u64) -> R<u64> {
-    guest_call::with_stack(c, 0x50, |c| {
-        let big_file = c.lw(this.wrapping_add(STREAM_M_BIG_HEADER)) as u32;
-        let (file, off) = if big_file == 0 {
-            (name, off)
-        } else {
-            let entry = big_find_entry_value(c, big_file, name as u32, 0)?;
-            // `SNDSTRM_Queue` may leave `v0` alone; the game has the lookup's answer in it.
-            c.g[V0][0] = sx(entry.name);
-            (
-                sx(this.wrapping_add(STREAM_M_BIG_FILE_NAME)),
-                sx((off as u32).wrapping_add(entry.offset)),
-            )
-        };
-        let handle = c.lw(this.wrapping_add(STREAM_M_HANDLE));
-        guest_call::call_words(c, SNDSTRM_QUEUE, &[handle, hold, file, off])
-    })
+    let big_file = c.lw(this.wrapping_add(STREAM_M_BIG_HEADER)) as u32;
+    let (file, off) = if big_file == 0 {
+        (name, off)
+    } else {
+        let entry = big_find_entry_value(c, big_file, name as u32, 0)?;
+        // `SNDSTRM_Queue` may leave `v0` alone; the game has the lookup's answer in it.
+        c.g[V0][0] = sx(entry.name);
+        (
+            sx(this.wrapping_add(STREAM_M_BIG_FILE_NAME)),
+            sx((off as u32).wrapping_add(entry.offset)),
+        )
+    };
+    let handle = c.lw(this.wrapping_add(STREAM_M_HANDLE));
+    guest_call::call_words(c, SNDSTRM_QUEUE, &[handle, hold, file, off])
 }
 
 // --- StreamArray_Queue (0x2aad78, cStreamSys_STREAM_Queue). -----------------------------------

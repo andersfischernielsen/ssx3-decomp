@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{read_vid_engine, with_vid_engine};
 
 type R<T> = Result<T, Unwound>;
@@ -151,16 +152,6 @@ const Q_HEAD: u32 = 0x8c;
 const Q_TAIL: u32 = 0x90;
 const Q_FULL: u32 = 0x94;
 
-/// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
-fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
-}
-
 /// Copy a command entry (0x1c bytes, any alignment, read whole before it is written).
 fn copy_entry(c: &mut Cpu, from: u32, to: u32) {
     let mut bytes = [0u8; ENTRY_SIZE as usize];
@@ -192,7 +183,7 @@ pub fn script_movie_open(c: &mut Cpu, this: u32, file: u32) -> R<u32> {
         [mem, STR_VID_ENGINE_PLAYER, PLAYER_FLAGS, 0],
     )?;
     with_vid_engine(c, this, |v| v.player = player);
-    scratch(c, PARAMS_SIZE, |c, params| {
+    lend(c, PARAMS_SIZE, |c, params| -> R<u32> {
         gcall(
             c,
             PLAYER_INIT_OPEN_PARAMS,

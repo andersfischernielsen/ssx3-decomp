@@ -34,6 +34,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -137,15 +138,20 @@ fn ipu_sign_busy(c: &mut Cpu) -> bool {
     (c.lw(IPU_CTRL) as u32 & 0x8000_0000) != 0
 }
 
-/// Run `f` with `bytes` of scratch below `sp`; restore `sp` on success (an unwinding callee
-/// leaves the frame open, as the old bodies' early `return` does).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
+/// The block lent for a callback event: the one-word record at `+0`, with room up to `+0x30`
+/// (the old frame) so a callback that writes the transfer-state words at `+0x20`/`+0x24` stays
+/// inside it and never reaches the caller's frame.
+const EVENT_BLOCK: u32 = 0x30;
+
+/// Raise callback event `event` through `libmpeg_DispatchCallback(dec->callback, &record)`: the
+/// event record is lent guest memory (`scratch::lend`, [`EVENT_BLOCK`]) for the time of the call.
+fn raise_event(c: &mut Cpu, dec: u32, event: u32) -> R<()> {
+    let cb = rd32(c, dec.wrapping_add(DEC_CALLBACK));
+    lend(c, EVENT_BLOCK, |c, ev| {
+        c.sw(ev, event as u64);
+        call_full(c, DISPATCH_CALLBACK, [sx(cb), sx(ev), 0, 0, 0, 0, 0, 0])
+    })?;
+    Ok(())
 }
 
 /// Polls per `CallbackNodata` call in the generated loops (the callback runs when the
@@ -231,7 +237,7 @@ fn wait_dma_str_clear(c: &mut Cpu, chcr: u32, head: u32, what: &str) -> R<()> {
 /// macroblocks to RGB with the IPU, the from-IPU DMA writing to `addr` (channel 3, quadword
 /// count `n << 6`). Waits for the IPU to go idle (sign bit), stops interrupts, programs the
 /// DMA channel, re-enables interrupts when they were on, runs the IPU command
-/// `n | 0x70000000`, raises callback event 4 through a one-word stack record, then waits for
+/// `n | 0x70000000`, raises callback event 4 through a one-word lent record, then waits for
 /// the DMA channel's `STR` to clear and the IPU to go idle again.
 pub fn libmpeg_ipu_csc(c: &mut Cpu, dec_full: u64, addr_full: u64, n_full: u64) -> R<()> {
     let dec = dec_full as u32;
@@ -252,24 +258,18 @@ pub fn libmpeg_ipu_csc(c: &mut Cpu, dec_full: u64, addr_full: u64, n_full: u64) 
         IPU_COMMAND,
         [dec_full, n_full | 0x7000_0000, 0, 0, 0, 0, 0, 0],
     )?;
-    with_stack(c, 0x70, |c, ev| {
-        let ev_full = c.g[SP][0];
-        let cb = rd32(c, dec.wrapping_add(DEC_CALLBACK));
-        c.sw(ev, 4);
-        call_full(c, DISPATCH_CALLBACK, [sx(cb), ev_full, 0, 0, 0, 0, 0, 0])?;
-        wait_dma_str_clear(
-            c,
-            D3_CHCR,
-            0x0040_8c48,
-            "libmpeg_IpuCsc: the DMA channel stays busy",
-        )?;
-        wait_ipu_idle_sign(
-            c,
-            0x0040_8c70,
-            "libmpeg_IpuCsc: the IPU stays busy (final wait)",
-        )?;
-        Ok(())
-    })
+    raise_event(c, dec, 4)?;
+    wait_dma_str_clear(
+        c,
+        D3_CHCR,
+        0x0040_8c48,
+        "libmpeg_IpuCsc: the DMA channel stays busy",
+    )?;
+    wait_ipu_idle_sign(
+        c,
+        0x0040_8c70,
+        "libmpeg_IpuCsc: the IPU stays busy (final wait)",
+    )
 }
 
 // --- libmpeg_IpuCscDma (0x408df0). ------------------------------------------------------------
@@ -315,13 +315,7 @@ pub fn libmpeg_ipu_csc_dma(c: &mut Cpu, dec_full: u64, addr_full: u64, size_full
         call_full(c, EINTR, [0; 8])?;
     }
     c.sw(IPU_CMD, 0x7000_03ff);
-    with_stack(c, 0x30, |c, ev| {
-        let ev_full = c.g[SP][0];
-        let cb = rd32(c, dec.wrapping_add(DEC_CALLBACK));
-        c.sw(ev, 4);
-        call_full(c, DISPATCH_CALLBACK, [sx(cb), ev_full, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })?;
+    raise_event(c, dec, 4)?;
     // The old body samples the stop flag and the chunk count here, before the wait.
     let (stop, n) = {
         let x = c.state::<CscXfer>();
@@ -441,7 +435,7 @@ pub fn libmpeg_setup_frame_buffers(
 /// again, stops interrupts, points to-IPU DMA channel 4 at `srcAddr & 0xfffffff` for four
 /// quadwords and starts it (`CHCR 0x101`), re-enables interrupts when they were on, issues
 /// the IPU command, waits for the IPU, and raises callback event 3. Both callback events use
-/// a one-word stack record.
+/// a one-word lent record.
 pub fn libmpeg_load_iq_matrix(
     c: &mut Cpu,
     sys_full: u64,
@@ -449,28 +443,21 @@ pub fn libmpeg_load_iq_matrix(
     src_full: u64,
 ) -> R<()> {
     let sys = sys_full as u32;
-    with_stack(c, 0x60, |c, ev| {
-        let ev_full = c.g[SP][0];
-        let cb = rd32(c, sys.wrapping_add(DEC_CALLBACK));
-        c.sw(ev, 2);
-        call_full(c, DISPATCH_CALLBACK, [sx(cb), ev_full, 0, 0, 0, 0, 0, 0])?;
-        call_full(c, IPU_WAIT_BUSY, [sys_full, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(IPU_CMD, 0);
-        call_full(c, IPU_WAIT_BUSY, [sys_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let intr = call_full(c, DINTR, [0; 8])?;
-        c.sw(D4_MADR, ((src_full as u32) & 0x0fff_ffff) as u64);
-        c.sw(D4_QWC, 4);
-        c.sw(D4_CHCR, 0x101);
-        if intr != 0 {
-            call_full(c, EINTR, [0; 8])?;
-        }
-        call_full(c, IPU_COMMAND, [sys_full, ipu_cmd_full, 0, 0, 0, 0, 0, 0])?;
-        call_full(c, IPU_WAIT_BUSY, [sys_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let cb = rd32(c, sys.wrapping_add(DEC_CALLBACK));
-        c.sw(ev, 3);
-        call_full(c, DISPATCH_CALLBACK, [sx(cb), ev_full, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+    raise_event(c, sys, 2)?;
+    call_full(c, IPU_WAIT_BUSY, [sys_full, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(IPU_CMD, 0);
+    call_full(c, IPU_WAIT_BUSY, [sys_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let intr = call_full(c, DINTR, [0; 8])?;
+    c.sw(D4_MADR, ((src_full as u32) & 0x0fff_ffff) as u64);
+    c.sw(D4_QWC, 4);
+    c.sw(D4_CHCR, 0x101);
+    if intr != 0 {
+        call_full(c, EINTR, [0; 8])?;
+    }
+    call_full(c, IPU_COMMAND, [sys_full, ipu_cmd_full, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, IPU_WAIT_BUSY, [sys_full, 0, 0, 0, 0, 0, 0, 0])?;
+    raise_event(c, sys, 3)?;
+    Ok(())
 }
 
 // --- Unsupported MPEG extension stubs (0x403d70..0x403da0). -----------------------------------

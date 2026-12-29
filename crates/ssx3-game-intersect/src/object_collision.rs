@@ -33,12 +33,12 @@
 //!     reading anything.
 //!
 //! `FlexBridge_Intersect` builds the bridge's triangle mesh (a `Collide_MeshLeafTriangles`
-//! leaf, `LM_*`) in a scratch frame at the old body's `sp`, moves the query volume into the
+//! leaf, `LM_*`) in lent guest memory (`scratch::lend`), moves the query volume into the
 //! bridge's space (the rigid inverse of the instance matrix, `1 / scale` in `f12`), collides the
 //! mesh, moves the volume back, and then rewrites every hit record from the bridge's space into
 //! world space. The matrix products go through `VuF32` lane by lane in the old instruction
 //! order, the scaled position through `FpuF32`. The buffers a register-level callee reads (the
-//! mesh leaf and the inverse matrix) live in the frame below `sp`, at the old offsets. Guest
+//! mesh leaf and the inverse matrix) are lent for the three calls that take them. Guest
 //! reads and stores keep the old order, because the outputs may alias inputs: the matrix is read
 //! again for every product (a record may land on it), the instance, its part table and the part
 //! records are read again after every store, and the zero vector is read from the game image
@@ -68,6 +68,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -107,7 +108,7 @@ const FLEX_VERTS: u32 = 0x7c;
 const FLEX_NORMALS: u32 = 0x80;
 const FLEX_INDICES: u32 = 0x84;
 
-/// The mesh leaf `Collide_MeshLeafTriangles` reads, built in the frame: the triangle count
+/// The mesh leaf `Collide_MeshLeafTriangles` reads, built in lent memory: the triangle count
 /// minus one (twice) and the count (twice) as halfwords, the indices, the vertices and the
 /// normals; the boxes (+8) are not set.
 const LM_LAST: u32 = 0x00;
@@ -115,9 +116,9 @@ const LM_COUNT: u32 = 0x02;
 const LM_INDICES: u32 = 0x04;
 const LM_VERTS: u32 = 0x0c;
 const LM_NORMALS: u32 = 0x10;
-/// The frame: the mesh leaf at the bottom, the inverse matrix at +0x20.
-const FRAME: u32 = 0x110;
-const FRAME_INVERSE: u32 = 0x20;
+/// The lent memory: the mesh leaf at the bottom, the inverse matrix (four quadwords) at +0x20.
+const LENT: u32 = 0x60;
+const LENT_INVERSE: u32 = 0x20;
 /// Most triangles a mesh has (a halfword count): more hits than that cannot come back.
 const MAX_HITS: u32 = 0xffff;
 
@@ -223,17 +224,6 @@ fn mat_mul(rows: [V4; 4], v: V4) -> V4 {
         let acc = VuF32::madd(acc, rows[2][l], v[2]);
         VuF32::madd(acc, rows[3][l], v[3])
     })
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Stop the machine with a diagnostic; the caller returns the `Unwound` this gives.
@@ -357,7 +347,9 @@ pub fn flex_bridge_intersect(
         return Ok(0);
     }
     let node = this as u32;
-    framed(c, FRAME, |c, mesh| {
+    // The mesh leaf and the inverse matrix are lent to the transform, the collision and the
+    // untransform (the query volume may keep the matrix's address until then).
+    let (found, matrix_at) = lend(c, LENT, |c, mesh| -> R<_> {
         let count = rd32(c, node.wrapping_add(FLEX_COUNT));
         let verts = rd32(c, node.wrapping_add(FLEX_VERTS));
         let indices = rd32(c, node.wrapping_add(FLEX_INDICES));
@@ -387,7 +379,7 @@ pub fn flex_bridge_intersect(
         negated[3] = VuF32::ZERO;
         let t = mat_mul(inverse, negated);
         inverse[3] = [t[0], t[1], t[2], VuF32::ONE];
-        let inverse_at = mesh.wrapping_add(FRAME_INVERSE);
+        let inverse_at = mesh.wrapping_add(LENT_INVERSE);
         for (r, row) in inverse.into_iter().enumerate() {
             wrq(c, inverse_at.wrapping_add(0x10 * r as u32), row);
         }
@@ -406,23 +398,24 @@ pub fn flex_bridge_intersect(
         let found = call_regs(c, MESH_LEAF_TRIANGLES, &[query, sx(mesh), 1, hits, num])?;
         let query_vtable = c.lw((query as u32).wrapping_add(VOLUME_VTABLE));
         call_virtual(c, query_vtable, VOLUME_VT_UNTRANSFORM, query, &[])?;
+        Ok((found, matrix_at))
+    })?;
 
-        if (found as i64) <= 0 {
-            return Ok(found);
-        }
-        let records = found as u32;
-        if records == 0 || records > MAX_HITS {
-            return Err(halt(
-                c,
-                "FlexBridge_Intersect: hit count beyond the triangles of a mesh",
-            ));
-        }
-        for k in 0..records {
-            let hit = (hits as u32).wrapping_add(HIT_SIZE.wrapping_mul(k));
-            hit_to_node_space(c, node, matrix_at, hit);
-        }
-        Ok(found)
-    })
+    if (found as i64) <= 0 {
+        return Ok(found);
+    }
+    let records = found as u32;
+    if records == 0 || records > MAX_HITS {
+        return Err(halt(
+            c,
+            "FlexBridge_Intersect: hit count beyond the triangles of a mesh",
+        ));
+    }
+    for k in 0..records {
+        let hit = (hits as u32).wrapping_add(HIT_SIZE.wrapping_mul(k));
+        hit_to_node_space(c, node, matrix_at, hit);
+    }
+    Ok(found)
 }
 
 /// One hit record of `FlexBridge_Intersect`: reset its words, move the position (scaled by the
@@ -738,7 +731,10 @@ mod tests {
     // reads (the first `a` of `a0`..`a3`, the first `t` of `t0`..`t3`, whole 64 bits; the others
     // are not recorded: a stale register the callee never reads may differ), `f12` when it is
     // read. The two sides must write the same record. Further words (`+0x50..`) are the fake's own.
+    // A pointer into the stack window (the lent mesh leaf and inverse matrix) is recorded as one
+    // token: the two sides lend at different offsets.
     fn journal(c: &mut Cpu, id: u32, a: usize, t: usize, f12: bool) -> (u32, u32) {
+        const STACK_TOP: u32 = crate::difftest::SP;
         let n = c.bus.read32(CNT);
         c.bus.write32(CNT, n.wrapping_add(1));
         let at = JOURNAL + 0x100 * (n % 256);
@@ -750,6 +746,7 @@ mod tests {
                 (T0 + i - 4, i - 4 < t)
             };
             let v = if read { c.g[reg][0] } else { 0 };
+            let v = crate::difftest::vectors::value_or_stack(v, &(STACK_TOP - 0x4000..STACK_TOP));
             c.bus.write64(at + 8 + 8 * i as u32, v);
         }
         let f = if f12 { c.f[12] as u64 } else { 0 };

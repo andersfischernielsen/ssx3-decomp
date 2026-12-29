@@ -84,39 +84,10 @@ fn sprintf(c: &mut Cpu, buf: u32, fmt: u32, v: [u32; 5]) -> Result<u32, crate::c
 /// unbind the voice RPC; finally `cUsbKeyboard_createInstance`.
 pub(crate) async fn ssx_load_net_modules(cx: &mut Ctx) -> Flow {
     let c = cx.cpu();
-    // The 0x140-byte frame: the sprintf buffer sits at its bottom.
-    let sp0 = c.g[29][0] as u32;
-    let buf = sp0.wrapping_sub(0x140);
-    c.g[29][0] = sx(buf);
-
-    load_module(c, data(0x5678), 0, 0x2b, data(0x5668))?; // USBD.IRX ("hub")
-    load_module(c, data(0x5638), 0, 0x10, data(0x5628))?; // USBKB.IRX ("keybd")
-    load_module(c, data(0x5618), 0, 0, 0)?; // DEV9.IRX
-    let iop = c.lw(gp(c).wrapping_add(0xda4)) as u32;
-    gcall(c, IOP_POWEROFF, [iop, 0, 0, 0])?;
-    load_module(c, data(0x5608), 1, 0x12, data(0x55f8))?; // INET.IRX ("mem=96KB")
-    let cdrom = data(0x66e8);
-    let one = HI_STR2.wrapping_add(0x29f0);
-    let n = sprintf(c, buf, data(0x55e0), [cdrom, one, 0, cdrom, one])?;
-    load_module(c, data(0x55a8), 1, n.wrapping_add(1), buf)?; // NETCNF.IRX (buf)
-    load_module(c, data(0x5598), 1, 0x14, data(0x5588))?; // INETCTL.IRX ("-no_auto")
     let at = gp(c).wrapping_sub(0x704);
-    c.sw(at, 0);
-    load_module(c, data(0x5570), 0, 0, 0)?; // SMAP.IRX
-    let mut smap_ok = false;
-    if (c.g[V0][0] as i64) >= 0 {
-        smap_ok = true;
-        c.sw(at, 1);
-    }
-    load_module(c, HI_STR2.wrapping_add(0x29f8), 1, 0, 0)?; // PPP.IRX
-    let n = sprintf(c, buf, data(0x5560), [cdrom, one, 0, 0, 0])?;
-    load_module(c, data(0x5538), 0, n.wrapping_add(1), buf)?; // SPDUART.IRX (buf)
-    if (c.g[V0][0] as i64) >= 0 {
-        c.sw(at, 1);
-    }
-    if c.lw(at) as u32 != 0 && smap_ok {
-        load_module(c, data(0x5528), 1, 0, 0)?; // PPPOE.IRX
-    }
+    // The sprintf buffer (0x100 bytes, as the original frame gives it) is lent to `sprintf`
+    // and the module loader; nothing after the wait uses it.
+    ssx3_game_base::scratch::lend(c, 0x100, |c, buf| load_net_drivers(c, buf, at))?;
 
     // THREAD_yieldticks(10): a frame sleep.
     cx.sleep(10).await;
@@ -137,7 +108,39 @@ pub(crate) async fn ssx_load_net_modules(cx: &mut Ctx) -> Flow {
         }
     }
     gcall(c, 0x0026_6788, [0; 4])?; // cUsbKeyboard_createInstance
-    c.g[29][0] = sx(sp0);
+    Ok(())
+}
+
+/// The modules before the wait (USBD .. PPPOE); `buf` is the lent sprintf buffer, `at` the
+/// network adapter flag (`gp - 0x704`).
+fn load_net_drivers(c: &mut Cpu, buf: u32, at: u32) -> Flow {
+    load_module(c, data(0x5678), 0, 0x2b, data(0x5668))?; // USBD.IRX ("hub")
+    load_module(c, data(0x5638), 0, 0x10, data(0x5628))?; // USBKB.IRX ("keybd")
+    load_module(c, data(0x5618), 0, 0, 0)?; // DEV9.IRX
+    let iop = c.lw(gp(c).wrapping_add(0xda4)) as u32;
+    gcall(c, IOP_POWEROFF, [iop, 0, 0, 0])?;
+    load_module(c, data(0x5608), 1, 0x12, data(0x55f8))?; // INET.IRX ("mem=96KB")
+    let cdrom = data(0x66e8);
+    let one = HI_STR2.wrapping_add(0x29f0);
+    let n = sprintf(c, buf, data(0x55e0), [cdrom, one, 0, cdrom, one])?;
+    load_module(c, data(0x55a8), 1, n.wrapping_add(1), buf)?; // NETCNF.IRX (buf)
+    load_module(c, data(0x5598), 1, 0x14, data(0x5588))?; // INETCTL.IRX ("-no_auto")
+    c.sw(at, 0);
+    load_module(c, data(0x5570), 0, 0, 0)?; // SMAP.IRX
+    let mut smap_ok = false;
+    if (c.g[V0][0] as i64) >= 0 {
+        smap_ok = true;
+        c.sw(at, 1);
+    }
+    load_module(c, HI_STR2.wrapping_add(0x29f8), 1, 0, 0)?; // PPP.IRX
+    let n = sprintf(c, buf, data(0x5560), [cdrom, one, 0, 0, 0])?;
+    load_module(c, data(0x5538), 0, n.wrapping_add(1), buf)?; // SPDUART.IRX (buf)
+    if (c.g[V0][0] as i64) >= 0 {
+        c.sw(at, 1);
+    }
+    if c.lw(at) as u32 != 0 && smap_ok {
+        load_module(c, data(0x5528), 1, 0, 0)?; // PPPOE.IRX
+    }
     Ok(())
 }
 
@@ -163,9 +166,6 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
     let c = cx.cpu();
     c.g[A0][0] = sx(app);
     ssx3_ee_rt::prof::enter(c, 0x0022_82d0);
-    // The 0x330-byte frame (callees run below it).
-    let sp0 = c.g[29][0] as u32;
-    c.g[29][0] = sx(sp0.wrapping_sub(0x330));
 
     // initOnline(): net modules.
     if load_net {
@@ -300,7 +300,6 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
         let track = c.lw(app + APP_CMDLINE_TRACK) as u32;
         gcall(c, 0x0031_84e8, [gp(c).wrapping_add(0x1bc8), track, 0, 0])?; // cBXString::operator=
     }
-    c.g[29][0] = sx(sp0);
     Ok(())
 }
 

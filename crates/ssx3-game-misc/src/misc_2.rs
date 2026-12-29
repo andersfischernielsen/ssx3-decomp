@@ -32,6 +32,7 @@ use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::rider_handler::read_punch_fx;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_intersect::worldsphtree_8::overlap_list_find_nearest_rail_at;
 
@@ -122,7 +123,8 @@ const VT_DRAW_SPRITE: u32 = 0x270;
 const VT_DRAW_SPRITE_FN: u32 = 0x274;
 const RECORD_TEMPLATE: u32 = 0x0050_1420;
 const ATTACK_FX_LOOP_HEAD: u32 = 0x002f_16d0;
-const ATTACK_FX_FRAME: u32 = 0xb0;
+/// The sprite call's size (`+0`), uv0 (`+0x10`) and uv1 (`+0x20`) arguments, lent.
+const ATTACK_FX_SPRITE_ARGS: u32 = 0x30;
 
 /// The render-state field masks of `RiderBase_RenderAttackFX` (32-bit words).
 const RS_MASK_1: u32 = 0xfe7f_ffff;
@@ -182,17 +184,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
 /// `sqrt(dot(a, a))` through the VU's `sqrt` (Q).
 fn vlength(a: V4) -> VuF32 {
     VuF32::sqrt(vdot(a, a))
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the callees
-/// see the same stack pointer and the buffers sit at the old offsets); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// An eight-byte little-endian unaligned load (`ldl`/`ldr` pair).
@@ -591,63 +582,64 @@ pub fn rider_base_render_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     if read_punch_fx(c, this, |p| p.active) == 0 {
         return Ok(());
     }
-    framed(c, ATTACK_FX_FRAME, |c, buf| {
-        let gfx1 = rd32(c, gp(c).wrapping_sub(GP_GFX));
-        let p0 = rd32(c, gfx1.wrapping_add(GFX_STATE_TOP));
-        // Save the old 20-byte record one slot up, then advance the cursor and copy the template
-        // into the new top (the old body's exact unaligned 8-byte pair groups).
-        let q0 = rd64u(c, p0);
-        let q1 = rd64u(c, p0.wrapping_add(8));
-        let w = rd32(c, p0.wrapping_add(0x10));
-        wr64u(c, p0.wrapping_add(0x14), q0);
-        wr64u(c, p0.wrapping_add(0x1c), q1);
-        wr32(c, p0.wrapping_add(0x24), w);
-        let top = rd32(c, gfx1.wrapping_add(GFX_STATE_TOP)).wrapping_add(GFX_STATE_STEP);
-        wr32(c, gfx1.wrapping_add(GFX_STATE_TOP), top);
+    let gfx1 = rd32(c, gp(c).wrapping_sub(GP_GFX));
+    let p0 = rd32(c, gfx1.wrapping_add(GFX_STATE_TOP));
+    // Save the old 20-byte record one slot up, then advance the cursor and copy the template
+    // into the new top (the old body's exact unaligned 8-byte pair groups).
+    let q0 = rd64u(c, p0);
+    let q1 = rd64u(c, p0.wrapping_add(8));
+    let w = rd32(c, p0.wrapping_add(0x10));
+    wr64u(c, p0.wrapping_add(0x14), q0);
+    wr64u(c, p0.wrapping_add(0x1c), q1);
+    wr32(c, p0.wrapping_add(0x24), w);
+    let top = rd32(c, gfx1.wrapping_add(GFX_STATE_TOP)).wrapping_add(GFX_STATE_STEP);
+    wr32(c, gfx1.wrapping_add(GFX_STATE_TOP), top);
 
-        let gfx2 = rd32(c, gp(c).wrapping_sub(GP_GFX));
-        let st = rd32(c, gfx2.wrapping_add(GFX_STATE_TOP));
-        let t0 = rd64u(c, RECORD_TEMPLATE);
-        let t1 = rd64u(c, RECORD_TEMPLATE.wrapping_add(8));
-        let tw = rd32(c, RECORD_TEMPLATE.wrapping_add(0x10));
-        wr64u(c, st, t0);
-        wr64u(c, st.wrapping_add(8), t1);
-        wr32(c, st.wrapping_add(0x10), tw);
+    let gfx2 = rd32(c, gp(c).wrapping_sub(GP_GFX));
+    let st = rd32(c, gfx2.wrapping_add(GFX_STATE_TOP));
+    let t0 = rd64u(c, RECORD_TEMPLATE);
+    let t1 = rd64u(c, RECORD_TEMPLATE.wrapping_add(8));
+    let tw = rd32(c, RECORD_TEMPLATE.wrapping_add(0x10));
+    wr64u(c, st, t0);
+    wr64u(c, st.wrapping_add(8), t1);
+    wr32(c, st.wrapping_add(0x10), tw);
 
-        let gfx_fb = rd32(c, gp(c).wrapping_sub(GP_GFX));
-        let st = rd32(c, gfx_fb.wrapping_add(GFX_STATE_TOP));
-        let fb = rd32(c, gfx_fb.wrapping_add(GFX_FRAME_BUFFER));
-        c.sh(st.wrapping_add(STATE_TEXID), fb as u64);
+    let gfx_fb = rd32(c, gp(c).wrapping_sub(GP_GFX));
+    let st = rd32(c, gfx_fb.wrapping_add(GFX_STATE_TOP));
+    let fb = rd32(c, gfx_fb.wrapping_add(GFX_FRAME_BUFFER));
+    c.sh(st.wrapping_add(STATE_TEXID), fb as u64);
 
-        let gfx_p = rd32(c, gp(c).wrapping_sub(GP_GFX));
-        let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
-        let flags = rd32(c, st);
-        wr32(c, st, flags | 0xc);
-        let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
-        let v = rd32(c, st.wrapping_add(4)) & RS_MASK_1;
-        wr32(c, st.wrapping_add(4), v);
-        let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
-        let v = rd32(c, st.wrapping_add(4)) & RS_MASK_2;
-        wr32(c, st.wrapping_add(4), v);
-        let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
-        let v = (rd32(c, st.wrapping_add(4)) & RS_MASK_3) | RS_OR_3;
-        wr32(c, st.wrapping_add(4), v);
-        let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
-        let v = (rd32(c, st.wrapping_add(4)) & RS_MASK_4) | 2;
-        wr32(c, st.wrapping_add(4), v);
-        let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
-        let v = rd32(c, st.wrapping_add(8)) & RS_MASK_5;
-        wr32(c, st.wrapping_add(8), v);
-        let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
-        let v = (rd32(c, st.wrapping_add(8)) & RS_MASK_6) | 0xe0;
-        wr32(c, st.wrapping_add(8), v);
-        let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
-        let v = (rd32(c, st.wrapping_add(4)) & RS_MASK_7) | 0x1c;
-        wr32(c, st.wrapping_add(4), v);
-        let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
-        let v = (rd32(c, st.wrapping_add(4)) & RS_MASK_8) | RS_OR_8;
-        wr32(c, st.wrapping_add(4), v);
+    let gfx_p = rd32(c, gp(c).wrapping_sub(GP_GFX));
+    let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
+    let flags = rd32(c, st);
+    wr32(c, st, flags | 0xc);
+    let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
+    let v = rd32(c, st.wrapping_add(4)) & RS_MASK_1;
+    wr32(c, st.wrapping_add(4), v);
+    let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
+    let v = rd32(c, st.wrapping_add(4)) & RS_MASK_2;
+    wr32(c, st.wrapping_add(4), v);
+    let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
+    let v = (rd32(c, st.wrapping_add(4)) & RS_MASK_3) | RS_OR_3;
+    wr32(c, st.wrapping_add(4), v);
+    let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
+    let v = (rd32(c, st.wrapping_add(4)) & RS_MASK_4) | 2;
+    wr32(c, st.wrapping_add(4), v);
+    let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
+    let v = rd32(c, st.wrapping_add(8)) & RS_MASK_5;
+    wr32(c, st.wrapping_add(8), v);
+    let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
+    let v = (rd32(c, st.wrapping_add(8)) & RS_MASK_6) | 0xe0;
+    wr32(c, st.wrapping_add(8), v);
+    let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
+    let v = (rd32(c, st.wrapping_add(4)) & RS_MASK_7) | 0x1c;
+    wr32(c, st.wrapping_add(4), v);
+    let st = rd32(c, gfx_p.wrapping_add(GFX_STATE_TOP));
+    let v = (rd32(c, st.wrapping_add(4)) & RS_MASK_8) | RS_OR_8;
+    wr32(c, st.wrapping_add(4), v);
 
+    // The sprite call reads the size and the two uv corners through their addresses.
+    lend(c, ATTACK_FX_SPRITE_ARGS, |c, buf| -> R<()> {
         let mut gfx = rd32(c, gp(c).wrapping_sub(GP_GFX));
         let mut pos = this.wrapping_add(ATTACK_FX_POS);
         let mut colour = this.wrapping_add(ATTACK_FX_COLOUR);
@@ -687,15 +679,16 @@ pub fn rider_base_render_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
                 deliver_event_here(c, ATTACK_FX_LOOP_HEAD);
             }
         }
-        let gfx = rd32(c, gp(c).wrapping_sub(GP_GFX));
-        let st = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
-        wr32(
-            c,
-            gfx.wrapping_add(GFX_STATE_TOP),
-            st.wrapping_sub(GFX_STATE_STEP),
-        );
         Ok(())
-    })
+    })?;
+    let gfx = rd32(c, gp(c).wrapping_sub(GP_GFX));
+    let st = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
+    wr32(
+        c,
+        gfx.wrapping_add(GFX_STATE_TOP),
+        st.wrapping_sub(GFX_STATE_STEP),
+    );
+    Ok(())
 }
 
 // --- Rider_SetSlew0Target (0x00113e80). -------------------------------------------------------
@@ -1083,11 +1076,17 @@ mod tests {
             let a3 = c.g[A3][0] as u32;
             let t0 = c.g[T0][0] as u32;
             let t1 = c.g[T1][0] as u32;
+            // The size and uv vectors are lent stack memory: their pointers as one token.
+            let token = |v: u32| {
+                let sp = crate::difftest::SP;
+                crate::difftest::vectors::value_or_stack(v as u64, &(sp.wrapping_sub(0x4000)..sp))
+                    as u32
+            };
             c.bus.write32(j, a0);
             c.bus.write32(j + 4, a1);
-            c.bus.write32(j + 8, a2);
-            c.bus.write32(j + 0x0c, a3);
-            c.bus.write32(j + 0x10, t0);
+            c.bus.write32(j + 8, token(a2));
+            c.bus.write32(j + 0x0c, token(a3));
+            c.bus.write32(j + 0x10, token(t0));
             c.bus.write32(j + 0x14, t1);
             for k in 0..2u32 {
                 let v_a2 = c.bus.read32(a2.wrapping_add(4 * k));

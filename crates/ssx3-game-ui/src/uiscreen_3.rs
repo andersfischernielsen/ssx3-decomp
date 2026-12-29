@@ -7,7 +7,7 @@
 //!
 //! `cUIScroll_SetRange` and `cUISlider_Render` read size vectors that the legacy virtual size
 //! getters (slot +0xa0) write. Those are real boundaries (a virtual slot): the vectors live in
-//! a lent `with_stack` buffer (an ABI view) that the typed body fills through the slot, reads
+//! a lent buffer ([`ssx3_game_base::scratch::lend`], an ABI view) that the typed body fills through the slot, reads
 //! back and passes on to the thumb setter (slot +0xa8). Everything else is a Rust value.
 //!
 //! Floats: `FpuF32` in the old FPU operation order (the PS2 `div.s`/`cvt.s.w`/compares).
@@ -24,6 +24,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -303,19 +304,6 @@ fn wr_f32(c: &mut Cpu, a: u32, v: FpuF32) {
     c.sw(a, v.0 as u64);
 }
 
-/// Run `f` with `bytes` of scratch below the stack pointer, restoring `sp` on success. The
-/// scratch is only ever lent to one virtual size getter/setter at a time (a real boundary).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// `widget->vt[show](widget, flag)` (slot 0x48).
 fn widget_show(c: &mut Cpu, widget: u64, flag: u64) -> R<()> {
     call_vslot(c, widget, SLOT_SHOW, flag)?;
@@ -370,7 +358,7 @@ fn scroll_layout(c: &mut Cpu, this_full: u64, track: u64) -> R<()> {
     // Real boundary: the legacy virtual size getters (slot +0xa0) write the track size at
     // `buf` and the thumb size at `buf + 0x10` (sV4: x, y, z, w); typed code reads them back
     // and lends the thumb size to the thumb setter (slot +0xa8).
-    with_stack(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         let tsize = buf;
         let nsize = buf.wrapping_add(0x10);
         call_vslot(c, track, SLOT_GET_SIZE, sx(tsize))?;
@@ -517,7 +505,7 @@ pub fn c_ui_slider_render(c: &mut Cpu, this: u64, dx: FpuF32, dy: FpuF32) -> R<(
     let first = c.lw(me.wrapping_add(SLIDER_END_A));
     let first_x = rd_f32(c, (first as u32).wrapping_add(WIDGET_POS));
     // Real boundary: the size getters (slot +0xa0) write s1 at `buf` and s2 at `buf + 0x10`.
-    let (s1_x, s2_x) = with_stack(c, 0x20, |c, buf| {
+    let (s1_x, s2_x) = lend(c, 0x20, |c, buf| {
         call_vslot(c, first, SLOT_GET_SIZE, sx(buf))?;
         let second = c.lw(me.wrapping_add(SLIDER_END_B));
         call_vslot(c, second, SLOT_GET_SIZE, sx(buf.wrapping_add(0x10)))?;

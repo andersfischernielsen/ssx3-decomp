@@ -394,15 +394,13 @@ impl PathStatus {
 /// where it is, or -8 without one. -18, with nothing in `out`, while PATH is off or works on a
 /// map.
 pub fn path_status(c: &mut Cpu, id: u64, out: u32) -> R<i32> {
-    guest_call::with_stack(c, 0x80, |c| {
-        if !select_first_map(c)? {
-            return Ok(NOT_READY);
-        }
-        PathStatus::NONE.store(c, out);
-        let found = find_status(c, id)?;
-        found.status.store(c, out);
-        end_status(c, &found)
-    })
+    if !select_first_map(c)? {
+        return Ok(NOT_READY);
+    }
+    PathStatus::NONE.store(c, out);
+    let found = find_status(c, id)?;
+    found.status.store(c, out);
+    end_status(c, &found)
 }
 
 /// [`path_status`] for typed callers, without the code: `None` where the game writes no record.

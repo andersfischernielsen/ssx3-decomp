@@ -18,15 +18,15 @@
 //! Floats: `StreamArray_GetTimeRemaining`'s `f0` is converted with `FpuF32::to_i32` (`cvt.w.s`),
 //! as the old body does; nothing else computes floats.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and register saves (except the
-//! speech scratch frame) and stale argument registers for callees that ignore them. Kernel
+//! Not reproduced on purpose: cycle charges, guest stack frames and register saves (but for the
+//! lent path and ninth argument) and stale argument registers for callees that ignore them. Kernel
 //! services: none.
 
 use crate::abi::{arg, arg64, mult, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::guest_call::{self, call_method, call_words, put_text};
+use crate::guest_call::{call_method, call_words, put_text};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -35,6 +35,7 @@ use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, read_audio_base};
 use ssx3_game_base::pathfinder::{
     read_player, read_request, read_track, with_player, with_request, with_track,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::printf::Arg;
 
@@ -178,8 +179,10 @@ const STR_DATA_DIR: u32 = 0x004a_3590;
 const TIMER_PLAYING: u32 = 0x004a_37d8;
 const TIMER_IDLE: u32 = 0x004a_37e0;
 const IDLE_DELAY_MS: i32 = 200;
-/// Where a speech's path is on the stack, after the ninth argument of the call that gets it.
+/// Where a speech's path is in the lent memory, after the ninth argument of the call that gets
+/// it, and the size of that memory (the old frame's 0x100-byte buffer).
 const PATH_ON_STACK: u32 = 0x10;
+const PLAY_EVENT_LENT: u32 = PATH_ON_STACK + 0x100;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -638,11 +641,19 @@ fn speech_streams(c: &mut Cpu) -> u64 {
     sx(vbase(c, system))
 }
 
-/// Starts the speech from the file `path`; returns its handle.
-fn start_speech(c: &mut Cpu, this: u32, event: u32, path: u64, hold: Option<u64>) -> R<u64> {
+/// Starts the speech from the file `path`; returns its handle. `lent` is the lent memory at the
+/// callee's `sp`, where its ninth argument goes.
+fn start_speech(
+    c: &mut Cpu,
+    this: u32,
+    event: u32,
+    lent: u32,
+    path: u64,
+    hold: Option<u64>,
+) -> R<u64> {
     let at = |offset: u32| this.wrapping_add(offset);
     let gain = c.lw(at(SPEECH_GAIN));
-    c.sw(c.g[SP][0] as u32, gain);
+    c.sw(lent, gain);
     c.f[12] = rd32(c, at(SPEECH_P2));
     let stream = c.lw(at(SPEECH_STREAM));
     let offset = c.lw(event.wrapping_add(SPEECH_EVENT_FILE_OFFSET));
@@ -683,28 +694,30 @@ fn speech_bank(c: &mut Cpu, this: u32, event: u32) -> R<i32> {
 pub fn speech_instance_play_event(c: &mut Cpu, inst: u64, event: u32) -> R<u64> {
     const NOTHING: u64 = u64::MAX;
     let this = inst as u32;
-    guest_call::with_stack(c, 0x170, |c| {
-        let bank = speech_bank(c, this, event)?;
-        if bank < 0 {
-            return Ok(NOTHING);
-        }
-        let system = sx(speech_system(c));
-        let channel = c.lw(this);
-        let key = c.lhu(event.wrapping_add(SPEECH_EVENT_KEY));
-        if call_words(c, SPEECH_APPLY_EVENT_CONTEXT, &[system, channel, key])? == 0 {
-            return Ok(NOTHING);
-        }
+    let bank = speech_bank(c, this, event)?;
+    if bank < 0 {
+        return Ok(NOTHING);
+    }
+    let system = sx(speech_system(c));
+    let channel = c.lw(this);
+    let key = c.lhu(event.wrapping_add(SPEECH_EVENT_KEY));
+    if call_words(c, SPEECH_APPLY_EVENT_CONTEXT, &[system, channel, key])? == 0 {
+        return Ok(NOTHING);
+    }
 
-        let slot = this
-            .wrapping_add(SPEECH_BANKS)
-            .wrapping_add((bank as u32).wrapping_shl(2));
-        let name = |c: &mut Cpu| rd32(c, slot).wrapping_add(SPEECH_NAME_OFFSET);
-        let bank_name = sx(name(c));
-        let language = call_words(c, SPEECH_GET_LANGUAGE, &[bank_name])? as u32;
-        let prefix = speech_system(c)
-            .wrapping_add(SPEECH_LANG_PREFIXES)
-            .wrapping_add(language.wrapping_mul(SPEECH_LANG_SIZE));
-        let path = sx((c.g[SP][0] as u32).wrapping_add(PATH_ON_STACK));
+    let slot = this
+        .wrapping_add(SPEECH_BANKS)
+        .wrapping_add((bank as u32).wrapping_shl(2));
+    let name = |c: &mut Cpu| rd32(c, slot).wrapping_add(SPEECH_NAME_OFFSET);
+    let bank_name = sx(name(c));
+    let language = call_words(c, SPEECH_GET_LANGUAGE, &[bank_name])? as u32;
+    let prefix = speech_system(c)
+        .wrapping_add(SPEECH_LANG_PREFIXES)
+        .wrapping_add(language.wrapping_mul(SPEECH_LANG_SIZE));
+    // The ninth argument of the player's `PlayPositional` at `lent + 0`, then the speech's path,
+    // which it reads.
+    lend(c, PLAY_EVENT_LENT, |c, lent| {
+        let path = sx(lent.wrapping_add(PATH_ON_STACK));
         let parts = [STR_DATA_DIR, prefix, name(c)];
         put_text(c, path as u32, STR_PATH_FORMAT, &parts.map(Arg::GuestStr));
 
@@ -729,13 +742,13 @@ pub fn speech_instance_play_event(c: &mut Cpu, inst: u64, event: u32) -> R<u64> 
                 let streams = speech_streams(c);
                 call_words(c, STREAM_SET_VOLUME_SCALE_PTR, &[streams, stream, scale])?;
             }
-            return start_speech(c, this, event, path, None);
+            return start_speech(c, this, event, lent, path, None);
         }
 
         let stream = c.lw(this.wrapping_add(SPEECH_STREAM));
         let streams = speech_streams(c);
         let playing = call_words(c, STREAM_PLAYING, &[streams, stream])? != 0;
-        let handle = start_speech(c, this, event, path, Some(u64::MAX))?;
+        let handle = start_speech(c, this, event, lent, path, Some(u64::MAX))?;
         if handle as i64 >= 0 {
             let (delay, callback) = if playing {
                 (remaining, TIMER_PLAYING)

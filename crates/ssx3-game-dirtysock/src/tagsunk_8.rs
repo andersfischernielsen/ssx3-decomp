@@ -10,7 +10,7 @@
 //! stale incoming arguments) are preserved in [`call_lanes`].
 //!
 //! Accepted Rule 4 bridge: `Net_StartGameSetup` formats the peer address (`"%d.%d.%d.%d"`) into
-//! a stack buffer of the old frame size (`0x180`) itself and lends that buffer to its single
+//! a lent buffer (`scratch::lend`) of the old frame size (`0x180`) itself, for its single
 //! `C_COMM_SYSTEM_CREATE_CHANNEL` call; the old `sprintf` call that wrote the same buffer is
 //! folded out (dropped in the boundary map). The other list-node records and their list-head
 //! spills become Rust locals; no legacy callee writes private stack scratch that is read back or
@@ -31,6 +31,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -179,19 +180,6 @@ fn call_lanes(c: &mut Cpu, target: u32, lanes: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally (an unwinding callee leaves the frame open, as the old epilogue did).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Interface slot 1 call (`vtable = *(iface + 0xc)`, `this = iface + delta`), with the old
@@ -534,7 +522,8 @@ pub fn net_disconnect_all(c: &mut Cpu, self_full: u64, arg_full: u64) -> R<u64> 
 
 /// `void Net_StartGameSetup(self, ip, port, a3, t0)` (0x2639e0): configure the race/player
 /// interfaces for two humans, publish the DSock channel record (`0x534b30`, port `0xe4a`),
-/// format `ip` as a dotted quad into a stack frame buffer, open the comm channel, start VoIP
+/// format `ip` as a dotted quad into a lent buffer (the old frame), open the comm channel on it,
+/// start VoIP
 /// when the global enable bit is set, then mark the setup live (`self[0] = 1`) and copy the
 /// timeout word to `self+0x10`. Returns the old body's whole `v0` (0 when VoIP is disabled, else
 /// `cVoipMan_Activate`'s answer).
@@ -548,76 +537,76 @@ pub fn net_start_game_setup(
 ) -> R<u64> {
     let self_lo = self_full as u32;
     c.sw(self_lo.wrapping_add(NET_SETUP_ARG4), t0_full);
-    with_stack(c, 0x180, |c, frame| {
-        let be1 = call_lanes(
-            c,
-            BE_LIBRARY_GET_INSTANCE,
-            &[self_full, ip_full, chan_full, a3_full],
-        )?;
-        let player_iface = call_lanes(c, BE_LIBRARY_GET_INTERFACE, &[be1, 1])?;
-        let be2 = call_lanes(c, BE_LIBRARY_GET_INSTANCE, &[])?;
-        let race_iface = call_lanes(c, BE_LIBRARY_GET_INTERFACE, &[be2, 0])?;
-        call_lanes(c, BE_NEW_RACE_INT_SET_NUM_HUMAN_PLAYERS, &[race_iface, 2])?;
-        start_iface_call(c, race_iface)?;
-        call_lanes(
-            c,
-            BE_NEW_PLAYER_INT_SET_PAD_INDEX_BY_SLOT,
-            &[player_iface, 0, a3_full],
-        )?;
-        call_lanes(
-            c,
-            BE_NEW_PLAYER_INT_SET_PAD_INDEX_BY_SLOT,
-            &[player_iface, 1],
-        )?;
-        start_iface_call(c, player_iface)?;
-        let app = c.lw(gp_sub(c, GP_APP));
-        let app_be = c.lw((app as u32).wrapping_add(0x78));
-        let net_iface = call_lanes(c, BE_LIBRARY_GET_INTERFACE, &[app_be, 7])?;
-        let timeout_initial = rd32(c, gp_sub(c, GP_DSOCK_TIMEOUT));
-        let base = DSOCK_CHANNEL_BASE;
-        c.sw(base, 1);
-        c.sw(
-            base.wrapping_add(DSOCK_CHANNEL_TIMEOUT),
-            timeout_initial as u64,
-        );
-        c.sw(base.wrapping_add(DSOCK_CHANNEL_PORT), 0xe4a);
-        c.sw(base.wrapping_add(DSOCK_CHANNEL_HOST), chan_full);
-        start_iface_call(c, net_iface)?;
-        start_iface_call(c, net_iface)?;
-        c.sw(self_lo.wrapping_add(NET_SETUP_PORT), chan_full);
-        let ip = ip_full as u32;
-        let b3 = (ip >> 24) & 0xff;
-        let b2 = (ip >> 16) & 0xff;
-        let b1 = (ip >> 8) & 0xff;
-        let b0 = ip & 0xff;
+    let be1 = call_lanes(
+        c,
+        BE_LIBRARY_GET_INSTANCE,
+        &[self_full, ip_full, chan_full, a3_full],
+    )?;
+    let player_iface = call_lanes(c, BE_LIBRARY_GET_INTERFACE, &[be1, 1])?;
+    let be2 = call_lanes(c, BE_LIBRARY_GET_INSTANCE, &[])?;
+    let race_iface = call_lanes(c, BE_LIBRARY_GET_INTERFACE, &[be2, 0])?;
+    call_lanes(c, BE_NEW_RACE_INT_SET_NUM_HUMAN_PLAYERS, &[race_iface, 2])?;
+    start_iface_call(c, race_iface)?;
+    call_lanes(
+        c,
+        BE_NEW_PLAYER_INT_SET_PAD_INDEX_BY_SLOT,
+        &[player_iface, 0, a3_full],
+    )?;
+    call_lanes(
+        c,
+        BE_NEW_PLAYER_INT_SET_PAD_INDEX_BY_SLOT,
+        &[player_iface, 1],
+    )?;
+    start_iface_call(c, player_iface)?;
+    let app = c.lw(gp_sub(c, GP_APP));
+    let app_be = c.lw((app as u32).wrapping_add(0x78));
+    let net_iface = call_lanes(c, BE_LIBRARY_GET_INTERFACE, &[app_be, 7])?;
+    let timeout_initial = rd32(c, gp_sub(c, GP_DSOCK_TIMEOUT));
+    let base = DSOCK_CHANNEL_BASE;
+    c.sw(base, 1);
+    c.sw(
+        base.wrapping_add(DSOCK_CHANNEL_TIMEOUT),
+        timeout_initial as u64,
+    );
+    c.sw(base.wrapping_add(DSOCK_CHANNEL_PORT), 0xe4a);
+    c.sw(base.wrapping_add(DSOCK_CHANNEL_HOST), chan_full);
+    start_iface_call(c, net_iface)?;
+    start_iface_call(c, net_iface)?;
+    c.sw(self_lo.wrapping_add(NET_SETUP_PORT), chan_full);
+    let ip = ip_full as u32;
+    let b3 = (ip >> 24) & 0xff;
+    let b2 = (ip >> 16) & 0xff;
+    let b1 = (ip >> 8) & 0xff;
+    let b0 = ip & 0xff;
+    let channel = lend(c, 0x180, |c, frame| {
         write_dotted_ip(c, frame, b3, b2, b1, b0);
         let port = c.lhu(base.wrapping_add(DSOCK_CHANNEL_PORT));
         let comm = c.lw(gp_sub(c, GP_COMM_SYSTEM));
-        let channel = call_lanes(
+        call_lanes(
             c,
             C_COMM_SYSTEM_CREATE_CHANNEL,
             &[comm, sx(frame), port, chan_full],
-        )?;
-        c.sw(self_lo.wrapping_add(NET_SETUP_CHANNEL), channel);
-        let be3 = call_lanes(c, BE_LIBRARY_GET_INSTANCE, &[])?;
-        let _ = call_lanes(c, BE_LIBRARY_GET_INTERFACE, &[be3, 4])?;
-        let voip_word = rd32(c, DSOCK_VOIP_ENABLE);
-        let voip_bit = (((voip_word as i32) >> 18) as u32) & 1;
-        let mut timeout = rd32(c, gp_sub(c, GP_SETUP_TIMEOUT));
-        let result = if voip_bit == 0 {
-            0u64
-        } else {
-            let voip1 = c.lw(gp_add(c, GP_VOIP_MAN));
-            call_lanes(c, VOIP_MAN_START, &[voip1, ip_full])?;
-            let voip2 = c.lw(gp_add(c, GP_VOIP_MAN));
-            let r = call_lanes(c, VOIP_MAN_ACTIVATE, &[voip2])?;
-            timeout = rd32(c, gp_sub(c, GP_SETUP_TIMEOUT));
-            r
-        };
-        c.sw(self_lo, 1);
-        c.sw(self_lo.wrapping_add(NET_SETUP_TIMEOUT), timeout as u64);
-        Ok(result)
-    })
+        )
+    })?;
+    c.sw(self_lo.wrapping_add(NET_SETUP_CHANNEL), channel);
+    let be3 = call_lanes(c, BE_LIBRARY_GET_INSTANCE, &[])?;
+    let _ = call_lanes(c, BE_LIBRARY_GET_INTERFACE, &[be3, 4])?;
+    let voip_word = rd32(c, DSOCK_VOIP_ENABLE);
+    let voip_bit = (((voip_word as i32) >> 18) as u32) & 1;
+    let mut timeout = rd32(c, gp_sub(c, GP_SETUP_TIMEOUT));
+    let result = if voip_bit == 0 {
+        0u64
+    } else {
+        let voip1 = c.lw(gp_add(c, GP_VOIP_MAN));
+        call_lanes(c, VOIP_MAN_START, &[voip1, ip_full])?;
+        let voip2 = c.lw(gp_add(c, GP_VOIP_MAN));
+        let r = call_lanes(c, VOIP_MAN_ACTIVATE, &[voip2])?;
+        timeout = rd32(c, gp_sub(c, GP_SETUP_TIMEOUT));
+        r
+    };
+    c.sw(self_lo, 1);
+    c.sw(self_lo.wrapping_add(NET_SETUP_TIMEOUT), timeout as u64);
+    Ok(result)
 }
 
 /// `void Net_AbortGameSetup(int* self, int arg)` (0x263ba8): drop the pending setup session:

@@ -9,6 +9,7 @@ use ssx3_game_base::obj_node::{
     node_flags, read_anim_node, read_anim_object, set_node_flags, with_anim_node, with_anim_object,
 };
 use ssx3_game_base::object_calls::{Held, call, enter, method};
+use ssx3_game_base::scratch::lend;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0034_1d48, a_step_playback, "AnimObject_v15"),
@@ -130,21 +131,23 @@ fn save(c: &mut Cpu, this: u64, stream: u64) -> Flow {
 
 /// Save the base part. The format has four more bytes here, which the loader skips. The original
 /// never set them and wrote whatever its stack held. This writes zeros, so the encoded replay,
-/// its size and its checksum can differ.
+/// its size and its checksum can differ. The stream copies them from an address, so they are lent
+/// guest memory for that call.
 fn save_base(c: &mut Cpu, this: u64, stream: u64) -> Flow {
     let object = sx((this as u32).wrapping_add(BASE_SIZE));
     call(c, SAVE_MODIFIED_OBJECT, &[object, stream])?;
     c.peek_span(this as u32, BASE_SIZE, |c| {
         write(c, stream, this, BASE_SIZE)
     })?;
-    let unused = c.g[SP][0];
-    c.sw(unused as u32, 0);
-    write(c, stream, unused, 4)
+    lend(c, 4, |c, unused| {
+        c.sw(unused, 0);
+        write(c, stream, sx(unused), 4)
+    })
 }
 
 fn a_step_playback(c: &mut Cpu) {
     let this = arg64(c, 0);
-    enter(c, 0x20, |c| {
+    enter(c, |c| {
         c.g[V0][0] = step_playback(c, this)? as u64;
         Ok(())
     });
@@ -152,12 +155,12 @@ fn a_step_playback(c: &mut Cpu) {
 
 fn a_save(c: &mut Cpu) {
     let (this, stream) = (arg64(c, 0), arg64(c, 1));
-    enter(c, 0x30, |c| save(c, this, stream));
+    enter(c, |c| save(c, this, stream));
 }
 
 fn a_save_base(c: &mut Cpu) {
     let (this, stream) = (arg64(c, 0), arg64(c, 1));
-    enter(c, 0x40, |c| save_base(c, this, stream));
+    enter(c, |c| save_base(c, this, stream));
 }
 
 #[cfg(test)]

@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::splash::{
     MAX_ELEMENTS, SplashManager, read_crystal, read_drop, read_splash, with_crystal, with_drop,
     with_splash,
@@ -102,19 +103,6 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[ssx3_ee_rt::cpu::reg::SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[ssx3_ee_rt::cpu::reg::SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[ssx3_ee_rt::cpu::reg::SP][0] = stack;
-    }
-    result
 }
 
 /// Eight bytes at `address` as `ldl`/`ldr` (an unaligned doubleword) read them.
@@ -456,7 +444,7 @@ fn crystal_drip(c: &mut Cpu, this: u64, crystal: u32, scale: FpuF32) -> R<()> {
         return Ok(());
     }
     let position = sx(crystal.wrapping_add(8));
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         c.sw(buffer, width.0 as u64);
         c.sw(buffer.wrapping_add(4), height.0 as u64);
         call(c, SPLASH_ADD_DROP, &[this, position, sx(buffer)])
@@ -519,7 +507,9 @@ pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
         let receiver = sx(base.wrapping_add(delta as u32));
         return call(c, target, &[receiver]);
     }
-    with_stack(c, 0x20, |c, buffer| {
+    // The camera origin is read through a pointer by the drop and crystal renderers: it is lent
+    // to them.
+    lend(c, 0x10, |c, buffer| {
         renderer_call(c, renderer, 0xa8, &[])?;
         // Virtual slot 0xe0 of the graphics manager is always `PS2GraphicsMan_GetViewport`:
         // 0x376b90 occurs in exactly one vtable entry of the executable (this-adjust 0), and
@@ -527,8 +517,8 @@ pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
         // instead of through a guest out-rect.
         let [origin_x, origin_y, _, _] =
             ssx3_game_render::particle_3::ps2_graphics_man_get_viewport_value(c, renderer as u32);
-        c.sw(buffer.wrapping_add(0x10), origin_x.0 as u64);
-        c.sw(buffer.wrapping_add(0x14), origin_y.0 as u64);
+        c.sw(buffer, origin_x.0 as u64);
+        c.sw(buffer.wrapping_add(4), origin_y.0 as u64);
         c.f[12] = 0;
         c.f[13] = 0;
         c.f[14] = 0x4420_0000;
@@ -539,7 +529,7 @@ pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
         renderer_call(c, renderer, 0xf8, &[])?;
         renderer_call(c, renderer, 0x110, &[0x004f_f1a0])?;
         push_state_render(c, renderer);
-        let camera = sx(buffer.wrapping_add(0x10));
+        let camera = sx(buffer);
         let drop_count = read_splash(c, base, |m| m.drop_count);
         if drop_count > 0 {
             let mut index = 0i32;
@@ -621,7 +611,7 @@ fn draw_strip(
     layer_bits: u32,
     texture_handle: u64,
 ) -> R<u64> {
-    with_stack(c, 0xc0, |c, buffer| {
+    lend(c, 0xc0, |c, buffer| {
         for (i, (u, v, alpha, x, y)) in vertices.into_iter().enumerate() {
             write_vertex(c, buffer.wrapping_add(0x30 * i as u32), u, v, alpha, x, y);
         }

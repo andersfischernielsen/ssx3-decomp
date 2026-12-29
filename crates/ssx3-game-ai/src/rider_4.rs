@@ -7,9 +7,10 @@
 //! push vectors, the strengths, the impulses) is Rust values. Callees that are still
 //! register-level are `gcall`s by address, with every argument register the old body left set
 //! for them; the floats they read (`f12`) are set where the old body set them, and `f12` is left
-//! as it was everywhere else (the oracle compares it at every call). The buffers the sphere-tree
-//! test fills and the translate and resolve calls read live in a scratch frame below `sp` of the
-//! size the old body's frame gave its locals (0x70, rounded to 0x80).
+//! as it was everywhere else (the oracle compares it at every call). The vectors the sphere-tree
+//! test fills and the translate and resolve calls read are lent guest memory (`scratch::lend`),
+//! one lend per call (the two resolve calls share one); the push vector is read into Rust right
+//! after the test.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] and the VU0 macro code (vector scale, add,
 //! subtract, the four-lane dot product with `w`, `sqrt`, `rsqrt` and `div` into Q) through
@@ -32,10 +33,10 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -133,16 +134,9 @@ const MINUS_ONE_BITS: u32 = 0xbf80_0000;
 const SEVEN: FpuF32 = FpuF32(0x40e0_0000);
 const EIGHT: FpuF32 = FpuF32(0x4100_0000);
 
-/// The scratch frame of `Rider_CheckRiderCollisions` (the old frame's locals reached 0x70): the
-/// vector the sphere-tree test fills (`+0`) and its point (`+0x10`), the two push vectors
-/// (`+0x20`, `+0x30`), the resolve direction (`+0x40`; the knock-down's direction is at `+0x10`).
-const COLLISION_FRAME: u32 = 0x80;
-const FR_PUSH: u32 = 0x00;
-const FR_POINT: u32 = 0x10;
-const FR_SELF_SHIFT: u32 = 0x20;
-const FR_OTHER_SHIFT: u32 = 0x30;
-const FR_DIR: u32 = 0x40;
-const FR_KNOCK_DIR: u32 = 0x10;
+/// The two vectors the sphere-tree test fills (in lent memory): the push vector and the point.
+const ISECT_PUSH: u32 = 0x00;
+const ISECT_POINT: u32 = 0x10;
 /// The cool-down of both the bump and the knock-down is 4 frames: the compare is strict with
 /// the counter minus 3.
 const COOLDOWN_FRAMES: u32 = 4;
@@ -244,17 +238,6 @@ fn vnormalize(a: V4) -> V4 {
     vscale(a, q)
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Finish a void function that made calls: put the caller's return address back (nothing if a
 /// callee unwound).
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -276,15 +259,13 @@ fn layer_flag(c: &mut Cpu, rider: u32, flag: u32) -> R<bool> {
 }
 
 /// One rider pair of the loop: this rider, the other, the pair record in the other's table (it
-/// keeps the times for this rider), this rider's strength and the bump factors, and the scratch
-/// frame.
+/// keeps the times for this rider), this rider's strength and the bump factors.
 #[derive(Clone, Copy)]
 struct Pair {
     r: u32,
     other: u32,
     /// This rider's slot in the other's pair table (the other's record keeps the times for it).
     slot: u32,
-    buf: u32,
     strength_self: FpuF32,
     factor_self: FpuF32,
     factor_other: FpuF32,
@@ -299,10 +280,10 @@ struct Pair {
 /// allows, it is not tumbling and is close and in front, its attribute factor is read and the
 /// other rider knocked down along the push direction.
 pub fn rider_check_rider_collisions(c: &mut Cpu, r: u32) -> R<()> {
-    framed(c, COLLISION_FRAME, |c, buf| collisions(c, r, buf))
+    collisions(c, r)
 }
 
-fn collisions(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
+fn collisions(c: &mut Cpu, r: u32) -> R<()> {
     gcall(c, GET_BUMP_STRENGTH, [r])?;
     let strength_self = FpuF32(c.f[0]);
 
@@ -337,7 +318,6 @@ fn collisions(c: &mut Cpu, r: u32, buf: u32) -> R<()> {
             r,
             other,
             slot,
-            buf,
             strength_self,
             factor_self,
             factor_other,
@@ -367,7 +347,6 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
         r,
         other,
         slot,
-        buf,
         strength_self,
         factor_self,
         factor_other,
@@ -382,11 +361,14 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
 
     let tree = read_rider(c, r, |x| x.sphere_tree);
     let other_tree = read_rider(c, other, |x| x.sphere_tree);
-    let hit = gcall(
-        c,
-        SPHERE_TREE_INTERSECT,
-        [tree, other_tree, buf + FR_PUSH, buf + FR_POINT],
-    )?;
+    let (hit, push) = lend(c, 0x20, |c, at| {
+        let hit = gcall(
+            c,
+            SPHERE_TREE_INTERSECT,
+            [tree, other_tree, at + ISECT_PUSH, at + ISECT_POINT],
+        )?;
+        Ok::<_, Unwound>((hit, rdq(c, at + ISECT_PUSH)))
+    })?;
     if hit == 0 {
         return Ok(());
     }
@@ -395,7 +377,6 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     // ground.
     gcall(c, GET_BUMP_STRENGTH, [other])?;
     let strength_other = FpuF32(c.f[0]);
-    let push = rdq(c, buf + FR_PUSH);
     let mut self_shift = vscale(push, vu(factor_self));
     let mut other_shift = vscale(push, vu(factor_other));
     if gcall(c, IS_ON_GROUND, [r])? != 0 {
@@ -408,10 +389,14 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
         let along = fp(vdot(other_shift, up));
         other_shift = vsub(other_shift, vscale(up, vu(along)));
     }
-    wrq(c, buf + FR_SELF_SHIFT, self_shift);
-    wrq(c, buf + FR_OTHER_SHIFT, other_shift);
-    gcall(c, TRANSLATE, [r, buf + FR_SELF_SHIFT])?;
-    gcall(c, TRANSLATE, [other, buf + FR_OTHER_SHIFT])?;
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, self_shift);
+        gcall(c, TRANSLATE, [r, at])
+    })?;
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, other_shift);
+        gcall(c, TRANSLATE, [other, at])
+    })?;
 
     // Resolve the relative velocity when the pair's resolve timer allows.
     let now = gcall(c, FRAME_COUNTER, NO_ARGS)?;
@@ -419,16 +404,19 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     if read_rider(c, r, |x| x.relations[ours].collide_tick) >= limit {
         return Ok(());
     }
-    let normal = vnormalize(rdq(c, buf + FR_PUSH));
-    wrq(c, buf + FR_DIR, normal);
+    let normal = vnormalize(push);
     let total = strength_self + strength_other;
     let along_other = fp(vdot(quad(read_rider(c, other, |x| x.velocity)), normal));
     let along_self = fp(vdot(quad(read_rider(c, r, |x| x.velocity)), normal));
     let impulse = (along_other - along_self).div(total);
-    c.f[12] = (strength_other * impulse).0;
-    gcall(c, RESOLVE_RIDER_COLLISION, [r, other, buf + FR_DIR, 0])?;
-    c.f[12] = ((-strength_self) * impulse).0;
-    gcall(c, RESOLVE_RIDER_COLLISION, [other, r, buf + FR_DIR, 0])?;
+    // Both resolve calls read the one direction vector.
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, normal);
+        c.f[12] = (strength_other * impulse).0;
+        gcall(c, RESOLVE_RIDER_COLLISION, [r, other, at, 0])?;
+        c.f[12] = ((-strength_self) * impulse).0;
+        gcall(c, RESOLVE_RIDER_COLLISION, [other, r, at, 0])
+    })?;
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
     with_rider(c, r, |x| x.relations[ours].collide_tick = t as i32);
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
@@ -440,13 +428,7 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
 /// front: its attribute factor (behaviour library) and the direction (plus the velocity when
 /// fast) go to `Rider_ResolveRiderCollision` with the knock flag.
 fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
-    let Pair {
-        r,
-        other,
-        slot,
-        buf,
-        ..
-    } = p;
+    let Pair { r, other, slot, .. } = p;
     let slot = slot as usize;
     let now = gcall(c, FRAME_COUNTER, NO_ARGS)?;
     let limit = cooldown_limit(c, now);
@@ -494,18 +476,18 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
     let impulse_scale = lit(c, LIT_KNOCK_IMPULSE);
     let strength = (factor * attrib_scale + FpuF32::ONE) * (knock_scale + HALF);
     c.f[12] = (strength * impulse_scale).0;
-    wrq(c, buf + FR_KNOCK_DIR, dir);
-    if fast {
+    let knock_dir = if fast {
         let half_dir = vscale(dir, vu(HALF));
         let along = HALF.div(speed);
         let boost = vscale(quad(read_rider(c, r, |x| x.velocity)), vu(along));
-        wrq(c, buf + FR_KNOCK_DIR, vadd(half_dir, boost));
-    }
-    gcall(
-        c,
-        RESOLVE_RIDER_COLLISION,
-        [other, r, buf + FR_KNOCK_DIR, 1],
-    )?;
+        vadd(half_dir, boost)
+    } else {
+        dir
+    };
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, knock_dir);
+        gcall(c, RESOLVE_RIDER_COLLISION, [other, r, at, 1])
+    })?;
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
     with_rider(c, other, |x| x.relations[slot].punch_tick = t as i32);
     Ok(())
@@ -676,6 +658,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
+    use ssx3_ee_rt::cpu::sx;
 
     /// The animation controller's blend doubleword (`graft_mask`, `+0x20`).
     const ANIM_BLEND: u32 = 0x20;

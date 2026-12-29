@@ -16,8 +16,8 @@
 //!   logs, and the callees are typed (or not) in their own units.
 //! - Soft-double values (`double` in one 64-bit GPR) are `u64` bit patterns.
 //! - The output cells of `__d2b` and `__ratio` that a callee fills (`lo0bits(&y)`, `b2d(.., &e)`)
-//!   live in a small stack buffer taken just below `sp` ([`with_buffer`]), as the old frame's
-//!   locals did.
+//!   live in a small guest buffer lent below `sp` (`scratch::lend`); everything else is a Rust
+//!   local.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops (native code
 //! charges no cycles), stack frames and register garbage, and the half-word store order inside
@@ -33,6 +33,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -147,16 +148,6 @@ fn callx(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
     }
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a `size`-byte stack buffer for a callee's output cells (`sp` is restored).
-fn with_buffer<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    c.g[SP][0] = sx((saved as u32).wrapping_sub(size));
-    let buf = c.g[SP][0] as u32;
-    let r = f(c, buf);
-    c.g[SP][0] = saved;
-    r
 }
 
 /// Leave with `r` as the 32-bit result, returning to `ra`; nothing when a callee unwound.
@@ -781,8 +772,8 @@ pub fn d2b(c: &mut Cpu, r: u32, d: u64, e: u32, bits: u32) -> R<u32> {
         z0 |= 0x10_0000;
     }
     let y0 = dabs as u32;
-    // The cells `lo0bits` shifts in place: y at +0, z at +4 of a small stack buffer.
-    let (k, i) = with_buffer(c, 8, |c, buf| {
+    // The cells `lo0bits` shifts in place: y at +0, z at +4 of a small lent buffer.
+    let (k, i) = lend(c, 8, |c, buf| -> R<(u32, u32)> {
         wr(c, buf.wrapping_add(4), z0);
         wr(c, buf, y0);
         if y0 != 0 {
@@ -832,7 +823,7 @@ fn a_d2b(c: &mut Cpu) {
 /// exponent difference `ka - kb + 32 * (a->wds - b->wds)` folded into the larger one's high
 /// word, then a soft-float divide. The result is the IEEE bit pattern.
 pub fn ratio(c: &mut Cpu, a: u32, b: u32) -> R<u64> {
-    let (mut da, mut db, ka, kb) = with_buffer(c, 8, |c, buf| {
+    let (mut da, mut db, ka, kb) = lend(c, 8, |c, buf| -> R<(u64, u64, u32, u32)> {
         let da = callx(c, B2D, &[w(a), w(buf)])?;
         let db = callx(c, B2D, &[w(b), w(buf.wrapping_add(4))])?;
         let ka = rd(c, buf);
@@ -1204,7 +1195,7 @@ fn cvt_buffer(c: &mut Cpu, ndigits: i32) -> R<u32> {
 /// `_dtoa_r(_impure_ptr, v, mode, ndigits, decpt, sign, &end)`: the digit string and its end.
 fn dtoa(c: &mut Cpu, v: u64, mode: u32, ndigits: u32, decpt: u32, sign: u32) -> R<(u32, u32)> {
     let reent = rd(c, IMPURE_PTR);
-    with_buffer(c, 16, |c, cell| {
+    lend(c, 16, |c, cell| {
         let p = callx(
             c,
             DTOA_R,
@@ -1315,7 +1306,7 @@ fn a_ecvtbuf(c: &mut Cpu) {
 /// `_dtoa_r(reent, v, mode, ndigits, ...)` with the decimal point, sign and end cells in a small
 /// stack buffer: the digits and the decimal point position (9999 for an infinity or NaN).
 fn print_dtoa(c: &mut Cpu, reent: u32, v: u64, mode: u32, ndigits: u32) -> R<(u32, i32)> {
-    with_buffer(c, 16, |c, cell| {
+    lend(c, 16, |c, cell| {
         let p = callx(
             c,
             DTOA_R,
@@ -2064,7 +2055,7 @@ pub fn dtoa_r(
     rve: u32,
 ) -> R<u32> {
     // `be` and `bbits`, the cells `__d2b` writes.
-    with_buffer(c, 16, |c, cell| {
+    lend(c, 16, |c, cell| {
         dtoa_r_body(c, cell, reent, d, mode, ndigits, decpt, sign, rve)
     })
 }
@@ -2788,7 +2779,7 @@ pub fn gcvt_r(
     }
     let mode = if d_cmp(c, v, DTR_ONE)? >= 0 { 2 } else { 3 };
     // `decpt`, `sign` and `end` of `_dtoa_r`.
-    with_buffer(c, 16, |c, cell| {
+    lend(c, 16, |c, cell| {
         let mut digits = callx(
             c,
             DTOA_R,

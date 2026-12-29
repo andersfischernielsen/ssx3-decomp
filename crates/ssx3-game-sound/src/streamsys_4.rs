@@ -29,7 +29,6 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
-use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::sound_state::BankMonitorInstance;
 use crate::streamsys::{STATE_PLAYING, STATE_UNKNOWN, locked_request_status};
@@ -37,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{STREAM_SYS, read_audio_base};
+use ssx3_game_base::scratch;
 use ssx3_game_sys::sndstrm::RequestStatus;
 
 type R<T> = Result<T, Unwound>;
@@ -144,18 +144,6 @@ fn copy_qwords(c: &mut Cpu, src: u32, dst: u32, count: u32) {
     }
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 /// `void StreamArray_PauseAll(StreamArray* self)` (0x2aac98) / `ResumeAll` (0x2aad08) share the
 /// buffer walk: for each slot below the count, call `op` on every non-null buffer. The count and
 /// the table pointer are re-read after each call; a signed `count <= 0` skips the loop.
@@ -252,12 +240,10 @@ pub fn stream_array_is_request_pending(c: &mut Cpu, array: u32, index: u32) -> R
 
 /// Ask the driver about a stream request under the sound lock.
 fn request_status(c: &mut Cpu, handle: u32) -> R<RequestStatus> {
-    guest_call::with_stack(c, 0x30, |c| {
-        gcall(c, SND_LOCK, [])?;
-        let request = locked_request_status(c, handle)?;
-        gcall(c, SND_UNLOCK, [])?;
-        Ok(request)
-    })
+    gcall(c, SND_LOCK, [])?;
+    let request = locked_request_status(c, handle)?;
+    gcall(c, SND_UNLOCK, [])?;
+    Ok(request)
 }
 
 /// `bool StreamArray_IsRequestDone(StreamArray* self, int handle)` (0x2aaf78): whether the driver
@@ -357,7 +343,9 @@ pub fn bank_monitor_instance_pause(c: &mut Cpu, this: u32) -> R<()> {
 /// table, and for flags bit 2/bit 1 release the parent object and its sound-manager reference
 /// and, for bit 1, the stream array itself (`0x317e50`).
 pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_stack(c, 0xb0, |c, local| {
+    // The `flags == 0` vtable copies live in this frame and their addresses stay in the
+    // objects' vtable words: the whole old frame is lent, at its old size and offsets.
+    scratch::lend(c, 0xb0, |c, local| -> R<()> {
         let root = rd32(c, this.wrapping_add(SA_PARENT));
         let sub = rd32(c, root.wrapping_add(ROOT_SOUND_MANAGER_REF));
         wr32(
@@ -429,7 +417,9 @@ pub fn stream_array_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 /// run the speech/music/crowd destructors, then for bit 2 destroy the stream array, release the
 /// parent and its sound-manager reference, and for bit 1 free the audio system itself.
 pub fn ssx_audio_system_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_stack(c, 0xf0, |c, local| {
+    // The `flags == 0` vtable copies live in this frame and their addresses stay in the
+    // objects' vtable words: the whole old frame is lent, at its old size and offsets.
+    scratch::lend(c, 0xf0, |c, local| -> R<()> {
         wr32(c, this.wrapping_add(AUDIO_SPEECH_VTABLE), VT_AUDIO_SPEECH);
         wr32(c, this.wrapping_add(AUDIO_BANK_VTABLE), VT_AUDIO_BANK);
         wr32(c, this.wrapping_add(AUDIO_MUSIC_VTABLE), VT_AUDIO_SFX);

@@ -32,6 +32,7 @@ use crate::speech_bank::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -176,17 +177,6 @@ fn gp(c: &Cpu) -> u32 {
 fn rec(i: u32) -> u32 {
     REQ.wrapping_add(REQ_RECS)
         .wrapping_add(i.wrapping_mul(REC_SIZE))
-}
-
-/// Run `f` with the stack pointer lowered by `size`, and give it the new `sp`: buffers handed to
-/// register-level callees live there.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let sp = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(sp);
-    let r = f(c, sp);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Run a typed body as the register-level function it replaces: `ra` survives the calls the body
@@ -742,7 +732,7 @@ pub fn select_request_for_channel(c: &mut Cpu, channel: u32) -> R<u32> {
             }
         }
     }
-    framed(c, 0x10, |c, sp| {
+    lend(c, 0x10, |c, sp| {
         let r = match list {
             Some((count, ids)) => {
                 ww(c, sp, count);
@@ -787,7 +777,7 @@ pub fn match_conditions(c: &mut Cpu, ctx: u32, cond: u32, values: u32, actual: u
             0xff => {
                 let column = rb(c, cond + COND_OFFSET + i);
                 if column & 0x80 == 0 {
-                    framed(c, 0x20, |c, sp| {
+                    lend(c, 0x20, |c, sp| -> R<bool> {
                         for k in 0..4 {
                             let b = rb(c, values.wrapping_add(k));
                             wb(c, sp + k, b);
@@ -925,7 +915,7 @@ pub fn resolve_event_parts(
             wb(c, e + SEL_ENT_CUR, start.wrapping_add(r));
         }
     }
-    framed(c, 0x40, |c, sp| {
+    lend(c, 0x40, |c, sp| -> R<()> {
         let usage_at = sp + 0x30;
         if gcall(c, FIND_BANK_DATA_PTR, [request, usage_at])? == 0 {
             return Ok(());
@@ -969,7 +959,7 @@ pub fn resolve_event_parts(
 /// hook) sets it in `*negmask`. The hook is `hook(key, id, value, sub_id)` with the bank's sub
 /// id (`FindBankType`; 0 when no bank matches).
 pub fn eval_part_choice(c: &mut Cpu, key: u32, event: u32, args: u32, negmask: u32) -> R<u32> {
-    let sub_id = framed(c, 0x10, |c, sp| {
+    let sub_id = lend(c, 0x10, |c, sp| -> R<u32> {
         ww(c, sp, 0);
         gcall(c, FIND_BANK_TYPE, [key, sp])?;
         Ok(rw(c, sp))
@@ -1027,7 +1017,7 @@ pub fn notify_play_callback(c: &mut Cpu, phrase: u32, key: u32, first: u32) -> R
     if rw(c, HOOKS) == 0 {
         return Ok(0);
     }
-    framed(c, 0x50, |c, sp| {
+    lend(c, 0x50, |c, sp| {
         let decoded = sp;
         let msg = sp + 0x20;
         let kind_at = sp + 0x40;
@@ -1350,7 +1340,7 @@ pub fn find_bank_data_ptr(c: &mut Cpu, key: u32, out: u32) -> bool {
 /// the `n` argument words that follow it (the others zero; at most 19). The old body left the
 /// stale stack words of its 20-word buffer after them.
 pub fn queue_event(c: &mut Cpu, key: u32, extra: &[u32]) -> R<u32> {
-    framed(c, 0x60, |c, sp| {
+    lend(c, 0x60, |c, sp| {
         ww(c, sp, key);
         for i in 0..19u32 {
             let v = extra.get(i as usize).copied().unwrap_or(0);
@@ -1382,7 +1372,7 @@ pub fn queue_event_args(c: &mut Cpu, args: u32) -> R<u32> {
 }
 
 fn enqueue(c: &mut Cpu, args: u32) -> R<u32> {
-    let event = framed(c, 0x10, |c, sp| {
+    let event = lend(c, 0x10, |c, sp| -> R<u32> {
         copy_key(c, args, sp);
         gcall(c, FIND_EVENT, [sp])
     })?;
@@ -1570,7 +1560,7 @@ pub fn dequeue_channel(c: &mut Cpu, channel: u32) -> R<u32> {
         let key_at = rec(i as u32).wrapping_add(REC_ARGS);
         let hook = rw(c, HOOKS + HOOK_ACCEPT);
         let approved = if hook != 0 {
-            framed(c, 0x10, |c, sp| {
+            lend(c, 0x10, |c, sp| -> R<u32> {
                 copy_key(c, key_at, sp);
                 gcall(c, hook, [sp])
             })?
@@ -1682,7 +1672,7 @@ pub fn register_event_table(c: &mut Cpu, data: u32, key: u32) -> R<u32> {
     if rh(c, data) != 0xc03 {
         return Ok(0);
     }
-    let (bank_id, sub_id) = framed(c, 0x10, |c, sp| {
+    let (bank_id, sub_id) = lend(c, 0x10, |c, sp| -> R<(u32, u32)> {
         ww(c, sp, 0);
         ww(c, sp + 4, 0);
         gcall(c, GET_BANK_ID_BYTES, [data, sp, sp + 4])?;
@@ -1839,7 +1829,7 @@ fn arg_mask(c: &mut Cpu, event: u32, args: u32) -> u32 {
 /// selection set; `ChooseEventSamples` and `ResolveEventParts` must succeed, and the sentence
 /// is then appended (`SentenceAppend(set, channel, event, part, index, args)`).
 pub fn build_sentence(c: &mut Cpu, args: u32) -> R<u32> {
-    framed(c, 0x280, |c, sp| {
+    lend(c, 0x280, |c, sp| {
         let order = sp;
         let set = sp + 0x100;
         let key = sp + 0x240;
@@ -2189,7 +2179,7 @@ pub fn play_sentence(c: &mut Cpu, channel: u32) -> R<u32> {
     let mut played = 0u32;
     let phrases = rw(c, SENT + SENT_PHRASES) as i32;
     if rw(c, SENT) == channel && phrases > 0 {
-        framed(c, 0x40, |c, sp| {
+        lend(c, 0x40, |c, sp| -> R<()> {
             let mut i = 0u32;
             loop {
                 play_part(c, sp, channel, i, &mut played)?;
@@ -3089,7 +3079,7 @@ pub fn build_sentence_part(c: &mut Cpu, sel: u32, phrase: u32) -> R<u32> {
     for i in 0..SEL_ENTRIES {
         wb(c, sel.wrapping_add(8 * i + SEL_ENT_DONE), 0);
     }
-    framed(c, 0xd0, |c, sp| {
+    lend(c, 0xd0, |c, sp| {
         let state = |c: &mut Cpu| -> Vec<u32> {
             let mut v = Vec::new();
             for i in 0..slots {
@@ -3163,7 +3153,7 @@ pub fn assign_variations(c: &mut Cpu, phrase: u32, sel: u32, thr: u64) -> R<u32>
         let first = rb(c, ent + SEL_ENT_START);
         wb(c, ent + SEL_ENT_CUR, first);
     }
-    framed(c, 0xb0, |c, sp| {
+    lend(c, 0xb0, |c, sp| {
         loop {
             let mut fits = true;
             if thr != 0 {
@@ -3270,7 +3260,7 @@ pub fn resolve_bank_ref(c: &mut Cpu, reference: u32, table: u32, out: u32) -> R<
 /// `phrase[4] >> 2` slots (rows that do not decode count nothing), times 100 over the size
 /// (signed 32-bit); 0 when the size is 0.
 pub fn calc_load_percent(c: &mut Cpu, phrase: u32, sel: u32) -> R<u32> {
-    framed(c, 0x60, |c, sp| {
+    lend(c, 0x60, |c, sp| {
         let slots = rb(c, phrase + LAYER_CNT) >> 2;
         let mut total = 0u32;
         for i in 0..slots {
@@ -3330,7 +3320,7 @@ pub fn roll_variation(c: &mut Cpu, slot: u32) -> R<u32> {
 /// column byte without bit 7 stores the decoded row's tag of that column into the usage area at
 /// the column byte.
 pub fn prepare_event_samples(c: &mut Cpu, key: u32, sel: u32, phrase: u32) -> R<()> {
-    framed(c, 0xd0, |c, sp| {
+    lend(c, 0xd0, |c, sp| {
         ww(c, sp + 0x10, 0);
         if gcall(c, FIND_BANK_DATA_PTR, [key, sp + 0x10])? == 0 {
             return Ok(());
@@ -3363,7 +3353,7 @@ pub fn notify_event_callback(c: &mut Cpu, key: u32, event: u32, phrase: u32, fir
     if rw(c, HOOKS + HOOK_PLAY) == 0 {
         return Ok(());
     }
-    framed(c, 0xd0, |c, sp| {
+    lend(c, 0xd0, |c, sp| {
         ww(c, sp + 0x10, 0);
         gcall(c, FIND_BANK_TYPE, [key, sp + 0x10])?;
         let kind = rw(c, sp + 0x10);

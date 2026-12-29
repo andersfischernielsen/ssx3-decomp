@@ -6,9 +6,9 @@
 //! their layout, through the named offsets below; the leg index triple and the pose `xf` are the
 //! rider's own `right_leg`/`left_leg` and position/rotation when the caller passes them (a
 //! pointer anywhere else is read raw). Everything the old bodies parked on their stacks (the scaled bone
-//! vectors, the intermediate quaternions and positions) is Rust values; the only buffers left in
-//! a scratch frame below `sp` are the ones a register-level callee fills (`Math_SinCos`'s two
-//! floats), sized as the old frames gave them; `Quat_Slerp` is its value core
+//! vectors, the intermediate quaternions and positions) is Rust values; the only guest memory
+//! left is what a register-level callee fills (`Math_SinCos`'s two floats, lent per call through
+//! `scratch::lend` and read into Rust right after); `Quat_Slerp` is its value core
 //! (`quat_slerp_value`, the foot's rotation read typed). Callees that are still
 //! register-level are `gcall`s by address with the argument registers the old bodies set; the
 //! floats they read (`f12`) are set where the old bodies set them.
@@ -30,12 +30,12 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, local_pose_entry, set_skel_bone, skel_bone};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider::LegInfo;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::ps2main::quat_slerp_value;
 
 type R<T> = Result<T, Unwound>;
@@ -101,19 +101,6 @@ const MASS_SCALE_STEP: FpuF32 = FpuF32(0x4120_0000);
 /// `BELibrary_GetInterface` kinds: the character weights and the collision attributes.
 const IFACE_WEIGHT: u32 = 2;
 const IFACE_COLLISION: u32 = 3;
-
-/// The old frames' lowest register save: the scratch buffers below `sp` that the register-level
-/// callees fill (`Math_SinCos` writes at `+0x70..0x88` in the lean frame, at `+0x120..0x130` in
-/// the leg frame).
-const LEG_FRAME: u32 = 0x130;
-const LEAN_FRAME: u32 = 0x90;
-/// The sine and cosine words the leg solver gets from the two `Math_SinCos` calls.
-const LEG_KNEE_SINCOS: u32 = 0x120;
-const LEG_SWING_SINCOS: u32 = 0x128;
-/// The lean's three `Math_SinCos` result pairs: roll, pitch, spin.
-const LEAN_ROLL_SINCOS: u32 = 0x70;
-const LEAN_PITCH_SINCOS: u32 = 0x78;
-const LEAN_SPIN_SINCOS: u32 = 0x80;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -365,13 +352,13 @@ fn axis_quat(c: &mut Cpu, axis: u32, sin: FpuF32, cos: FpuF32) -> V4 {
     [vu(sin * ax), vu(sin * ay), vu(sin * az), vu(cos)]
 }
 
-/// `Math_SinCos(angle)` into the scratch pair at `at`: the sine and the cosine.
-fn sin_cos(c: &mut Cpu, angle: FpuF32, at: u32) -> R<(FpuF32, FpuF32)> {
+/// `Math_SinCos(angle)` into a lent pair: the sine and the cosine.
+fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
     c.f[12] = angle.0;
-    gcall(c, MATH_SIN_COS, [at, at + 4])?;
-    let sin = rdf(c, at);
-    let cos = rdf(c, at + 4);
-    Ok((sin, cos))
+    lend(c, 0x10, |c, at| {
+        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        Ok((rdf(c, at), rdf(c, at + 4)))
+    })
 }
 
 /// `Math_Asin(value)`: the result (`f0`).
@@ -379,17 +366,6 @@ fn asin(c: &mut Cpu, value: FpuF32) -> R<FpuF32> {
     c.f[12] = value.0;
     gcall(c, MATH_ASIN, [0u32; 0])?;
     Ok(FpuF32(c.f[0]))
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Finish a function that made calls: the caller's return address back (nothing if a callee
@@ -430,12 +406,10 @@ fn done_float(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 /// the leg reaches the foot (when the axis is longer than the epsilon); the knee transform is
 /// written last, hanging off the hip.
 pub fn rider_solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32) -> R<()> {
-    framed(c, LEG_FRAME, |c, buf| {
-        solve_leg_ik(c, r, leg, target, blend, buf)
-    })
+    solve_leg_ik(c, r, leg, target, blend)
 }
 
-fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: u32) -> R<()> {
+fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32) -> R<()> {
     // The foot: onto the target, or towards it.
     let full = blend.eq_s(FpuF32::ONE);
     let model = read_rider(c, r, |x| x.anim_model);
@@ -492,7 +466,7 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
     let quarter = lit(c, LIT_QUARTER_TURN);
     let angle = angle - quarter;
     let knee_local = [vu(upper), VuF32::ZERO, VuF32::ZERO, VuF32::ONE];
-    let (sin, cos) = sin_cos(c, angle * HALF, buf + LEG_KNEE_SINCOS)?;
+    let (sin, cos) = sin_cos(c, angle * HALF)?;
     let knee_quat = axis_quat(c, AXIS_Y, sin, cos);
     let eps = lit(c, LIT_SWING_EPS);
 
@@ -520,7 +494,7 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
     if eps.lt(len) {
         let axis = vscale(axis, VuF32::div(VuF32::ONE, vu(len)));
         let angle = asin(c, len)?;
-        let (sin, cos) = sin_cos(c, angle * HALF, buf + LEG_SWING_SINCOS)?;
+        let (sin, cos) = sin_cos(c, angle * HALF)?;
         let swing = [
             vu(sin * fp(axis[0])),
             vu(sin * fp(axis[1])),
@@ -576,10 +550,10 @@ fn dead_zone(v: FpuF32, dead: FpuF32) -> FpuF32 {
 /// bone (`+0x8a0`) by quaternions about the X and Z axes; the spin input (`+0x250`) yaws it;
 /// finally `xf.pos += +0x3b0 * scale.x * pitch * 45`.
 pub fn rider_update_board_lean(c: &mut Cpu, r: u32, xf: u32) -> R<()> {
-    framed(c, LEAN_FRAME, |c, buf| board_lean(c, r, xf, buf))
+    board_lean(c, r, xf)
 }
 
-fn board_lean(c: &mut Cpu, r: u32, xf: u32, buf: u32) -> R<()> {
+fn board_lean(c: &mut Cpu, r: u32, xf: u32) -> R<()> {
     // The inputs: roll, pitch and spin are the slew channels 2, 0 and 8, the dead zone channel 3.
     let (roll_in, pitch_in, dead, spin) = read_rider(c, r, |x| {
         let cur = |i: usize| FpuF32::from_f32(x.slewed[i].cur);
@@ -588,10 +562,10 @@ fn board_lean(c: &mut Cpu, r: u32, xf: u32, buf: u32) -> R<()> {
     let roll = dead_zone(roll_in, dead);
     let pitch = dead_zone(pitch_in, dead);
     if !pitch.eq_s(FpuF32::ZERO) || !roll.eq_s(FpuF32::ZERO) {
-        lean_board(c, r, xf, roll, pitch, buf)?;
+        lean_board(c, r, xf, roll, pitch)?;
     }
     if !spin.eq_s(FpuF32::ZERO) {
-        spin_board(c, r, xf, spin, buf)?;
+        spin_board(c, r, xf, spin)?;
     }
 
     // xf.pos += body offset * scale.x * (pitch input * 45)
@@ -608,7 +582,7 @@ fn board_lean(c: &mut Cpu, r: u32, xf: u32, buf: u32) -> R<()> {
 /// The lean rotation: the pivot bone's scaled offset less the pivot is rotated by `xf` and added
 /// to its position; `xf.rot` is turned about X by the roll and about Z by the pitch (half angles
 /// through `Math_SinCos`); the offset is taken back out rotated by the new orientation.
-fn lean_board(c: &mut Cpu, r: u32, xf: u32, roll: FpuF32, pitch: FpuF32, buf: u32) -> R<()> {
+fn lean_board(c: &mut Cpu, r: u32, xf: u32, roll: FpuF32, pitch: FpuF32) -> R<()> {
     let (model, bone) = read_rider(c, r, |x| (x.anim_model, x.bone_board_root as u32));
     let at = bone_offset(c, model, bone);
     let scale = read_model(c, model, |m| m.scale).map(FpuF32::from_f32);
@@ -632,7 +606,7 @@ fn lean_board(c: &mut Cpu, r: u32, xf: u32, roll: FpuF32, pitch: FpuF32, buf: u3
     set_pose_pos(c, r, xf, pos);
 
     // xf.rot *= {X * sin, cos} of the roll
-    let (sin, cos) = sin_cos(c, roll_angle, buf + LEAN_ROLL_SINCOS)?;
+    let (sin, cos) = sin_cos(c, roll_angle)?;
     let pitch_angle = pitch * k_pitch;
     let qx = axis_quat(c, AXIS_X, sin, cos);
     let pitch_angle = pitch_angle * HALF;
@@ -641,7 +615,7 @@ fn lean_board(c: &mut Cpu, r: u32, xf: u32, roll: FpuF32, pitch: FpuF32, buf: u3
     set_pose_quat(c, r, xf, turned);
 
     // xf.rot *= {Z * sin, cos} of the pitch
-    let (sin, cos) = sin_cos(c, pitch_angle, buf + LEAN_PITCH_SINCOS)?;
+    let (sin, cos) = sin_cos(c, pitch_angle)?;
     let qz = axis_quat(c, AXIS_Z, sin, cos);
     let xf_quat = pose_quat(c, r, xf);
     let turned = qmul(xf_quat, qz);
@@ -657,11 +631,11 @@ fn lean_board(c: &mut Cpu, r: u32, xf: u32, roll: FpuF32, pitch: FpuF32, buf: u3
 }
 
 /// The spin yaw: `xf.rot *= {X * sin, cos}` of `spin * k * 0.5`.
-fn spin_board(c: &mut Cpu, r: u32, xf: u32, spin: FpuF32, buf: u32) -> R<()> {
+fn spin_board(c: &mut Cpu, r: u32, xf: u32, spin: FpuF32) -> R<()> {
     let k = lit(c, LIT_LEAN_SPIN);
     let angle = spin * k;
     let angle = angle * HALF;
-    let (sin, cos) = sin_cos(c, angle, buf + LEAN_SPIN_SINCOS)?;
+    let (sin, cos) = sin_cos(c, angle)?;
     let q = axis_quat(c, AXIS_X, sin, cos);
     let xf_quat = pose_quat(c, r, xf);
     let turned = qmul(xf_quat, q);
@@ -748,6 +722,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_animation::animmodel::MODEL_BONES;
     const MODEL_SCALE: u32 = 0x140;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};

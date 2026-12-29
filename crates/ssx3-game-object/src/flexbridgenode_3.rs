@@ -4,9 +4,8 @@
 //!
 //! `FlexRail_Render` (0x003480c8) is typed here too: the renderer's virtual slot 43
 //! (`vt+0x158`/`0x15c`) writes the `0x40`-byte `sPair` view matrix through a hidden `a0` pointer
-//! into a `with_frame` buffer (sized as the old `0xb0`-byte frame) which is lent to it and passed
-//! on in `a3` to the cull slot 93 (`vt+0x2e8`/`0x2ec`) with the node's box (`self+0x30`/`0x40`);
-//! both targets are virtual, so the buffer is the accepted bridge.
+//! into a 0x40-byte buffer lent (`scratch::lend`) to it and passed on in `a3` to the cull slot 93
+//! (`vt+0x2e8`/`0x2ec`) with the node's box (`self+0x30`/`0x40`).
 //!
 //! `FlexRail_FindClosestPoint`: the rail node, its segment matrices, model/bone table, constants
 //! and the output hit record stay in guest RAM at their real layouts through the named offsets
@@ -35,6 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -223,24 +223,11 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 // --- FlexRail_Render (0x003480c8). ------------------------------------------------------------
 
 /// `void FlexRail_Render(FlexRail* self)` (0x3480c8): cull the node's box (`self+0x30`/`0x40`)
-/// against the view (slot 43 writes the view matrix into the lent 0xb0-byte frame buffer, slot 93
-/// gets it in `a3`; a cull answer of exactly 1 returns). Otherwise the shared colour table
+/// against the view (slot 43 writes the view matrix into a lent 0x40-byte buffer, slot 93 gets
+/// it in `a3`; a cull answer of exactly 1 returns). Otherwise the shared colour table
 /// (`0x4ff6c0`, eight rows built once from the gp-relative float constants and `1.0`, flag at
 /// `gp + 0x2890`) is made, and the top draw-state record gets texture -1 and mode 1. The old
 /// body then spins an empty 8-step delay per segment; that is not reproduced.
@@ -252,7 +239,7 @@ pub fn flex_rail_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let cull_delta = c.lh(world.wrapping_add(WORLD_CULL)) as u32;
     let view_delta = c.lh(world.wrapping_add(WORLD_VIEW)) as u32;
     let view_fn = c.lw(world.wrapping_add(WORLD_VIEW + 4)) as u32;
-    let culled = with_frame(c, 0xb0, |c, view| {
+    let culled = lend(c, 0x40, |c, view| -> R<bool> {
         call_full(
             c,
             view_fn,

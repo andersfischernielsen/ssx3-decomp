@@ -34,12 +34,12 @@ fn update_cache(c: &mut Cpu, cache: u64) -> Flow {
 
 fn a_update_world(c: &mut Cpu) {
     let world = arg(c, 0);
-    enter(c, 0x10, |c| update_world(c, world));
+    enter(c, |c| update_world(c, world));
 }
 
 fn a_update_cache(c: &mut Cpu) {
     let cache = arg64(c, 0);
-    enter(c, 0x20, |c| update_cache(c, cache));
+    enter(c, |c| update_cache(c, cache));
 }
 
 #[cfg(test)]

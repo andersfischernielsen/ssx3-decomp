@@ -5,9 +5,8 @@ use crate::abi;
 use crate::call::{Flow, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
-use crate::scratchpad::with_stack;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, V0, V1};
+use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, X};
 use ssx3_game_base::lighting::{read_irradiance, with_irradiance};
@@ -40,10 +39,20 @@ fn add_directional(c: &mut Cpu, direction: u64, rgb: u64) -> Flow {
     call_ptr(c, ADD_DIRECTIONAL_SCALED, AFTER_DIRECTIONAL)
 }
 
+/// Run a body that calls out (each call sets `ra`), then return to the caller unless a callee
+/// unwound. No guest stack: nothing the body or its callees read lives there.
+fn call_and_return(c: &mut Cpu, run: impl FnOnce(&mut Cpu) -> Flow) {
+    let ra = abi::reg(c, RA);
+    if run(c).is_ok() {
+        abi::set_reg(c, RA, ra);
+        abi::ret(c);
+    }
+}
+
 fn a_add_directional(c: &mut Cpu) {
     let direction = abi::arg64(c, 1);
     let rgb = abi::arg64(c, 2);
-    with_stack(c, 0x10, |c| add_directional(c, direction, rgb));
+    call_and_return(c, |c| add_directional(c, direction, rgb));
 }
 
 fn lanes(v: Vec4) -> [u32; 4] {
@@ -225,7 +234,7 @@ fn name_equal(a: &[u8; 8], b: &[u8]) -> bool {
 fn a_find_index(c: &mut Cpu) {
     let database = Addr(abi::arg(c, 0));
     let name = abi::arg64(c, 1);
-    with_stack(c, 0x40, |c| {
+    call_and_return(c, |c| {
         let index = find_index(c, database, name)?;
         abi::set_ret(c, index);
         Ok(())
@@ -245,7 +254,7 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, fill, put_vec};
     use crate::ssx3_ee::{s12, s15};
-    use ssx3_ee_rt::cpu::reg::{A2, RA, SP};
+    use ssx3_ee_rt::cpu::reg::{A2, SP};
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x69_1000;
@@ -280,7 +289,12 @@ mod tests {
 
     fn run(c: &mut Cpu, entry: GuestFn) {
         entry(c);
+        // After an unwind the old body leaves its frame open; the typed side opens none.
+        let unwound = c.bus.read32(STOP) != 0;
         for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
+            if reg == SP && unwound {
+                continue;
+            }
             c.bus.write128(RESULT + 16 * i as u32, abi::gpr128(c, reg));
         }
         c.bus.write32(RESULT + 0x40, c.pc);
@@ -304,9 +318,11 @@ mod tests {
         }
     }
 
-    fn record(c: &mut Cpu, target: u32, frame: u32) -> u32 {
+    /// Log one fake call. `sp` is not logged: the old bodies call from inside their frame, the
+    /// typed ones from the caller's `sp` (it stays at or below the fixture's).
+    fn record(c: &mut Cpu, target: u32) -> u32 {
         assert_eq!(c.pc, target);
-        assert_eq!(abi::reg(c, SP), u64::from(STACK - frame));
+        assert!(abi::r32(c, SP) <= STACK);
         let n = c.bus.read32(CALLS);
         assert!(n < 5);
         c.bus.write32(CALLS, n + 1);
@@ -314,7 +330,7 @@ mod tests {
         for i in 0..8 {
             c.bus.write64(at + 8 * i as u32, abi::arg64(c, i));
         }
-        for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
+        for (i, reg) in [V0, V1, RA].into_iter().enumerate() {
             c.bus.write64(at + 0x40 + 8 * i as u32, abi::reg(c, reg));
         }
         for i in 0..4 {
@@ -344,7 +360,7 @@ mod tests {
                 s12::f_00389308__generated,
             );
         }
-        let call = record(c, 0x0038_9308, 0x10);
+        let call = record(c, 0x0038_9308);
         let sample = abi::arg(c, 0);
         let rgb = abi::arg(c, 1);
         let red = c.bus.read32(rgb);
@@ -561,7 +577,7 @@ mod tests {
                 s15::f_004165a8__generated,
             );
         }
-        let call = record(c, 0x0041_65a8, 0x40);
+        let call = record(c, 0x0041_65a8);
         if call == 1 {
             let count = c.bus.read32(NEW_COUNT);
             c.bus.write32(DB + 4, count);

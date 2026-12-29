@@ -14,15 +14,14 @@
 //! logs match the generated bodies'; the time helpers internally use the typed shared cores
 //! `parse_decimal_core` and `seconds_to_calendar` instead of the legacy ABI stack records.
 //!
-//! `TagFieldGetStructure` uses a `0x440`-byte scratch frame only when the caller's buffer is
-//! null (`T7 = sp`), of the old size, filled by typed code. `TagFieldGetTime` keeps its parsed
-//! fields in Rust locals and builds its `0x24`-byte `sDsTmK2` in a `0x90`-byte scratch frame
-//! (the old frame size) which it lends to the single `ds_timetosecs` call; it never reads stack
-//! scratch back written by a legacy callee. `TagFieldGetDateYMDHMS` and
+//! `TagFieldGetStructure` with a null buffer decodes into nothing (the old body's `0x440`-byte
+//! frame, which nobody read; the cursor keeps that frame's address). `TagFieldGetTime` keeps its
+//! parsed fields in Rust locals and lends its `0x24`-byte `sDsTmK2` (`scratch::lend`, at the old
+//! `0x90`-byte frame's address) to the single `ds_timetosecs` call; it never reads it back. `TagFieldGetDateYMDHMS` and
 //! `TagFieldGetDatePacked` keep the calendar record in a Rust `Tm` value (no guest stack).
 //!
-//! Floats: none. Not reproduced on purpose: cycle charges, stack frames and register saves
-//! (apart from the scratch buffers above), event back-edge unwinding (the structured loop
+//! Floats: none. Not reproduced on purpose: cycle charges, stack frames and register saves, the
+//! null-buffer structure decode's stores into the old frame, event back-edge unwinding (the structured loop
 //! checks remain; native code charges no cycles), and stale argument registers for callees
 //! that ignore them. Kernel services: none.
 
@@ -33,6 +32,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,29 +90,6 @@ fn call_full(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` when `f` finishes.
-fn with_scratch<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> T) -> T {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    c.g[SP][0] = stack;
-    r
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` only on success
-/// (an unwound call leaves the old frame lowered).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 #[inline]
@@ -315,19 +292,23 @@ fn a_ds_secstotime(c: &mut Cpu) {
 
 /// `int TagFieldGetStructure(const char* data, void* buffer, int len, const char* tmpl)`
 /// (0x3ed678, old label `TagFieldGetBinary`): decode comma-separated tag value text into a
-/// structure laid out by `tmpl`. A null buffer decodes into a scratch frame of the old size
-/// (`0x440`) with the limit taken from the null pointer, so only the first item is processed.
+/// structure laid out by `tmpl`. A null buffer decodes into nothing: the old body decoded into
+/// its `0x440`-byte frame, which nobody read, with the limit taken from the null pointer, so the
+/// cursor starts at that frame's address (only the first item is processed, unless `len`
+/// reaches the stack).
 pub fn tag_field_get_binary(c: &mut Cpu, data: u64, buffer: u64, len: i64, tmpl: u64) -> u32 {
-    with_scratch(c, 0x440, |c, local| {
-        let buf_low = buffer as u32;
-        let limit = if len >= 0 {
-            buf_low.wrapping_add(len as u32)
-        } else {
-            buf_low.wrapping_add(0xffff)
-        };
-        let buf_base = if buffer == 0 { local } else { buf_low };
-        read_binary(c, field_text(data), guest_byte, buf_base, limit, tmpl, None)
-    })
+    let buf_low = buffer as u32;
+    let limit = if len >= 0 {
+        buf_low.wrapping_add(len as u32)
+    } else {
+        buf_low.wrapping_add(0xffff)
+    };
+    let text = field_text(data);
+    if buffer == 0 {
+        let frame = (c.g[SP][0] as u32).wrapping_sub(0x440) & !0xf;
+        return read_binary(c, text, guest_byte, frame, limit, tmpl, Output::Nowhere);
+    }
+    read_binary(c, text, guest_byte, buf_low, limit, tmpl, Output::Guest)
 }
 
 /// The hexadecimal digits that one `l` of a template takes at most.
@@ -353,7 +334,8 @@ fn read_words<const N: usize>(
 ) -> Option<[u32; N]> {
     let mut words = [0; N];
     let bytes = std::mem::size_of_val(&words) as u32;
-    if bytes == 0 || read_binary(c, data, load, 0, bytes, tmpl, Some(&mut words)) == bytes {
+    if bytes == 0 || read_binary(c, data, load, 0, bytes, tmpl, Output::Words(&mut words)) == bytes
+    {
         Some(words)
     } else {
         None
@@ -369,6 +351,16 @@ fn guest_byte(c: &mut Cpu, at: u32) -> u8 {
     c.lbu(at) as u8
 }
 
+/// Where [`read_binary`] stores what it decodes.
+enum Output<'a> {
+    /// Guest memory at the cursor.
+    Guest,
+    /// Long words, the cursor a byte offset.
+    Words(&'a mut [u32]),
+    /// Nowhere: only the length counts.
+    Nowhere,
+}
+
 // Keep guest stores interleaved with the reads because the template and data
 // may overlap the destination. With owned output the cursor is a byte offset.
 // Numbers come from `load`; the other items are only read from guest memory.
@@ -379,8 +371,9 @@ fn read_binary(
     buf_base: u32,
     limit: u32,
     tmpl: u64,
-    mut words: Option<&mut [u32]>,
+    mut out: Output,
 ) -> u32 {
+    let guest = matches!(out, Output::Guest);
     let mut data_ptr = data;
     let mut cursor = buf_base;
     let mut fmt = tmpl as u32;
@@ -428,7 +421,7 @@ fn read_binary(
         }
         let cur_u = c.lbu(fmt);
         let cur_s = c.lb(fmt) as i64;
-        if words.is_some() {
+        if matches!(out, Output::Words(_)) {
             assert_eq!(
                 cur_s, b'l' as i64,
                 "word output requires a long-word template"
@@ -450,16 +443,20 @@ fn read_binary(
         if size > 0 {
             let stored = read_number(c, &mut data_ptr, size, &load);
             if cur_s == b'b' as i64 {
-                c.sb(cursor, stored as u64);
+                if guest {
+                    c.sb(cursor, stored as u64);
+                }
                 cursor = cursor.wrapping_add(1);
             } else if cur_s == b'w' as i64 {
-                c.sh(cursor, stored as u64);
+                if guest {
+                    c.sh(cursor, stored as u64);
+                }
                 cursor = cursor.wrapping_add(2);
             } else if cur_s == b'l' as i64 {
-                if let Some(out) = words.as_deref_mut() {
-                    out[(cursor / 4) as usize] = stored;
-                } else {
-                    c.sw(cursor, stored as u64);
+                match &mut out {
+                    Output::Words(words) => words[(cursor / 4) as usize] = stored,
+                    Output::Guest => c.sw(cursor, stored as u64),
+                    Output::Nowhere => {}
                 }
                 cursor = cursor.wrapping_add(4);
             }
@@ -473,7 +470,7 @@ fn read_binary(
                 let ub0 = c.lbu(data_ptr);
                 if !(sb0 >= 48 || sb0 == b'%' as i64) {
                     if (size_s as i32 as i64) < count_i {
-                        fill_zero(c, cursor, &mut size_s, count_i);
+                        fill_zero(c, guest, cursor, &mut size_s, count_i);
                     }
                     break;
                 }
@@ -491,15 +488,19 @@ fn read_binary(
                         let hi = c.lbu(HEX_DECODE_HI.wrapping_add(hi_idx)) as u32;
                         let lo = c.lbu(HEX_DECODE_LO.wrapping_add(lo_idx)) as u32;
                         data_ptr = data_ptr.wrapping_add(3);
-                        c.sb(dst, (hi | lo) as u64);
+                        if guest {
+                            c.sb(dst, (hi | lo) as u64);
+                        }
                     } else {
                         data_ptr = data_ptr.wrapping_add(1);
-                        c.sb(dst, ub0);
+                        if guest {
+                            c.sb(dst, ub0);
+                        }
                     }
                     size_s = next_size;
                 } else {
                     if room {
-                        fill_zero(c, cursor, &mut size_s, count_i);
+                        fill_zero(c, guest, cursor, &mut size_s, count_i);
                     }
                     break;
                 }
@@ -587,12 +588,14 @@ fn read_number(
     stored
 }
 
-fn fill_zero(c: &mut Cpu, cursor: u32, size_s: &mut u32, count_i: i64) {
+fn fill_zero(c: &mut Cpu, guest: bool, cursor: u32, size_s: &mut u32, count_i: i64) {
     loop {
         let dst = cursor.wrapping_add(*size_s);
         *size_s = (*size_s).wrapping_add(1);
         let more = (*size_s as i32 as i64) < count_i;
-        c.sb(dst, 0);
+        if guest {
+            c.sb(dst, 0);
+        }
         if !more {
             break;
         }
@@ -617,48 +620,86 @@ pub fn tag_field_get_encoded(
     key: u64,
     dflt: u64,
 ) -> R<u64> {
-    with_stack(c, 0x10, |c, _local| -> R<u64> {
-        if data == 0 {
-            return Ok(u64::MAX);
-        }
-        let data32 = data as u32;
-        if c.lb(data32) as i64 != b'$' as i64 {
-            let v = call_full(c, TAG_FIELD_GET_STRING, [data, buf, len, dflt, 0, 0, 0, 0])?;
-            return Ok(v);
-        }
-        let mut key32 = key as u32;
-        if key == 0 || c.lbu(key32) == 0 {
-            key32 = TAG_FALLBACK_KEY;
-        }
-        if buf == 0 {
-            let mut cursor = data32.wrapping_add(1);
-            let mut first = c.lbu(cursor);
-            let mut count: u32 = 0;
-            loop {
-                if first < 0x30 {
-                    break;
-                }
-                if c.lbu(cursor.wrapping_add(1)) < 0x30 {
-                    break;
-                }
-                cursor = cursor.wrapping_add(2);
-                if event_due(c) {
-                    deliver_event_here(c, GET_ENCODED_HEAD_COUNT);
-                }
-                count = count.wrapping_add(1);
-                first = c.lbu(cursor);
+    if data == 0 {
+        return Ok(u64::MAX);
+    }
+    let data32 = data as u32;
+    if c.lb(data32) as i64 != b'$' as i64 {
+        let v = call_full(c, TAG_FIELD_GET_STRING, [data, buf, len, dflt, 0, 0, 0, 0])?;
+        return Ok(v);
+    }
+    let mut key32 = key as u32;
+    if key == 0 || c.lbu(key32) == 0 {
+        key32 = TAG_FALLBACK_KEY;
+    }
+    if buf == 0 {
+        let mut cursor = data32.wrapping_add(1);
+        let mut first = c.lbu(cursor);
+        let mut count: u32 = 0;
+        loop {
+            if first < 0x30 {
+                break;
             }
-            return Ok(sx(count));
+            if c.lbu(cursor.wrapping_add(1)) < 0x30 {
+                break;
+            }
+            cursor = cursor.wrapping_add(2);
+            if event_due(c) {
+                deliver_event_here(c, GET_ENCODED_HEAD_COUNT);
+            }
+            count = count.wrapping_add(1);
+            first = c.lbu(cursor);
         }
-        let len_i = len as i64;
-        if len_i <= 0 {
-            return Ok(u64::MAX);
+        return Ok(sx(count));
+    }
+    let len_i = len as i64;
+    if len_i <= 0 {
+        return Ok(u64::MAX);
+    }
+    let mut buf_cursor = buf as u32;
+    let mut data_cursor = data32.wrapping_add(1);
+    let mut key_cursor = key32;
+    let mut count: u32 = 1;
+    if (count as i32 as i64) >= len_i {
+        c.sb(buf_cursor, 0);
+        return Ok(sx(count.wrapping_sub(1)));
+    }
+    if c.lbu(data_cursor) < 0x30 {
+        c.sb(buf_cursor, 0);
+        return Ok(sx(count.wrapping_sub(1)));
+    }
+    if c.lbu(data_cursor.wrapping_add(1)) < 0x30 {
+        c.sb(buf_cursor, 0);
+        return Ok(sx(count.wrapping_sub(1)));
+    }
+    let mut a1_char = c.lbu(data_cursor) as u32;
+    let mut prev: u32 = 0;
+    loop {
+        count = count.wrapping_add(1);
+        let second = c.lbu(data_cursor.wrapping_add(1)) as u32;
+        let more = (count as i32 as i64) < len_i;
+        let hi_idx = HEX_DECODE_HI.wrapping_add(a1_char);
+        let key_byte = c.lbu(key_cursor) as u32;
+        let lo_idx = HEX_DECODE_LO.wrapping_add(second);
+        let hi = c.lbu(hi_idx) as u32;
+        let lo = c.lbu(lo_idx) as u32;
+        key_cursor = key_cursor.wrapping_add(1);
+        let next_key = c.lbu(key_cursor);
+        let raw = hi | lo;
+        let decoded = key_byte ^ raw;
+        if next_key == 0 {
+            key_cursor = key32;
         }
-        let mut buf_cursor = buf as u32;
-        let mut data_cursor = data32.wrapping_add(1);
-        let mut key_cursor = key32;
-        let mut count: u32 = 1;
-        if (count as i32 as i64) >= len_i {
+        let rotated = decoded.wrapping_shl(5) | (decoded >> 3);
+        c.sb(buf_cursor, (rotated ^ prev) as u64);
+        buf_cursor = buf_cursor.wrapping_add(1);
+        let cur0 = c.lbu(data_cursor) as u32;
+        let cur1 = c.lbu(data_cursor.wrapping_add(1)) as u32;
+        let hi2 = c.lbu(HEX_DECODE_HI.wrapping_add(cur0)) as u32;
+        let lo2 = c.lbu(HEX_DECODE_LO.wrapping_add(cur1)) as u32;
+        data_cursor = data_cursor.wrapping_add(2);
+        prev = lo2 | hi2;
+        if !more {
             c.sb(buf_cursor, 0);
             return Ok(sx(count.wrapping_sub(1)));
         }
@@ -670,51 +711,11 @@ pub fn tag_field_get_encoded(
             c.sb(buf_cursor, 0);
             return Ok(sx(count.wrapping_sub(1)));
         }
-        let mut a1_char = c.lbu(data_cursor) as u32;
-        let mut prev: u32 = 0;
-        loop {
-            count = count.wrapping_add(1);
-            let second = c.lbu(data_cursor.wrapping_add(1)) as u32;
-            let more = (count as i32 as i64) < len_i;
-            let hi_idx = HEX_DECODE_HI.wrapping_add(a1_char);
-            let key_byte = c.lbu(key_cursor) as u32;
-            let lo_idx = HEX_DECODE_LO.wrapping_add(second);
-            let hi = c.lbu(hi_idx) as u32;
-            let lo = c.lbu(lo_idx) as u32;
-            key_cursor = key_cursor.wrapping_add(1);
-            let next_key = c.lbu(key_cursor);
-            let raw = hi | lo;
-            let decoded = key_byte ^ raw;
-            if next_key == 0 {
-                key_cursor = key32;
-            }
-            let rotated = decoded.wrapping_shl(5) | (decoded >> 3);
-            c.sb(buf_cursor, (rotated ^ prev) as u64);
-            buf_cursor = buf_cursor.wrapping_add(1);
-            let cur0 = c.lbu(data_cursor) as u32;
-            let cur1 = c.lbu(data_cursor.wrapping_add(1)) as u32;
-            let hi2 = c.lbu(HEX_DECODE_HI.wrapping_add(cur0)) as u32;
-            let lo2 = c.lbu(HEX_DECODE_LO.wrapping_add(cur1)) as u32;
-            data_cursor = data_cursor.wrapping_add(2);
-            prev = lo2 | hi2;
-            if !more {
-                c.sb(buf_cursor, 0);
-                return Ok(sx(count.wrapping_sub(1)));
-            }
-            if c.lbu(data_cursor) < 0x30 {
-                c.sb(buf_cursor, 0);
-                return Ok(sx(count.wrapping_sub(1)));
-            }
-            if c.lbu(data_cursor.wrapping_add(1)) < 0x30 {
-                c.sb(buf_cursor, 0);
-                return Ok(sx(count.wrapping_sub(1)));
-            }
-            a1_char = c.lbu(data_cursor) as u32;
-            if event_due(c) {
-                deliver_event_here(c, GET_ENCODED_HEAD_DECODE);
-            }
+        a1_char = c.lbu(data_cursor) as u32;
+        if event_due(c) {
+            deliver_event_here(c, GET_ENCODED_HEAD_DECODE);
         }
-    })
+    }
 }
 
 // --- TagFieldGetTime (0x3edb08). ----------------------------------------------------------------
@@ -724,68 +725,70 @@ pub fn tag_field_get_encoded(
 /// seconds; zero/unparseable falls back to `defval`, or `ds_timeinsecs` when both are zero.
 /// The return keeps the full 64-bit `v0` (fallback values are passed through whole).
 pub fn tag_field_get_date(c: &mut Cpu, data: u64, dflt: u64) -> R<u64> {
-    with_stack(c, 0x90, |c, local| -> R<u64> {
-        let mut result: u64 = 0;
-        if data != 0 {
-            let base_ptr = data as u32;
-            let mut ptr = base_ptr;
-            if c.lb(ptr) as i64 == b'$' as i64 {
-                ptr = ptr.wrapping_add(1);
-                if (c.lb(ptr) as i64) >= 48 {
-                    let mut r32: u32 = 0;
-                    loop {
-                        let b = c.lbu(ptr) as u32;
-                        let idx = ((b as u8) as i8) as i32 as u32;
-                        r32 = r32.wrapping_shl(4) | c.lbu(HEX_DECODE_LO.wrapping_add(idx)) as u32;
-                        ptr = ptr.wrapping_add(1);
-                        if (c.lb(ptr) as i64) < 48 {
-                            break;
-                        }
-                        if event_due(c) {
-                            deliver_event_here(c, GET_DATE_HEAD_HEX);
-                        }
+    let mut result: u64 = 0;
+    if data != 0 {
+        let base_ptr = data as u32;
+        let mut ptr = base_ptr;
+        if c.lb(ptr) as i64 == b'$' as i64 {
+            ptr = ptr.wrapping_add(1);
+            if (c.lb(ptr) as i64) >= 48 {
+                let mut r32: u32 = 0;
+                loop {
+                    let b = c.lbu(ptr) as u32;
+                    let idx = ((b as u8) as i8) as i32 as u32;
+                    r32 = r32.wrapping_shl(4) | c.lbu(HEX_DECODE_LO.wrapping_add(idx)) as u32;
+                    ptr = ptr.wrapping_add(1);
+                    if (c.lb(ptr) as i64) < 48 {
+                        break;
                     }
-                    result = sx(r32);
+                    if event_due(c) {
+                        deliver_event_here(c, GET_DATE_HEAD_HEX);
+                    }
                 }
+                result = sx(r32);
+            }
+        } else if is_digit_u(c.lbu(ptr)) {
+            let (end_after_value, value) = parse_decimal_core(c, ptr);
+            if (c.lb(end_after_value) as i64) < 33 {
+                result = sx(value);
             } else if is_digit_u(c.lbu(ptr)) {
-                let (end_after_value, value) = parse_decimal_core(c, ptr);
-                if (c.lb(end_after_value) as i64) < 33 {
-                    result = sx(value);
-                } else if is_digit_u(c.lbu(ptr)) {
-                    let (end, year) = parse_decimal_core(c, ptr);
-                    let mut p = skip_dash_or_dot(c, end);
-                    let (end, mon) = parse_decimal_core(c, p);
-                    p = skip_dash_or_dot(c, end);
-                    let (end, mday) = parse_decimal_core(c, p);
-                    p = end;
-                    if c.lb(p) as i64 == 0x20 {
-                        p = p.wrapping_add(1);
-                    }
-                    let (end, hour) = parse_decimal_core(c, p);
-                    p = end;
-                    if c.lb(p) as i64 == 0x3a {
-                        p = p.wrapping_add(1);
-                    }
-                    let (end, min) = parse_decimal_core(c, p);
-                    p = end;
-                    if c.lb(p) as i64 == 0x3a {
-                        p = p.wrapping_add(1);
-                    }
-                    let (_end, sec) = parse_decimal_core(c, p);
-                    let mon_i = mon as i32;
-                    let mday_i = mday as i32;
-                    let hour_i = hour as i32;
-                    let min_i = min as i32;
-                    let sec_i = sec as i32;
-                    let date_ok = year.wrapping_sub(1970) < 130
-                        && mon_i > 0
-                        && mon_i < 13
-                        && mday_i > 0
-                        && mday_i < 32;
-                    let time_ok = (0..24).contains(&hour_i)
-                        && (0..60).contains(&min_i)
-                        && (0..62).contains(&sec_i);
-                    if date_ok && time_ok {
+                let (end, year) = parse_decimal_core(c, ptr);
+                let mut p = skip_dash_or_dot(c, end);
+                let (end, mon) = parse_decimal_core(c, p);
+                p = skip_dash_or_dot(c, end);
+                let (end, mday) = parse_decimal_core(c, p);
+                p = end;
+                if c.lb(p) as i64 == 0x20 {
+                    p = p.wrapping_add(1);
+                }
+                let (end, hour) = parse_decimal_core(c, p);
+                p = end;
+                if c.lb(p) as i64 == 0x3a {
+                    p = p.wrapping_add(1);
+                }
+                let (end, min) = parse_decimal_core(c, p);
+                p = end;
+                if c.lb(p) as i64 == 0x3a {
+                    p = p.wrapping_add(1);
+                }
+                let (_end, sec) = parse_decimal_core(c, p);
+                let mon_i = mon as i32;
+                let mday_i = mday as i32;
+                let hour_i = hour as i32;
+                let min_i = min as i32;
+                let sec_i = sec as i32;
+                let date_ok = year.wrapping_sub(1970) < 130
+                    && mon_i > 0
+                    && mon_i < 13
+                    && mday_i > 0
+                    && mday_i < 32;
+                let time_ok = (0..24).contains(&hour_i)
+                    && (0..60).contains(&min_i)
+                    && (0..62).contains(&sec_i);
+                if date_ok && time_ok {
+                    // The broken-down time is lent to `ds_timetosecs` (at the old frame's
+                    // address).
+                    let ret = lend(c, 0x90, |c, local| {
                         c.sw(local.wrapping_add(TM_SEC), sx(sec));
                         c.sw(local.wrapping_add(TM_MIN), sx(min));
                         c.sw(local.wrapping_add(TM_HOUR), sx(hour));
@@ -796,21 +799,21 @@ pub fn tag_field_get_date(c: &mut Cpu, data: u64, dflt: u64) -> R<u64> {
                         c.sw(local.wrapping_add(TM_YDAY), 0);
                         c.sw(local.wrapping_add(TM_ISDST), 0xffff_ffff);
                         c.g[V0][0] = sx(year.wrapping_sub(1900));
-                        let ret = call_wide(c, DS_TIMETOSECS, [sx(local)])?;
-                        result = sx(ret as u32);
-                    }
+                        call_wide(c, DS_TIMETOSECS, [sx(local)])
+                    })?;
+                    result = sx(ret as u32);
                 }
             }
         }
+    }
+    if result == 0 {
+        result = dflt;
         if result == 0 {
-            result = dflt;
-            if result == 0 {
-                c.g[V0][0] = 0;
-                result = call_wide(c, DS_TIMEINSECS, [])?;
-            }
+            c.g[V0][0] = 0;
+            result = call_wide(c, DS_TIMEINSECS, [])?;
         }
-        Ok(result)
-    })
+    }
+    Ok(result)
 }
 
 // --- Calendar split getters (0x3edd70, 0x3ede80). -----------------------------------------------
@@ -865,46 +868,42 @@ impl DateValue {
 
 /// The date in a field, `offset` seconds later, or `None` if it is missing or not a date.
 pub(crate) fn date_value(c: &mut Cpu, data: u64, offset: u64) -> R<Option<DateValue>> {
-    with_stack(c, 0xb0, |c, _local| {
-        let secs = call_wide(c, TAG_FIELD_GET_DATE, [data, 1])?;
-        if secs < 2 {
-            return Ok(None);
-        }
-        let tm = seconds_to_calendar(c, (secs as u32).wrapping_add(offset as u32));
-        Ok(Some(DateValue {
-            year: tm.year.wrapping_add(1900),
-            month: tm.mon.wrapping_add(1),
-            day: tm.mday,
-            hour: tm.hour,
-            minute: tm.min,
-            second: tm.sec,
-        }))
-    })
+    let secs = call_wide(c, TAG_FIELD_GET_DATE, [data, 1])?;
+    if secs < 2 {
+        return Ok(None);
+    }
+    let tm = seconds_to_calendar(c, (secs as u32).wrapping_add(offset as u32));
+    Ok(Some(DateValue {
+        year: tm.year.wrapping_add(1900),
+        month: tm.mon.wrapping_add(1),
+        day: tm.mday,
+        hour: tm.hour,
+        minute: tm.min,
+        second: tm.sec,
+    }))
 }
 
 /// `int TagFieldGetPackedDateTime(char* data, unsigned int* date, unsigned int* time,
 /// int offset)` (0x3ede80, old label `TagFieldGetDatePacked`): split a date tag into packed
 /// date/time bit fields; -1 when the tag is missing/below 2 or conversion fails.
 pub fn tag_field_get_date_packed(c: &mut Cpu, data: u64, date: u64, time: u64, off: u64) -> R<u64> {
-    with_stack(c, 0x70, |c, _local| -> R<u64> {
-        let secs = call_full(c, TAG_FIELD_GET_DATE, [data, 1, 0, 0, 0, 0, 0, 0])?;
-        if secs < 2 {
-            return Ok(u64::MAX);
-        }
-        let secs_off = (secs as u32).wrapping_add(off as u32);
-        let tm = seconds_to_calendar(c, secs_off);
-        if date != 0 {
-            let packed = (tm.year.wrapping_add(1900).wrapping_shl(16))
-                | (tm.mon.wrapping_add(1).wrapping_shl(8))
-                | tm.mday;
-            c.sw(date as u32, packed as u64);
-        }
-        if time != 0 {
-            let packed = tm.hour.wrapping_shl(16) | tm.min.wrapping_shl(8) | tm.sec;
-            c.sw(time as u32, packed as u64);
-        }
-        Ok(0)
-    })
+    let secs = call_full(c, TAG_FIELD_GET_DATE, [data, 1, 0, 0, 0, 0, 0, 0])?;
+    if secs < 2 {
+        return Ok(u64::MAX);
+    }
+    let secs_off = (secs as u32).wrapping_add(off as u32);
+    let tm = seconds_to_calendar(c, secs_off);
+    if date != 0 {
+        let packed = (tm.year.wrapping_add(1900).wrapping_shl(16))
+            | (tm.mon.wrapping_add(1).wrapping_shl(8))
+            | tm.mday;
+        c.sw(date as u32, packed as u64);
+    }
+    if time != 0 {
+        let packed = tm.hour.wrapping_shl(16) | tm.min.wrapping_shl(8) | tm.sec;
+        c.sw(time as u32, packed as u64);
+    }
+    Ok(0)
 }
 
 // --- TagField_ParseDecimal (0x3eae68). ---------------------------------------------------------
@@ -1855,7 +1854,10 @@ mod tests {
                             | 0x003e_d880
                             | 0x003e_d8f8
                     ));
-                    assert_eq!(c.g[SP][0], sx(crate::difftest::SP - 0x440));
+                    // The old body opens its 0x440-byte frame; the typed one keeps nothing there.
+                    let sp = c.g[SP][0] as u32;
+                    let stack = crate::difftest::SP;
+                    assert!(sp == stack || sp == stack - 0x440, "{sp:#x}");
                     let n = c.bus.read32(OUT);
                     assert!(n < 64);
                     c.bus.write32(OUT + 4 + n * 4, c.pc);

@@ -10,12 +10,11 @@
 //! Guest objects, the graphics manager's fog record array (`+0x6c64`), the emitter descriptor,
 //! the blended-matrix records/components and the depth-fog palette stay in guest RAM at their
 //! real layouts, reached through the named offsets below. `PS2GraphicsMan_v94` copies the
-//! caller's matrix third row into its old `0xb0`-byte frame's `+0x40` vector and lends it to the
-//! still-legacy `VfxPlants_GetSwayMatrix` call (accepted Rule 4 bridge: typed-filled scratch, one
-//! call, not read back by the caller); the call is made through `call_full` by address with whole
-//! 64-bit argument lanes and its whole 64-bit `v0` is kept. `PS2GraphicsMan_EmitDepthFogClutUpload`
-//! reloads the `*pp` cursor before each packet store, as the old body does, so a cursor cell that
-//! aliases the packet keeps the same behaviour.
+//! caller's matrix third row into a lent guest vector (`scratch::lend`) for the still-legacy
+//! `VfxPlants_GetSwayMatrix` call, which reads it; the call is made through `call_full` by
+//! address with whole 64-bit argument lanes and its whole 64-bit `v0` is kept.
+//! `PS2GraphicsMan_EmitDepthFogClutUpload` reloads the `*pp` cursor before each packet store, as
+//! the old body does, so a cursor cell that aliases the packet keeps the same behaviour.
 //!
 //! Floats: scalar FPU arithmetic (`sub.s`, `mul.s`, `add.s`) runs on [`FpuF32`] in the old
 //! operation order; VU0 vector arithmetic runs on [`VuF32`] in the old add/sub/mul/madd order.
@@ -27,7 +26,7 @@
 //! `ResetDescAccel`) are preserved.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the `v94` scratch frame), FPU/GPR scratch leftovers, stale argument registers for callees that
+//! the vector `v94` lends), FPU/GPR scratch leftovers, stale argument registers for callees that
 //! ignore them, and event back-edge delivery timing (native code charges no cycles; the 60 Hz
 //! boundary fixtures never make an event due). Kernel services: none.
 
@@ -39,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{read_particle_emitter, with_particle_emitter};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,9 +92,8 @@ const EMITTER_V80: u32 = 0x80;
 #[cfg(test)]
 const EMITTER_V90: u32 = 0x90;
 
-/// `PS2GraphicsMan_v94`'s old frame and the vector it lends to the sway-matrix query.
-const V94_FRAME_BYTES: u32 = 0xb0;
-const V94_POS_OFFSET: u32 = 0x40;
+/// The vector `PS2GraphicsMan_v94` lends to the sway-matrix query.
+const V94_POS_BYTES: u32 = 0x10;
 const MATRIX_COL3: u32 = 0x30;
 
 /// VU constants.
@@ -194,19 +193,6 @@ fn write_mat(c: &mut Cpu, at: u32, m: Mat4) {
     for (i, row) in m.into_iter().enumerate() {
         wrq(c, at.wrapping_add(0x10 * i as u32), row);
     }
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -327,8 +313,7 @@ pub fn ps2_graphics_man_v94(c: &mut Cpu, this: u32, mtx: u32) -> R<u64> {
     if rd32(c, this.wrapping_add(GM_SWAY_DATA)) == 0 {
         return Ok(0);
     }
-    with_frame(c, V94_FRAME_BYTES, |c, frame| -> R<u64> {
-        let pos_at = frame.wrapping_add(V94_POS_OFFSET);
+    lend(c, V94_POS_BYTES, |c, pos_at| -> R<u64> {
         let pos = c.bus.read128(mtx.wrapping_add(MATRIX_COL3));
         c.bus.write128(pos_at, pos);
         let sway = call_full(

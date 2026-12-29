@@ -1,7 +1,7 @@
 //! Lookups in the back end's player, track and rivalry tables.
 
 use crate::abi::{arg64, ret};
-use crate::guest_calls::{R, answer, call, in_frame};
+use crate::guest_calls::{R, answer, call};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -58,58 +58,50 @@ fn player_record(c: &mut Cpu, player: u64) -> R<u32> {
 
 /// The first player with a pad, or the second one when `second` is not zero; -1 if there is none.
 fn be_new_player_int_get_human_rider(c: &mut Cpu, second: u64) -> R<u64> {
-    in_frame(c, 0x70, |c| {
-        let mut skip_one = second != 0;
-        // What a lookup without a result would leave as the slot: half of the table's address, then
-        // the answer for no player.
-        c.g[V0][0] = PLAYERS as u64 & 0xffff_0000;
-        for player in 0..RACE_PLAYERS {
-            let record = player_record(c, player)?;
-            let pad = c.lw(record.wrapping_add(PLAYER_PAD));
-            if pad as i64 >= 0 {
-                if !skip_one {
-                    return Ok(player);
-                }
-                skip_one = false;
+    let mut skip_one = second != 0;
+    // What a lookup without a result would leave as the slot: half of the table's address, then
+    // the answer for no player.
+    c.g[V0][0] = PLAYERS as u64 & 0xffff_0000;
+    for player in 0..RACE_PLAYERS {
+        let record = player_record(c, player)?;
+        let pad = c.lw(record.wrapping_add(PLAYER_PAD));
+        if pad as i64 >= 0 {
+            if !skip_one {
+                return Ok(player);
             }
-            (c.g[V0][0], c.g[V1][0]) = (u64::MAX, pad);
+            skip_one = false;
         }
-        Ok(u64::MAX)
-    })
+        (c.g[V0][0], c.g[V1][0]) = (u64::MAX, pad);
+    }
+    Ok(u64::MAX)
 }
 
 fn be_new_player_int_get_pad_index(c: &mut Cpu, player: u64) -> R<u64> {
-    in_frame(c, 0x10, |c| {
-        let record = player_record(c, player)?;
-        Ok(c.lw(record.wrapping_add(PLAYER_PAD)))
-    })
+    let record = player_record(c, player)?;
+    Ok(c.lw(record.wrapping_add(PLAYER_PAD)))
 }
 
 fn be_new_player_int_get_character(c: &mut Cpu, player: u64) -> R<u64> {
-    in_frame(c, 0x10, |c| {
-        let record = player_record(c, player)?;
-        Ok(c.lb(record.wrapping_add(PLAYER_CHARACTER)))
-    })
+    let record = player_record(c, player)?;
+    Ok(c.lb(record.wrapping_add(PLAYER_CHARACTER)))
 }
 
 /// How much `rider` dislikes `other`. A rider playing the current peak's rival character always
 /// answers level 3.
 fn be_aggression_int_get_rival_level(c: &mut Cpu, rider: u64, other: u64) -> R<u64> {
     const PEAK_RIVAL_LEVEL: u64 = 3;
-    in_frame(c, 0x40, |c| {
-        let profile = call(c, GET_RIDER_PROFILE, &[(A0, other)])?;
-        let from = call(c, GET_RIDER_CHARACTER, &[(A0, rider)])?;
-        let towards = call(c, GET_RIDER_CHARACTER, &[(A0, other)])?;
-        let race = call(c, RACE_INSTANCE, &[])?;
-        if call(c, PEAK_RIVAL_CHARACTER, &[(A0, race)])? == from {
-            return Ok(PEAK_RIVAL_LEVEL);
-        }
-        let level = (from as u32)
-            .wrapping_mul(RIVALRY_FROM)
-            .wrapping_add((towards as u32).wrapping_mul(RIVALRY_TOWARDS))
-            .wrapping_add((profile as u32).wrapping_mul(RIVALRY_PROFILE));
-        Ok(c.lb(RIVALRY.wrapping_add(level)))
-    })
+    let profile = call(c, GET_RIDER_PROFILE, &[(A0, other)])?;
+    let from = call(c, GET_RIDER_CHARACTER, &[(A0, rider)])?;
+    let towards = call(c, GET_RIDER_CHARACTER, &[(A0, other)])?;
+    let race = call(c, RACE_INSTANCE, &[])?;
+    if call(c, PEAK_RIVAL_CHARACTER, &[(A0, race)])? == from {
+        return Ok(PEAK_RIVAL_LEVEL);
+    }
+    let level = (from as u32)
+        .wrapping_mul(RIVALRY_FROM)
+        .wrapping_add((towards as u32).wrapping_mul(RIVALRY_TOWARDS))
+        .wrapping_add((profile as u32).wrapping_mul(RIVALRY_PROFILE));
+    Ok(c.lb(RIVALRY.wrapping_add(level)))
 }
 
 fn track_peak(c: &mut Cpu) {
@@ -142,6 +134,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, RA as CALLER};
+    use crate::guest_calls::stack_token;
 
     /// The fakes run while this word holds `MAGIC`; the real bodies run otherwise.
     const GATE: u32 = DATA + 0x100;
@@ -187,7 +180,7 @@ mod tests {
             c.g[A1][0],
             c.g[A2][0],
             c.g[A3][0],
-            c.g[SP][0],
+            stack_token(c.g[SP][0]),
             c.g[V0][0],
             c.g[V1][0],
         ];
@@ -245,7 +238,7 @@ mod tests {
             c.bus.write64(RESULT + 0x18, c.g[RA][0]);
         }
         c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write64(RESULT + 8, c.g[SP][0]);
+        c.bus.write64(RESULT + 8, stack_token(c.g[SP][0]));
     }
 
     /// Compare over `seeds` fixtures, then with each of the `calls` of fixture 0 unwinding. The

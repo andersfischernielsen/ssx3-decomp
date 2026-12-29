@@ -22,12 +22,12 @@
 //! set for the later calls), the lean angle at the first `Math_SinCos`, the roll at the second,
 //! the orientation gain and `f13 = 1e10` at `Rider_UpdateOrientation`.
 //!
-//! Buffers a register-level callee reads or fills keep the old frame's size (0x1b0) and offsets:
-//! the hit record at `sp+0` (filled by the rail search; `+0x10` is the rail direction, which this
-//! function also rewrites), the vector handed to the moving rail's force method (`sp+0xc0`), the
-//! rail frame's result (`sp+0xc0`), the `Math_SinCos` outputs (`sp+0x130/0x138`, cos at `+4`),
-//! and the orientation vector and axis (`sp+0xe0`, `sp+0x100`). All other scratch of the old
-//! frame (the VU spill slots) is Rust values.
+//! Buffers a register-level callee reads or fills are lent guest memory (`scratch::lend`, 0xc0
+//! bytes): the hit record at `+0` (0x80 bytes, filled by the rail search; `+0x10` is the rail
+//! direction, which this function also rewrites), the vector handed to the moving rail's force
+//! method and the rail frame's result (`+0x80`), the orientation vector and axis (`+0x90`,
+//! `+0xa0`) and the `Math_SinCos` outputs (`+0xb0/0xb8`, cos at `+4`). All other scratch of the
+//! old frame (the VU spill slots) is Rust values.
 //!
 //! Tick rate: the alignment share is `time scale * step * 30` per tick, compounded to the 60 Hz
 //! result over equal game time ([`alignment_weight`], as the old port did; the stock value at
@@ -48,6 +48,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::rider_handler::{read_railslide_motion, with_railslide_motion};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_intersect::worldsphtree_8::overlap_list_find_nearest_rail_at;
@@ -136,15 +137,15 @@ const VT_CONTACT: u32 = 42;
 const VT_FORCE: u32 = 43;
 const VT_MOVING: u32 = 46;
 
-/// The frame of the old body and the buffers in it.
-const FRAME: u32 = 0x1b0;
-const SP_VECTOR: u32 = 0xc0;
-const SP_ORIENT_TARGET: u32 = 0xe0;
-const SP_AXIS: u32 = 0x100;
-const SP_LEAN_SIN: u32 = 0x130;
-const SP_LEAN_COS: u32 = 0x134;
-const SP_ROLL_SIN: u32 = 0x138;
-const SP_ROLL_COS: u32 = 0x13c;
+/// The lent memory and the buffers in it (the hit record fills the first 0x80 bytes).
+const LENT: u32 = 0xc0;
+const SP_VECTOR: u32 = 0x80;
+const SP_ORIENT_TARGET: u32 = 0x90;
+const SP_AXIS: u32 = 0xa0;
+const SP_LEAN_SIN: u32 = 0xb0;
+const SP_LEAN_COS: u32 = 0xb4;
+const SP_ROLL_SIN: u32 = 0xb8;
+const SP_ROLL_COS: u32 = 0xbc;
 
 /// The rider sub state the grind enters (the roll accumulator is cleared).
 const SUB_STATE_GRIND: u32 = 0xc;
@@ -273,17 +274,6 @@ fn vcross(a: V4, b: V4) -> V4 {
     ]
 }
 
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
-/// and fill, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// `rider = state->rider` (the part's virtual-base pointer).
 fn rider_of(c: &mut Cpu, this: u32) -> u32 {
     vbase(c, this.wrapping_add(ST_RIDER))
@@ -349,10 +339,10 @@ fn pose_point(c: &mut Cpu, model: u32, node: u32) -> V4 {
 
 /// `void RiderRailslideState_Update(RiderRailslideState* this)` (0x13af28).
 pub fn rider_railslide_state_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, FRAME, |c, sp| update_body(c, this, sp))
+    lend(c, LENT, |c, lent| update_body(c, this, lent))
 }
 
-fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
+fn update_body(c: &mut Cpu, this: u32, lent: u32) -> R<()> {
     // The roll accumulator restarts when entering the grind sub state.
     let rider = rider_of(c, this);
     let sub = gcall(c, GET_SUB_STATE, [rider])?;
@@ -381,7 +371,7 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let (pose, node, list) = read_rider(c, rider, |r| {
         (r.anim_model, r.bone_board_root as u32, r.overlap_list)
     });
-    let hit = sp;
+    let hit = lent;
     // The pose point by value (the core lends it to the rail searches); the core leaves the
     // radius 300 in `f12` for the later calls.
     let point = pose_point(c, pose, node);
@@ -394,7 +384,7 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
             model: pose,
             node,
         };
-        contact(c, this, sp, search)?;
+        contact(c, this, lent, search)?;
     }
     let rider = rider_of(c, this);
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
@@ -403,12 +393,12 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
 
 /// The rail was found: dispatch the contact objects, record the contact, probe the rail, then
 /// align or push away.
-fn contact(c: &mut Cpu, this: u32, sp: u32, mut search: Search) -> R<()> {
-    let hit = sp;
-    let dir = sp + H_NORMAL;
+fn contact(c: &mut Cpu, this: u32, lent: u32, mut search: Search) -> R<()> {
+    let hit = lent;
+    let dir = lent + H_NORMAL;
 
     // The contact object tells whether the rail moves.
-    let object = rd32(c, sp + H_OBJECT);
+    let object = rd32(c, lent + H_OBJECT);
     if object != 0 {
         let owner = rd32(c, object + O_OWNER);
         if owner != 0 {
@@ -420,7 +410,7 @@ fn contact(c: &mut Cpu, this: u32, sp: u32, mut search: Search) -> R<()> {
         }
     }
     // The material id, or -1 when the rail has none.
-    let material = rd32(c, sp + H_MATERIAL);
+    let material = rd32(c, lent + H_MATERIAL);
     let id = if material != 0 {
         rd32(c, material)
     } else {
@@ -428,7 +418,7 @@ fn contact(c: &mut Cpu, this: u32, sp: u32, mut search: Search) -> R<()> {
     };
     with_railslide_motion(c, this, |m| m.spline_id = id);
     // The contact handler sees the hit.
-    let object = rd32(c, sp + H_OBJECT);
+    let object = rd32(c, lent + H_OBJECT);
     if object != 0 {
         let owner = rd32(c, object + O_OWNER);
         if owner != 0 {
@@ -438,13 +428,13 @@ fn contact(c: &mut Cpu, this: u32, sp: u32, mut search: Search) -> R<()> {
 
     // The rider takes the contact kind, the rail point and the contact velocity.
     let rider = rider_of(c, this);
-    let kind = rd32(c, sp + H_KIND);
+    let kind = rd32(c, lent + H_KIND);
     with_rider(c, rider, |r| r.surface_type = kind as i32);
     let rider = rider_of(c, this);
-    let point = rdq(c, sp + H_POS);
+    let point = rdq(c, lent + H_POS);
     wvec(c, rider, point, |r, v| r.ground_contact_point = v);
     let rider = rider_of(c, this);
-    let contact_velocity = rdq(c, sp + H_VELOCITY);
+    let contact_velocity = rdq(c, lent + H_VELOCITY);
     wvec(c, rider, contact_velocity, |r, v| r.ground_velocity = v);
 
     // The base gain: 0.5 below the speed threshold, `speed * 0.0009` from it.
@@ -467,17 +457,17 @@ fn contact(c: &mut Cpu, this: u32, sp: u32, mut search: Search) -> R<()> {
     let rider = rider_of(c, this);
     let taken = gcall(c, PROBE_RAIL, [rider, hit, dir])?;
     if taken == 0 {
-        detach_push(c, this, sp, &search)
+        detach_push(c, this, lent, &search)
     } else {
-        attach(c, this, sp, &search, gain)
+        attach(c, this, lent, &search, gain)
     }
 }
 
 /// The probe took the rail: align the relative velocity, gravity and boost along it, balance
 /// and lean the board, rebuild the orientation.
-fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -> R<()> {
-    let hit = sp;
-    let dir = sp + H_NORMAL;
+fn attach(c: &mut Cpu, this: u32, lent: u32, search: &Search, base_gain: FpuF32) -> R<()> {
+    let hit = lent;
+    let dir = lent + H_NORMAL;
     let dt = search.dt;
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
@@ -561,13 +551,13 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
         let amount = boost * strength;
         acc = vadd(acc, vscale(rdq(c, dir), vu(amount)));
     }
-    let object = rd32(c, sp + H_OBJECT);
+    let object = rd32(c, lent + H_OBJECT);
     if object != 0 {
         let owner = rd32(c, object + O_OWNER);
         if owner != 0 {
             let gravity = rdq(c, GRAVITY);
-            wrq(c, sp + SP_VECTOR, vsub(gravity, no_along));
-            gvcall(c, owner, OWNER_VTABLE, VT_FORCE, &[hit, sp + SP_VECTOR])?;
+            wrq(c, lent + SP_VECTOR, vsub(gravity, no_along));
+            gvcall(c, owner, OWNER_VTABLE, VT_FORCE, &[hit, lent + SP_VECTOR])?;
         }
     }
     // Integrate velocity and position.
@@ -604,7 +594,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
         let rider = rider_of(c, this);
         let mut gain = lit(c, LIT_BALANCE_GAIN);
         let stance = read_rider(c, rider, |r| r.railslide_mode) as u32;
-        let material = rd32(c, sp + H_MATERIAL);
+        let material = rd32(c, lent + H_MATERIAL);
         if special_stance(stance) {
             gain = lit(c, LIT_SPECIAL_GAIN);
         }
@@ -724,28 +714,28 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     // --- Orientation rebuild. ---
     with_railslide_motion(c, this, |m| m.rail_lean_angle = lean_angle.to_f32());
     c.f[12] = lean_angle.0;
-    gcall(c, SIN_COS, [sp + SP_LEAN_SIN, sp + SP_LEAN_COS])?;
+    gcall(c, SIN_COS, [lent + SP_LEAN_SIN, lent + SP_LEAN_COS])?;
     c.peek_at(&[this], |c| {
-        gcall(c, COMPUTE_RAIL_FRAME, [sp + SP_VECTOR, this, dir])
+        gcall(c, COMPUTE_RAIL_FRAME, [lent + SP_VECTOR, this, dir])
     })?;
     let rider = rider_of(c, this);
     c.f[12] = roll.0;
-    let frame_dir = rdq(c, sp + SP_VECTOR);
+    let frame_dir = rdq(c, lent + SP_VECTOR);
     wvec(c, rider, frame_dir, |r, v| r.ground_normal = v);
     let normal = rdq(c, dir);
     let cross = vcross(frame_dir, normal);
-    let lean_cos = VuF32(rd32(c, sp + SP_LEAN_COS));
-    let lean_sin = VuF32(rd32(c, sp + SP_LEAN_SIN));
+    let lean_cos = VuF32(rd32(c, lent + SP_LEAN_COS));
+    let lean_sin = VuF32(rd32(c, lent + SP_LEAN_SIN));
     let target_row = vadd(vscale(frame_dir, lean_cos), vscale(cross, lean_sin));
-    wrq(c, sp + SP_ORIENT_TARGET, target_row);
-    gcall(c, SIN_COS, [sp + SP_ROLL_SIN, sp + SP_ROLL_COS])?;
-    let roll_cos = VuF32(rd32(c, sp + SP_ROLL_COS));
-    let roll_sin = VuF32(rd32(c, sp + SP_ROLL_SIN));
+    wrq(c, lent + SP_ORIENT_TARGET, target_row);
+    gcall(c, SIN_COS, [lent + SP_ROLL_SIN, lent + SP_ROLL_COS])?;
+    let roll_cos = VuF32(rd32(c, lent + SP_ROLL_COS));
+    let roll_sin = VuF32(rd32(c, lent + SP_ROLL_SIN));
     let normal = rdq(c, dir);
     let second = vsub(vscale(cross, roll_cos), vscale(normal, roll_sin));
     c.f[13] = lit(c, LIT_ORIENT_LIMIT).0;
     let axis = vnormalize(vcross(second, target_row));
-    wrq(c, sp + SP_AXIS, axis);
+    wrq(c, lent + SP_AXIS, axis);
     let rider = rider_of(c, this);
     let (facing, time_scale) = read_rider(c, rider, |r| {
         (lanes(r.matrix[1]), FpuF32::from_f32(r.time_scale))
@@ -758,7 +748,7 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
     gcall(
         c,
         UPDATE_ORIENTATION,
-        [rider, sp + SP_ORIENT_TARGET, sp + SP_AXIS],
+        [rider, lent + SP_ORIENT_TARGET, lent + SP_AXIS],
     )?;
     Ok(())
 }
@@ -766,9 +756,9 @@ fn attach(c: &mut Cpu, this: u32, sp: u32, search: &Search, base_gain: FpuF32) -
 /// The probe rejected the contact: push the rider away from the rail along the separation
 /// direction (the rail normal when the board sits on the rail or the separation lines up with
 /// it), kept off the velocity direction, and add the detach impulse.
-fn detach_push(c: &mut Cpu, this: u32, sp: u32, search: &Search) -> R<()> {
-    let hit = sp;
-    let dir = sp + H_NORMAL;
+fn detach_push(c: &mut Cpu, this: u32, lent: u32, search: &Search) -> R<()> {
+    let hit = lent;
+    let dir = lent + H_NORMAL;
     let zero = FpuF32::ZERO;
     let separation = vsub(search_point(c, search), rdq(c, hit + H_POS));
     let length = fp(vlength(separation));

@@ -12,8 +12,8 @@
 //! equals the shortened length" quirk) and answer by value. Calls into register-level code stay
 //! by address: `strlen` (the 13 token lengths), the allocator slot, `AV_SubtitleInit`, the
 //! thirteen `AV_SubtitleSet*` setters, `AV_StrICmp` (justification names) and `strtol`. The one
-//! accepted bridge: `strtol`'s `endptr` word, a `0x10`-byte buffer lent to that one libc call and
-//! read back immediately (the C ABI of `strtol`, as in `AV_ParseIntField`'s own port).
+//! guest buffer: `strtol`'s `endptr` word, 0x10 bytes of lent guest memory (`scratch::lend`) for
+//! that one libc call, read back immediately (the C ABI of `strtol`, as in `AV_ParseIntField`'s own port).
 //!
 //! Installed bodies: the thirteen `AV_SubtitleSet*` setters (0x003b03a8..0x003b0408) are
 //! straight-line leaf stores into the `RCMP_AV_SUBTITLE` (`AVSubtitle`) record at offsets `+0x00`
@@ -35,6 +35,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -294,16 +295,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`, restoring `sp` afterwards.
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Value cores of the old scan callees. ------------------------------------------------------
 
 /// `AV_SkipWhitespace` (0x3af300) on values: the pointer and length after the leading white
@@ -414,7 +405,7 @@ fn parse_int_field_value(c: &mut Cpu, text: u32, len: u32, current: u32) -> R<u3
         }
     }
     // `strtol(text, &end, 10)`: the C ABI's end-pointer word, lent to this one call.
-    let (value, end) = with_frame(c, 0x10, |c, frame| {
+    let (value, end) = lend(c, 0x10, |c, frame| -> R<(u64, u32)> {
         let value = call_full(c, STRTOL, [sx(text), sx(frame), 10, 0, 0, 0, 0, 0])?;
         let end = c.lw(frame) as u32;
         Ok((value, end))

@@ -1,9 +1,8 @@
 //! Chase camera state at handplants, takeoff and landing.
 
 use crate::abi;
-use crate::call::{Flow, VSlot, call_ptr, sp};
-use crate::camera_dispatch::with_frame;
-use crate::chase_view::{gp_float, length, per_tick_step, set_vec, vector};
+use crate::call::{Flow, VSlot, call_ptr};
+use crate::chase_view::{gp_float, length, per_tick_step, returning, set_vec, vector};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
@@ -130,9 +129,10 @@ fn taking_drop(c: &mut Cpu, camera: Addr, speed: FpuF32, velocity: Vec4) -> bool
     abi::set_fret(c, vertical);
     abi::set_fpr(c, 1, magnitude);
     abi::set_fpr(c, 2, steep);
-    // Even if the getter is skipped its output address reaches the
-    // frame-counter call. Nothing here reads the caller's scratch buffer.
-    let out = sp(c).wrapping_add(0x10);
+    // The old body points a0 at the getter's output quad on its stack; the getter is folded
+    // (nothing is lent to it), but the address still reaches the frame-counter call. Nothing
+    // reads it: it is the address a lent quad would have.
+    let out = ssx3_game_base::scratch::lend(c, 0x10, |_, at| at);
     abi::set_word(c, A0, out);
     if !abi::c_lt_s(c, steep, vertical) {
         return false;
@@ -205,12 +205,13 @@ fn update_air_transitions(c: &mut Cpu, camera: Addr, state: Addr) -> Flow {
 fn a_update_air_transitions(c: &mut Cpu) {
     let camera = Addr(abi::arg(c, 0));
     let state = Addr(abi::arg(c, 1));
-    with_frame(c, 0x60, |c| update_air_transitions(c, camera, state));
+    returning(c, |c| update_air_transitions(c, camera, state));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chase_view::tests::stack_token;
     use crate::difftest::{
         DATA, GAME_GP, RA as CALLER, adopt_stale, elf_image, fakes, fill, fresh, put_vec,
     };
@@ -256,7 +257,8 @@ mod tests {
         let at = LOG + 0x600 * index;
         for i in 1..32 {
             if saved || !(16..24).contains(&i) {
-                c.bus.write128(at + 16 * i as u32, abi::gpr128(c, i));
+                let value = stack_token(abi::gpr128(c, i));
+                c.bus.write128(at + 16 * i as u32, value);
             }
             let vf = c.vu0().vf(i);
             put_vec(c, at + 0x300 + 16 * i as u32, vf);

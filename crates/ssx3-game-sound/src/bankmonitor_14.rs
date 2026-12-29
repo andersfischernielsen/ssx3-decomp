@@ -10,15 +10,15 @@
 //! bodies' (`SpeechSystem_LoadSpeechInf` forwards its `section` lane in `a2`; the request and
 //! flush wrappers keep the old lanes to `SPCH_ServiceChannel`/`SpeechSystem_RequestEvent`).
 //! `SpeechSystem_dtor` builds the same g++ 2.95 stack copies of the two speech vtable tables
-//! (`0x4838a0`, `0x4838c0`) in a scratch frame of the old size (`0x90`) when `flags == 0`, and
-//! stores those frame pointers into the objects.
+//! (`0x4838a0`, `0x4838c0`) in a lent block of the old frame size (`0x90`) when `flags == 0`, and
+//! stores those addresses into the objects.
 //!
 //! `PATH_PlatGetTrackStatus` holds the driver's answers as Rust values and has a value form,
 //! [`track_position`], for `PATH_TrackGetBeatPos`.
 //!
 //! Floats: `SpeechSystem_RequestEvent` compares its `f12` radius against `0.0` with the PS2 total
 //! order (`FpuF32::lt`) and stores the `f12` bits when positive. Not reproduced on purpose: cycle
-//! charges, guest stack frames and saved registers (apart from the dtor's vtable scratch frame),
+//! charges, guest stack frames and saved registers (apart from the dtor's lent vtable frame),
 //! the `f20` save/restore and its temporary `0.0` in `SpeechSystem_RequestEvent` (no callee sees
 //! it), event delivery at loop back edges beyond the old checks, the stale argument registers for
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::pathfinder::{read_player, read_request, with_player, with_request};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::snd_util::get_sound_info_value;
 use ssx3_game_sys::sndstrm::{get_request_status_value, get_status_value};
 
@@ -158,19 +159,7 @@ fn set_gp_word(c: &mut Cpu, off: u32, v: u32) {
     wr32(c, gp.wrapping_add(off), v);
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` when `f` completes.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
-/// Copy `count` quadwords from `src` to `dst` (`.rodata` vtable tables into the scratch frame).
+/// Copy `count` quadwords from `src` to `dst` (`.rodata` vtable tables into the lent frame).
 fn copy_qwords(c: &mut Cpu, src: u32, dst: u32, count: u32) {
     for i in 0..count {
         let q = c.ld(src.wrapping_add(8 * i));
@@ -289,40 +278,38 @@ pub(crate) fn track_position(c: &mut Cpu, track: u32) -> R<TrackPosition> {
 }
 
 fn track_status(c: &mut Cpu, track: u32, out: &mut PositionOutput<'_>) -> R<i32> {
-    guest_call::with_stack(c, 0x130, |c| {
-        let player = rd32(c, PLAT_PLAYERS.wrapping_add(track.wrapping_shl(2)));
-        out.set_elapsed(c, 0);
-        out.set_remaining(c, 0);
-        if player == 0 {
-            return Ok(ERR_NO_PLAYER);
-        }
-        let handle = with_player(c, player, |p| {
-            p.busy = 1;
-            p.handle
-        });
-        if (handle as i32) < 0 {
-            return Ok(ERR_NO_STREAM);
-        }
-        with_player(c, player, |p| p.dirty = 1);
-        gcall(c, SND_SYS_ENTER_CRITICAL, [])?;
-        // `lb`: the byte sign-extended (the old body leaves it in `v0`).
-        let is_bank = read_player(c, player, |p| p.is_bank as i8 as i64 as u64);
-        let (status, left) = if is_bank != 0 {
-            bank_track_status(c, player, is_bank, out)?
-        } else {
-            stream_track_status(c, player, out)?
-        };
-        let [elapsed, remaining] = out.addresses();
-        with_player(c, player, |p| {
-            p.elapsed = elapsed;
-            p.remaining = remaining;
-            p.status = status;
-            p.dirty = 0;
-        });
-        c.g[V0][0] = left;
-        guest_call::call_words(c, SND_SYS_LEAVE_CRITICAL, &[])?;
-        Ok(0)
-    })
+    let player = rd32(c, PLAT_PLAYERS.wrapping_add(track.wrapping_shl(2)));
+    out.set_elapsed(c, 0);
+    out.set_remaining(c, 0);
+    if player == 0 {
+        return Ok(ERR_NO_PLAYER);
+    }
+    let handle = with_player(c, player, |p| {
+        p.busy = 1;
+        p.handle
+    });
+    if (handle as i32) < 0 {
+        return Ok(ERR_NO_STREAM);
+    }
+    with_player(c, player, |p| p.dirty = 1);
+    gcall(c, SND_SYS_ENTER_CRITICAL, [])?;
+    // `lb`: the byte sign-extended (the old body leaves it in `v0`).
+    let is_bank = read_player(c, player, |p| p.is_bank as i8 as i64 as u64);
+    let (status, left) = if is_bank != 0 {
+        bank_track_status(c, player, is_bank, out)?
+    } else {
+        stream_track_status(c, player, out)?
+    };
+    let [elapsed, remaining] = out.addresses();
+    with_player(c, player, |p| {
+        p.elapsed = elapsed;
+        p.remaining = remaining;
+        p.status = status;
+        p.dirty = 0;
+    });
+    c.g[V0][0] = left;
+    guest_call::call_words(c, SND_SYS_LEAVE_CRITICAL, &[])?;
+    Ok(0)
 }
 
 fn request(c: &mut Cpu, player: u32, idx: u32) -> u32 {
@@ -574,7 +561,9 @@ pub fn speech_instance_set_param8c8(c: &mut Cpu, this: u32, value: u32) {
 /// destroy the stream array, bank manager and sound manager reference, and for `flags & 1`
 /// delete the object.
 pub fn speech_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_stack(c, 0x90, |c, local| {
+    // The old 0x90-byte frame is lent whole: the two vtable copies in it stay in the managers'
+    // vptrs.
+    lend(c, 0x90, |c, local| -> R<()> {
         wr32(c, this.wrapping_add(SPEECH_SYS_VTABLE), VT_SPEECH_SYSTEM);
         let stream = rd32(c, this);
         let bank = rd32(c, stream);

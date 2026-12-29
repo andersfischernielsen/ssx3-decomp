@@ -15,10 +15,11 @@
 //!
 //! `DeadFade_Render` (0x0035_0cb8) is native: the visibility test, the box cull through the
 //! graphics manager's view-data (slot 43) and cull (slot 93) virtuals, and the draw (slot 95). The
-//! view-data buffer the slot-43 method writes through its hidden `a0` pointer is a `with_stack`
-//! buffer of the size the old frame gave it (`0x60` bytes up to the saved `ra`), lent to the two
-//! calls in [`view_cull`] and not read back. The same helpers serve `Conveyor_Render`,
-//! `SplineModifier_IsNodeVisible` and `SplineModifier_IsPathVisible`.
+//! view-data buffer the slot-43 method writes through its hidden `a0` pointer is guest memory lent
+//! (`scratch::lend`) at the size the old frame gave it (`0x60` bytes up to the saved `ra`), handed
+//! to the two calls in [`view_cull`] and not read back; the draw matrix handed to slot 95 reuses
+//! it. The same helpers serve `Conveyor_Render`, `SplineModifier_IsNodeVisible` and
+//! `SplineModifier_IsPathVisible`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles; the 60 Hz boundary fixtures never
@@ -34,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 
 type R<T> = Result<T, Unwound>;
@@ -527,7 +529,8 @@ const VT_VIEW_DELTA: u32 = 0x158;
 const VT_VIEW_FN: u32 = 0x15c;
 const VT_CULL_DELTA: u32 = 0x2e8;
 const VT_CULL_FN: u32 = 0x2ec;
-/// The size of the old render frames' local area (the saved `ra` sits at `+0x60`).
+/// The bytes lent to the box test (the two boxes and the view data) and the draw matrix: the old
+/// render frames' local area (the saved `ra` sat at `+0x60`).
 pub(crate) const RENDER_FRAME: u32 = 0x60;
 /// `1.0f`.
 pub(crate) const ONE_BITS: u32 = 0x3f80_0000;
@@ -542,23 +545,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` with a guest stack frame of `bytes` below `sp`; restored only on normal return, as
-/// the generated prologue/epilogue does.
-pub(crate) fn with_stack<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
-) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// The graphics manager's box test on the two boxes `buf` (min) and `buf + 0x10` (max): the view
@@ -616,7 +602,7 @@ pub fn dead_fade_render(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS));
-    with_stack(c, RENDER_FRAME, |c, buf| {
+    lend(c, RENDER_FRAME, |c, buf| {
         let inst = node_instance(c, this);
         let mut b = [0u32; 6];
         for (i, w) in b.iter_mut().enumerate() {

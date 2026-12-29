@@ -42,9 +42,9 @@ use crate::vmdata::{
     set_map_offset, statement_words, with_identifiers, with_node, with_parser,
 };
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Bus, Cpu, GuestObject};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -266,17 +266,6 @@ impl GuestText {
     }
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 use ssx3_game_base::tick::ticks_from_frames60;
 
 // --- The input map. ----------------------------------------------------------------------------
@@ -485,18 +474,18 @@ pub fn create_parser(c: &mut Cpu, this: u32, file: u32, length: u32) -> R<()> {
 
 /// `void cInputMap::parseFile(const char* path)` (0x320d50, `InputMap_ParseFile`): load the
 /// file (its size comes back in a stack word), create the parser over it and free the buffer
-/// (a null buffer is not freed). The size word stays a guest stack slot: the loader, still called
-/// by address, writes it through the pointer.
+/// (a null buffer is not freed). The size word is lent guest memory: the loader, still called by
+/// address, writes it through the pointer.
 pub fn parse_file(c: &mut Cpu, this: u32, path: u32) -> R<()> {
-    framed(c, 0x40, |c, size_at| {
+    let (buffer, size) = lend(c, 0x10, |c, size_at| -> R<_> {
         let buffer = gcall(c, EA_FILE_LOAD_GET_SIZE_EX, [path, size_at, 0x100])?;
-        let size = rd32(c, size_at);
-        gcall(c, CREATE_PARSER, [this, buffer, size])?;
-        if buffer != 0 {
-            gcall(c, EA_MEM_FREE, [buffer])?;
-        }
-        Ok(())
-    })
+        Ok((buffer, rd32(c, size_at)))
+    })?;
+    gcall(c, CREATE_PARSER, [this, buffer, size])?;
+    if buffer != 0 {
+        gcall(c, EA_MEM_FREE, [buffer])?;
+    }
+    Ok(())
 }
 
 // --- The pad. ----------------------------------------------------------------------------------
@@ -553,14 +542,14 @@ pub fn alloc_node(c: &mut Cpu, this: u32) -> R<u32> {
 /// error flag. `va` are the argument registers `a2..a3, t0..t3` as the old body spilled them
 /// (the message's arguments), `fregs` is `f12, f14, f16, f18`.
 ///
-/// The buffer and the register save area stay a guest frame of the old size: the formatters,
+/// The buffer and the register save area are lent guest memory of the old size: the formatters,
 /// still called by address, write the one and walk the other. They read the parser's bytes
 /// through pointers (the file name; a `%s` argument is the token text or an identifier's name),
 /// so each runs with windows on what it reads: the file name, and `POINTER_WINDOW` bytes at
 /// each of the message's arguments.
 pub fn parser_error(c: &mut Cpu, this: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]) -> R<()> {
     let line = read_parser(c, this, |p| p.line_number);
-    framed(c, 0x4b0, |c, buf| {
+    lend(c, 0x4b0, |c, buf| -> R<()> {
         // The register save area `va_list` walks (and the float registers below it).
         for (i, v) in va.into_iter().enumerate() {
             c.sd(buf + 0x480 + 8 * i as u32, v);
@@ -954,6 +943,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, store32};
     use crate::vmdata::set_op_word;
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;
     /// The map / the parser / the pad under test, the VM's pad, the statement table and code.

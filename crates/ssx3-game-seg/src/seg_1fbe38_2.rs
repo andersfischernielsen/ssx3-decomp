@@ -8,9 +8,10 @@
 //! the named offsets below. Calls into code that is still register-level stay `call_full` calls by
 //! address with whole 64-bit argument lanes (same-unit calls included), so the call logs match the
 //! generated bodies'. The parameter record is a Rust `Vec<u32>` read directly from the static
-//! template; `MEM_copy` is still called with the old frame's `frame+0x10` scratch destination for
-//! the call log (and real guest side effect), but the typed body does not read the copied scratch
-//! back. A Rust-filled record is written into that same scratch only when a legacy callee receives
+//! template; `MEM_copy` is still called with a lent guest buffer of the copy's size
+//! (`scratch::lend`) as its destination for the call log (and real guest side effect), but the
+//! typed body does not read the copied scratch back. A Rust-filled record is written into that
+//! same scratch only when a legacy callee receives
 //! its pointer (`cMoveNode_addSpline1` and `cMoveNode_addRail`); the virtual queries and the Hide
 //! allocator/constructor are called with arguments only.
 //!
@@ -30,6 +31,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::{the_wscript_man, wscript_inst};
 
@@ -132,19 +134,6 @@ const RAIL_COPY_LEN: u32 = 0x10;
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -272,7 +261,7 @@ pub fn wscript_fn_add_spline_modifier(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x90, |c, frame| {
+    lend(c, SPLINE_COPY_LEN, |c, buf_ptr| {
         if rd32(c, gp.wrapping_add(SPLINE_INIT_FLAG)) == 0 {
             let t = SPLINE_TEMPLATE;
             c.sw(t, 0xffff_ffff);
@@ -289,7 +278,6 @@ pub fn wscript_fn_add_spline_modifier(
             c.sw(gp.wrapping_add(SPLINE_INIT_FLAG), 1);
         }
         let mut rec = read_words(c, SPLINE_TEMPLATE, SPLINE_WORDS);
-        let buf_ptr = frame.wrapping_add(0x10);
         gcall(
             c,
             MEM_COPY,
@@ -329,14 +317,13 @@ pub fn wscript_fn_add_spline_modifier(
 pub fn world_obj_factory_hide(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x80, |c, frame| {
+    lend(c, HIDE_COPY_LEN, |c, buf_ptr| {
         if rd32(c, gp.wrapping_add(HIDE_INIT_FLAG)) == 0 {
             c.sw(gp.wrapping_add(HIDE_TEMPLATE), 0xffff_ffff);
             c.sw(gp.wrapping_add(HIDE_INIT_FLAG), 1);
         }
         let src = gp.wrapping_add(HIDE_TEMPLATE);
         let mut rec = read_words(c, src, HIDE_WORDS);
-        let buf_ptr = frame.wrapping_add(0x10);
         gcall(c, MEM_COPY, &[buf_ptr, src, HIDE_COPY_LEN][..])?;
         fill_record(
             c,
@@ -393,14 +380,13 @@ pub fn world_obj_factory_hide(c: &mut Cpu, out_full: u64, count: u64, params: u6
 pub fn wscript_fn_mission_command(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
+    lend(c, MISSION_COPY_LEN, |c, buf_ptr| {
         if rd32(c, gp.wrapping_add(MISSION_INIT_FLAG)) == 0 {
             c.sw(MISSION_TEMPLATE, 0xffff_ffff);
             c.sw(MISSION_TEMPLATE.wrapping_add(4), 0xffff_ffff);
             c.sw(gp.wrapping_add(MISSION_INIT_FLAG), 1);
         }
         let mut rec = read_words(c, MISSION_TEMPLATE, MISSION_WORDS);
-        let buf_ptr = frame.wrapping_add(0x10);
         gcall(
             c,
             MEM_COPY,
@@ -439,14 +425,13 @@ pub fn wscript_fn_mission_command(c: &mut Cpu, out_full: u64, count: u64, params
 /// as an int script value in `out` (`type = 1` at `+8`). Returns the whole incoming `out`.
 pub fn wscript_fn_object_exists(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x70, |c, frame| {
+    lend(c, OBJECT_EXISTS_COPY_LEN, |c, buf_ptr| {
         if rd32(c, gp.wrapping_add(OBJECT_EXISTS_INIT_FLAG)) == 0 {
             c.sw(OBJECT_EXISTS_IDS, 0xffff_ffff);
             c.sw(OBJECT_EXISTS_IDS.wrapping_add(4), 1);
             c.sw(gp.wrapping_add(OBJECT_EXISTS_INIT_FLAG), 1);
         }
         let mut rec = read_words(c, OBJECT_EXISTS_IDS, OBJECT_EXISTS_WORDS);
-        let buf_ptr = frame.wrapping_add(0x10);
         gcall(
             c,
             MEM_COPY,
@@ -483,14 +468,13 @@ pub fn wscript_fn_get_progress_flag_bit(
     params: u64,
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x70, |c, frame| {
+    lend(c, PROGRESS_COPY_LEN, |c, buf_ptr| {
         if rd32(c, gp.wrapping_add(PROGRESS_INIT_FLAG)) == 0 {
             c.sw(gp.wrapping_add(PROGRESS_BLOCK), 0);
             c.sw(gp.wrapping_add(PROGRESS_INIT_FLAG), 1);
         }
         let src = gp.wrapping_add(PROGRESS_BLOCK);
         let mut rec = read_words(c, src, PROGRESS_WORDS);
-        let buf_ptr = frame.wrapping_add(0x10);
         gcall(c, MEM_COPY, &[buf_ptr, src, PROGRESS_COPY_LEN][..])?;
         fill_record(
             c,
@@ -523,7 +507,7 @@ pub fn wscript_fn_get_progress_flag_bit(
 pub fn wscript_fn_add_rail_modifier(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
+    lend(c, RAIL_COPY_LEN, |c, buf_ptr| {
         if rd32(c, gp.wrapping_add(RAIL_INIT_FLAG)) == 0 {
             let t = RAIL_TEMPLATE;
             c.sw(t, 0xffff_ffff);
@@ -532,7 +516,6 @@ pub fn wscript_fn_add_rail_modifier(c: &mut Cpu, out_full: u64, count: u64, para
             c.sw(gp.wrapping_add(RAIL_INIT_FLAG), 1);
         }
         let mut rec = read_words(c, RAIL_TEMPLATE, RAIL_WORDS);
-        let buf_ptr = frame.wrapping_add(0x10);
         gcall(c, MEM_COPY, &[buf_ptr, RAIL_TEMPLATE, RAIL_COPY_LEN][..])?;
         fill_record(c, &mut rec, count, params, RAIL_KINDS, RAIL_FILL_HEAD);
 

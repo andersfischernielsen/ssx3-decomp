@@ -8,12 +8,12 @@
 //! match tables stay in guest RAM at their real addresses and layouts, reached through the named
 //! offsets below. Calls into code that is still register-level stay `gcall`/`call_full` calls by
 //! address (same-unit and same-shard callees included) with whole 64-bit argument lanes, so the
-//! call logs match the generated bodies'. `MEM_copy` is still called with the old frame's stack
-//! scratch destination for the call log, while the typed bind functions keep their parameter block
-//! in a Rust array and do not read callee-written stack scratch.
+//! call logs match the generated bodies'. `MEM_copy` is still called with a lent guest
+//! destination (`scratch::lend`) for the call log, while the typed bind functions keep their
+//! parameter block in a Rust array and do not read the copy.
 //!
 //! Floats: the bind-block argument fill's int-to-float conversion uses [`FpuF32::from_i32`]
-//! (`cvt.s.w`), matching the old bits. A script-argument index outside the four-word stack block
+//! (`cvt.s.w`), matching the old bits. A script-argument index outside the four-word block
 //! halts with a diagnostic instead of writing past the old frame. Not reproduced on purpose:
 //! cycle charges, guest stack frames and saved registers, stale argument registers for callees
 //! that ignore them, FPU register leftovers (no caller reads them; the boundary oracle compares
@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::read_wscript_man;
 
@@ -135,19 +136,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -227,40 +215,38 @@ fn write_nil(c: &mut Cpu, sret: u32) {
 /// result to `out` and returns `out`.
 pub fn wscript_fn_crowd3d_control(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let gp = c.g[GP][0] as u32;
-        if rd32(c, gp.wrapping_add(CROWD_FLAG)) == 0 {
-            c.sw(CROWD_BLOCK, 0xffff_ffff);
-            c.sw(CROWD_BLOCK.wrapping_add(4), 0xffff_ffff);
-            c.sw(gp.wrapping_add(CROWD_FLAG), 1);
+    let gp = c.g[GP][0] as u32;
+    if rd32(c, gp.wrapping_add(CROWD_FLAG)) == 0 {
+        c.sw(CROWD_BLOCK, 0xffff_ffff);
+        c.sw(CROWD_BLOCK.wrapping_add(4), 0xffff_ffff);
+        c.sw(gp.wrapping_add(CROWD_FLAG), 1);
+    }
+    let mut block = [0u32; 4];
+    read_words(c, CROWD_BLOCK, &mut block[..3]);
+    lend(c, 0x10, |c, dst| {
+        gcall(c, MEM_COPY, [dst, CROWD_BLOCK, 0xc])
+    })?;
+    fill_args(c, &mut block, count, params as u32, CROWD_KINDS, CROWD_HEAD);
+    let id = block[0];
+    let obj = if id == u32::MAX {
+        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+        read_wscript_man(c, manager, |m| m.inst)
+    } else {
+        find_instance(c, id)
+    };
+    if obj != 0 {
+        let cmd = block[1];
+        let rid = rd32(c, obj.wrapping_add(INSTANCE_RID));
+        if cmd == 0 {
+            let crowd = rd32(c, gp.wrapping_add(GP_CROWD_MAN));
+            call_full(c, CROWD_MAN_ADD, [sx(crowd), sx(rid), 0, 0, 0, 0, 0, 0])?;
+        } else if cmd == 1 {
+            let crowd = rd32(c, gp.wrapping_add(GP_CROWD_MAN));
+            call_full(c, CROWD_MAN_REMOVE, [sx(crowd), sx(rid), 0, 0, 0, 0, 0, 0])?;
         }
-        let mut block = [0u32; 4];
-        read_words(c, CROWD_BLOCK, &mut block[..3]);
-        let dst = frame.wrapping_add(0x10);
-        c.sw(dst, 0xffff_ffff);
-        gcall(c, MEM_COPY, [dst, CROWD_BLOCK, 0xc])?;
-        fill_args(c, &mut block, count, params as u32, CROWD_KINDS, CROWD_HEAD);
-        let id = block[0];
-        let obj = if id == u32::MAX {
-            let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-            read_wscript_man(c, manager, |m| m.inst)
-        } else {
-            find_instance(c, id)
-        };
-        if obj != 0 {
-            let cmd = block[1];
-            let rid = rd32(c, obj.wrapping_add(INSTANCE_RID));
-            if cmd == 0 {
-                let crowd = rd32(c, gp.wrapping_add(GP_CROWD_MAN));
-                call_full(c, CROWD_MAN_ADD, [sx(crowd), sx(rid), 0, 0, 0, 0, 0, 0])?;
-            } else if cmd == 1 {
-                let crowd = rd32(c, gp.wrapping_add(GP_CROWD_MAN));
-                call_full(c, CROWD_MAN_REMOVE, [sx(crowd), sx(rid), 0, 0, 0, 0, 0, 0])?;
-            }
-        }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_EmptyHelper (0x303d88). --------------------------------------------------------
@@ -304,34 +290,32 @@ pub fn wscript_fn_event_matches(c: &mut Cpu, event: u64) -> R<u64> {
 /// `self + 0`, and returns `self`.
 pub fn wscript_fn_is_human_rider(c: &mut Cpu, self_full: u64) -> R<u64> {
     let self_word = self_full as u32;
-    with_frame(c, 0x30, |c, _frame| {
-        let gp = c.g[GP][0] as u32;
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being = read_wscript_man(c, manager, |m| m.being) as u32;
-        let mut v0: u64 = 0;
-        if being != u32::MAX {
-            let app = rd32(c, gp.wrapping_sub(GP_APP));
-            let game = rd32(c, app.wrapping_add(APP_GAME));
-            let ai = game_ai(c, game);
-            let rider = ai_rider(c, ai, being);
-            let v1 = rider.wrapping_add(RIDER_CORE);
-            let v1 = if rider == 0 { 0 } else { v1 };
-            let a0 = v1.wrapping_sub(RIDER_CORE);
-            let a0 = if v1 == 0 { 0 } else { a0 };
-            let base = a0.wrapping_add(RIDER_CORE);
-            let vt = rd32(c, base);
-            let delta = c.lh(vt.wrapping_add(RIDER_SLOT_DELTA)) as u32;
-            let target = rd32(c, vt.wrapping_add(RIDER_SLOT_FN));
-            let this = base.wrapping_add(delta);
-            let ret = call_full(c, target, [sx(this), 0, 0, 0, 0, 0, 0, 0])?;
-            v0 = ret ^ 1;
-        }
-        let value = (v0 != 0) as u64;
-        c.sw(self_word.wrapping_add(LUNO_TYPE), 1);
-        let ptr = call_full(c, LUNO_REGISTER_AS_INT, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(ptr as u32, value);
-        Ok(self_full)
-    })
+    let gp = c.g[GP][0] as u32;
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    let being = read_wscript_man(c, manager, |m| m.being) as u32;
+    let mut v0: u64 = 0;
+    if being != u32::MAX {
+        let app = rd32(c, gp.wrapping_sub(GP_APP));
+        let game = rd32(c, app.wrapping_add(APP_GAME));
+        let ai = game_ai(c, game);
+        let rider = ai_rider(c, ai, being);
+        let v1 = rider.wrapping_add(RIDER_CORE);
+        let v1 = if rider == 0 { 0 } else { v1 };
+        let a0 = v1.wrapping_sub(RIDER_CORE);
+        let a0 = if v1 == 0 { 0 } else { a0 };
+        let base = a0.wrapping_add(RIDER_CORE);
+        let vt = rd32(c, base);
+        let delta = c.lh(vt.wrapping_add(RIDER_SLOT_DELTA)) as u32;
+        let target = rd32(c, vt.wrapping_add(RIDER_SLOT_FN));
+        let this = base.wrapping_add(delta);
+        let ret = call_full(c, target, [sx(this), 0, 0, 0, 0, 0, 0, 0])?;
+        v0 = ret ^ 1;
+    }
+    let value = (v0 != 0) as u64;
+    c.sw(self_word.wrapping_add(LUNO_TYPE), 1);
+    let ptr = call_full(c, LUNO_REGISTER_AS_INT, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(ptr as u32, value);
+    Ok(self_full)
 }
 
 // --- WScriptFn_SetPendingRequestA/B/C (0x303ff0, 0x304100, 0x304210). -------------------------
@@ -384,28 +368,25 @@ fn pending_request(
     cfg: &PendingConfig,
 ) -> R<u64> {
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let gp = c.g[GP][0] as u32;
-        let flag_addr = gp.wrapping_add(cfg.flag);
-        if rd32(c, flag_addr) == 0 {
-            c.sw(cfg.block, 0);
-            c.sw(cfg.block.wrapping_add(4), cfg.word1_default as u64);
-            c.sw(flag_addr, 1);
-        }
-        let mut block = [0u32; 4];
-        read_words(c, cfg.block, &mut block[..3]);
-        let dst = frame.wrapping_add(0x10);
-        gcall(c, MEM_COPY, [dst, cfg.block, 0xc])?;
-        fill_args(c, &mut block, count, params as u32, cfg.kinds, cfg.head);
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        call_full(
-            c,
-            cfg.setter,
-            [sx(manager), sx(block[0]), sx(block[1]), 0, 0, 0, 0, 0],
-        )?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    let gp = c.g[GP][0] as u32;
+    let flag_addr = gp.wrapping_add(cfg.flag);
+    if rd32(c, flag_addr) == 0 {
+        c.sw(cfg.block, 0);
+        c.sw(cfg.block.wrapping_add(4), cfg.word1_default as u64);
+        c.sw(flag_addr, 1);
+    }
+    let mut block = [0u32; 4];
+    read_words(c, cfg.block, &mut block[..3]);
+    lend(c, 0x10, |c, dst| gcall(c, MEM_COPY, [dst, cfg.block, 0xc]))?;
+    fill_args(c, &mut block, count, params as u32, cfg.kinds, cfg.head);
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    call_full(
+        c,
+        cfg.setter,
+        [sx(manager), sx(block[0]), sx(block[1]), 0, 0, 0, 0, 0],
+    )?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 /// `Result* WScriptFn_SetPendingRequestA(Result* out, int n, Arg* params)` (0x303ff0): bind the
@@ -456,38 +437,34 @@ pub fn wscript_fn_set_hud_height_target(
     params: u64,
 ) -> R<u64> {
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let gp = c.g[GP][0] as u32;
-        let block_addr = gp.wrapping_add(HUD_BLOCK);
-        let flag_addr = gp.wrapping_add(HUD_FLAG);
-        if rd32(c, flag_addr) == 0 {
-            c.sw(block_addr, 0xffff_ffff);
-            c.sw(flag_addr, 1);
-        }
-        let mut block = [0u32; 4];
-        read_words(c, block_addr, &mut block[..2]);
-        let dst = frame.wrapping_add(0x10);
-        c.sw(dst, 0xffff_ffff);
-        gcall(c, MEM_COPY, [dst, block_addr, 8])?;
-        fill_args(c, &mut block, count, params as u32, HUD_KINDS, HUD_HEAD);
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let (being, inst) = read_wscript_man(c, manager, |m| (m.being as u32, m.inst));
-        let id = block[0];
-        let obj = if id == u32::MAX {
-            inst
-        } else {
-            find_instance(c, id)
-        };
-        if obj != 0 {
-            call_full(
-                c,
-                WSCRIPT_MAN_SET_HUD_TARGET,
-                [sx(manager), sx(being), sx(obj), 0, 0, 0, 0, 0],
-            )?;
-        }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    let gp = c.g[GP][0] as u32;
+    let block_addr = gp.wrapping_add(HUD_BLOCK);
+    let flag_addr = gp.wrapping_add(HUD_FLAG);
+    if rd32(c, flag_addr) == 0 {
+        c.sw(block_addr, 0xffff_ffff);
+        c.sw(flag_addr, 1);
+    }
+    let mut block = [0u32; 4];
+    read_words(c, block_addr, &mut block[..2]);
+    lend(c, 0x10, |c, dst| gcall(c, MEM_COPY, [dst, block_addr, 8]))?;
+    fill_args(c, &mut block, count, params as u32, HUD_KINDS, HUD_HEAD);
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    let (being, inst) = read_wscript_man(c, manager, |m| (m.being as u32, m.inst));
+    let id = block[0];
+    let obj = if id == u32::MAX {
+        inst
+    } else {
+        find_instance(c, id)
+    };
+    if obj != 0 {
+        call_full(
+            c,
+            WSCRIPT_MAN_SET_HUD_TARGET,
+            [sx(manager), sx(being), sx(obj), 0, 0, 0, 0, 0],
+        )?;
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_GameModeHandlerV07 (0x3044a8). ------------------------------------------------
@@ -503,31 +480,28 @@ pub fn wscript_fn_game_mode_handler_v07(
     params: u64,
 ) -> R<u64> {
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let gp = c.g[GP][0] as u32;
-        let block_addr = gp.wrapping_add(V07_BLOCK);
-        let flag_addr = gp.wrapping_add(V07_FLAG);
-        if rd32(c, flag_addr) == 0 {
-            c.sw(block_addr, 0xffff_ffff);
-            c.sw(flag_addr, 1);
-        }
-        let mut block = [0u32; 4];
-        read_words(c, block_addr, &mut block[..2]);
-        let dst = frame.wrapping_add(0x10);
-        gcall(c, MEM_COPY, [dst, block_addr, 8])?;
-        fill_args(c, &mut block, count, params as u32, V07_KINDS, V07_HEAD);
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let app = rd32(c, gp.wrapping_sub(GP_APP));
-        let being = read_wscript_man(c, manager, |m| m.being) as u32;
-        let game_mode_man = rd32(c, app.wrapping_add(APP_GAME_MODE_MAN));
-        call_full(
-            c,
-            RIDER_GATE_HIT,
-            [sx(game_mode_man), sx(being), sx(block[0]), 0, 0, 0, 0, 0],
-        )?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    let gp = c.g[GP][0] as u32;
+    let block_addr = gp.wrapping_add(V07_BLOCK);
+    let flag_addr = gp.wrapping_add(V07_FLAG);
+    if rd32(c, flag_addr) == 0 {
+        c.sw(block_addr, 0xffff_ffff);
+        c.sw(flag_addr, 1);
+    }
+    let mut block = [0u32; 4];
+    read_words(c, block_addr, &mut block[..2]);
+    lend(c, 0x10, |c, dst| gcall(c, MEM_COPY, [dst, block_addr, 8]))?;
+    fill_args(c, &mut block, count, params as u32, V07_KINDS, V07_HEAD);
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    let app = rd32(c, gp.wrapping_sub(GP_APP));
+    let being = read_wscript_man(c, manager, |m| m.being) as u32;
+    let game_mode_man = rd32(c, app.wrapping_add(APP_GAME_MODE_MAN));
+    call_full(
+        c,
+        RIDER_GATE_HIT,
+        [sx(game_mode_man), sx(being), sx(block[0]), 0, 0, 0, 0, 0],
+    )?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

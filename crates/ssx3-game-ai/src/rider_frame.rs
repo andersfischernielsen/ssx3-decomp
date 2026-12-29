@@ -3,18 +3,19 @@
 //! skips its own animation and race bookkeeping.
 
 use crate::abi::arg64;
-use crate::guest_calls::{R, answer, call, in_frame};
+use crate::guest_calls::{R, answer, call};
 use crate::ps2f::FpuF32;
 use crate::rider_accessors::rider_hips_position;
 use ssx3_ee_rt::{
     Cpu,
     cpu::{
-        reg::{A0, A1, A2, A3, GP, SP, T0, V0, V1},
+        reg::{A0, A1, A2, A3, GP, T0, V0, V1},
         sx,
     },
     funcs::GuestFn,
 };
 use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -82,7 +83,9 @@ const ATTACHED_OBJECT: u32 = 0xa30;
 const TRIGGER_SOURCE: u32 = 0xa60;
 
 const LIGHT_COUNT: u32 = 8;
-/// Where `find_nearby_lights` lets the light search write its answers in its frame.
+/// The memory `find_nearby_lights` lends the light search: the hips position at `+0`, the
+/// answers at `+0x10`.
+const LIGHTS_LENT: u32 = 0x30;
 const LIGHTS_SCRATCH: u32 = 0x10;
 /// The handler's `cPlayerLights` (`FX_TRAIL_RESET` is `cPlayerLights::Clear`, misnamed).
 const OWNER_POWER_UP_TRAIL: u32 = ssx3_game_base::lighting::HANDLER_PLAYER_LIGHTS;
@@ -127,12 +130,10 @@ fn game_module(c: &mut Cpu, gp: u32) -> u32 {
 /// Update the attached emitters, then the bolt-on effects.
 fn update_attached_fx(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x20, |c| {
-        let fx = sx(read_rider(c, at, |r| r.attached_emitter_fx));
-        call(c, ATTACHED_FX_UPDATE, &[(A0, fx)])?;
-        let fx = sx(read_rider(c, at, |r| r.bolt_on_fx));
-        call(c, BOLT_ON_FX_UPDATE, &[(A0, fx)])
-    })
+    let fx = sx(read_rider(c, at, |r| r.attached_emitter_fx));
+    call(c, ATTACHED_FX_UPDATE, &[(A0, fx)])?;
+    let fx = sx(read_rider(c, at, |r| r.bolt_on_fx));
+    call(c, BOLT_ON_FX_UPDATE, &[(A0, fx)])
 }
 
 fn rider_update_attached_fx(c: &mut Cpu) {
@@ -143,16 +144,14 @@ fn rider_update_attached_fx(c: &mut Cpu) {
 /// animation by one whole step and pose the skeleton.
 fn refresh_pose(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x20, |c| {
-        call(c, BUILD_WORLD_MATRIX, &[(A0, rider)])?;
-        let puppet = is_puppet(c, at);
-        if puppet != 0 {
-            return Ok(puppet);
-        }
-        c.f[12] = FpuF32::ONE.0;
-        call(c, TICK_ANIMATION, &[(A0, rider), (V0, puppet)])?;
-        call(c, UPDATE_SKELETON, &[(A0, rider)])
-    })
+    call(c, BUILD_WORLD_MATRIX, &[(A0, rider)])?;
+    let puppet = is_puppet(c, at);
+    if puppet != 0 {
+        return Ok(puppet);
+    }
+    c.f[12] = FpuF32::ONE.0;
+    call(c, TICK_ANIMATION, &[(A0, rider), (V0, puppet)])?;
+    call(c, UPDATE_SKELETON, &[(A0, rider)])
 }
 
 fn rider_refresh_pose(c: &mut Cpu) {
@@ -162,14 +161,12 @@ fn rider_refresh_pose(c: &mut Cpu) {
 /// Advance the animation by the rider's time scale, unless it is a puppet.
 fn update_animation(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x10, |c| {
-        let puppet = is_puppet(c, at);
-        if puppet != 0 {
-            return Ok(puppet);
-        }
-        c.f[12] = read_rider(c, at, |r| r.time_scale.to_bits());
-        call(c, TICK_ANIMATION, &[(A0, rider), (V0, puppet)])
-    })
+    let puppet = is_puppet(c, at);
+    if puppet != 0 {
+        return Ok(puppet);
+    }
+    c.f[12] = read_rider(c, at, |r| r.time_scale.to_bits());
+    call(c, TICK_ANIMATION, &[(A0, rider), (V0, puppet)])
 }
 
 fn rider_update_animation(c: &mut Cpu) {
@@ -179,13 +176,11 @@ fn rider_update_animation(c: &mut Cpu) {
 /// Pose the skeleton, unless the rider is a puppet.
 fn update_pose(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x10, |c| {
-        let puppet = is_puppet(c, at);
-        if puppet != 0 {
-            return Ok(puppet);
-        }
-        call(c, UPDATE_SKELETON, &[(A0, rider), (V0, puppet)])
-    })
+    let puppet = is_puppet(c, at);
+    if puppet != 0 {
+        return Ok(puppet);
+    }
+    call(c, UPDATE_SKELETON, &[(A0, rider), (V0, puppet)])
 }
 
 fn rider_update_pose(c: &mut Cpu) {
@@ -195,10 +190,8 @@ fn rider_update_pose(c: &mut Cpu) {
 /// Build the bone matrices of the rider's model.
 fn update_model(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x10, |c| {
-        let model = sx(read_rider(c, at, |r| r.anim_model));
-        call(c, BUILD_BONE_MATRICES, &[(A0, model)])
-    })
+    let model = sx(read_rider(c, at, |r| r.anim_model));
+    call(c, BUILD_BONE_MATRICES, &[(A0, model)])
 }
 
 fn rider_update_model(c: &mut Cpu) {
@@ -211,41 +204,39 @@ fn rider_update_model(c: &mut Cpu) {
 /// the result is then the previous callee's.
 fn update_progress(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x20, |c| {
-        let object = c.lw(at.wrapping_add(ATTACHED_OBJECT)) as u32;
-        if object != 0 {
-            let trigger = c.lw(object.wrapping_add(OBJECT_TRIGGER)) as u32;
-            let (target, this) = if trigger != 0 {
-                virtual_method(c, trigger, TRIGGER_VPTR, ON_TRIGGER)
-            } else {
-                let script_man = c.lw(gp.wrapping_add(SCRIPT_MAN_GP));
-                (SCRIPT_ON_OBJECT_TRIGGER, script_man)
-            };
-            let args = [
-                (A0, this),
-                (A1, sx(at.wrapping_add(TRIGGER_SOURCE))),
-                (A2, sx(at.wrapping_add(TRIGGER_VOLUME))),
-                (A3, sx(at.wrapping_add(VBASE))),
-                (T0, sx(trigger)),
-            ];
-            call(c, target, &args)?;
-        }
-        call(c, EMPTY_PROGRESS_HOOK, &[(A0, rider)])?;
-        let puppet = is_puppet(c, at);
-        c.g[V0][0] = puppet;
-        if puppet == 0 {
-            call(c, UPDATE_RACE_PROGRESS, &[(A0, rider)])?;
-        }
-        call(c, UPDATE_AI_PATH_PROGRESS, &[(A0, rider)])?;
-        call(c, CHECK_RACE_FINISH, &[(A0, rider)])?;
-        let puppet = is_puppet(c, at);
-        c.g[V1][0] = puppet;
-        if puppet == 0 {
-            let metrix = sx(read_rider(c, at, |r| r.metrix));
-            call(c, METRIX_UPDATE, &[(A0, metrix)])?;
-        }
-        call(c, UPDATE_FOCUS_BOX, &[(A0, rider)])
-    })
+    let object = c.lw(at.wrapping_add(ATTACHED_OBJECT)) as u32;
+    if object != 0 {
+        let trigger = c.lw(object.wrapping_add(OBJECT_TRIGGER)) as u32;
+        let (target, this) = if trigger != 0 {
+            virtual_method(c, trigger, TRIGGER_VPTR, ON_TRIGGER)
+        } else {
+            let script_man = c.lw(gp.wrapping_add(SCRIPT_MAN_GP));
+            (SCRIPT_ON_OBJECT_TRIGGER, script_man)
+        };
+        let args = [
+            (A0, this),
+            (A1, sx(at.wrapping_add(TRIGGER_SOURCE))),
+            (A2, sx(at.wrapping_add(TRIGGER_VOLUME))),
+            (A3, sx(at.wrapping_add(VBASE))),
+            (T0, sx(trigger)),
+        ];
+        call(c, target, &args)?;
+    }
+    call(c, EMPTY_PROGRESS_HOOK, &[(A0, rider)])?;
+    let puppet = is_puppet(c, at);
+    c.g[V0][0] = puppet;
+    if puppet == 0 {
+        call(c, UPDATE_RACE_PROGRESS, &[(A0, rider)])?;
+    }
+    call(c, UPDATE_AI_PATH_PROGRESS, &[(A0, rider)])?;
+    call(c, CHECK_RACE_FINISH, &[(A0, rider)])?;
+    let puppet = is_puppet(c, at);
+    c.g[V1][0] = puppet;
+    if puppet == 0 {
+        let metrix = sx(read_rider(c, at, |r| r.metrix));
+        call(c, METRIX_UPDATE, &[(A0, metrix)])?;
+    }
+    call(c, UPDATE_FOCUS_BOX, &[(A0, rider)])
 }
 
 fn rider_update_progress(c: &mut Cpu) {
@@ -258,39 +249,37 @@ fn rider_update_progress(c: &mut Cpu) {
 fn update_surface_fx(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
     let at = rider as u32;
     const NO_POLY: u64 = u64::MAX;
-    in_frame(c, 0x20, |c| {
-        let poly = read_rider(c, at, |r| r.ground_poly_id);
-        if sx(poly) != NO_POLY {
-            // The lookup takes only the low byte of the id.
-            let id = poly as u8 as u64;
-            let module = game_module(c, gp);
-            let sections = c.read_object::<GameModule, _>(module, |g| g.section_man);
-            let sections = sx(sections);
-            let material = call(c, FIND_LOGICAL_SECTION, &[(A0, sections), (A1, id)])?;
-            with_rider(c, at, |r| r.ground_material = material as u32 as i32);
-        }
-        let base = at.wrapping_add(VBASE);
-        let (get_index, this) = virtual_method(c, base, 0, GET_INDEX);
-        let index = call(c, get_index, &[(A0, this), (A1, sx(base))])?;
-        let (x, y) = read_rider(c, at, |r| {
-            (
-                r.ground_contact_point[0].to_bits(),
-                r.ground_contact_point[1].to_bits(),
-            )
-        });
-        c.f[12] = x;
-        c.f[13] = y;
-        c.f[14] = c.bus.read32(gp.wrapping_sub(NO_HEIGHT_GP));
-        call(c, WORLD_PAINTER_UPDATE_VIEW, &[(A0, index)])?;
-        let owner = sx(read_rider(c, at, |r| r.rider_handler));
-        let trail = if owner == 0 {
-            0
-        } else {
-            sx((owner as u32).wrapping_add(OWNER_POWER_UP_TRAIL))
-        };
-        // The trail reset has no result: the answer is the owner, not the painter's.
-        call(c, FX_TRAIL_RESET, &[(A0, trail), (V0, owner)])
-    })
+    let poly = read_rider(c, at, |r| r.ground_poly_id);
+    if sx(poly) != NO_POLY {
+        // The lookup takes only the low byte of the id.
+        let id = poly as u8 as u64;
+        let module = game_module(c, gp);
+        let sections = c.read_object::<GameModule, _>(module, |g| g.section_man);
+        let sections = sx(sections);
+        let material = call(c, FIND_LOGICAL_SECTION, &[(A0, sections), (A1, id)])?;
+        with_rider(c, at, |r| r.ground_material = material as u32 as i32);
+    }
+    let base = at.wrapping_add(VBASE);
+    let (get_index, this) = virtual_method(c, base, 0, GET_INDEX);
+    let index = call(c, get_index, &[(A0, this), (A1, sx(base))])?;
+    let (x, y) = read_rider(c, at, |r| {
+        (
+            r.ground_contact_point[0].to_bits(),
+            r.ground_contact_point[1].to_bits(),
+        )
+    });
+    c.f[12] = x;
+    c.f[13] = y;
+    c.f[14] = c.bus.read32(gp.wrapping_sub(NO_HEIGHT_GP));
+    call(c, WORLD_PAINTER_UPDATE_VIEW, &[(A0, index)])?;
+    let owner = sx(read_rider(c, at, |r| r.rider_handler));
+    let trail = if owner == 0 {
+        0
+    } else {
+        sx((owner as u32).wrapping_add(OWNER_POWER_UP_TRAIL))
+    };
+    // The trail reset has no result: the answer is the owner, not the painter's.
+    call(c, FX_TRAIL_RESET, &[(A0, trail), (V0, owner)])
 }
 
 fn rider_update_surface_fx(c: &mut Cpu) {
@@ -299,16 +288,15 @@ fn rider_update_surface_fx(c: &mut Cpu) {
 }
 
 /// Find the strongest world lights around the rider's hips. The callee reads
-/// the position from this frame and writes the eight light pointers into a scratch in it
-/// (`sp + 0x10`, where the old frame had free words); they are then the rider's typed
-/// `active_lights`.
+/// the position from lent memory and writes the eight light pointers after it; they are then
+/// the rider's typed `active_lights`.
 fn find_nearby_lights(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x30, |c| {
-        let hips = rider_hips_position(c, at);
-        let position = c.g[SP][0];
-        c.bus.write128(position as u32, hips.to_bits());
-        let found = (position as u32).wrapping_add(LIGHTS_SCRATCH);
+    let hips = rider_hips_position(c, at);
+    lend(c, LIGHTS_LENT, |c, lent| {
+        c.bus.write128(lent, hips.to_bits());
+        let position = sx(lent);
+        let found = lent.wrapping_add(LIGHTS_SCRATCH);
         let app = c.lw(gp.wrapping_sub(APP_GP));
         let module = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
         let lights = sx(c.read_object::<GameModule, _>(module as u32, |g| g.world_light_man));
@@ -339,13 +327,11 @@ fn rider_find_nearby_lights(c: &mut Cpu) {
 /// Build the light set of a rider that is lit. Always answers 1.
 fn prepare_lighting(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x10, |c| {
-        let flag = read_rider(c, at, |r| r.is_on_screen) as i64 as u64;
-        if flag != 0 {
-            call(c, BUILD_LIGHT_SET, &[(A0, rider), (V0, flag)])?;
-        }
-        Ok(1)
-    })
+    let flag = read_rider(c, at, |r| r.is_on_screen) as i64 as u64;
+    if flag != 0 {
+        call(c, BUILD_LIGHT_SET, &[(A0, rider), (V0, flag)])?;
+    }
+    Ok(1)
 }
 
 fn rider_prepare_lighting(c: &mut Cpu) {
@@ -355,13 +341,11 @@ fn rider_prepare_lighting(c: &mut Cpu) {
 /// Draw the shadow of a rider that casts one.
 fn render_shadow(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x10, |c| {
-        let flag = read_rider(c, at, |r| r.is_on_screen) as i64 as u64;
-        if flag == 0 {
-            return Ok(flag);
-        }
-        call(c, DRAW_SHADOW, &[(A0, rider), (V0, flag)])
-    })
+    let flag = read_rider(c, at, |r| r.is_on_screen) as i64 as u64;
+    if flag == 0 {
+        return Ok(flag);
+    }
+    call(c, DRAW_SHADOW, &[(A0, rider), (V0, flag)])
 }
 
 fn rider_render_shadow(c: &mut Cpu) {
@@ -371,10 +355,8 @@ fn rider_render_shadow(c: &mut Cpu) {
 /// Draw the attached emitters.
 fn render_attached_fx(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x10, |c| {
-        let fx = sx(read_rider(c, at, |r| r.attached_emitter_fx));
-        call(c, ATTACHED_FX_RENDER, &[(A0, fx)])
-    })
+    let fx = sx(read_rider(c, at, |r| r.attached_emitter_fx));
+    call(c, ATTACHED_FX_RENDER, &[(A0, fx)])
 }
 
 fn rider_render_attached_fx(c: &mut Cpu) {
@@ -384,16 +366,14 @@ fn rider_render_attached_fx(c: &mut Cpu) {
 /// Forget the lights found around the rider.
 fn clear_nearby_lights(c: &mut Cpu, rider: u64) -> R<u64> {
     let at = rider as u32;
-    in_frame(c, 0x10, |c| {
-        let args = [
-            (A0, sx(at.wrapping_add(LIGHTS))),
-            (A1, 0),
-            (A2, 4 * LIGHT_COUNT as u64),
-        ];
-        // The clear is a bulk write into the rider's `active_lights`.
-        c.lend_span(at.wrapping_add(LIGHTS), 4 * LIGHT_COUNT, |c| {
-            call(c, MEM_SET, &args)
-        })
+    let args = [
+        (A0, sx(at.wrapping_add(LIGHTS))),
+        (A1, 0),
+        (A2, 4 * LIGHT_COUNT as u64),
+    ];
+    // The clear is a bulk write into the rider's `active_lights`.
+    c.lend_span(at.wrapping_add(LIGHTS), 4 * LIGHT_COUNT, |c| {
+        call(c, MEM_SET, &args)
     })
 }
 
@@ -420,6 +400,14 @@ pub(crate) mod scripted {
     const JOURNAL_ENTRY: u32 = 0x80;
     const RESULT: u32 = DATA + 0x8_0000;
     const UNWOUND: u32 = 0xdead_0000;
+
+    /// A register that points into the stack (`sp` itself, a lent buffer) as one token: the two
+    /// sides lay out their frames differently, and the typed side lowers `sp` only to lend.
+    fn stack_token(v: u64) -> u64 {
+        let sp = crate::difftest::SP;
+        let on_stack = v == v as u32 as i32 as u64 && (sp - 0x4000..=sp).contains(&(v as u32));
+        if on_stack { 0x5ac } else { v }
+    }
 
     /// Words with both signs, for flags and for pointers passed through.
     pub const WORDS: [u32; 4] = [0, 1, 0x8000_0000, 0xffff_ffff];
@@ -511,7 +499,7 @@ pub(crate) mod scripted {
             let v = if target == FIND_STRONGEST_LIGHTS && r == A3 {
                 0
             } else {
-                c.g[r][0]
+                stack_token(c.g[r][0])
             };
             c.bus.write64(at + 8 + 8 * i as u32, v);
         }
@@ -657,7 +645,7 @@ pub(crate) mod scripted {
             }
         });
         c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write64(RESULT + 8, c.g[SP][0]);
+        c.bus.write64(RESULT + 8, stack_token(c.g[SP][0]));
         c.bus.write32(RESULT + 0x18, c.pc);
         c.bus.write32(RESULT + 0x1c, c.f[12]);
     }

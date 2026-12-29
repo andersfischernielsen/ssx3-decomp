@@ -20,9 +20,10 @@
 //! are published too. The trail packet copy loops keep their old event back-edge checks.
 //!
 //! `DrawLineStrip` (0x00381ad0, old `PS2GraphicsMan_v73`): vertices, the previous point and the
-//! clip codes are Rust values. The old `0x190`-byte frame is lent with the same size and offsets
-//! (builder context at `+0x10`, current point at `+0x30`, per-branch clip arrays) only because the
-//! register-level callees `LineStrip_*` and `ClipLineSegment` take them by pointer: each array is
+//! clip codes are Rust values. The used part of the old `0x190`-byte frame (`0xd0` bytes) is
+//! lent (`scratch::lend`) with the same offsets (builder context at `+0x10`, current point at
+//! `+0x30`, per-branch clip arrays) only because the register-level callees `LineStrip_*` and
+//! `ClipLineSegment` take them by pointer (the builder may keep those pointers): each array is
 //! filled just before its call and the callee's result is not read back except the clip result
 //! `v0`. Accepted bridge: those callees have no value cores yet (they live in `particle_4/5/18/19`,
 //! which this list does not own).
@@ -41,6 +42,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -376,22 +378,12 @@ const LS_CLIP: u32 = 0x0038_3a10;
 const GM_SCREEN_WORLD: u32 = 0x6b30;
 const GM_CLIP_MIN: u32 = 0x6b70;
 const GM_CLIP_MAX: u32 = 0x6b80;
+/// Guest memory `DrawLineStrip` lends its callees: the old frame's `+0x00..+0xd0` (builder context
+/// at `+0x10`, current point at `+0x30`, clip arrays at `+0x40..+0xd0`), same offsets.
+const LINE_STRIP_FRAME: u32 = 0xd0;
 /// Size of one line vertex (`sVtx`), its position quad at `+0x20`.
 const LS_VERTEX: u32 = 0x30;
 const LS_VERTEX_POS: u32 = 0x20;
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
 
 /// Aligned quadword read (`lq`/`lqc2` ignore the low four address bits).
 fn qr(c: &mut Cpu, a: u32) -> V4 {
@@ -454,12 +446,14 @@ fn line_clip_code(c: &mut Cpu, gfx: u32, x: FpuF32, y: FpuF32, z: FpuF32, w: Fpu
 /// dropped from the strip; finally close the strip.
 pub fn ps2_graphics_man_v73(c: &mut Cpu, this: u64, n: u32, vtx: u64) -> R<()> {
     let gfx = this as u32;
-    with_frame(c, 0x190, |c, sp| -> R<()> {
-        if rd32(c, gfx.wrapping_add(GM_MATRICES_VALID)) == 0 {
-            call_full(c, UPDATE_VIEW_MATRICES, [this, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        let ctx = sx(sp.wrapping_add(0x10));
-        let cur_at = sp.wrapping_add(0x30);
+    if rd32(c, gfx.wrapping_add(GM_MATRICES_VALID)) == 0 {
+        call_full(c, UPDATE_VIEW_MATRICES, [this, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    // The builder context, the current point and the clip arrays are lent to the callees at the
+    // old frame's offsets (the builder may keep pointers into them across calls).
+    lend(c, LINE_STRIP_FRAME, |c, frame| -> R<()> {
+        let ctx = sx(frame.wrapping_add(0x10));
+        let cur_at = frame.wrapping_add(0x30);
         call_full(
             c,
             LS_INIT,
@@ -482,7 +476,9 @@ pub fn ps2_graphics_man_v73(c: &mut Cpu, this: u64, n: u32, vtx: u64) -> R<()> {
             publish_vf(c, 8, pos);
             publish_vf(c, 12, prod);
             vu0_scratch::set_acc(c, 0b1111, as_vec4(acc));
-            write_quad(c, sp.wrapping_add(0x40), prod);
+            // The old `sqc2` of the product into the lent clip-array area, kept for a builder that
+            // still holds a pointer there.
+            write_quad(c, frame.wrapping_add(0x40), prod);
 
             let w = FpuF32(prod[3].0);
             let inv_w = FpuF32::ONE.div(w);
@@ -515,9 +511,9 @@ pub fn ps2_graphics_man_v73(c: &mut Cpu, this: u64, n: u32, vtx: u64) -> R<()> {
                     call_full(c, LS_ADD_VERTEX, [ctx, v, cur_ptr, 0, 0, 0, 0, 0])?;
                 } else if i != 0 {
                     let (verts, points, codes) = (
-                        sp.wrapping_add(0x50),
-                        sp.wrapping_add(0xb0),
-                        sp.wrapping_add(0x40),
+                        frame.wrapping_add(0x50),
+                        frame.wrapping_add(0xb0),
+                        frame.wrapping_add(0x40),
                     );
                     // Old layout: points[0] at +0xb0, points[1] at +0xc0, codes at +0x40/+0x44.
                     fill(c, verts, points, codes);
@@ -533,9 +529,9 @@ pub fn ps2_graphics_man_v73(c: &mut Cpu, this: u64, n: u32, vtx: u64) -> R<()> {
                 }
             } else if prev_code == 0 || prev_code & code == 0 {
                 let (verts, points, codes) = (
-                    sp.wrapping_add(0x40),
-                    sp.wrapping_add(0xa0),
-                    sp.wrapping_add(0xc0),
+                    frame.wrapping_add(0x40),
+                    frame.wrapping_add(0xa0),
+                    frame.wrapping_add(0xc0),
                 );
                 fill(c, verts, points, codes);
                 let kept = call_full(
@@ -543,7 +539,7 @@ pub fn ps2_graphics_man_v73(c: &mut Cpu, this: u64, n: u32, vtx: u64) -> R<()> {
                     LS_CLIP,
                     [this, sx(verts), sx(points), sx(codes), 0, 0, 0, 0],
                 )?;
-                let second = (sx(sp.wrapping_add(0x70)), sx(sp.wrapping_add(0xb0)));
+                let second = (sx(frame.wrapping_add(0x70)), sx(frame.wrapping_add(0xb0)));
                 if prev_code == 0 {
                     call_full(c, LS_ADD_VERTEX, [ctx, second.0, second.1, 0, 0, 0, 0, 0])?;
                 } else if kept != 0 {

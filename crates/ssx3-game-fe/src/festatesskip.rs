@@ -19,11 +19,12 @@ use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,19 +81,6 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's buffer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// `lw gp+offset`, sign-extended.
@@ -282,7 +270,7 @@ pub fn hud_draw_wobble_text(
     let half = ((length as u32) as i32 >> 1) as u32;
     let mut pen_x = pen_x;
     let mut index = 0u64;
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         // The one-character string lent to `Font_DrawText`: the character, then a terminator.
         c.sb(buffer.wrapping_add(1), 0);
         loop {
@@ -388,7 +376,7 @@ fn icon_draw_picture(
     colors: [u32; 4],
 ) -> R<u64> {
     let one = FpuF32::ONE;
-    with_stack(c, 4 * VERTEX_SIZE, |c, vertices| {
+    lend(c, 4 * VERTEX_SIZE, |c, vertices| {
         let corners = [(0, 0), (1, 0), (0, 1), (1, 1)];
         for (index, (cx, cy)) in corners.into_iter().enumerate() {
             let base = vertices.wrapping_add(VERTEX_SIZE * index as u32);
@@ -892,7 +880,7 @@ fn render_cover_quad(c: &mut Cpu, width: FpuF32, height: FpuF32) -> R<u64> {
         (FpuF32::ZERO, height),
         (width, height),
     ];
-    let result = with_stack(c, 4 * VERTEX_SIZE, |c, vertices| {
+    let result = lend(c, 4 * VERTEX_SIZE, |c, vertices| {
         for (index, (y, z)) in corners.into_iter().enumerate() {
             let base = vertices.wrapping_add(VERTEX_SIZE * index as u32);
             c.sw(base.wrapping_add(0x1c), 0x80);

@@ -12,8 +12,9 @@
 //! `vbase`; the pad and the rider's vtable (`+0x6c0`) stay in guest RAM at their layout (virtual
 //! calls read them), through the named offsets below. Every intermediate vector, scalar and
 //! the buffers the old bodies kept in their frames are Rust values; the buffers a register-level
-//! callee fills (the sine/cosine pair, the hips position and the light direction temporary) live
-//! in a small scratch frame below `sp` (`framed`), as large as the old frame gave the callee.
+//! callee fills or reads (the sine/cosine pair, the hips position, the light colour and
+//! direction) are lent guest memory ([`ssx3_game_base::scratch::lend`]) for the calls that take
+//! them.
 //!
 //! Calls into code that is still register-level (the back end, the pad, the animation controller,
 //! the irradiance library, the air predictor, this unit's own functions) are `gcall`/`gvcall`s by
@@ -32,7 +33,7 @@ use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::anim::with_anim;
@@ -46,6 +47,7 @@ use ssx3_game_base::race::{
     GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
 };
 use ssx3_game_base::replay::{is_playback, replay_state};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -215,17 +217,6 @@ fn vcross(a: V4, b: V4) -> V4 {
         VuF32::msub(acc[2], b[0], a[1]),
         VuF32::ZERO,
     ]
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); the callee's own frame lies below it and `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// `rider->GetAIIndex()`: slot 7 of the vtable at `+0x6c0` (the base is also passed in `a1`).
@@ -580,7 +571,7 @@ fn a_player_update_rumble(c: &mut Cpu) {
 /// `Math_SinCos(angle)` through its out pointers: `(sin, cos)` bits, `f12` = the angle.
 fn sin_cos(c: &mut Cpu, angle: u32) -> R<(u32, u32)> {
     c.f[12] = angle;
-    framed(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         gcall(c, MATH_SIN_COS, [buf, buf.wrapping_add(4)])?;
         let sin = rd32(c, buf);
         let cos = rd32(c, buf.wrapping_add(4));
@@ -714,7 +705,7 @@ fn directional_light(c: &mut Cpu, lights: u32, i: u32) -> ([u32; 3], [u32; 4]) {
 ///
 /// The clear (`Irradiance_Clear`), the copy and the ambient add (`Vec3_AddTo`: `d + s` per lane,
 /// FPU adds in the old order) are typed. `Irradiance_AddDirectional` reads its colour and its
-/// direction through pointers: both are copied into the scratch frame from the typed lights.
+/// direction through pointers: both are copied into lent memory from the typed lights.
 pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
     let set_at = rider.wrapping_add(PLAYER_IRRADIANCE);
     with_irradiance(c, set_at, |s| s.vectors = [[0.0; 4]; 10]);
@@ -724,55 +715,57 @@ pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
     let set = read_irradiance(c, view & !15, |s| s.qwords());
     with_irradiance(c, set_at, |s| s.set_qwords(&set));
 
-    // `buf` + 0 is the hips quadword (filled by the callee), `buf` + 0x10 the colour and
-    // `buf` + 0x20 the direction handed to `Irradiance_AddDirectional`.
-    framed(c, 0x30, |c, buf| {
-        let colour_at = buf.wrapping_add(0x10);
-        let dir_at = buf.wrapping_add(0x20);
-        gcall(c, RIDER_GET_HIPS_POSITION, [buf, rider])?;
+    // The hips quadword, filled by the callee and handed to the two light adds.
+    lend(c, 0x10, |c, hips| {
+        gcall(c, RIDER_GET_HIPS_POSITION, [hips, rider])?;
         let index = ai_index(c, rider)?;
         gcall(c, WORLD_PAINTER_GET_LIGHTING30, [index])?;
         c.f[12] = c.f[0];
-        gcall(c, IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT, [set_at, buf])?;
+        gcall(c, IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT, [set_at, hips])?;
         for i in 0..8u32 {
             let light = read_rider(c, rider, |r| r.active_lights[i as usize]);
             if light != 0 {
-                gcall(c, IRRADIANCE_ADD_DYNAMIC_LIGHT, [set_at, buf, light])?;
+                gcall(c, IRRADIANCE_ADD_DYNAMIC_LIGHT, [set_at, hips, light])?;
             }
         }
+        Ok(())
+    })?;
 
-        // The handler's player lights.
-        let handler = read_rider(c, rider, |r| r.rider_handler);
-        if handler == 0 {
-            return Ok(());
+    // The handler's player lights.
+    let handler = read_rider(c, rider, |r| r.rider_handler);
+    if handler == 0 {
+        return Ok(());
+    }
+    let lights = handler.wrapping_add(HANDLER_PLAYER_LIGHTS);
+    let ambient = read_player_lights(c, lights, |l| l.extra_ambient_light);
+    with_irradiance(c, set_at, |s| {
+        for (d, a) in s.vectors[0].iter_mut().zip(ambient) {
+            *d = (FpuF32::from_f32(*d) + FpuF32::from_f32(a)).to_f32();
         }
-        let lights = handler.wrapping_add(HANDLER_PLAYER_LIGHTS);
-        let ambient = read_player_lights(c, lights, |l| l.extra_ambient_light);
-        with_irradiance(c, set_at, |s| {
-            for (d, a) in s.vectors[0].iter_mut().zip(ambient) {
-                *d = (FpuF32::from_f32(*d) + FpuF32::from_f32(a)).to_f32();
-            }
-        });
-        let count = |c: &mut Cpu| read_player_lights(c, lights, |l| l.num_directional_lights);
-        if count(c) > 0 {
-            let mut i = 0u32;
-            loop {
-                let (colour, dir) = directional_light(c, lights, i);
+    });
+    let count = |c: &mut Cpu| read_player_lights(c, lights, |l| l.num_directional_lights);
+    if count(c) > 0 {
+        let mut i = 0u32;
+        loop {
+            let (colour, dir) = directional_light(c, lights, i);
+            // The colour (`+0`) and the direction (`+0x10`) handed to `Irradiance_AddDirectional`.
+            lend(c, 0x20, |c, buf| {
+                let (colour_at, dir_at) = (buf, buf.wrapping_add(0x10));
                 for (k, w) in (0u32..).zip(colour) {
                     wr32(c, colour_at.wrapping_add(4 * k), w);
                 }
                 for (k, w) in (0u32..).zip(dir) {
                     wr32(c, dir_at.wrapping_add(4 * k), w);
                 }
-                gcall(c, IRRADIANCE_ADD_DIRECTIONAL, [set_at, dir_at, colour_at])?;
-                i += 1;
-                if (i as i32) >= count(c) {
-                    break;
-                }
+                gcall(c, IRRADIANCE_ADD_DIRECTIONAL, [set_at, dir_at, colour_at])
+            })?;
+            i += 1;
+            if (i as i32) >= count(c) {
+                break;
             }
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 fn a_rider_build_light_set(c: &mut Cpu) {
@@ -834,6 +827,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
     // Predictor: surface index, landing normal and point, state (1 or 3: a landing ahead).
     const PRED_SURFACE: u32 = 0x90;

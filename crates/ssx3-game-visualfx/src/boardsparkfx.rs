@@ -7,9 +7,8 @@
 //! board-colour table at `0x004fa398` and the gp-relative float literals stay in guest RAM at
 //! their original addresses and layouts, reached through the named offsets below. Calls into
 //! code that is still register-level stay whole-64-bit `call_full` calls by address, so the
-//! call logs match the generated body's. The old frame's `0x130`-byte stack scratch is kept as
-//! a `with_frame` buffer because the spark position, velocity and colour quads are handed to
-//! `cDynamicColourEmitter_update` and `tParticleEmitter_setColour`/`setVelocity1`/`setPlane`.
+//! call logs match the generated body's. The spark position, velocity and colour quads handed to
+//! `cDynamicColourEmitter_update` are lent to it (`scratch::lend`, 0x40 bytes).
 //!
 //! Floats: scalar FPU arithmetic (`dt` conversion/division, the random range scales, the grind
 //! size, the PS2 order comparisons of speed/threshold, size/preset and the hot roll) uses
@@ -35,6 +34,7 @@ use ssx3_game_base::emitter::read_particle_emitter;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::race::rider_handler::{read_board_spark_fx, with_board_spark_fx};
 use ssx3_game_base::race::{read_rider, read_surf_prop};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_render::graphicsman::{path_coeffs, path_coeffs_scaled};
 use ssx3_game_render::graphicsman_3::update_descriptor;
@@ -75,9 +75,9 @@ const EMITTER_RESTART_FN: u32 = 0x1c;
 const GP_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
 
-/// The old frame's size: `DynamicEmitter_SpawnAt` still reads its position, velocity and colour
-/// quads through pointers, so they are laid out where the old body had them.
-const SPAWN_FRAME: u32 = 0x130;
+/// The lent vectors: `DynamicEmitter_SpawnAt` still reads its position, velocity and colour
+/// quads through pointers (source at `+0`).
+const SPAWN_LENT: u32 = 0x40;
 const SPAWN_VELOCITY: u32 = 0x30;
 const SPAWN_COLOUR: u32 = 0x10;
 
@@ -201,18 +201,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Open the old `0x130`-byte stack scratch frame; restored only when the body returns normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = old;
-    }
-    result
 }
 
 // --- cBoardSparkFX_Update (0x002dabc8). --------------------------------------------------------
@@ -536,8 +524,7 @@ fn quad(bits: [u32; 4]) -> [f32; 4] {
 }
 
 /// `cDynamicColourEmitter_update(emitter, &source[, &velocity, &colour, hot])` with the spark's
-/// `dt` in `f12`. The callee still reads its vectors through pointers, so they are laid out in
-/// the old `0x130`-byte frame, where the old body kept them.
+/// `dt` in `f12`. The callee still reads its vectors through pointers, so they are lent to it.
 fn spawn_at(
     c: &mut Cpu,
     emitter: u32,
@@ -546,7 +533,7 @@ fn spawn_at(
     dt_bits: u32,
 ) -> R<()> {
     c.f[12] = dt_bits;
-    with_frame(c, SPAWN_FRAME, |c, base| {
+    lend(c, SPAWN_LENT, |c, base| {
         wr_vec(c, base, source);
         let regs = match grind {
             Some((velocity, colour, hot)) => {
@@ -597,6 +584,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::vectors::value_or_stack;
     use crate::difftest::{DATA, GAME_GP, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
@@ -717,10 +705,12 @@ mod tests {
         let f12 = c.f[12];
         put32(c, at, target);
         put64(c, at + 0x08, a0);
-        put64(c, at + 0x10, a1);
-        put64(c, at + 0x18, a2);
-        put64(c, at + 0x20, a3);
-        put64(c, at + 0x28, t0);
+        // Lent vectors' addresses as one token: where the stack buffer sits is not an outcome.
+        let stack = crate::difftest::SP - 0x4000..crate::difftest::SP;
+        put64(c, at + 0x10, value_or_stack(a1, &stack));
+        put64(c, at + 0x18, value_or_stack(a2, &stack));
+        put64(c, at + 0x20, value_or_stack(a3, &stack));
+        put64(c, at + 0x28, value_or_stack(t0, &stack));
         put32(c, at + 0x30, f12);
         journal_quad(c, at + 0x38, a1 as u32);
         journal_quad(c, at + 0x48, a2 as u32);

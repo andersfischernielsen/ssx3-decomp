@@ -11,17 +11,18 @@
 //! order. The stale `f13` left by the first rotation is carried to the second `Math_SinCos` call.
 //! The box's `q.w` is forced to 1.0 before the slab planes are formed.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames (except the `Math_SinCos` scratch
-//! words), VU0 register/accumulator leftovers, FCC leftovers and stale argument registers.
+//! Not reproduced on purpose: cycle charges, guest stack frames (the `Math_SinCos` result words are
+//! lent guest memory, `scratch::lend`), VU0 register/accumulator leftovers, FCC leftovers and stale argument registers.
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -159,32 +160,18 @@ fn vu_dot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`, at the offsets the original frame
-/// used; `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
-/// `Math_SinCos` with the angle in `f12` and the (optional) stale `f13` set. The two results are
-/// read back from the scratch pointers.
-fn sincos_call(
-    c: &mut Cpu,
-    angle: FpuF32,
-    f13: Option<FpuF32>,
-    sin_at: u32,
-    cos_at: u32,
-) -> R<(FpuF32, FpuF32)> {
+/// `Math_SinCos` with the angle in `f12` and the (optional) stale `f13` set. It writes its two
+/// results through pointers: two lent guest words, read back once.
+fn sincos_call(c: &mut Cpu, angle: FpuF32, f13: Option<FpuF32>) -> R<(FpuF32, FpuF32)> {
     c.f[12] = angle.0;
     if let Some(v) = f13 {
         c.f[13] = v.0;
     }
-    gcall(c, SINCOS, [sin_at, cos_at])?;
-    Ok((rdf(c, sin_at), rdf(c, cos_at)))
+    lend(c, 0x10, |c, sin_at| -> R<(FpuF32, FpuF32)> {
+        let cos_at = sin_at.wrapping_add(4);
+        gcall(c, SINCOS, [sin_at, cos_at])?;
+        Ok((rdf(c, sin_at), rdf(c, cos_at)))
+    })
 }
 
 // --- CameraBoxTrigger_ContainsPoint (0x1728f8). -----------------------------------------------
@@ -202,93 +189,88 @@ pub fn camera_box_trigger_contains_point(c: &mut Cpu, transform: u32, point: u32
         rdq(c, IDENTITY_MTX + 0x20),
         rdq(c, IDENTITY_MTX + 0x30),
     ];
-    framed(c, 0x20, |c, buf| {
-        let sin_at = buf;
-        let cos_at = buf.wrapping_add(4);
+    // -rot[1] about AXIS_X (0x4ff140).
+    let angle = -rdf(c, transform + XFORM_ROT_1);
+    let (sin, cos) = sincos_call(c, angle, None)?;
+    let axis = [rdf(c, AXIS_X), rdf(c, AXIS_X + 4), rdf(c, AXIS_X + 8)];
+    let (rot, _s_ax, s_az) = axis_rotation(axis, sin, cos);
+    m = vu_mat_mul(&m, &rot);
 
-        // -rot[1] about AXIS_X (0x4ff140).
-        let angle = -rdf(c, transform + XFORM_ROT_1);
-        let (sin, cos) = sincos_call(c, angle, None, sin_at, cos_at)?;
-        let axis = [rdf(c, AXIS_X), rdf(c, AXIS_X + 4), rdf(c, AXIS_X + 8)];
-        let (rot, _s_ax, s_az) = axis_rotation(axis, sin, cos);
-        m = vu_mat_mul(&m, &rot);
+    // -rot[0] about AXIS_Z (0x4ff160).
+    let angle = -rdf(c, transform + XFORM_ROT_0);
+    let (sin, cos) = sincos_call(c, angle, Some(s_az))?;
+    let axis = [rdf(c, AXIS_Z), rdf(c, AXIS_Z + 4), rdf(c, AXIS_Z + 8)];
+    let (rot, _s_ax, _s_az) = axis_rotation(axis, sin, cos);
+    m = vu_mat_mul(&m, &rot);
 
-        // -rot[0] about AXIS_Z (0x4ff160).
-        let angle = -rdf(c, transform + XFORM_ROT_0);
-        let (sin, cos) = sincos_call(c, angle, Some(s_az), sin_at, cos_at)?;
-        let axis = [rdf(c, AXIS_Z), rdf(c, AXIS_Z + 4), rdf(c, AXIS_Z + 8)];
-        let (rot, _s_ax, _s_az) = axis_rotation(axis, sin, cos);
-        m = vu_mat_mul(&m, &rot);
+    // Translate by -pos: the fourth row is M * (-pos, 1).
+    let px = rdf(c, transform + XFORM_POS);
+    let py = rdf(c, transform + XFORM_POS + 4);
+    let pz = rdf(c, transform + XFORM_POS + 8);
+    let translate = [VuF32((-px).0), VuF32((-py).0), VuF32((-pz).0), VuF32::ONE];
+    m[3] = vmat_row(&m, translate);
 
-        // Translate by -pos: the fourth row is M * (-pos, 1).
-        let px = rdf(c, transform + XFORM_POS);
-        let py = rdf(c, transform + XFORM_POS + 4);
-        let pz = rdf(c, transform + XFORM_POS + 8);
-        let translate = [VuF32((-px).0), VuF32((-py).0), VuF32((-pz).0), VuF32::ONE];
-        m[3] = vmat_row(&m, translate);
+    // q = M * point, with q.w forced to 1.0.
+    let pt = c.peek_at(&[point], |c| rdq(c, point));
+    let mut q = vmat_row(&m, pt);
+    q[3] = VuF32::ONE;
 
-        // q = M * point, with q.w forced to 1.0.
-        let pt = c.peek_at(&[point], |c| rdq(c, point));
-        let mut q = vmat_row(&m, pt);
-        q[3] = VuF32::ONE;
+    // dmin = q - (-size, 1).
+    let sx0 = rdf(c, transform + XFORM_SIZE);
+    let sy0 = rdf(c, transform + XFORM_SIZE + 4);
+    let sz0 = rdf(c, transform + XFORM_SIZE + 8);
+    let neg_size = [
+        VuF32((-sx0).0),
+        VuF32((-sy0).0),
+        VuF32((-sz0).0),
+        VuF32::ONE,
+    ];
+    let dmin = [
+        q[0] - neg_size[0],
+        q[1] - neg_size[1],
+        q[2] - neg_size[2],
+        q[3] - neg_size[3],
+    ];
 
-        // dmin = q - (-size, 1).
-        let sx0 = rdf(c, transform + XFORM_SIZE);
-        let sy0 = rdf(c, transform + XFORM_SIZE + 4);
-        let sz0 = rdf(c, transform + XFORM_SIZE + 8);
-        let neg_size = [
-            VuF32((-sx0).0),
-            VuF32((-sy0).0),
-            VuF32((-sz0).0),
-            VuF32::ONE,
+    // dmax = q - (size, 1); the original reloads the size triple here.
+    let sx1 = rdf(c, transform + XFORM_SIZE);
+    let sy1 = rdf(c, transform + XFORM_SIZE + 4);
+    let sz1 = rdf(c, transform + XFORM_SIZE + 8);
+    let size = [VuF32(sx1.0), VuF32(sy1.0), VuF32(sz1.0), VuF32::ONE];
+    let dmax = [
+        q[0] - size[0],
+        q[1] - size[1],
+        q[2] - size[2],
+        q[3] - size[3],
+    ];
+
+    // First call copies the three constant axes into the static table.
+    if rd32(c, AXIS_TABLE_GUARD) == 0 {
+        let axis_x = rdq(c, AXIS_X);
+        let axis_z = rdq(c, AXIS_Z);
+        let axis_y = rdq(c, AXIS_Y);
+        wrq(c, AXIS_TABLE + 0x20, axis_z);
+        wrq(c, AXIS_TABLE, axis_x);
+        wrq(c, AXIS_TABLE + 0x10, axis_y);
+        wr32(c, AXIS_TABLE_GUARD, 1);
+    }
+
+    for i in 0..3u32 {
+        let axis = rdq(c, AXIS_TABLE.wrapping_add(AXIS_TABLE_STRIDE * i));
+        let n = [
+            axis[0] * NEG_ONE,
+            axis[1] * NEG_ONE,
+            axis[2] * NEG_ONE,
+            axis[3] * NEG_ONE,
         ];
-        let dmin = [
-            q[0] - neg_size[0],
-            q[1] - neg_size[1],
-            q[2] - neg_size[2],
-            q[3] - neg_size[3],
-        ];
-
-        // dmax = q - (size, 1); the original reloads the size triple here.
-        let sx1 = rdf(c, transform + XFORM_SIZE);
-        let sy1 = rdf(c, transform + XFORM_SIZE + 4);
-        let sz1 = rdf(c, transform + XFORM_SIZE + 8);
-        let size = [VuF32(sx1.0), VuF32(sy1.0), VuF32(sz1.0), VuF32::ONE];
-        let dmax = [
-            q[0] - size[0],
-            q[1] - size[1],
-            q[2] - size[2],
-            q[3] - size[3],
-        ];
-
-        // First call copies the three constant axes into the static table.
-        if rd32(c, AXIS_TABLE_GUARD) == 0 {
-            let axis_x = rdq(c, AXIS_X);
-            let axis_z = rdq(c, AXIS_Z);
-            let axis_y = rdq(c, AXIS_Y);
-            wrq(c, AXIS_TABLE + 0x20, axis_z);
-            wrq(c, AXIS_TABLE, axis_x);
-            wrq(c, AXIS_TABLE + 0x10, axis_y);
-            wr32(c, AXIS_TABLE_GUARD, 1);
+        if FpuF32::ZERO.lt(FpuF32(vu_dot(n, dmin).0)) {
+            return Ok(0);
         }
-
-        for i in 0..3u32 {
-            let axis = rdq(c, AXIS_TABLE.wrapping_add(AXIS_TABLE_STRIDE * i));
-            let n = [
-                axis[0] * NEG_ONE,
-                axis[1] * NEG_ONE,
-                axis[2] * NEG_ONE,
-                axis[3] * NEG_ONE,
-            ];
-            if FpuF32::ZERO.lt(FpuF32(vu_dot(n, dmin).0)) {
-                return Ok(0);
-            }
-            if FpuF32::ZERO.lt(FpuF32(vu_dot(axis, dmax).0)) {
-                return Ok(0);
-            }
+        if FpuF32::ZERO.lt(FpuF32(vu_dot(axis, dmax).0)) {
+            return Ok(0);
         }
-        Ok(1)
-    })
+    }
+    Ok(1)
 }
 
 // --- BoundedCameraAlgorithmBase_dtor (0x1732b8). ----------------------------------------------

@@ -7,7 +7,7 @@
 //! `f25..f29`) and the item (`Item`); only the arms that the old body lets write the context
 //! (`banner`, `collect`, `panel_row`, `recovered`, `hint_fill`) take it mutably. The vectors,
 //! colours and sizes the old arms kept in their frame (`sp+0x30..0x2ff`) are Rust values; a
-//! buffer is lent (`scratch`, written right before the one call that reads it) only where a
+//! buffer is lent (`scratch::lend`, written right before the one call that reads it) only where a
 //! register-level callee takes a pointer. The element getters, the alignment, the font measure,
 //! `sprintf`, the string hash, the wobble text and `FE_FormatMoney` are owned cores and make no
 //! guest call. The held callees (`HUD_DrawTextElem(W)`, `HUD_DrawTextLerp`, `HUD_DrawTimeElem`,
@@ -20,7 +20,7 @@
 use crate::call::Unwound;
 use crate::festates_4::hud_get_elem_color_rotated_value;
 use crate::festatesskip::hud_draw_wobble_text;
-use crate::festatesskip_2::{at, call, gp_float, gp_word, rd, with_stack};
+use crate::festatesskip_2::{at, call, gp_float, gp_word, rd};
 use crate::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
 };
@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::font::read_font;
 use ssx3_game_base::hud::{HudRiderInfo, read_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::Arg;
 
@@ -112,18 +113,9 @@ const COLOUR_SPRITE_BRIGHT: u32 = 0x004c_87a8;
 // ---------------------------------------------------------------------------------------------
 // Helpers.
 
-/// Run `f` with `bytes` of scratch below `sp`. The first 0x40 bytes under `sp` stay free: a call
-/// made through the outgoing-argument area writes its stack words at `sp + 0..`, which must not
-/// land on the scratch.
-fn scratch<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> Res<T>) -> Res<T> {
-    const OUTGOING: u32 = 0x40;
-    with_stack(c, bytes + OUTGOING, |c, base| f(c, base + OUTGOING))
-}
-
 /// Lend `text` (NUL-terminated) to `f` as a guest string.
 fn with_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T>) -> Res<T> {
-    let size = (text.len() as u32 + 1 + 0xf) & !0xf;
-    scratch(c, size, |c, base| {
+    lend(c, text.len() as u32 + 1, |c, base| {
         for (i, byte) in text.iter().enumerate() {
             c.sb(base + i as u32, u64::from(*byte));
         }
@@ -138,7 +130,7 @@ fn with_floats<T>(
     lanes: &[FpuF32],
     f: impl FnOnce(&mut Cpu, u64) -> Res<T>,
 ) -> Res<T> {
-    scratch(c, 0x10 * lanes.len().div_ceil(4) as u32, |c, base| {
+    lend(c, 4 * lanes.len() as u32, |c, base| {
         for (i, lane) in lanes.iter().enumerate() {
             c.sw(base + 4 * i as u32, u64::from(lane.0));
         }

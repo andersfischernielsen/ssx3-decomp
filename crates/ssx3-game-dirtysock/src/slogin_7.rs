@@ -7,14 +7,13 @@
 //! below. Calls to every other function stay `call_lanes`/`call_ptr` by address (same-unit and
 //! same-file functions included) so the call logs match the generated twins'.
 //!
-//! `SLoginStore_CalcAllocSize` and `SLoginStore_LoadDirEntry` pass a scratch buffer below `sp` to
+//! `SLoginStore_CalcAllocSize` and `SLoginStore_LoadDirEntry` lend two words (`scratch::lend`) to
 //! one legacy callee (`SLoginStore_GetAlignment` / `SLoginStore_GetRecordHeader`) and ignore the
-//! callee's writes; they compute the needed values natively, so no legacy private stack output is
-//! read back or passed on (accepted Rule 4 bridge: a buffer typed code fills and lends to one
-//! call). All other frames below `sp` are absent from the typed code.
+//! callee's writes; they compute the needed values natively. The digest helpers lend a checksum
+//! other than the game's the word it stores the digest address in. Lent words keep the addresses
+//! of the old frames.
 //!
-//! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
-//! (apart from the two accepted scratch frames), event back-edge delivery in the directory loops
+//! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers, event back-edge delivery in the directory loops
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due), stale
 //! argument lanes for callees that ignore them, and dead `v0` leftovers of the void functions
 //! (`SetRecordHeader`, `WriteSentinel`, `GetRecordHeader`, `SetRecordCrc`, `GetAlignment`).
@@ -24,10 +23,11 @@ use crate::abi::{arg, arg64, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_10::finish_checksum;
-use crate::tagsunk_2::{call_through, call_wide, request_frame};
+use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -152,19 +152,6 @@ fn wr32_le(c: &mut Cpu, a: u32, v: u32) {
     }
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit lanes in `a0`..`a3` and return its whole `v0`.
 fn call_lanes(c: &mut Cpu, target: u32, lanes: [u64; 4]) -> R<u64> {
     for (i, v) in lanes.into_iter().enumerate() {
@@ -200,33 +187,33 @@ pub fn slogin_store_get_alignment(c: &mut Cpu, _format: u64, first: u64, unit: u
 /// header plus the payload, rounded up to `SLoginStore_GetAlignment`'s granularity (always 1);
 /// when `payload + 12` wraps to zero the granularity word is returned instead.
 pub fn slogin_store_calc_alloc_size(c: &mut Cpu, payload: u64, format: u64) -> R<u32> {
-    with_stack(c, 0x30, |c, base| {
-        // The old frame holds the alignment/unit words at sp+0 / sp+4 and lends them to
-        // GetAlignment. We keep the writes for the callee's arguments but do not read the
-        // legacy callee's writes back: the contract is fixed (4, 1).
+    // GetAlignment fills the alignment/unit words lent to it (at the old frame's addresses);
+    // they are not read back: the contract is fixed (4, 1).
+    lend(c, 0x30, |c, base| -> R<()> {
         c.sw(base, ALIGNMENT_FIRST as u64);
         c.sw(base.wrapping_add(4), ALIGNMENT_UNIT as u64);
-        let unit = ALIGNMENT_UNIT;
-        let _ = call_lanes(
+        call_lanes(
             c,
             SLOGIN_STORE_GET_ALIGNMENT,
             [format, sx(base), sx(base) | 4, 0],
         )?;
-        let raw = (payload as u32).wrapping_add(BLOCK_HEADER_BYTES);
-        let raw64 = sx(raw);
-        if raw64 < sx(unit) {
-            return Ok(unit);
-        }
-        let rem = if unit == 0 { raw } else { raw % unit };
-        let extra = if unit == 0 {
-            unit.wrapping_sub(rem)
-        } else {
-            unit.wrapping_sub(rem) % unit
-        };
-        Ok((payload as u32)
-            .wrapping_add(BLOCK_HEADER_BYTES)
-            .wrapping_add(extra))
-    })
+        Ok(())
+    })?;
+    let unit = ALIGNMENT_UNIT;
+    let raw = (payload as u32).wrapping_add(BLOCK_HEADER_BYTES);
+    let raw64 = sx(raw);
+    if raw64 < sx(unit) {
+        return Ok(unit);
+    }
+    let rem = if unit == 0 { raw } else { raw % unit };
+    let extra = if unit == 0 {
+        unit.wrapping_sub(rem)
+    } else {
+        unit.wrapping_sub(rem) % unit
+    };
+    Ok((payload as u32)
+        .wrapping_add(BLOCK_HEADER_BYTES)
+        .wrapping_add(extra))
 }
 
 /// `BlockHeader* SLoginStore_GetBlockHeader(void* payload, bool validate)` (0x3fb910): return the
@@ -434,19 +421,24 @@ fn map_hash_error(c: &mut Cpu, error: u64) -> R<u64> {
 }
 
 /// The digest that [`slogin_store_hash`] finds for `size` bytes at `data`, or the store's error.
-/// `slot` is a free word on the caller's stack for a checksum other than the game's.
-pub(crate) fn store_digest(c: &mut Cpu, data: u64, size: u64, slot: u32) -> R<Result<Digest, u64>> {
-    const FRAME: u32 = 0x50;
-    request_frame(c, FRAME, |c, _| {
-        let iface = match hash_data(c, [data, size, 0, 0])? {
-            Ok(iface) => iface,
-            Err(error) => return Ok(Err(error)),
-        };
-        let finish = c.lw(iface.wrapping_add(HASH_FINAL));
-        Ok(match finish_checksum(c, finish, slot)? {
-            Ok(at) => Ok(Digest { at }),
-            Err(error) => Err(map_hash_error(c, error)?),
-        })
+/// A checksum other than the game's gets a word lent at `offset` in the caller's old
+/// `frame`-byte frame (the address the old body gave it) to store the digest address in.
+pub(crate) fn store_digest(
+    c: &mut Cpu,
+    data: u64,
+    size: u64,
+    frame: u32,
+    offset: u32,
+) -> R<Result<Digest, u64>> {
+    let iface = match hash_data(c, [data, size, 0, 0])? {
+        Ok(iface) => iface,
+        Err(error) => return Ok(Err(error)),
+    };
+    let finish = c.lw(iface.wrapping_add(HASH_FINAL));
+    let finished = lend(c, frame, |c, sp| finish_checksum(c, finish, sp + offset))?;
+    Ok(match finished {
+        Ok(at) => Ok(Digest { at }),
+        Err(error) => Err(map_hash_error(c, error)?),
     })
 }
 
@@ -483,19 +475,17 @@ pub fn slogin_store_hash_directory(c: &mut Cpu, out: u32) -> R<u64> {
 /// The checksum of the directory entries, 0 without any, and what the original leaves in `v0`.
 pub(crate) fn directory_checksum(c: &mut Cpu) -> R<(u32, u64)> {
     const FRAME: u32 = 0x30;
-    request_frame(c, FRAME, |c, sp| {
-        let state = c.lw(gp(c, STATE_GP)) as u32;
-        let count = c.lw(state.wrapping_add(RECORD_COUNT));
-        let size = sx((count as u32) << RECORD_STRIDE.ilog2());
-        if size == 0 {
-            return Ok((0, count));
-        }
-        let records = c.lw(state.wrapping_add(RECORDS));
-        Ok(match store_digest(c, records, size, sp)? {
-            Ok(digest) => (digest.word(c), digest.address(c)),
-            // The original goes on with a pointer that nobody wrote.
-            Err(_) => (0, 0),
-        })
+    let state = c.lw(gp(c, STATE_GP)) as u32;
+    let count = c.lw(state.wrapping_add(RECORD_COUNT));
+    let size = sx((count as u32) << RECORD_STRIDE.ilog2());
+    if size == 0 {
+        return Ok((0, count));
+    }
+    let records = c.lw(state.wrapping_add(RECORDS));
+    Ok(match store_digest(c, records, size, FRAME, 0)? {
+        Ok(digest) => (digest.word(c), digest.address(c)),
+        // The original goes on with a pointer that nobody wrote.
+        Err(_) => (0, 0),
     })
 }
 
@@ -579,39 +569,42 @@ pub fn slogin_store_read_dir_header(c: &mut Cpu) -> R<u64> {
 /// header in the directory buffer, add it to the directory and seek to the next one.
 pub fn slogin_store_load_dir_entry(c: &mut Cpu) -> R<u64> {
     let state0 = c.lw(gp(c, STATE_GP));
-    with_stack(c, 0x20, |c, base| {
+    let dir_buffer = c.lw((state0 as u32).wrapping_add(DIR_BUFFER));
+    c.sw((state0 as u32).wrapping_add(STEP), 11);
+    let r0 = call_lanes(c, SLOGIN_STORE_DECRYPT, [dir_buffer, 12, 0, 0])?;
+    if r0 != 0 {
+        return Ok(r0);
+    }
+    let state_a = c.lw(gp(c, STATE_GP)) as u32;
+    let dir_buffer_a = c.lw(state_a.wrapping_add(DIR_BUFFER));
+    let crc_slot = sx(state_a.wrapping_add(RECORD_CRC));
+    // GetRecordHeader fills the kind and size words lent to it (zeroed first, at the old frame's
+    // addresses); they are not read back.
+    lend(c, 0x20, |c, base| -> R<()> {
         c.sw(base, 0);
         c.sw(base.wrapping_add(4), 0);
-        let dir_buffer = c.lw((state0 as u32).wrapping_add(DIR_BUFFER));
-        c.sw((state0 as u32).wrapping_add(STEP), 11);
-        let r0 = call_lanes(c, SLOGIN_STORE_DECRYPT, [dir_buffer, 12, 0, 0])?;
-        if r0 != 0 {
-            return Ok(r0);
-        }
-        let state_a = c.lw(gp(c, STATE_GP)) as u32;
-        let dir_buffer_a = c.lw(state_a.wrapping_add(DIR_BUFFER));
-        let crc_slot = sx(state_a.wrapping_add(RECORD_CRC));
-        let _ = call_lanes(
+        call_lanes(
             c,
             SLOGIN_STORE_GET_RECORD_HEADER,
             [dir_buffer_a, sx(base), sx(base) | 4, crc_slot],
         )?;
-        // The legacy GetRecordHeader wrote kind and size to the two stack words; compute the
-        // same split natively from the header bytes (no stack out-record read-back).
-        let header = dir_buffer_a as u32;
-        let kind = sx(rd32_le(c, header));
-        let size = sx(rd32_le(c, header.wrapping_add(4)));
-        let state_b = c.lw(gp(c, STATE_GP));
-        let crc_dest = sx((state_b as u32).wrapping_add(RECORD_CRC));
-        let offset = call_lanes(c, SLOGIN_STORE_ADD_RECORD, [kind, size, crc_dest, 0])?;
-        let state_c = c.lw(gp(c, STATE_GP));
-        let data_end = c.lw((state_c as u32).wrapping_add(DATA_END));
-        if data_end == offset {
-            return Ok(5);
-        }
-        let r1 = call_lanes(c, SLOGIN_MC_START_SEEK, [state_c, data_end, 0, 0])?;
-        call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [r1, 0, 0, 0])
-    })
+        Ok(())
+    })?;
+    // The legacy GetRecordHeader wrote kind and size to the two lent words; compute the same
+    // split natively from the header bytes.
+    let header = dir_buffer_a as u32;
+    let kind = sx(rd32_le(c, header));
+    let size = sx(rd32_le(c, header.wrapping_add(4)));
+    let state_b = c.lw(gp(c, STATE_GP));
+    let crc_dest = sx((state_b as u32).wrapping_add(RECORD_CRC));
+    let offset = call_lanes(c, SLOGIN_STORE_ADD_RECORD, [kind, size, crc_dest, 0])?;
+    let state_c = c.lw(gp(c, STATE_GP));
+    let data_end = c.lw((state_c as u32).wrapping_add(DATA_END));
+    if data_end == offset {
+        return Ok(5);
+    }
+    let r1 = call_lanes(c, SLOGIN_MC_START_SEEK, [state_c, data_end, 0, 0])?;
+    call_lanes(c, SLOGIN_STORE_MAP_MC_ERROR, [r1, 0, 0, 0])
 }
 
 /// `int SLoginStore_WriteRecord(void)` (0x3fbed0): step 6; fill and encrypt the block header
@@ -677,45 +670,43 @@ pub fn slogin_store_verify_record(c: &mut Cpu) -> R<u64> {
     const WRONG_SIZE: u64 = 0x6e;
     const DIGEST_SIZE: u64 = 4;
     const DIGEST_SLOT: u32 = 8;
-    request_frame(c, FRAME, |c, sp| {
-        let state = c.lw(gp(c, STATE_GP)) as u32;
-        let record = c.lw(state.wrapping_add(RECORD_BUFFER));
-        c.sw(state.wrapping_add(STEP), STEP_VERIFY);
-        let header = call_wide(c, SLOGIN_STORE_GET_BLOCK_HEADER, [record, 0])?;
-        let error = call_wide(c, SLOGIN_STORE_DECRYPT, [header, BLOCK_HEADER_BYTES as u64])?;
-        if error != 0 {
-            return Ok(error);
-        }
-        let [kind, size, crc] = [0, 1, 2].map(|n| record_header_word(c, header as u32, n));
-        let state = c.lw(gp(c, STATE_GP)) as u32;
-        wr32_le(c, state.wrapping_add(RECORD_CRC), crc);
-        if c.lw(state.wrapping_add(RECORD_KIND)) as u32 != kind {
-            return Ok(WRONG_KIND);
-        }
-        if c.lw(state.wrapping_add(RECORD_SIZE)) as u32 != size {
-            return Ok(WRONG_SIZE);
-        }
-        let record = c.lw(state.wrapping_add(RECORD_BUFFER));
-        let error = call_wide(c, SLOGIN_STORE_DECRYPT, [record, sx(size)])?;
-        if error != 0 {
-            return Ok(error);
-        }
-        let state = c.lw(gp(c, STATE_GP)) as u32;
-        let size = c.lw(state.wrapping_add(RECORD_SIZE));
-        let record = c.lw(state.wrapping_add(RECORD_BUFFER));
-        let digest = match store_digest(c, record, size, sp + DIGEST_SLOT)? {
-            Ok(digest) => digest,
-            Err(error) => return Ok(error),
-        };
-        if digest.size(c) != DIGEST_SIZE {
-            return Ok(WRONG_KIND);
-        }
-        let state = c.lw(gp(c, STATE_GP)) as u32;
-        let found = digest.address(c);
-        let expected = sx(state.wrapping_add(RECORD_CRC));
-        let differs = call_wide(c, MEMCMP, [found, expected, DIGEST_SIZE])?;
-        Ok(if differs == 0 { 0 } else { WRONG_CHECKSUM })
-    })
+    let state = c.lw(gp(c, STATE_GP)) as u32;
+    let record = c.lw(state.wrapping_add(RECORD_BUFFER));
+    c.sw(state.wrapping_add(STEP), STEP_VERIFY);
+    let header = call_wide(c, SLOGIN_STORE_GET_BLOCK_HEADER, [record, 0])?;
+    let error = call_wide(c, SLOGIN_STORE_DECRYPT, [header, BLOCK_HEADER_BYTES as u64])?;
+    if error != 0 {
+        return Ok(error);
+    }
+    let [kind, size, crc] = [0, 1, 2].map(|n| record_header_word(c, header as u32, n));
+    let state = c.lw(gp(c, STATE_GP)) as u32;
+    wr32_le(c, state.wrapping_add(RECORD_CRC), crc);
+    if c.lw(state.wrapping_add(RECORD_KIND)) as u32 != kind {
+        return Ok(WRONG_KIND);
+    }
+    if c.lw(state.wrapping_add(RECORD_SIZE)) as u32 != size {
+        return Ok(WRONG_SIZE);
+    }
+    let record = c.lw(state.wrapping_add(RECORD_BUFFER));
+    let error = call_wide(c, SLOGIN_STORE_DECRYPT, [record, sx(size)])?;
+    if error != 0 {
+        return Ok(error);
+    }
+    let state = c.lw(gp(c, STATE_GP)) as u32;
+    let size = c.lw(state.wrapping_add(RECORD_SIZE));
+    let record = c.lw(state.wrapping_add(RECORD_BUFFER));
+    let digest = match store_digest(c, record, size, FRAME, DIGEST_SLOT)? {
+        Ok(digest) => digest,
+        Err(error) => return Ok(error),
+    };
+    if digest.size(c) != DIGEST_SIZE {
+        return Ok(WRONG_KIND);
+    }
+    let state = c.lw(gp(c, STATE_GP)) as u32;
+    let found = digest.address(c);
+    let expected = sx(state.wrapping_add(RECORD_CRC));
+    let differs = call_wide(c, MEMCMP, [found, expected, DIGEST_SIZE])?;
+    Ok(if differs == 0 { 0 } else { WRONG_CHECKSUM })
 }
 
 // --- Lifecycle. -------------------------------------------------------------------------------
@@ -2801,7 +2792,7 @@ pub(crate) mod checksum_tests {
             let Ok(error) = slogin_store_hash(&mut c, TEXT.into(), size, OUT.into()) else {
                 panic!("unwound");
             };
-            let Ok(digest) = store_digest(&mut c, TEXT.into(), size, OUT) else {
+            let Ok(digest) = store_digest(&mut c, TEXT.into(), size, 0x10, 0) else {
                 panic!("unwound");
             };
             match digest {

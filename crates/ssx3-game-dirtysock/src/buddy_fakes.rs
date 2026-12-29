@@ -18,8 +18,6 @@ const EVENT_NODE: u32 = LOBBY + 0x600;
 pub(crate) const HOOK: u32 = 0x0100_0000 + fakes::FAKE;
 pub(crate) const CALLBACK: u32 = HOOK + 0x10;
 
-const CONNECT: u32 = 0x003f_08e8;
-
 // Each fake with the number of argument registers that the real function reads and the memory it
 // reads through them. Each stand-in with whether it stores a field. What the strings free stays: a
 // run never fills their memory.
@@ -125,7 +123,6 @@ static SUITE: Suite = Suite {
     // The loops of the string, token and number writers, which the typed side also runs. It does
     // not run those of the raw store below them, so it makes no event checks there.
     silent: &[0x003e_be40..0x003e_c920],
-    lent_below: &[CONNECT],
     prepare,
 };
 

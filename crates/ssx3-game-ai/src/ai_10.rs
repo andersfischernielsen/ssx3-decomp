@@ -17,9 +17,9 @@
 //! The VU0 macro code (the length of a vector, the dot product of two, the pose differences,
 //! scales and the quaternion product of the tumble start) is plain lane arithmetic on `VuF32`
 //! in the old operation order (`vdot`, `vcross`, `vqmul` as in the other typed units); the FPU
-//! parts go through `FpuF32`. The tumble start lays its angular velocity out in a stack buffer
-//! of the old frame's size (0xe0 bytes, at `+0x30`) because `RiderWipeoutState_SetVelocity`
-//! reads it through a pointer; the root override is `_EnableRootPoseOverride`'s value core (the
+//! parts go through `FpuF32`. The tumble start lends its angular velocity as guest memory
+//! (`scratch::lend`, one quadword) because `RiderWipeoutState_SetVelocity` reads it through a
+//! pointer; the root override is `_EnableRootPoseOverride`'s value core (the
 //! velocities and the second node's pose by value). The sub-states' rider words are their
 //! virtual-base pointers (`vbase`), read once per call.
 //!
@@ -44,7 +44,7 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use crate::wipeoutmotion::enable_root_pose_override_value;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
 use ssx3_game_base::anim::{read_anim, read_sequence, with_sequence};
@@ -267,17 +267,6 @@ fn conjugate(q: V4) -> V4 {
     [neg(q[0]), neg(q[1]), neg(q[2]), q[3]]
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Bone `bone` of the model's skeleton; a pointer in no live block or a bone past the block
 /// halts.
 fn pose_of(c: &mut Cpu, model: u32, bone: u32) -> BoneRecord {
@@ -377,36 +366,34 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
     let pose1 = pose_of(c, model, node1);
     let [rec_pos, rec_rot] = read_wipeout_control(c, this, |w| w.rider_prev_pose.map(lanes));
     // The first node's linear velocity is not used (the state takes the rider's velocity); its
-    // angular velocity goes to the state through the old frame.
+    // angular velocity goes to the state by address (lent guest memory).
     let (_, ang) = pose_velocity(&pose1, rec_pos, rec_rot, k, inv_dt, two_inv);
-    framed(c, 0xe0, |c, buf| {
-        wrq(c, buf + 0x30, ang);
-        let owner = read_rider(c, rider, |x| x.rider_handler);
-        let state = owner.wrapping_add(WIPEOUT_MOTION);
+    let owner = read_rider(c, rider, |x| x.rider_handler);
+    let state = owner.wrapping_add(WIPEOUT_MOTION);
+    ssx3_game_base::scratch::lend(c, 0x10, |c, at| {
+        wrq(c, at, ang);
         c.lend_whole(&[state], |c| {
             gcall(
                 c,
                 WIPEOUT_STATE_SET_VELOCITY,
-                [state, rider.wrapping_add(RIDER_VELOCITY), buf + 0x30],
+                [state, rider.wrapping_add(RIDER_VELOCITY), at],
             )
-        })?;
-        let anim = read_rider(c, rider, |x| x.rider_anim);
-        if gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_ROOT_OVERRIDE {
-            // The second node drives the root pose.
-            let anim = read_rider(c, rider, |x| x.rider_anim);
-            let k = FpuF32::from_f32(read_anim(c, anim, |a| a.frame_rate_factor));
-            let pose2 = pose_of(c, model, node2);
-            let [rec_pos, rec_rot] =
-                read_wipeout_control(c, this, |w| w.board_prev_pose.map(lanes));
-            let (vel, ang) = pose_velocity(&pose2, rec_pos, rec_rot, k, inv_dt, two_inv);
-            let owner = read_rider(c, rider, |x| x.rider_handler);
-            // The wipeout state's root override, from the second node's pose by value.
-            let state = owner.wrapping_add(WIPEOUT_MOTION);
-            let (pos, rot) = (quad_of(&pose2[0..4]), quad_of(&pose2[4..8]));
-            enable_root_pose_override_value(c, state, vel, ang, pos, rot);
-        }
-        Ok(())
+        })
     })?;
+    let anim = read_rider(c, rider, |x| x.rider_anim);
+    if gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_ROOT_OVERRIDE {
+        // The second node drives the root pose.
+        let anim = read_rider(c, rider, |x| x.rider_anim);
+        let k = FpuF32::from_f32(read_anim(c, anim, |a| a.frame_rate_factor));
+        let pose2 = pose_of(c, model, node2);
+        let [rec_pos, rec_rot] = read_wipeout_control(c, this, |w| w.board_prev_pose.map(lanes));
+        let (vel, ang) = pose_velocity(&pose2, rec_pos, rec_rot, k, inv_dt, two_inv);
+        let owner = read_rider(c, rider, |x| x.rider_handler);
+        // The wipeout state's root override, from the second node's pose by value.
+        let state = owner.wrapping_add(WIPEOUT_MOTION);
+        let (pos, rot) = (quad_of(&pose2[0..4]), quad_of(&pose2[4..8]));
+        enable_root_pose_override_value(c, state, vel, ang, pos, rot);
+    }
     // Select the tumble animation: mode 1 when the state is in mode 1, else mode 2 and the audio
     // loop for the entry.
     let owner = read_rider(c, rider, |x| x.rider_handler);
@@ -865,6 +852,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use ssx3_ee_rt::cpu::sx;
 
     // Rider offsets only the fixtures write.
     const RIDER_OWNER: u32 = 0x77c;

@@ -7,10 +7,10 @@
 //! code that is still register-level stay `call_full` calls by address with whole 64-bit
 //! argument lanes (same-unit calls included), so the call logs match the generated bodies'.
 //!
-//! Accepted Rule 4 bridge: `SpringRail_InitPosFromInstance` builds the old `0x70`-byte frame and
-//! lends its `0x40`-byte matrix area to `Instance_GetNodeMatrix` (0x0034_fed8), whose installed
-//! typed owner (`instancenode`) always writes all `0x40` bytes on every path; the body reads the
-//! translation row at `frame+0x30..frame+0x3f` and stores it to `node+0`.
+//! `SpringRail_InitPosFromInstance` lends (`scratch::lend`) a `0x40`-byte matrix to
+//! `Instance_GetNodeMatrix` (0x0034_fed8), whose installed typed owner (`instancenode`) always
+//! writes all `0x40` bytes on every path; the body reads the translation row (`+0x30..+0x3f`)
+//! back once and stores it to `node+0`.
 //!
 //! Floats: `SpringRail_v48` performs the old three VU0 MAC passes (`mula`, `madda`, `madda`,
 //! `madd`) through [`VuF32`] in the original lane order and transposes the completed 4x4 matrix;
@@ -18,12 +18,12 @@
 //! `cSpringRailNode_updateIntersectInfo` reproduces the old VU0
 //! `sub`/`opmula`/`opmsub`/`vsub.w`/`add` chain lane by lane through [`VuF32`].
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the accepted placement matrix frame), the old VU0/VF/ACC leftovers and scratch stack spills of
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the old
+//! VU0/VF/ACC leftovers and scratch stack spills of
 //! `SpringRail_v48`/`cSpringRailNode_updateIntersectInfo`, event back-edge delivery timing (native
-//! code charges no cycles, so the 60 Hz boundary fixtures never make an event due), stale
-//! argument registers for callees that ignore them, and incidental `v0` leftovers on void paths.
-//! Kernel services: none. No function is held out of `TYPED`.
+//! code charges no cycles, so the 60 Hz boundary fixtures never make an event due), stale argument
+//! registers for callees that ignore them, and incidental `v0` leftovers on void paths. Kernel
+//! services: none. No function is held out of `TYPED`.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -32,6 +32,7 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, world_resource};
 
 type R<T> = Result<T, Unwound>;
@@ -103,19 +104,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when the body unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// The old VU0 `mula` / `madda` / `madda` / `madd` sequence: `rows[l]` combined with the four
 /// lanes of `v` in order.
 fn row_combine(rows: [V4; 4], v: V4) -> V4 {
@@ -153,24 +141,25 @@ fn vcross(a: V4, b: V4) -> V4 {
 
 /// `void SpringRail_InitPosFromInstance(SpringRail* self, Node* node)` (0x34a028): look the
 /// node's instance id (`node + 0x50`: low byte, then the rest) up through the world's two-level
-/// table, fetch its bone matrix (`node + 0x54`) through `Instance_GetNodeMatrix` into the old
-/// frame's matrix area, and copy the translation row to `node + 0`.
+/// table, fetch its bone matrix (`node + 0x54`) through `Instance_GetNodeMatrix` into a lent
+/// matrix, and copy the translation row to `node + 0`.
 pub fn spring_rail_init_pos_from_instance(c: &mut Cpu, _this_full: u64, node_full: u64) -> R<()> {
     let node = node_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
-        let inst_id = rd32(c, node.wrapping_add(NODE_MODEL_ID));
-        let model = sx(world_resource(c, world, Resource::Instance, inst_id));
-        let bone = c.lw(node.wrapping_add(NODE_BONE));
+    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+    let inst_id = rd32(c, node.wrapping_add(NODE_MODEL_ID));
+    let model = sx(world_resource(c, world, Resource::Instance, inst_id));
+    let bone = c.lw(node.wrapping_add(NODE_BONE));
+    // The matrix is lent to `Instance_GetNodeMatrix`; its translation row is read back once.
+    let row = lend(c, 0x40, |c, m| -> R<V4> {
         call_full(
             c,
             INSTANCE_GET_NODE_MATRIX,
-            [model, bone, sx(frame), 0, 0, 0, 0, 0],
+            [model, bone, sx(m), 0, 0, 0, 0, 0],
         )?;
-        let row = rdq(c, frame.wrapping_add(0x30));
-        wrq(c, node, row);
-        Ok(())
-    })
+        Ok(rdq(c, m.wrapping_add(0x30)))
+    })?;
+    wrq(c, node, row);
+    Ok(())
 }
 
 // --- SpringRail_v48. --------------------------------------------------------------------------

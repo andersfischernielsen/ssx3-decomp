@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 /// The replacements of this unit: (address, register adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -299,21 +300,6 @@ fn rh(c: &mut Cpu, a: u32) -> u16 {
 
 fn wh(c: &mut Cpu, a: u32, v: u16) {
     c.sh(a, v as u64);
-}
-
-/// Run `f` with the stack pointer lowered by `size`, and give it the new `sp`: buffers handed to
-/// register-level callees live there.
-fn framed<R>(
-    c: &mut Cpu,
-    size: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> Result<R, Unwound>,
-) -> Result<R, Unwound> {
-    let old = c.g[SP][0];
-    let sp = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(sp);
-    let r = f(c, sp);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Run a typed body as the register-level function it replaces: `ra` survives the calls the body
@@ -967,7 +953,7 @@ pub fn handle_chunk(c: &mut Cpu, slot: u32, chunk: u32) -> Result<u32, Unwound> 
 }
 
 /// `void SNDSTRM_ParseData(SndStream* self, Chunk* chunk)` (0x3b6ea8): turn an `SCDl` data chunk
-/// into a block descriptor in a stack frame (`+4` the sample count in its low 31 bits and the
+/// into a block descriptor in lent guest memory (`+4` the sample count in its low 31 bits and the
 /// "a block was pushed before" flag in bit 31, `+0xc` a pointer per channel): the sample count
 /// and each channel's offset (byte-swapped when the request is big-endian) relative to the end
 /// of the offset table. An empty chunk is released back to the file
@@ -980,7 +966,7 @@ pub fn parse_data(c: &mut Cpu, this: u32, chunk: u32) -> Result<(), Unwound> {
     let channels = rb(c, this.wrapping_add(ST_CHANNELS)) as u32;
     let fix = |v: u32| if swap { v.swap_bytes() } else { v };
     let frame = (0x10 + 4 * channels + 0xf) & !0xf;
-    framed(c, frame, |c, block| {
+    lend(c, frame, |c, block| {
         let count = fix(rw(c, chunk.wrapping_add(CH_SAMPLES))) & 0x7fff_ffff;
         ww(c, block.wrapping_add(4), count);
         let offsets = chunk.wrapping_add(CH_OFFSETS);
@@ -1587,9 +1573,9 @@ pub fn parse_header(c: &mut Cpu, slot: u32, chunk: u32) -> Result<u32, Unwound> 
         rw(c, stream.wrapping_add(ST_ALLOCATED))
     };
     ww(c, stream.wrapping_add(ST_PARSING), req);
-    // The descriptor (`+0`: the total frames) and the user data message (`+0x20`) live in a
-    // frame of the old body's size.
-    framed(c, 0xf0, |c, sp| {
+    // The descriptor (`+0`: the total frames) and the user data message (`+0x20`) live in guest
+    // memory lent at the old body's frame size.
+    lend(c, 0xf0, |c, sp| {
         gcall_t(
             c,
             PARSE_STREAM_HEADER,
@@ -1704,7 +1690,7 @@ pub fn start_channel(
     let voices = rb(c, format.wrapping_add(2)) as u32;
     // The mode request (`+3` the channel count, `+0x18` the attribute's render mode), the voice
     // range (`+0xd0`, `+0xd4`), the allocated handle (`+0xd8`) and the mode index (`+0xdc`).
-    framed(c, 0x190, |c, sp| {
+    lend(c, 0x190, |c, sp| {
         wb(c, sp.wrapping_add(3), voices as u8);
         let render_mode = rh(c, attr.wrapping_add(8));
         wh(c, sp.wrapping_add(0x18), render_mode);

@@ -21,8 +21,8 @@
 //! matrix at `0x004ff1a0` is read from guest RAM.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (except
-//! the `0x20`-byte old-box scratch passed once to `SpatialHash_Update` in `RailModifier_v03`,
-//! and the stack-pattern/scratch values that never leave the frame), VU0/FPU register leftovers,
+//! the `0x20`-byte old box lent to `SpatialHash_Update` in `RailModifier_v03`, and the
+//! stack-pattern/scratch values that never leave the frame), VU0/FPU register leftovers,
 //! event back-edge delivery timing (native code charges no cycles), the stack-pointer/scratch
 //! `v0` leftovers where a void body's epilogue leaves a callee result, and stale argument
 //! registers for callees that ignore them. Kernel services: none called directly; the
@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{node_sort_index, with_frame_matrix};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::mod_state::{ModifierBlock, tex_flip_of, uv_scroll_of};
 use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
@@ -197,19 +198,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered on unwind, as the old prologue/epilogue does.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0] as u32;
-    let base = stack.wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = sx(stack);
-    }
-    r
 }
 
 /// A v-table slot `{ i16 delta; i16; u32 fn }` at `vt + off`.
@@ -411,32 +399,33 @@ pub fn tex_man_reset_usage_table(c: &mut Cpu) -> R<u64> {
 
 // --- RailModifier_v03 (0x0035c4e0). ------------------------------------------------------------
 
-/// `void RailModifier_v03(RailModifier* self)` (0x35c4e0): copy the old box (`+0x10`/`+0x20`)
-/// to a scratch buffer, recompute the box with `RailModifier_UpdateBounds`, then move the
+/// `void RailModifier_v03(RailModifier* self)` (0x35c4e0): keep the old box (`+0x10`/`+0x20`),
+/// recompute the box with `RailModifier_UpdateBounds`, then move the
 /// modifier's spatial-hash entry with `SpatialHash_Update(World_GetNash(), 2, id, box, old)`.
 pub fn rail_modifier_v03(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let box_ptr = this.wrapping_add(RAIL_BOX_MIN);
     let old_min = rdq(c, box_ptr);
     let old_max = rdq(c, box_ptr.wrapping_add(0x10));
-    with_frame(c, 0x50, |c, old| {
+    let _ = call_full(
+        c,
+        RAIL_MODIFIER_UPDATE_BOUNDS,
+        [this_full, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let nash = call_full(c, WORLD_GET_NASH, [0, 0, 0, 0, 0, 0, 0, 0])?;
+    let id = c.lw(this.wrapping_add(RAIL_ID));
+    let box_full = sx(box_ptr);
+    // The old box, lent to the spatial-hash update.
+    lend(c, 0x20, |c, old| {
         wrq(c, old, old_min);
         wrq(c, old.wrapping_add(0x10), old_max);
-        let _ = call_full(
-            c,
-            RAIL_MODIFIER_UPDATE_BOUNDS,
-            [this_full, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let nash = call_full(c, WORLD_GET_NASH, [0, 0, 0, 0, 0, 0, 0, 0])?;
-        let id = c.lw(this.wrapping_add(RAIL_ID));
-        let box_full = sx(box_ptr);
-        let _ = call_full(
+        call_full(
             c,
             SPATIAL_HASH_UPDATE,
             [nash, 2, id, box_full, sx(old), 0, 0, 0],
-        )?;
-        Ok(())
-    })
+        )
+    })?;
+    Ok(())
 }
 
 // --- VramHeap_NodesToScratchpad (0x00365f68). --------------------------------------------------

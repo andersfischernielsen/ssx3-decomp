@@ -18,7 +18,7 @@
 //! Not reproduced on purpose: cycle charges, the stack saves of `ra` and the callee-saved
 //! registers (`s0`, `s1`, `f20`..`f22`), the leftover values in `v0`/`v1`/`at`/`a1`..`a3` and the
 //! other temporaries, the VU0 registers (`vf3`..`vf6`, ACC, Q) and the stale words of the info
-//! buffer (the three after the speed at frame `+0x34`, and the frame above `+0x60`), and the
+//! buffer (the three after the speed at `+0x34`, and the old frame above `+0x60`), and the
 //! 64-bit compare of callee results (the typed side compares the low 32 bits; the callees answer
 //! sign-extended words).
 
@@ -184,17 +184,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the callees
-/// see the same stack pointer and the info buffer has the old address); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// A signed six-bit pad field: `(w << shl) >> 26` arithmetic.
 fn pad_field(w: u32, shl: u32) -> i32 {
     ((w << shl) as i32) >> 26
@@ -260,89 +249,90 @@ fn curve_eval(c: &mut Cpu, curve: u32, x: FpuF32) -> FpuF32 {
 /// else `0x166`) with an info buffer (position, normalised velocity, negated up vector, speed)
 /// and answers 1; otherwise 0.
 pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) -> R<u32> {
-    framed(c, 0xa0, |c, buf| {
-        let rider = vbase(c, this + PRESS_RIDER);
-        let tick = gp_f(c, GP_TICK);
-        let speed = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale));
-        let k = speed * tick;
-        let balance = press_balance(c, this) + k;
-        with_board_press_control(c, this, |p| p.balance_sec = balance.to_f32());
+    let rider = vbase(c, this + PRESS_RIDER);
+    let tick = gp_f(c, GP_TICK);
+    let speed = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale));
+    let k = speed * tick;
+    let balance = press_balance(c, this) + k;
+    with_board_press_control(c, this, |p| p.balance_sec = balance.to_f32());
+    let lean = rider_lean(c, rider);
+    if lean.eq_s(FpuF32::ONE) {
+        let off = press_off_balance(c, this) + k;
+        with_board_press_control(c, this, |p| p.off_balance_sec = off.to_f32());
+    } else {
+        with_board_press_control(c, this, |p| p.off_balance_sec = 0.0);
+    }
+
+    // The wanted press.
+    let pad = rd32(c, input + 4);
+    let scale_x = gp_f(c, GP_PRESS_SCALE_X);
+    let mode = read_rider(c, rider, |r| r.press_mode) as u32;
+    let mut press = FpuF32::from_i32(pad_field(pad, 26)) * scale_x;
+    if mode == 2 {
+        press = -press;
+    }
+    press = press.max(FpuF32::ZERO);
+    let clock = press_balance(c, this);
+    if clock.le(FpuF32::ONE) {
+        press = press.min(clock * HALF + HALF);
+    } else {
+        let scale_y = gp_f(c, GP_PRESS_SCALE_Y);
+        let stick_y = (FpuF32::from_i32(pad_field(pad, 20)) * scale_y).abs();
+        let mut big = press;
+        if press.le(stick_y) {
+            big = stick_y;
+        }
+        press = FpuF32::ZERO;
+        if HALF.lt(big) {
+            press = FpuF32::ONE;
+        }
+    }
+
+    // The press rate.
+    let lean = rider_lean(c, rider);
+    let opposite = (press.le(HALF) && HALF.lt(lean)) || (HALF.le(press) && lean.lt(HALF));
+    let rate_scale = if opposite {
+        FpuF32::ONE
+    } else {
+        let curve_a = gp_word(c, GP_CURVE_A);
         let lean = rider_lean(c, rider);
-        if lean.eq_s(FpuF32::ONE) {
-            let off = press_off_balance(c, this) + k;
-            with_board_press_control(c, this, |p| p.off_balance_sec = off.to_f32());
-        } else {
-            with_board_press_control(c, this, |p| p.off_balance_sec = 0.0);
-        }
-
-        // The wanted press.
-        let pad = rd32(c, input + 4);
-        let scale_x = gp_f(c, GP_PRESS_SCALE_X);
-        let mode = read_rider(c, rider, |r| r.press_mode) as u32;
-        let mut press = FpuF32::from_i32(pad_field(pad, 26)) * scale_x;
-        if mode == 2 {
-            press = -press;
-        }
-        press = press.max(FpuF32::ZERO);
-        let clock = press_balance(c, this);
-        if clock.le(FpuF32::ONE) {
-            press = press.min(clock * HALF + HALF);
-        } else {
-            let scale_y = gp_f(c, GP_PRESS_SCALE_Y);
-            let stick_y = (FpuF32::from_i32(pad_field(pad, 20)) * scale_y).abs();
-            let mut big = press;
-            if press.le(stick_y) {
-                big = stick_y;
-            }
-            press = FpuF32::ZERO;
-            if HALF.lt(big) {
-                press = FpuF32::ONE;
-            }
-        }
-
-        // The press rate.
+        let s1 = curve_eval(c, curve_a, lean);
+        let curve_b = gp_word(c, GP_CURVE_B);
         let lean = rider_lean(c, rider);
-        let opposite = (press.le(HALF) && HALF.lt(lean)) || (HALF.le(press) && lean.lt(HALF));
-        let rate_scale = if opposite {
-            FpuF32::ONE
-        } else {
-            let curve_a = gp_word(c, GP_CURVE_A);
-            let lean = rider_lean(c, rider);
-            let s1 = curve_eval(c, curve_a, lean);
-            let curve_b = gp_word(c, GP_CURVE_B);
-            let lean = rider_lean(c, rider);
-            let s2 = curve_eval(c, curve_b, lean);
-            let mix_scale = gp_f(c, GP_MIX_SCALE);
-            let mix = (clock * mix_scale).min(FpuF32::ONE);
-            let high = gp_f(c, GP_LEAN_HIGH);
-            let lean = rider_lean(c, rider);
-            let from_a = s1 * (FpuF32::ONE - mix);
-            let from_b = s2 * mix;
-            if high.lt(lean) {
-                let singleton = gcall(c, SINGLETON_GET, [])?;
-                gcall(c, SINGLETON_NOTIFY, [singleton, rider])?;
-            }
-            from_a + from_b
-        };
-        let rate = rate_scale * k;
-
-        with_rider(c, rider, |r| {
-            r.slewed[11].target = press.to_f32();
-            r.slewed[11].rate = rate.to_f32();
-        });
-        let off = press_off_balance(c, this);
-        if !FpuF32::ONE.lt(off) {
-            return Ok(0);
+        let s2 = curve_eval(c, curve_b, lean);
+        let mix_scale = gp_f(c, GP_MIX_SCALE);
+        let mix = (clock * mix_scale).min(FpuF32::ONE);
+        let high = gp_f(c, GP_LEAN_HIGH);
+        let lean = rider_lean(c, rider);
+        let from_a = s1 * (FpuF32::ONE - mix);
+        let from_b = s2 * mix;
+        if high.lt(lean) {
+            let singleton = gcall(c, SINGLETON_GET, [])?;
+            gcall(c, SINGLETON_NOTIFY, [singleton, rider])?;
         }
+        from_a + from_b
+    };
+    let rate = rate_scale * k;
 
-        // The wipeout: the info buffer the effect reads (position, direction, up, speed).
-        let velocity = lanes(read_rider(c, rider, |r| r.velocity));
-        let length = VuF32::sqrt(vdot(velocity, velocity));
-        let position = lanes(read_rider(c, rider, |r| r.position));
-        let up = rdq(c, UP_VECTOR);
-        let minus = VuF32(MINUS_ONE.0);
-        let down = [up[0] * minus, up[1] * minus, up[2] * minus, up[3] * minus];
-        let min_speed = gp_f(c, GP_MIN_SPEED);
+    with_rider(c, rider, |r| {
+        r.slewed[11].target = press.to_f32();
+        r.slewed[11].rate = rate.to_f32();
+    });
+    let off = press_off_balance(c, this);
+    if !FpuF32::ONE.lt(off) {
+        return Ok(0);
+    }
+
+    // The wipeout: the info buffer the effect reads (position, direction, up, speed).
+    let velocity = lanes(read_rider(c, rider, |r| r.velocity));
+    let length = VuF32::sqrt(vdot(velocity, velocity));
+    let position = lanes(read_rider(c, rider, |r| r.position));
+    let up = rdq(c, UP_VECTOR);
+    let minus = VuF32(MINUS_ONE.0);
+    let down = [up[0] * minus, up[1] * minus, up[2] * minus, up[3] * minus];
+    let min_speed = gp_f(c, GP_MIN_SPEED);
+    // The effect reads the buffer by address (its fifth argument): lent guest memory.
+    ssx3_game_base::scratch::lend(c, 0x60, |c, buf| -> R<u32> {
         wrq(c, buf, position);
         wrq(c, buf + 0x50, down);
         wr32(c, buf + 0x30, length.0);
@@ -387,113 +377,111 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
 /// turn when it is not zero, hold in state 0xa, else steer by the lean clamped to [-1, 1] and
 /// play the slide animation of the rider's state (4, 3 or the other) unless it already plays.
 pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
-    framed(c, 0x40, |c, _buf| {
-        let word = rd32(c, input);
-        let rider = vbase(c, this + RAIL_RIDER);
-        if gcall(c, RIDER_FN_116120, [rider, bit(word, 12), 0])? != 0 {
-            return Ok(());
-        }
-        if c.lend_at(&[this], |c| gcall(c, RAIL_FN_132770, [this, input]))? != 0 {
-            return Ok(());
-        }
-        let word = rd32(c, input);
-        if gcall(c, RIDER_FN_1162C8, [rider, bit(word, 14), bit(word, 13)])? != 0 {
-            return Ok(());
-        }
-        let word = rd32(c, input);
-        let id = (((word << 7) as i32) >> 24) as u32;
-        if c.lend_at(&[this], |c| gcall(c, RAIL_FN_132620, [this, id]))? != 0 {
-            return Ok(());
-        }
-        let word = rd32(c, input);
-        let scale = gp_f(c, GP_PAD_SCALE);
-        gcall(c, RIDER_FN_114130, [rider, bit(word, 16), bit(word, 15)])?;
-        let word = rd32(c, input);
-        c.f[12] = (FpuF32::from_i32(pad_field(word, 1)) * scale).0;
-        gcall(c, RIDER_FN_113F38, [rider])?;
-        c.f[13] = 0;
-        c.f[12] = 0;
-        gcall(c, RIDER_FN_113F88, [rider])?;
-        gcall(c, RIDER_FN_115B58, [rider])?;
-        gcall(c, RIDER_FN_115D48, [rider])?;
+    let word = rd32(c, input);
+    let rider = vbase(c, this + RAIL_RIDER);
+    if gcall(c, RIDER_FN_116120, [rider, bit(word, 12), 0])? != 0 {
+        return Ok(());
+    }
+    if c.lend_at(&[this], |c| gcall(c, RAIL_FN_132770, [this, input]))? != 0 {
+        return Ok(());
+    }
+    let word = rd32(c, input);
+    if gcall(c, RIDER_FN_1162C8, [rider, bit(word, 14), bit(word, 13)])? != 0 {
+        return Ok(());
+    }
+    let word = rd32(c, input);
+    let id = (((word << 7) as i32) >> 24) as u32;
+    if c.lend_at(&[this], |c| gcall(c, RAIL_FN_132620, [this, id]))? != 0 {
+        return Ok(());
+    }
+    let word = rd32(c, input);
+    let scale = gp_f(c, GP_PAD_SCALE);
+    gcall(c, RIDER_FN_114130, [rider, bit(word, 16), bit(word, 15)])?;
+    let word = rd32(c, input);
+    c.f[12] = (FpuF32::from_i32(pad_field(word, 1)) * scale).0;
+    gcall(c, RIDER_FN_113F38, [rider])?;
+    c.f[13] = 0;
+    c.f[12] = 0;
+    gcall(c, RIDER_FN_113F88, [rider])?;
+    gcall(c, RIDER_FN_115B58, [rider])?;
+    gcall(c, RIDER_FN_115D48, [rider])?;
+    let anim = read_rider(c, rider, |r| r.rider_anim);
+    let state = gcall(c, ANIM_GET_STATE, [anim, 2])?;
+    let zero = FpuF32::ZERO;
+    if state == STATE_BALANCE {
+        // The balance state: the step is done when the animation's flag says so.
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        let state = gcall(c, ANIM_GET_STATE, [anim, 2])?;
-        let zero = FpuF32::ZERO;
-        if state == STATE_BALANCE {
-            // The balance state: the step is done when the animation's flag says so.
-            let anim = read_rider(c, rider, |r| r.rider_anim);
-            let object = gcall(c, ANIM_GET_OBJECT, [anim, 2])?;
-            if gcall(c, FLAGS_TEST_BIT, [object.wrapping_add(0xb0), 0])? == 0 {
-                return Ok(());
-            }
-            let stick = rd32(c, input + 4);
-            c.f[12] = (FpuF32::from_i32(pad_field(stick, 20)) * scale).0;
-            if gcall(c, RIDER_FN_1161D0, [rider])? != 0 {
-                return Ok(());
-            }
-            let stick = rd32(c, input + 4);
-            let x = FpuF32::from_i32(pad_field(stick, 26)) * scale;
-            if x.eq_s(zero) {
-                return Ok(());
-            }
-            c.lend_at(&[this], |c| gcall(c, RAIL_TURN, [this, x.lt(zero) as u32]))?;
+        let object = gcall(c, ANIM_GET_OBJECT, [anim, 2])?;
+        if gcall(c, FLAGS_TEST_BIT, [object.wrapping_add(0xb0), 0])? == 0 {
             return Ok(());
         }
-
-        // Any other state: the stick, then the turn, the hold or the lean.
         let stick = rd32(c, input + 4);
         c.f[12] = (FpuF32::from_i32(pad_field(stick, 20)) * scale).0;
         if gcall(c, RIDER_FN_1161D0, [rider])? != 0 {
             return Ok(());
         }
         let stick = rd32(c, input + 4);
-        let y = FpuF32::from_i32(pad_field(stick, 20)) * scale;
         let x = FpuF32::from_i32(pad_field(stick, 26)) * scale;
-        let mut v = x;
-        if !y.eq_s(zero) && x.eq_s(zero) {
-            v = y;
-        }
-        if !v.eq_s(zero) {
-            let rate = gp_word(c, GP_RAIL_RATE_A);
-            set_steer(c, rider, 0, rate);
-            c.lend_at(&[this], |c| gcall(c, RAIL_TURN, [this, v.lt(zero) as u32]))?;
+        if x.eq_s(zero) {
             return Ok(());
         }
+        c.lend_at(&[this], |c| gcall(c, RAIL_TURN, [this, x.lt(zero) as u32]))?;
+        return Ok(());
+    }
+
+    // Any other state: the stick, then the turn, the hold or the lean.
+    let stick = rd32(c, input + 4);
+    c.f[12] = (FpuF32::from_i32(pad_field(stick, 20)) * scale).0;
+    if gcall(c, RIDER_FN_1161D0, [rider])? != 0 {
+        return Ok(());
+    }
+    let stick = rd32(c, input + 4);
+    let y = FpuF32::from_i32(pad_field(stick, 20)) * scale;
+    let x = FpuF32::from_i32(pad_field(stick, 26)) * scale;
+    let mut v = x;
+    if !y.eq_s(zero) && x.eq_s(zero) {
+        v = y;
+    }
+    if !v.eq_s(zero) {
+        let rate = gp_word(c, GP_RAIL_RATE_A);
+        set_steer(c, rider, 0, rate);
+        c.lend_at(&[this], |c| gcall(c, RAIL_TURN, [this, v.lt(zero) as u32]))?;
+        return Ok(());
+    }
+    let anim = read_rider(c, rider, |r| r.rider_anim);
+    if gcall(c, ANIM_GET_STATE, [anim, 2])? == STATE_HOLD {
+        let rate = gp_word(c, GP_RAIL_RATE_B);
+        set_steer(c, rider, 0, rate);
+        return Ok(());
+    }
+    let scale_lean = gp_f(c, GP_RAIL_LEAN_SCALE);
+    let info = read_rider(c, rider, |r| r.rider_handler);
+    let off_centre = read_railslide_motion(c, info + RAILSLIDE_MOTION, |m| {
+        FpuF32::from_f32(m.rail_off_center)
+    });
+    let lean = off_centre * scale_lean;
+    let mut steer = MINUS_ONE;
+    if MINUS_ONE.le(lean) {
+        steer = lean.min(FpuF32::ONE);
+    }
+    let rate = gp_word(c, GP_RAIL_RATE_C);
+    set_steer(c, rider, steer.0, rate);
+    let anim = read_rider(c, rider, |r| r.rider_anim);
+    let current = gcall(c, ANIM_GET_CURRENT, [anim, 2])?;
+    let slide = read_rider(c, rider, |r| r.railslide_mode) as u32;
+    let wanted = if slide == 4 {
+        ANIM_SLIDE_4
+    } else if slide == 3 {
+        ANIM_SLIDE_3
+    } else {
+        ANIM_SLIDE_OTHER
+    };
+    c.f[12] = MINUS_ONE.0;
+    if current != wanted {
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        if gcall(c, ANIM_GET_STATE, [anim, 2])? == STATE_HOLD {
-            let rate = gp_word(c, GP_RAIL_RATE_B);
-            set_steer(c, rider, 0, rate);
-            return Ok(());
-        }
-        let scale_lean = gp_f(c, GP_RAIL_LEAN_SCALE);
-        let info = read_rider(c, rider, |r| r.rider_handler);
-        let off_centre = read_railslide_motion(c, info + RAILSLIDE_MOTION, |m| {
-            FpuF32::from_f32(m.rail_off_center)
-        });
-        let lean = off_centre * scale_lean;
-        let mut steer = MINUS_ONE;
-        if MINUS_ONE.le(lean) {
-            steer = lean.min(FpuF32::ONE);
-        }
-        let rate = gp_word(c, GP_RAIL_RATE_C);
-        set_steer(c, rider, steer.0, rate);
-        let anim = read_rider(c, rider, |r| r.rider_anim);
-        let current = gcall(c, ANIM_GET_CURRENT, [anim, 2])?;
-        let slide = read_rider(c, rider, |r| r.railslide_mode) as u32;
-        let wanted = if slide == 4 {
-            ANIM_SLIDE_4
-        } else if slide == 3 {
-            ANIM_SLIDE_3
-        } else {
-            ANIM_SLIDE_OTHER
-        };
-        c.f[12] = MINUS_ONE.0;
-        if current != wanted {
-            let anim = read_rider(c, rider, |r| r.rider_anim);
-            gcall(c, ANIM_PLAY, [anim, wanted, 0])?;
-        }
-        Ok(())
-    })
+        gcall(c, ANIM_PLAY, [anim, wanted, 0])?;
+    }
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -650,11 +638,13 @@ mod tests {
         from_table(c, CNT_CUR, CUR)
     }
 
-    // `Rider_StartEffect(rider, id, 0, tag, &info)`: the info buffer address (relative to the
-    // stack top) and its words go to RAM, since the stack window is not compared.
+    // `Rider_StartEffect(rider, id, 0, tag, &info)`: whether the info buffer is stack memory
+    // (its offset differs: the old frame against the typed side's lent buffer) and its words go
+    // to RAM, since the stack window is not compared.
     fn start_effect(c: &mut Cpu) {
         let t0 = c.g[T0][0] as u32;
-        c.bus.write32(RECORD, t0.wrapping_sub(STACK_TOP));
+        let on_stack = t0 < STACK_TOP && t0 >= STACK_TOP - 0x400;
+        c.bus.write32(RECORD, on_stack as u32);
         for k in 0..24 {
             let v = c.bus.read32(t0.wrapping_add(4 * k));
             c.bus.write32(RECORD + 0x10 + 4 * k, v);

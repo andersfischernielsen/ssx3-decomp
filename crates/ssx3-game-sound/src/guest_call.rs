@@ -1,4 +1,4 @@
-//! Calls from typed code into guest functions, with whole registers and the original's stack.
+//! Calls from typed code into guest functions, with whole registers.
 
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
@@ -79,18 +79,4 @@ pub(crate) fn loop_head(c: &mut Cpu, head: u32) {
 pub(crate) fn return_to(c: &mut Cpu, ra: u64) {
     c.g[RA][0] = ra;
     c.pc = ra as u32;
-}
-
-/// Run `f` with `sp` lowered by the function's frame size. `sp` comes back when `f` returns; an
-/// unwind leaves it lowered.
-pub(crate) fn with_stack<T>(
-    c: &mut Cpu,
-    size: u32,
-    f: impl FnOnce(&mut Cpu) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[SP][0];
-    c.g[SP][0] = sx((stack as u32).wrapping_sub(size));
-    let r = f(c)?;
-    c.g[SP][0] = stack;
-    Ok(r)
 }

@@ -13,7 +13,7 @@
 //! `align_elem_position_value`) and format their texts with the owned `sprintf`
 //! (`sprintf_guest_format`); no stack out-vector is written by a register-level callee and read
 //! back. Only finished vectors and texts are lent, for one call each, to `HUD_DrawSprite` and
-//! the font draws (`with_stack`). Cycle charges and saved-register spills are absent. Calls into
+//! the font draws (`lend`). Cycle charges and saved-register spills are absent. Calls into
 //! code that is still register-level go through [`call`] by address with every argument register
 //! the old body set up that the callee takes (a0..a3, then t0..t3); the lanes past the last
 //! argument are left to the dropped-argument audit.
@@ -26,12 +26,13 @@ use crate::hud_elements::{
 };
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::{Hud1P, HudRiderInfo, read_hud, with_hud};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::TextureElement;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -108,19 +109,6 @@ pub fn call(c: &mut Cpu, target: u32, args: &[u64]) -> Res<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-pub fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> Res<T>) -> Res<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// A gcc 2.9x virtual call on `object` whose vtable pointer is at `object + vtable_field`: the
@@ -497,7 +485,7 @@ fn draw_sprite(
     scale: Pair,
     colour: [FpuF32; 4],
 ) -> Res<u64> {
-    fn lend(c: &mut Cpu, base: u64, slot: u32, pair: Pair) -> u64 {
+    fn place(c: &mut Cpu, base: u64, slot: u32, pair: Pair) -> u64 {
         match pair {
             Pair::Value(v) => {
                 wrf(c, base, slot, v[0]);
@@ -507,11 +495,11 @@ fn draw_sprite(
             Pair::Guest(pointer) => pointer,
         }
     }
-    with_stack(c, 0x40, |c, buffer| {
+    lend(c, 0x40, |c, buffer| {
         let base = sx(buffer);
-        let pos = lend(c, base, 0, pos);
-        let size = lend(c, base, 8, size);
-        let scale = lend(c, base, 0x10, scale);
+        let pos = place(c, base, 0, pos);
+        let size = place(c, base, 8, size);
+        let scale = place(c, base, 0x10, scale);
         for (i, v) in colour.into_iter().enumerate() {
             wrf(c, base, 0x20 + 4 * i as u32, v);
         }
@@ -525,7 +513,7 @@ fn draw_sprite(
 
 /// A text the typed code formatted, lent to one draw call as a NUL-terminated guest string.
 fn lend_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T>) -> Res<T> {
-    with_stack(c, (text.len() as u32 + 16) & !15, |c, buffer| {
+    lend(c, text.len() as u32 + 1, |c, buffer| {
         for (i, &byte) in text.iter().enumerate() {
             c.bus.write8(buffer + i as u32, byte);
         }

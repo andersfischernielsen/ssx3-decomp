@@ -12,17 +12,17 @@
 //! bodies': the float arguments the old bodies leave in `f12` are set where they set them (and
 //! left alone elsewhere), `t0` is set where a callee takes it. The buffers the callees of
 //! `Rider_StartWipeout` fill (the sampled pose, the part transform, the sine/cosine pair, the
-//! rotated axis and the root transform) live in a scratch frame of the old frame's size (0x1e0)
-//! below `sp`, at the old offsets.
+//! rotated axis and the root transform) are lent guest memory (`scratch::lend`); the spin quad
+//! and the scaled pose quad are Rust values.
 //!
 //! Floats: FPU arithmetic through [`FpuF32`] in the old operation order; the VU0 macro code of
 //! `Rider_StartWipeout` (the vector rotations by a quaternion and the quaternion products that
 //! carry the rider's pose into the fallen model's) through [`VuF32`] lane by lane, in the old
 //! instruction order (`vcross`, `vrotate`, `vqmul` below).
 //!
-//! Not reproduced on purpose: cycle charges, event delivery, stack frames and register saves (a
-//! frame only where a callee fills a buffer), the dead stores of `Rider_StartWipeout` into its
-//! frame that no callee reads, VU0 register / accumulator / `Q` leftovers, FCC leftovers, `f0`
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames and register saves (lent
+//! memory only where a callee reads or fills a buffer), the stores of `Rider_StartWipeout` into
+//! its frame that no callee reads, VU0 register / accumulator / `Q` leftovers, FCC leftovers, `f0`
 //! and the other scratch float registers, and the stale argument registers of calls whose callee
 //! does not take them. Every callee's `v0` is taken as its low 32 bits. No tick-rate conversion
 //! applies: the `5.0` of the wipeout's animation speed scales an impact speed, the `60.0` of the
@@ -39,6 +39,7 @@ use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{GameModule, read_metrix, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -190,25 +191,21 @@ const SLOT_INDEX: u32 = 7;
 const SLOT_ATTACKING: u32 = 8;
 const SLOT_SPEED: u32 = 17;
 
-/// The scratch frame of `Rider_StartWipeout` (the old frame's size) and its buffers.
-const WIPEOUT_FRAME: u32 = 0x1e0;
+/// The lent buffers of `Rider_StartWipeout`: the axis the rider rotates around (a quad), the
+/// sampled pose (0x50 bytes), the part transform (position and quaternion), the root transform
+/// (five quads) and the sine/cosine pair.
+const WIPEOUT_BYTES: u32 = 0xe0;
 const F_AXIS: u32 = 0x0;
 const F_POSE: u32 = 0x10;
 const F_PART: u32 = 0x60;
 const F_PART_QUAT: u32 = 0x70;
-const F_SCALED: u32 = 0x80;
-const F_TRANSFORM: u32 = 0xc0;
-const F_SIN_COS_3: u32 = 0x150;
-const F_SIN_COS_4: u32 = 0x158;
+const F_TRANSFORM: u32 = 0x80;
+const F_SIN_COS: u32 = 0xd0;
 
 // --- Helpers. ------------------------------------------------------------------------------------
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
@@ -292,17 +289,6 @@ fn vqmul(a: V4, b: V4) -> V4 {
     let acc = VuF32::msub(acc, VuF32::ONE, p[1]);
     out[3] = VuF32::msub(acc, VuF32::ONE, p[2]);
     out
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- Rider_ReportRiderHit0. ----------------------------------------------------------------------
@@ -499,8 +485,8 @@ pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<Fpu
 /// The fall's spin: for the sub-states 3 and 4 the rider's axis is rotated by an angle (`.lit4`
 /// `gp - angle_off`), the animation controller's roots are rotated, its origin quad is set and its
 /// spin quad becomes `(sin * g0, sin * g1, sin * g2, cos)` from the three floats at
-/// `D_004FF160` (`Math_SinCos` of `-0.0`, writing the pair at `frame + out`).
-fn wipeout_spin(c: &mut Cpu, rider: u32, s: u32, angle_off: u32, out: u32) -> R<()> {
+/// `D_004FF160` (`Math_SinCos` of `-0.0`, writing the pair into the lent memory at `s`).
+fn wipeout_spin(c: &mut Cpu, rider: u32, s: u32, angle_off: u32) -> R<()> {
     let axis = lanes(read_rider(c, rider, |r| r.matrix[2]));
     wrq(c, s + F_AXIS, axis);
     let angle = lit(c, angle_off);
@@ -515,18 +501,14 @@ fn wipeout_spin(c: &mut Cpu, rider: u32, s: u32, angle_off: u32, out: u32) -> R<
     c.f[12] = FpuF32::ZERO.0 ^ 0x8000_0000;
     let origin = quad_floats(origin);
     with_anim(c, ctl, |a| a.orientation_offset[0] = origin);
-    gcall(c, SIN_COS, [s + out, s + out + 4])?;
-    let sin = rdf(c, s + out);
-    let cos = rd32(c, s + out + 4);
+    let sin_cos = s + F_SIN_COS;
+    gcall(c, SIN_COS, [sin_cos, sin_cos + 4])?;
+    let sin = rdf(c, sin_cos);
+    let cos = rd32(c, sin_cos + 4);
     let g0 = rdf(c, ORIGIN_SCALE);
     let g1 = rdf(c, ORIGIN_SCALE + 4);
     let g2 = rdf(c, ORIGIN_SCALE + 8);
-    wr32(c, s + 0xc, cos);
-    wr32(c, s + 8, (sin * g2).0);
-    wr32(c, s, (sin * g0).0);
-    wr32(c, s + 4, (sin * g1).0);
-    let spin = c.bus.read128(s);
-    let spin = quad_floats(spin);
+    let spin = [(sin * g0).0, (sin * g1).0, (sin * g2).0, cos].map(f32::from_bits);
     with_anim(c, ctl, |a| a.orientation_offset[1] = spin);
     Ok(())
 }
@@ -553,7 +535,7 @@ pub fn rider_start_wipeout(
     word: u32,
     hit: u32,
 ) -> R<()> {
-    framed(c, WIPEOUT_FRAME, |c, s| {
+    lend(c, WIPEOUT_BYTES, |c, s| {
         // The animation speed from the impact speed.
         let speed = rdf(c, hit + HIT_SPEED);
         c.f[12] = (speed * FpuF32::from_f32(5.0)).0;
@@ -585,8 +567,8 @@ pub fn rider_start_wipeout(
 
         // Sub-states 3 and 4 spin the animation roots.
         match read_rider(c, rider, |r| r.railslide_mode) {
-            3 => wipeout_spin(c, rider, s, 0x7cb8, F_SIN_COS_3)?,
-            4 => wipeout_spin(c, rider, s, 0x7cb4, F_SIN_COS_4)?,
+            3 => wipeout_spin(c, rider, s, 0x7cb8)?,
+            4 => wipeout_spin(c, rider, s, 0x7cb4)?,
             _ => {}
         }
 
@@ -638,7 +620,6 @@ pub fn rider_start_wipeout(
             VuF32((p2 * m2).0),
             VuF32((p3 * m3).0),
         ];
-        wrq(c, s + F_SCALED, scaled);
         let part_quat = rdq(c, s + F_PART_QUAT);
         let neg = |v: VuF32| VuF32((-FpuF32(v.0)).0);
         let conj: V4 = [

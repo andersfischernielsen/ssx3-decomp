@@ -3,9 +3,11 @@
 //!
 //! The element fields (`+0` texture id, `+0xc` top v, `+0x10` left u, `+0x14` right u,
 //! `+0x18` bottom v), the graphics manager chain (`gp-0x854` -> `+0xe84` draw state, whose
-//! texture id at `+0x10` is written as a halfword), the 2D context (`gp-0x844`) and the stack
-//! buffers handed to the legacy renderer calls stay in guest RAM at their real layouts, reached
-//! through the named offsets below. `Render2D_DrawQuad*Xform` calls pass the rect, uv and matrix
+//! texture id at `+0x10` is written as a halfword) and the 2D context (`gp-0x844`) stay in guest
+//! RAM at their real layouts, reached through the named offsets below. The buffers handed to the
+//! legacy renderer calls (vertices, rects, uv rects, matrix copies) are lent guest memory
+//! ([`ssx3_game_base::scratch::lend`]); the colour copies and the tiled draw's rect copy are Rust
+//! values. `Render2D_DrawQuad*Xform` calls pass the rect, uv and matrix
 //! pointers to the legacy draw functions by address with whole 64-bit call lanes; the draw
 //! functions are reached through their override slots, so the boundary fixtures' gated fakes
 //! see both sides.
@@ -27,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -81,26 +84,22 @@ const ALPHA_SCALE: u32 = 0x4300_0000; // 128.0f
 const RGB_SCALE: u32 = 0x437f_0000; // 255.0f
 const ONE_BITS: u32 = 0x3f80_0000; // 1.0f
 
-/// Stack frame sizes and buffer offsets of the old bodies.
-const FRAME_TILED: u32 = 0x240;
-const FRAME_WIPE: u32 = 0xf0;
-const FRAME_SPRITE: u32 = 0x120;
+/// The lent buffers: their sizes and the offsets of what the draw calls read.
+const LENT_TILED: u32 = 0x110;
+const LENT_WIPE: u32 = 0xd0;
+const LENT_SPRITE: u32 = 0x100;
 
-const TILED_RECT: u32 = 0x00;
-const TILED_MATRIX: u32 = 0x10;
-const TILED_COLOUR: u32 = 0x40;
-const TILED_VERTS: u32 = 0x50;
-const TILED_DST: u32 = 0x110;
-const TILED_UV: u32 = 0x120;
+const TILED_MATRIX: u32 = 0x00;
+const TILED_VERTS: u32 = 0x30;
+const TILED_DST: u32 = 0xf0;
+const TILED_UV: u32 = 0x100;
 
 const WIPE_RECT: u32 = 0x00;
-const WIPE_COLOUR: u32 = 0x10;
-const WIPE_VERTS: u32 = 0x20;
+const WIPE_VERTS: u32 = 0x10;
 
 const SPRITE_RECT: u32 = 0x00;
 const SPRITE_MATRIX: u32 = 0x10;
-const SPRITE_COLOUR: u32 = 0x40;
-const SPRITE_VERTS: u32 = 0x50;
+const SPRITE_VERTS: u32 = 0x40;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -114,19 +113,6 @@ fn write_fpu(c: &mut Cpu, addr: u32, v: FpuF32) {
     c.bus.write32(addr, v.0);
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -135,6 +121,18 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+/// `ldl`/`ldr` x2: read 16 unaligned bytes as four words.
+fn read16(c: &mut Cpu, src: u32) -> [FpuF32; 4] {
+    let lo = Addr(src).read_u64_unaligned(c);
+    let hi = Addr(src.wrapping_add(8)).read_u64_unaligned(c);
+    [
+        FpuF32(lo as u32),
+        FpuF32((lo >> 32) as u32),
+        FpuF32(hi as u32),
+        FpuF32((hi >> 32) as u32),
+    ]
 }
 
 /// `ldl`/`ldr` x2 + `sdl`/`sdr` x2: copy 16 unaligned bytes (both reads before both writes).
@@ -191,24 +189,21 @@ fn put_uv(c: &mut Cpu, at: u32, u: FpuF32, v: FpuF32, du: FpuF32, dv: FpuF32) {
     write_fpu(c, at.wrapping_add(RECT_H), dv);
 }
 
-/// Fill the four quad vertices' colour fields and `q = 1.0` from the colour copy at `colour`
-/// (in the old loop's order: alpha, red, green, `q`, blue for each vertex).
-fn build_vertex_colours(c: &mut Cpu, verts: u32, colour: u32) {
+/// Fill the four quad vertices' colour fields and `q = 1.0` from the colour `{a, r, g, b}` (in
+/// the old loop's order: alpha, red, green, `q`, blue for each vertex).
+fn build_vertex_colours(c: &mut Cpu, verts: u32, colour: [FpuF32; 4]) {
     let alpha_scale = FpuF32(ALPHA_SCALE);
     let rgb_scale = FpuF32(RGB_SCALE);
+    let a = (colour[0] * alpha_scale).to_i32() as u32;
+    let r = (colour[1] * rgb_scale).to_i32() as u32;
+    let g = (colour[2] * rgb_scale).to_i32() as u32;
+    let b = (colour[3] * rgb_scale).to_i32() as u32;
     for i in 0..4u32 {
         let v = verts.wrapping_add(i * VERT_STRIDE);
-        let a = (read_fpu(c, colour) * alpha_scale).to_i32() as u32;
         c.bus.write32(v.wrapping_add(VERT_A), a);
-        let r = read_fpu(c, colour.wrapping_add(4));
-        let r = (r * rgb_scale).to_i32() as u32;
         c.bus.write32(v.wrapping_add(VERT_R), r);
-        let g = read_fpu(c, colour.wrapping_add(8));
-        let g = (g * rgb_scale).to_i32() as u32;
         c.bus.write32(v.wrapping_add(VERT_G), g);
         c.bus.write32(v.wrapping_add(VERT_Q), ONE_BITS);
-        let b = read_fpu(c, colour.wrapping_add(12));
-        let b = (b * rgb_scale).to_i32() as u32;
         c.bus.write32(v.wrapping_add(VERT_B), b);
     }
 }
@@ -299,16 +294,11 @@ pub fn render2d_draw_tiled_sprite_xform(
     let dst_src = dest as u32;
     let xf_src = transform as u32;
     let col_src = colour as u32;
-    with_stack(c, FRAME_TILED, |c, frame| {
-        copy_unaligned16(c, dst_src, frame.wrapping_add(TILED_RECT));
+    let [x0, y0, rect_w, rect_h] = read16(c, dst_src);
+    lend(c, LENT_TILED, |c, frame| {
         copy_matrix(c, xf_src, frame.wrapping_add(TILED_MATRIX));
-        copy_unaligned16(c, col_src, frame.wrapping_add(TILED_COLOUR));
+        let colour = read16(c, col_src);
         write_texid(c, elem);
-        let rect_at = frame.wrapping_add(TILED_RECT);
-        let x0 = read_fpu(c, rect_at.wrapping_add(RECT_X));
-        let y0 = read_fpu(c, rect_at.wrapping_add(RECT_Y));
-        let rect_w = read_fpu(c, rect_at.wrapping_add(RECT_W));
-        let rect_h = read_fpu(c, rect_at.wrapping_add(RECT_H));
         let mut top_v = read_fpu(c, elem.wrapping_add(ELEM_TOP));
         let mut bottom_v = read_fpu(c, elem.wrapping_add(ELEM_BOTTOM));
         let mut left_u = read_fpu(c, elem.wrapping_add(ELEM_LEFT));
@@ -334,11 +324,10 @@ pub fn render2d_draw_tiled_sprite_xform(
         let float_nx = FpuF32::from_i32(nx);
         let float_ny = FpuF32::from_i32(ny);
         let verts = frame.wrapping_add(TILED_VERTS);
-        let colour_at = frame.wrapping_add(TILED_COLOUR);
         let dst_at = frame.wrapping_add(TILED_DST);
         let uv_at = frame.wrapping_add(TILED_UV);
         let matrix_at = frame.wrapping_add(TILED_MATRIX);
-        build_vertex_colours(c, verts, colour_at);
+        build_vertex_colours(c, verts, colour);
         let rot = flags & 4 != 0;
         let mut y = y0;
         let mut j: i64 = 0;
@@ -481,10 +470,10 @@ pub fn render2d_draw_wipe_quad(
     let rect_src = rect as u32;
     let col_src = colour as u32;
     let rot = flags & 4 != 0;
-    with_stack(c, FRAME_WIPE, |c, frame| {
+    lend(c, LENT_WIPE, |c, frame| {
         copy_unaligned16(c, rect_src, frame.wrapping_add(WIPE_RECT));
         let k = FpuF32::ONE - fill;
-        copy_unaligned16(c, col_src, frame.wrapping_add(WIPE_COLOUR));
+        let colour = read16(c, col_src);
         let one_minus_k = FpuF32::ONE - k;
         write_texid(c, elem);
         let rect_at = frame.wrapping_add(WIPE_RECT);
@@ -503,12 +492,11 @@ pub fn render2d_draw_wipe_quad(
         let top = top0 + k_dv;
         write_fpu(c, rect_at.wrapping_add(RECT_Y), y_new);
         let verts = frame.wrapping_add(WIPE_VERTS);
-        let colour_at = frame.wrapping_add(WIPE_COLOUR);
-        build_vertex_colours(c, verts, colour_at);
+        build_vertex_colours(c, verts, colour);
         put_quad_uv(c, verts, left, right, top, bottom);
         c.f[12] = k_dv.0;
         let target = if rot { DRAW_QUAD_ROT90 } else { DRAW_QUAD };
-        call_quad(c, target, verts, frame)?;
+        call_quad(c, target, verts, rect_at)?;
         Ok(())
     })
 }
@@ -531,10 +519,10 @@ pub fn render2d_draw_sprite_xform(
     let rect_src = rect as u32;
     let xf_src = transform as u32;
     let col_src = colour as u32;
-    with_stack(c, FRAME_SPRITE, |c, frame| {
+    lend(c, LENT_SPRITE, |c, frame| {
         copy_unaligned16(c, rect_src, frame.wrapping_add(SPRITE_RECT));
         copy_matrix(c, xf_src, frame.wrapping_add(SPRITE_MATRIX));
-        copy_unaligned16(c, col_src, frame.wrapping_add(SPRITE_COLOUR));
+        let colour = read16(c, col_src);
         write_texid(c, elem);
         let mut top_v = read_fpu(c, elem.wrapping_add(ELEM_TOP));
         let mut bottom_v = read_fpu(c, elem.wrapping_add(ELEM_BOTTOM));
@@ -549,8 +537,7 @@ pub fn render2d_draw_sprite_xform(
             bottom_v = read_fpu(c, elem.wrapping_add(ELEM_TOP));
         }
         let verts = frame.wrapping_add(SPRITE_VERTS);
-        let colour_at = frame.wrapping_add(SPRITE_COLOUR);
-        build_vertex_colours(c, verts, colour_at);
+        build_vertex_colours(c, verts, colour);
         put_quad_uv(c, verts, left_u, right_u, top_v, bottom_v);
         let rot = flags & 4 != 0;
         let target = if rot {

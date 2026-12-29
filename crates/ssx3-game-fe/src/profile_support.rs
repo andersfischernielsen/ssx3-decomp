@@ -2,9 +2,10 @@
 
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 const BE_INSTANCE_GP: u32 = 0x1f04;
 const BE_INITIALIZED_GP: u32 = 0x1f00;
@@ -425,15 +426,13 @@ adapter!(
 
 fn get_name_adapter(c: &mut Cpu) {
     let return_address = c.g[RA][0];
-    let stack = c.g[SP][0];
     let slot = c.g[A1][0] as u32;
     // Exactly the old 0xd0-byte external unsigned-short buffer, without its
     // saved-register area. UStr_Sprintf produces it; UStr_ToAscii consumes it.
-    let buffer = (stack as u32).wrapping_sub(NAME_ABI_BYTES);
-    c.g[SP][0] = sx(buffer);
-    let result = be_new_player_int_get_name(c, slot, buffer);
+    let result = lend(c, NAME_ABI_BYTES, |c, buffer| {
+        be_new_player_int_get_name(c, slot, buffer)
+    });
     if let Ok(name) = result {
-        c.g[SP][0] = stack;
         finish(c, return_address, Some(sx(name)));
     }
 }

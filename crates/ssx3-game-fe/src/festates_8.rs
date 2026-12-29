@@ -21,12 +21,13 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_core::speakers::{Surround, store as store_surround, surround};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::{view_camera, view_count};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_checked, ustr_sprintf_guest_format};
 use ssx3_game_util::locale::host_text;
@@ -164,20 +165,6 @@ fn find_widget(c: &mut Cpu, this: u64, name: u32) -> R<u64> {
 fn set_text_id(c: &mut Cpu, widget: u64, name: u32) -> R<u64> {
     let hash = call(c, STR_HASH, &[sx(name)])?;
     call(c, UI_TEXT_SET_TEXT_ID, &[widget, hash])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer, for a callee that is handed a
-/// pointer to a value the typed body built (read by that callee only), and restores the stack
-/// pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 macro_rules! flow_adapter {
@@ -882,7 +869,7 @@ pub fn toys_get_icon_id(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
         }
         *character = byte;
     }
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         for (i, &byte) in text.iter().enumerate() {
             c.sb(buffer + i as u32, u64::from(byte));
         }
@@ -1833,7 +1820,7 @@ fn in_game_error_highlight(c: &mut Cpu, this: u64, highlighted: u64, names: [u32
     } else {
         [one, 0, 0, 0]
     };
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         for (i, &word) in colour.iter().enumerate() {
             c.sw(buffer + 4 * i as u32, word);
         }
@@ -2111,7 +2098,7 @@ fn wide_format(c: &mut Cpu, format: &[u16], args: &[WArg]) -> Vec<u16> {
 
 /// Lends `units` (NUL-terminated) in scratch below the stack pointer to one register-level callee.
 fn lend_wide<T>(c: &mut Cpu, units: &[u16], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    with_stack(c, (units.len() as u32 + 1) * 2 + 16, |c, buffer| {
+    lend(c, (units.len() as u32 + 1) * 2, |c, buffer| {
         for (i, unit) in units.iter().enumerate() {
             c.sh(buffer + 2 * i as u32, u64::from(*unit));
         }
@@ -2713,7 +2700,7 @@ pub fn save_replay_v26(c: &mut Cpu, this: u64) -> R<()> {
         let card = rd(c, manager, MC_CARD_OBJECT);
         // The card object fills the status text through its virtual slot (a real boundary): the
         // lent buffer is the old frame's.
-        with_stack(c, SRV_TEXT_BYTES, |c, buffer| {
+        lend(c, SRV_TEXT_BYTES, |c, buffer| {
             vcall(c, card, 0, CARD_STATUS_TEXT, &[sx(buffer), card])?;
             call_keep(c, UI_TEXT_SET_WIDE, &[card_text, sx(buffer)])
         })?;

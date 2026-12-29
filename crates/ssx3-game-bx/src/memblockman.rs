@@ -11,18 +11,17 @@
 //! calls included), so the call logs match the generated bodies'; the answer is kept whole 64
 //! bits where the old body passes a callee's `v0` through.
 //!
-//! The old frames of `ssx_BuildModulePath` (directory buffer), `ssx_LoadIopModule` (path),
+//! The callee-written buffers of `ssx_BuildModulePath` (directory), `ssx_LoadIopModule` (path),
 //! `ssx_CdTrayCallback` (tray out-words), `ssx_UnloadIopModule` (stop scratch) and
-//! `ssx_IopReboot` (path) held callee-written scratch/out buffers; they are reproduced at the
-//! old frame size in `framed`. The two retry
+//! `ssx_IopReboot` (path) are lent to the calls that fill and read them (`scratch::lend`, at the
+//! C++ sizes); the tray word that is read is read back once, right after its call. The two retry
 //! loops of `ssx_LoadIopModule` and `ssx_IopReboot` let a scanline pass per round and deliver
 //! due events (`wait_round`), halting after about a second of rounds.
 //!
 //! Floats: `VU0_SetSignedUnitVector` only moves raw float bits (`lwc1`/`swc1`/`neg` sign
 //! flip) and performs the VU0 multiply on the model (`lhs * rhs`, VF1/VF2 restored) so the VU0
 //! MAC flags are the same; no FPU arithmetic is used. Not reproduced on purpose: cycle charges,
-//! stack frames and saved registers of the old bodies (apart from the scratch frames above),
-//! stale argument registers for callees that do not read them (`a1` of the FPU-saved handler
+//! stack frames and saved registers of the old bodies, stale argument registers for callees that do not read them (`a1` of the FPU-saved handler
 //! call, `a1`/`a2` of `cExecutionMan_halt`'s slot handler), the `t0`/`t1` leftovers of
 //! `VU0_SaveContext`, and event back-edge delivery in native code other than `wait_round`.
 //! Kernel services: none directly; `sceCdTrayReq`, `sceSifLoadModule`/`RebootIop`/`SyncIop`
@@ -35,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, X};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -171,20 +171,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the old frame's offsets); `sp` is restored on normal return and left
-/// lowered on an unwind, as the old prologue/epilogue pair did.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// `(ptr - base) < size` as the pool range checks do (sign-extended diffs stay negative).
@@ -487,31 +473,32 @@ fn a_ps2_exec_man_vblank_end_intc(c: &mut Cpu) {
 /// non-zero count marks the tray as opened), clear the re-mount bits and mount the disc.
 /// Returns 0.
 pub fn ssx_cd_tray_callback(c: &mut Cpu) -> R<u32> {
-    framed(c, 0x40, |c, buf| {
-        let status = c.lw(CD_STATUS) as u32;
-        let pending = gp_add(c, GP_TRAY_PENDING);
-        if c.lw(pending) != 0 {
-            c.sw(pending, 0);
-            c.sw(buf, 0);
-            call_full(c, SCE_CD_TRAY_REQ, [2, sx(buf) as u64, 0, 0, 0, 0, 0, 0])?;
+    let status = c.lw(CD_STATUS) as u32;
+    let pending = gp_add(c, GP_TRAY_PENDING);
+    if c.lw(pending) != 0 {
+        c.sw(pending, 0);
+        // `int trayStatus`, lent to `sceCdTrayReq`; nobody reads it.
+        lend(c, 0x10, |c, tray| {
+            c.sw(tray, 0);
+            call_full(c, SCE_CD_TRAY_REQ, [2, sx(tray) as u64, 0, 0, 0, 0, 0, 0])
+        })?;
+    }
+    if status & CD_REMOUNT_BITS == CD_REMOUNT_BITS {
+        // `int trayChanged`, lent to `sceCdTrayReq` and read back right after.
+        let changed = lend(c, 0x10, |c, tray| {
+            c.sw(tray, 0);
+            call_full(c, SCE_CD_TRAY_REQ, [2, sx(tray) as u64, 0, 0, 0, 0, 0, 0])?;
+            Ok(c.lw(tray))
+        })?;
+        if changed != 0 {
+            let opened = gp_add(c, GP_TRAY_OPENED);
+            c.sw(opened, 1);
         }
-        if status & CD_REMOUNT_BITS == CD_REMOUNT_BITS {
-            c.sw(buf.wrapping_add(4), 0);
-            call_full(
-                c,
-                SCE_CD_TRAY_REQ,
-                [2, sx(buf | 4) as u64, 0, 0, 0, 0, 0, 0],
-            )?;
-            if c.lw(buf.wrapping_add(4)) != 0 {
-                let opened = gp_add(c, GP_TRAY_OPENED);
-                c.sw(opened, 1);
-            }
-            let current = c.lw(CD_STATUS) as u32;
-            c.sw(CD_STATUS, (current & !CD_REMOUNT_BITS) as u64);
-            call_full(c, CDVD_RECOVER_READ, [0; 8])?;
-        }
-        Ok(0)
-    })
+        let current = c.lw(CD_STATUS) as u32;
+        c.sw(CD_STATUS, (current & !CD_REMOUNT_BITS) as u64);
+        call_full(c, CDVD_RECOVER_READ, [0; 8])?;
+    }
+    Ok(0)
 }
 
 fn a_ssx_cd_tray_callback(c: &mut Cpu) {
@@ -621,7 +608,8 @@ fn a_ssx_get_modules_dir(c: &mut Cpu) {
 /// that already has a device (contains `:`) is copied as is, otherwise it is
 /// `modules dir + name + suffix` (`sprintf(out, fmt, dir, name, suffix)`).
 pub fn ssx_build_module_path(c: &mut Cpu, self_: u32, out: u32, name: u32) -> R<()> {
-    framed(c, 0x140, |c, dir| {
+    // `char dir[256]`, lent to `ssx_GetModulesDir` (fills it) and `sprintf` (reads it).
+    lend(c, 0x100, |c, dir| {
         let found = call_full(c, STRCHR, [sx(name) as u64, 0x3a, 0, 0, 0, 0, 0, 0])?;
         if found != 0 {
             call_full(
@@ -674,7 +662,8 @@ pub fn ssx_load_iop_module(
     args_a3: u64,
     arg_t0: u64,
 ) -> R<u64> {
-    framed(c, 0x150, |c, path| {
+    // `char path[256]`, lent to `ssx_BuildModulePath` (fills it) and `sceSifLoadModule`.
+    lend(c, 0x100, |c, path| {
         call_full(
             c,
             SSX_BUILD_MODULE_PATH,
@@ -899,7 +888,8 @@ fn a_ssx_iop_init(c: &mut Cpu) {
 /// (`sceSifStopModule`, with a2 = 0 and a3 = the frame's scratch word), then unloads it
 /// (`sceSifUnloadModule` with `self`).
 pub fn ssx_unload_iop_module(c: &mut Cpu, fd: u32) -> R<()> {
-    framed(c, 0x30, |c, buf| {
+    // `char scratch[16]`, lent to `sceSifStopModule` (its result word).
+    lend(c, 0x10, |c, buf| {
         call_full(
             c,
             SCE_SIF_STOP_MODULE,
@@ -941,7 +931,8 @@ fn a_ssx_exit_msif_rpc(c: &mut Cpu) {
 /// then reboots the IOP. The reboot is retried while it answers 0; after a non-zero answer the
 /// IOP is synced (retried while 0), and the RPC is re-initialised.
 pub fn ssx_iop_reboot(c: &mut Cpu, self_: u32) -> R<()> {
-    framed(c, 0x120, |c, path| {
+    // `char path[256]`, lent to `ssx_BuildModulePath` (fills it) and `sceSifRebootIop`.
+    lend(c, 0x100, |c, path| {
         call_full(c, FUNC_00426408, [0; 8])?;
         call_full(c, SCE_CD_INIT, [0; 8])?;
         call_full(c, SCE_CD_MMODE, [2, 0, 0, 0, 0, 0, 0, 0])?;
