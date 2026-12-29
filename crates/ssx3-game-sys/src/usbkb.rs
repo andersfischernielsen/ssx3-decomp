@@ -1513,7 +1513,6 @@ mod tests {
     fn init_machine(late: u32, info: u32, count: u32) -> Box<Cpu> {
         let mut c = crate::difftest::fresh();
         hook_fakes();
-        c.pc = 0x0040_c028;
         c.bus.write32(0x0045_5180, 1);
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(BIND_RESULT, 0);
