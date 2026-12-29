@@ -594,7 +594,12 @@ mod tests {
             c.pc = 0xdead_0000;
             return;
         }
-        ssx3_ee::s11::f_00354c08__generated(c);
+        // The callee's port (the slot `arm` found), so that a replay runs it too.
+        fall_back(
+            c,
+            prev_cell(fake_process_list_add),
+            ssx3_ee::s11::f_00354c08__generated,
+        );
     }
 
     fn arm(c: &mut Cpu) {

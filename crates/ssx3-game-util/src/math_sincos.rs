@@ -384,9 +384,11 @@ mod tests {
     }
 
     /// The compatibility registers (`f0`, `f1`, `v1`, `v0`, FCC, `pc`) the old body leaves and
-    /// the adapter reproduces; `v0` is the dispatch residue, not a return value.
+    /// the adapter reproduces; `v0` is the dispatch residue, not a return value. Without the
+    /// oracle the adapter's registers are the seed's outcome.
     #[test]
     fn sin_cos_compat_registers() {
+        use crate::difftest::vectors::{self, Digest};
         let regs = |c: &Cpu| {
             (
                 c.f[0],
@@ -398,13 +400,22 @@ mod tests {
             )
         };
         for seed in 0..seed_count(SEEDS) {
-            let mut old = fresh();
             let mut typed = fresh();
-            setup(&mut old, seed);
             setup(&mut typed, seed);
-            ssx3_ee::s10::f_0031be50__generated(&mut old);
             a_sin_cos(&mut typed);
-            assert_eq!(regs(&*old), regs(&*typed), "seed {seed}");
+            let got = regs(&*typed);
+            if !vectors::replay() {
+                let mut old = fresh();
+                setup(&mut old, seed);
+                ssx3_ee::s10::f_0031be50__generated(&mut old);
+                assert_eq!(regs(&*old), got, "seed {seed}");
+            }
+            let (f0, f1, v1, v0, fcc, pc) = got;
+            let mut d = Digest::default();
+            for v in [f0 as u64, f1 as u64, v1, v0, fcc as u64, pc as u64] {
+                d.u64(v);
+            }
+            vectors::check_outcome(seed, &d);
         }
     }
 

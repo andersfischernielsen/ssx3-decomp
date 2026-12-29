@@ -568,7 +568,7 @@ mod tests {
                     }
                     // Inverse reaches Det2 indirectly via the 4x4 helpers.
                     if $target == DET2 && c.bus.read32(ENTRY) != 0x31b098 {
-                        return s10::$gen(c);
+                        return fall_back(c, prev_cell($name), s10::$gen);
                     }
                     let n = before_call(c, $target);
                     let seed = c.bus.read32(SEED);
@@ -582,7 +582,8 @@ mod tests {
                         c.pc = RETURN;
                         return;
                     }
-                    s10::$gen(c);
+                    // The callee's port (the slot `arm` found), so that a replay runs it too.
+                    fall_back(c, prev_cell($name), s10::$gen);
                     if keep {
                         c.g[V0] = saved;
                     } else if $target == DETERMINANT || ($target == DET2 && n == 2) {
