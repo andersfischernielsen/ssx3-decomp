@@ -2,24 +2,23 @@
 //! archives with its events and banks (`SpeechInstance_LoadSpeechInf`, `SpeechInstance_LoadEvents`).
 //!
 //! The parser and the texts it gives are Rust values. A path or a name is lent to the function that
-//! takes it on the stack, where the game has it, and cut to the game's buffer. When a key has no
-//! value, the game uses the one before it, and so does this; before the first one it uses what its
-//! stack happens to hold, and here nothing is called.
+//! takes it (`scratch::lend`), cut to the game's buffer. When a key has no value, the game uses the
+//! one before it, and so does this; before the first one it uses what its stack happens to hold,
+//! and here nothing is called.
 //!
 //! The speech instance stays in guest memory, and calls to other game functions go by address. The
-//! functions keep the game's stack depth around their calls and its event checks at loop heads.
+//! functions keep the game's event checks at loop heads.
 
 use crate::abi::{arg, arg64};
 use crate::bankmonitor_7::SPEECH_BANK_NAME_SIZE;
 use crate::call::Unwound;
-use crate::guest_call::{
-    call_words, gp_word, loop_head, put_bytes, return_to, text_at, with_stack,
-};
+use crate::guest_call::{call_words, gp_word, loop_head, put_bytes, return_to, text_at};
 use crate::ini_parser::{IniParser, cut};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
@@ -68,8 +67,6 @@ enum Archive {
 /// The path of the event table replaces the one at `path`, but for a loaded language archive.
 /// `instance` is the index that the event table is for.
 fn load_events(c: &mut Cpu, speech: u64, archive: Archive, path: u64, instance: u64) -> R<bool> {
-    const FRAME: u32 = 0x170;
-    const BANK_PATH: u32 = 0x60;
     const DIRECTORY_HEAD: u32 = 0x002a_fe08;
     const BANK_HEAD: u32 = 0x002a_ff10;
     const BANK_NAME_HEAD: u32 = 0x002a_ffa0;
@@ -94,173 +91,179 @@ fn load_events(c: &mut Cpu, speech: u64, archive: Archive, path: u64, instance: 
         put_bytes(c, path_at, &event_path);
         event_path.len()
     };
-    with_stack(c, FRAME, |c| {
-        let bank_path = (c.g[SP][0] as u32).wrapping_add(BANK_PATH);
+    let file = call_words(c, EA_FILE_LOAD_FILE, &[path, 0])?;
+    let archive_at = entry(c, archives);
+    c.sw(archive_at, file);
+    if file as u32 == 0 {
+        put_event_path(c);
         let file = call_words(c, EA_FILE_LOAD_FILE, &[path, 0])?;
-        let archive_at = entry(c, archives);
-        c.sw(archive_at, file);
+        let events_at = entry(c, events);
+        c.sw(events_at, file);
         if file as u32 == 0 {
-            put_event_path(c);
-            let file = call_words(c, EA_FILE_LOAD_FILE, &[path, 0])?;
-            let events_at = entry(c, events);
-            c.sw(events_at, file);
-            if file as u32 == 0 {
-                return Ok(false);
-            }
-            let flag_at = entry(c, events_are_a_file);
-            c.sw(flag_at, 1);
-            let table = c.lw(events_at);
-            call_words(c, SPCH_ADD_EVENT_TABLE, &[table, instance])?;
-            return Ok(true);
+            return Ok(false);
         }
+        let flag_at = entry(c, events_are_a_file);
+        c.sw(flag_at, 1);
+        let table = c.lw(events_at);
+        call_words(c, SPCH_ADD_EVENT_TABLE, &[table, instance])?;
+        return Ok(true);
+    }
 
-        // The paths in the archive start with the part of the directory up to a bar.
-        let mut directory = b"|".to_vec();
-        if archive == Archive::Headers {
-            let length = put_event_path(c) as u32;
-            let mut name = path;
-            directory.clear();
-            for i in 0..length {
-                if c.lbu(path_at.wrapping_add(i)) as u8 == b'|' {
-                    name = sx(path_at.wrapping_add(i + 1));
-                    directory = text_at(c, path_at, i as usize + 1);
-                    break;
-                }
-                loop_head(c, DIRECTORY_HEAD);
+    // The paths in the archive start with the part of the directory up to a bar.
+    let mut directory = b"|".to_vec();
+    if archive == Archive::Headers {
+        let length = put_event_path(c) as u32;
+        let mut name = path;
+        directory.clear();
+        for i in 0..length {
+            if c.lbu(path_at.wrapping_add(i)) as u8 == b'|' {
+                name = sx(path_at.wrapping_add(i + 1));
+                directory = text_at(c, path_at, i as usize + 1);
+                break;
             }
-
-            let archive_at = entry(c, archives);
-            let find = [c.lw(archive_at), name];
-            let table = call_words(c, BIG_FILE_GET_ENTRY_DATA, &find)?;
-            let events_at = entry(c, events);
-            c.sw(events_at, table);
-            let flag_at = entry(c, events_are_a_file);
-            c.sw(flag_at, 0);
-            if table as u32 == 0 {
-                let archive_at = entry(c, archives);
-                let file = c.lw(archive_at);
-                call_words(c, MEM_FREE, &[file])?;
-                let archive_at = entry(c, archives);
-                c.sw(archive_at, 0);
-                return Ok(false);
-            }
-            call_words(c, SPCH_ADD_EVENT_TABLE, &[sx(table as u32), instance])?;
+            loop_head(c, DIRECTORY_HEAD);
         }
 
         let archive_at = entry(c, archives);
-        let file = c.lw(archive_at);
-        let entries = call_words(c, BIG_FILE_GET_ENTRY_COUNT, &[file])? as i64;
-        for i in 0..entries {
-            // The game picks the archive's place before its event check.
+        let find = [c.lw(archive_at), name];
+        let table = call_words(c, BIG_FILE_GET_ENTRY_DATA, &find)?;
+        let events_at = entry(c, events);
+        c.sw(events_at, table);
+        let flag_at = entry(c, events_are_a_file);
+        c.sw(flag_at, 0);
+        if table as u32 == 0 {
             let archive_at = entry(c, archives);
-            if i != 0 {
-                loop_head(c, BANK_HEAD);
-            }
-            let file = c.lw(archive_at) as u32;
-            let found = big_find_entry_value(c, file, 0, i as u32)?;
+            let file = c.lw(archive_at);
+            call_words(c, MEM_FREE, &[file])?;
             let archive_at = entry(c, archives);
-            let data = (c.lw(archive_at) as u32).wrapping_add(found.offset);
-            let events_at = entry(c, events);
-            if data == c.lw(events_at) as u32 {
-                continue;
-            }
-            let bank = [&directory[..], &text_at(c, found.name, usize::MAX)].concat();
-            let mut name = 0;
-            let mut bank = &bank[..];
-            if let Some(length) = bank.len().checked_sub(EXTENSION) {
-                bank = &bank[..length];
-                let slash = bank.iter().rposition(|&letter| letter == b'\\');
-                name = slash.map_or(0, |slash| slash + 1);
-                for _ in name..length {
-                    loop_head(c, BANK_NAME_HEAD);
-                }
-            }
-            let bank = cut(bank, SPEECH_BANK_NAME_SIZE);
-            put_bytes(c, bank_path, bank);
-            let name = bank_path.wrapping_add(name.min(bank.len()) as u32);
-            let bank = [speech, sx(bank_path), sx(name), sx(data)];
-            call_words(c, SPEECH_INSTANCE_ADD_BANK, &bank)?;
+            c.sw(archive_at, 0);
+            return Ok(false);
         }
-        Ok(true)
-    })
+        call_words(c, SPCH_ADD_EVENT_TABLE, &[sx(table as u32), instance])?;
+    }
+
+    let archive_at = entry(c, archives);
+    let file = c.lw(archive_at);
+    let entries = call_words(c, BIG_FILE_GET_ENTRY_COUNT, &[file])? as i64;
+    for i in 0..entries {
+        // The game picks the archive's place before its event check.
+        let archive_at = entry(c, archives);
+        if i != 0 {
+            loop_head(c, BANK_HEAD);
+        }
+        let file = c.lw(archive_at) as u32;
+        let found = big_find_entry_value(c, file, 0, i as u32)?;
+        let archive_at = entry(c, archives);
+        let data = (c.lw(archive_at) as u32).wrapping_add(found.offset);
+        let events_at = entry(c, events);
+        if data == c.lw(events_at) as u32 {
+            continue;
+        }
+        let bank = [&directory[..], &text_at(c, found.name, usize::MAX)].concat();
+        let mut name = 0;
+        let mut bank = &bank[..];
+        if let Some(length) = bank.len().checked_sub(EXTENSION) {
+            bank = &bank[..length];
+            let slash = bank.iter().rposition(|&letter| letter == b'\\');
+            name = slash.map_or(0, |slash| slash + 1);
+            for _ in name..length {
+                loop_head(c, BANK_NAME_HEAD);
+            }
+        }
+        let bank = cut(bank, SPEECH_BANK_NAME_SIZE);
+        let name = name.min(bank.len()) as u32;
+        lend(c, SPEECH_BANK_NAME_SIZE as u32, |c, bank_path| {
+            put_bytes(c, bank_path, bank);
+            let name = bank_path.wrapping_add(name);
+            let bank = [speech, sx(bank_path), sx(name), sx(data)];
+            call_words(c, SPEECH_INSTANCE_ADD_BANK, &bank)
+        })?;
+    }
+    Ok(true)
 }
 
 /// `void SpeechInstance_LoadSpeechInf(SpeechInstance*, int instance, const char* section, bool
 /// language)` (0x2b0088): read `section` of the speech's configuration file: set the stream file,
 /// and load the archives of each directory, those of the language too if asked to, and each bank.
 fn load_speech_inf(c: &mut Cpu, speech: u64, instance: u64, section: u32, language: u32) -> R<()> {
-    const FRAME: u32 = 0xae0;
     const KEY_HEAD: u32 = 0x002b_0100;
-    const ARCHIVE_PATH: u32 = 0x810;
-    const STREAM_FILE: (u32, usize) = (0x910, 0x40);
-    const BANK_PATH: u32 = 0x950;
-    const BANK: u32 = 0x9d0;
+    /// The sizes of the game's buffers for the path of an archive and the stream file.
+    const ARCHIVE_PATH_SIZE: u32 = 0x100;
+    const STREAM_FILE_SIZE: usize = 0x40;
+    /// A bank's path and its name are lent together, the name this far after the path.
+    const BANK_NAME: u32 = 0x40;
     let at = speech as u32;
     let base_path = at.wrapping_add(BASE_PATH);
     let loaded = at.wrapping_add(LOADED);
-    with_stack(c, FRAME, |c| {
-        let stack = c.g[SP][0] as u32;
-        let archive_path = stack.wrapping_add(ARCHIVE_PATH);
-        let path = gp_word(c, GP_SPEECH_PATH);
-        let mut file = IniParser::open(c, path)?;
-        let section = text_at(c, section, usize::MAX);
-        // What the game has in `v0` when it closes the file.
-        let mut left = 0;
-        if file.find_section_prefix(c, &section) {
-            file.skip_section_headers(c);
-            left = 1;
-            let mut stream_file = None;
-            let mut bank = None;
-            while !file.at_section_end(c) {
-                loop_head(c, KEY_HEAD);
-                file.read_token(c);
-                // The value that is read becomes the last word, which the next key is compared to.
-                if file.token_is("BIGFILE") {
-                    stream_file = file.text(c, "BIGFILE", STREAM_FILE.1).or(stream_file);
-                    if let Some(stream_file) = &stream_file {
-                        let lent = stack.wrapping_add(STREAM_FILE.0);
+    let path = gp_word(c, GP_SPEECH_PATH);
+    let mut file = IniParser::open(c, path)?;
+    let section = text_at(c, section, usize::MAX);
+    // What the game has in `v0` when it closes the file.
+    let mut left = 0;
+    if file.find_section_prefix(c, &section) {
+        file.skip_section_headers(c);
+        left = 1;
+        let mut stream_file = None;
+        let mut bank = None;
+        while !file.at_section_end(c) {
+            loop_head(c, KEY_HEAD);
+            file.read_token(c);
+            // The value that is read becomes the last word, which the next key is compared to.
+            if file.token_is("BIGFILE") {
+                stream_file = file.text(c, "BIGFILE", STREAM_FILE_SIZE).or(stream_file);
+                if let Some(stream_file) = &stream_file {
+                    lend(c, STREAM_FILE_SIZE as u32, |c, lent| {
                         put_bytes(c, lent, stream_file);
                         let system = gp_word(c, GP_SPEECH_SYSTEM) as u32;
                         let stream = [c.lw(system), c.lw(at.wrapping_add(STREAM)), sx(lent)];
-                        call_words(c, STREAM_ARRAY_SET_STREAM_FILE, &stream)?;
-                    }
+                        call_words(c, STREAM_ARRAY_SET_STREAM_FILE, &stream)
+                    })?;
                 }
-                if file.token_is("BASEPATH") {
-                    if let Some(base) = file.text(c, "BASEPATH", BASE_PATH_SIZE) {
-                        put_bytes(c, base_path, &base);
-                    }
+            }
+            if file.token_is("BASEPATH") {
+                if let Some(base) = file.text(c, "BASEPATH", BASE_PATH_SIZE) {
+                    put_bytes(c, base_path, &base);
+                }
+                // Whether the archive of the headers is missing.
+                let missing = lend(c, ARCHIVE_PATH_SIZE, |c, archive_path| -> R<bool> {
                     let in_base_path = |c: &mut Cpu, name: &[u8]| {
                         let path = [&text_at(c, base_path, usize::MAX), name].concat();
                         put_bytes(c, archive_path, &path);
                     };
+                    let archive = sx(archive_path);
                     in_base_path(c, b"headers.big");
-                    if !load_events(c, speech, Archive::Headers, sx(archive_path), instance)? {
-                        left = sx(language);
-                        break;
+                    if !load_events(c, speech, Archive::Headers, archive, instance)? {
+                        return Ok(true);
                     }
                     if language != 0 {
                         in_base_path(c, b"langhead.big");
-                        load_events(c, speech, Archive::Language, sx(archive_path), instance)?;
+                        load_events(c, speech, Archive::Language, archive, instance)?;
                     }
-                    let sections = c.lw(loaded).wrapping_add(1);
-                    c.sw(loaded, sections);
+                    Ok(false)
+                })?;
+                if missing {
+                    left = sx(language);
+                    break;
                 }
-                if file.token_is("BANK") {
-                    bank = file.text(c, "BANK", SPEECH_BANK_NAME_SIZE).or(bank);
-                    if let Some(bank) = &bank {
-                        let path = [&text_at(c, base_path, usize::MAX), &bank[..]].concat();
-                        let [path_at, name_at] =
-                            [BANK_PATH, BANK].map(|offset| stack.wrapping_add(offset));
+                let sections = c.lw(loaded).wrapping_add(1);
+                c.sw(loaded, sections);
+            }
+            if file.token_is("BANK") {
+                bank = file.text(c, "BANK", SPEECH_BANK_NAME_SIZE).or(bank);
+                if let Some(bank) = &bank {
+                    let path = [&text_at(c, base_path, usize::MAX), &bank[..]].concat();
+                    lend(c, 2 * BANK_NAME, |c, path_at| {
+                        let name_at = path_at.wrapping_add(BANK_NAME);
                         put_bytes(c, path_at, cut(&path, SPEECH_BANK_NAME_SIZE));
                         put_bytes(c, name_at, bank);
                         let bank = [speech, sx(path_at), sx(name_at), 0];
-                        call_words(c, SPEECH_INSTANCE_ADD_BANK, &bank)?;
-                    }
+                        call_words(c, SPEECH_INSTANCE_ADD_BANK, &bank)
+                    })?;
                 }
             }
         }
-        file.close(c, left)
-    })
+    }
+    file.close(c, left)
 }
 
 // --- Register adapters. ------------------------------------------------------------------------
@@ -654,6 +657,9 @@ mod tests {
         check_folded(LOAD_CONFIGURATION, &FOLDED, &[0, 1]);
     }
 
+    /// Where the name of a bank is lent after its path.
+    const BANK_NAME_OFFSET: u32 = 0x40;
+
     /// The game passes what its stack holds for the name of a bank, and for a file before the
     /// first one.
     #[test]
@@ -685,7 +691,7 @@ mod tests {
         );
         let words = |text: String| text.bytes().map(u32::from).collect::<Vec<_>>();
         let letters = |letter: &str, count| words(letter.repeat(count));
-        let lent = vec![0x950, 0x9d0, 0];
+        let lent = vec![0, BANK_NAME_OFFSET, 0];
         let path = words("d".repeat(0x10) + "a");
         let bank = [path, letters("a", 1), lent.clone()];
         let long_path = words("d".repeat(0x10) + &"b".repeat(43));
