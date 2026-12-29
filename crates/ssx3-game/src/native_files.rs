@@ -39,7 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 
 use crate::abi;
-use crate::call::{Callee, Frame, guest};
+use crate::call::{Callee, guest};
 
 /// Device number of a native handle (`handle >> 24`; the game uses 1 = cd,
 /// 2 = host0:).
@@ -57,10 +57,8 @@ const CALL_COMPLETE_REQUEST: Callee = Callee {
     addr: COMPLETE_REQUEST,
     f: ssx3_ee::s14::f_003de420,
 };
-/// Where `EAFile_PlatformRead` returns from its `EAFile_CdRead` call. The
-/// native read uses the same frame (0x10, ra at 0) and return address, so a
-/// guest thread switched out inside the completion callback resumes in the
-/// generated body correctly.
+/// Where `EAFile_PlatformRead` returns from its `EAFile_CdRead` call: the
+/// native read's completion call returns to the same address.
 const PLATFORM_READ_RET: u32 = 0x003e_33a0;
 
 // EAFile globals (docs/archive/phase3-boundaries.md §1.3).
@@ -521,13 +519,10 @@ pub fn platform_read(c: &mut Cpu) {
     guest(c, |c| complete_loop(c, req));
 }
 
-/// Read and complete `first`, then every read issued while completing,
-/// inside a frame shaped like `EAFile_PlatformRead`'s (0x10, ra at 0) and
-/// returning to its call site: if a callback switches guest threads, the
-/// generated body resumes and returns from it correctly.
+/// Read and complete `first`, then every read issued while completing, and
+/// return to the call site (`ra` as it was on entry).
 fn complete_loop(c: &mut Cpu, first: (u32, u32, u32, u32)) -> crate::call::Flow {
-    let frame = Frame::open(c, 0x10);
-    frame.save_ra(c, 0);
+    let ra = c.g[RA][0];
     let mut next = Some(first);
     while let Some((handle, buf, off, size)) = next.take() {
         let ok = read_into(c, handle, buf, off, size);
@@ -546,8 +541,8 @@ fn complete_loop(c: &mut Cpu, first: (u32, u32, u32, u32)) -> crate::call::Flow 
     }
     STATE.lock().unwrap().as_mut().unwrap().busy = false;
     abi::set_ret(c, 1);
-    frame.restore_ra(c, 0);
-    frame.close(c);
+    c.g[RA][0] = ra;
+    abi::ret(c);
     Ok(())
 }
 

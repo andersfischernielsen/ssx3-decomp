@@ -3,8 +3,8 @@
 //! A replacement that calls guest code has to look, from the outside,
 //! exactly like the compiled function:
 //!
-//! - the same stack frame: `sp -= size`, `ra` saved with `sd`, callee-saved
-//!   registers saved with `sq` (all 128 bits) at the same offsets ([`Frame`]);
+//! - guest memory below `sp` only where a callee needs it (a buffer whose
+//!   address it receives, stack arguments), through [`crate::scratch::lend`];
 //! - the same registers at the moment of each call: arguments, `ra = return
 //!   address`, `pc = callee`, and also the scratch values the original
 //!   happens to leave in v0/v1/a2.. (a callee may not touch them, so they can
@@ -17,8 +17,7 @@
 //!   direct calls the generator emitted as `call_indirect`);
 //! - the unwind check (below);
 //! - cycles charged block by block at the same points relative to the calls
-//!   (a callee sees `c.cycles`);
-//! - the epilogue reloading saved registers through the current `sp`.
+//!   (a callee sees `c.cycles`).
 //!
 //! Callee-saved values (`this` in s0 ...) can be kept in Rust locals after a
 //! call: every guest function preserves s0-s7 and sp.
@@ -92,70 +91,6 @@ pub fn call_ptr(c: &mut Cpu, target: u32, ret: u32) -> Flow {
 #[inline(always)]
 pub fn returned(c: &Cpu, ret: u32) -> Flow {
     if c.pc == ret { Ok(()) } else { Err(Unwound) }
-}
-
-/// The function's stack frame. Offsets are relative to the current `sp`
-/// register, read each time as the compiled code does.
-#[derive(Clone, Copy)]
-pub struct Frame {
-    pub size: u32,
-}
-
-impl Frame {
-    /// `addiu sp, sp, -size`.
-    #[inline]
-    pub fn open(c: &mut Cpu, size: u32) -> Frame {
-        c.g[SP][0] = sx(sp(c).wrapping_sub(size));
-        Frame { size }
-    }
-    /// The address `off(sp)`.
-    #[inline]
-    pub fn at(self, c: &Cpu, off: u32) -> u32 {
-        sp(c).wrapping_add(off)
-    }
-    /// `sd ra, off(sp)`.
-    #[inline]
-    pub fn save_ra(self, c: &mut Cpu, off: u32) {
-        let a = self.at(c, off);
-        c.sd(a, c.g[RA][0]);
-    }
-    /// `sq reg, off(sp)` (callee-saved GPR, all 128 bits).
-    #[inline]
-    pub fn save(self, c: &mut Cpu, reg: usize, off: u32) {
-        let a = self.at(c, off);
-        c.sq(reg, a);
-    }
-    /// `lq reg, off(sp)`.
-    #[inline]
-    pub fn restore(self, c: &mut Cpu, reg: usize, off: u32) {
-        let a = self.at(c, off);
-        c.lq(reg, a);
-    }
-    /// `swc1 f, off(sp)` (FPU callee-saved registers, f20..f31).
-    #[inline]
-    pub fn save_fpr(self, c: &mut Cpu, f: usize, off: u32) {
-        let a = self.at(c, off);
-        c.swc1(f, a);
-    }
-    /// `lwc1 f, off(sp)`.
-    #[inline]
-    pub fn restore_fpr(self, c: &mut Cpu, f: usize, off: u32) {
-        let a = self.at(c, off);
-        c.lwc1(f, a);
-    }
-    /// `ld ra, off(sp)`.
-    #[inline]
-    pub fn restore_ra(self, c: &mut Cpu, off: u32) {
-        let a = self.at(c, off);
-        c.g[RA][0] = c.ld(a);
-    }
-    /// `addiu sp, sp, size; jr ra`.
-    #[inline]
-    pub fn close(self, c: &mut Cpu) {
-        let ra = c.g[RA][0] as u32;
-        c.g[SP][0] = sx(sp(c).wrapping_add(self.size));
-        c.pc = ra;
-    }
 }
 
 /// The current stack pointer.

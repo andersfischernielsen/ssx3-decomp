@@ -45,7 +45,7 @@ SKELETON = """//! Staging module {m} (wave {wave}): hand-written replacements, e
 #![allow(unused_imports)]
 
 use crate::abi::{{r32, ret}};
-use crate::call::{{call_ptr, guest, sp, Callee, Frame}};
+use crate::call::{{call_ptr, guest, sp, Callee}};
 use crate::events::{{deliver_event_here, event_due}};
 use crate::guest::Addr;
 use ssx3_ee as ee;
