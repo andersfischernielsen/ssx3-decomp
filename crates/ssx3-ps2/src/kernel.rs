@@ -49,6 +49,10 @@ pub struct Kernel {
     /// The stacks the started jobs run on: (top, size), the size a bound (the jobs' stacks are
     /// at most 0x10000 bytes) for the state log.
     pub job_stacks: Vec<(u32, u32)>,
+    /// The ids of the jobs still running, as of the last poll and the starts since.
+    live_jobs: Vec<i32>,
+    /// Jobs ended by [`end_job_hook`], dropped at the next poll boundary.
+    ended_jobs: Vec<i32>,
     pub in_handler: bool,
     pub vsync_flag: u32,
     pub vsync_data: u32,
@@ -83,6 +87,8 @@ impl Kernel {
             next_handler: 1,
             next_job: 0,
             job_stacks: Vec::new(),
+            live_jobs: Vec::new(),
+            ended_jobs: Vec::new(),
             in_handler: false,
             vsync_flag: 0,
             vsync_data: 0,
@@ -159,6 +165,7 @@ fn spawn(c: &mut Cpu, id: i32, job: JobFn) {
 /// registers `boot` set.
 pub fn start_main_job(c: &mut Cpu, job: JobFn) {
     spawn(c, 1, job);
+    m!(c).kernel.live_jobs.push(1);
 }
 
 /// `Hooks::thread_id`: the job being polled.
@@ -253,8 +260,35 @@ pub fn start_job_hook(c: &mut Cpu, entry: u32, arg: u32, gp: u32, sp: u32) -> i3
     c.g[31][0] = sx(THREAD_EXIT);
     c.pc = entry;
     spawn(c, id, job);
+    m!(c).kernel.live_jobs.push(id);
     host.load(c);
     id
+}
+
+/// `Hooks::end_job`: end job `id` unfinished (`EAThread_Destroy`, `EAThread_Exit`).
+pub fn end_job_hook(c: &mut Cpu, id: i32) -> bool {
+    let k = &mut m!(c).kernel;
+    let alive = k.live_jobs.contains(&id) && !k.ended_jobs.contains(&id);
+    if alive {
+        k.ended_jobs.push(id);
+    }
+    drop_ended(c);
+    alive
+}
+
+/// `Hooks::job_alive`.
+pub fn job_alive_hook(c: &mut Cpu, id: i32) -> bool {
+    let k = &m!(c).kernel;
+    k.live_jobs.contains(&id) && !k.ended_jobs.contains(&id)
+}
+
+/// Drop the ended jobs that are not being polled (the job being polled goes when its poll
+/// returns: [`poll_jobs`]).
+fn drop_ended(c: &mut Cpu) {
+    let ended = std::mem::take(&mut m!(c).kernel.ended_jobs);
+    let current = m!(c).kernel.current;
+    m!(c).jobs.end_where(|t| t != current && ended.contains(&t));
+    m!(c).kernel.ended_jobs = ended;
 }
 
 /// Poll the jobs once each, in spawn order; the one being polled is [`Kernel::current`].
@@ -268,6 +302,9 @@ fn poll_jobs(c: &mut Cpu) {
         m!(c).kernel.current = if entering { id } else { 0 };
     });
     jobs.absorb(&mut m!(c).jobs);
+    let ended = std::mem::take(&mut m!(c).kernel.ended_jobs);
+    jobs.end_where(|t| ended.contains(&t));
+    m!(c).kernel.live_jobs = jobs.tags().collect();
     m!(c).jobs = jobs;
 }
 

@@ -99,6 +99,22 @@ pub struct Hooks {
     /// A hardware or firmware setting the game asks the machine for ([`Firmware`]): its result
     /// (`v0`), or `None` when the call stopped the machine (`Exit`, `LoadExecPS2`).
     pub firmware: fn(&mut Cpu, Firmware) -> Option<i64>,
+    /// Call the native handler registered for `entry` every `period` from now on, in place of
+    /// the counter interrupt a timer was programmed for (`EATimer_Init`); `None` stops it.
+    pub tick_timer: fn(&mut Cpu, Option<TickTimer>),
+    /// End the job `id` (a [`Hooks::start_job`] id) unfinished: it is not polled again. True
+    /// when it was running. Ending the calling job takes effect when its poll returns.
+    pub end_job: fn(&mut Cpu, i32) -> bool,
+    /// Whether job `id` is still running (started and neither finished nor ended).
+    pub job_alive: fn(&mut Cpu, i32) -> bool,
+}
+
+/// A periodic call ([`Hooks::tick_timer`]): what timer 1's compare interrupt was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TickTimer {
+    pub period: Time,
+    /// The guest entry the native handler is registered for.
+    pub entry: u32,
 }
 
 /// The calls of the PS2 kernel that are hardware or firmware settings, not services: what the
@@ -352,6 +368,10 @@ fn no_irq_enable(_: &mut Cpu, _: bool, _: u32, _: bool) -> bool {
 fn no_start_job(_: &mut Cpu, entry: u32, _: u32, _: u32, _: u32) -> i32 {
     panic!("start_job({entry:#x}) without a platform");
 }
+fn no_tick_timer(_: &mut Cpu, _: Option<TickTimer>) {}
+fn no_job_query(_: &mut Cpu, _: i32) -> bool {
+    false
+}
 fn no_firmware(_: &mut Cpu, call: Firmware) -> Option<i64> {
     panic!("{call:?} without a platform");
 }
@@ -376,6 +396,9 @@ impl Hooks {
         irq_enable: no_irq_enable,
         start_job: no_start_job,
         firmware: no_firmware,
+        tick_timer: no_tick_timer,
+        end_job: no_job_query,
+        job_alive: no_job_query,
     };
 }
 
