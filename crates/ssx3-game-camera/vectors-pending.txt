@@ -17,6 +17,5 @@ chase_controller::tests::update_auto_mode_boundary
 chase_holds::tests::apply_rail_pullback
 chase_holds::tests::rail_pullback_follows_rate
 chase_post::tests::post_update_vtables_match_the_image
-chase_transitions::tests::takeoff_threshold_follows_rate
 chase_view::tests::hips_matches_rider_get_hips_position
 chase_view::tests::shake_thresholds_and_request_reloads
