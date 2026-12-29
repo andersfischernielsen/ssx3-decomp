@@ -73,12 +73,13 @@ const SPR_TABLE2_3C0: u32 = 0x0038_f3c0;
 const SPR_TABLE2_3C8: u32 = 0x0038_f3c8;
 const SPR_BUFFER_BASE: u32 = 0x7000_0000;
 
-/// DMA channel control registers polled by the two wait helpers.
-const D_CHCR_FROM_SCRATCHPAD: u32 = 0x1000_d000;
-const D_CHCR_TO_SCRATCHPAD: u32 = 0x1000_d400;
+/// What the two scratchpad waits leave in `v0`: the old bodies' idle path left the address of
+/// the channel's `CHCR` there (8: from the scratchpad, 9: to it). No register is read any more;
+/// these are only the result words, kept for callers that would read `v0`.
+const WAIT_FROM_SCRATCHPAD_RESULT: u32 = 0x1000_d000;
+const WAIT_TO_SCRATCHPAD_RESULT: u32 = 0x1000_d400;
+/// The `CHCR` start/busy bit, still polled by the VIF0 microcode uploads.
 const DMA_BUSY: u32 = 0x100;
-const DMA_WAIT_FROM_HEAD: u32 = 0x0038_f788;
-const DMA_WAIT_TO_HEAD: u32 = 0x0038_f7d0;
 
 /// `TexMan_SwizzleT8Block`'s 128-word swizzle table and geometry.
 const TEX_T8_TABLE: u32 = 0x0044_bde0;
@@ -433,33 +434,22 @@ pub fn spr_stream_download(c: &mut Cpu, madr_full: u64, size: u32, flags_full: u
 
 // --- DMA scratchpad waits (0x0038f768 / 0x0038f7b0). ------------------------------------------
 
-/// `void Dma_WaitFromScratchpad(void)` (0x0038f768): wait until DMA channel 8 (FROM_SPR) is
-/// idle.
-pub fn dma_wait_from_scratchpad(c: &mut Cpu) -> R<()> {
-    if wait_dma_idle(
-        c,
-        D_CHCR_FROM_SCRATCHPAD,
-        DMA_WAIT_FROM_HEAD,
-        "Dma_WaitFromScratchpad: channel 8 never idles",
-    ) {
-        Ok(())
-    } else {
-        Err(Unwound)
-    }
+/// `void Dma_WaitFromScratchpad(void)` (0x0038f768): wait until the transfer from the scratchpad
+/// (DMA channel 8) is done.
+///
+/// Nothing is ever in flight (#411): a scratchpad transfer is a plain copy
+/// (`ssx3_game_base::spr`) that is complete when its kicker returns, and a register-level kick
+/// completes inside its `CHCR` write in the DMA model. So the wait returns at once and polls no
+/// register. The result is the word the old body's idle path left in `v0`; no caller reads it.
+pub fn dma_wait_from_scratchpad() -> u32 {
+    WAIT_FROM_SCRATCHPAD_RESULT
 }
 
-/// `void Dma_WaitToScratchpad(void)` (0x0038f7b0): wait until DMA channel 9 (TO_SPR) is idle.
-pub fn dma_wait_to_scratchpad(c: &mut Cpu) -> R<()> {
-    if wait_dma_idle(
-        c,
-        D_CHCR_TO_SCRATCHPAD,
-        DMA_WAIT_TO_HEAD,
-        "Dma_WaitToScratchpad: channel 9 never idles",
-    ) {
-        Ok(())
-    } else {
-        Err(Unwound)
-    }
+/// `void Dma_WaitToScratchpad(void)` (0x0038f7b0): wait until the transfer to the scratchpad
+/// (DMA channel 9) is done. As `dma_wait_from_scratchpad`: nothing is in flight, so it returns
+/// at once with the word the old idle path left in `v0`.
+pub fn dma_wait_to_scratchpad() -> u32 {
+    WAIT_TO_SCRATCHPAD_RESULT
 }
 
 // --- TexMan_SwizzleT8Block (0x0038f930). -------------------------------------------------------
@@ -903,15 +893,13 @@ fn a_spr_stream_download(c: &mut Cpu) {
 }
 
 fn a_dma_wait_from_scratchpad(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dma_wait_from_scratchpad(c);
-    done_void(c, ra, r);
+    set_ret(c, dma_wait_from_scratchpad());
+    crate::abi::ret(c);
 }
 
 fn a_dma_wait_to_scratchpad(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dma_wait_to_scratchpad(c);
-    done_void(c, ra, r);
+    set_ret(c, dma_wait_to_scratchpad());
+    crate::abi::ret(c);
 }
 
 fn a_tex_man_swizzle_t8_block(c: &mut Cpu) {
@@ -1307,9 +1295,7 @@ mod tests {
     fn clear_dma_event(c: &mut Cpu) -> bool {
         if c.bus.read32(GATE) == MAGIC {
             let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-            for i in [0usize, 8, 9] {
-                m.hw.ch[i].chcr = 0;
-            }
+            m.hw.ch[0].chcr = 0;
         }
         false
     }
@@ -1682,52 +1668,70 @@ mod tests {
 
     // --- DMA waits. ----------------------------------------------------------------------------
 
-    fn setup_dma_wait(c: &mut Cpu, seed: u32, entry: u32, channel: usize) {
-        let _ = prepare(c, seed, entry);
-        if seed % 2 == 0 {
-            let m = ssx3_ps2::platform::machine_of(&mut c.bus.plat);
-            m.hw.ch[channel].chcr = DMA_BUSY;
-            c.next_event = c.cycles + 64;
-            c.hooks.event = clear_dma_event;
+    /// A wait's machine as the game leaves it now: the channel idle, after nothing, after a
+    /// transfer the DMA model finished inside its `CHCR` write (a register-level kicker), or
+    /// with stale `CHCR` bits other than start/busy.
+    fn setup_dma_wait(c: &mut Cpu, seed: u32, entry: u32, base: u32) {
+        let mut r = prepare(c, seed, entry);
+        match seed % 3 {
+            0 => {}
+            1 => {
+                fill(c, &mut r, F + 0x1000, 0x100);
+                c.bus.write32(base + 0x80, r.next_u32() & 0x3ff0);
+                c.bus.write32(base + 0x10, F + 0x1000);
+                c.bus.write32(base + 0x20, 1 + r.next_u32() % 8);
+                c.bus.write32(base, DMA_BUSY);
+            }
+            _ => c.bus.write32(base, r.next_u32() & !DMA_BUSY),
         }
     }
 
-    /// Branches reached: channel idle immediately (no loop) and channel busy at entry, polled
-    /// until an event clears the busy bit. The stuck-channel fatal arm is not reachable in a
-    /// boundary run (the old body would spin forever); it is halted after `WAIT_ROUNDS`.
+    fn keep_v0(c: &mut Cpu) {
+        let v = c.g[V0][0];
+        c.bus.write64(RESULT, v);
+    }
+
+    /// Branches reached: the old body's idle-at-entry path (the only one the game reaches: no
+    /// channel 8 transfer is in flight at a wait), on a fresh channel, after a finished kick and
+    /// with stale non-busy `CHCR` bits; `v0` compared. The busy loop is not reproduced on
+    /// purpose (#411): no transfer leaves the channel busy any more.
     #[test]
     fn dma_wait_from_scratchpad_boundary() {
         fn old(c: &mut Cpu) {
             ssx3_ee::s12::f_0038f768__generated(c);
+            keep_v0(c);
         }
         fn new(c: &mut Cpu) {
             a_dma_wait_from_scratchpad(c);
+            keep_v0(c);
         }
         fakes::boundary_mapped(
             old,
             new,
             32,
-            &|c, seed| setup_dma_wait(c, seed, 0x0038_f768, 8),
+            &|c, seed| setup_dma_wait(c, seed, 0x0038_f768, 0x1000_d000),
             fakes::kernel_map,
             &[],
         );
     }
 
-    /// Branches reached: channel 9 idle immediately and busy until the event clears it; the
-    /// stuck-channel fatal arm is not reachable in a boundary run.
+    /// Branches reached: as the channel 8 wait, on channel 9 (fresh, after a finished kick,
+    /// stale non-busy bits); `v0` compared. The busy loop is not reproduced on purpose.
     #[test]
     fn dma_wait_to_scratchpad_boundary() {
         fn old(c: &mut Cpu) {
             ssx3_ee::s12::f_0038f7b0__generated(c);
+            keep_v0(c);
         }
         fn new(c: &mut Cpu) {
             a_dma_wait_to_scratchpad(c);
+            keep_v0(c);
         }
         fakes::boundary_mapped(
             old,
             new,
             32,
-            &|c, seed| setup_dma_wait(c, seed, 0x0038_f7b0, 9),
+            &|c, seed| setup_dma_wait(c, seed, 0x0038_f7b0, 0x1000_d400),
             fakes::kernel_map,
             &[],
         );

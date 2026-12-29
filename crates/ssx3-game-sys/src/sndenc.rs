@@ -26,8 +26,9 @@
 //! call logs match; the float argument of the quantizers goes in `f12`.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames,
-//! register garbage, the VU0 register state. The DMA waits are bounded (about a second of
-//! scanlines, the clock advancing) and halt with a message instead of spinning; a count below
+//! register garbage, the VU0 register state, the scratchpad DMA channels: a channel 8/9
+//! transfer is a plain copy (`ssx3_game_base::spr`, #411) complete when it returns, so no channel
+//! register is written or polled and every wait for a channel returns at once. A count below
 //! one block in `SNDENC_CopyBlock`/`SNDENC_PcmToFloat` (the old do-while would run four billion
 //! rounds) halts with a message.
 
@@ -35,12 +36,12 @@ use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use crate::snd_state::{ENCODER_HOOKS, EncoderHooks};
-use crate::waits::{At, pass_scanline};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::scratch::lend;
+use ssx3_game_base::spr;
 
 type R<T> = Result<T, Unwound>;
 
@@ -140,15 +141,12 @@ const SCALE_TAB: u32 = 0x0044_c760;
 const FOUR: FpuF32 = FpuF32(0x4080_0000);
 const BITS_TO_LOG: FpuF32 = FpuF32(0x352f_2507);
 
-/// DMA channel registers (toSPR = channel 9, fromSPR = channel 8): the CHCR address; MADR
-/// (`+0x10`), QWC (`+0x20`) and SADR (`+0x80`) follow.
-const TO_SPR: u32 = 0x1000_d400;
-const FROM_SPR: u32 = 0x1000_d000;
-const CHCR_STR: u32 = 0x100;
-/// `SNDENC_DmaToSpr`/`FromSpr` flag: wait for the transfer.
+/// `SNDENC_DmaToSpr`/`FromSpr` flag: wait for the transfer. The copies are complete when they
+/// return, so only the callers that still pass it to the register-level ABI use it.
 const WAIT: u32 = 0x1_0000;
-/// How many scanlines a DMA wait lets pass before it halts (about a second).
-const WAIT_LINES: u32 = 263 * 60;
+/// The width of a channel's quadword count register (`Dn_QWC`): the old bodies stored the whole
+/// count there and the controller kept the low 16 bits.
+const QWC_MASK: u32 = 0xffff;
 
 // --- Helpers. --------------------------------------------------------------------------------
 
@@ -235,35 +233,6 @@ fn vmadd(acc: V, a: V, b: V) -> V {
     std::array::from_fn(|i| float::madd(acc[i], a[i], b[i]).0)
 }
 
-/// Wait until the start bit of the DMA channel's CHCR clears. The hardware model finishes a
-/// transfer when it is started; the loop lets the clock run so a model that takes time works.
-fn dma_wait(c: &mut Cpu, chan: u32) -> R<()> {
-    let mut lines = 0;
-    while c.lw(chan) as u32 & CHCR_STR != 0 {
-        if lines >= WAIT_LINES {
-            return stuck(c, "SNDENC DMA wait: the channel stays busy");
-        }
-        lines += 1;
-        let pc = c.pc;
-        pass_scanline(c, At::Head(pc));
-    }
-    Ok(())
-}
-
-/// Wait for the channel to be idle, set its address registers and start it; with [`WAIT`] in
-/// `flags` wait for the end.
-fn dma_start(c: &mut Cpu, chan: u32, madr: u32, sadr: u32, qwc: u32, flags: u32) -> R<()> {
-    dma_wait(c, chan)?;
-    c.sw(chan + 0x10, madr as u64);
-    c.sw(chan + 0x80, sadr as u64);
-    c.sw(chan + 0x20, qwc as u64);
-    c.sw(chan, CHCR_STR as u64);
-    if flags & WAIT != 0 {
-        dma_wait(c, chan)?;
-    }
-    Ok(())
-}
-
 // --- Hooks, DMA, header. ---------------------------------------------------------------------
 
 /// `void SNDENC_InstallDts(void)` (0x3bc930): hang the three encoder entry points on the output
@@ -275,16 +244,18 @@ pub fn sndenc_install_dts(c: &mut Cpu) {
     hooks.encode_frame = ENCODE_FRAME;
 }
 
-/// `void SNDENC_DmaToSpr(mem, spr, qwc, flags)` (0x3bc968): copy `qwc` quadwords to the
-/// scratchpad on channel 9; `flags & 0x10000` waits for the end.
-pub fn sndenc_dma_to_spr(c: &mut Cpu, mem: u32, spr: u32, qwc: u32, flags: u32) -> R<()> {
-    dma_start(c, TO_SPR, mem, spr, qwc, flags)
+/// `void SNDENC_DmaToSpr(mem, spr, qwc, flags)` (0x3bc968): copy `qwc` quadwords from `mem` to
+/// the scratchpad at `spr` (channel 9's addressing: the count's low 16 bits, the scratchpad
+/// offset wrapped at 16 KiB). The copy is complete when it returns, so the old `flags & 0x10000`
+/// (wait for the end) has nothing to wait for and the flags are not an argument any more.
+pub fn sndenc_dma_to_spr(c: &mut Cpu, mem: u32, spr_at: u32, qwc: u32) {
+    spr::to_scratchpad(c, mem, spr_at, qwc & QWC_MASK);
 }
 
-/// `void SNDENC_DmaFromSpr(spr, mem, qwc, flags)` (0x3bca28): the same from the scratchpad to
-/// memory on channel 8.
-pub fn sndenc_dma_from_spr(c: &mut Cpu, spr: u32, mem: u32, qwc: u32, flags: u32) -> R<()> {
-    dma_start(c, FROM_SPR, mem, spr, qwc, flags)
+/// `void SNDENC_DmaFromSpr(spr, mem, qwc, flags)` (0x3bca28): the same from the scratchpad at
+/// `spr` to `mem` (channel 8's addressing), complete when it returns.
+pub fn sndenc_dma_from_spr(c: &mut Cpu, spr_at: u32, mem: u32, qwc: u32) {
+    spr::from_scratchpad(c, spr_at, mem, qwc & QWC_MASK);
 }
 
 /// `void SNDENC_WriteHeader(void)` (0x3bcba0): the fixed header of a DTS frame, written bit by
@@ -748,7 +719,8 @@ fn pack_lfe(c: &mut Cpu, inputs: u32, sp: u32) -> R<()> {
 /// through the polyphase analysis, four blocks of 32 subband samples (16 bytes of every band
 /// at `bands`, advanced 0x10 per block). With the work area in the scratchpad and neither the
 /// PCM nor the history there, the history is DMAed in and out and all the samples converted at
-/// once; else everything goes through plain copies.
+/// once; else everything goes through plain copies. The old body's wait for the history DMA
+/// after the conversion is gone: `SNDENC_DmaToSpr` copies at once (#411).
 pub fn sndenc_analysis_filterbank(c: &mut Cpu, pcm: u32, bands: u32, history: u32) -> R<()> {
     const SPR_MASK: u32 = 0x7000_0000;
     let w = work(c);
@@ -767,7 +739,6 @@ pub fn sndenc_analysis_filterbank(c: &mut Cpu, pcm: u32, bands: u32, history: u3
         gcall(c, DMA_TO_SPR, [history, spr, n4 >> 2, 0])?;
         let (n4, spr) = (frame(c), samples(c));
         gcall(c, PCM_TO_FLOAT, [pcm, spr.wrapping_add(n4 << 2), 0x200])?;
-        dma_wait(c, TO_SPR)?;
     } else {
         let (spr, n4) = (samples(c), frame(c));
         gcall(c, COPY_BLOCK, [history, spr, n4])?;
@@ -1227,15 +1198,13 @@ fn a_install_dts(c: &mut Cpu) {
 }
 
 fn a_dma_to_spr(c: &mut Cpu) {
-    if sndenc_dma_to_spr(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)).is_ok() {
-        ret(c);
-    }
+    sndenc_dma_to_spr(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    ret(c);
 }
 
 fn a_dma_from_spr(c: &mut Cpu) {
-    if sndenc_dma_from_spr(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)).is_ok() {
-        ret(c);
-    }
+    sndenc_dma_from_spr(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    ret(c);
 }
 
 fn a_write_header(c: &mut Cpu) {
@@ -1842,11 +1811,14 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 40;
-    /// Where the wrappers store what they read back (the DMA registers, `v0`), and the copy of
-    /// the scratchpad.
+    /// Where the wrappers store what they read back (`v0`), and the copy of the scratchpad.
     const RES: u32 = DATA + 0x800;
     const SPR_COPY: u32 = DATA + 0x80000;
     const SPR: u32 = 0x7000_0000;
+    /// The `CHCR` of DMA channels 9 (to the scratchpad) and 8 (from it), which the old bodies
+    /// poll and start; the DMA model of the test machine runs their transfers.
+    const CHCR_TO_SPR: u32 = 0x1000_d400;
+    const CHCR_FROM_SPR: u32 = 0x1000_d000;
 
     // Fixture layout (all inside `DATA`).
     const ST: u32 = DATA + 0x1000; // encoder state
@@ -1960,14 +1932,10 @@ mod tests {
         );
     }
 
-    /// What the DMA left behind: the channel registers and the scratchpad, copied into RAM.
+    /// What a transfer left behind: the scratchpad, copied into RAM (the harness compares RAM).
+    /// The channel registers are not compared: the old bodies leave their transfer's MADR, SADR
+    /// and QWC there, the copies touch no register (#411).
     fn snapshot(c: &mut Cpu) {
-        for (i, reg) in [0x10u32, 0x20, 0x80, 0].into_iter().enumerate() {
-            for (j, chan) in [TO_SPR, FROM_SPR].into_iter().enumerate() {
-                let v = c.bus.read32(chan + reg);
-                c.bus.write32(RES + 0x10 * j as u32 + 4 * i as u32, v);
-            }
-        }
         for k in 0..0x1000u32 {
             let v = c.bus.read32(SPR + 4 * k);
             c.bus.write32(SPR_COPY + 4 * k, v);
@@ -1995,17 +1963,26 @@ mod tests {
     }
 
     fn dma_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, mem_first: bool) {
-        c.bus.write32(TO_SPR, 0);
-        c.bus.write32(FROM_SPR, 0);
+        c.bus.write32(CHCR_TO_SPR, 0);
+        c.bus.write32(CHCR_FROM_SPR, 0);
         fill(c, r, DATA + 0x4000, 0x400);
         for k in 0..0x1000u32 {
             let v = r.next_u32();
             c.bus.write32(SPR + 4 * k, v);
         }
         let mem = DATA + 0x4000 + 0x100 * (seed % 8);
-        let spr = ((seed * 16) % 0x3000) | if seed % 3 == 0 { SPR } else { 0 };
+        // Every fifth seed starts near the end of the scratchpad, so longer counts wrap.
+        let off = if seed % 5 == 4 {
+            0x3f00 + (seed * 16) % 0x100
+        } else {
+            (seed * 16) % 0x3000
+        };
+        let spr = off | if seed % 3 == 0 { SPR } else { 0 };
         let flags = (r.next_u32() & !WAIT) | if seed % 2 == 0 { WAIT } else { 0 };
-        let qwc = seed % 5;
+        // The game's counts (the window and stage tables, a history), small ones, none, and
+        // one with bits above the 16-bit QWC register.
+        const QWC: [u32; 8] = [0, 1, 4, 0x12, 0x40, 0x80, 0x1_0003, 0xffff_0002];
+        let qwc = QWC[(seed / 2 % 8) as usize];
         if mem_first {
             args(c, &[mem, spr, qwc, flags]);
         } else {
@@ -2013,10 +1990,13 @@ mod tests {
         }
     }
 
-    /// Both flag settings (wait or not), the SPR address with and without the 0x70000000 bit,
-    /// zero to four quadwords; the channel idle (the hardware model finishes at once, so the
-    /// "channel busy at entry" branch is not reachable). The channel registers and the
-    /// scratchpad are compared through RAM.
+    /// Both flag settings (the old body's wait after the start, which the copy no longer needs),
+    /// the SPR address with and without the 0x70000000 bit, near the end of the scratchpad (the
+    /// offset wraps), zero to 0x80 quadwords and counts with bits above the 16-bit QWC register;
+    /// the old body runs on the test machine's DMA model, with the channel idle at entry (the
+    /// model finishes at once, so the old "channel busy at entry" loop is not reachable and not
+    /// reproduced: no transfer is ever in flight). RAM and the scratchpad (through its copy in
+    /// RAM) are compared; the channel registers are not (#411).
     #[test]
     fn dma_to_spr_boundary() {
         run(dma_to_old, dma_to_new, 0x003b_c968, SEEDS, &|c, r, seed| {
@@ -2647,25 +2627,5 @@ mod tests {
                 args(c, &[PCM, DATA + 0x4000, DATA + 0x4010]);
             },
         );
-    }
-
-    /// The channel idles with the second event, or never: a scanline between two polls, `pc`
-    /// left where an event leaves it, the halt after sixty frames.
-    #[test]
-    fn dma_wait_lets_a_scanline_pass() {
-        use crate::waits::testing::{LINE, MOVED, NEVER, watch};
-        const CHAN: u32 = crate::difftest::DATA;
-        let mut c = crate::difftest::fresh();
-        c.pc = 0x1234;
-        c.bus.write32(CHAN, CHCR_STR);
-        let idle = |c: &mut Cpu, n: usize| c.bus.write32(CHAN, if n == 2 { 0 } else { CHCR_STR });
-        let w = watch(&mut c, 40_000, idle, |c| assert!(dma_wait(c, CHAN).is_ok()));
-        assert_eq!(w.events, [(3 * LINE, 0x1234), (6 * LINE, MOVED)]);
-        assert_eq!((w.halts.len(), w.end), (0, (6 * LINE, MOVED)));
-        c.pc = 0x1234;
-        c.bus.write32(CHAN, CHCR_STR);
-        let w = watch(&mut c, NEVER, idle, |c| assert!(dma_wait(c, CHAN).is_err()));
-        assert_eq!(w.halts.len(), 1);
-        assert_eq!((w.halts[0].0, w.halts[0].1), (263 * 60 * LINE, 0x1234));
     }
 }

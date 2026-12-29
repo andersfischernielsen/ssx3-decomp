@@ -63,6 +63,7 @@ pub mod scratch;
 pub mod script_engine;
 pub mod section_cache;
 pub mod splash;
+pub mod spr;
 pub mod tick;
 pub mod ui;
 pub mod vbase;
