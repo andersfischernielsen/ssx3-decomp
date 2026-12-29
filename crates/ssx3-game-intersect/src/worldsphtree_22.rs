@@ -216,12 +216,18 @@ mod tests {
 
     // The old body does write the tables the test above compares: on the image it stores the 56
     // vectors and the eight corners of `gSphTreeAlignAxis_c` (the typed constants) over a random
-    // block, and leaves the block as it was when the priority does not match.
+    // block, and leaves the block as it was when the priority does not match. A replay has no
+    // old body: it checks the typed one the same way.
     #[test]
     fn collision_static_init_old_body_writes_the_tables() {
+        let body: fn(&mut Cpu) = if crate::difftest::vectors::replay() {
+            a_collision_static_init
+        } else {
+            ssx3_ee::s11::f_003400d8__generated
+        };
         let mut c = fresh();
         static_init_machine(&mut c, 1, Some((1, 0xffff)));
-        ssx3_ee::s11::f_003400d8__generated(&mut c);
+        body(&mut c);
         for (i, v) in SV4.iter().enumerate() {
             for (k, w) in v.iter().enumerate() {
                 let at = SV4_BASE + 16 * i as u32 + 4 * k as u32;
@@ -239,7 +245,7 @@ mod tests {
         static_init_machine(&mut before, 1, Some((1, 0xfffe)));
         let mut after = fresh();
         static_init_machine(&mut after, 1, Some((1, 0xfffe)));
-        ssx3_ee::s11::f_003400d8__generated(&mut after);
+        body(&mut after);
         for w in 0..4 * SV4.len() as u32 + 32 {
             let at = SV4_BASE + 4 * w;
             assert_eq!(after.bus.read32(at), before.bus.read32(at), "word {w}");

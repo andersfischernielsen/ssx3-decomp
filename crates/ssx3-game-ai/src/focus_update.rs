@@ -1635,8 +1635,18 @@ mod tests {
                 c.g[A1][0] = sx(ARR + 4 * n);
                 c.g[A2][0] = sx(TMP);
                 c.g[A3][0] = 0;
-                ssx3_ee::s01::f_0013fad8__generated(&mut c);
+                // The typed order is the outcome (the oracle certified it live); only the oracle
+                // runs the guest sort beside it.
                 let want = sorted_by_key(&mut c, &objs);
+                let mut d = crate::difftest::vectors::Digest::default();
+                for &o in &want {
+                    d.u64(o as u64);
+                }
+                crate::difftest::vectors::check_outcome(mode * 41 + n, &d);
+                if crate::difftest::vectors::replay() {
+                    continue;
+                }
+                ssx3_ee::s01::f_0013fad8__generated(&mut c);
                 let got: Vec<u32> = (0..n).map(|i| rd32(&mut c, TMP + 4 * i)).collect();
                 assert_eq!(got, want, "mode {mode}, {n} elements");
             }

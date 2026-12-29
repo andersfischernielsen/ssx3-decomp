@@ -1086,14 +1086,15 @@ mod tests {
                 let mut ends = Vec::new();
                 let mut typed_only = false;
                 for (side, f) in [("old", old), ("typed", typed)] {
-                    let mut c = crate::difftest::fresh();
-                    setup(&mut c, seed, entry, fix);
                     use crate::difftest::vectors;
-                    let record = c.bus.read32(INSTALLED_STATUS) == 2;
-                    if record && side == "old" && vectors::replay() {
+                    // A replay has no old side: the typed side's outcome is checked against
+                    // what was recorded when the oracle certified it.
+                    if side == "old" && vectors::replay() {
                         typed_only = true;
                         continue;
                     }
+                    let mut c = crate::difftest::fresh();
+                    setup(&mut c, seed, entry, fix);
                     put32(&mut c, UNWIND_AT, n);
                     f(&mut c);
                     let made = c.bus.read32(FAKE_N);
@@ -1109,7 +1110,7 @@ mod tests {
                     let calls = callees(&mut c);
                     // Not `sp`: the old body left its frame open where the call unwound, the
                     // typed side has none.
-                    if record && side == "typed" {
+                    if side == "typed" {
                         let mut d = vectors::Digest::default();
                         d.u64(c.g[V0][0]);
                         for &w in &now {
@@ -1769,6 +1770,10 @@ mod tests {
                         ("old", old_set_volume as fn(&mut Cpu)),
                         ("typed", new_set_volume as fn(&mut Cpu)),
                     ] {
+                        // A replay has no old side; the typed side meets the same expectations.
+                        if side == "old" && crate::difftest::vectors::replay() {
+                            continue;
+                        }
                         let mut c = crate::difftest::fresh();
                         setup(&mut c, 0, 0x002a_bf60, &fix);
                         f(&mut c);

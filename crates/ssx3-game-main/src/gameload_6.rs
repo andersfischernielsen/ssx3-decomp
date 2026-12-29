@@ -1666,6 +1666,31 @@ mod tests {
         );
     }
 
+    /// The old and the typed leaf from the same machine, compared in full (every register and
+    /// `pc`). A replay has no old body: the typed side's registers and `pc` are its outcome.
+    fn leaf_registers(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32) {
+        use crate::difftest::vectors;
+        for seed in 0..4 {
+            let mut b = crate::difftest::fresh();
+            setup_leaf(&mut b, seed, entry);
+            typed(&mut b);
+            let mut d = vectors::Digest::default();
+            d.u64(b.pc as u64);
+            for &v in b.g.iter().flatten() {
+                d.u64(v);
+            }
+            vectors::check_outcome(seed, &d);
+            if vectors::replay() {
+                continue;
+            }
+            let mut a = crate::difftest::fresh();
+            setup_leaf(&mut a, seed, entry);
+            old(&mut a);
+            assert_eq!(a.pc, b.pc, "seed {seed}");
+            assert_eq!(a.g, b.g, "seed {seed}");
+        }
+    }
+
     /// `AppModule_Unload` (0x001dc930): no calls and no writes; the adapter returns to the full
     /// incoming `ra` low word.
     #[test]
@@ -1681,16 +1706,11 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-        for seed in 0..4 {
-            let mut a = crate::difftest::fresh();
-            let mut b = crate::difftest::fresh();
-            setup_leaf(&mut a, seed, 0x001d_c930);
-            setup_leaf(&mut b, seed, 0x001d_c930);
-            ssx3_ee::s04::f_001dc930__generated(&mut a);
-            a_app_module_unload(&mut b);
-            assert_eq!(a.pc, b.pc, "seed {seed}");
-            assert_eq!(a.g, b.g, "seed {seed}");
-        }
+        leaf_registers(
+            ssx3_ee::s04::f_001dc930__generated,
+            a_app_module_unload,
+            0x001d_c930,
+        );
     }
 
     /// `AppModule_Enter` (0x001dc938): no calls and no writes; the adapter returns to the full
@@ -1708,15 +1728,10 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
-        for seed in 0..4 {
-            let mut a = crate::difftest::fresh();
-            let mut b = crate::difftest::fresh();
-            setup_leaf(&mut a, seed, 0x001d_c938);
-            setup_leaf(&mut b, seed, 0x001d_c938);
-            ssx3_ee::s04::f_001dc938__generated(&mut a);
-            a_app_module_enter(&mut b);
-            assert_eq!(a.pc, b.pc, "seed {seed}");
-            assert_eq!(a.g, b.g, "seed {seed}");
-        }
+        leaf_registers(
+            ssx3_ee::s04::f_001dc938__generated,
+            a_app_module_enter,
+            0x001d_c938,
+        );
     }
 }

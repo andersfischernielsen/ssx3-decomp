@@ -204,8 +204,9 @@ mod tests {
         c.bus.write32(ALTERNATE + 0xb4, 0);
     }
 
-    /// Keep both GameCamera and CameraBase's own slots for the first
-    /// shape. Other shapes exercise signed receiver adjustments too.
+    /// GameCamera's and CameraBase's own update slots as the game has them (no receiver
+    /// adjustment) over the game image for the first shape: the synthetic image has hash words
+    /// there, so the fixture writes them. Other shapes exercise signed receiver adjustments too.
     fn tables(c: &mut Cpu, shape: u32) {
         if shape == 0 {
             elf_image(c);
@@ -214,13 +215,9 @@ mod tests {
             (GAME_TABLE, GAME_UPDATE, -8_i16),
             (BASE_TABLE, BASE_UPDATE, 12),
         ] {
-            if shape == 0 {
-                assert_eq!(c.bus.read16(table + 0x18), 0);
-                assert_eq!(c.bus.read32(table + 0x1c), target);
-            } else {
-                c.bus.write16(table + 0x18, delta as u16);
-                c.bus.write32(table + 0x1c, target);
-            }
+            let delta = if shape == 0 { 0 } else { delta };
+            c.bus.write16(table + 0x18, delta as u16);
+            c.bus.write32(table + 0x1c, target);
         }
     }
 

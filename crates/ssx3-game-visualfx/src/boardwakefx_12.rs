@@ -348,6 +348,14 @@ mod tests {
             c.pc = 0xdead_0000;
             return;
         }
+        // Without the oracle (replay, record) the leaf's port stands in for its generated body.
+        if crate::difftest::vectors::replay() {
+            return fall_back(
+                c,
+                prev_cell(fake_add_source),
+                ssx3_ee::s09::f_002e2fa8__generated,
+            );
+        }
         ssx3_ee::s09::f_002e2fa8__generated(c);
     }
 

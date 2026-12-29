@@ -2,11 +2,3 @@
 # need data of the real executable, or do not end on the synthetic image. Replay skips them.
 # Fix the fixture, record the test, then delete its line.
 airpredictor::tests::air_predictor_simulate_boundary
-computer_think::tests::steer_target_leaves_arithmetic_flags
-focus_update::tests::sorted_by_key_is_obj_ptr_array_sort
-motion_steps::tests::board_press_exit_boundary
-motion_steps::tests::handplant_enter_boundary
-motion_steps::tests::post_update_static_boundary
-motion_steps::tests::railslide_exit_boundary
-motion_steps::tests::railslide_sub_enter_boundary
-rider_orientation::tests::rider_rotate_around_axis_boundary

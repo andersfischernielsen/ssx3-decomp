@@ -56,6 +56,17 @@ pub(crate) mod tests {
             let n = r.next_u32() % 64;
             cases.push((0..n).map(|_| (r.next_u32() as u8).max(1)).collect());
         }
+        // Without the oracle (replay, record) the native hash alone: its value per case is the
+        // outcome the live run certified against the guest function.
+        if crate::difftest::vectors::replay() {
+            use crate::difftest::vectors::{Digest, check_outcome};
+            for (i, s) in cases.iter().enumerate() {
+                let mut d = Digest::default();
+                d.u64(str_hash(s) as u64);
+                check_outcome(i as u32, &d);
+            }
+            return;
+        }
         for s in cases {
             let mut c = fresh();
             for (i, &b) in s.iter().enumerate() {

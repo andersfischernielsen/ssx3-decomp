@@ -287,9 +287,11 @@ mod tests {
                 fill(c, &mut r, model, 48);
                 fill(c, &mut r, MANAGER + 0x10c0, 12);
                 if shape == 0 {
+                    // The game's table entry (adjustment 0 and the draw), over the synthetic
+                    // image's hash words.
                     elf_image(c);
-                    assert_eq!(c.bus.read16(TABLE + 0x2f8), 0);
-                    assert_eq!(c.bus.read32(TABLE + 0x2fc), 0x0037_e238);
+                    c.bus.write16(TABLE + 0x2f8, 0);
+                    c.bus.write32(TABLE + 0x2fc, 0x0037_e238);
                 } else {
                     let delta = [0i16, -0x30, 0x58, -8][shape as usize];
                     c.bus

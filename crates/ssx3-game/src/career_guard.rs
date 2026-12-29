@@ -437,6 +437,38 @@ pub(crate) mod tests {
             c.g[A2][0] = (OC444_OBJ2 + 4 * (seed % 2)) as u64;
             c.g[A3][0] = [1u64, 59, 600, 5000][seed as usize % 4];
         };
+        // Without the oracle (replay, record) the guarded side runs alone: what it writes (the
+        // bytes it changed, all inside the score object) and where it returns are its outcome.
+        // The live run compared the copied stats with the original's and saw the control.
+        if crate::difftest::vectors::replay() {
+            use crate::difftest::vectors::{Digest, check_outcome};
+            for seed in 0..60 {
+                let mut hook = machine(seed, 0x15_4ab8, &args);
+                let before = hook.bus.ram.clone();
+                FORCE.with(|f| f.set(Some(true)));
+                submit_race_result(&mut hook);
+                FORCE.with(|f| f.set(None));
+                let hook_changes = changed(&before, &hook);
+                assert!(
+                    hook_changes
+                        .iter()
+                        .all(|a| (OC444_OBJ + 0x10..OC444_OBJ + 0x180).contains(a)),
+                    "seed {seed}: the guard wrote outside the score object: {hook_changes:x?}"
+                );
+                assert_eq!(
+                    hook.pc,
+                    crate::difftest::RA,
+                    "seed {seed}: returns to the caller"
+                );
+                let mut d = Digest::default();
+                for &a in &hook_changes {
+                    d.u64((a as u64) << 8 | hook.bus.ram[a as usize] as u64);
+                }
+                d.u64(hook.pc as u64);
+                check_outcome(seed, &d);
+            }
+            return;
+        }
         let (mut original_wrote, mut kept_stats) = (0, 0);
         for seed in 0..60 {
             let mut orig = machine(seed, 0x15_4ab8, &args);

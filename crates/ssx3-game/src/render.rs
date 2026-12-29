@@ -90,7 +90,10 @@ mod link_tests {
 
         direct::set_active(true);
         let append = super::defer_man_append_packet;
-        let stub = draw(append, true);
+        // Every test process has the game's slot table installed before any test runs
+        // (`difftest::install_ports`), so the link routing is in place from the start: the
+        // packet path (packetless off) is the reference the routed draw must match.
+        let stub = draw(append, false);
         assert_eq!(stub.tag, (u128::from(START) << 32) | 0x2000_0000);
         assert!(stub.links.is_empty());
         assert!(crate::install() > 0);

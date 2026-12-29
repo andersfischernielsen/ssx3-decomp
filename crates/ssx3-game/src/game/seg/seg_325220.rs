@@ -343,6 +343,10 @@ pub(crate) mod tests {
     /// branches and the full init: many distinct cycle totals.
     #[test]
     fn ea_file_cd_init_paths() {
+        // It counts the old body's paths outside the harness: live only (a replay has none).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..OC813_SEEDS {
             let mut c = fresh();
@@ -389,6 +393,10 @@ pub(crate) mod tests {
 
     #[test]
     fn sce_fs_init_paths() {
+        // It counts the old body's paths outside the harness: live only (a replay has none).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let mut seen = std::collections::BTreeSet::new();
         for seed in 0..40 {
             let mut c = fresh();

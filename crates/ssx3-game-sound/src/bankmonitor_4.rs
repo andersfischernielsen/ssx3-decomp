@@ -674,15 +674,21 @@ fn speech_bank(c: &mut Cpu, this: u32, event: u32) -> R<i32> {
     if call_words(c, SPEECH_BANK_HAS_ID, &[bank, id])? != 0 {
         return Ok(rd32(c, event) as i32);
     }
+    let count = |c: &mut Cpu| rd32(c, this.wrapping_add(SPEECH_BANK_COUNT)) as i32;
     let mut found = -1;
     let mut index = 0;
-    while index < rd32(c, this.wrapping_add(SPEECH_BANK_COUNT)) as i32 {
+    while index < count(c) {
         let bank = c.lw(banks.wrapping_add((index as u32).wrapping_shl(2)));
         let id = c.lw(event);
         if call_words(c, SPEECH_BANK_HAS_ID, &[bank, id])? != 0 {
             found = index;
         }
         index += 1;
+        // The loop head delivers a due event before each further pass, as the file's other
+        // loops do.
+        if index < count(c) && event_due(c) {
+            deliver_event_here(c, 0x002b_0538);
+        }
     }
     Ok(found)
 }

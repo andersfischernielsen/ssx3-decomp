@@ -388,8 +388,11 @@ fn produce(
     assert_eq!(c.pc, target, "a call into {target:#x}");
     let ra = c.g[RA][0] as u32;
     let installed = table.iter().find(|(at, ..)| *at == target);
+    // A replay has no generated body: a typed side that calls a producer by address gets the
+    // installed one, as in the game (the old side, which needs the generated one, runs live only).
+    let use_installed = with_script(|s| s.installed) || vectors::replay();
     let (body, frame) = match installed {
-        Some((_, typed, _)) if with_script(|s| s.installed) => (*typed, 0),
+        Some((_, typed, _)) if use_installed => (*typed, 0),
         _ => (generated, frame),
     };
     with_script(|s| s.hidden += frame);

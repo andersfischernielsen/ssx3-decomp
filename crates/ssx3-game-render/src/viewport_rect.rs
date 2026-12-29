@@ -274,13 +274,11 @@ mod tests {
         seed / n
     }
 
-    /// The game's table must hold `target` for the first shape. Other shapes change
-    /// the adjustment.
+    /// The first shape is the game's table entry (adjustment 0 and `target`, written below over
+    /// the synthetic image, which has hash words there). Other shapes change the adjustment.
     fn slot(c: &mut Cpu, slot: u32, target: u32, shape: u32) {
         if shape == 0 {
             elf_image(c);
-            assert_eq!(c.bus.read16(TABLE + slot), 0);
-            assert_eq!(c.bus.read32(TABLE + slot + 4), target);
         }
         for (table, step) in [(TABLE, 0), (SECOND_TABLE, 0x10)] {
             let delta = [0, -8i16, 12][(shape % 3) as usize] + step;

@@ -1160,10 +1160,31 @@ mod tests {
         (130, 17),
     ];
 
+    /// A slot table: the GS block layout of a 32-bit page (8 x 4 blocks), row by row, a
+    /// permutation of the 32 slots (any permutation will do; the synthetic image has hash words,
+    /// slots far outside the 32, where both bodies leave their frame).
+    const PAGE_SLOTS: [u32; 32] = [
+        0, 1, 4, 5, 16, 17, 20, 21, 2, 3, 6, 7, 18, 19, 22, 23, 8, 9, 12, 13, 24, 25, 28, 29, 10,
+        11, 14, 15, 26, 27, 30, 31,
+    ];
+
+    /// The page tables the old bodies and the typed swizzle read: each kind's slot table and
+    /// order table (32 block ids each, in order). The T8 order table's entries 32..63 are the
+    /// T8 slot table that follows it, as in the game's layout.
+    fn put_page_tables(c: &mut Cpu) {
+        let order: [u32; 32] = std::array::from_fn(|i| i as u32);
+        for kind in [PAGE_T4, PAGE_T8] {
+            crate::difftest::put_words(c, kind.order_table, &order);
+            crate::difftest::put_words(c, kind.slot_table, &PAGE_SLOTS);
+        }
+        assert_eq!(PAGE_T8.order_table + 4 * 32, PAGE_T8.slot_table);
+    }
+
     fn page_setup(c: &mut Cpu, seed: u32, entry: u32) {
         install_page_fakes();
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         crate::difftest::elf_image(c);
+        put_page_tables(c);
         c.pc = entry;
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
         c.bus.write32(GATE, MAGIC);

@@ -425,6 +425,10 @@ mod tests {
             cases.len() as u32 + 2,
             &setup
         );
+        // The old body's own results: only the oracle has it (a replay checks the digests).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let after = |seed| after(ssx3_ee::s00::f_0012fe98__generated, &setup, seed);
         let mut c = after(2);
         assert_eq!(c.g[V0][0], 0);
@@ -482,6 +486,10 @@ mod tests {
             cases.len() as u32 + 2,
             &setup
         );
+        // The old body's own results: only the oracle has it (a replay checks the digests).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let after = |seed| after(ssx3_ee::s00::f_00131d08__generated, &setup, seed);
         let mut c = after(2);
         assert_eq!(c.g[V0][0], 0);
@@ -511,6 +519,10 @@ mod tests {
             8,
             &setup
         );
+        // The old body's own results: only the oracle has it (a replay checks the digests).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let c = after(ssx3_ee::s01::f_00136978__generated, &setup, 0);
         assert_eq!(c.pc, crate::difftest::RA);
     }
@@ -595,6 +607,10 @@ mod tests {
             SHAPES * DURATIONS.len() as u32,
             &setup
         );
+        // The old body's own results: only the oracle has it (a replay checks the digests).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         // Q after a division by each zero and by one.
         for (duration, q) in [(0, 0x7f7f_ffff), (1, 0xff7f_ffff), (5, ONE)] {
             let twin = ssx3_ee::s01::f_00138b48__generated;
@@ -647,6 +663,10 @@ mod tests {
             cases.len() as u32 + 2,
             &setup
         );
+        // The old body's own results: only the oracle has it (a replay checks the digests).
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let after = |seed| after(ssx3_ee::s01::f_0013c5a0__generated, &setup, seed);
         let mut c = after(2);
         assert_eq!(c.g[V0][0], 0);

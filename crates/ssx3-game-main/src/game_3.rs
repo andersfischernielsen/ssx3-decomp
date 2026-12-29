@@ -1065,8 +1065,13 @@ mod tests {
         fake_load_matrix s13 OVERRIDE_00395C38 f_00395c38__generated |c| {
             // The real loader, uncounted: the typed side loads the camera matrix by value without
             // a call (`load_matrix_rows`), so the matrix is compared through RAM and this call
-            // (dropped by `render_ui_map`) neither counts nor unwinds.
-            ssx3_ee::s13::f_00395c38__generated(c);
+            // (dropped by `render_ui_map`) neither counts nor unwinds. Its port, the slot's
+            // previous occupant: a replay has no generated body.
+            fall_back(
+                c,
+                prev_cell(fake_load_matrix),
+                ssx3_ee::s13::f_00395c38__generated,
+            );
         };
         fake_end_frame s12 OVERRIDE_00377A10 f_00377a10__generated |c| {
             answer(c, 0);

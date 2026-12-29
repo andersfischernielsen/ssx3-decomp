@@ -1207,8 +1207,12 @@ mod tests {
     type Reached<'a> = (&'a str, &'a dyn Fn(&mut Cpu) -> bool);
 
     /// Every named path is taken by the old body on some of the `seeds` fixtures (the predicates
-    /// look at the machine after the run).
+    /// look at the machine after the run). Live only: a replay has no old body, and the paths
+    /// were checked when the outcomes were recorded.
     fn reaches(p: Pair, seeds: u32, fix: &Fix, paths: &[Reached]) {
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let mut hits = vec![0u32; paths.len()];
         for seed in 0..seeds {
             let mut c = crate::difftest::fresh();
@@ -1252,14 +1256,47 @@ mod tests {
         Some((c.g[V0][0], now))
     }
 
+    /// The typed side's unwind outcome, folded into the test's recorded outcomes (a no-op live).
+    fn check_unwound(seed: u32, typed: &Option<(u64, Vec<u32>)>) {
+        use crate::difftest::vectors;
+        let mut d = vectors::Digest::default();
+        match typed {
+            None => d.u64(0),
+            Some((v0, ram)) => {
+                d.u64(1);
+                d.u64(*v0);
+                for &w in ram {
+                    d.u64(w.into());
+                }
+            }
+        }
+        vectors::check_outcome(seed, &d);
+    }
+
+    /// The old side's unwind at call `n`, or in a replay (no old body) the typed one's, which
+    /// the recorded outcome then certifies.
+    fn unwound_pair(
+        p: Pair,
+        fix: &Fix,
+        seed: u32,
+        n: u32,
+    ) -> (Option<(u64, Vec<u32>)>, Option<(u64, Vec<u32>)>) {
+        let typed = unwound("typed", p.typed, p.entry, fix, seed, n);
+        check_unwound(seed, &typed);
+        if crate::difftest::vectors::replay() {
+            return (typed.clone(), typed);
+        }
+        let old = unwound("old", p.old, p.entry, fix, seed, n);
+        (old, typed)
+    }
+
     /// Forced unwinds at every call index below `indices`, over `seeds` fixtures: the same `v0`,
     /// journal and fixture range on both sides. Every index is reached on some seed.
     fn unwinds(p: Pair, seeds: u32, fix: &Fix, indices: u32) {
         let mut reached = vec![0u32; indices as usize];
         for seed in 0..seeds {
             for n in 0..indices {
-                let old = unwound("old", p.old, p.entry, fix, seed, n);
-                let typed = unwound("typed", p.typed, p.entry, fix, seed, n);
+                let (old, typed) = unwound_pair(p, fix, seed, n);
                 reached[n as usize] += old.is_some() as u32;
                 assert!(
                     old == typed,
@@ -1287,14 +1324,19 @@ mod tests {
         for seed in (0..seeds).step_by(5) {
             let mut c = crate::difftest::fresh();
             setup(&mut c, seed, p.entry, &keep);
-            (p.old)(&mut c);
+            // The calls the old body makes; a replay has none, and the typed side makes the same
+            // ones (the comparison above).
+            if crate::difftest::vectors::replay() {
+                (p.typed)(&mut c);
+            } else {
+                (p.old)(&mut c);
+            }
             for (n, callee) in (0..).zip(calls(&mut c)) {
                 let Some(i) = callees.iter().position(|&k| k == callee) else {
                     continue;
                 };
                 reached[i] += 1;
-                let old = unwound("old", p.old, p.entry, &keep, seed, n);
-                let typed = unwound("typed", p.typed, p.entry, &keep, seed, n);
+                let (old, typed) = unwound_pair(p, &keep, seed, n);
                 assert!(old.is_some());
                 assert!(
                     old == typed,

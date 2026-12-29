@@ -1856,27 +1856,41 @@ mod tests {
     /// boundary test's seeds and fixtures (same branches).
     #[test]
     fn font_find_line_break_value_matches_old_body() {
+        use crate::difftest::vectors;
         for seed in 0..crate::difftest::seed_count(300) {
-            let mut old = crate::difftest::fresh();
-            line_break_setup(&mut old, seed);
-            let out = old.g[A2][0] as u32;
-            old_font_find_line_break(&mut old);
-            let next_old = old.g[V0][0];
-            let mut written = Vec::new();
-            let mut i = 0;
-            // The fixture pre-fills 64 bytes of `dst` with 0xcc; a written 0xcc cannot occur
-            // (the text alphabet has none), so the written region ends at the first 0xcc.
-            while i < 64 && old.bus.read8(out + i) != 0xcc {
-                written.push(old.bus.read8(out + i));
-                i += 1;
-            }
+            // Only the oracle has the old body; a replay checks the core's recorded outcome.
+            let old_result = (!vectors::replay()).then(|| {
+                let mut old = crate::difftest::fresh();
+                line_break_setup(&mut old, seed);
+                let out = old.g[A2][0] as u32;
+                old_font_find_line_break(&mut old);
+                let next_old = old.g[V0][0];
+                let mut written = Vec::new();
+                let mut i = 0;
+                // The fixture pre-fills 64 bytes of `dst` with 0xcc; a written 0xcc cannot occur
+                // (the text alphabet has none), so the written region ends at the first 0xcc.
+                while i < 64 && old.bus.read8(out + i) != 0xcc {
+                    written.push(old.bus.read8(out + i));
+                    i += 1;
+                }
+                (next_old, written)
+            });
             let mut new = crate::difftest::fresh();
             line_break_setup(&mut new, seed);
             let (a0, a1, a3) = (new.g[A0][0], new.g[A1][0], new.g[A3][0]);
             let (scale, width) = (FpuF32(new.f[12]), FpuF32(new.f[13]));
             let r = font_find_line_break_value(&mut new, a0, a1, a3, scale, width);
-            assert_eq!(r.next, next_old, "seed {seed}: next");
-            assert_eq!(r.line, written, "seed {seed}: line");
+            let mut d = vectors::Digest::default();
+            d.u64(r.next);
+            d.u64(r.line.len() as u64);
+            for &b in &r.line {
+                d.u64(b as u64);
+            }
+            vectors::check_outcome(seed, &d);
+            if let Some((next_old, written)) = old_result {
+                assert_eq!(r.next, next_old, "seed {seed}: next");
+                assert_eq!(r.line, written, "seed {seed}: line");
+            }
         }
     }
 

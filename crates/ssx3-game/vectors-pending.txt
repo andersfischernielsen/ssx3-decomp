@@ -2,16 +2,4 @@
 # need data of the real executable, or do not end on the synthetic image. Replay skips them.
 # Fix the fixture, record the test, then delete its line.
 career_guard::tests::a_plugin_event_keeps_its_placement_out_of_the_career
-career_guard::tests::a_plugin_event_keeps_its_race_result_out_of_the_career
 game::ai::aijobs::tests::ai_create_players_typed_matches
-game::ai::control::handplantcontrol::tests::rider_air_state_last_turn_follows_the_rate
-game::fe::ovstatereplay::tests::c_fe_state_reward_gallery_ctor_path_count
-game::hashvalue::tests::str_hash_native_matches_guest
-game::native_audit_ai_rider::tests::rider_post_update_main_state_boundary
-game::native_audit_ai_rider::tests::rider_process_control_input_boundary
-game::native_audit_ai_rider::tests::rider_set_sub_state_boundary
-game::native_audit_ai_rider::tests::rider_update_main_state_boundary
-game::seg::seg_1fbe38::tests::wof_add_particle_data_path_count
-game::seg::seg_325220::tests::ea_file_cd_init_paths
-game::seg::seg_325220::tests::sce_fs_init_paths
-render::link_tests::install_routes_packet_links

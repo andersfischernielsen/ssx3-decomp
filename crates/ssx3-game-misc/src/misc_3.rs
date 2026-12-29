@@ -1458,6 +1458,29 @@ mod tests {
         crate::difftest::elf_image(c);
         arm_speedo(c);
         c.pc = SPD_ENTRY;
+        // The image's strings and constants: on hash words the folded `sprintf` (with the C
+        // library state it reads) writes past the old body's 8-byte buffer, over its saved `ra`.
+        // The number format is the one the typed code documents; the labels and the `gp`
+        // constants are this fixture's own (a speed scale that gives 0 to about 250 for the
+        // magnitudes below, a units factor, the short and long number scales and the offset).
+        crate::difftest::c_library(c);
+        for (at, text) in [
+            (SPD_NUMBER_FORMAT, "%d"),
+            (SPD_LABEL_A, "KPH"),
+            (SPD_LABEL_B, "MPH"),
+        ] {
+            crate::difftest::put_c_str(c, at, text);
+        }
+        crate::difftest::put_floats(
+            c,
+            &[
+                (GAME_GP.wrapping_sub(SPD_GP_SPEED_SCALE), 0.036),
+                (GAME_GP.wrapping_sub(SPD_GP_UNITS_FACTOR), 0.621_371),
+                (GAME_GP.wrapping_sub(SPD_GP_SCALE_SHORT), 1.0),
+                (GAME_GP.wrapping_sub(SPD_GP_SCALE_LONG), 0.8),
+                (GAME_GP.wrapping_sub(SPD_GP_LABEL_OFFSET), 6.0),
+            ],
+        );
         // The HUD, its font (glyphs for 0x20..=0x7e in order, no shadow) and the elements.
         c.bus.write32(SPD_HUD + SPD_HUD_TEXT, SPD_FONT);
         for (field, v) in [

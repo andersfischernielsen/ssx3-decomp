@@ -436,18 +436,26 @@ mod tests {
         c.g[A0][0] = sx(this);
     }
 
+    /// The typed job as a guest function: it returns to the caller (`ra`) when the job finished,
+    /// or stops where a fake unwound it (the job's `pc` at its error: the executor puts the
+    /// caller's registers back after each poll), as the old body does.
     fn ai_create_players_typed(c: &mut Cpu) {
         let this = c.g[A0][0] as u32;
+        let ra = c.g[RA][0] as u32;
         let prev = super::RIDER_LOAD_AS_CALL.with(|f| f.replace(true));
         let result = std::rc::Rc::new(std::cell::RefCell::new(None));
         let capture = result.clone();
         crate::difftest::run_job(c, move |mut cx| async move {
-            *capture.borrow_mut() = Some(super::ai_create_players(&mut cx, this).await);
+            let end = super::ai_create_players(&mut cx, this).await;
+            let end = end.map_err(|_| cx.cpu().pc);
+            *capture.borrow_mut() = Some(end);
         });
         super::RIDER_LOAD_AS_CALL.with(|f| f.set(prev));
-        let binding = result.borrow();
-        let result = binding.as_ref().expect("job did not run");
-        assert!(result.is_ok(), "typed job failed");
+        let end = result.borrow_mut().take().expect("job did not run");
+        c.pc = match end {
+            Ok(()) => ra,
+            Err(pc) => pc,
+        };
     }
 
     /// The generated `AI_CreatePlayers` against the typed async job

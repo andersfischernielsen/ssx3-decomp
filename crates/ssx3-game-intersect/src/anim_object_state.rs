@@ -431,11 +431,27 @@ mod tests {
     /// changes nothing in a loaded object, so zeros load like any word the original wrote.
     #[test]
     fn unused_word_does_not_reach_a_loaded_object() {
-        let original: GuestFn = ssx3_ee::s11::f_0034e3d8__generated;
-        let one = round_trip(original, 0x1234_5678);
-        let other = round_trip(original, 0x9abc_def1);
+        // Only the oracle has the original.
+        let originals = (!crate::difftest::vectors::replay()).then(|| {
+            let original: GuestFn = ssx3_ee::s11::f_0034e3d8__generated;
+            (
+                round_trip(original, 0x1234_5678),
+                round_trip(original, 0x9abc_def1),
+            )
+        });
         let zero = round_trip(a_save_base, 0x1234_5678);
         let unused = BASE_SIZE as usize / 4;
+        assert_eq!(zero.saved[unused], 0);
+        // The typed round trip is the outcome.
+        let mut d = crate::difftest::vectors::Digest::default();
+        for &w in zero.saved.iter().chain(&zero.loaded) {
+            d.u64(w as u64);
+        }
+        d.u64(zero.encoded_sum as u64);
+        crate::difftest::vectors::check_outcome(0, &d);
+        let Some((one, other)) = originals else {
+            return;
+        };
         assert_eq!(
             [&one, &other, &zero].map(|t| t.saved[unused]),
             [0x1234_5678, 0x9abc_def1, 0]

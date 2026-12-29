@@ -316,20 +316,26 @@ mod tests {
         }
     }
 
+    /// The real `Rider_BuildWorldMatrix`: its port, the slot's previous occupant (both sides
+    /// call the same one, so a replay without the oracle runs it too).
+    fn build_world_matrix(c: &mut Cpu) {
+        fakes::fall_back(c, fakes::prev_cell(matrix_call), s00::f_0011e098__generated);
+    }
+
     fn matrix_call(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
-            return fakes::fall_back(c, fakes::prev_cell(matrix_call), s00::f_0011e098__generated);
+            return build_world_matrix(c);
         }
         assert_eq!(c.pc, BUILD_WORLD_MATRIX);
         journal(c, BEFORE_BUILD);
         match c.bus.read32(FORCE) {
             1 => c.pc = UNWIND,
             2 => {
-                s00::f_0011e098__generated(c);
+                build_world_matrix(c);
                 c.pc = UNWIND;
             }
             3 => abi::ret(c), // Normal return preserving the whole product.
-            _ => s00::f_0011e098__generated(c),
+            _ => build_world_matrix(c),
         }
     }
 

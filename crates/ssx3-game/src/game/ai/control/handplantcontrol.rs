@@ -234,6 +234,34 @@ pub(crate) mod tests {
     // -----------------------------------------------------------------
     // Ground probe.
 
+    /// What `Rider_UpdateOrientation` (0x121aa0) and its callees read from the game image, which
+    /// the synthetic image holds hash words for: its `.lit4` words (`gp - 0x78e8..0x78cc`: -pi/2,
+    /// pi/2, pi, pi, then pi/2 and 1e-5 for each half; the step at `gp - 0x78c8` is the test's),
+    /// the zero vector it compares the heading with and the reference axis (0x4ff120, 0x4ff140,
+    /// `.bss` written at boot), `Quat_FromTwoVectors`' sine limit and pi (`gp - 0x2ed0`,
+    /// `gp - 0x2ecc`), and `Math_Asin`'s series coefficients (0x4a3ee0, initialised data: the
+    /// arcsine's Taylor terms 1/6, 3/40, 15/336, 105/3456).
+    fn orientation_data(c: &mut Cpu) {
+        use crate::difftest::put_words;
+        const PI: u32 = 0x4049_0fdb;
+        const HALF_PI: u32 = 0x3fc9_0fdb;
+        const NEG_HALF_PI: u32 = 0xbfc9_0fdb;
+        const EPS: u32 = 0x3727_c5ac;
+        put_words(
+            c,
+            GAME_GP - 0x78e8,
+            &[NEG_HALF_PI, HALF_PI, PI, PI, HALF_PI, EPS, HALF_PI, EPS],
+        );
+        put_words(c, 0x004f_f120, &[0; 4]);
+        put_words(c, 0x004f_f140, &[0, 0, 0x3f80_0000, 0]);
+        put_words(c, GAME_GP - 0x2ed0, &[0x3f80_0000, PI]);
+        put_words(
+            c,
+            0x004a_3ee0,
+            &[0x3e2a_aaab, 0x3d99_999a, 0x3d36_db6e, 0x3cf8_e38e],
+        );
+    }
+
     /// `RiderAirState_Update`'s last-partial-tick turn through the real
     /// `Rider_UpdateOrientation` (0x121aa0), which turns by `min(angle * gain,
     /// cap) * step`: the whole remaining turn at 60/120/240 when the cap does
@@ -255,6 +283,7 @@ pub(crate) mod tests {
             elf_image(&mut c);
             c.g[GP][0] = GAME_GP as u64;
             tick::set_for_test(&mut c, hz);
+            orientation_data(&mut c);
             // The consumer's `.lit4` step.
             c.bus.write32(0x0049_b828, tick::step_bits(hz));
             // Identity orientation (quaternion at +0x120).
@@ -276,9 +305,9 @@ pub(crate) mod tests {
                 crate::difftest::run_generated(&mut c, s00::f_00121aa0);
                 assert_eq!(c.pc, crate::difftest::RA);
             }
-            let x = f32::from_bits(c.bus.read32(R + 0x1c0));
-            let z = f32::from_bits(c.bus.read32(R + 0x1c8));
-            x.patan2(z).abs()
+            // The up row of the world matrix (`+0x1c0`), through the typed rider.
+            let up = ssx3_game_base::race::read_rider(&mut c, R, |r| r.matrix[2]);
+            up[0].patan2(up[2]).abs()
         };
         // The cap does not bind: one tick lands the whole turn.
         for hz in [60, 120, 240] {

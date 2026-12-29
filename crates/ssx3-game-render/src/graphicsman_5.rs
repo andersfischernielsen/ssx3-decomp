@@ -580,7 +580,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, LOG_UNWIND_AT, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, fresh, run_generated};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, fresh};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use std::ptr::addr_of_mut;
@@ -759,7 +759,12 @@ mod tests {
             t.g[A0][0] = C_MAN as u64;
             t.g[A1][0] = C_MAT as u64;
             t.g[A2][0] = idx as u64;
-            run_generated(&mut t, ssx3_ee::s12::f_0036a428__generated);
+            // The cache words a full build leaves, from the typed build (a replay has no old
+            // body; the boundary compares the two builds' cache words on the cold seeds). The
+            // same in every mode, so the live run certifies the recorded fixture.
+            t.pc = ENTRY_CLUT;
+            a_ps2_graphics_man_build_depth_fog_clut(&mut t);
+            t.flush_objects();
             for (k, off) in CACHE_OFFSETS.into_iter().enumerate() {
                 let a = GAME_GP.wrapping_add(off).wrapping_add(4 * idx);
                 let mut v = t.bus.read32(a);

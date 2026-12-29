@@ -3,7 +3,6 @@
 
 use crate::difftest::{Rng, fill};
 use crate::driver_fakes::{self, BASE, OBJECT, OTHER, Script, pick, rand64, record};
-use crate::ssx3_ee;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
 use ssx3_ee_rt::cpu::sx;
@@ -158,7 +157,13 @@ pub(crate) fn event_queue(s: &mut Script) {
         let (queue, event) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
         record(words(c, queue));
         record(words(c, event));
-        ssx3_ee::s14::f_003d0b18__generated(c);
+        // The append's port (a replay has no generated body), which its own boundary test ties
+        // to the game's.
+        let (_, append, _) = crate::path_events::TYPED
+            .iter()
+            .find(|(at, ..)| *at == QUEUE_APPEND)
+            .expect("PATH_QueueAppend's port");
+        append(c);
     });
     s.effect(COPY_EVENT, move |c, _| {
         let queue = c.g[A0][0] as u32;
