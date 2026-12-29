@@ -2,8 +2,15 @@
 //! (`docs/plans/single-loop.md`, cluster n3).
 //!
 //! The channel registers, the DMAC registers and the IPU registers are hardware: they are read and
-//! written through the bus in the order the old bodies used. What each construct becomes:
+//! written through the bus in the order the old bodies used, except the DMAC reset and setup. What
+//! each construct becomes:
 //!
+//! - `sceDmaReset`'s register writes (the channels in use zeroed, the end status acknowledged and
+//!   masked, the all-zero environment, the enable bit) are one typed hardware call
+//!   ([`Hardware::ResetDmac`]);
+//! - `sceDmaPutEnv`'s `D_CTRL` field, `D_PCR`, `D_SQWC`, `D_RBOR` and `D_RBSR` writes are gone:
+//!   nothing in the machine reads those settings (transfers complete when they start). The
+//!   validation and the shadow copy the game can read stay;
 //! - the register-level callees inside the unit (`libdma_PhysAddr`, `libdma_WaitChanIdle`,
 //!   `libdma_WaitMadr`, `sceDmaPause`, `sceDmaPutEnv`, `libipu_SetFromChcr`, ...) are direct Rust
 //!   calls; `DIntr`/`EIntr` (guest wrappers of the interrupt mask) and `scePrintf` stay `gcall`s;
@@ -15,15 +22,15 @@
 //!   channel still reads busy after that.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames, register garbage (the results of the
-//! `void` functions), the reads of the DMAC registers `sceDmaPutEnv` made and never used.
+//! `void` functions), the DMAC environment registers `sceDmaPutEnv` wrote (above).
 //! Integer arguments are taken as 32-bit values (the old bodies compared the 64-bit registers: a
 //! non-canonical, not sign-extended argument would differ).
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Hardware};
 
 type R<T> = Result<T, Unwound>;
 
@@ -36,11 +43,6 @@ const SCE_PRINTF: u32 = 0x0042_5c60;
 
 // DMAC registers.
 const D_CTRL: u32 = 0x1000_e000;
-const D_STAT: u32 = 0x1000_e010;
-const D_PCR: u32 = 0x1000_e020;
-const D_SQWC: u32 = 0x1000_e030;
-const D_RBSR: u32 = 0x1000_e040;
-const D_RBOR: u32 = 0x1000_e050;
 const D_ENABLER: u32 = 0x1000_f520;
 const D_ENABLEW: u32 = 0x1000_f590;
 /// `D_ENABLEW` bit: suspend every channel.
@@ -62,10 +64,6 @@ const CHAN_TABLE: u32 = 0x0045_1590;
 const CHAN_FLAGS: u32 = 0x0049_77f0;
 const ENV_SHADOW: u32 = 0x0052_61d0;
 const CHANNELS: u32 = 10;
-/// The `D_CTRL` field tables of `sceDmaPutEnv` (STS, STD and MFD, indexed by the env's selectors).
-const STS_TABLE: u32 = 0x0049_7818;
-const STD_TABLE: u32 = 0x0049_7828;
-const MFD_TABLE: u32 = 0x0049_7838;
 
 /// How often a DMA wait polls before it prints its timeout message and pauses the channel.
 const WAIT_BUDGET: u32 = 0x100_0000;
@@ -274,9 +272,10 @@ pub fn sce_dma_put_env(c: &mut Cpu, env: u32) -> i32 {
     put_env(c, &e)
 }
 
-/// Validate the four selector bytes of `e` (each below 10, the last below 7) and publish it:
-/// `D_CTRL` with its STS, STD, MFD, RELE and cycle-steal fields replaced from the lookup tables,
-/// then `D_PCR`, `D_SQWC`, `D_RBOR` and `D_RBSR`, and the shadow copy at 0x5261d0.
+/// Validate the four selector bytes of `e` (each below 10, the last below 7) and keep it as the
+/// shadow copy at 0x5261d0. (The old body also published it to the DMAC: `D_CTRL`'s STS, STD,
+/// MFD, RELE and cycle-steal fields from the lookup tables at 0x497818.., then `D_PCR`, `D_SQWC`,
+/// `D_RBOR` and `D_RBSR`; nothing in the machine reads them.)
 pub fn put_env(c: &mut Cpu, e: &DmaEnv) -> i32 {
     if e.sts >= 10 {
         return -1;
@@ -290,52 +289,42 @@ pub fn put_env(c: &mut Cpu, e: &DmaEnv) -> i32 {
     if e.rcycle >= 7 {
         return -4;
     }
-    let mut ctrl = c.lw(D_CTRL) as u32;
-    let sts = c.lbu(STS_TABLE + e.sts as u32) as u32;
-    let std = c.lbu(STD_TABLE + e.std as u32) as u32;
-    let mfd = c.lbu(MFD_TABLE + e.mfd as u32) as u32;
-    ctrl = (ctrl & !0x30) | (sts << 4);
-    ctrl = (ctrl & !0xc0) | (std << 6);
-    ctrl = (ctrl & !0xc) | (mfd << 2);
-    if e.rcycle == 0 {
-        ctrl &= !0x2;
-    } else {
-        ctrl |= 0x2;
-        ctrl &= !0x300;
-        ctrl |= (e.rcycle as u32).wrapping_sub(1) << 8;
-    }
-    c.sw(D_CTRL, ctrl as u64);
-    c.sw(D_PCR, ((e.pcr_hi as u32) << 16 | e.pcr_lo as u32) as u64);
-    c.sw(D_SQWC, ((e.sqwc_hi as u32) << 16 | e.sqwc_lo as u32) as u64);
-    c.sw(D_RBOR, e.rbor as u64);
-    c.sw(D_RBSR, e.rbsr as u64);
     for (i, b) in e.bytes().into_iter().enumerate() {
         c.sb(ENV_SHADOW + i as u32, b as u64);
     }
     0
 }
 
-/// `int sceDmaReset(int flag)` (0x3fdfb0): zero the registers of every channel the flag words at
-/// 0x4977f0 mark as in use, acknowledge the DMAC status, publish an all-zero environment, and
-/// set the DMAC enable bit when `flag` is 1. Returns the DMAC enable bit `D_CTRL` had.
-pub fn sce_dma_reset(c: &mut Cpu, flag: u32) -> u32 {
-    let was = c.lw(D_CTRL) as u32 & 1;
+/// The channels the flag words at 0x4977f0 mark as in use, as a mask (bit `i`: channel `i`; the
+/// game marks 0-4, 8 and 9).
+fn channels_in_use(c: &mut Cpu) -> u32 {
+    let mut mask = 0;
     for i in 0..CHANNELS {
         if c.lw(CHAN_FLAGS + 4 * i) != 0 {
-            let p = c.lw(CHAN_TABLE + 4 * i) as u32;
-            for off in [0x80, 0x0, 0x30, 0x10, 0x50, 0x40] {
-                c.sw(p.wrapping_add(off), 0);
-            }
+            mask |= 1 << i;
         }
     }
-    c.sw(D_STAT, 0xff1f);
-    let stat = c.lw(D_STAT) as u32;
-    c.sw(D_STAT, (stat & 0xff1f_0000) as u64);
+    mask
+}
+
+/// `int sceDmaReset(int flag)` (0x3fdfb0): reset the DMAC ([`Hardware::ResetDmac`]: zero the
+/// registers of every channel in use, acknowledge and mask the end status, publish the all-zero
+/// environment, set the enable bit when `flag` is 1) and keep that environment as the shadow
+/// copy. Returns the DMAC enable bit `D_CTRL` had.
+///
+/// (The old body reached each channel's registers through the channel table at 0x451590, which
+/// holds the channels' register blocks in channel order; the hardware call takes the channel
+/// numbers.)
+pub fn sce_dma_reset(c: &mut Cpu, flag: u32) -> u32 {
+    let channels = channels_in_use(c);
+    let was = (c.hooks.hardware)(
+        c,
+        Hardware::ResetDmac {
+            channels,
+            enable: flag == 1,
+        },
+    );
     put_env(c, &DmaEnv::default());
-    if flag == 1 {
-        let ctrl = c.lw(D_CTRL) as u32;
-        c.sw(D_CTRL, (ctrl | 1) as u64);
-    }
     was
 }
 
@@ -798,7 +787,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, boundary_mapped, kernel_map};
-    use crate::difftest::{DATA, Rng, elf_image, fill};
+    use crate::difftest::{DATA, Rng, fill};
     use ssx3_ee::s15 as g;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ps2::platform::machine_of;
@@ -806,7 +795,24 @@ mod tests {
     const DMA_CHAN: u32 = DATA + 0x800;
     const ZERO_BUF: u32 = DATA + 0x400;
     const ENV_BUF: u32 = DATA + 0x1000;
-    const RESET_SCRATCH: u32 = DATA + 0x2000;
+    /// The `ResetDmac` the `reset` fixture expects: the channel mask and the enable flag.
+    const RESET_WANT: u32 = DATA + 0x2000;
+    /// The channel table as the game holds it (the register block of each channel, in channel
+    /// order): what the old `sceDmaReset` reached the channels through.
+    const GAME_CHAN_TABLE: [u32; 10] = [
+        0x1000_8000,
+        0x1000_9000,
+        0x1000_a000,
+        0x1000_b000,
+        0x1000_b400,
+        0x1000_c000,
+        0x1000_c400,
+        0x1000_c800,
+        0x1000_d000,
+        0x1000_d400,
+    ];
+    /// The channels the game marks as in use (the flag words at 0x4977f0).
+    const GAME_CHANNELS: u32 = 0x31f;
     /// The fake `scePrintf`: gate, call counter, and a word it sets (address, value).
     const PRINTF_GATE: u32 = DATA + 0x3000;
     const PRINTF_COUNT: u32 = DATA + 0x3004;
@@ -895,14 +901,52 @@ mod tests {
         a_get_chan,
         true
     );
-    observed!(o_reset, n_reset, g::f_003fdfb0__generated, a_reset, true);
-    observed!(
-        o_put_env,
-        n_put_env,
-        g::f_003fe090__generated,
-        a_put_env,
-        true
-    );
+    /// `sceDmaReset`'s observation: the result, every channel's registers, `D_STAT` and the
+    /// enable bit of `D_CTRL` (its other fields and the environment registers are no longer
+    /// written, see [`put_env`]).
+    fn observe_reset(c: &mut Cpu) {
+        let mut w = vec![c.g[V0][0] as u32];
+        let h = &machine_of(&mut c.bus.plat).hw;
+        for ch in &h.ch {
+            w.extend([
+                ch.chcr, ch.madr, ch.qwc, ch.tadr, ch.asr[0], ch.asr[1], ch.sadr,
+            ]);
+        }
+        w.extend([h.d_stat, h.d_ctrl & 1]);
+        for (i, x) in w.into_iter().enumerate() {
+            c.bus.write32(OBS + 4 * i as u32, x);
+        }
+    }
+
+    fn o_reset(c: &mut Cpu) {
+        g::f_003fdfb0__generated(c);
+        observe_reset(c);
+    }
+
+    /// The typed side, with its one hardware call checked against the fixture's [`RESET_WANT`].
+    fn n_reset(c: &mut Cpu) {
+        let want = Hardware::ResetDmac {
+            channels: c.bus.read32(RESET_WANT),
+            enable: c.bus.read32(RESET_WANT + 4) != 0,
+        };
+        fakes::record_hardware(c);
+        a_reset(c);
+        assert_eq!(fakes::take_hardware(), [want]);
+        observe_reset(c);
+    }
+
+    /// `sceDmaPutEnv`'s observation: only the result (the shadow copy is in RAM; the DMAC
+    /// registers are no longer written).
+    fn o_put_env(c: &mut Cpu) {
+        g::f_003fe090__generated(c);
+        let v = c.g[V0][0] as u32;
+        c.bus.write32(OBS, v);
+    }
+    fn n_put_env(c: &mut Cpu) {
+        a_put_env(c);
+        let v = c.g[V0][0] as u32;
+        c.bus.write32(OBS, v);
+    }
     observed!(o_send, n_send, g::f_003fe2b8__generated, a_send, false);
     observed!(
         o_send_n,
@@ -1188,13 +1232,12 @@ mod tests {
     }
 
     /// Branches: each selector byte rejected in turn (-1 to -4, with values at and above the
-    /// limit), and the full publish with `rcycle` 0 and 1-6; `D_CTRL` random with bits 1, 8-10
-    /// both ways. The tables come from the game image. The DMAC registers and the shadow copy
-    /// are compared.
+    /// limit), and the accepted environment with `rcycle` 0 and 1-6. The result and the shadow
+    /// copy are compared (the old body's DMAC register writes are not: the typed side no longer
+    /// makes them).
     #[test]
     fn put_env() {
         run(o_put_env, n_put_env, 100, &|c, seed| {
-            elf_image(c);
             let mut r = setup(c, seed, 0x3f_e090, 0x003f_e090, false);
             random_dmac(c, &mut r);
             c.g[A0][0] = ENV_BUF as u64;
@@ -1220,29 +1263,48 @@ mod tests {
         });
     }
 
-    /// One channel in use every third seed (its registers are zeroed), the rest scan clean;
-    /// `flag` 0, 1 and 2 (1 sets the enable bit); `D_CTRL` and `D_STAT` random (bit 0 both
-    /// ways). The game image supplies the field tables; the flag words and channel table are
-    /// set here.
+    /// Channels in use: none, one, the game's set (0-4, 8, 9) and a random set (flag words random
+    /// non-zero values); every channel's registers random, so the zeroing shows; `flag` 0, 1 and
+    /// 2 (1 sets the enable bit); `D_CTRL` and `D_STAT` random (the enable bit both ways). The
+    /// fixture writes the game's channel table (the old body reaches the channels through it).
+    /// Every channel's registers, `D_STAT`, the enable bit and the result are dumped into RAM
+    /// after the run ([`observe_reset`]), and the typed side's `ResetDmac` is checked.
     #[test]
     fn reset() {
-        run(o_reset, n_reset, 90, &|c, seed| {
-            elf_image(c);
+        run(o_reset, n_reset, 96, &|c, seed| {
             let mut r = setup(c, seed, 0x3f_dfb0, 0x003f_dfb0, false);
             random_dmac(c, &mut r);
-            let live = (seed % 3 == 0).then(|| seed / 3 % 10);
-            for i in 0..10 {
-                c.bus.write32(CHAN_FLAGS + 4 * i, (Some(i) == live) as u32);
-                c.bus.write32(CHAN_TABLE + 4 * i, RESET_SCRATCH + 0x100 * i);
+            let flag = seed % 3;
+            let channels = match seed / 3 % 4 {
+                0 => 0,
+                1 => 1 << (r.next_u32() % 10),
+                2 => GAME_CHANNELS,
+                _ => r.next_u32() & 0x3ff,
+            };
+            for (i, base) in GAME_CHAN_TABLE.into_iter().enumerate() {
+                let i = i as u32;
+                let in_use = (channels >> i) & 1 != 0;
+                let word = if in_use { r.next_u32() | 1 } else { 0 };
+                c.bus.write32(CHAN_FLAGS + 4 * i, word);
+                c.bus.write32(CHAN_TABLE + 4 * i, base);
             }
-            fill(c, &mut r, RESET_SCRATCH, 0x240);
+            c.bus.write32(RESET_WANT, channels);
+            c.bus.write32(RESET_WANT + 4, (flag == 1) as u32);
             let m = machine_of(&mut c.bus.plat);
-            if seed / 30 % 2 == 0 {
+            for ch in m.hw.ch.iter_mut() {
+                ch.chcr = r.next_u32() & !CHCR_STR;
+                ch.madr = r.next_u32();
+                ch.qwc = r.next_u32() & 0xffff;
+                ch.tadr = r.next_u32();
+                ch.asr = [r.next_u32(), r.next_u32()];
+                ch.sadr = r.next_u32() & 0x3fff;
+            }
+            if seed / 12 % 2 == 0 {
                 m.hw.d_ctrl |= 1;
             } else {
                 m.hw.d_ctrl &= !1;
             }
-            c.g[A0][0] = [0u32, 1, 2][seed as usize % 3] as u64;
+            c.g[A0][0] = flag as u64;
         });
     }
 

@@ -178,20 +178,6 @@ fn copy_block(c: &mut Cpu, src: u32, dst: u32, len: u32) {
     }
 }
 
-/// Wait for hardware while `busy` holds. Time passes (7 cycles a pass, as in the old polling
-/// loop) and a due event is delivered at each pass, so the hardware model advances.
-fn wait_while(c: &mut Cpu, head: u32, mut busy: impl FnMut(&mut Cpu) -> bool) {
-    let mut passes: u64 = 0;
-    while busy(c) {
-        pass(c, POLL_STEP, At::Head(head));
-        passes += 1;
-        if passes > 100_000_000 {
-            (c.hooks.fatal)(c, head, "graphics manager: a hardware wait never finishes");
-            return;
-        }
-    }
-}
-
 /// `void Renderer_Init(PS2GraphicsMan* gm)` (0x375a40): reset the DMA/VIF/VU/GS path, allocate
 /// the two packet buffers, bring the display up, create the defer and texture managers and
 /// register the VBlank and VIF1 interrupt handlers.
@@ -252,27 +238,18 @@ fn renderer_init_in(c: &mut Cpu, gm: u32, frame: u32) -> Flow {
     st(c, at(gm, gm::LIST_CUR), list_aligned);
     vcall(c, gm, 0x3a8, &[0, 0])?;
 
-    // Hardware: DMA control and channel set-up, VIF1 reset.
-    st(c, 0x1000_e010, 0xa006);
-    st(c, 0x1000_9000, 0x81);
-    st(c, 0x1000_a000, 0x81);
-    st(c, 0x1000_3000, 1);
-    st(c, 0x1000_3c10, 9);
-    st(c, 0x1000_3c20, 0);
-    // The GS reset settles (hardware time passes).
+    // The old body went on to the hardware here: it acknowledged the DMAC end status of
+    // channels 1/2 (`sceDmaReset` above already cleared it), wrote the VIF1 and GIF channels'
+    // CHCR (every later start writes the whole CHCR), reset the GIF and VIF1 again
+    // (`sceGsResetPath` above did), flushed VIF1 with the zero quadword stored at the
+    // scratchpad below, and waited for the two channels, VIF1 and the GS FIFO to go idle. DMA
+    // completes inside its start and the GS is detached, so the waits were met at their first
+    // check and the rest is not observable: none of it is asked of the hardware any more. The
+    // GS reset still settles (hardware time passes), and the scratchpad quadword is still
+    // stored.
     pass(c, SETTLE, At::Head(0x0037_5be8));
     c.sd(0x7000_0008, 0);
     c.sd(0x7000_0000, 0);
-    // Flush the VIF1 path through a one-quadword chain at the scratchpad, then wait for the
-    // channels, the VIF and the GS FIFO to go idle.
-    wait_while(c, 0x0037_5c38, |c| c.lw(0x1000_9000) & 0x100 != 0);
-    st(c, 0x1000_9010, 0x8000_0000);
-    st(c, 0x1000_9020, 1);
-    st(c, 0x1000_9000, 0x101);
-    wait_while(c, 0x0037_5c98, |c| c.lw(0x1000_9000) & 0x100 != 0);
-    wait_while(c, 0x0037_5cc0, |c| c.lw(0x1000_a000) & 0x100 != 0);
-    wait_while(c, 0x0037_5ce8, |c| c.lw(0x1000_3c00) & 0x1f00_0003 != 0);
-    wait_while(c, 0x0037_5d10, |c| c.ld(0x1200_1000) & 0xc000 != 0x4000);
 
     // The kick queue starts idle.
     st(c, at(gm, gm::SWAP_STATE), 0);
@@ -986,18 +963,26 @@ mod tests {
 
     /// Branches: the width and the height each with the top bit clear / set (`seed % 4`: both
     /// conversion arms of both queries), the state-block destination at eight alignments
-    /// (`seed / 4 % 8`). Every call, hook call and RAM word of the start-up is compared
-    /// (hardware idle: the waits pass at once; the busy-wait arms are not reached).
+    /// (`seed / 4 % 8`). Every call, hook call and RAM word of the start-up is compared. The old
+    /// body's DMAC/VIF1/GIF register writes and idle waits (met at their first check: the
+    /// hardware is idle and DMA completes inside its start) are not RAM; the typed body asks the
+    /// hardware for nothing in their place (its callees are fakes here).
     #[test]
     fn renderer_init_matches() {
+        fn typed(c: &mut Cpu) {
+            renderer_init_adapter(c);
+            let ops = fakes::take_hardware();
+            assert!(ops.is_empty(), "Renderer_Init asked the hardware: {ops:x?}");
+        }
         boundary(
             ssx3_ee::s12::f_00375a40__generated,
-            renderer_init_adapter,
+            typed,
             32,
             32 * 20,
             &[KERNEL_IDS],
             &|c, seed| {
                 let mut r = machine(c, seed, 0x4731_0001);
+                fakes::record_hardware(c);
                 manager(c, &mut r);
                 sizes(c, &mut r, seed % 2 == 1, seed / 2 % 2 == 1);
                 c.bus
@@ -1123,21 +1108,6 @@ mod tests {
                 c.pc = 0x0039_46e8;
             },
         );
-    }
-
-    /// Seven cycles a pass, events at the loop head, until the hardware is idle.
-    #[test]
-    fn wait_while_lets_seven_cycles_pass() {
-        use crate::waits::testing::{MOVED, watch};
-        const BUSY: u32 = DATA;
-        let mut c = difftest::fresh();
-        c.bus.write32(BUSY, 1);
-        let idle = |c: &mut Cpu, n: usize| c.bus.write32(BUSY, (n < 2) as u32);
-        let w = watch(&mut c, 100, idle, |c| {
-            wait_while(c, 0x1234, |c| c.bus.read32(BUSY) != 0)
-        });
-        assert_eq!(w.events, [(105, 0x1234), (210, 0x1234)]);
-        assert_eq!((w.halts.len(), w.end), (0, (210, MOVED)));
     }
 
     /// The GS reset settles for 70,000 cycles and delivers one event; nothing else in the

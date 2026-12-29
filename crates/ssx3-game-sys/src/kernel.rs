@@ -686,10 +686,15 @@ fn snd_iop_shutdown_a(c: &mut Cpu) {
 // SIF command layer.
 
 /// `sceSifInitCmd` (0x425d38): bring up the SIF command path. With the init flag clear: clear
-/// the command tables, re-enable interrupts, park DMA channel 5, install the DMA chain and the
-/// DMAC 5 handler (`0x426230`, its id at `0x52bcd4`) and enable it, send the init packet
-/// (polling `sceSifGetReg(4)` for the peer); with the flag set only interrupts come back on.
-/// Returns the send's result (or `EIntr`'s).
+/// the command tables, re-enable interrupts, acknowledge a pending SIF0 DMA end status (one
+/// hardware call, [`ssx3_ee_rt::Hardware::AckDmac`]), install the DMA chain and the DMAC 5
+/// handler (`0x426230`, its id at `0x52bcd4`) and enable it, send the init packet (polling
+/// `sceSifGetReg(4)` for the peer); with the flag set only interrupts come back on. Returns the
+/// send's result (or `EIntr`'s).
+///
+/// The old body installed the chain only while SIF0's CHCR start bit was clear; transfers
+/// complete when they start in this machine, so the bit is never set and the chain is always
+/// installed.
 pub fn sce_sif_init_cmd(c: &mut Cpu) -> R<u32> {
     gcall(c, DINTR, NO_ARGS)?;
     if rd32(c, SIF_INITED) != 0 {
@@ -717,14 +722,9 @@ pub fn sce_sif_init_cmd(c: &mut Cpu) -> R<u32> {
     wr32(c, 0x0052_bd0c, cmd);
     wr32(c, 0x0052_bd04, cmd);
     gcall(c, EINTR, NO_ARGS)?;
-    // (FlushCache(0): nothing.) Acknowledge a pending SIF0 DMA interrupt status.
-    const D_STAT: u32 = 0x1000_e010;
-    if c.lw(D_STAT) as u32 & 0x20 != 0 {
-        c.sw(D_STAT, 0x20);
-    }
-    if c.lw(0x1000_c000) as u32 & 0x100 == 0 {
-        gcall(c, SCE_SET_DCHAIN, NO_ARGS)?;
-    }
+    // (FlushCache(0): nothing.) Acknowledge a pending SIF0 DMA end status.
+    (c.hooks.hardware)(c, ssx3_ee_rt::Hardware::AckDmac { channels: 0x20 });
+    gcall(c, SCE_SET_DCHAIN, NO_ARGS)?;
     let id = (c.hooks.add_handler)(c, true, 5, 0x0042_6230, 0);
     wr32(c, SIF_DMAC_HANDLER_ID, id as u32);
     enable_dmac(c, 5)?;
@@ -3737,22 +3737,59 @@ mod tests {
         );
     }
 
+    /// What the `sceSifInitCmd` fixture leaves for the comparison: whether the typed side must
+    /// acknowledge (the init flag was clear), and `D_STAT` after the run.
+    const SIF_INIT_ACKS: u32 = DATA + 0x7f00;
+    const SIF_INIT_D_STAT: u32 = DATA + 0x7f04;
+
     fn sif_init_setup(c: &mut Cpu, seed: u32) {
-        st(c, seed, 0x425d38);
+        let mut r = st(c, seed, 0x425d38);
         gate(c, &[(0x0042_41b0, if seed % 3 == 0 { 0 } else { 5 })]);
-        c.bus.write32(SIF_INITED, (seed % 2) as u32);
+        c.bus.write32(SIF_INITED, seed % 2);
+        c.bus.write32(SIF_INIT_ACKS, (seed % 2 == 0) as u32);
         c.cop0[12] = 0x1_0000 | 0x1000;
+        // SIF0's end status pending or not, the other status bits random, every channel masked
+        // (no DMAC interrupt pending); SIF0's CHCR start bit clear (it never stays set in this
+        // machine).
+        let sif0 = if seed / 6 % 2 == 0 { 0x20 } else { 0 };
+        let hw = &mut ssx3_ps2::platform::machine_of(&mut c.bus.plat).hw;
+        hw.d_stat = (r.next_u32() & 0xe3df) | sif0;
+        hw.ch[5].chcr &= !0x100;
+    }
+
+    fn sif_init_d_stat(c: &mut Cpu) {
+        let s = ssx3_ps2::platform::machine_of(&mut c.bus.plat).hw.d_stat;
+        c.bus.write32(SIF_INIT_D_STAT, s);
+    }
+
+    fn sif_init_old(c: &mut Cpu) {
+        ssx3_ee::s15::f_00425d38__generated(c);
+        sif_init_d_stat(c);
+    }
+
+    /// The typed side, its hardware calls checked: one `AckDmac` of SIF0 when it initialises,
+    /// none when the flag was already set.
+    fn sif_init_typed(c: &mut Cpu) {
+        let want: &[ssx3_ee_rt::Hardware] = if c.bus.read32(SIF_INIT_ACKS) != 0 {
+            &[ssx3_ee_rt::Hardware::AckDmac { channels: 0x20 }]
+        } else {
+            &[]
+        };
+        crate::difftest::fakes::record_hardware(c);
+        sce_sif_init_cmd_a(c);
+        assert_eq!(crate::difftest::fakes::take_hardware(), want);
+        sif_init_d_stat(c);
     }
 
     /// Initialised (flag set: `EIntr` only) and not; the peer already answering (`GetReg` 0
-    /// non-zero) or not (the poll loop, the register handshake). The `D_STAT` and DMA channel
-    /// status branches depend on the I/O registers of the test machine.
+    /// non-zero) or not (the poll loop, the register handshake); SIF0's DMA end status pending
+    /// (acknowledged) or not. `D_STAT` after the run is written into RAM and compared.
     #[test]
     fn sce_sif_init_cmd_matches() {
         install_fakes();
         boundary_mapped(
-            ssx3_ee::s15::f_00425d38__generated,
-            sce_sif_init_cmd_a,
+            sif_init_old,
+            sif_init_typed,
             36,
             &|c, seed| {
                 c.pc = 0x0042_5d38;
