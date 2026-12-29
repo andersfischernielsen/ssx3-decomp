@@ -66,22 +66,11 @@ const START_WIPEOUT: u32 = 0x0010_eb30;
 const CHECK_RESET_PATH: u32 = 0x0011_6120;
 /// `Rider_UpdateBounds(rider, flag)`.
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
-/// `Rider_HandleWallCollision(rider, push-or-0)` / `Rider_CheckRiderCollisions(rider)`.
-const HANDLE_WALL_COLLISION: u32 = 0x0010_5398;
-const CHECK_RIDER_COLLISIONS: u32 = 0x0010_7888;
-/// `Rider_GetMainState(rider)` / `Rider_SetMainState(rider, s)` / `Rider_GetSubState(rider)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
 const SET_MAIN_STATE: u32 = 0x0011_fe78;
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
 const PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
 /// `RiderGroundState_CollideWalls(state)` (the old body leaves `a1 = rider`).
 const GROUND_COLLIDE_WALLS: u32 = 0x0013_f488;
-/// `CollHull_ctor(hull, rider hull record, flag)` / `CollHull_dtor(hull, 2)`.
-const COLL_HULL_CTOR: u32 = 0x0032_f650;
-const COLL_HULL_DTOR: u32 = 0x0032_f708;
-/// `OverlapList_FindClosestContact(list, hull, out, hint)`: the depth in `f0`.
-const FIND_CLOSEST_CONTACT: u32 = 0x0033_42d0;
 /// `Rider_Translate(rider, &vec)`, `Rider_DeflectAlongWall(rider, &contact)`,
 /// `Rider_BuildWorldMatrix(rider)`, `Rider_HandleImpact(rider, &impact, material)`.
 const RIDER_TRANSLATE: u32 = 0x0010_6538;
@@ -91,8 +80,6 @@ const RIDER_HANDLE_IMPACT: u32 = 0x0010_5d98;
 /// `SSXAudioSystem_GetInstance()` / `SSXAudioSystem_PlayGroundWallHitSound(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_PLAY_WALL_HIT: u32 = 0x0029_89a8;
-/// `ObjPtrArray_MergeSort(begin, end, tmp, pass)`.
-const MERGE_SORT: u32 = 0x0013_f8f8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -405,11 +392,11 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     c.peek_at(&[this], |c| gcall(c, GROUND_COLLIDE_WALLS, [this, rider]))?;
     let walls = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, walls, |x| x.sph_mask = 0xffff_ffff);
-    gcall(c, HANDLE_WALL_COLLISION, [rider, 0])?;
-    gcall(c, CHECK_RIDER_COLLISIONS, [rider])?;
+    crate::rider_3::call_rider_handle_wall_collision(c, rider, 0)?;
+    crate::rider_4::call_rider_check_rider_collisions(c, rider)?;
 
     if read_ground_motion(c, this, |g| g.force_natural_air) != 0 {
-        let main = gcall(c, GET_MAIN_STATE, [rider])?;
+        let main = crate::rider_accessors::call_get_main_state(c, rider)?;
         if main == 0 {
             gcall(c, SET_MAIN_STATE, [rider, 1])?;
             let audio = rd32(c, GP_BASE.wrapping_add(GP_AUDIO));
@@ -467,7 +454,7 @@ fn controller_in_contact(c: &mut Cpu, rider: u32, first: bool) -> R<u32> {
 
 /// `CollHull_dtor(&hull, 2)`.
 fn destroy_hull(c: &mut Cpu, hull: u32) -> R<()> {
-    gcall(c, COLL_HULL_DTOR, [hull, 2])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_hull_dtor(c, hull, 2)?;
     Ok(())
 }
 
@@ -482,7 +469,7 @@ fn destroy_hull(c: &mut Cpu, hull: u32) -> R<()> {
 /// wall-hit sound played. The hull is destroyed on every path after its construction.
 pub fn rider_ground_state_collide_walls(c: &mut Cpu, this: u32) -> R<()> {
     let rider = vbase(c, this + GS_RIDER);
-    let sub = gcall(c, GET_SUB_STATE, [rider])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, rider)?;
     if sub == 9 {
         return Ok(());
     }
@@ -506,13 +493,15 @@ fn collide_walls_hit(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let hull = buf.wrapping_add(F_HULL);
     let contact = controller_in_contact(c, rider, false)?;
     let record = read_rider(c, rider, |x| x.sphere_tree);
-    gcall(c, COLL_HULL_CTOR, [hull, record, contact ^ 1])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_hull_ctor(c, hull, record, contact ^ 1)?;
     wr32(c, hull + HULL_FLAG, 1);
     let (up, hint, list) = read_rider(c, rider, |x| {
         (lanes(x.ground_normal), x.wall_hint, x.overlap_list)
     });
     wrq(c, hull + HULL_DIR, up);
-    gcall(c, FIND_CLOSEST_CONTACT, [list, hull, buf, hint])?;
+    ssx3_game_intersect::worldsphtree_8::call_overlap_list_find_closest_contact(
+        c, list, hull, buf, hint,
+    )?;
     let depth = FpuF32(c.f[0]);
     if depth.lt(FpuF32::ZERO) {
         return destroy_hull(c, hull);
@@ -643,13 +632,13 @@ pub fn obj_ptr_array_merge_sort(c: &mut Cpu, begin: u32, end: u32, tmp: u32, pas
         let v = rd32(c, begin);
         wr32(c, first_out, v);
     } else {
-        gcall(c, MERGE_SORT, [begin, mid, first_out, pass])?;
+        call_obj_ptr_array_merge_sort(c, begin, mid, first_out, pass)?;
     }
     if n < 4 {
         let v = rd32(c, mid);
         wr32(c, begin, v);
     } else {
-        gcall(c, MERGE_SORT, [mid, end, begin, pass])?;
+        call_obj_ptr_array_merge_sort(c, mid, end, begin, pass)?;
     }
 
     // Merge the first half (at `first_out`) and the second (at `begin`) into `tmp`.
@@ -698,7 +687,7 @@ pub fn obj_ptr_array_merge_sort(c: &mut Cpu, begin: u32, end: u32, tmp: u32, pas
 pub fn obj_ptr_array_sort(c: &mut Cpu, begin: u32, end: u32, tmp: u32, pass: u32) -> R<()> {
     let n = (end.wrapping_sub(begin) as i32) >> 2;
     if n >= 2 {
-        gcall(c, MERGE_SORT, [begin, end, tmp, pass])?;
+        call_obj_ptr_array_merge_sort(c, begin, end, tmp, pass)?;
     } else if n == 1 {
         let v = rd32(c, begin);
         wr32(c, tmp, v);
@@ -779,6 +768,44 @@ fn a_obj_ptr_array_sort(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ObjPtrArray_MergeSort called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_obj_ptr_array_merge_sort(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0013f8f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = obj_ptr_array_merge_sort(c, x0, x1, x2, x3);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0013_f178,

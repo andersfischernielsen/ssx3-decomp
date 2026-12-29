@@ -51,17 +51,12 @@ type R<T> = Result<T, Unwound>;
 
 /// `Math_Atan(f12)` (answers in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `AnimController_GetLayerAnimId(ctl, layer)` and `AnimController_PlayAnim(ctl, anim, flags)`
-/// (`f12` = blend).
-const ANIM_GET_LAYER_ANIM_ID: u32 = 0x0031_2aa0;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, 3)`,
 /// `BECharInt_GetAttrib4Factor(iface, player, character)` (answers a float in `f0`).
 const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_CHAR_INT_GET_ATTRIB4_FACTOR: u32 = 0x0014_95a8;
-/// `Rider_HandleBoostInput(rider, 0, 0)` and `Rider_CheckResetPath(rider, force, 0)`.
-const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
 const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 /// `SSXAudioSystem_GetInstance()`, `PlayWipeoutSlideSfx(audio, rider)` and
 /// `PlayWipeoutImpactSfx(audio, rider)` (`f12` = the slide amount).
@@ -240,7 +235,7 @@ pub fn rider_prewind_sub_play_directional_anim(c: &mut Cpu, sub: u32, table: u32
 
     // The animation playing on layer 2.
     let ctl = read_rider(c, rider, |r| r.rider_anim);
-    let current = gcall(c, ANIM_GET_LAYER_ANIM_ID, [ctl, ANIM_LAYER])?;
+    let current = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, ctl, ANIM_LAYER)?;
 
     // The row of the table by the angle's sector.
     let row = if mag.eq_s(ZERO) {
@@ -494,7 +489,7 @@ pub fn rider_spin_sub_get_spin_progress(c: &mut Cpu, sub: u32, done: u32, full: 
 /// the current phase's update.
 pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> {
     let rider = vbase(c, sub + WIPE_RIDER);
-    gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, 0, 0])?;
+    crate::rider_13::call_rider_handle_boost_input(c, rider, 0, 0)?;
     let word = rd32(c, pad);
     let reset = gcall(
         c,

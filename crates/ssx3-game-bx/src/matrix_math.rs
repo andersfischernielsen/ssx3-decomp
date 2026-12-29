@@ -15,7 +15,9 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::scratch::lend;
 
 const DET2: u32 = 0x0031_b088;
+#[cfg(test)]
 const DETERMINANT: u32 = 0x0031_b178;
+#[cfg(test)]
 const ADJOINT: u32 = 0x0031_b310;
 const ASIN: u32 = 0x0031_c128;
 const SIN_COS: u32 = 0x0031_be50;
@@ -129,9 +131,9 @@ fn scale_adjoint(c: &mut Cpu, rows: [Quad; 4], reciprocal: Float, high: u64) -> 
 
 /// Invert the matrix in place. Division by zero uses the EE saturated reciprocal.
 fn inverse(c: &mut Cpu, matrix: u32) -> ResultOf<Float> {
-    gcall(c, DETERMINANT, [matrix])?;
+    crate::ps2main::call_mat4_determinant(c, matrix)?;
     let determinant = Float(c.f[0]);
-    gcall(c, ADJOINT, [matrix])?;
+    crate::ps2main::call_mat4_adjoint(c, matrix)?;
     let reciprocal = Float::ONE.div(determinant);
     let at = |i: usize| matrix.wrapping_add(ROW * i as u32);
     let rows = std::array::from_fn(|i| read_quad(c, at(i)));
@@ -456,6 +458,46 @@ fn a_from_two_vectors(c: &mut Cpu) {
         c.g[V0] = halves(value);
         abi::ret(c);
     }
+}
+
+/// Mat4_ToPosQuat called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_to_pos_quat(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0031b748;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [ssx3_ee_rt::cpu::sx(x0), x1 as u64, 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let out = ssx3_ee_rt::cpu::sx(x0);
+        let matrix = x1;
+        let (position, q, diagonal) = to_pos_quat(c, out as u32, matrix);
+        leave_from_matrix(c, q, diagonal);
+        c.g[V0] = [out, halves(position)[1]];
+        c.g[V1] = halves(q);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

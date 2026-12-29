@@ -36,8 +36,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `cRider::~cRider(cRider*, int)` (`Rider_dtor`).
-const RIDER_DTOR: u32 = 0x0011_b978;
 /// `__builtin_delete(void*)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `RiderWipeoutState_dtor(void* this, int)`.
@@ -239,7 +237,7 @@ pub fn rider_base_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> {
         }
 
         if in_chrg & 2 != 0 {
-            gcall(c, RIDER_DTOR, [vb, 0])?;
+            crate::rider_25::call_rider_dtor(c, vb, 0)?;
         }
         if in_chrg & 1 != 0 {
             gcall(c, BUILTIN_DELETE, [this])?;

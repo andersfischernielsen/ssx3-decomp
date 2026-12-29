@@ -61,12 +61,7 @@ const BOARD_PRESS_FLIP_STANCE: u32 = 0x0012_fec8;
 /// `Math_Atan(x in f12)` (answers in `f0`), `Math_SinCos(&sin, &cos, angle in f12)`.
 const MATH_ATAN: u32 = 0x0031_c228;
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `AnimController_GetCurrentAnimID(anim, layer)`, `_PlayAnim(anim, id, 0, blend in f12)`,
-/// `_GetCurrentAnimLength(anim, id)` (answers a float in `f0`), `_FadeOutLayer(anim, layer,
-/// blend in f12)`, `_RotateRoots(anim, angle in f12)`.
-const ANIM_GET_CURRENT_ANIM_ID: u32 = 0x0031_2aa0;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-const ANIM_GET_ANIM_LENGTH: u32 = 0x0031_2790;
 const ANIM_FADE_OUT_LAYER: u32 = 0x0031_1e88;
 const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
 /// `RiderMetrix_SetPressSpin(metrix, mode)` (answers a float in `f0`), `Rider_AddBoost(rider, 1,
@@ -74,8 +69,6 @@ const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
 /// `f0`), `Rider_EmptyStanceHook(rider)`, `Rider_BuildWorldMatrix(rider)`.
 const METRIX_SET_PRESS_SPIN: u32 = 0x0011_9ad8;
 const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-const METRIX_START_UBER_GRIND: u32 = 0x0011_9938;
-const RIDER_STANCE_HOOK: u32 = 0x0011_6930;
 const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `SSXAudioSystem_GetInstance()`, `SSXAudioSystem_PlayHandplantSfx(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -369,7 +362,7 @@ pub fn rider_board_press_sub_check_spin(c: &mut Cpu, this: u32, input: u32) -> R
     let turns = floor(error * inv_two_pi + HALF);
     let error = error - turns * two_pi;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    let anim = gcall(c, ANIM_GET_CURRENT_ANIM_ID, [anim_ctrl, 2])?;
+    let anim = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim_ctrl, 2)?;
     let special = anim.wrapping_sub(0x25) < 2 || anim == 0x1d || anim == 0x1e;
 
     let limit = lit(c, LIT_TURN_LIMIT);
@@ -499,7 +492,7 @@ fn press_flip(c: &mut Cpu, this: u32, anim_id: u32) -> R<()> {
 pub fn rider_board_press_sub_finish_press(c: &mut Cpu, this: u32) -> R<()> {
     let rider = vbase(c, this + BP_RIDER);
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    let anim = gcall(c, ANIM_GET_CURRENT_ANIM_ID, [anim_ctrl, 2])?;
+    let anim = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim_ctrl, 2)?;
     if anim.wrapping_sub(0x25) < 2 {
         let rider = vbase(c, this + BP_RIDER);
         let lean = ff(read_rider(c, rider, |x| x.slewed[12].cur)).abs();
@@ -562,7 +555,9 @@ pub fn rider_handplant_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let mode = read_rider(c, rider, |x| x.handplant_mode as u32);
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
     let id = rd32(c, handplant_row(mode, ty));
-    gcall(c, ANIM_GET_ANIM_LENGTH, [anim_ctrl, id])?;
+    ssx3_game_animation::rideranimbase::call_anim_controller_get_current_anim_length(
+        c, anim_ctrl, id,
+    )?;
     let enter_sec = ff(read_handplant_control(c, this, |h| h.enter_sec));
     let rider = vbase(c, this + HP_RIDER);
     let frame_rate = FpuF32(c.f[0]).div(enter_sec);
@@ -731,7 +726,7 @@ pub fn rider_uber_grind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let stance = read_rider(c, rider, |x| x.railslide_mode as u32);
     let blend = lit(c, LIT_UBER_BLEND);
     let metrix = read_rider(c, rider, |x| x.metrix);
-    gcall(c, METRIX_START_UBER_GRIND, [metrix, word, stance])?;
+    crate::ridermetrix_6::call_start_uber_grind(c, metrix, word, stance)?;
     let rider = vbase(c, this + UG_RIDER);
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
@@ -739,7 +734,7 @@ pub fn rider_uber_grind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     with_rider(c, rider, |x| x.railslide_mode = 3);
     with_uber_grind_control(c, this, |u| u.grind_state = 0);
     let rider = vbase(c, this + UG_RIDER);
-    gcall(c, RIDER_STANCE_HOOK, [rider])?;
+    crate::rider_5::call_rider_empty_stance_hook(c, rider)?;
     let rider = vbase(c, this + UG_RIDER);
     c.f[12] = blend.0;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);

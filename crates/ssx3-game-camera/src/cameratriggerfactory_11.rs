@@ -37,9 +37,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `CameraTriggerMan_ctor(this)` and `CameraTriggerMan_dtor(this, flags)` (at 0x4c5830).
-const CTM_CTOR: u32 = 0x0016_c800;
-const CTM_DTOR: u32 = 0x0016_c888;
 /// `CameraTriggerMan_StaticInitDestroy(init, prio)`.
 const CAMERA_TRIGGER_MAN_STATIC_INIT_DESTROY: u32 = 0x0017_5a20;
 /// `__builtin_delete(p)`.
@@ -357,7 +354,7 @@ pub fn camera_trigger_man_static_init_destroy(c: &mut Cpu, init: u64, prio: u64)
         return Ok(());
     }
     if init == 0 {
-        gcall(c, CTM_DTOR, [TRIGGER_MAN, 2])?;
+        crate::triggeralgorithms::call_camera_trigger_man_dtor(c, TRIGGER_MAN, 2)?;
         return Ok(());
     }
     fill_trigger_man_values(c);
@@ -365,7 +362,7 @@ pub fn camera_trigger_man_static_init_destroy(c: &mut Cpu, init: u64, prio: u64)
     c.sw(TRIGGER_MAN_INIT_FLAGS, 0xffff_ffff);
     c.f[12] = rd32(c, GP_BASE.wrapping_sub(FILL_F12_OFF));
     c.f[13] = rd32(c, GP_BASE.wrapping_sub(FILL_F13_OFF));
-    gcall(c, CTM_CTOR, [TRIGGER_MAN])?;
+    crate::triggeralgorithms::call_camera_trigger_man_ctor(c, TRIGGER_MAN)?;
     Ok(())
 }
 
@@ -474,10 +471,10 @@ pub fn default_2_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         );
         gcall(c, 0x0016_2568, [this, info])?;
 
-        gcall(c, 0x0016_2998, [this, info])?;
+        crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
         let f21 = lit(c, 0x61b8);
         gcall(c, 0x0016_2a20, [this, info])?;
-        gcall(c, 0x0016_2b80, [this, info])?;
+        crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
         gcall(c, 0x0016_2c78, [this, info])?;
 
         setf!(

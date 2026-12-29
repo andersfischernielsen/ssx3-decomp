@@ -26,20 +26,6 @@ const UPDATE_FOR_RIDER: u32 = 0x0016_d320;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ActiveCameraTriggerList_ClearFlags(list)`.
-const CLEAR_FLAGS: u32 = 0x0016_c678;
-/// `ActiveCameraTriggerList_Find(list, trigger)`.
-const FIND: u32 = 0x0016_c6b0;
-/// `ActiveCameraTriggerList_FindById(list, id)`.
-const FIND_BY_ID: u32 = 0x0016_c6e0;
-/// `ActiveCameraTriggerList_Add(list, trigger)`.
-const ADD: u32 = 0x0016_c718;
-/// `ActiveCameraTriggerList_Remove(list, node)`.
-const REMOVE: u32 = 0x0016_c778;
-/// `CameraTriggerMan_PopTriggerStack(stack, key, changed*, out*)`.
-const POP_TRIGGER: u32 = 0x0016_d260;
-/// `CameraTriggerMan_PushTriggerStack(stack, key)`.
-const PUSH_TRIGGER: u32 = 0x0016_d238;
 /// `CameraTrigger_ApplyAction(action, cam)`.
 const APPLY_ACTION: u32 = 0x0016_e1d8;
 
@@ -143,9 +129,13 @@ fn mark_triggers(c: &mut Cpu, mut entry: u32, active: u32, cam: u32) -> R<bool> 
             let position = rider_position(c, cam)?;
             let holds = rd32(c, vtable.wrapping_add(VOLUME_SLOT_FN));
             if gcall(c, holds, [volume.wrapping_add(delta), position])? != 0 {
-                let found = gcall(c, FIND, [active, trigger])?;
+                let found = crate::triggeralgorithms::call_active_camera_trigger_list_find(
+                    c, active, trigger,
+                )?;
                 if found == 0 {
-                    gcall(c, ADD, [active, trigger])?;
+                    crate::triggeralgorithms::call_active_camera_trigger_list_add(
+                        c, active, trigger,
+                    )?;
                 } else {
                     wr32(c, found.wrapping_add(LIST_NODE_POP_FLAG), 1);
                 }
@@ -168,7 +158,7 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
     let list_addr = this
         .wrapping_add(idx.wrapping_mul(MAN_LIST_STRIDE))
         .wrapping_add(MAN_LIST);
-    gcall(c, CLEAR_FLAGS, [list_addr])?;
+    crate::triggeralgorithms::call_active_camera_trigger_list_clear_flags(c, list_addr)?;
 
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
@@ -201,20 +191,31 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
                 }
                 let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
                 let key = rd32(c, record.wrapping_add(RECORD_KEY));
-                let popped = gcall(c, POP_TRIGGER, [stack, key, changed_ptr, out_ptr])?;
+                let popped = crate::cameratriggerman::call_camera_trigger_man_pop_trigger_stack(
+                    c,
+                    stack,
+                    key,
+                    changed_ptr,
+                    out_ptr,
+                )?;
                 let changed = rd32(c, changed_ptr);
                 if popped != 0 {
                     let action = rd32(c, record.wrapping_add(RECORD_ACTION_POP));
                     gcall(c, APPLY_ACTION, [action, cam])?;
                 } else if changed != 0 {
                     let out = rd32(c, out_ptr);
-                    let found = gcall(c, FIND_BY_ID, [list_addr, out])?;
+                    let found =
+                        crate::triggeralgorithms::call_active_camera_trigger_list_find_by_id(
+                            c, list_addr, out,
+                        )?;
                     if found != 0 {
                         let action = rd32(c, found.wrapping_add(RECORD_ACTION_PUSH));
                         gcall(c, APPLY_ACTION, [action, cam])?;
                     }
                 }
-                node = gcall(c, REMOVE, [list_addr, node])?;
+                node = crate::triggeralgorithms::call_active_camera_trigger_list_remove(
+                    c, list_addr, node,
+                )?;
             }
             Ok(())
         })?;
@@ -232,7 +233,7 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
             if push != 0 {
                 let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
                 let key = rd32(c, record.wrapping_add(RECORD_KEY));
-                gcall(c, PUSH_TRIGGER, [stack, key])?;
+                crate::cameratriggerman::call_camera_trigger_man_push_trigger_stack(c, stack, key)?;
                 let record = rd32(c, node.wrapping_add(LIST_NODE_RECORD));
                 let action = rd32(c, record.wrapping_add(RECORD_ACTION_PUSH));
                 gcall(c, APPLY_ACTION, [action, cam])?;

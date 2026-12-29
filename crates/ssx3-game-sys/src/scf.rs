@@ -48,9 +48,6 @@ const CLOCK_ADD_MINUTES: u32 = 0x0040_bf48;
 const GET_OSD_PARAM: u32 = 0x0042_3e50;
 /// `GetOsdConfigParam2(void *out, u32 size, u32 offset)`.
 const GET_OSD_PARAM2: u32 = 0x0042_40b0;
-const SCE_OPEN: u32 = 0x0042_7d60;
-const SCE_CLOSE: u32 = 0x0042_7fe8;
-const SCE_READ: u32 = 0x0042_83a0;
 
 const NO_ARGS: [u32; 0] = [];
 
@@ -146,10 +143,10 @@ fn bin_to_bcd_value(bin: u8) -> u8 {
 /// from disc the first time.
 pub fn read_rom_ver(c: &mut Cpu) -> R<u32> {
     if c.lbu(ROMVER_CACHED) == 0 {
-        let fd = gcall(c, SCE_OPEN, [ROMVER_PATH, 1])? as i32;
+        let fd = crate::fs::call_sce_open(c, ROMVER_PATH, 1, 0)? as i32;
         if fd >= 0 {
-            gcall(c, SCE_READ, [fd as u32, ROMVER_CACHED, ROMVER_LEN])?;
-            gcall(c, SCE_CLOSE, [fd as u32])?;
+            crate::fs::call_sce_read(c, fd as u32, ROMVER_CACHED, ROMVER_LEN)?;
+            crate::fs::call_sce_close(c, fd as u32)?;
         }
     }
     Ok(ROMVER_CACHED)

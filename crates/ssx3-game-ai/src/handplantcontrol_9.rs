@@ -58,10 +58,6 @@ const NO_ARGS: [u32; 0] = [];
 
 /// `cRider::cRider(rider)`.
 const RIDER_CTOR: u32 = 0x0011_b698;
-/// `AnimController::~AnimController(this, flags)`.
-const ANIM_CONTROLLER_DTOR: u32 = 0x0031_1958;
-/// `RiderHandplantState_UpdateVelocity(this)`.
-const UPDATE_VELOCITY: u32 = 0x0013_9548;
 /// `Math_Asin(f12)` (the result in `f0`), `Math_SinCos(&sin, &cos)` (the angle in `f12`) and
 /// `Math_Sin(f12)` (the result in `f0`).
 const MATH_ASIN: u32 = 0x0031_c128;
@@ -171,7 +167,7 @@ pub fn rider_handplant_state_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32
 /// `void cRiderAnim::~cRiderAnim(this, flags)` (0x144610): runs the `AnimController` destructor
 /// on `this`; the flags register goes on to it untouched. Returns what it returned.
 pub fn rider_anim_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
-    gcall(c, ANIM_CONTROLLER_DTOR, [this, flags])
+    ssx3_game_animation::rideranimbase::call_anim_controller_dtor(c, this, flags)
 }
 
 // --- RiderHandplantState_Exit. -----------------------------------------------------------------
@@ -184,7 +180,9 @@ const S_RIDER: u32 = 0xa0;
 /// `RiderHandplantState_UpdateVelocity` and stores the quad it leaves at `this+0x10` into the
 /// rider's velocity.
 pub fn rider_handplant_state_exit(c: &mut Cpu, this: u32) -> R<()> {
-    c.lend_whole(&[this], |c| gcall(c, UPDATE_VELOCITY, [this]))?;
+    c.lend_whole(&[this], |c| {
+        crate::handplantcontrol_15::call_update_velocity(c, this)
+    })?;
     let q = lanes(read_handplant_motion(c, this, |m| m.exit_vel));
     let rider = vbase(c, this.wrapping_add(S_RIDER));
     with_rider(c, rider, |x| x.velocity = floats(q));

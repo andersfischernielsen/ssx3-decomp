@@ -41,6 +41,7 @@ const MATH_ATAN: u32 = 0x0031_c228;
 /// `Rider_ResetBoostMeter(rider, mode)`.
 const RESET_BOOST_METER: u32 = 0x0012_0d58;
 /// `Rider_dtor(rider, flags)`.
+#[cfg(test)]
 const RIDER_DTOR: u32 = 0x0011_b978;
 /// `__builtin_delete(ptr)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
@@ -173,7 +174,7 @@ fn state_dtor(c: &mut Cpu, this: u32, flags: u32, l: &DtorLayout) -> R<()> {
     }
     if flags & 2 != 0 {
         let rider = rd32(c, this.wrapping_add(l.rider_ptr));
-        gcall(c, RIDER_DTOR, [rider, 0])?;
+        crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
         gcall(c, BUILTIN_DELETE, [this])?;

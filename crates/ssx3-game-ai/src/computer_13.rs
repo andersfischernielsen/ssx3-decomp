@@ -55,8 +55,6 @@ type V4 = [VuF32; 4];
 const PATHS: u32 = 0x004d_33a0;
 /// `PathData_FindMarker(paths, 1, id)` (0x26b5e0): the start marker record of the rider.
 const FIND_MARKER: u32 = 0x0026_b5e0;
-/// `float Rider_GetStartPoseAngle(rider)` (0x115b08).
-const GET_START_POSE_ANGLE: u32 = 0x0011_5b08;
 /// `Rider_Place(rider, const Vec4 *pos, const Vec4 *dir, int mode)` (0x11d660); `f12` = 0.
 const RIDER_PLACE: u32 = 0x0011_d660;
 /// `float Path_GetClosestPointFrom(path, const Vec4 *pos, Vec4 *out_a, float *out_b, t0 = state,
@@ -64,8 +62,6 @@ const RIDER_PLACE: u32 = 0x0011_d660;
 const CLOSEST_POINT_FROM: u32 = 0x0026_a638;
 /// `Path_GetPointAtDistance(Vec4 *out, path, 0)` with `f12` the distance (0x26ab20).
 const POINT_AT_DISTANCE_F12: u32 = 0x0026_ab20;
-/// `int PathData_FindNearAIPaths(paths, const Vec4 *pos, Path **out, int max)` (0x26af98).
-const FIND_NEAR_PATHS: u32 = 0x0026_af98;
 /// `float Path_GetClosestPoint(path, const Vec4 *pos, Vec4 *out, float *distance, t0 = 1)`
 /// (0x26a428): `f0` out.
 const CLOSEST_POINT: u32 = 0x0026_a428;
@@ -73,14 +69,8 @@ const CLOSEST_POINT: u32 = 0x0026_a428;
 const PATH_LENGTH: u32 = 0x0026_ac48;
 /// `Path_FindMarkerBoundary(Vec4 *out, path, const float *distance)` (0x269f18).
 const POINT_AT_DISTANCE: u32 = 0x0026_9f18;
-/// `PathData_GetTrackPath(paths, id)` (0x26af70) and `PathData_GetAIPath(paths, id)` (0x26af88).
-const GET_TRACK_PATH: u32 = 0x0026_af70;
-const GET_AI_PATH: u32 = 0x0026_af88;
 /// `RiderMetrix_ShowHUDMsg1A(metrix)` (0x11a0e0).
 const SHOW_HUD_MSG_1A: u32 = 0x0011_a0e0;
-/// `Rider_IsLoaded(rider)` (0x11d640) and `float Rider_GetDistToFinish(rider)` (0x113128).
-const RIDER_IS_LOADED: u32 = 0x0011_d640;
-const RIDER_GET_DIST_TO_FINISH: u32 = 0x0011_3128;
 
 /// The FX objects' per-frame update calls: (offset in the rider base, callee).
 const UPDATE_FX_CALLS: [(u32, u32); 12] = [
@@ -119,8 +109,6 @@ const ANIM_LOAD_STATE: u32 = 0x0010_4de0;
 const MODEL_LOAD_STATE: u32 = 0x0031_0ee0;
 const AIR_PREDICTOR_LOAD_STATE: u32 = 0x0011_3ad8;
 const METRIX_LOAD_STATE: u32 = 0x0011_74e8;
-/// `RiderGroundState_LoadState(rider, stream)` (0x13f880).
-const GROUND_STATE_LOAD_STATE: u32 = 0x0013_f880;
 /// The sub-state load calls with the stream in `a1`: (offset in the rider base, callee).
 const LOAD_STATE_SUBS_A: [(u32, u32); 14] = [
     (0x20, 0x0013_ace8),
@@ -360,7 +348,7 @@ pub fn ai_reset_rider_relations(c: &mut Cpu, ai: u32) -> R<()> {
             let slot = j as usize;
             let mut valid = 0;
             if i != j && (j as i32) < count(c) {
-                gcall(c, RIDER_IS_LOADED, [rider])?;
+                crate::rider_accessors::call_is_loaded(c, rider)?;
                 valid = (c.g[V0][0] != 0) as i32;
             }
             with_rider(c, rider, |r| r.relations[slot].valid = valid);
@@ -385,7 +373,7 @@ pub fn ai_reset_rider_relations(c: &mut Cpu, ai: u32) -> R<()> {
             });
         }
         let rider = rider_at(c, i)?;
-        gcall(c, RIDER_GET_DIST_TO_FINISH, [rider])?;
+        crate::computer_4::call_rider_get_dist_to_finish(c, rider)?;
         let dist = f0(c).to_f32();
         let rider = rider_at(c, i)?;
         with_rider(c, rider, |r| {
@@ -430,7 +418,7 @@ pub fn rider_init_track_paths(c: &mut Cpu, this: u32, place: u64) -> R<()> {
             }
             wr32(c, at(dir, 12), 0);
             wr32(c, at(pos, 12), ONE_BITS);
-            gcall(c, GET_START_POSE_ANGLE, [this])?;
+            crate::rider_24::call_rider_get_start_pose_angle(c, this)?;
             let angle = VuF32(c.f[0]);
             // pos += dir * angle (VU0: vmul with the angle's x broadcast, then vadd).
             let step = vscale(rdq(c, dir), angle);
@@ -529,7 +517,13 @@ pub fn rider_snap_to_nearest_ai_path(c: &mut Cpu, this: u32) -> R<()> {
         let here = at(this, R_POS);
         let mut best_path = 0u32;
 
-        gcall(c, FIND_NEAR_PATHS, [PATHS, here, fp, SNAP_MAX_PATHS])?;
+        ssx3_game_bx::bxstringctor_4::call_path_data_find_near_ai_paths_thunk(
+            c,
+            PATHS,
+            here,
+            fp,
+            SNAP_MAX_PATHS,
+        )?;
         let found = c.g[V0][0];
         let mut best = lit(c, LIT_SCORE_START);
         if (found as i64) > 0 {
@@ -709,7 +703,7 @@ pub fn rider_base_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 
         // The sub-state objects and the FX objects.
         c.lend_at(&[this], |c| {
-            gcall(c, GROUND_STATE_LOAD_STATE, [this, stream])
+            crate::handplantcontrol_6::call_rider_ground_state_load_state(c, this, stream)
         })?;
         for (off, target) in LOAD_STATE_SUBS_A {
             let sub = at(this, off);
@@ -731,11 +725,11 @@ pub fn rider_base_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         stream_read(c, stream, record, STATE_RECORD_SIZE)?;
         stream_read(c, stream, at(fp, LS_STRINGS), 8)?;
         let id = rd32(c, at(fp, LS_STRINGS));
-        let path = gcall(c, GET_TRACK_PATH, [PATHS, id])?;
+        let path = ssx3_game_bx::bxstringctor_3::call_path_data_get_track_path(c, PATHS, id)?;
         let part = vbase(c, at(this, R_PART));
         with_rider(c, part, |r| r.track_path = path);
         let id = rd32(c, at(fp, LS_STRINGS + 4));
-        let path = gcall(c, GET_AI_PATH, [PATHS, id])?;
+        let path = ssx3_game_bx::bxstringctor_3::call_path_data_get_ai_path(c, PATHS, id)?;
         let part = vbase(c, at(this, R_PART));
         with_rider(c, part, |r| r.ai_path = path);
 
@@ -817,6 +811,135 @@ fn a_rider_base_load_state(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AI_ResetRiderRelations called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_reset_rider_relations(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0010f3b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ai_reset_rider_relations(c, x0);
+        finish(c, ra, r.is_ok());
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBase_UpdateFX called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_base_update_fx(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00111948;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_base_update_fx(c, x0);
+        finish(c, ra, r.is_ok());
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBase_RenderFX called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_base_render_fx(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001119f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_base_render_fx(c, x0);
+        finish(c, ra, r.is_ok());
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderBase_LoadState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_base_load_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00111d98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_base_load_state(c, x0, x1);
+        finish(c, ra, r.is_ok());
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0011_2180,

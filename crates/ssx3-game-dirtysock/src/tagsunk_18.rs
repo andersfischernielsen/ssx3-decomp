@@ -47,13 +47,11 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const NET_CONN_MAC: u32 = 0x003f_3f78;
 const LOBBY_HASH_MEMORY_RANGES: u32 = 0x003e_fd30;
 const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
 const EA_MEM_ALLOC: u32 = 0x0031_7d70;
 const LOBBY_MAN_QUERY_OWN_STATS: u32 = 0x0025_cfe0;
 const LOBBY_MAN_REQUEST_NEWS: u32 = 0x0025_e0c8;
-const LOBBY_MAN_PARSE_NAME_SUGGESTIONS: u32 = 0x0025_bc48;
 
 // --- Guest constants, field names and tags. ----------------------------------------------------
 
@@ -195,7 +193,7 @@ pub fn lobby_man_on_create_persona_reply(c: &mut Cpu, self_: u32, msg: u32) -> R
         (event, head)
     } else {
         if status == STATUS_DUPL {
-            gcall(c, LOBBY_MAN_PARSE_NAME_SUGGESTIONS, [self_, msg])?;
+            crate::tagsunk::call_lobby_man_parse_name_suggestions(c, self_, msg)?;
         }
         let event = alloc_named(c, 0xc, NET_EVENT_TAG)?;
         let st = c.lw(msg.wrapping_add(8)) as u32;
@@ -357,7 +355,7 @@ pub fn lobby_man_select_persona(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
     call_wide(c, C_BX_STRING_ASSIGN_CSTR, [string, name])?;
     let mut record = TagRecord::new(PERSONA_RECORD);
     c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
-    gcall(c, NET_CONN_MAC, [])?;
+    crate::lobbyutil_6::call_net_conn_mac(c)?;
     let mac = c.g[V0][0];
     record.set_string(c, TAG_MID.into(), mac)?;
     c.g[V0][0] = record.set_string(c, TAG_PID.into(), PID_VALUE.into())?;
@@ -464,6 +462,51 @@ fn a_lobby_man_create_persona(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// LobbyMan_SelectPersona called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_man_select_persona(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0025cd50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_man_select_persona(c, ssx3_ee_rt::cpu::sx(x0), ssx3_ee_rt::cpu::sx(x1));
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0025_c8a8,

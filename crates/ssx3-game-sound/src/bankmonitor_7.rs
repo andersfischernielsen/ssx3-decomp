@@ -47,11 +47,7 @@ type R<T> = Result<T, Unwound>;
 
 const SOUND_MANAGER_CTOR: u32 = 0x002a_de88;
 const SND_PLAY_PARAMS_CTOR: u32 = 0x002a_9350;
-const BANK_MONITOR_TIMER_INIT: u32 = 0x002a_d848;
-const BANK_MONITOR_BASE_CTOR: u32 = 0x002a_d9c8;
-const BANK_MONITOR_INSTANCE_CTOR: u32 = 0x002a_b9e0;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const SNDSYS_ADD_100HZ_CLIENT: u32 = 0x003b_5910;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -147,7 +143,7 @@ pub fn bank_monitor_base_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) ->
         with_audio_base(c, this, BANK_MONITOR, |a| a.monitor_re_entry_check = 0);
         let mut slot = this.wrapping_add(BASE_SLOTS);
         for _ in 0..BASE_SLOT_COUNT {
-            gcall(c, BANK_MONITOR_TIMER_INIT, [slot])?;
+            crate::bankmonitor::call_bank_monitor_timer_init(c, slot)?;
             slot = slot.wrapping_add(BASE_SLOT_SIZE);
         }
         let gp = c.g[GP][0] as u32;
@@ -173,7 +169,7 @@ pub fn bank_monitor_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u3
             set_vbase(c, this, sound_sys);
             gcall(c, SOUND_MANAGER_CTOR, [sound_sys, heap, heap])?;
         }
-        gcall(c, BANK_MONITOR_BASE_CTOR, [this, 0, heap])?;
+        call_bank_monitor_base_ctor(c, this, 0, heap)?;
         let obj = vbase(c, this);
         wr32(c, obj.wrapping_add(4), VT_BANK_MONITOR);
         if inchrg == 0 {
@@ -194,7 +190,7 @@ pub fn bank_monitor_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u3
         let base = alloc.wrapping_add(0x10);
         let mut slot = base;
         for _ in 0..BANK_INSTANCE_COUNT {
-            gcall(c, BANK_MONITOR_INSTANCE_CTOR, [slot])?;
+            crate::streamsys::call_bank_monitor_instance_ctor(c, slot)?;
             slot = slot.wrapping_add(BANK_INSTANCE_SIZE);
         }
         with_audio_base(c, this, BANK_MONITOR, |a| a.bank_monitor_instance = base);
@@ -205,7 +201,7 @@ pub fn bank_monitor_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u3
 /// `void cMonitor::MONITOR_BeginMonitoring()` (0x2adbf0): register `cMonitor_Tick100Hz`
 /// (`0x2ad998`) with the sound system's 100 Hz client list (`SNDSYS_add100hzclient`).
 pub fn bank_monitor_install_tick_callback(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, SNDSYS_ADD_100HZ_CLIENT, [0x002a_d998])?;
+    let _ = ssx3_game_sys::snd::call_add_tick_callback(c, 0x002a_d998)?;
     Ok(())
 }
 
@@ -738,6 +734,43 @@ fn a_speech_bank_load(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BankMonitor_BaseCtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bank_monitor_base_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002ad9c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), x2 as u64, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = bank_monitor_base_ctor(c, x0, ssx3_ee_rt::cpu::sx(x1), x2);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002a_cd08, a_bank_monitor_ctor, "BankMonitor_ctor"),
     (

@@ -57,19 +57,11 @@ const MEM_COPY: u32 = 0x003e_6574;
 const CROWD_BIND: u32 = 0x0022_9820;
 const CROWD_ADD: u32 = 0x0022_9788;
 const CROWD_REMOVE: u32 = 0x0022_97d8;
-/// `WorldObjFactory_AttachModifier` / `checkActiveNode` (0x002f_ae38),
-/// `cMemMan_alloc` (0x0031_7d70) and `cObjectNode` ctor (0x0035_6db0).
-const WOF_ATTACH_MODIFIER: u32 = 0x002f_ae38;
 const WOF_ALLOC_NAMED: u32 = 0x0031_7d70;
 const WOF_OBJECT_CTOR: u32 = 0x0035_6db0;
 /// `ModObj_AddUVScrollModifier` (0x0035_5b90).
 const WSUV_ADD_MODIFIER: u32 = 0x0035_5b90;
-/// `Rider_GetMainState` (0x0011_fe98), `Rider_RotateAroundAxis` (0x0011_dfe0),
-/// `Rider_EmptyStanceHook` (0x0011_6930), `AnimController_RotateRoots` (0x0031_1b48) and
-/// `cRiderAnimBase_play` (0x0031_28e8).
-const RGO_GET_MAIN_STATE: u32 = 0x0011_fe98;
 const RGO_ROTATE_AROUND_AXIS: u32 = 0x0011_dfe0;
-const RGO_EMPTY_STANCE_HOOK: u32 = 0x0011_6930;
 const RGO_ROTATE_ROOTS: u32 = 0x0031_1b48;
 const RGO_PLAY: u32 = 0x0031_28e8;
 
@@ -375,7 +367,7 @@ pub fn rider_reset_grind_orientation(c: &mut Cpu, rider: u32) -> R<u64> {
     if read_rider(c, rider, |r| r.railslide_mode) == 0 {
         return Ok(0);
     }
-    let main_state = gcall(c, RGO_GET_MAIN_STATE, [rider])?;
+    let main_state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
     if main_state == 1 {
         let side = read_rider(c, rider, |r| r.railslide_mode) as u32;
         if side.wrapping_sub(3) < 2 {
@@ -395,7 +387,7 @@ pub fn rider_reset_grind_orientation(c: &mut Cpu, rider: u32) -> R<u64> {
         gcall(c, RGO_PLAY, [anim, id, 0])?;
         with_rider(c, rider, |r| r.railslide_mode = 0);
     } else {
-        let state2 = gcall(c, RGO_GET_MAIN_STATE, [rider])?;
+        let state2 = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
         if state2 == 0 {
             let side = read_rider(c, rider, |r| r.railslide_mode) as u32;
             if side == 3 {
@@ -411,7 +403,7 @@ pub fn rider_reset_grind_orientation(c: &mut Cpu, rider: u32) -> R<u64> {
         }
         with_rider(c, rider, |r| r.railslide_mode = 0);
     }
-    gcall(c, RGO_EMPTY_STANCE_HOOK, [rider])?;
+    ssx3_game_ai::rider_5::call_rider_empty_stance_hook(c, rider)?;
     Ok(c.g[V0][0])
 }
 
@@ -470,7 +462,9 @@ pub fn world_obj_factory_object(
                 for (i, w) in block.iter().enumerate() {
                     c.sw(buf.wrapping_add(4 * i as u32), *w as u64);
                 }
-                gcall(c, WOF_ATTACH_MODIFIER, [node, 0x11, buf])
+                ssx3_game_seg::seg_1fbe38::call_world_obj_factory_attach_modifier(
+                    c, node, 0x11, buf,
+                )
             })?;
             res == 0
         } else {
@@ -736,6 +730,39 @@ fn a_computer_actor_rider_think_natural_air(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// StreamFile_ClassifyChunk called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_stream_file_classify_chunk(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003dfe88;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = stream_file_classify_chunk(c, x0, x1);
+        crate::abi::set_ret(c, v as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0030_3ba0,

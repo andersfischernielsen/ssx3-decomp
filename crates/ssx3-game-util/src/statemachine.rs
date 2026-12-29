@@ -46,13 +46,9 @@ const COPY_N: u32 = 0x002c_25b8;
 const TIME_ADD_SECONDS: u32 = 0x002c_7328;
 /// `Date_IsLeapYear(clock, year)`.
 const DATE_IS_LEAP_YEAR: u32 = 0x002c_71c0;
-/// `Date_DaysInMonth` and `Date_AddDays` (typed in this unit, called by address).
-const DATE_DAYS_IN_MONTH: u32 = 0x002c_7208;
 const DATE_ADD_DAYS: u32 = 0x002c_7260;
 /// `ConsoleClock_Update` (typed in this unit, called by address).
 const CLOCK_UPDATE: u32 = 0x002c_73c0;
-/// `cPS2ConsoleConfig_ctor` (typed in this unit, called by address).
-const CONFIG_CTOR: u32 = 0x002c_7478;
 /// The libscf queries: SPDIF, language, date format, time notation, and libcdvd's clock read,
 /// libscf's local-time conversion.
 const SCF_GET_SPDIF: u32 = 0x0040_baa8;
@@ -302,7 +298,7 @@ pub fn date_add_days(
     loop {
         let month = rd32(c, month_ptr);
         let year = rd32(c, year_ptr);
-        let in_month = gcall(c, DATE_DAYS_IN_MONTH, [this, month, year])? as i32;
+        let in_month = call_days_in_month(c, this, month, year)? as i32;
         let day = rd32(c, day_ptr) as i32;
         let target = day.wrapping_add(left);
         if in_month >= target {
@@ -333,7 +329,7 @@ pub fn date_add_days(
 /// construct it; the constructor's answer.
 pub fn config_create(c: &mut Cpu) -> R<u32> {
     let mem = gcall(c, ALLOC_NAMED, [CONFIG_SIZE, CONFIG_TAG])?;
-    gcall(c, CONFIG_CTOR, [mem])
+    call_config_ctor(c, mem)
 }
 
 /// The two BCD digits of an RTC byte.
@@ -503,6 +499,70 @@ fn a_config_dtor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Date_DaysInMonth called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_days_in_month(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c7208;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = days_in_month(c, x0, x1, x2);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cPS2ConsoleConfig_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_config_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c7478;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = config_ctor(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_6f78, a_format_time, "ConsoleClock_FormatTime"),
     (0x002c_7440, a_config_create, "cPS2ConsoleConfig_Create"),

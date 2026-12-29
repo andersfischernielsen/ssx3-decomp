@@ -20,6 +20,10 @@
 //! void functions), event delivery. `AnimData_Identity` returns its first argument and nothing
 //! else is observable (the old body only spilled the argument registers to its own frame).
 
+/// `AnimMath_StaticInitDestroy(init, priority)` and `AnimTables_StaticInitDestroy(init,
+/// priority)`, called by the constructor stubs.
+#[cfg(test)]
+const ANIM_MATH_STATIC_INIT: u32 = 0x0031_50f8;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -33,10 +37,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions called by address. --------------------------------------------------------
 
-/// `AnimMath_StaticInitDestroy(init, priority)` and `AnimTables_StaticInitDestroy(init,
-/// priority)`, called by the constructor stubs.
-const ANIM_MATH_STATIC_INIT: u32 = 0x0031_50f8;
-const ANIM_TABLES_STATIC_INIT: u32 = 0x0031_5a20;
 /// `Math_SinCos(float angle (f12), float* sin, float* cos)`.
 const MATH_SINCOS: u32 = 0x0031_be50;
 
@@ -769,13 +769,13 @@ pub fn math_static_init(c: &mut Cpu, initialize: u32, priority: u32) {
 /// `void AnimMath_GlobalCtors(void)` (0x315a00): the unit's constructor stub,
 /// `AnimMath_StaticInitDestroy(1, 0xffff)`.
 pub fn math_global_ctors(c: &mut Cpu) -> R<u32> {
-    gcall(c, ANIM_MATH_STATIC_INIT, [1, INIT_PRIORITY])
+    call_math_static_init(c, 1, INIT_PRIORITY)
 }
 
 /// `void AnimTables_GlobalCtors(void)` (0x316878): the unit's constructor stub,
 /// `AnimTables_StaticInitDestroy(1, 0xffff)`.
 pub fn tables_global_ctors(c: &mut Cpu) -> R<u32> {
-    gcall(c, ANIM_TABLES_STATIC_INIT, [1, INIT_PRIORITY])
+    call_tables_static_init(c, 1, INIT_PRIORITY)
 }
 
 /// `void XForm_SetRotationZ(XForm* self, float angle)` (0x3158e8, `cRiderAnimBase::
@@ -858,6 +858,70 @@ fn a_xform_set_rotation_z(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AnimMath_StaticInitDestroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_math_static_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003150f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        math_static_init(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AnimTables_StaticInitDestroy called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_tables_static_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00315a20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        tables_static_init(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_50b0, a_empty_hook, "AnimData_EmptyHook"),
     (

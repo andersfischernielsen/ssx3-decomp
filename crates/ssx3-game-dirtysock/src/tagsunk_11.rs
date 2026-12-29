@@ -31,7 +31,6 @@ type R<T> = Result<T, Unwound>;
 
 const USB_KB_SHUTDOWN: u32 = 0x003f_62f8;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const MEM_MOVE: u32 = 0x0041_610c;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
@@ -278,7 +277,7 @@ fn buddy_vector_insert(c: &mut Cpu, this: u32, pos: u32, xref: u32) -> R<u32> {
         c.sw(this.wrapping_add(BUDDY_VEC_LAST), new_last as u64);
         let x_val = rd32(c, xref);
         let dest = a0.wrapping_sub(a2);
-        let ret = gcall(c, MEM_MOVE, [dest, pos, a2])?;
+        let ret = ssx3_game_sys::string::call_memmove(c, dest, pos, a2)?;
         c.sw(pos, x_val as u64);
         return Ok(ret);
     }
@@ -309,7 +308,7 @@ fn buddy_vector_insert(c: &mut Cpu, this: u32, pos: u32, xref: u32) -> R<u32> {
     let offset = pos.wrapping_sub(first_after_alloc);
     let prefix_a2 = align4_bytes(offset);
     let new_pos = newbuf.wrapping_add(offset);
-    let _ = gcall(c, MEM_MOVE, [newbuf, first_after_alloc, prefix_a2])?;
+    let _ = ssx3_game_sys::string::call_memmove(c, newbuf, first_after_alloc, prefix_a2)?;
     if new_pos != 0 {
         let x_val = rd32(c, xref);
         c.sw(new_pos, x_val as u64);
@@ -319,7 +318,7 @@ fn buddy_vector_insert(c: &mut Cpu, this: u32, pos: u32, xref: u32) -> R<u32> {
     let tail_raw = last_after_prefix.wrapping_sub(pos);
     let new_last = after_pos.wrapping_add(tail_raw);
     let tail_a2 = align4_bytes(tail_raw);
-    let _ = gcall(c, MEM_MOVE, [after_pos, pos, tail_a2])?;
+    let _ = ssx3_game_sys::string::call_memmove(c, after_pos, pos, tail_a2)?;
     let old_first = rd32(c, this.wrapping_add(BUDDY_VEC_FIRST));
     let old_cap = rd32(c, this.wrapping_add(BUDDY_VEC_CAP));
     let cap_count = ((old_cap.wrapping_sub(old_first) as i32) >> 2) as u32;
@@ -402,6 +401,39 @@ fn a_buddy_man_challenger_vector_insert(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cUsbKeyboard_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_usb_keyboard_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00266850;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_usb_keyboard_dtor(c, x0, x1);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0026_6578,

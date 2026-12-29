@@ -31,14 +31,10 @@ const GP_BASE: u32 = 0x004a_30f0;
 
 /// `WorldPainterQuery_ResetList()` (0x2c03a8): writes the reset float into every query slot.
 const QUERY_RESET_LIST: u32 = 0x002c_03a8;
-/// `PathData_Parse(PathData* this)`.
-const PATH_DATA_PARSE: u32 = 0x0026_adf0;
 /// `AnimSeqList_GetAt(list, index)`, `_Clear(list)`, `_FadeOutAll(list)` (time in `f12`) and
 /// `_RemoveEventTrigger(list, event)`.
 const SEQ_LIST_GET_AT: u32 = 0x0031_4760;
-const SEQ_LIST_CLEAR: u32 = 0x0031_4668;
 const SEQ_LIST_FADE_OUT_ALL: u32 = 0x0031_46d0;
-const SEQ_LIST_REMOVE_EVENT_TRIGGER: u32 = 0x0031_4718;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -72,7 +68,7 @@ pub fn world_painter_query_reset_all(c: &mut Cpu) -> R<()> {
 pub fn path_data_set_buffer(c: &mut Cpu, this: u32, blob: u32) -> R<u32> {
     wr32(c, this.wrapping_add(0x48), blob);
     wr32(c, this.wrapping_add(0x4c), 1);
-    gcall(c, PATH_DATA_PARSE, [this])?;
+    ssx3_game_bx::bxstringctor_3::call_path_data_parse(c, this)?;
     Ok(1)
 }
 
@@ -169,7 +165,7 @@ pub fn anim_get_layer_sequence(c: &mut Cpu, this: u32, layer: u32) -> R<u32> {
 pub fn anim_reset(c: &mut Cpu, this: u32) -> R<()> {
     for layer in 0..ANIM_LAYER_COUNT {
         let list = layer_list(c, this, layer);
-        gcall(c, SEQ_LIST_CLEAR, [list])?;
+        ssx3_game_animation::animsequencer::call_list_clear(c, list)?;
         set_layer_anim(c, this, layer, NO_ANIM);
     }
     let first = vec_at(c, ANIM_DEFAULTS).to_f32s();
@@ -188,7 +184,7 @@ pub fn anim_reset(c: &mut Cpu, this: u32) -> R<()> {
 /// out over `fade` and mark the layer empty.
 pub fn anim_fade_out_layer(c: &mut Cpu, this: u32, layer: u32, fade: FpuF32) -> R<()> {
     let list = layer_list(c, this, layer);
-    gcall(c, SEQ_LIST_REMOVE_EVENT_TRIGGER, [list, 0x3f])?;
+    ssx3_game_animation::animsequencer::call_list_remove_event_trigger(c, list, 0x3f)?;
     let list = layer_list(c, this, layer);
     c.f[12] = fade.0;
     gcall(c, SEQ_LIST_FADE_OUT_ALL, [list])?;

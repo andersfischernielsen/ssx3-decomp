@@ -26,8 +26,15 @@
 //! checks on the destroy array bounds are simplified to the fixed 64-node range. Kernel
 //! services: none. Held out of `TYPED`: none.
 
+/// `mEmitter_ctor` (0x003714b8), called through the function table by the old body.
+#[cfg(test)]
+const EMITTER_CTOR: u32 = 0x0037_14b8;
+/// `VisualEffectsMan_EmitterHolderDtor` / `tActiveAvalancheNode::~tActiveAvalancheNode`
+/// (0x002d56b0).
+#[cfg(test)]
+const EMITTER_HOLDER_DTOR: u32 = 0x002d_56b0;
 use crate::abi::arg64;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
@@ -36,12 +43,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-/// `mEmitter_ctor` (0x003714b8), called through the function table by the old body.
-const EMITTER_CTOR: u32 = 0x0037_14b8;
-/// `VisualEffectsMan_EmitterHolderDtor` / `tActiveAvalancheNode::~tActiveAvalancheNode`
-/// (0x002d56b0).
-const EMITTER_HOLDER_DTOR: u32 = 0x002d_56b0;
 
 /// Loop back-edge heads kept for event checks.
 const EMITTER_CTOR_LOOP_HEAD: u32 = 0x002f_7580;
@@ -541,7 +542,7 @@ fn static_init(c: &mut Cpu) -> R<()> {
         let emitter = AVALANCHE_NODES
             .wrapping_add(AVALANCHE_NODE_EMITTER)
             .wrapping_add(AVALANCHE_NODE_STRIDE * i as u32);
-        let _ = gcall(c, EMITTER_CTOR, [emitter])?;
+        let _ = ssx3_game_render::particle::call_emitter_ctor(c, emitter)?;
         if i + 1 < AVALANCHE_NODE_COUNT && event_due(c) {
             deliver_event_here(c, EMITTER_CTOR_LOOP_HEAD);
         }
@@ -555,7 +556,7 @@ fn static_init(c: &mut Cpu) -> R<()> {
 fn static_destroy(c: &mut Cpu) -> R<u64> {
     for i in (0..AVALANCHE_NODE_COUNT).rev() {
         let node = AVALANCHE_NODES.wrapping_add(AVALANCHE_NODE_STRIDE * i as u32);
-        let _ = gcall(c, EMITTER_HOLDER_DTOR, [node, 0])?;
+        let _ = crate::angerfx::call_visual_effects_man_emitter_holder_dtor(c, node, 0)?;
         if i != 0 && event_due(c) {
             deliver_event_here(c, HOLDER_DTOR_LOOP_HEAD);
         }

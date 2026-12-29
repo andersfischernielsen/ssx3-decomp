@@ -44,8 +44,6 @@ type V4 = [VuF32; 4];
 const MATH_COS: u32 = 0x0031_c040;
 /// `float Math_Sin(float x /* f12 */)`.
 const MATH_SIN: u32 = 0x0031_bf60;
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
 /// `void Replay_OnRiderLaunch(Replay*, int rider_id, void* metrix_record)`.
 const REPLAY_ON_RIDER_LAUNCH: u32 = 0x0027_07e0;
 /// `void WScriptMan_PostJumpEvent(WScriptMan*)`.
@@ -408,7 +406,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     let cos_hi = FpuF32(c.f[0]);
 
     let mut steered = false;
-    if gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_RAIL {
+    if crate::rider_accessors::call_get_main_state(c, r)? == MAIN_STATE_RAIL {
         // On a rail: velocity += up * impulse.
         let up = lanes(read_rider(c, r, |x| x.matrix[2]));
         let push_v = vscale(up, vu(impulse));

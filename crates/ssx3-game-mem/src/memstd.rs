@@ -64,9 +64,7 @@ const TEXTURE_SINK_CTOR: u32 = 0x0025_4410;
 /// each other: called by address so the call log matches).
 const CREATE_TEXTURE_SINK: u32 = 0x0025_4368;
 const INSTALL_MEM_HOOKS: u32 = 0x0025_3aa0;
-const INIT_OPEN_PARAMS: u32 = 0x0025_3390;
 const PLAYER_CLOSE: u32 = 0x0025_35f8;
-const PLAYER_START_PLAYBACK: u32 = 0x0025_36c8;
 /// The movie allocator hooks `VidEngine_InstallMemHooks` installs.
 const HOOK_ALLOC_FN: u32 = 0x0025_3ad0;
 const HOOK_FREE_FN: u32 = 0x0025_3af8;
@@ -316,7 +314,7 @@ pub fn vid_engine_player_init_open_params(c: &mut Cpu, o: u32) {
 /// (at `+0x14`), copy the `+0x34` option to `+0x10` and clear the playback fields.
 pub fn vid_engine_player_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     gcall(c, INSTALL_MEM_HOOKS, [this])?;
-    gcall(c, INIT_OPEN_PARAMS, [this.wrapping_add(P_OPEN_PARAMS)])?;
+    call_vid_engine_player_init_open_params(c, this.wrapping_add(P_OPEN_PARAMS))?;
     let option = rd32(c, this.wrapping_add(P_OPTION_34));
     wr32(c, this.wrapping_add(P_AV_PLAYER), 0);
     wr32(c, this.wrapping_add(P_VOLUME), option);
@@ -413,7 +411,7 @@ pub fn vid_engine_player_play(c: &mut Cpu, this: u32) -> R<bool> {
     if rd32(c, this.wrapping_add(P_AV_PLAYER)) == 0 {
         return Ok(false);
     }
-    gcall(c, PLAYER_START_PLAYBACK, [this])?;
+    call_vid_engine_player_start_playback(c, this)?;
     Ok(true)
 }
 
@@ -764,11 +762,6 @@ const AV_PLAYER_OPEN_FILE: u32 = 0x003a_de08;
 const AV_PLAYER_OPEN_MEM: u32 = 0x003a_ddc0;
 /// `VidEnginePlayer_Open(player, params)`.
 const PLAYER_OPEN: u32 = 0x0025_34a8;
-/// `VidEnginePlayer_StaticInit(1, 0xffff)`.
-const PLAYER_STATIC_INIT: u32 = 0x0025_3b58;
-/// `VD_FloorLog2(x)`, `VD_TextureSink_SetFrameSize`, `VD_TextureSink_SetFrameRate` and
-/// `VD_TextureSink_DrawFrame`.
-const FLOOR_LOG2: u32 = 0x0025_4350;
 const SET_FRAME_SIZE: u32 = 0x0025_43f0;
 const SET_FRAME_RATE: u32 = 0x0025_4400;
 const DRAW_FRAME: u32 = 0x0025_48d0;
@@ -916,7 +909,7 @@ pub fn c_dsock_channel_reset_state(c: &mut Cpu, this: u32) {
 pub fn vid_engine_player_reopen(c: &mut Cpu, this: u32, p: u32, a2: u32, a3: u32) -> R<u32> {
     gcall(c, PLAYER_CLOSE, [this, p, a2, a3])?;
     lend(c, 0x40, |c, buf| {
-        gcall(c, INIT_OPEN_PARAMS, [buf])?;
+        call_vid_engine_player_init_open_params(c, buf)?;
         wr32(c, buf, p);
         gcall(c, PLAYER_OPEN, [this, buf])
     })
@@ -947,7 +940,7 @@ pub fn vid_engine_player_open_value(
     this: u32,
     params: VidEngineOpenParams,
 ) -> Result<u32, Unwound> {
-    gcall(c, PLAYER_CLOSE, [this])?;
+    call_vid_engine_player_close(c, this)?;
     let bytes = std::array::from_fn(|i| params.words[i / 4].to_le_bytes()[i % 4]);
     vid_engine_player_copy_open_params(c, this, bytes);
     vid_engine_player_open_copied(c, this, params.words[O_SCALE as usize / 4])
@@ -1030,7 +1023,7 @@ pub fn debug_printf_stub(fmt: u32) -> u32 {
 /// `void VidEnginePlayer_GlobalCtors(void)` (0x254330): the player's static initializer with
 /// `(1, 0xffff)`.
 pub fn vid_engine_player_global_ctors(c: &mut Cpu) -> R<()> {
-    gcall(c, PLAYER_STATIC_INIT, [1, 0xffff])?;
+    call_vid_engine_player_static_init(c, 1, 0xffff)?;
     Ok(())
 }
 
@@ -1094,7 +1087,7 @@ pub fn vd_texture_sink_ctor(
     // The height as a sum of powers of two, the largest first.
     let mut rest = height;
     loop {
-        let log = gcall(c, FLOOR_LOG2, [rest as u32])?;
+        let log = call_vd_floor_log2(c, rest as u32)?;
         let strip = 1u32 << (log & 31);
         let count = rd32(c, this.wrapping_add(S_STRIPS));
         if count >= MAX_STRIPS {
@@ -1911,7 +1904,7 @@ pub fn vid_engine_player_play_blocking(c: &mut Cpu, this: u32) -> R<()> {
     if rd32(c, this.wrapping_add(P_AV_PLAYER)) == 0 {
         return Ok(());
     }
-    gcall(c, PLAYER_START_PLAYBACK, [this])?;
+    call_vid_engine_player_start_playback(c, this)?;
     let mut rounds = 0;
     loop {
         let sink = rd32(c, this.wrapping_add(P_SINK));
@@ -2645,6 +2638,162 @@ fn a_vd_sink_base_flush_00255668(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// VidEnginePlayer_InitOpenParams called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vid_engine_player_init_open_params(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00253390;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        vid_engine_player_init_open_params(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// VidEnginePlayer_Close called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vid_engine_player_close(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002535f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vid_engine_player_close(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// VidEnginePlayer_StartPlayback called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vid_engine_player_start_playback(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002536c8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = vid_engine_player_start_playback(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// VidEnginePlayer_StaticInit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vid_engine_player_static_init(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00253b58;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        vid_engine_player_static_init(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// VD_FloorLog2 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vd_floor_log2(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00254350;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = vd_floor_log2(x0 as i32);
+        set_ret(c, v as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0025_1f68, a_mem_debug_printf, "MEM_DebugPrintf"),
     (

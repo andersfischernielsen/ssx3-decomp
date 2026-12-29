@@ -47,8 +47,6 @@ const SCRIPT_GET_TRANSITION_TARGET: u32 = 0x0027_a4a0;
 const TRANSITION_MAN_START: u32 = 0x002e_4370;
 const TRANSITION_MAN_START_CAPTURED: u32 = 0x002e_4540;
 const TRANSITION_MAN_STOP: u32 = 0x002e_4578;
-const TRANSITION_MAN_RESET_POOL: u32 = 0x002e_4cb0;
-const TRANSITION_EFFECT_UPDATE_SCREEN_RECT: u32 = 0x002e_b8f0;
 const WORLD_PAINTER_QUERY_RESET_ALL: u32 = 0x002c_03e8;
 const BXRAND: u32 = 0x0031_77f0;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
@@ -259,7 +257,7 @@ pub fn c_transition_man_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> R<u64>
         .write32(this_lo.wrapping_add(TM_VTABLE_0C), TRANSITION_VTABLE_0C);
     c.bus.write32(this_lo.wrapping_add(TM_TEX), 0xffff_ffff);
 
-    let _ = gcall(c, TRANSITION_MAN_RESET_POOL, [])?;
+    let _ = call_c_transition_man_reset_effect_pool(c)?;
     let _ = call_full(c, SCRIPT_OBJ_CTOR_2, [script, 0, 0, 0, 0, 0, 0, 0])?;
     Ok(this)
 }
@@ -485,7 +483,7 @@ pub fn transition_man_render(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
 
-    let _ = gcall(c, TRANSITION_EFFECT_UPDATE_SCREEN_RECT, [])?;
+    let _ = crate::boardtrailfx_5::call_transition_effect_update_screen_rect(c)?;
     let on = c.bus.read32(this.wrapping_add(TM_ACTIVE));
     let ctx = c.bus.read32(gp_at(gp, GP_EFFECT_CONTEXT));
     if on == 0 {
@@ -1047,6 +1045,37 @@ fn a_snow_box_dtor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cTransitionMan_ResetEffectPool called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_transition_man_reset_effect_pool(
+    c: &mut Cpu,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002e4cb0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let v = c_transition_man_reset_effect_pool(c);
+        done_plain_u64(c, ra, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002e_3930,

@@ -48,8 +48,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `void ScriptObj_Stop(void* scriptObj)` (the rider's script-object base, `rider + 0x6d0`).
 const SCRIPT_OBJ_STOP: u32 = 0x0028_03f0;
-/// `void Rider_Reset(Rider*)`.
-const RIDER_RESET: u32 = 0x0011_d390;
 /// `Audio* Audio_GetInstance()` (the value of `gp + 0x410`).
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `int Audio_BeginRiderScript(Audio*)` (answers 1).
@@ -66,8 +64,6 @@ const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_GET_TABLE: u32 = 0x0014_bdb8;
 /// `Db* Iface_GetDb(iface, aiIndex)`.
 const IFACE_GET_DB: u32 = 0x0014_ad50;
-/// `int Rider_GetCharacter(Rider*)`.
-const RIDER_GET_CHARACTER: u32 = 0x0012_3128;
 /// `int Table_GetCount(table, character)` and `Entry* Table_GetEntries(table, character)`.
 const TABLE_GET_COUNT: u32 = 0x0014_d988;
 const TABLE_GET_ENTRIES: u32 = 0x0014_d998;
@@ -86,13 +82,6 @@ const SOUND_LOOKUP: u32 = 0x0027_9f18;
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `void EA_Free(void*)` (`__builtin_delete`).
 const MEM_FREE: u32 = 0x0031_7e50;
-/// `RiderMetrix* RiderMetrix_ctor(void*)`, `void RiderMetrix_InitHUDFX(metrix, rider)`,
-/// `void RiderMetrix_dtor(metrix, flags)`.
-const METRIX_CTOR: u32 = 0x0011_7248;
-const METRIX_INIT_HUD_FX: u32 = 0x0011_72e0;
-const METRIX_DTOR: u32 = 0x0011_7290;
-/// `void Rider_ctor(Rider*)` and `void RiderBase_ctor(Player*, int)`.
-const RIDER_CTOR: u32 = 0x0011_b698;
 const RIDER_BASE_CTOR: u32 = 0x0010_fcd8;
 /// `Input* InputMan_Create(Settings*)` (the replay cache object).
 const INPUT_CREATE: u32 = 0x0027_0070;
@@ -105,7 +94,6 @@ const SCRIPT_BASE_RESET: u32 = 0x0028_3228;
 /// `FocusMan_RemoveFocusBox(man, box)` and `void Fx_Delete(fx, flags)`.
 const HANDLER_DELETE: u32 = 0x0030_d540;
 const OVERLAY_DELETE: u32 = 0x0032_9970;
-const DTOR_FREE: u32 = 0x0011_3170;
 const FOCUS_REMOVE_BOX: u32 = 0x0010_33f8;
 const FX_DELETE: u32 = 0x0037_5918;
 /// `void Rider_LoadStep(Rider*)` and `void THREAD_yieldticks(int)`.
@@ -114,8 +102,6 @@ const YIELD_TICKS: u32 = 0x003e_52b0;
 /// `RiderBase_GetSubStateName(handler)`, `RiderBase_UpdateFX(handler)`,
 /// `RiderBase_RenderFX(handler)`.
 const BASE_GET_SUB_STATE_NAME: u32 = 0x0011_1860;
-const BASE_UPDATE_FX: u32 = 0x0011_1948;
-const BASE_RENDER_FX: u32 = 0x0011_19f8;
 /// `void Irradiance_BuildSH(SH* out, int)`.
 const BUILD_SH: u32 = 0x0038_9c38;
 
@@ -234,7 +220,7 @@ fn gm_call(c: &mut Cpu, slot: u32, args: &[u32]) -> R<u32> {
 /// sounds.
 pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
     gcall(c, SCRIPT_OBJ_STOP, [rider.wrapping_add(R_SCRIPT_OBJ)])?;
-    gcall(c, RIDER_RESET, [rider])?;
+    crate::rider_23::call_rider_reset(c, rider)?;
     if read_rider(c, rider, |x| x.has_triggered_speech_events) != 0 {
         let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
         gcall(c, AUDIO_BEGIN_RIDER_SCRIPT, [audio])?;
@@ -267,7 +253,7 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
         let table = gcall(c, BE_GET_TABLE, [])?;
         let ai = read_rider(c, rider, |x| x.ai_index) as u32;
         let db = gcall(c, IFACE_GET_DB, [iface, ai])?;
-        let character = gcall(c, RIDER_GET_CHARACTER, [rider])?;
+        let character = crate::rider_16::call_rider_get_character(c, rider)?;
         let mut left = gcall(c, TABLE_GET_COUNT, [table, character])? as i32;
         let mut entry = gcall(c, TABLE_GET_ENTRIES, [table, character])?;
         if left > 0 {
@@ -288,7 +274,9 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
                     if c.lhu(item.wrapping_add(2)) & 0x10 != 0 {
                         for on in 0..4 {
                             let model = read_rider(c, rider, |x| x.anim_model);
-                            gcall(c, ANIM_SET_CHANNEL_B, [model, id as u32, on])?;
+                            ssx3_game_animation::animmodel::call_show_part(
+                                c, model, id as u32, on,
+                            )?;
                         }
                     }
                 }
@@ -385,11 +373,11 @@ fn a_rider_on_script_sound_event(c: &mut Cpu) {
 /// the rider's metrix object, store it at `+0x790` and let it set up its HUD effects.
 pub fn rider_create_rider_metrix(c: &mut Cpu, rider: u32) -> R<()> {
     let mem = gcall(c, MEM_ALLOC_NAMED, [0x1cc, 0x0045_7970, 0, 0])?;
-    let metrix = gcall(c, METRIX_CTOR, [mem])?;
+    let metrix = crate::ridermetrix_7::call_ctor(c, mem, 0, 0, 0)?;
     with_rider(c, rider, |x| x.metrix = metrix);
     // The metrix is a typed object from here on.
     c.object::<RiderMetrix>(metrix);
-    gcall(c, METRIX_INIT_HUD_FX, [metrix, rider])?;
+    crate::ridermetrix_6::call_init_hudfx(c, metrix, rider)?;
     Ok(())
 }
 
@@ -422,7 +410,7 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
         for off in P_BASE_PTRS {
             set_vbase(c, this.wrapping_add(off), rider);
         }
-        gcall(c, RIDER_CTOR, [rider])?;
+        crate::rider_24::call_rider_ctor(c, rider)?;
     }
     gcall(c, RIDER_BASE_CTOR, [this, 0])?;
     // The player's own fields after the handler are a typed object from here on.
@@ -511,7 +499,7 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
     }
     let obj = read_rider(c, rider, |x| x.air_predictor);
     if obj != 0 {
-        gcall(c, DTOR_FREE, [obj, 3])?;
+        crate::computer_4::call_rider_dtor_free(c, obj, 3)?;
     }
     let focus = read_rider(c, rider, |x| x.focus_box);
     if focus != 0 {
@@ -526,7 +514,7 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
     gcall(c, MEM_FREE, [p])?;
     let obj = read_rider(c, rider, |x| x.metrix);
     if obj != 0 {
-        gcall(c, METRIX_DTOR, [obj, 3])?;
+        crate::ridermetrix_7::call_dtor(c, obj, 3, 0, 0)?;
     }
     for field in 0..3 {
         let p = read_rider(c, rider, |x| {
@@ -629,7 +617,7 @@ fn a_rider_get_control_input(c: &mut Cpu) {
 /// `void Rider_UpdateFX(Rider* r)` (0x120eb8): the handler's `RiderBase_UpdateFX`.
 pub fn rider_update_fx(c: &mut Cpu, rider: u32) -> R<()> {
     let handler = read_rider(c, rider, |x| x.rider_handler);
-    gcall(c, BASE_UPDATE_FX, [handler])?;
+    crate::computer_13::call_rider_base_update_fx(c, handler)?;
     Ok(())
 }
 
@@ -642,7 +630,7 @@ fn a_rider_update_fx(c: &mut Cpu) {
 /// `void Rider_RenderFX(Rider* r)` (0x122618): the handler's `RiderBase_RenderFX`.
 pub fn rider_render_fx(c: &mut Cpu, rider: u32) -> R<()> {
     let handler = read_rider(c, rider, |x| x.rider_handler);
-    gcall(c, BASE_RENDER_FX, [handler])?;
+    crate::computer_13::call_rider_base_render_fx(c, handler)?;
     Ok(())
 }
 
@@ -755,6 +743,39 @@ fn a_rider_draw_screen_overlay(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0011b978;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0012_3b48,

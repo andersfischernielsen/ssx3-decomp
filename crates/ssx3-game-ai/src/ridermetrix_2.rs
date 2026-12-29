@@ -143,8 +143,6 @@ const L_S4_LO: u32 = 0x7a2c;
 
 // --- Guest functions called by address. ---------------------------------------------------------
 
-/// `int RiderMetrix_GetRoundedTrickPoints(m)`.
-const GET_ROUNDED_TRICK_POINTS: u32 = 0x0011_7948;
 /// `int RiderMetrix_GetScoreTier(m, points)`.
 const GET_SCORE_TIER: u32 = 0x0011_9310;
 /// `RiderMetrix_ShowHUDNumber(m, id, int a2, int a3)` with the value in `f12`.
@@ -155,21 +153,12 @@ const SHOW_HUD_TEXT: u32 = 0x0011_7ae8;
 const SHOW_NUMBER_DELAYED: u32 = 0x0011_71a8;
 /// `RiderMetrix_RemoveHUDMessage(m, id)`.
 const REMOVE_HUD_MESSAGE: u32 = 0x0011_79e0;
-/// `int RiderMetrix_GetTrickBonus(m)`.
-const GET_TRICK_BONUS: u32 = 0x0011_7908;
-/// `int Rider_GetSubState(rider)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `AI_GetFrameCounter()`.
 const GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 /// `RiderPrewindSub_GetHUDAngle(sub, int *no_angle)` (heading in `f0`).
 const GET_HUD_ANGLE: u32 = 0x0012_f118;
-/// `RiderSpinSub_GetHUDAngle(sub, int *no_angle)` (heading in `f0`).
-const BOARD_HUD_ANGLE: u32 = 0x0013_60c8;
 /// `RiderSpinSub_GetHUDDirAngle(sub, int *no_pitch)` (pitch in `f0`).
 const BOARD_HUD_PITCH: u32 = 0x0013_5f70;
-/// `RiderSpinSub_GetSpinHUDBlend(sub)` and `GetFlipHUDBlend(sub)` (`f0`).
-const BOARD_SPIN_BLEND: u32 = 0x0013_6100;
-const BOARD_FLIP_BLEND: u32 = 0x0013_6168;
 /// `Math_Cos(f12)` (the banner's wobble; `f0`).
 const MATH_WOBBLE: u32 = 0x0031_c040;
 /// `SSXAudioSystem_GetInstance()` and the audio calls `(audio, rider)` / `(audio, rider, points)`.
@@ -342,7 +331,7 @@ fn show_delayed(c: &mut Cpu, slot: u32, id: u32, a2: u32, a3: u32) -> R<()> {
 
 fn sub_state(c: &mut Cpu, m: u32) -> R<u32> {
     let rider = rider_of(c, m);
-    gcall(c, GET_SUB_STATE, [rider])
+    crate::rider_accessors::call_get_sub_state(c, rider)
 }
 
 fn audio_with_rider(c: &mut Cpu, m: u32, f: u32) -> R<()> {
@@ -551,7 +540,11 @@ fn trick_messages(c: &mut Cpu, m: u32) -> R<()> {
             })?;
         } else {
             c.peek_at(&[owner + SPIN_CONTROL], |c| {
-                gcall(c, BOARD_HUD_ANGLE, [owner + SPIN_CONTROL, out])
+                crate::rider_transitions::call_rider_spin_sub_get_hud_angle(
+                    c,
+                    owner + SPIN_CONTROL,
+                    out,
+                )
             })?;
         }
         Ok::<_, Unwound>(rd32(c, out) != 0)
@@ -596,13 +589,13 @@ fn trick_messages(c: &mut Cpu, m: u32) -> R<()> {
     let rider = rider_of(c, m);
     let owner = rider_owner(c, rider);
     c.peek_at(&[owner + SPIN_CONTROL], |c| {
-        gcall(c, BOARD_SPIN_BLEND, [owner + SPIN_CONTROL])
+        crate::ai_4::call_rider_spin_sub_get_spin_hud_blend(c, owner + SPIN_CONTROL)
     })?;
     let blend_a = FpuF32(c.f[0]);
     let rider = rider_of(c, m);
     let owner = rider_owner(c, rider);
     c.peek_at(&[owner + SPIN_CONTROL], |c| {
-        gcall(c, BOARD_FLIP_BLEND, [owner + SPIN_CONTROL])
+        crate::ai_16::call_rider_spin_sub_get_flip_hud_blend(c, owner + SPIN_CONTROL)
     })?;
     let blend_b = FpuF32(c.f[0]);
     // The arrows: the main one full, the neighbours by the blends.
@@ -641,7 +634,7 @@ fn trick_messages(c: &mut Cpu, m: u32) -> R<()> {
     let style = (style + gain).to_f32();
     with_metrix(c, m, |x| x.cur_trick_style_power = style);
     if kind != prev {
-        let n = gcall(c, GET_TRICK_BONUS, [m])?;
+        let n = crate::ridermetrix_3::call_get_trick_bonus(c, m)?;
         let bonus = read_metrix(c, m, |x| x.cur_trick_bonus_points) as u32;
         let slots = bank(c, m);
         set_f12(c, FpuF32::ZERO);
@@ -659,7 +652,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     }
 
     // The pending trick's points and the score tier.
-    let pts = gcall(c, GET_ROUNDED_TRICK_POINTS, [m])?;
+    let pts = crate::ridermetrix::call_get_rounded_trick_points(c, m)?;
     if (pts as i32) > 0 {
         let tier = gcall(c, GET_SCORE_TIER, [m, pts])?;
         set_f12(c, NEG_ONE);
@@ -856,7 +849,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     }
 
     // Slot 2: the bonus the combo would bank; the number shows the new total.
-    let n = gcall(c, GET_TRICK_BONUS, [m])?;
+    let n = crate::ridermetrix_3::call_get_trick_bonus(c, m)?;
     let slots = bank(c, m);
     let points = read_metrix(c, m, |x| x.cur_trick_bonus_points) as u32;
     let sum = points.wrapping_add(n);

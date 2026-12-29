@@ -48,8 +48,10 @@ const GET_ANIM_INFO: u32 = 0x0028_0520;
 const SAMPLE_ANIM_POSE: u32 = 0x0031_2660;
 /// `void func_0030ECD8(void* xf, void* model, void* buf, int a3)`: the model's root transform of
 /// a sampled pose (position at `+0`, rotation at `+0x10`).
+#[cfg(test)]
 const MODEL_ROOT_XFORM: u32 = 0x0030_ecd8;
 /// `void cRiderAnimBase_changeOrientationOffset(void* self, void* xf)`.
+#[cfg(test)]
 const CHANGE_ORIENT_OFFSET: u32 = 0x0031_1bf0;
 /// `void cRiderAnimBase_changeHeadingOffset(void* self, float heading)`.
 const CHANGE_HEADING_OFFSET: u32 = 0x0031_1b48;
@@ -64,20 +66,27 @@ const SETUP_ANIMATION: u32 = 0x0031_2598;
 /// `void cRiderAnimBase_play(void* anim, int id, int flags, float blend)`.
 const ANIM_PLAY: u32 = 0x0031_28e8;
 /// `int tEventFlags_isSet1(void* flags, int event)`.
+#[cfg(test)]
 const EVENT_PENDING: u32 = 0x0014_46a0;
 /// `int tEventFlags_isJustChanged(void* flags, int event)`.
+#[cfg(test)]
 const EVENT_FIRED: u32 = 0x0014_46b8;
 /// `void tEventFlags_clear1(void* flags, int event)`.
+#[cfg(test)]
 const EVENT_CLEAR: u32 = 0x0014_4670;
 /// `void cAnimModel_enablePart(void* model, int part, int channel)`.
+#[cfg(test)]
 const MODEL_EVENT_ON: u32 = 0x0030_e9e0;
 /// `void cAnimModel_disablePart(void* model, int part, int channel)`.
+#[cfg(test)]
 const MODEL_EVENT_OFF: u32 = 0x0030_ea80;
 /// `void cRider_updateOrientationImplicit(cRider*)` (`Rider_BuildWorldMatrix`).
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `float cRider_getStartGateKneeOffset(cRider*)` (the result in `f0`).
+#[cfg(test)]
 const GATE_CHARGE_ANGLE: u32 = 0x0011_5ab0;
 /// `float cRider_getStartGateHorizOffset(cRider*)` (the result in `f0`).
+#[cfg(test)]
 const START_POSE_ANGLE: u32 = 0x0011_5b08;
 /// `void cRider::EulerToQuat(tQuaternion* out, float rx, float ry, float rz)`.
 const QUAT_FROM_EULER: u32 = 0x0012_41c0;
@@ -284,7 +293,7 @@ fn root_motion(c: &mut Cpu, rider: u32, s4: u32, t: FpuF32) -> R<()> {
         c.f[12] = t.0;
         gcall(c, SAMPLE_ANIM_POSE, [buf, anim, ANIM_BANK, s4])?;
         let model = read_rider(c, rider, |r| r.anim_model);
-        gcall(c, MODEL_ROOT_XFORM, [pose, model, buf, 0])?;
+        ssx3_game_animation::animmodel::call_sample_part_transform(c, pose, model, buf, 0)?;
         Ok((rdq(c, pose), rdq(c, pose.wrapping_add(0x10))))
     })?;
 
@@ -340,7 +349,7 @@ fn root_motion(c: &mut Cpu, rider: u32, s4: u32, t: FpuF32) -> R<()> {
     lend(c, XF_BLOCK, |c, xf| {
         wrq(c, xf, inv_yp);
         wrq(c, xf.wrapping_add(0x10), inv_yq);
-        gcall(c, CHANGE_ORIENT_OFFSET, [anim, xf])
+        ssx3_game_animation::rideranimbase::call_anim_controller_transform_roots(c, anim, xf)
     })?;
     Ok(())
 }
@@ -399,7 +408,7 @@ fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()>
     // The drift flag (start gate): the knee slew to the charge angle, the rider pushed forward
     // by the start-pose angle.
     if rd8_set(c, custom.wrapping_add(CU_SG_OFFSETS)) {
-        gcall(c, GATE_CHARGE_ANGLE, [rider])?;
+        crate::rider_29::call_rider_get_gate_charge_angle(c, rider)?;
         let knee = FpuF32(c.f[0]);
         let front = with_rider(c, rider, |r| {
             let front = lanes(r.matrix[1]);
@@ -409,7 +418,7 @@ fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()>
             knee_slew.target = knee.to_f32();
             front
         });
-        gcall(c, START_POSE_ANGLE, [rider])?;
+        crate::rider_24::call_rider_get_start_pose_angle(c, rider)?;
         let horiz = FpuF32(c.f[0]);
         let push = vscale(front, VuF32(horiz.0));
         with_rider(c, rider, |r| {
@@ -546,12 +555,16 @@ fn follow_track(c: &mut Cpu, rider: u32, frame: u32, dt: FpuF32) -> R<()> {
     let events = sequence.wrapping_add(SEQ_EVENTS);
     if just_set(c, events, 0)? {
         let model = read_rider(c, rider, |r| r.anim_model);
-        gcall(c, MODEL_EVENT_ON, [model, PART, 0])?;
-        c.lend_at(&[events], |c| gcall(c, EVENT_CLEAR, [events, 0]))?;
+        ssx3_game_animation::animmodel::call_show_part(c, model, PART, 0)?;
+        c.lend_at(&[events], |c| {
+            crate::handplantcontrol_6::call_flags64_move_to_second(c, events, 0)
+        })?;
     } else if just_set(c, events, 1)? {
         let model = read_rider(c, rider, |r| r.anim_model);
-        gcall(c, MODEL_EVENT_OFF, [model, PART, 0])?;
-        c.lend_at(&[events], |c| gcall(c, EVENT_CLEAR, [events, 1]))?;
+        ssx3_game_animation::animmodel::call_hide_part(c, model, PART, 0)?;
+        c.lend_at(&[events], |c| {
+            crate::handplantcontrol_6::call_flags64_move_to_second(c, events, 1)
+        })?;
     }
     Ok(())
 }
@@ -574,10 +587,15 @@ fn bone_position(c: &mut Cpu, model: u32, bone: u32) -> [VuF32; 4] {
 
 /// Event `n` is set and has just changed (`isSet1`, then `isJustChanged`).
 fn just_set(c: &mut Cpu, events: u32, n: u32) -> R<bool> {
-    if c.peek_at(&[events], |c| gcall(c, EVENT_PENDING, [events, n]))? == 0 {
+    if c.peek_at(&[events], |c| {
+        crate::handplantcontrol_6::call_flags64_test(c, events, n)
+    })? == 0
+    {
         return Ok(false);
     }
-    Ok(c.peek_at(&[events], |c| gcall(c, EVENT_FIRED, [events, n]))? != 0)
+    Ok(c.peek_at(&[events], |c| {
+        crate::handplantcontrol_6::call_flags64_test_second(c, events, n)
+    })? != 0)
 }
 
 /// `void Rider_ApplyScriptTrack(Rider* rider, ScriptFrame* frame, int events, float currFrame,

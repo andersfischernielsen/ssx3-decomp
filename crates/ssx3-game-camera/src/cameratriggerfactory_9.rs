@@ -44,10 +44,6 @@ type V4 = [VuF32; 4];
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `Math_SinCos(sin*, cos*, angle in f12)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `Mat4_ToPosQuat(tPose* out, const Mat4* matrix)`.
-const MAT4_TO_POS_QUAT: u32 = 0x0031_b748;
-/// `BoundedCameraAlgorithmBase_dtor(this, flags)`.
-const BOUNDED_BASE_DTOR: u32 = 0x0017_32b8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -513,7 +509,7 @@ pub fn bounded_camera_algorithm_base_get_view(c: &mut Cpu, out: u64, src: u32) -
         for (i, row) in m.iter().enumerate() {
             wrq(c, mat + 0x10 * i as u32, *row);
         }
-        gcall(c, MAT4_TO_POS_QUAT, [out as u32, mat])?;
+        ssx3_game_bx::matrix_math::call_to_pos_quat(c, out as u32, mat)?;
         Ok(())
     })?;
     Ok(out)
@@ -526,7 +522,7 @@ pub fn bounded_camera_algorithm_base_get_view(c: &mut Cpu, out: u64, src: u32) -
 /// with the same `this` and `flags`.
 pub fn bounded_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + ALGO_VTABLE, BOUNDED_VTABLE);
-    gcall(c, BOUNDED_BASE_DTOR, [this, flags])?;
+    crate::cameratriggerfactory_8::call_bounded_camera_algorithm_base_dtor(c, this, flags)?;
     Ok(())
 }
 

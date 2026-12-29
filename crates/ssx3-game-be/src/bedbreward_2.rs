@@ -33,13 +33,7 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions called by address. --------------------------------------------------------
 
 const BE_STATIC_INIT_CTOR: u32 = 0x0031_82d8;
-const BOLTS_INIT_DB: u32 = 0x0014_c620;
-const REWARDS_FILE_CTOR: u32 = 0x0015_a778;
-const REWARD_INT_NEW_REWARDS_CTOR: u32 = 0x0015_a488;
-const BE_CLEAR_OPTION_STATE: u32 = 0x0015_c228;
 const BE_CHAR_PROFILE_DTOR: u32 = 0x0015_1368;
-const REWARDS_FILE_DTOR: u32 = 0x0015_a7d0;
-const BOLTS_DESTROY_DB: u32 = 0x0014_c658;
 const BE_STATIC_INIT_DTOR: u32 = 0x0031_8260;
 const C_BX_STRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
 const C_BX_STRING_COPY: u32 = 0x0031_7fe8;
@@ -439,13 +433,13 @@ fn be_static_init_init(c: &mut Cpu) -> R<()> {
         BE_STATIC_INIT_CTOR,
         [gp.wrapping_add(GLOBAL_STRING_GP_OFF), INIT_STRING_LITERAL],
     )?;
-    gcall(c, BOLTS_INIT_DB, [BOLTS_DB])?;
+    crate::belibrary::call_bolts_init_db(c, BOLTS_DB)?;
 
     fill_profiles(c);
 
-    gcall(c, REWARDS_FILE_CTOR, [REWARDS_FILE])?;
-    gcall(c, REWARD_INT_NEW_REWARDS_CTOR, [REWARD_INT_NEW_REWARDS])?;
-    gcall(c, BE_CLEAR_OPTION_STATE, [])?;
+    crate::beintreward_3::call_rewards_file_ctor(c, REWARDS_FILE)?;
+    crate::beintreward_2::call_be_reward_int_new_rewards_ctor(c, REWARD_INT_NEW_REWARDS)?;
+    crate::bedbreward::call_be_clear_option_state_5308b8(c)?;
 
     write_option_index_table(c, gp);
     fill_block(c, EXTRA_BLOCK);
@@ -459,7 +453,7 @@ fn be_static_init_destroy_path(c: &mut Cpu) -> R<()> {
         BE_CHAR_PROFILE_DTOR,
         [OPTION_TABLE_CALL_OBJ, PROFILE_DTOR_FLAGS],
     )?;
-    gcall(c, REWARDS_FILE_DTOR, [REWARDS_FILE, PROFILE_DTOR_FLAGS])?;
+    crate::beintreward_3::call_rewards_file_dtor(c, REWARDS_FILE, PROFILE_DTOR_FLAGS)?;
 
     // The old body walks the three profiles backwards from 0x4ba348 down to 0x4a6ca8 in
     // 0x9b50-byte steps; each profile's ten 0xf88-byte sub-blocks are destroyed from the top
@@ -471,7 +465,7 @@ fn be_static_init_destroy_path(c: &mut Cpu) -> R<()> {
             .wrapping_add(PROFILE_STRIDE)
             .wrapping_sub(SUB_BLOCK_STRIDE);
         loop {
-            gcall(c, BE_CHAR_PROFILE_DTOR, [block, 0])?;
+            crate::beintecon::call_be_char_profile_dtor(c, block, 0)?;
             if profile == block {
                 break;
             }
@@ -484,7 +478,7 @@ fn be_static_init_destroy_path(c: &mut Cpu) -> R<()> {
         }
     }
 
-    gcall(c, BOLTS_DESTROY_DB, [BOLTS_DB, PROFILE_DTOR_FLAGS])?;
+    crate::belibrary::call_bolts_destroy_db(c, BOLTS_DB, PROFILE_DTOR_FLAGS)?;
     gcall(
         c,
         BE_STATIC_INIT_DTOR,

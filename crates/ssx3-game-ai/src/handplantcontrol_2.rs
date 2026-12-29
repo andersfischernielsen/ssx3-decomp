@@ -56,12 +56,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Rider_ApplyWindForce(rider)`.
-const APPLY_WIND: u32 = 0x0012_5970;
 /// `AirPredictor_Update(predictor, &pos, &vel)` (the step in `f12`).
 const PREDICTOR_UPDATE: u32 = 0x0011_3648;
-/// `Rider_GetSubState(rider)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `Rider_UpdateOrientation(rider, &target_row, &up_vector)` (the turn gain in `f12`, the turn
 /// amount in `f13`).
 const UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
@@ -69,12 +65,8 @@ const UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `CollSegment_ctor(segment, &start, &end, 2)` (the radius in `f12`).
 const COLL_SEGMENT_CTOR: u32 = 0x0032_e100;
-/// `OverlapList_FindClosestContact(list, segment, hit, extra)`: the reach in `f0`.
-const FIND_CLOSEST: u32 = 0x0033_42d0;
 /// `AnimController_PlayAnim(controller, anim, flags)` (the blend in `f12`).
 const PLAY_ANIM: u32 = 0x0031_28e8;
-/// `Rider_UpdateBoardLean(rider, &position)`.
-const UPDATE_BOARD_LEAN: u32 = 0x0011_fa10;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -246,7 +238,7 @@ fn orient(c: &mut Cpu, rider: u32, up: u32, gain: FpuF32, amount: FpuF32) -> R<(
 pub fn rider_air_state_update(c: &mut Cpu, this: u32) -> R<()> {
     // Wind force, then one step of the air prediction (`dt * step factor` in `f12`).
     let rider = rider_of(c, this);
-    gcall(c, APPLY_WIND, [rider])?;
+    crate::rider_12::call_rider_apply_wind_force(c, rider)?;
     let rider = rider_of(c, this);
     let (time_scale, predictor) = read_rider(c, rider, |r| {
         (FpuF32::from_f32(r.time_scale), r.air_predictor)
@@ -333,7 +325,7 @@ fn steer(c: &mut Cpu, this: u32) -> R<()> {
     // Turn amount for the frame.
     let rider = rider_of(c, this);
     let amount = read_rider(c, rider, |r| FpuF32::from_f32(r.time_scale)) * lit(c, LIT_TURN_SCALE);
-    let sub = gcall(c, GET_SUB_STATE, [rider])?;
+    let sub = crate::rider_accessors::call_get_sub_state(c, rider)?;
     let rider = rider_of(c, this);
     if sub == 5 {
         // On a rail: keep the up vector unless it has tilted too far.
@@ -416,7 +408,9 @@ fn cast_board_ray_body(c: &mut Cpu, this: u32, hit: u32, lent: u32) -> R<FpuF32>
 
     let rider = rider_of(c, this);
     let (extra, list) = read_rider(c, rider, |r| (r.line_hint, r.overlap_list));
-    gcall(c, FIND_CLOSEST, [list, segment, hit, extra])?;
+    ssx3_game_intersect::worldsphtree_8::call_overlap_list_find_closest_contact(
+        c, list, segment, hit, extra,
+    )?;
     let reach = FpuF32(c.f[0]);
     if FpuF32::ZERO.le(reach) {
         let object = rd32(c, hit + H_OBJECT);
@@ -474,7 +468,7 @@ pub fn rider_air_state_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
 /// rail-value slew step and remember the rider's position.
 pub fn rider_railslide_state_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = vbase(c, this + RS_RIDER);
-    gcall(c, UPDATE_BOARD_LEAN, [rider, rider + R_POS])?;
+    crate::rider_8::call_rider_update_board_lean(c, rider, rider + R_POS)?;
     let rider = vbase(c, this + RS_RIDER);
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
 
@@ -556,6 +550,42 @@ fn a_rider_railslide_state_enter(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderAirState_CastBoardRay called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_air_state_cast_board_ray(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0013a7b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        if let Ok(reach) = rider_air_state_cast_board_ray(c, x0, x1) {
+            c.f[0] = reach.0;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0013_9a20,

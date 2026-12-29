@@ -43,7 +43,6 @@ type R<T> = Result<T, Unwound>;
 
 const MEMCPY_0041605C: u32 = 0x0041_605c;
 const PATH_EXECUTE_ACTION: u32 = 0x003c_fc30;
-const PATH_GET_PLAYER_SIZE: u32 = 0x002a_e478;
 const STREAM_CREATE_DEFAULT_PARAMS: u32 = 0x002a_a910;
 const SPEECH_INSTANCE_LOAD_SPEECH_INF: u32 = 0x002b_0088;
 
@@ -304,7 +303,7 @@ pub fn path_init(c: &mut Cpu) -> i32 {
 /// `pathxSND_getPlayerSize(n, maxChunks)` plus 272 plus 16 per track, rounded up to a multiple
 /// of 16 by the old signed-division bias and plus 16.
 pub fn path_calc_track_mem_size(c: &mut Cpu, n: u32, max_chunks: u32) -> R<u32> {
-    let size = gcall(c, PATH_GET_PLAYER_SIZE, [n, max_chunks])?;
+    let size = crate::bankmonitor::call_path_plat_calc_track_mem_size(c, n, max_chunks)?;
     let a0 = sx(size.wrapping_add(0x110).wrapping_add(n.wrapping_shl(4)));
     let mut v0 = sx((a0 as u32).wrapping_add(0x0f));
     if (-1i64) < (a0 as i64) {

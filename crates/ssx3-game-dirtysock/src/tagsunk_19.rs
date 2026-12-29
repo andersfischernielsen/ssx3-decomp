@@ -16,7 +16,7 @@
 //! (allocation answer `0xfffffff8`). Kernel services: none (all callees are guest functions).
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
 use crate::tagsunk_2::{call_wide, send_request};
@@ -35,7 +35,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const C_BX_STRING_RELEASE: u32 = 0x0031_80b8;
 const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
 const LOBBY_LIST_GET_AT: u32 = 0x003e_e560;
 const LOBBY_API_PING: u32 = 0x003e_8dc0;
@@ -274,7 +273,7 @@ pub fn lobby_man_on_move_to_room_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u6
         return enter_room(c, this, msg, EVENT_ROOM_ENTERED);
     }
     c.g[V0][0] = status;
-    gcall(c, C_BX_STRING_RELEASE, [this.wrapping_add(L_ROOM_NAME)])?;
+    ssx3_game_bx::bxstring::call_bx_string_release(c, this.wrapping_add(L_ROOM_NAME))?;
     post_reply_error(c, this, msg)
 }
 

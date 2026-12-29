@@ -32,16 +32,10 @@ type R<T> = Result<T, Unwound>;
 
 /// `void* EA_MemSet(void* dst, int value, unsigned size)`.
 const MEMSET: u32 = 0x003e_6448;
-/// `int Rider_GetSubState(Rider*)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `int InputBinding_EvalBool(InputBinding*, int id)`.
 const EVAL_BOOL: u32 = 0x0032_0c48;
 /// `float InputBinding_EvalFloat(InputBinding*, int id)` (the result in `f0`).
 const EVAL_FLOAT: u32 = 0x0032_0bf0;
-/// `int Player_GetTrickButton(Player*)`.
-const GET_TRICK_BUTTON: u32 = 0x0012_76f0;
-/// `int Player_GetUberGrindButton(Player*)`.
-const GET_UBER_GRIND_BUTTON: u32 = 0x0012_7848;
 /// `int ReplayCache_Update(ReplayCache*, Input*)`: records or plays back the input.
 const REPLAY_CACHE_UPDATE: u32 = 0x0026_d178;
 
@@ -134,7 +128,7 @@ fn dead_zone(v: FpuF32) -> u32 {
 pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
     gcall(c, MEMSET, [input, 0, 8])?;
     let rider = vbase(c, player.wrapping_add(P_RIDER));
-    let substate = gcall(c, GET_SUB_STATE, [rider])?;
+    let substate = crate::rider_accessors::call_get_sub_state(c, rider)?;
     let second = input.wrapping_add(4);
     match substate {
         0 => {
@@ -198,7 +192,7 @@ pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
                 button(c, player, input, id, n)?;
             }
             // The held trick button (-1 for none) is the third byte of the record.
-            let trick = gcall(c, GET_TRICK_BUTTON, [player])?;
+            let trick = crate::rider_12::call_player_get_trick_button(c, player)?;
             c.sb(input.wrapping_add(2), trick as u64);
             stick(c, player, input, if five { 0xe } else { 0 }, 24)?;
             if !five {
@@ -216,7 +210,7 @@ pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
             for (id, n) in [(0x2e, 12), (0x11, 13), (0x12, 14), (0x13, 15), (0x14, 16)] {
                 button(c, player, input, id, n)?;
             }
-            let uber = gcall(c, GET_UBER_GRIND_BUTTON, [player])?;
+            let uber = crate::rider_12::call_player_get_uber_grind_button(c, player)?;
             put_field(c, input, 0xff, 17, uber);
             stick(c, player, input, 0x17, 25)?;
             let v = eval_float(c, player, 0xd)?;
@@ -236,7 +230,7 @@ pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
             for (id, n) in [(0x2e, 12), (0x13, 13), (0x14, 14)] {
                 button(c, player, input, id, n)?;
             }
-            let uber = gcall(c, GET_UBER_GRIND_BUTTON, [player])?;
+            let uber = crate::rider_12::call_player_get_uber_grind_button(c, player)?;
             put_field(c, input, 0xff, 15, uber);
             stick(c, player, input, 0x17, 23)?;
         }

@@ -55,6 +55,7 @@ const ASYNC_FILE_CANCEL: u32 = 0x003d_faf0;
 /// `ASYNCFILE_release(file, &data, &size)`: takes the finished load's buffer and size.
 const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
 /// `tSSXScriptBankInfo_Clear(slot)`.
+#[cfg(test)]
 const CLEAR_SLOT: u32 = 0x0027_7f08;
 /// `cDataManager_DetachData(manager, handle)`: the data instance.
 const DETACH_DATA: u32 = 0x0027_5a20;
@@ -65,6 +66,7 @@ const MEM_FREE: u32 = 0x0031_7e98;
 /// `sprintf(buffer, format, ...)`.
 const SPRINTF: u32 = 0x0041_7828;
 /// `ScriptEngine_PollAsyncLoads(engine)`.
+#[cfg(test)]
 const POLL_ASYNC_LOADS: u32 = 0x0027_8918;
 /// `SSXAudioSystem_GetInstance()` / `SSXAudioSystem_EndScriptMusic(audio)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -72,10 +74,13 @@ const AUDIO_END_SCRIPT_MUSIC: u32 = 0x0028_e888;
 /// `WorldPainter_SetScriptSurfaceMode(mode)`.
 const SET_SCRIPT_SURFACE_MODE: u32 = 0x002e_f368;
 /// `ScriptBinding_ctor(self)` / `ScriptObj_ctor(self, slots)` / `ScriptObj_Deactivate(self)`.
+#[cfg(test)]
 const SCRIPT_BINDING_CTOR: u32 = 0x0028_2f60;
 const SCRIPT_OBJ_CTOR: u32 = 0x0028_3200;
+#[cfg(test)]
 const SCRIPT_OBJ_DEACTIVATE: u32 = 0x0028_3440;
 /// `ScriptDummyObj_ReadFields(args, out)`.
+#[cfg(test)]
 const DUMMY_READ_FIELDS: u32 = 0x0027_cbb0;
 /// `InSeq_ChannelGetTrack(channel, index)`: the track object.
 const CHANNEL_GET_TRACK: u32 = 0x0027_42c8;
@@ -197,7 +202,7 @@ pub fn script_engine_load_bank_async(
         s.dynamic_mem = dynamic;
     });
     if file == 0 {
-        gcall(c, CLEAR_SLOT, [slot])?;
+        crate::datamanager::call_script_bank_slot_clear(c, slot)?;
     } else {
         with_script_engine(c, this, |e| e.num_asyncs = e.num_asyncs.wrapping_add(1));
     }
@@ -221,7 +226,7 @@ pub fn script_engine_unload_bank(c: &mut Cpu, this: u32, index: u32) -> R<()> {
     } else if file != 0 {
         release_async(c, this, slot, file)?;
     }
-    gcall(c, CLEAR_SLOT, [slot])?;
+    crate::datamanager::call_script_bank_slot_clear(c, slot)?;
     Ok(())
 }
 
@@ -243,7 +248,7 @@ pub fn script_engine_cancel_bank_load(c: &mut Cpu, this: u32, index: u32) -> R<(
     let file = read_bank_slot(c, slot, |s| s.async_handle);
     if file != 0 {
         release_async(c, this, slot, file)?;
-        gcall(c, CLEAR_SLOT, [slot])?;
+        crate::datamanager::call_script_bank_slot_clear(c, slot)?;
     }
     Ok(())
 }
@@ -304,7 +309,7 @@ pub fn script_engine_on_bank_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> 
         let (data, size) = (rd32(c, out_data), rd32(c, out_size));
         pending_down(c, this);
         if size == 0 {
-            gcall(c, CLEAR_SLOT, [slot])?;
+            crate::datamanager::call_script_bank_slot_clear(c, slot)?;
             return Ok(());
         }
         let key = read_bank_slot(c, slot, |s| s.data_identifier) as u32;
@@ -381,7 +386,7 @@ pub fn script_engine_push_free_node(c: &mut Cpu, this: u32, node: u32) {
 /// `bool ScriptEngine_IsBankSlotLoaded(ScriptEngine* self, int slot)` (0x27bf50): pump the async
 /// loaders, then whether slot `slot` has an async file set.
 pub fn script_engine_is_bank_slot_loaded(c: &mut Cpu, this: u32, slot: u32) -> R<u32> {
-    gcall(c, POLL_ASYNC_LOADS, [this])?;
+    crate::ssxscriptengine_6::call_poll_async_loads(c, this)?;
     let file = read_bank_slot(c, bank_slot_at(this, slot), |s| s.async_handle);
     Ok((file != 0) as u32)
 }
@@ -413,7 +418,7 @@ pub fn script_engine_exit_script_mode(c: &mut Cpu, this: u32) -> R<()> {
 /// base and the four-slot script object at `+0xc`, then install the two vtables (`+0` and
 /// `+0x18`). Returns `self`. The object (the engine's `cScriptObjGS`) stays guest.
 pub fn script_dummy_obj_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, SCRIPT_BINDING_CTOR, [this])?;
+    crate::bxscriptengine::call_binding_ctor(c, this)?;
     gcall(
         c,
         SCRIPT_OBJ_CTOR,
@@ -427,7 +432,7 @@ pub fn script_dummy_obj_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `void ScriptDummyObj_Deactivate(ScriptDummyObj* self)` (0x27c020): deactivate the script
 /// object at `+0xc`; its result.
 pub fn script_dummy_obj_deactivate(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, SCRIPT_OBJ_DEACTIVATE, [this.wrapping_add(DUMMY_OBJ)])
+    crate::bxscriptengine::call_script_obj_deactivate(c, this.wrapping_add(DUMMY_OBJ))
 }
 
 /// `bool ScriptDummyObj_AcceptCommand(void* self, int cmd, int which)` (0x27c040): the dummy
@@ -441,7 +446,7 @@ pub fn script_dummy_obj_accept_command(which: u32) -> u32 {
 /// are not used.
 pub fn script_dummy_obj_apply(c: &mut Cpu, args: u32) -> R<()> {
     lend(c, OUT_WORDS, |c, buf| -> R<()> {
-        gcall(c, DUMMY_READ_FIELDS, [args, buf])?;
+        crate::ssxscriptengine_4::call_dummy_read_fields(c, args, buf)?;
         Ok(())
     })
 }
@@ -636,6 +641,72 @@ fn a_view_read_fields(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ScriptEngine_OnBankLoaded called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_on_bank_loaded(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027b5d8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_on_bank_loaded(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptEngine_OnFilterLoaded called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_on_filter_loaded(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027b6b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_engine_on_filter_loaded(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0027_b370, a_load_bank_async, "ScriptEngine_LoadBankAsync"),
     (0x0027_b410, a_unload_bank, "ScriptEngine_UnloadBank"),

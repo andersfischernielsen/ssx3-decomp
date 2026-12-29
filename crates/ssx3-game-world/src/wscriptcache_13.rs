@@ -26,9 +26,7 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const RCMP_STATIC_INIT_DESTROY: u32 = 0x003b_0770;
-const MPEG2_GET_BITS: u32 = 0x003b_1300;
 const MPEG2_MARKER_BIT: u32 = 0x003b_2360;
-const MPEG2_EXTENSION_AND_USER_DATA: u32 = 0x003b_1988;
 const RCMP_OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 /// `D_00509434[0]`: the RCMP free hook pointer (called with the object pointer).
@@ -133,22 +131,22 @@ pub fn mpeg2_group_of_pictures_header_2(c: &mut Cpu) -> R<u64> {
         c.sw(TEMPORAL_REFERENCE_BASE, base as u64);
     }
 
-    let drop_flag = gcall(c, MPEG2_GET_BITS, [1])?;
+    let drop_flag = crate::wscriptcache_2::call_mpeg2_get_bits(c, 1, 0, 0, 0)?;
     c.sw(GROUP_DROP_FLAG, drop_flag as u64);
-    let hour = gcall(c, MPEG2_GET_BITS, [5])?;
+    let hour = crate::wscriptcache_2::call_mpeg2_get_bits(c, 5, 0, 0, 0)?;
     c.sw(GROUP_HOUR, hour as u64);
-    let minute = gcall(c, MPEG2_GET_BITS, [6])?;
+    let minute = crate::wscriptcache_2::call_mpeg2_get_bits(c, 6, 0, 0, 0)?;
     c.sw(GROUP_MINUTE, minute as u64);
     gcall(c, MPEG2_MARKER_BIT, [STR_GROUP_OF_PICTURES_HEADER])?;
-    let second = gcall(c, MPEG2_GET_BITS, [6])?;
+    let second = crate::wscriptcache_2::call_mpeg2_get_bits(c, 6, 0, 0, 0)?;
     c.sw(GROUP_SECOND, second as u64);
-    let frame = gcall(c, MPEG2_GET_BITS, [6])?;
+    let frame = crate::wscriptcache_2::call_mpeg2_get_bits(c, 6, 0, 0, 0)?;
     c.sw(GROUP_FRAME, frame as u64);
-    let closed_gop = gcall(c, MPEG2_GET_BITS, [1])?;
+    let closed_gop = crate::wscriptcache_2::call_mpeg2_get_bits(c, 1, 0, 0, 0)?;
     c.sw(GROUP_CLOSED_GOP, closed_gop as u64);
-    let broken_link = gcall(c, MPEG2_GET_BITS, [1])?;
+    let broken_link = crate::wscriptcache_2::call_mpeg2_get_bits(c, 1, 0, 0, 0)?;
     c.sw(GROUP_BROKEN_LINK, broken_link as u64);
-    gcall(c, MPEG2_EXTENSION_AND_USER_DATA, [])?;
+    crate::wscriptcache_12::call_mpeg2_extension_and_user_data(c)?;
     Ok(c.g[V0][0])
 }
 

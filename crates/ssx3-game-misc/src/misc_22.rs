@@ -41,8 +41,6 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const EACORE_STATIC_INIT_DESTROY: u32 = 0x0032_0550;
 /// `__getreent(void)` (0x0041_5fb8).
 const __GETREENT: u32 = 0x0041_5fb8;
-/// `__cp_push_exception(void *obj, void *type, void *cleanup)` (0x0041_2998).
-const CP_PUSH_EXCEPTION: u32 = 0x0041_2998;
 /// `__throw(void)` (0x0041_0f48).
 const THROW: u32 = 0x0041_0f48;
 
@@ -594,7 +592,7 @@ fn throw_obj_common(c: &mut Cpu, s0: u32, s2: u32, handler: u32, tail: u32) -> R
     let vtable = c.lw(s0) as u32;
     let getter = c.lw(vtable.wrapping_add(4)) as u32;
     let typeinfo = gcall(c, getter, NO_ARGS)?;
-    let _ = gcall(c, CP_PUSH_EXCEPTION, [s0, typeinfo, handler])?;
+    let _ = ssx3_game_sys::eh::call_cp_push_exception_a(c, s0, typeinfo, handler)?;
     let _ = gcall(c, THROW, NO_ARGS)?;
     let _ = gcall(c, tail, NO_ARGS)?;
     Ok(())

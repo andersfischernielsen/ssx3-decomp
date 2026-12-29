@@ -218,7 +218,7 @@ pub fn on_rider_reset(c: &mut Cpu, m: u32, flag: u32) -> R<FpuF32> {
         *lost = lost.wrapping_add(pending as i32);
     });
     gcall(c, RESET_TRICK, [m])?;
-    gcall(c, RESET_COMBO, [m])?;
+    crate::ridermetrix_5::call_reset_combo(c, m)?;
     with_metrix(c, m, |x| {
         x.totals.num_resets = x.totals.num_resets.wrapping_add(1);
     });
@@ -377,7 +377,7 @@ pub fn start_board_press(c: &mut Cpu, m: u32, kind: u32) -> R<FpuF32> {
         x.init_trick_press_mode = kind as i32;
         x.cur_trick_press_sec = press.max(FpuF32::ZERO).to_f32();
     });
-    gcall(c, CLEAR_PEAK_A4, [m])?;
+    crate::ridermetrix::call_clear_peak_a4(c, m)?;
     Ok(FpuF32::ZERO)
 }
 
@@ -450,7 +450,7 @@ pub fn start_handplant(c: &mut Cpu, m: u32, kind: u32) -> R<FpuF32> {
         x.cur_trick_handplant_hold_sec = 0.0;
         x.cur_trick_power = (power + step).to_f32();
     });
-    gcall(c, CLEAR_PEAK_A4, [m])?;
+    crate::ridermetrix::call_clear_peak_a4(c, m)?;
     Ok(FpuF32::ZERO)
 }
 
@@ -483,7 +483,7 @@ pub fn start_spin_trick(c: &mut Cpu, m: u32, kind: u32) -> R<FpuF32> {
             gcall(c, EA_MEMSET, [m.wrapping_add(0x60), 0, 0xc])
         })?;
     }
-    gcall(c, CLEAR_PEAK_A4, [m])?;
+    crate::ridermetrix::call_clear_peak_a4(c, m)?;
     Ok(FpuF32::ZERO)
 }
 
@@ -599,7 +599,7 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
     let row = rows.wrapping_add((tuning_index as i32).wrapping_mul(0xb0) as u32);
     let row_index = tuning_index as i32 as usize;
     let t = (attrib + one) - one;
-    gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
+    crate::rider_accessors::call_get_main_state(c, rider)?;
     // The state is compared as a whole register (a 64-bit result).
     let main = c.g[V0][0];
     // The rider's fields from here on; the only stores are the cleared frame counter and the
@@ -711,6 +711,35 @@ fn a_update_target_speed(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderMetrix_GetTrickBonus called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_trick_bonus(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00117908;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = get_trick_bonus(c, x0);
+        set_ret(c, v as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0011_9210,

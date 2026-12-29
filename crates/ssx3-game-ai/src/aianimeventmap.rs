@@ -32,8 +32,6 @@ const NO_ARGS: [u32; 0] = [];
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `__builtin_delete(ptr)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
-/// `AIAnimEventMap_ctor(self)` (called through the table: the constructor has its own entry).
-const AI_ANIM_EVENT_MAP_CTOR: u32 = 0x0031_15e0;
 /// The game's random generator (`AIrand`): no arguments, the number in `v0`.
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
 
@@ -94,7 +92,7 @@ pub fn ai_anim_event_map_create(c: &mut Cpu) -> R<()> {
     let map = gcall(c, MEM_ALLOC_NAMED, [MAP_SIZE, MAP_TAG, 0, 0])?;
     let gp = c.g[GP][0] as u32;
     c.sw(gp.wrapping_add(GP_MAP), map as u64);
-    gcall(c, AI_ANIM_EVENT_MAP_CTOR, [map])?;
+    call_ai_anim_event_map_ctor(c, map)?;
     Ok(())
 }
 
@@ -195,6 +193,37 @@ fn a_ai_anim_event_map_pick_anim(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AIAnimEventMap_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ai_anim_event_map_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003115e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        ai_anim_event_map_ctor(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_15e0, a_ai_anim_event_map_ctor, "AIAnimEventMap_ctor"),
     (

@@ -433,10 +433,6 @@ fn evaluate_pose_into(c: &mut Cpu, this: u32, out: u32, tracks: u32) -> R<()> {
 
 // --- Irradiance. --------------------------------------------------------------------------------
 
-/// `Irradiance_Clear(irr)`, `Irradiance_GetEntry(set, index)`, `Irradiance_AddScaled(irr, entry,
-/// colour)` (scale in `f12`) and `Irradiance_AddCameraRelativeLight(irr, sun)` (scale in `f12`).
-const IRRADIANCE_CLEAR: u32 = 0x0038_9260;
-const IRRADIANCE_GET_ENTRY: u32 = 0x0038_abf8;
 const IRRADIANCE_ADD_SCALED: u32 = 0x0038_9590;
 const IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT: u32 = 0x0038_9cb8;
 /// An irradiance set: ten quadwords of coefficients.
@@ -472,10 +468,10 @@ pub fn irradiance_clear(c: &mut Cpu, irr: u32) {
 /// add the sky's ambient entry (the one the index word names, clamped to the set) scaled by 1.0,
 /// then add the sun's camera-relative light when there is one.
 pub fn irradiance_build_sh(c: &mut Cpu, irr: u32, sun: u32) -> R<()> {
-    gcall(c, IRRADIANCE_CLEAR, [irr])?;
+    call_irradiance_clear(c, irr)?;
     if rd(c, SKY_SET + SKY_COUNT_AT) as i32 > 0 {
         let index = rd(c, SKY_ENTRY_INDEX);
-        let entry = gcall(c, IRRADIANCE_GET_ENTRY, [SKY_SET, index])?;
+        let entry = ssx3_game_render::irradiance_samples::call_get_entry(c, SKY_SET, index)?;
         c.f[12] = ONE;
         gcall(c, IRRADIANCE_ADD_SCALED, [irr, entry, SKY_AMBIENT_COLOUR])?;
     }
@@ -555,6 +551,63 @@ fn a_anim_controller_evaluate_pose(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Irradiance_Clear called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_irradiance_clear(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00389260;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        irradiance_clear(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// strcmp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_strcmp(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004165a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = strcmp(c, x0, x1);
+        set_ret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0031_2598,

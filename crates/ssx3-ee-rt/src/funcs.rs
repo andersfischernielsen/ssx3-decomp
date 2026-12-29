@@ -6,7 +6,7 @@
 //! across shards, `jalr`, re-entry at an arbitrary `pc`) goes through
 //! [`call_indirect`].
 
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::cpu::Cpu;
@@ -77,6 +77,8 @@ impl Table {
 }
 
 static TABLE: AtomicPtr<Table> = AtomicPtr::new(std::ptr::null_mut());
+/// The registered table is the game's ([`game_functions`]); a fixture's own table is not.
+static GAME_TABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn table() -> Option<&'static Table> {
     // SAFETY: null or a table that `register_functions` leaked, never written again.
@@ -97,6 +99,10 @@ pub fn register_functions(funcs: &'static [FnEntry]) {
         t
     });
     TABLE.store(std::ptr::from_ref(table).cast_mut(), Ordering::Release);
+    GAME_TABLE.store(
+        std::ptr::eq(funcs.as_ptr(), game_functions().as_ptr()),
+        Ordering::Release,
+    );
 }
 
 /// The registered table.
@@ -158,6 +164,8 @@ mod game {
         pub(super) table: Table,
         /// Per function: `None` without a slot, else the port in it (0: none yet).
         slots: Box<[Option<AtomicUsize>]>,
+        /// Per slot: the first port put in it (the installed one; 0: none yet).
+        own: Box<[AtomicUsize]>,
     }
 
     pub(super) fn game() -> &'static Game {
@@ -179,9 +187,11 @@ mod game {
                 });
                 slots.push(slot.then(|| AtomicUsize::new(0)));
             }
+            let own = slots.iter().map(|_| AtomicUsize::new(0)).collect();
             Game {
                 table: Table::new(Box::leak(entries.into_boxed_slice())),
                 slots: slots.into_boxed_slice(),
+                own,
             }
         })
     }
@@ -189,14 +199,27 @@ mod game {
     impl Game {
         /// The slot of the function that starts at `addr`.
         fn slot(&self, addr: u32) -> Option<&AtomicUsize> {
+            self.cells(addr).map(|(s, _)| s)
+        }
+
+        /// The slot of the function that starts at `addr` and its first port.
+        pub(super) fn cells(&self, addr: u32) -> Option<(&AtomicUsize, &AtomicUsize)> {
             let i = self.table.index(addr)?;
             (self.table.funcs[i].start == addr).then_some(())?;
-            self.slots[i].as_ref()
+            Some((self.slots[i].as_ref()?, &self.own[i]))
         }
 
         pub(super) fn set(&self, addr: u32, port: GuestFn) -> bool {
-            self.slot(addr)
-                .map(|s| s.store(port as usize, Ordering::Relaxed))
+            self.cells(addr)
+                .map(|(s, own)| {
+                    let _ = own.compare_exchange(
+                        0,
+                        port as usize,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
+                    s.store(port as usize, Ordering::Relaxed)
+                })
                 .is_some()
         }
 
@@ -237,6 +260,57 @@ mod game {
 /// port in its slot.
 pub fn game_functions() -> &'static [FnEntry] {
     game::game().table.funcs
+}
+
+/// The slot of the game function at `addr`, for a direct caller that must notice a slot
+/// re-hooked after the ports were installed (a test fake, a plugin).
+#[derive(Clone, Copy)]
+pub struct PortSlot {
+    slot: &'static AtomicUsize,
+    own: &'static AtomicUsize,
+    start: u32,
+}
+
+impl PortSlot {
+    /// The slot holds something other than the first port put in it, the registered function
+    /// table is not the game's (a fixture's own table), or direct calls are off (`SSX3_DIRECT=0`:
+    /// every direct caller goes through the slot, to compare or bisect).
+    #[inline]
+    pub fn rehooked(self) -> bool {
+        self.slot.load(Ordering::Relaxed) != self.own.load(Ordering::Relaxed)
+            || !GAME_TABLE.load(Ordering::Relaxed)
+            || !direct_calls(self.start)
+    }
+}
+
+/// Direct calls of the function at `start` are on: `SSX3_DIRECT` is unset, or neither `0` (all
+/// off) nor a comma-separated list of hex addresses that names `start`.
+fn direct_calls(start: u32) -> bool {
+    static OFF: std::sync::OnceLock<Option<Vec<u32>>> = std::sync::OnceLock::new();
+    let off = OFF.get_or_init(|| {
+        let v = std::env::var("SSX3_DIRECT").ok()?;
+        Some(if v == "0" {
+            Vec::new()
+        } else {
+            v.split(',')
+                .filter_map(|a| u32::from_str_radix(a.trim().trim_start_matches("0x"), 16).ok())
+                .collect()
+        })
+    });
+    match off {
+        None => true,
+        Some(list) if list.is_empty() => false,
+        Some(list) => !list.contains(&start),
+    }
+}
+
+/// [`PortSlot`] of the function that starts at `addr`, if it has a slot.
+pub fn port_slot(addr: u32) -> Option<PortSlot> {
+    game::game().cells(addr).map(|(slot, own)| PortSlot {
+        slot,
+        own,
+        start: addr,
+    })
 }
 
 /// Put `port` in the slot of the game function at `addr`. False when no function with a slot

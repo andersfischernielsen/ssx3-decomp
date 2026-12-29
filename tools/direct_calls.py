@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Constant-target guest calls between ports become direct calls (docs/plans/delete-oracle.md,
+stage 4).
+
+    python3 tools/direct_calls.py [--write] [CRATE...]
+
+For a callee whose signature is known (`signatures.tsv`, `tools/signatures.py`: its adapter
+reads its arguments through `arg`/`arg64` alone), it writes `call_<name>(c, lanes...) ->
+Result<u32, Unwound>` beside the adapter: the adapter's body with each argument read replaced by
+its parameter, run as `gcall` runs it (`ra` = `JOB_RA`, `pc` = the callee, `v0` the result),
+without the function table, and recorded with the declared lanes. A slot re-hooked after the
+ports were installed (a test fake, a plugin) is still called through the slot.
+
+Each `gcall(c, CONST, [args])` of production code whose callee has such a function in the same
+crate or in a dependency becomes `call_<name>(c, args...)`: the arguments the callee does not
+declare are dropped (only a literal 0 in a0..a3, so the argument registers the function writes for
+register-level code below the callee are the ones `gcall` wrote), a missing a0..a3 is 0, a missing
+t0..t3 keeps the site as it is. Without `--write` it only counts.
+"""
+import glob
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SIG = ROOT / "crates/ssx3-game-base/src/difftest/signatures.tsv"
+TABLE = re.compile(r"pub const TYPED: &\[\(u32, GuestFn, &str\)\] = &\[(.*?)\n\];", re.S)
+ENTRY = re.compile(r'\(\s*(0x[0-9a-fA-F_]+)\s*,\s*([A-Za-z_][\w:]*)\s*,\s*"([^"]*)"\s*,?\s*\)', re.S)
+CONST = re.compile(r"\bconst ([A-Z_][A-Z0-9_]*)\s*:\s*u32\s*=\s*(0x[0-9a-fA-F_]+)\s*;")
+ARG = re.compile(r"(?:[\w:]*::)?\b(arg|arg64)\(\s*c\s*,\s*(\d)\s*\)")
+GCALL = re.compile(r"(?:[\w:]*::)?\bgcall\(\s*c\s*,\s*([A-Za-z_][\w:]*|0x[0-9a-fA-F_]+)\s*,\s*(&?)\[")
+LANES = ["a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3"]
+# Callees kept on `gcall`: direct calls into them change an outcome for a reason not found yet
+# (#412). `cLunoTable` ctor, dtor, Alloc and Assign: `lunovm::tests::vm_execute_boundary`
+# leaves the refcount word of a typed `LunoTable` view different (seed 13).
+DENY = {0x0022_4DA0, 0x0022_4DF0, 0x0022_4E50, 0x0022_5068}
+ZERO = re.compile(r"^(0x0+|0)(u32)?$")
+
+
+def signatures():
+    out = {}
+    for line in SIG.read_text().splitlines():
+        if line.startswith("#") or not line:
+            continue
+        start, ints, floats = line.split("\t")
+        if floats == "----":
+            out[int(start, 16)] = ints
+    return out
+
+
+def fn_body(src, name):
+    m = re.search(r"\bfn " + re.escape(name) + r"\s*\(\s*c\s*:\s*&mut\s+Cpu\s*\)\s*\{", src)
+    if not m:
+        return None
+    i = m.end() - 1
+    depth = 0
+    for j in range(i, len(src)):
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return m.start(), src[i + 1 : j], j + 1
+    return None
+
+
+def module_path(path):
+    rel = Path(path).relative_to(ROOT).parts  # crates/<crate>/src/...
+    parts = list(rel[3:])
+    parts[-1] = parts[-1][:-3]
+    if parts[-1] in ("lib", "mod"):
+        parts.pop()
+    return parts
+
+
+def visible(crate_dir, parts, cross):
+    """Every module of `parts` is declared `pub` (for another crate) or at all (in-crate,
+    a private module below the root only from inside its parent: not checked here, so only
+    root-level modules count for in-crate paths)."""
+    parent = ROOT / "crates" / crate_dir / "src" / "lib.rs"
+    for k, name in enumerate(parts):
+        if not parent.exists():
+            return False
+        src = parent.read_text()
+        decl = re.search(r"^\s*(pub(?:\([^)]*\))?\s+)?mod\s+" + name + r"\s*;", src, re.M)
+        if not decl:
+            return False
+        is_pub = (decl.group(1) or "").strip()
+        if cross and is_pub != "pub":
+            return False
+        if not cross and k > 0 and not is_pub:
+            return False
+        d = parent.parent if parent.name in ("lib.rs", "mod.rs") else parent.with_suffix("")
+        parent = d / f"{name}.rs" if (d / f"{name}.rs").exists() else d / name / "mod.rs"
+    return True
+
+
+def deps(crate_dir):
+    toml = (ROOT / "crates" / crate_dir / "Cargo.toml").read_text()
+    sect = re.search(r"^\[dependencies\](.*?)(^\[|\Z)", toml, re.S | re.M)
+    return set(re.findall(r"^([\w-]+)\s*=", sect.group(1), re.M)) if sect else set()
+
+
+def split_args(text, i):
+    """The comma-separated items of the bracket list opening at text[i - 1] and the index after
+    its closing bracket."""
+    depth, start, items = 0, i, []
+    for j in range(i, len(text)):
+        ch = text[j]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                last = text[start:j].strip()
+                if last:
+                    items.append(last)
+                return items, j + 1
+            depth -= 1
+        elif ch == "," and depth == 0:
+            items.append(text[start:j].strip())
+            start = j + 1
+    return None, None
+
+
+def wrapper(name, title, at, ints, body, base):
+    pre = "crate" if base else "ssx3_game_base"
+    params = "".join(f", x{i}: u32" for i, k in enumerate(ints) if k != "-")
+    lanes = ", ".join(
+        "0" if k == "-" else (f"x{i} as u64" if k == "w" else f"ssx3_ee_rt::cpu::sx(x{i})")
+        for i, k in enumerate(ints)
+    )
+    top = max(i for i, k in enumerate(list(ints) + ["w"]) if k != "-" or i == 8)
+    n = max([i + 1 for i, k in enumerate(ints) if k != "-"] + [0])
+    fallback = ", ".join(f"x{i}" if ints[i] != "-" else "0" for i in range(n))
+    del top
+
+    def sub(m):
+        i = int(m.group(2))
+        return f"x{i}" if m.group(1) == "arg" else f"ssx3_ee_rt::cpu::sx(x{i})"
+
+    body = ARG.sub(sub, body)
+    regs = "".join(
+        f"    c.g[ssx3_ee_rt::cpu::reg::{LANES[i].upper()}][0] = "
+        + (f"ssx3_ee_rt::cpu::sx(x{i});\n" if ints[i] != "-" else "0;\n")
+        for i in range(8)
+        if i < 4 or ints[i] != "-"
+    )
+    return f"""
+/// {title} called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn {name}(c: &mut Cpu{params}) -> Result<u32, {pre}::call::Unwound> {{
+    const AT: u32 = {at:#010x};
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT.get_or_init(|| {pre}::ports::slot(AT)).rehooked() {{
+        return {pre}::call::gcall(c, AT, [{fallback}]);
+    }}
+    let _call = {pre}::ports::Direct::enter(AT, [{lanes}]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+{regs}    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx({pre}::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {{{body}}})(c);
+    {pre}::call::returned(c, {pre}::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}}
+"""
+
+
+def main():
+    write = "--write" in sys.argv[1:]
+    only = {a for a in sys.argv[1:] if not a.startswith("--")}
+    sig = signatures()
+    files = sorted(glob.glob(str(ROOT / "crates/*/src/**/*.rs"), recursive=True))
+    src = {p: Path(p).read_text() for p in files}
+    callees = {}  # start -> (file, adapter, title)
+    for p in files:
+        for t in TABLE.finditer(src[p]):
+            for e in ENTRY.finditer(t.group(1)):
+                start = int(e.group(1).replace("_", ""), 16)
+                if start in sig and start not in DENY and "::" not in e.group(2):
+                    callees[start] = (p, e.group(2), e.group(3))
+    stats = Counter()
+    wanted = defaultdict(set)  # file -> starts that need a wrapper
+    edits = defaultdict(list)  # file -> (begin, end, text)
+    names = {}
+    uses = Counter((p, a) for p, a, _ in callees.values())
+    for start, (p, adapter, title) in callees.items():
+        base = adapter[2:] if adapter.startswith("a_") else adapter
+        names[start] = "call_" + base + (f"_{start:x}" if uses[(p, adapter)] > 1 else "")
+    for p in files:
+        crate = Path(p).relative_to(ROOT).parts[1]
+        if only and crate not in only:
+            continue
+        s = src[p]
+        cut = s.find("#[cfg(test)]")
+        consts = {k: int(v.replace("_", ""), 16) for k, v in CONST.findall(s)}
+        my_deps = deps(crate)
+        for m in GCALL.finditer(s):
+            if 0 <= cut < m.start():
+                continue
+            t = m.group(1)
+            start = int(t.replace("_", ""), 16) if t.startswith("0x") else consts.get(t.split("::")[-1])
+            if start not in callees:
+                stats["no direct callee"] += 1
+                continue
+            cp = callees[start][0]
+            ccrate = Path(cp).relative_to(ROOT).parts[1]
+            cross = ccrate != crate
+            if cross and ccrate not in my_deps:
+                stats["callee crate not a dependency"] += 1
+                continue
+            items, end = split_args(s, m.end())
+            if items is None or end >= len(s) or s[end] != ")":
+                stats["unparsed list"] += 1
+                continue
+            ints = sig[start]
+            if any(k != "-" and i >= len(items) and i >= 4 for i, k in enumerate(ints)):
+                stats["t lane not passed"] += 1
+                continue
+            dropped = [(i, x) for i, x in enumerate(items) if i >= 8 or ints[i] == "-"]
+            if any(i >= 4 or not ZERO.match(x) for i, x in dropped):
+                stats["drops a nonzero argument"] += 1
+                continue
+            body = fn_body(src[cp], callees[start][1])
+            if body is None or re.search(r"\bx[0-7]\b", body[1]):
+                stats["adapter body not usable"] += 1
+                continue
+            args = [items[i] if i < len(items) else "0" for i, k in enumerate(ints) if k != "-"]
+            name = names[start]
+            if cp == p:
+                path = name
+            else:
+                parts = module_path(cp)
+                if not visible(ccrate, parts, cross):
+                    stats["module not visible"] += 1
+                    continue
+                root = ccrate.replace("-", "_") if cross else "crate"
+                path = "::".join([root] + parts + [name])
+            edits[p].append((m.start(), end + 1, f"{path}(c{''.join(', ' + a for a in args)})"))
+            wanted[cp].add(start)
+            stats["converted"] += 1
+    print(dict(stats))
+    print(f"{sum(len(v) for v in wanted.values())} wrappers in {len(wanted)} files")
+    if not write:
+        return
+    for p in set(edits) | set(wanted):
+        s = src[p]
+        out = s
+        for b, e, text in sorted(edits.get(p, []), reverse=True):
+            out = out[:b] + text + out[e:]
+        if p in wanted:
+            base = Path(p).relative_to(ROOT).parts[1] == "ssx3-game-base"
+            adds = []
+            for start in sorted(wanted[p]):
+                _, adapter, title = callees[start]
+                if re.search(r"\bfn " + names[start] + r"\b", out):
+                    continue
+                body = fn_body(out, adapter)
+                adds.append(wrapper(names[start], title, start, sig[start], body[1], base))
+            at = TABLE.search(out).start()
+            out = out[:at] + "".join(adds).lstrip("\n") + "\n" + out[at:]
+        Path(p).write_text(out)
+
+
+if __name__ == "__main__":
+    main()

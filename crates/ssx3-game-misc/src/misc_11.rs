@@ -676,14 +676,7 @@ pub fn computer_actor_rider_roll_fitted_trick(c: &mut Cpu, me_full: u64) -> R<u6
 
 // --- StreamFile_QueueRange (0x003e0c88). --------------------------------------------------------
 
-/// `StreamFile_AllocRequest`, `StreamFile_EnqueueRequest`, `strncpy`, `EAMutex_Lock` /
-/// `EAMutex_Unlock` and `StreamFile_StartNextRequest`.
-const SF_ALLOC_REQUEST: u32 = 0x003d_fcd8;
-const SF_ENQUEUE_REQUEST: u32 = 0x003d_fd58;
 const STRNCPY: u32 = 0x0041_6ce0;
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-const SF_START_NEXT_REQUEST: u32 = 0x003e_0270;
 /// Stream block: its mutex, the read state (0 idle, set to 1 = busy), the two priorities
 /// `StartNextRequest` takes (normal, urgent) and the urgent ("greedy") flag choosing one.
 const SF_MUTEX: u32 = 0x4;
@@ -720,7 +713,7 @@ pub fn stream_file_queue_range(
         return Ok(0);
     };
     let stream = valid.stream;
-    let request = gcall(c, SF_ALLOC_REQUEST, [stream])?;
+    let request = crate::misc_12::call_stream_file_alloc_request(c, stream)?;
     if request == 0 {
         return Ok(0);
     }
@@ -734,13 +727,13 @@ pub fn stream_file_queue_range(
     c.sb(request.wrapping_add(REQ_NAME + REQ_NAME_BYTES), 0);
     c.sw(request.wrapping_add(REQ_OFFSET), offset as u64);
     c.sw(request.wrapping_add(REQ_SIZE), size as u64);
-    gcall(c, SF_ENQUEUE_REQUEST, [stream, request])?;
-    gcall(c, EA_MUTEX_LOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    crate::misc_12::call_stream_file_enqueue_request(c, stream, request)?;
+    ssx3_game_sys::ea_mutex::call_lock(c, stream.wrapping_add(SF_MUTEX))?;
     let was_idle = rd32(c, stream.wrapping_add(SF_READ_STATE)) == 0;
     if was_idle {
         c.sw(stream.wrapping_add(SF_READ_STATE), 1);
     }
-    gcall(c, EA_MUTEX_UNLOCK, [stream.wrapping_add(SF_MUTEX)])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, stream.wrapping_add(SF_MUTEX))?;
     if was_idle {
         let priority_at = if rd32(c, stream.wrapping_add(SF_URGENT)) != 0 {
             SF_URGENT_PRIORITY
@@ -748,7 +741,7 @@ pub fn stream_file_queue_range(
             SF_PRIORITY
         };
         let priority = rd32(c, stream.wrapping_add(priority_at));
-        gcall(c, SF_START_NEXT_REQUEST, [stream, priority])?;
+        crate::misc_8::call_stream_file_start_next_request(c, stream, priority)?;
     }
     Ok(rd32(c, request.wrapping_add(REQ_ID)))
 }

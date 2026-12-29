@@ -38,7 +38,6 @@ const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const LOBBY_MAN_INIT_STRING_FIELDS: u32 = 0x0026_8890;
 const LOBBY_MAN_RESET_ACCOUNT_INFO: u32 = 0x0026_0f10;
 const LOBBY_MAN_DISCONNECT: u32 = 0x0025_b800;
-const C_BX_STRING_DTOR: u32 = 0x0031_8260;
 const STD_LIST_CLEAR: u32 = 0x001d_b718;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
@@ -129,11 +128,11 @@ fn destroy_account(c: &mut Cpu, base: u32) -> R<()> {
     if options != 0 && options != base.wrapping_add(ACCOUNT_NAME_OPTIONS + 0x10) {
         for i in (0..4u32).rev() {
             let a = options.wrapping_add(4 * i);
-            gcall(c, C_BX_STRING_DTOR, [a, 0])?;
+            ssx3_game_bx::bxstring::call_bx_string_dtor(c, a, 0)?;
         }
     }
     for off in [0x10u32, 0x0c, 0x08, 0x04, 0x00] {
-        gcall(c, C_BX_STRING_DTOR, [base.wrapping_add(off), 2])?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, base.wrapping_add(off), 2)?;
     }
     Ok(())
 }
@@ -214,7 +213,7 @@ pub fn lobby_man_ctor(c: &mut Cpu, self_: u64) -> R<u64> {
         LOBBY_MAN_INIT_STRING_FIELDS,
         [s.wrapping_add(NEW_ACCOUNT)],
     )?;
-    gcall(c, LOBBY_MAN_INIT_STRING_FIELDS, [s.wrapping_add(ACCOUNT)])?;
+    crate::tagsunk_24::call_lobby_man_init_string_fields(c, s.wrapping_add(ACCOUNT))?;
     for i in 0..RANK_SNAPSHOT_COUNT {
         c.sw(s.wrapping_add(RANK_SNAPSHOT_LAST).wrapping_sub(4 * i), 0);
     }
@@ -251,16 +250,16 @@ pub fn lobby_man_dtor(c: &mut Cpu, self_: u64, flags: u64) -> R<u64> {
         ROOM_NAME,
         PERSONA,
     ] {
-        gcall(c, C_BX_STRING_DTOR, [s.wrapping_add(off), 2])?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, s.wrapping_add(off), 2)?;
     }
     let personas = s.wrapping_add(PERSONAS);
     if personas != 0 && personas != s.wrapping_add(PERSONA) {
         for i in (0..4u32).rev() {
-            gcall(c, C_BX_STRING_DTOR, [personas.wrapping_add(4 * i), 0])?;
+            ssx3_game_bx::bxstring::call_bx_string_dtor(c, personas.wrapping_add(4 * i), 0)?;
         }
     }
     for off in [PASSWORD, USER_NAME] {
-        gcall(c, C_BX_STRING_DTOR, [s.wrapping_add(off), 2])?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, s.wrapping_add(off), 2)?;
     }
     if flags & 1 != 0 {
         let v = call_full(c, OPERATOR_DELETE, [self_, 0, 0, 0, 0, 0, 0, 0])?;
@@ -359,6 +358,36 @@ fn a_lobby_man_on_rank_list_changed(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// LobbyMan_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_lobby_man_ctor(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002594d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = lobby_man_ctor(c, ssx3_ee_rt::cpu::sx(x0));
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0025_94d0, a_lobby_man_ctor, "LobbyMan_ctor"),
     (0x0025_9628, a_lobby_man_dtor, "LobbyMan_dtor"),

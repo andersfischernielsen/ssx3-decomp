@@ -39,14 +39,10 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const BUDDY_API_SEND_PACKET: u32 = 0x003f_00d8;
-const PROTO_ARIES_UNCONNECT: u32 = 0x003f_5738;
 const BUDDY_API_SET_STATE: u32 = 0x003f_0610;
 const BUDDY_API_FLUSH_ROSTER: u32 = 0x003f_0be0;
-const LOBBY_HASH_POP_ANY: u32 = 0x003e_e9a0;
 const LOBBY_LIST_REMOVE: u32 = 0x003e_e480;
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;
-const LOBBY_HASH_DESTROY: u32 = 0x003e_e820;
-const LOBBY_LIST_DESTROY: u32 = 0x003e_e260;
 const LOBBY_LIST_CREATE: u32 = 0x003e_e1e8;
 const LOBBY_LIST_ADD: u32 = 0x003e_e320;
 const LOBBY_LIST_GET_DATA: u32 = 0x003e_e468;
@@ -523,11 +519,11 @@ pub fn buddy_api_disconnect(c: &mut Cpu, api: u32) -> R<()> {
         [api, BUDDY_KIND_DISC, BUDDY_STR_EMPTY],
     )?;
     let aries = rd32(c, api.wrapping_add(BUDDY_ARIES));
-    gcall(c, PROTO_ARIES_UNCONNECT, [aries])?;
+    crate::buddyapi_5::call_proto_aries_unconnect(c, aries)?;
     if rd32(c, api.wrapping_add(BUDDY_STATE)) == BUDDY_STATE_LINK_UP {
-        gcall(c, BUDDY_API_SET_STATE, [api, BUDDY_STATE_LINK_DOWN])?;
+        crate::buddyapi::call_buddy_api_set_state(c, api, BUDDY_STATE_LINK_DOWN)?;
     }
-    gcall(c, BUDDY_API_SET_STATE, [api, 0])?;
+    crate::buddyapi::call_buddy_api_set_state(c, api, 0)?;
     wr32(c, api.wrapping_add(BUDDY_STATE_FN), 0);
     gcall(c, BUDDY_API_FLUSH_ROSTER, [api])?;
     Ok(())
@@ -548,7 +544,7 @@ pub fn buddy_api_flush_roster(c: &mut Cpu, api: u32) -> R<()> {
     }
     loop {
         let hash = rd32(c, api.wrapping_add(BUDDY_ROSTER_HASH));
-        gcall(c, LOBBY_HASH_POP_ANY, [hash])?;
+        crate::lobbyutil::call_lobby_hash_pop_any(c, hash)?;
         let node = c.g[V0][0] as u32;
         if node == 0 {
             break;
@@ -558,9 +554,9 @@ pub fn buddy_api_flush_roster(c: &mut Cpu, api: u32) -> R<()> {
         if back_edge_unwinds(c, FLUSH_ROSTER_REMOVE) {
             return Err(Unwound);
         }
-        gcall(c, LOBBY_LIST_REMOVE, [list, node])?;
+        crate::lobbyutil::call_lobby_list_remove(c, list, node)?;
         let rec = c.g[V0][0] as u32;
-        gcall(c, LOBBY_MEM_FREE, [rec])?;
+        crate::lobbyutil_6::call_lobby_mem_free(c, rec)?;
     }
     let proc_ = rd32(c, api.wrapping_add(BUDDY_ROSTER_FN));
     if proc_ != 0 {
@@ -576,10 +572,10 @@ pub fn buddy_api_flush_roster(c: &mut Cpu, api: u32) -> R<()> {
         })?;
     }
     let hash = rd32(c, api.wrapping_add(BUDDY_ROSTER_HASH));
-    gcall(c, LOBBY_HASH_DESTROY, [hash])?;
+    crate::lobbyutil::call_lobby_hash_destroy(c, hash)?;
     wr32(c, api.wrapping_add(BUDDY_ROSTER_HASH), 0);
     let list = rd32(c, api.wrapping_add(BUDDY_ROSTER_LIST));
-    gcall(c, LOBBY_LIST_DESTROY, [list])?;
+    crate::lobbyutil::call_lobby_list_destroy(c, list)?;
     wr32(c, api.wrapping_add(BUDDY_ROSTER_FN), 0);
     wr32(c, api.wrapping_add(BUDDY_ROSTER_LIST), 0);
     wr32(c, api.wrapping_add(BUDDY_ROSTER_ARG), 0);
@@ -652,6 +648,41 @@ fn a_buddy_api_flush_roster(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BuddyApi_Disconnect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_disconnect(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f0b50;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_api_disconnect(c, x0);
+        if r.is_ok() {
+            set_ret(c, 0);
+        }
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_08e8, a_buddy_api_connect, "BuddyApi_Connect"),
     (0x003f_0c90, a_buddy_api_get_roster, "BuddyApi_GetRoster"),

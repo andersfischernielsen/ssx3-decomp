@@ -58,7 +58,6 @@ const GET_INSTANCE_MAN: u32 = 0x002d_1ce0;
 const INSTANCES_MAN_COPY_INSTANCE: u32 = 0x0035_1270;
 const EA_MEM_COPY: u32 = 0x003e_6574;
 const WORLD_GET_NASH: u32 = 0x002d_1be0;
-const WORLD_OBJ_GET_BOUND_BOX: u32 = 0x0035_0570;
 const RAIL_MODIFIER_BUILD_NODES: u32 = 0x0035_c0e8;
 const RAIL_MODIFIER_UPDATE_BOUNDS: u32 = 0x0035_c040;
 const RAIL_MODIFIER_LIST_UNLINK: u32 = 0x0035_b6d0;
@@ -638,7 +637,7 @@ pub fn multi_spline_modifier_insert_node_instances(c: &mut Cpu, this: u32) -> R<
     let radius = this.wrapping_add(MS_RADIUS);
     lend(c, 0x20, |c, buf| {
         c.lend_span(radius, 4, |c| {
-            gcall(c, WORLD_OBJ_GET_BOUND_BOX, [object, buf, radius])
+            crate::instancenode::call_world_obj_get_bound_box(c, object, buf, radius)
         })
         .map(|_| ())
     })?;

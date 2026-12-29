@@ -75,3 +75,30 @@ mod tests {
         assert_eq!(A, 0x0042_c0c0);
     }
 }
+
+/// The slot of the port at `addr` ([`funcs::PortSlot`]); panics when no function with a slot
+/// starts there.
+pub fn slot(addr: u32) -> funcs::PortSlot {
+    funcs::port_slot(addr).unwrap_or_else(|| panic!("no function with a slot starts at {addr:#x}"))
+}
+
+/// A direct call of the port at `start` (the `call_*` functions of `tools/direct_calls.py`),
+/// recorded as the slot's entry records it (the call with its declared argument lanes, then the
+/// census) until it is dropped.
+pub struct Direct(());
+
+impl Direct {
+    #[inline]
+    pub fn enter(start: u32, ints: [u64; 8]) -> Self {
+        ssx3_ee_rt::prof::enter_direct(start, ints, [0; 4]);
+        ssx3_ee_rt::census::enter(start);
+        Direct(())
+    }
+}
+
+impl Drop for Direct {
+    #[inline]
+    fn drop(&mut self) {
+        ssx3_ee_rt::census::exit();
+    }
+}

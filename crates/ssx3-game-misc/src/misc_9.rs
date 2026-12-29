@@ -34,14 +34,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `int Rider_GetSubState(Rider*)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
 /// `void Rider_SetSubState(Rider*, int state)`.
 const SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `void Rider_PlayBumpAnim(Rider*, void* info, int flag)`.
-const PLAY_BUMP_ANIM: u32 = 0x0010_8388;
 /// `void Rider_Translate(Rider*, sVec4 offset)`.
 const TRANSLATE: u32 = 0x0010_6538;
 /// `void Rider_DeflectAlongWall(Rider*, WallHit*)`.
@@ -56,12 +50,6 @@ const INTERRUPT_TRICK: u32 = 0x0011_9e38;
 const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
 /// `void Rider_HandleImpact(Rider*, void* info, int material)`.
 const HANDLE_IMPACT: u32 = 0x0010_5d98;
-/// `int AnimController_GetLayerAnimEntry(AnimController*, int layer)`.
-const ANIM_CURRENT: u32 = 0x0031_1ae8;
-/// `int AnimController_GetLayerAnimId(AnimController*, int layer)`.
-const ANIM_STATE: u32 = 0x0031_2aa0;
-/// `float AnimController_GetLayerProgress(AnimController*, int layer)` (f0).
-const ANIM_BLEND: u32 = 0x0031_2ab0;
 /// `void AnimController_PlayAnim(AnimController*, int id, int layer, float speed)`.
 const ANIM_PLAY: u32 = 0x0031_28e8;
 
@@ -246,12 +234,15 @@ fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32
     vcall(c, rider, vt, IFACE_VIBRATION_BUMP)?;
 
     let anim_id = read_rider(c, rider, |r| r.rider_anim);
-    let anim_state = gcall(c, ANIM_STATE, [anim_id, ANIM_LAYER])?;
+    let anim_state =
+        ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim_id, ANIM_LAYER)?;
     let restart = if anim_state != BAIL_ANIM {
         true
     } else {
         let anim_id = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, ANIM_BLEND, [anim_id, ANIM_LAYER])?;
+        ssx3_game_animation::rideranimbase::call_anim_controller_get_layer_progress(
+            c, anim_id, ANIM_LAYER,
+        )?;
         let blend = FpuF32(c.f[0]);
         let limit = gp_f(c, GP_BAIL_BLEND);
         limit.lt(blend)
@@ -302,7 +293,7 @@ pub fn rider_bounce_off_wall(
     hit: u32,
     depth: FpuF32,
 ) -> R<()> {
-    let sub_state = gcall(c, GET_SUB_STATE, [rider])?;
+    let sub_state = ssx3_game_ai::rider_accessors::call_get_sub_state(c, rider)?;
     if sub_state == SUB_STATE_NO_BOUNCE {
         return Ok(());
     }
@@ -320,7 +311,7 @@ pub fn rider_bounce_off_wall(
     };
     let bounce0 = rdf(c, entry);
     if bounce0.eq_s(FpuF32::ZERO) {
-        gcall(c, PLAY_BUMP_ANIM, [rider, info, PLAY_BUMP_FLAG])?;
+        ssx3_game_ai::rider_17::call_rider_play_bump_anim(c, rider, info, PLAY_BUMP_FLAG)?;
         return Ok(());
     }
 
@@ -355,7 +346,7 @@ pub fn rider_bounce_off_wall(
         let hi = gp_f(c, GP_REBOUND_MAX);
         let clamped = if lo.le(rebound) { rebound.min(hi) } else { lo };
         bounce = vn + clamped;
-        let state = gcall(c, GET_MAIN_STATE, [rider])?;
+        let state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
         if state == MAIN_STATE_GROUND {
             gcall(c, DEFLECT_ALONG_WALL, [rider, hit])?;
         }
@@ -380,11 +371,11 @@ pub fn rider_bounce_off_wall(
         )
         .0,
     );
-    let state = gcall(c, GET_MAIN_STATE, [rider])?;
+    let state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
     let slow_hit_state = if state == MAIN_STATE_RIDING {
         true
     } else {
-        let state2 = gcall(c, GET_MAIN_STATE, [rider])?;
+        let state2 = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
         if state2 != MAIN_STATE_AIR {
             false
         } else {
@@ -414,8 +405,8 @@ pub fn rider_bounce_off_wall(
     }
 
     let anim_id = read_rider(c, rider, |r| r.rider_anim);
-    let anim = gcall(c, ANIM_CURRENT, [anim_id, ANIM_LAYER])?;
-    let launch_state = gcall(c, GET_MAIN_STATE, [rider])?;
+    let anim = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim_id, ANIM_LAYER)?;
+    let launch_state = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
     let launch = if launch_state == MAIN_STATE_RIDING {
         let cruising =
             anim == ANIM_ID_9 || anim == ANIM_ID_2 || anim == ANIM_ID_0B || anim == launch_state;

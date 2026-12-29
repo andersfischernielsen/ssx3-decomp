@@ -93,9 +93,6 @@ const MEM_FREE: u32 = 0x0031_7e98;
 const QSORT: u32 = 0x0041_8ef8;
 const MEM_SET: u32 = 0x003e_6448;
 const MEM_COPY: u32 = 0x003e_6574;
-const SET_SHAPE_BANKS: u32 = 0x0036_9890;
-const GET_TEXTURE_BY_NAME: u32 = 0x0036_96c8;
-const FREE_BLENDED_MATRIX_HISTORY: u32 = 0x0036_98a0;
 const SHPS_GET_ENTRY_NAME: u32 = 0x003b_3d00;
 const RIDER_MODEL_COMPARE_INT: u32 = 0x0030_db90;
 
@@ -643,7 +640,12 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             let files_ptr = this.wrapping_add(MODEL_TEXTURE_FILES);
             // The callee reads the model's texture file words through the pointer.
             c.lend_span(files_ptr, 4 * 50, |c| {
-                gcall(c, SET_SHAPE_BANKS, [gfx, num_tex_files as u32, files_ptr])
+                ssx3_game_render::ps2graphicsman::call_ps2_graphics_man_set_shape_banks(
+                    c,
+                    gfx,
+                    num_tex_files as u32,
+                    files_ptr,
+                )
             })?;
             let allow_now = read_model(c, this, |m| m.allow_variance);
             if allow_now != 0 {
@@ -668,7 +670,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                                     );
                                 };
                                 gcall(c, SHPS_GET_ENTRY_NAME, [bank, idx, frame])?;
-                                gcall(c, GET_TEXTURE_BY_NAME, [gfx, frame])?;
+                                ssx3_game_render::ps2graphicsman_2::call_ps2_graphics_man_get_texture_by_name(c, gfx, frame)?;
                                 if (sx(j) as i64) < entry_count {
                                     continue;
                                 } else {
@@ -692,7 +694,9 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         // --- Compile every part mesh for the four LOD channels. ------------------------------
         let mut lod: u32 = 0;
         loop {
-            gcall(c, FREE_BLENDED_MATRIX_HISTORY, [gfx])?;
+            ssx3_game_render::ps2graphicsman::call_ps2_graphics_man_free_blended_matrix_history(
+                c, gfx,
+            )?;
             let channel = lod.wrapping_add(1);
             let li = lod as usize;
             let pcount = read_model(c, this, |m| m.num_parts);
@@ -810,7 +814,9 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                     c.sw(out_count, 0);
                 }
             }
-            gcall(c, FREE_BLENDED_MATRIX_HISTORY, [gfx])?;
+            ssx3_game_render::ps2graphicsman::call_ps2_graphics_man_free_blended_matrix_history(
+                c, gfx,
+            )?;
             lod = channel;
             if lod < 4 {
                 continue;

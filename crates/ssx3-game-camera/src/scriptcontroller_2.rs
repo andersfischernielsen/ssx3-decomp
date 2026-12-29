@@ -47,12 +47,6 @@ const SCRIPT_CAM_READ_TARGET_FIELDS: u32 = 0x0027_c300;
 /// `CameraWobble_UpdateTarget(wobble, float amount)` / `_UpdateRoll(wobble, float amount)`.
 const WOBBLE_UPDATE_TARGET: u32 = 0x0016_0028;
 const WOBBLE_UPDATE_ROLL: u32 = 0x0016_0130;
-/// `CameraWobble_GetAngle(wobble)` (`CameraWobble_GetOffset`, `Math_SinCos` and
-/// `Mat4_ToPosQuat` are called through `scriptcontroller`'s lending helpers).
-const WOBBLE_PHASE: u32 = 0x0016_03f0;
-/// `ScriptCameraAlgo_ctor(this)` and `CameraWobble_Init(wobble)`.
-const SCRIPT_CAMERA_ALGO_CTOR: u32 = 0x0016_9418;
-const CAMERA_WOBBLE_INIT: u32 = 0x0015_fff0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -340,7 +334,7 @@ pub fn target_script_camera_get_view(c: &mut Cpu, out: u64, cam: u32) -> R<u64> 
     let pos = rdq(c, cam + CAM_POSITION);
     m[3] = vecmat(&m, vadd(pos, offset));
 
-    gcall(c, WOBBLE_PHASE, [wobble])?;
+    crate::camera_shake::call_wobble_angle(c, wobble)?;
     let phase = FpuF32(c.f[0]);
     let pitch = rdf(c, cam + CAM_ANGLE_PITCH) + phase;
     rotate_axis(c, &mut m, AXIS_X, pitch)?;
@@ -360,9 +354,9 @@ pub fn target_script_camera_get_view(c: &mut Cpu, out: u64, cam: u32) -> R<u64> 
 /// wobble, copy the origin vector into `this->+0x30`, set the algorithm type (0x58) and clear
 /// the three angles (+0x40..+0x48). Returns `this`.
 pub fn subject_script_camera_algo_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, SCRIPT_CAMERA_ALGO_CTOR, [this])?;
+    crate::scriptcontroller::call_script_camera_algo_ctor(c, this)?;
     wr32(c, this + SC_VTABLE, SUBJECT_VTABLE);
-    gcall(c, CAMERA_WOBBLE_INIT, [this + SUBJECT_WOBBLE])?;
+    crate::camera::call_camera_wobble_init(c, this + SUBJECT_WOBBLE)?;
     let quad = rdq(c, SUBJECT_POSITION_VECTOR);
     wr32(c, this + SC_ALGORITHM_TYPE, SUBJECT_ALGORITHM_TYPE);
     wrq(c, this + SC_TARGET, quad);

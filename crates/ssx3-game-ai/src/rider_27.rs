@@ -38,8 +38,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `void cReplay_removeCache(void* replay, cReplayCache* cache)` (`Player_FreeReplayCache`).
 const REPLAY_REMOVE_CACHE: u32 = 0x0027_00d8;
-/// `cRider::~cRider(cRider*, int)` (`Rider_dtor`).
-const RIDER_DTOR: u32 = 0x0011_b978;
 /// `__builtin_delete(void*)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `RiderWipeoutState_dtor(void* this, int)`.
@@ -292,7 +290,7 @@ pub fn player_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 
         if flags & 2 != 0 {
             let vb = vbase(c, vb_at);
-            gcall(c, RIDER_DTOR, [vb, 0])?;
+            crate::rider_25::call_rider_dtor(c, vb, 0)?;
         }
         if flags & 1 != 0 {
             gcall(c, BUILTIN_DELETE, [this])?;

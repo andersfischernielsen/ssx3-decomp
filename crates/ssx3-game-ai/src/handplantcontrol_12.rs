@@ -28,8 +28,6 @@ use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
-/// `cRider::~cRider(rider, 0)` and `__builtin_delete(this)`.
-const RIDER_DTOR: u32 = 0x0011_b978;
 const DELETE: u32 = 0x0031_7e50;
 
 /// The base the vtables are addressed from (`lui 0x46`).
@@ -147,7 +145,7 @@ fn sub_dtor(c: &mut Cpu, this: u32, flags: u32, l: &Layout) -> R<()> {
     }
     if flags & 2 != 0 {
         let rider = rd32(c, this.wrapping_add(l.rider_ptr));
-        gcall(c, RIDER_DTOR, [rider, 0])?;
+        crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
         gcall(c, DELETE, [this])?;

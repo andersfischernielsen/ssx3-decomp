@@ -99,9 +99,6 @@ const PRINTF: u32 = 0x0042_5c60;
 const MEMSET: u32 = 0x0041_6210;
 const CALL_RPC: u32 = 0x0042_6d18;
 const GET_DMA_BUFFER: u32 = 0x003f_f9a8;
-const SET_REQ_STATE: u32 = 0x003f_fc70;
-const GET_BUTTON_MASK: u32 = 0x0040_0328;
-const SET_BUTTON_INFO: u32 = 0x0040_03e0;
 
 // ---------------------------------------------------------------------------
 // Helpers.
@@ -159,7 +156,7 @@ fn call_rpc(c: &mut Cpu) -> R<bool> {
 fn finish_request(c: &mut Cpu, port: u32, slot: u32, reply: u32) -> R<u32> {
     let r = rd(c, RPC_BUF + reply);
     if r == 1 {
-        gcall(c, SET_REQ_STATE, [port, slot, 2])?;
+        call_set_req_state(c, port, slot, 2)?;
         return Ok(rd(c, RPC_BUF + reply));
     }
     Ok(r)
@@ -448,7 +445,7 @@ pub fn sce_pad_info_press_mode(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
     if !is_open(c, port, slot) {
         return Ok(0);
     }
-    let mask = gcall(c, GET_BUTTON_MASK, [port, slot])?;
+    let mask = call_get_button_mask(c, port, slot)?;
     Ok((mask == 0x3_ffff) as u32)
 }
 
@@ -458,7 +455,7 @@ pub fn sce_pad_enter_press_mode(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
     if !is_open(c, port, slot) {
         return Ok(0);
     }
-    gcall(c, SET_BUTTON_INFO, [port, slot, 0xfff])
+    call_set_button_info(c, port, slot, 0xfff)
 }
 
 /// `int scePadSetVrefParam(int port, int slot, const unsigned char *param)` (0x4005a0): RPC 11
@@ -630,6 +627,106 @@ fn a_set_warning_level(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// scePadSetReqState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_req_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003ffc70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (port, slot, state) = (x0, x1, x2);
+        run(c, |c| sce_pad_set_req_state(c, port, slot, state))
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// scePadGetButtonMask called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_button_mask(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00400328;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (port, slot) = (x0, x1);
+        run(c, |c| sce_pad_get_button_mask(c, port, slot))
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// scePadSetButtonInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_set_button_info(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x004003e0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (port, slot, info) = (x0, x1, x2);
+        run(c, |c| sce_pad_set_button_info(c, port, slot, info))
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_f5e8, a_init_rpc, "libpad_InitRpc"),
     (0x003f_f688, a_end, "scePadEnd"),

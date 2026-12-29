@@ -54,24 +54,17 @@ const ANIM_RESET: u32 = 0x0031_1a50;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 const ANIM_LAYER_ID: u32 = 0x0031_2aa0;
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
-const ANIM_LAYER_PROGRESS: u32 = 0x0031_2ab0;
 const ANIM_LAYER_FINISHED: u32 = 0x0031_2ae8;
 const ANIM_LAYER_SEQUENCE: u32 = 0x0031_1b20;
 const ANIM_SEQ_SET_TRACK_TIME: u32 = 0x0031_3cf0;
 /// `Math_SinCos(&sin, &cos, angle)` (angle in `f12`) and `Math_Atan(x)` (`f12`, answers `f0`).
 const MATH_SIN_COS: u32 = 0x0031_be50;
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `Rider_HandleBoostInput(rider, a, b)`, `Rider_CheckResetPath(rider, pressed, mode)`,
-/// `Rider_TryStartRailslide(rider)`, `Rider_TryStartHandplant(rider, flag)`,
-/// `Rider_UpdateTweakLayerAnim(rider, a, b)`, `Rider_SetSubState(rider, state)`,
-/// `Rider_GetGateChargeAngle(rider)` (answers `f0`) and `Rider_AddWipeoutRecoveryBoost(rider, f)`.
-const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
 const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
 const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
 const RIDER_UPDATE_TWEAK_LAYER_ANIM: u32 = 0x0011_63b0;
 const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
-const RIDER_GATE_CHARGE_ANGLE: u32 = 0x0011_5ab0;
 const RIDER_ADD_WIPEOUT_RECOVERY_BOOST: u32 = 0x0010_f280;
 /// The gate sub-state's methods: `IsStartTimeReached(sub)`, `CanStart(sub)` and the four
 /// per-mode updates `UpdateCharge`, `UpdateLaunch`, `UpdateWaitPush`, `UpdatePush(sub, pad)`.
@@ -275,7 +268,7 @@ pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 /// 3 push (another mode does nothing more).
 pub fn rider_gate_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     let rider = vbase(c, this + GATE_RIDER);
-    gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, 0, 0])?;
+    crate::rider_13::call_rider_handle_boost_input(c, rider, 0, 0)?;
     match read_gate_control(c, this, |g| g.gate_state) {
         0 => lent_call(c, this, GATE_UPDATE_CHARGE, [this, pad])?,
         1 => lent_call(c, this, GATE_UPDATE_LAUNCH, [this, pad])?,
@@ -310,7 +303,7 @@ pub fn rider_gate_sub_update_charge(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     };
     let old = FpuF32::from_f32(read_gate_control(c, this, |g| g.gate_anticipate));
     let rider = vbase(c, this + GATE_RIDER);
-    gcall(c, RIDER_GATE_CHARGE_ANGLE, [rider])?;
+    crate::rider_29::call_rider_get_gate_charge_angle(c, rider)?;
     let angle = FpuF32(c.f[0]);
     with_rider(c, rider, |r| {
         let charge = &mut r.slewed[18];
@@ -437,7 +430,9 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
                     lent_call(c, this, AUDIO_START_WIPEOUT_LOOP, [audio, this])?;
                 } else {
                     let anim = read_rider(c, rider, |r| r.rider_anim);
-                    gcall(c, ANIM_LAYER_PROGRESS, [anim, LAYER])?;
+                    ssx3_game_animation::rideranimbase::call_anim_controller_get_layer_progress(
+                        c, anim, LAYER,
+                    )?;
                     let progress = FpuF32(c.f[0]);
                     lent_call(c, this, WIPEOUT_SWITCH_ANIM_SET_A, [this])?;
                     let anim = read_rider(c, rider, |r| r.rider_anim);
@@ -535,7 +530,7 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
             return Ok(());
         }
     } else {
-        gcall(c, RIDER_UPDATE_TWEAK_LAYER_ANIM, [rider, 0, 0])?;
+        crate::rider_13::call_rider_update_tweak_layer_anim(c, rider, 0, 0)?;
     }
 
     // The stick.
@@ -556,7 +551,7 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
     if gcall64(c, RIDER_TRY_START_RAILSLIDE, &[rider])? != 0 {
         return Ok(());
     }
-    gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, 0, 0])?;
+    crate::rider_13::call_rider_handle_boost_input(c, rider, 0, 0)?;
 
     // The held id.
     let byte = c.lb(pad + PAD_ID_BYTE) as i64;

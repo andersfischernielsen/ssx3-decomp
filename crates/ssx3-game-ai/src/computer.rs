@@ -51,14 +51,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ----------------------------------------------------
 
-/// `ComputerActorRider_GetSteerTarget(out_vec, rider)` (0x100610): the steering target vector.
-const GET_STEER_TARGET: u32 = 0x0010_0610;
-/// `float ComputerActorRider_ComputeSteer(rider, velocity)` (0x100348): in this file.
-const COMPUTE_STEER: u32 = 0x0010_0348;
 /// `int ComputerActorRider_FindSpeedMarker(rider, float *dist, int *out)` (0x10bb18).
 const FIND_SPEED_MARKER: u32 = 0x0010_bb18;
-/// `ComputerActorRider_CrouchAndBoost(rider, input)` (0x10c140).
-const CROUCH_AND_BOOST: u32 = 0x0010_c140;
 /// `ComputerActorRider_SetCruiseCrouch(rider, input)` (0x10c0a8).
 const SET_CRUISE_CROUCH: u32 = 0x0010_c0a8;
 /// `int ComputerActorRider_FindBoardPressMarker(rider, int *out)` (0x10bbf8).
@@ -67,12 +61,8 @@ const FIND_BOARD_PRESS_MARKER: u32 = 0x0010_bbf8;
 const FIND_JUMP_MARKER: u32 = 0x0010_b980;
 /// `int ComputerActorRider_SelectTargetRider(rider, int *out)` (0x10bd10).
 const SELECT_TARGET_RIDER: u32 = 0x0010_bd10;
-/// `ComputerActorRider_ComputeRubberBand(rider)` (0x10def0): answers a float in `f0`.
-const COMPUTE_RUBBER_BAND: u32 = 0x0010_def0;
 /// `Rider_SetAnimTimeScale(model, float scale in f12)` (0x120090).
 const SET_ANIM_TIME_SCALE: u32 = 0x0012_0090;
-/// `int Rider_GetSubState(model)` (0x11fee8).
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `EA_MemSet(p, value, size)` (0x3e6448).
 const EA_MEM_SET: u32 = 0x003e_6448;
 /// The think steps by sub-state (`ComputerActorRider_Think*(rider, input)`).
@@ -88,14 +78,10 @@ const THINK_WIPEOUT: u32 = 0x0010_b750;
 const UPDATE_SPIN_PLAN: u32 = 0x0010_b0e8;
 /// `int ComputerActorRider_ChooseTrick(ai, float height in f12)` (0x10cad8).
 const CHOOSE_TRICK: u32 = 0x0010_cad8;
-/// `int AnimSet_GetEntryType(set, slot)` (0x311ae8): the type word of the animation in `slot`.
-const ANIM_ENTRY_TYPE: u32 = 0x0031_1ae8;
 /// `u32 RandU()` (0x317810).
 const RAND_U: u32 = 0x0031_7810;
 /// `Math_Atan(x in f12)` (0x31c228): `f0` out.
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `ComputerActorRider_Init(this)` (0x108e88).
-const COMPUTER_ACTOR_RIDER_INIT: u32 = 0x0010_8e88;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 
@@ -389,13 +375,13 @@ fn compute_steer(c: &mut Cpu, rider: u32, velocity: Velocity) -> R<FpuF32> {
 /// "control taken over" word, every other state clears it.
 pub fn computer_actor_rider_get_control_input(c: &mut Cpu, rider: u32, input: u32) -> R<()> {
     gcall(c, EA_MEM_SET, [input, 0, 8])?;
-    gcall(c, COMPUTE_RUBBER_BAND, [rider])?;
+    crate::computer_7::call_computer_actor_rider_compute_rubber_band(c, rider)?;
     let scale = c.f[0];
     let model = vbase(c, rider + AI_RIDER);
     c.f[12] = scale;
     gcall(c, SET_ANIM_TIME_SCALE, [model])?;
     let model = vbase(c, rider + AI_RIDER);
-    let state = gcall(c, GET_SUB_STATE, [model])?;
+    let state = crate::rider_accessors::call_get_sub_state(c, model)?;
     let think = match state {
         0 => Some(THINK_CRUISE),
         1 => Some(THINK_BOARD_PRESS),
@@ -454,8 +440,8 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
     let out_board = buf + 0x14;
     let out_selected = buf + 0x2c;
 
-    gcall(c, GET_STEER_TARGET, [buf, rider])?;
-    gcall(c, COMPUTE_STEER, [rider, buf])?;
+    crate::computer_think::call_steer_target(c, buf, rider)?;
+    call_computer_actor_rider_compute_steer(c, rider, buf)?;
     let steer = FpuF32(c.f[0]);
 
     // Pack the steering angle (6 bits) into the input's flags.
@@ -485,7 +471,7 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
             if target == 0 {
                 gcall(c, SET_CRUISE_CROUCH, [rider, input])?;
             } else {
-                gcall(c, CROUCH_AND_BOOST, [rider, input])?;
+                crate::computer_6::call_computer_actor_rider_crouch_and_boost(c, rider, input)?;
             }
         }
     } else {
@@ -655,7 +641,7 @@ fn spin_plan(c: &mut Cpu, ai: u32, height: FpuF32) -> R<()> {
         {
             let rider = vbase(c, ai + AI_RIDER);
             let anims = read_rider(c, rider, |x| x.rider_anim);
-            let kind = gcall(c, ANIM_ENTRY_TYPE, [anims, 2])?;
+            let kind = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anims, 2)?;
             if kind != 0x14 {
                 // One pick (its random rolls) per 60 Hz frame of this AI: a failed pick retries
                 // on the next frame, not on every tick.
@@ -752,7 +738,7 @@ fn write_spin_input(c: &mut Cpu, ai: u32, input: u32) {
 /// `void ComputerActorRider_Init_2(ComputerActorRider *self)` (0x108f88): a tail wrapper around
 /// `ComputerActorRider_Init` (which reads `a0` only); answers the callee's `v0`.
 pub fn computer_actor_rider_init_2(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, COMPUTER_ACTOR_RIDER_INIT, [this])
+    crate::computer_8::call_computer_actor_rider_init(c, this)
 }
 
 // --- Adapters. -----------------------------------------------------------------------------------
@@ -803,6 +789,43 @@ fn a_computer_actor_rider_init_2(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ComputerActorRider_ComputeSteer called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_computer_actor_rider_compute_steer(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00100348;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = computer_actor_rider_compute_steer(c, x0, x1);
+        if let Ok(v) = r {
+            set_fret(c, v);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0010_0348,

@@ -84,9 +84,12 @@ const SIF_BIND_RPC: u32 = 0x0042_6b48;
 const SIF_WRITEBACK_DCACHE: u32 = 0x0042_6358;
 const SCE_PRINTF: u32 = 0x0042_5c60;
 const STRNCPY: u32 = 0x0041_6ce0;
+#[cfg(test)]
 const MC_OPEN: u32 = 0x0040_9d10;
+#[cfg(test)]
 const MC_SYNC: u32 = 0x0040_a360;
 /// `libmc_DelayThread` (`libmc_sleepTicks`): `sceMcSync`'s sleep between polls.
+#[cfg(test)]
 const MC_DELAY_THREAD: u32 = 0x0040_a328;
 /// The ticks (scanlines) `sceMcSync` sleeps between polls.
 const SYNC_SLEEP: u32 = 60;
@@ -222,7 +225,7 @@ fn halt(c: &mut Cpu, pc: u32, why: &str) -> Unwound {
 /// `-120` (old mcserv) or `-121` (old mcman). The lock/sleep semaphores are not created.
 /// A bind that fails, or leaves the server unbound, halts (the old code spun forever there).
 pub fn sce_mc_init(c: &mut Cpu) -> Result<i32, Unwound> {
-    gcall(c, MC_SYNC, [0, 0, 0])?;
+    call_sce_mc_sync_a(c, 0, 0, 0)?;
     gcall(c, SIF_INIT_RPC, [0])?;
     if (gcall(c, SIF_BIND_RPC, [CLIENT, 0x8000_0400, 0])? as i32) < 0 {
         gcall(c, SCE_PRINTF, [STR_BIND_ERROR])?;
@@ -280,7 +283,7 @@ pub fn sce_mc_sync(c: &mut Cpu, mode: u32, cmd_out: u32, result_out: u32) -> Res
             if sleeps == SYNC_ROUNDS {
                 return Err(halt(c, 0x0040_a3c8, "sceMcSync: the command does not end"));
             }
-            gcall(c, MC_DELAY_THREAD, [SYNC_SLEEP])?;
+            call_libmc_delay_thread_a(c, SYNC_SLEEP)?;
             sleeps += 1;
         }
         done = true;
@@ -501,7 +504,7 @@ pub fn sce_mc_open(
 /// `int sceMcMkdir(int port, int slot, const char *path)` (0x409e38): `sceMcOpen` with mode
 /// 0x40; success records command 11.
 pub fn sce_mc_mkdir(c: &mut Cpu, port: u32, slot: u32, path: u32) -> Result<i32, Unwound> {
-    let r = gcall(c, MC_OPEN, [port, slot, path, 0x40])? as i32;
+    let r = call_sce_mc_open_a(c, port, slot, path, 0x40)? as i32;
     if r == 0 {
         wr(c, PENDING, 11);
     }
@@ -769,6 +772,109 @@ fn delay_alarm_handler_a(c: &mut Cpu) {
         pc,
         "libmc_DelayAlarmHandler: unreachable (libmc_DelayThread sets no alarm)",
     );
+}
+
+/// sceMcOpen called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sce_mc_open_a(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00409d10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (a0, a1, a2, a3) = (x0, x1, x2, x3);
+        adapt(c, |c| sce_mc_open(c, a0, a1, a2, a3));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libmc_DelayThread called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_libmc_delay_thread_a(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040a328;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let a0 = x0;
+        libmc_delay_thread(c, a0);
+        abi::ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// sceMcSync called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sce_mc_sync_a(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040a360;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (a0, a1, a2) = (x0, x1, x2);
+        adapt(c, |c| sce_mc_sync(c, a0, a1, a2));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

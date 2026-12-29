@@ -68,7 +68,9 @@ const IPU_CSC_DMA: u32 = 0x0040_8df0;
 pub const IPU_TO_DMA_HANDLER: u32 = 0x0040_8fb0;
 const DINTR: u32 = 0x0042_c078;
 const EINTR: u32 = 0x0042_c0c0;
+#[cfg(test)]
 const DISABLE_DMAC: u32 = 0x0042_4950;
+#[cfg(test)]
 const ENABLE_DMAC: u32 = 0x0042_49b8;
 
 /// How often the IPU's busy bit is polled before the wait halts (the old loop delivered events
@@ -159,7 +161,7 @@ pub fn convert_picture_csc(c: &mut Cpu, dec: u32, pic: u32) -> R<()> {
             // More than one chunk: the handler sends the rest.
             let id = (c.hooks.add_handler)(c, true, TO_IPU, IPU_TO_DMA_HANDLER, 0);
             c.sw(D_STAT, D_STAT_CH4 as u64);
-            gcall(c, ENABLE_DMAC, [TO_IPU])?;
+            crate::kernel::call_enable_dmac_a(c, TO_IPU)?;
             let was_on = gcall(c, DINTR, NO_ARGS)?;
             let first = c.state::<IpuXfer>().addr;
             kick(c, first, CHUNK);
@@ -171,7 +173,7 @@ pub fn convert_picture_csc(c: &mut Cpu, dec: u32, pic: u32) -> R<()> {
             st.addr = st.addr.wrapping_add(CHUNK_BYTES) & ADDR_MASK;
             st.cnt = st.cnt.wrapping_sub(CHUNK);
             csc(c, dec, n)?;
-            gcall(c, DISABLE_DMAC, [TO_IPU])?;
+            crate::kernel::call_disable_dmac_a(c, TO_IPU)?;
             (c.hooks.remove_handler)(c, true, id);
         } else {
             let was_on = gcall(c, DINTR, NO_ARGS)?;

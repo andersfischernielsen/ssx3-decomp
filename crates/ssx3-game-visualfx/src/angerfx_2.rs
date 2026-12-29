@@ -59,9 +59,6 @@ const VIEW_COUNT: u32 = 6;
 const VIEW_OBJECT: u32 = 0x20;
 const VIEW_VTABLE: u32 = 4;
 
-/// `float* RiderBase_ClearCheatCode(this)` and `RiderBase_MatchCheatCode(this)`.
-const CLEAR_CHEAT_CODE: u32 = 0x002f_64f0;
-const MATCH_CHEAT_CODE: u32 = 0x002f_6910;
 /// `BEOverlay_Set(be, 7)`-style call of the cheat code update (`be` is `world + 0x78`).
 const BE_CALL: u32 = 0x0014_dd58;
 /// `sinf(f12)` (result in `f0`).
@@ -390,11 +387,15 @@ pub fn rider_base_update_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     if (gp_rd(c, 0xad0) as i32) >= 2 {
-        c.lend_at(&[this], |c| gcall(c, CLEAR_CHEAT_CODE, [this]))?;
+        c.lend_at(&[this], |c| {
+            crate::worldlightman_4::call_rider_base_clear_cheat_code(c, this)
+        })?;
         let n = gp_rd(c, 0xad0).wrapping_sub(1);
         wr32(c, GP_BASE.wrapping_add(0xad0), n);
     }
-    c.lend_at(&[this], |c| gcall(c, MATCH_CHEAT_CODE, [this]))?;
+    c.lend_at(&[this], |c| {
+        crate::worldlightman_3::call_rider_base_match_cheat_code(c, this)
+    })?;
     let world = gp_rd(c, -0x848);
     let be = rd32(c, world.wrapping_add(0x78));
     gcall(c, BE_CALL, [be, 7])?;
@@ -978,9 +979,6 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
 
 /// `cDynamicSprayFX_SetupEmitters(fx)` and `cDynamicSprayFX_FindBones(fx)`.
 const SPRAY_SETUP: u32 = 0x002d_f448;
-const SPRAY_BONES: u32 = 0x002d_f4d0;
-/// `int AnimLayer_GetId(anim, layer)`.
-const ANIM_LAYER_ID: u32 = 0x0031_2aa0;
 /// `int RiderBase_GetState(rider)` and `int RiderBase_GetSubState(rider)`.
 const RIDER_STATE: u32 = 0x0011_fe98;
 const RIDER_SUB_STATE: u32 = 0x0011_fee8;
@@ -989,7 +987,6 @@ const RIDER_SUB_STATE: u32 = 0x0011_fee8;
 const SPRAY_BURST: u32 = 0x002e_23e0;
 /// The spray part's size: the span lent to the register-level callees.
 const SPRAY_LEN: u32 = 0x130;
-const SPRAY_ENABLES: u32 = 0x002e_2550;
 /// The emitters of the spray (the element of `*(fx + 0x28)` whose `m_enabled` enables each) and
 /// the update that runs it, in the order they run.
 const SPRAY_EMITTERS: [(u32, u32); 8] = [
@@ -1017,7 +1014,9 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
         c.lend_span(this, SPRAY_LEN, |c| gcall(c, SPRAY_SETUP, [this]))?;
     }
     if read_dynamic_spray_fx(c, this, |x| x.bone_indicies_valid) == 0 {
-        c.lend_span(this, SPRAY_LEN, |c| gcall(c, SPRAY_BONES, [this]))?;
+        c.lend_span(this, SPRAY_LEN, |c| {
+            crate::boardwakefx_14::call_cdynamic_spray_fx_find_bones(c, this)
+        })?;
     }
     with_dynamic_spray_fx(c, this, |x| x.lean_side = 0.0);
 
@@ -1026,7 +1025,7 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     let (press_mode, rider_anim) = read_rider(c, rider, |r| (r.press_mode, r.rider_anim));
     if press_mode != 0 {
         let layer = rider_anim;
-        let anim = gcall(c, ANIM_LAYER_ID, [layer, 2])?;
+        let anim = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, layer, 2)?;
         let stance_side = anim.wrapping_sub(0x17) < 6 || anim == 0x25 || anim == 0x26;
         let side = if stance_side != flipped(c) {
             FpuF32::ONE
@@ -1134,7 +1133,9 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     with_dynamic_spray_fx(c, this, |x| x.last_speed = speed);
     let lod = read_rider(c, rider, |r| r.lod);
     if read_dynamic_spray_fx(c, this, |x| x.lod) != lod {
-        c.lend_span(this, SPRAY_LEN, |c| gcall(c, SPRAY_ENABLES, [this]))?;
+        c.lend_span(this, SPRAY_LEN, |c| {
+            crate::boardwakefx_12::call_dynamic_spray_fx_update_emitter_enables(c, this)
+        })?;
     }
 
     let surface = gvcall(c, rider.wrapping_add(RIDER_SUB), 0, 7, &[])?;

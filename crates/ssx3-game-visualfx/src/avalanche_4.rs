@@ -76,8 +76,6 @@ const COLL_SPHERE_CTOR: u32 = 0x0032_fb48;
 const NASH_FIND_CLOSEST_OBJECT_CONTACT: u32 = 0x0033_78c0;
 /// `float Nash_FindClosestContact(world, sweep, hit*, ignore)`.
 const NASH_FIND_CLOSEST_CONTACT: u32 = 0x0033_6850;
-/// `bool Instance_HasAnimNodes(Instance*)`.
-const INSTANCE_HAS_ANIM_NODES: u32 = 0x0035_0698;
 /// `Avalanche_CompareFloat` / `Avalanche_CompareU16`: the sort orders.
 const COMPARE_FLOAT: u32 = 0x002d_5718;
 const COMPARE_U16: u32 = 0x002d_5750;
@@ -428,7 +426,10 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
                     if contact && hit.object() != 0 {
                         let object = hit.object();
                         let count = u32::from(c.bus.read16(av.wrapping_add(AV_COUNT)));
-                        if count < AV_ROWS_MAX && gcall(c, INSTANCE_HAS_ANIM_NODES, [object])? != 0
+                        if count < AV_ROWS_MAX
+                            && ssx3_game_object::instancenode::call_instance_has_anim_nodes(
+                                c, object,
+                            )? != 0
                         {
                             let count = u32::from(c.bus.read16(av.wrapping_add(AV_COUNT)));
                             let row = |k: u32| av.wrapping_add(AV_ROWS).wrapping_add(8 * k);

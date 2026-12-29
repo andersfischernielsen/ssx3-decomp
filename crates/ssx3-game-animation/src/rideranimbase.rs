@@ -52,10 +52,6 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `EA_MemFree(p)`.
 const EA_MEM_FREE: u32 = 0x0031_7e98;
-/// `AnimSeqList_Init(list)` / `_Clear(list)` / `_GetAt(list, n)` / `_Remove(list, seq)` /
-/// `_CollectTracks(list, out, max)` / `_PushAnim(list, anim, clip)` /
-/// `_PushLoopingAnim(list, anim, clip)`.
-const SEQ_LIST_INIT: u32 = 0x0031_42e8;
 const SEQ_LIST_CLEAR: u32 = 0x0031_4668;
 const SEQ_LIST_GET_AT: u32 = 0x0031_4760;
 const SEQ_LIST_REMOVE: u32 = 0x0031_45f8;
@@ -79,17 +75,13 @@ const FLAGS64_MOVE_TO_SECOND: u32 = 0x0014_4670;
 /// (`f12`) / `_FireEndTriggers(seq)`.
 const SEQ_FIRE_RANGE: u32 = 0x0031_3868;
 const SEQ_FIRE_AT_TIME: u32 = 0x0031_3938;
-const SEQ_FIRE_END: u32 = 0x0031_39a8;
 /// `AnimSequence_SetWeightFade(seq)` (`f12` weight, `f13` time) / `_FadeOut(seq)` (`f12`) /
 /// `_AddEventTrigger(seq, bit)` / `_RemoveEventTrigger(seq, bit)` /
 /// `_AddTrigger(seq, index, bank, events)` (`f12` time) / `_SetTrackAnim(seq, track, anim)` /
 /// `_SetTrackTime(seq, track)` (`f12`) / `_SetTrackWeight(seq, track)` (`f12`).
 const SEQ_SET_WEIGHT_FADE: u32 = 0x0031_3a10;
 const SEQ_FADE_OUT: u32 = 0x0031_3a20;
-const SEQ_ADD_EVENT_TRIGGER: u32 = 0x0031_3ad8;
-const SEQ_REMOVE_EVENT_TRIGGER: u32 = 0x0031_3ba8;
 const SEQ_ADD_TRIGGER: u32 = 0x0031_3a70;
-const SEQ_SET_TRACK_ANIM: u32 = 0x0031_3c50;
 const SEQ_SET_TRACK_TIME: u32 = 0x0031_3cf0;
 const SEQ_SET_TRACK_WEIGHT: u32 = 0x0031_3d28;
 
@@ -304,7 +296,7 @@ pub fn anim_controller_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     with_anim(c, this, |a| a.sequencer = lists);
     for i in 0..AC_LAYERS {
         let lists = sequencers(c, this);
-        gcall(c, SEQ_LIST_INIT, [lists.wrapping_add(i * AC_LIST_SIZE)])?;
+        crate::animsequencer::call_list_init(c, lists.wrapping_add(i * AC_LIST_SIZE))?;
     }
     gcall(c, CONTROLLER_RESET, [this])?;
     Ok(this)
@@ -316,7 +308,7 @@ pub fn anim_controller_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + AC_VTABLE, CONTROLLER_VTABLE);
     for i in 0..AC_LAYERS {
         let lists = sequencers(c, this);
-        gcall(c, SEQ_LIST_CLEAR, [lists.wrapping_add(i * AC_LIST_SIZE)])?;
+        crate::animsequencer::call_list_clear(c, lists.wrapping_add(i * AC_LIST_SIZE))?;
     }
     let lists = sequencers(c, this);
     if lists != 0 {
@@ -573,7 +565,7 @@ pub fn anim_controller_sample_anim_pose(
     // sequence list functions fill both.
     lend(c, 0x1490, |c, buf| {
         let list = buf.wrapping_add(0x1400);
-        gcall(c, SEQ_LIST_INIT, [list])?;
+        crate::animsequencer::call_list_init(c, list)?;
         let mut key = key;
         if key == rd32(c, SAMPLE_KEY) {
             let layer = gvcall(c, this, AC_VTABLE, AC_SLOT_CURRENT_ANIM, &[anim])?;
@@ -587,7 +579,7 @@ pub fn anim_controller_sample_anim_pose(
         c.f[12] = time.0;
         gcall(c, SEQ_SET_TRACK_TIME, [seq, 0])?;
         gcall(c, SEQ_LIST_COLLECT, [list, buf, 0x40])?;
-        gcall(c, SEQ_LIST_CLEAR, [list])?;
+        crate::animsequencer::call_list_clear(c, list)?;
         // The scratch list dies with the frame.
         c.release_object(list);
         copy_words(c, buf, out, 20);
@@ -666,7 +658,7 @@ fn play_blend_out(c: &mut Cpu, list: u32, anim: u32, seq: u32, keep: u32, blend:
     if i < list_count(c, list) {
         loop {
             let other = gcall(c, SEQ_LIST_GET_AT, [list, i as u32])?;
-            gcall(c, SEQ_REMOVE_EVENT_TRIGGER, [other, FLAG_BIT])?;
+            crate::animsequencer::call_remove_event_trigger(c, other, FLAG_BIT)?;
             c.f[12] = blend.0;
             gcall(c, SEQ_FADE_OUT, [other])?;
             let entry = gcall(c, TABLE_GET_ENTRY, [anim])?;
@@ -700,7 +692,7 @@ fn play_blend_out(c: &mut Cpu, list: u32, anim: u32, seq: u32, keep: u32, blend:
         let t = track as usize;
         if read_sequence(c, matched, |s| s.sub_anims[t].is_active) != 0 {
             let track_anim = read_sequence(c, matched, |s| s.sub_anims[t].anim_id);
-            gcall(c, SEQ_SET_TRACK_ANIM, [seq, track, track_anim])?;
+            crate::track_blend::call_set_track_anim(c, seq, track, track_anim)?;
             c.f[12] = read_sequence(c, matched, |s| s.sub_anims[t].time.to_bits());
             gcall(c, SEQ_SET_TRACK_TIME, [seq, track])?;
             c.f[12] = read_sequence(c, matched, |s| s.sub_anims[t].weight.to_bits());
@@ -744,7 +736,7 @@ pub fn anim_controller_play_anim_impl(
     blend: FpuF32,
 ) -> R<u32> {
     if blend.eq_s(FpuF32::ZERO) {
-        gcall(c, SEQ_LIST_CLEAR, [list])?;
+        crate::animsequencer::call_list_clear(c, list)?;
     }
 
     // Push the new sequence.
@@ -764,7 +756,7 @@ pub fn anim_controller_play_anim_impl(
             trigger = rd32(c, entry.wrapping_add(ENTRY_NO_TRIGGER)) != 0;
         }
         if trigger {
-            gcall(c, SEQ_ADD_EVENT_TRIGGER, [seq, FLAG_BIT])?;
+            crate::animsequencer::call_add_event_trigger(c, seq, FLAG_BIT)?;
         }
     }
 
@@ -999,12 +991,12 @@ pub fn anim_sequence_advance_track(c: &mut Cpu, seq: u32, track: u32, dt: FpuF32
         if time.le(ZERO) {
             time = ZERO;
             if first {
-                gcall(c, SEQ_FIRE_END, [seq])?;
+                call_anim_sequence_fire_end_triggers(c, seq)?;
             }
         } else if length.le(time) {
             time = length;
             if first {
-                gcall(c, SEQ_FIRE_END, [seq])?;
+                call_anim_sequence_fire_end_triggers(c, seq)?;
             }
         }
         if first {
@@ -1026,7 +1018,7 @@ pub fn anim_sequence_advance_track(c: &mut Cpu, seq: u32, track: u32, dt: FpuF32
         let loops = floor.to_i32();
         time = time - length * FpuF32::from_i32(loops);
         if first {
-            gcall(c, SEQ_FIRE_END, [seq])?;
+            call_anim_sequence_fire_end_triggers(c, seq)?;
             if loops >= 2 {
                 fire_range(c, seq, ZERO, length)?;
             } else if loops < -1 {
@@ -1630,6 +1622,201 @@ fn a_anim_controller_play_anim_direct_2(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AnimController_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_anim_controller_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003118d0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = anim_controller_ctor(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AnimController_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_anim_controller_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00311958;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = anim_controller_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AnimController_TransformRoots called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_anim_controller_transform_roots(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00311bf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = anim_controller_transform_roots(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AnimController_GetCurrentAnimLength called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_anim_controller_get_current_anim_length(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00312790;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = anim_controller_get_current_anim_length(c, x0, x1);
+        done_f(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AnimController_GetLayerProgress called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_anim_controller_get_layer_progress(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00312ab0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = anim_controller_get_layer_progress(c, x0, x1);
+        done_f(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AnimSequence_FireEndTriggers called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_anim_sequence_fire_end_triggers(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003139a8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        anim_sequence_fire_end_triggers(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0031_18d0, a_anim_controller_ctor, "AnimController_ctor"),
     (0x0031_1958, a_anim_controller_dtor, "AnimController_dtor"),

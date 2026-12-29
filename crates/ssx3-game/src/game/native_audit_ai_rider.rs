@@ -37,16 +37,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `RiderBase_SetMainState(owner, state)`.
 const BASE_SET_MAIN_STATE: u32 = 0x0011_12b8;
-/// `RiderBase_SetSubState(owner, state)`.
-const BASE_SET_SUB_STATE: u32 = 0x0011_1538;
-/// `RiderBase_UpdateMainState(owner)`.
-const BASE_UPDATE_MAIN_STATE: u32 = 0x0011_1408;
-/// `RiderBase_PostUpdateMainState(owner)`.
-const BASE_POST_UPDATE_MAIN_STATE: u32 = 0x0011_14a0;
-/// `RiderBase_HandleSubStateInput(owner, record)`.
-const BASE_HANDLE_SUB_STATE_INPUT: u32 = 0x0011_1728;
-/// `RiderModel_SetPosition(model, delta)`: moves the model's nodes by the vec4 `delta`.
-const MODEL_SET_POSITION: u32 = 0x0031_0530;
 
 /// The rider's model position (`model_offset`, a vec4 at `+0x9d0`); its address goes to
 /// `RiderModel_SetPosition`.
@@ -83,14 +73,14 @@ pub fn rider_set_main_state(c: &mut Cpu, rider: u32, state: u32) -> R<()> {
 /// `void Rider_SetSubState(cRider* rider, int state)` (0x11fec8): the same for the sub state.
 pub fn rider_set_sub_state(c: &mut Cpu, rider: u32, state: u32) -> R<()> {
     let owner = owner_of(c, rider);
-    gcall(c, BASE_SET_SUB_STATE, [owner, state])?;
+    crate::game::native_audit_ai_early::call_rider_base_set_sub_state(c, owner, state)?;
     Ok(())
 }
 
 /// `void Rider_UpdateMainState(cRider* rider)` (0x1216e0): the owner's main state update.
 pub fn rider_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
     let owner = owner_of(c, rider);
-    gcall(c, BASE_UPDATE_MAIN_STATE, [owner])?;
+    ssx3_game_ai::computer_3::call_rider_base_update_main_state(c, owner)?;
     Ok(())
 }
 
@@ -118,7 +108,7 @@ fn process_control_record(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
         )
     })?;
     let owner = owner_of(c, rider);
-    gcall(c, BASE_HANDLE_SUB_STATE_INPUT, [owner, record])?;
+    ssx3_game_ai::computer_3::call_rider_base_handle_sub_state_input(c, owner, record, 0)?;
     Ok(())
 }
 
@@ -127,7 +117,7 @@ fn process_control_record(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
 /// `-0` equals `+0`, denormals compare as zero), the model's nodes are moved by it.
 pub fn rider_post_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
     let owner = owner_of(c, rider);
-    gcall(c, BASE_POST_UPDATE_MAIN_STATE, [owner])?;
+    ssx3_game_ai::computer_3::call_rider_base_post_update_main_state(c, owner)?;
     let pos = rider.wrapping_add(RIDER_MODEL_POS);
     let at = read_rider(c, rider, |r| r.model_offset);
     let moved = (0..4u32).any(|i| {
@@ -136,7 +126,7 @@ pub fn rider_post_update_main_state(c: &mut Cpu, rider: u32) -> R<()> {
     });
     if moved {
         let model = read_rider(c, rider, |r| r.anim_model);
-        gcall(c, MODEL_SET_POSITION, [model, pos])?;
+        ssx3_game_animation::skeleton::call_translate(c, model, pos)?;
     }
     Ok(())
 }

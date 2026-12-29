@@ -39,16 +39,9 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const EA_MEMSET: u32 = 0x003e_6448;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_NETWORK_INT_GET_SYNC_DATA_SIZE: u32 = 0x0014_e2c0;
-const SSX_CLEAR_TRAY_OPENED: u32 = 0x0031_ad18;
-const PROTO_PING_CREATE: u32 = 0x003e_7340;
-const PROTO_PING_DESTROY: u32 = 0x003e_73e0;
 const C_GAME_COMM_SET_STATE: u32 = 0x0025_7038;
-const C_GAME_COMM_UPDATE_MAX_LATENCY: u32 = 0x0025_8330;
 const C_GAME_COMM_SET_TIMEOUT_TIMER: u32 = 0x0025_8870;
-const C_GAME_COMM_LATCH_RESULT_FLAGS: u32 = 0x0025_7678;
-const C_GAME_COMM_END_SESSION: u32 = 0x0025_78f8;
 const C_GAME_COMM_CTOR: u32 = 0x0025_6c78;
-const C_GAME_COMM_DTOR: u32 = 0x0025_6ee0;
 const C_GAME_COMM_FREE_PACKET: u32 = 0x0025_81b8;
 
 // --- Guest data, tables and offsets. -----------------------------------------------------------
@@ -218,7 +211,7 @@ pub fn c_game_comm_check_peer_timeout(c: &mut Cpu, comm: u32) -> R<()> {
     if local_paused {
         if tray_at_entry {
             wr32(c, comm.wrapping_add(C_CHEATING), CHEAT_DISC_TRAY_OPENED);
-            gcall(c, C_GAME_COMM_END_SESSION, [comm])?;
+            crate::gamecomm_2::call_end_session(c, comm)?;
         }
         return Ok(());
     }
@@ -266,8 +259,8 @@ pub fn c_game_comm_check_peer_timeout(c: &mut Cpu, comm: u32) -> R<()> {
     let mut tray = c.lw(gp_off(c, GP_TRAY_OPENED)) != 0;
     if race_active {
         if rd32(c, comm.wrapping_add(C_DESYNC)) != 0 {
-            gcall(c, C_GAME_COMM_LATCH_RESULT_FLAGS, [comm])?;
-            gcall(c, C_GAME_COMM_END_SESSION, [comm])?;
+            crate::gamecomm_2::call_latch_result_flags(c, comm)?;
+            crate::gamecomm_2::call_end_session(c, comm)?;
             return Ok(());
         }
         let peer_paused = rd32(c, comm.wrapping_add(C_PAUSE_MENU + 4)) != 0;
@@ -281,14 +274,14 @@ pub fn c_game_comm_check_peer_timeout(c: &mut Cpu, comm: u32) -> R<()> {
         tray = c.lw(gp_off(c, GP_TRAY_OPENED)) != 0;
         if timed_out {
             wr32(c, comm.wrapping_add(C_LINK_TIMED_OUT), 1);
-            gcall(c, C_GAME_COMM_LATCH_RESULT_FLAGS, [comm])?;
-            gcall(c, C_GAME_COMM_END_SESSION, [comm])?;
+            crate::gamecomm_2::call_latch_result_flags(c, comm)?;
+            crate::gamecomm_2::call_end_session(c, comm)?;
             return Ok(());
         }
     }
     if tray {
         wr32(c, comm.wrapping_add(C_CHEATING), CHEAT_DISC_TRAY_OPENED);
-        gcall(c, C_GAME_COMM_END_SESSION, [comm])?;
+        crate::gamecomm_2::call_end_session(c, comm)?;
     }
     Ok(())
 }
@@ -362,7 +355,7 @@ pub fn c_game_comm_create(c: &mut Cpu, channel: u64, is_server: u64) -> R<u64> {
 pub fn c_game_comm_destroy(c: &mut Cpu) -> R<()> {
     let this = rd32(c, gp_below(c, GP_GAME_COMM));
     if this != 0 {
-        gcall(c, C_GAME_COMM_DTOR, [this, 3])?;
+        call_c_game_comm_dtor(c, this, 3)?;
         wr32(c, gp_below(c, GP_GAME_COMM), 0);
     }
     Ok(())
@@ -506,7 +499,7 @@ pub fn c_game_comm_ctor(c: &mut Cpu, this: u64, channel: u32, is_server: u32) ->
             C_CHECKSUM_BUFFER_BYTES,
         ],
     )?;
-    let ping = gcall(c, PROTO_PING_CREATE, [])?;
+    let ping = crate::lobbyapi_2::call_proto_ping_create(c)?;
     wr32(c, base.wrapping_add(C_PING_SOCKET), ping);
     Ok(this)
 }
@@ -563,7 +556,7 @@ pub fn c_game_comm_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     }
     let ping = rd32(c, this.wrapping_add(C_PING_SOCKET));
     if ping != 0 {
-        gcall(c, PROTO_PING_DESTROY, [ping])?;
+        crate::lobbyapi_2::call_proto_ping_destroy(c, ping)?;
         wr32(c, this.wrapping_add(C_PING_SOCKET), 0);
     }
     if flags & 1 != 0 {
@@ -584,13 +577,13 @@ pub fn c_game_comm_set_state(c: &mut Cpu, this: u32, mode: u32) -> R<()> {
         let entry = rd32(c, STATE_SETTINGS_ARM.wrapping_add(idx.wrapping_mul(4)));
         match entry {
             STATE_LABEL_GAME_ACTIVE => {
-                gcall(c, C_GAME_COMM_UPDATE_MAX_LATENCY, [this])?;
+                call_c_game_comm_update_max_latency(c, this)?;
                 gcall(
                     c,
                     C_GAME_COMM_SET_TIMEOUT_TIMER,
                     [this, LINK_TIMEOUT_GAME_ACTIVE, 0],
                 )?;
-                gcall(c, SSX_CLEAR_TRAY_OPENED, [])?;
+                ssx3_game_bx::memblockman::call_ssx_clear_tray_opened(c)?;
                 wr32(c, this.wrapping_add(C_STATE), mode);
                 return Ok(());
             }
@@ -685,6 +678,74 @@ fn a_c_game_comm_set_state(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cGameComm_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_game_comm_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00256ee0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_game_comm_dtor(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// cGameComm_UpdateMaxLatency called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_game_comm_update_max_latency(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00258330;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = c_game_comm_update_max_latency(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0025_7a80,

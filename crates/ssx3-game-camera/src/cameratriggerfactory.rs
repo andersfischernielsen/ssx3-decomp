@@ -52,10 +52,6 @@ const CLEAR_HEADING_RING: u32 = 0x0016_7db8;
 const READ_U32: u32 = 0x002d_2510;
 const READ_U32_2: u32 = 0x002d_2558;
 const READ_VEC3: u32 = 0x002d_25a0;
-/// `Vec3_MaxComponent(vec3)` (float in `f0`).
-const VEC3_MAX_COMPONENT: u32 = 0x0017_31c0;
-/// `BoundedCameraAlgorithmBase_ctor(this)`.
-const BOUNDED_BASE_CTOR: u32 = 0x0017_3208;
 /// `Math_SinCos(float angle in f12, float* sin, float* cos)`.
 const SINCOS: u32 = 0x0031_be50;
 
@@ -387,7 +383,7 @@ pub fn camera_trigger_read_action_type3(c: &mut Cpu, out: u32) {
 /// `src + 0x18` (`Vec3_MaxComponent`, still a register-level call). Reads only; the adapters
 /// store it.
 pub fn camera_trigger_get_bounds_value(c: &mut Cpu, src: u32) -> R<[u32; 8]> {
-    gcall(c, VEC3_MAX_COMPONENT, [src.wrapping_add(TRIGGER_SCALE)])?;
+    call_vec3_max_component(c, src.wrapping_add(TRIGGER_SCALE))?;
     let radius = FpuF32(c.f[0]);
     let x = rdf(c, src);
     let y = rdf(c, src + 4);
@@ -596,7 +592,7 @@ pub fn bounded_camera_algorithm_base_reset(c: &mut Cpu, this: u32) -> R<u64> {
 /// `void* BoundedCameraAlgorithm_ctor(BoundedCameraAlgorithm* this)` (0x174190): run the
 /// bounded base constructor and install the class vtable, tag 0x5b and its cleared fields.
 pub fn bounded_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, BOUNDED_BASE_CTOR, [this])?;
+    call_bounded_camera_algorithm_base_ctor(c, this)?;
     wr32(c, this + ALGO_TAG, 0x5b);
     wr32(c, this + ALGO_VTABLE, BOUNDED_VTABLE);
     wr32(c, this + ALGO_FIELD_80, 0);
@@ -695,6 +691,67 @@ fn a_bounded_camera_algorithm_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Vec3_MaxComponent called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_vec3_max_component(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001731c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = vec3_max_component(c, x0);
+        set_fret(c, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BoundedCameraAlgorithmBase_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_bounded_camera_algorithm_base_ctor(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00173208;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = bounded_camera_algorithm_base_ctor(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0016_2318,

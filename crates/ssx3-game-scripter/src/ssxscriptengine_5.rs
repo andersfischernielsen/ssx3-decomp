@@ -88,11 +88,15 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// `ScriptEngine_GetInstance()`.
 const GET_INSTANCE: u32 = 0x0027_d2e8;
 /// `ScriptEngine_BindingHasProcess(engine, binding id, process)`.
+#[cfg(test)]
 const BINDING_HAS_PROCESS: u32 = 0x0027_d2c8;
 /// `ScriptObj_Activate(obj)` / `ScriptObj_Deactivate(obj)`.
+#[cfg(test)]
 const SCRIPT_OBJ_ACTIVATE: u32 = 0x0028_3430;
+#[cfg(test)]
 const SCRIPT_OBJ_DEACTIVATE: u32 = 0x0028_3440;
 /// `ScriptObjCam_BuildMatrixFromScript(cam, anim)`.
+#[cfg(test)]
 const CAM_BUILD_MATRIX: u32 = 0x0027_d970;
 /// `Rider_AttachScriptObject(controller, cam)` / `Rider_RemoveScriptObject(controller, cam)`.
 const RIDER_ADD_SCRIPT_OBJECT: u32 = 0x0016_9190;
@@ -101,32 +105,46 @@ const RIDER_REMOVE_SCRIPT_OBJECT: u32 = 0x0016_92d8;
 const RIDER_SET_SCRIPT_STATE: u32 = 0x0015_dfd8;
 const RIDER_SCRIPT_CLEANUP: u32 = 0x0016_2170;
 /// `ScriptBinding_ctor(self)` / `ScriptObj_ctor(obj, kind)`.
+#[cfg(test)]
 const SCRIPT_BINDING_CTOR: u32 = 0x0028_2f60;
+#[cfg(test)]
 const SCRIPT_OBJ_CTOR: u32 = 0x0028_3200;
 /// `Rider_IsLoaded(rider)` / `Rider_GetCharacter(rider)`.
 const RIDER_IS_LOADED: u32 = 0x0011_d640;
 const RIDER_GET_CHARACTER: u32 = 0x0012_3128;
 /// `ScriptRider_GetParams(msg)`.
+#[cfg(test)]
 const SCRIPT_RIDER_GET_PARAMS: u32 = 0x0027_c958;
 /// `RiderScriptObj_MatchesRiderSlot(self, rider, id, a3)`.
+#[cfg(test)]
 const RIDER_MATCHES_SLOT: u32 = 0x0028_0560;
 /// `ScriptEngine_GetTargetObject(engine, index, a3)`.
+#[cfg(test)]
 const GET_TARGET_OBJECT: u32 = 0x0027_9f18;
 /// `ScriptData_GetInfo(handle)` / `ScriptEngine_FindSoundBank(engine, id)`.
+#[cfg(test)]
 const SCRIPT_DATA_GET_INFO: u32 = 0x0027_c070;
+#[cfg(test)]
 const FIND_SOUND_BANK: u32 = 0x0027_9ef8;
 /// `ScriptViewObj_BindCamSlot(view, slot, a2)`.
+#[cfg(test)]
 const VIEW_BIND_CAM_SLOT: u32 = 0x0028_1ac8;
 /// `ScriptObjCam_SetOwner(cam, view)`.
+#[cfg(test)]
 const CAM_SET_OWNER: u32 = 0x0027_d680;
 /// `cTransitionMan_StopTransition(transition, -1, 9, f12..f15 = 0)` /
 /// `cTransitionMan_ScriptSetOwner(transition, owner)`.
+#[cfg(test)]
 const TRANSITION_STOP: u32 = 0x0028_2db0;
+#[cfg(test)]
 const TRANSITION_SET_OWNER: u32 = 0x0028_2da8;
 /// `ScriptEngine_GetInstanceScript(engine, player)`: the player's setup info.
+#[cfg(test)]
 const GET_INSTANCE_SCRIPT: u32 = 0x0027_a668;
 /// `ScriptEngine_ObjTableCtor(self)` / `ScriptEngine_ResetProcessTable(self)`.
+#[cfg(test)]
 const OBJ_TABLE_CTOR: u32 = 0x0027_cdd0;
+#[cfg(test)]
 const RESET_PROCESS_TABLE: u32 = 0x0028_28b8;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -267,7 +285,7 @@ pub fn script_obj_cam_is_bound_to_process(c: &mut Cpu, this: u32, process: u32) 
     }
     let instance = gcall(c, GET_INSTANCE, [this, process])?;
     let binding = rd32(c, entity.wrapping_add(ENTITY_DB_ID));
-    gcall(c, BINDING_HAS_PROCESS, [instance, binding, process])
+    crate::ssxscriptengine_4::call_binding_has_process(c, instance, binding, process)
 }
 
 /// Slot `slot` of the camera's manager (`mpCameraManager`), called with the manager as `this`
@@ -294,7 +312,7 @@ pub fn script_obj_cam_v03(c: &mut Cpu, this: u32) -> R<u32> {
 /// camera, the camera attached to its view's camera and, when that camera's script controller
 /// is attached, the camera's script state 3.
 pub fn script_obj_cam_activate(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, SCRIPT_OBJ_ACTIVATE, [this])?;
+    crate::bxscriptengine::call_script_obj_activate(c, this)?;
     if world_race(c) == 0 {
         return Ok(());
     }
@@ -302,7 +320,7 @@ pub fn script_obj_cam_activate(c: &mut Cpu, this: u32) -> R<()> {
         k.weight = 1.0;
         k.camera_entity
     });
-    gcall(c, CAM_BUILD_MATRIX, [this, entity])?;
+    crate::ssxscriptengine_6::call_build_matrix(c, this, entity)?;
     let race = world_race(c);
     let view = read_script_obj_camera(c, this, |k| k.view_index) as u32;
     let camera = camera_of(c, race, view);
@@ -320,7 +338,7 @@ pub fn script_obj_cam_activate(c: &mut Cpu, this: u32) -> R<()> {
 /// script controller is no longer attached, the script state 2, the cleanup and slot 4 of its
 /// controller's vtable (`a1` carries the controller).
 pub fn script_obj_cam_deactivate(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, SCRIPT_OBJ_DEACTIVATE, [this])?;
+    crate::bxscriptengine::call_script_obj_deactivate(c, this)?;
     let race = world_race(c);
     if race == 0 {
         return Ok(());
@@ -350,8 +368,8 @@ pub fn script_obj_cam_deactivate(c: &mut Cpu, this: u32) -> R<()> {
 /// object (kind 3), the two vtables, the words cleared, the identity matrix and the offsets
 /// cleared. Gives `self`.
 pub fn rider_script_obj_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, SCRIPT_BINDING_CTOR, [this])?;
-    gcall(c, SCRIPT_OBJ_CTOR, [this.wrapping_add(RS_OBJ), 3])?;
+    crate::bxscriptengine::call_binding_ctor(c, this)?;
+    crate::bxscriptengine::call_script_obj_ctor(c, this.wrapping_add(RS_OBJ), 3)?;
     wr32(c, this.wrapping_add(RS_VTABLE), RS_VTABLE_VALUE);
     wr32(c, this.wrapping_add(RS_VTABLE2), RS_VTABLE2_VALUE);
     wr32(c, this.wrapping_add(RS_WORD_1C), 0);
@@ -366,7 +384,7 @@ pub fn rider_script_obj_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `void RiderScriptObj_Deactivate(self)` (0x2803f0): deactivate the embedded script object, the
 /// identity matrix back, the words and offsets cleared.
 pub fn rider_script_obj_deactivate(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, SCRIPT_OBJ_DEACTIVATE, [this.wrapping_add(RS_OBJ)])?;
+    crate::bxscriptengine::call_script_obj_deactivate(c, this.wrapping_add(RS_OBJ))?;
     copy_matrix(c, this.wrapping_add(RS_MATRIX));
     wr32(c, this.wrapping_add(RS_WORD_20), 0);
     for k in 0..3 {
@@ -392,7 +410,7 @@ pub fn rider_script_obj_accept_command(c: &mut Cpu, this: u32, msg: u32, cmd: u3
     }
     let character = gcall(c, RIDER_GET_CHARACTER, [rider])?;
     let team = rd32(c, CHARACTER_TABLE.wrapping_add(character << 2));
-    let params = gcall(c, SCRIPT_RIDER_GET_PARAMS, [msg])?;
+    let params = crate::ssxscriptengine_7::call_rider_get_params(c, msg)?;
     let mask = c.lh(params.wrapping_add(PARAMS_MASK));
     // The old body masked the sign-extended halfword with the sign-extended word, in 64 bits.
     if mask != 0 && (mask & (team as i32 as i64 as u64)) == 0 {
@@ -400,7 +418,7 @@ pub fn rider_script_obj_accept_command(c: &mut Cpu, this: u32, msg: u32, cmd: u3
     }
     let id = c.lb(params.wrapping_add(PARAMS_ID)) as u32;
     let owner = read_script_player_entity(c, msg, |e| e.owner);
-    gcall(c, RIDER_MATCHES_SLOT, [this, rider, id, owner])
+    call_rider_matches_slot(c, this, rider, id, owner)
 }
 
 /// `bool RiderScriptObj_MatchesRiderSlot(self, rider, id, a3)` (0x280560): true for slot 0; false
@@ -421,7 +439,7 @@ pub fn rider_script_obj_matches_rider_slot(
         return Ok(0);
     }
     let engine = script_engine(c);
-    let target = gcall(c, GET_TARGET_OBJECT, [engine, (id - 1) as u32, a3])?;
+    let target = crate::ssxscriptengine_6::call_get_target_object(c, engine, (id - 1) as u32, a3)?;
     Ok((target == rider) as u32)
 }
 
@@ -441,8 +459,8 @@ fn clear_sounds(e: &mut ScriptObjEvent) {
 /// the sound bank cleared and the four sound slots set to "none". Gives `self`.
 pub fn script_audio_obj_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     adopt_obj_event(c, this);
-    gcall(c, SCRIPT_BINDING_CTOR, [this])?;
-    gcall(c, SCRIPT_OBJ_CTOR, [this.wrapping_add(AU_OBJ), 5])?;
+    crate::bxscriptengine::call_binding_ctor(c, this)?;
+    crate::bxscriptengine::call_script_obj_ctor(c, this.wrapping_add(AU_OBJ), 5)?;
     wr32(c, this.wrapping_add(AU_VTABLE2), AU_VTABLE2_VALUE);
     wr32(c, this.wrapping_add(AU_VTABLE), AU_VTABLE_VALUE);
     with_obj_event(c, this, |e| {
@@ -459,7 +477,7 @@ pub fn script_audio_obj_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// script object, clear the three counts, resolve the sound bank of the entity's script info
 /// (`ScriptData_GetInfo(mpEntity->mpOwner)`) and set the four sound slots to "none".
 pub fn script_audio_obj_activate(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, SCRIPT_OBJ_ACTIVATE, [this.wrapping_add(AU_OBJ)])?;
+    crate::bxscriptengine::call_script_obj_activate(c, this.wrapping_add(AU_OBJ))?;
     with_obj_event(c, this, |e| {
         e.num_abort_world_scripts = 0;
         e.has_triggered_speech_events = 0;
@@ -467,10 +485,10 @@ pub fn script_audio_obj_activate(c: &mut Cpu, this: u32) -> R<()> {
     });
     let entity = rd32(c, this.wrapping_add(AU_ENTITY));
     let owner = read_script_player_entity(c, entity, |e| e.owner);
-    let info = gcall(c, SCRIPT_DATA_GET_INFO, [owner])?;
+    let info = crate::ssxscriptengine_7::call_data_get_info(c, owner)?;
     let bank_id = rd32(c, info.wrapping_add(INFO_BANK_ID));
     let engine = script_engine(c);
-    let bank = gcall(c, FIND_SOUND_BANK, [engine, bank_id])?;
+    let bank = crate::ssxscriptengine_7::call_find_sound_bank(c, engine, bank_id)?;
     with_obj_event(c, this, |e| {
         e.sound_bank_info = bank;
         clear_sounds(e);
@@ -505,7 +523,7 @@ pub fn script_view_obj_update(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, dst.wrapping_add(4 * i as u32), *w);
     }
     if entity == 0 {
-        gcall(c, VIEW_BIND_CAM_SLOT, [this, 0, 0])?;
+        crate::ssxscriptengine_6::call_bind_cam_slot(c, this, 0, 0)?;
     }
     Ok(())
 }
@@ -539,7 +557,7 @@ pub fn script_view_obj_add_cam(c: &mut Cpu, this: u32, cam: u32) -> R<u32> {
     if !added {
         return Ok(0);
     }
-    gcall(c, CAM_SET_OWNER, [cam, this])?;
+    crate::ssxscriptengine_8::call_cam_set_owner(c, cam, this)?;
     Ok(1)
 }
 
@@ -556,13 +574,13 @@ pub fn script_view_obj_set_transition(c: &mut Cpu, this: u32, obj: u32) -> R<u32
             c.f[13] = 0;
             c.f[14] = 0;
             c.f[15] = 0;
-            gcall(c, TRANSITION_STOP, [transition, u32::MAX, 9])?;
+            crate::bxscriptengine::call_stop_transition(c, transition, u32::MAX, 9)?;
             transition = with_cam_mgr(c, this, |m| {
                 m.in_transition = 0;
                 m.transition_object
             });
         }
-        gcall(c, TRANSITION_SET_OWNER, [transition, 0])?;
+        crate::bxscriptengine::call_transition_set_owner(c, transition, 0)?;
         with_cam_mgr(c, this, |m| m.transition_object = 0);
         return Ok(1);
     }
@@ -576,7 +594,7 @@ pub fn script_view_obj_set_transition(c: &mut Cpu, this: u32, obj: u32) -> R<u32
     if !taken {
         return Ok(0);
     }
-    gcall(c, TRANSITION_SET_OWNER, [obj, this])?;
+    crate::bxscriptengine::call_transition_set_owner(c, obj, this)?;
     Ok(1)
 }
 
@@ -589,7 +607,7 @@ pub fn script_view_obj_accept_command(c: &mut Cpu, this: u32, msg: u32, cmd: u32
     }
     let owner = read_script_player_entity(c, msg, |e| e.owner);
     let engine = script_engine(c);
-    let setup = gcall(c, GET_INSTANCE_SCRIPT, [engine, owner])?;
+    let setup = crate::ssxscriptengine_7::call_get_instance_script(c, engine, owner)?;
     let view = rd32(c, setup.wrapping_add(SETUP_VIEW_INDEX));
     let own = read_cam_mgr(c, this, |m| m.view_index) as u32;
     Ok((view == own) as u32)
@@ -641,7 +659,7 @@ pub fn script_view_obj_get_slot_cam(c: &mut Cpu, this: u32, slot: u32) -> u32 {
 /// (`gp + 0x3f8`) set to `self`, the script database and its size cleared and the process
 /// table reset. Gives `self`.
 pub fn script_engine_script_db_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, OBJ_TABLE_CTOR, [this])?;
+    crate::ssxscriptengine_4::call_obj_table_ctor(c, this)?;
     wr32(c, this.wrapping_add(DB_VTABLE2), DB_VTABLE2_VALUE);
     wr32(c, this.wrapping_add(DB_VTABLE), DB_VTABLE_VALUE);
     let gp = c.g[GP][0] as u32;
@@ -650,7 +668,7 @@ pub fn script_engine_script_db_ctor(c: &mut Cpu, this: u32) -> R<u32> {
         e.script_database = 0;
         e.script_database_size = 0;
     });
-    gcall(c, RESET_PROCESS_TABLE, [this])?;
+    crate::bxscriptengine::call_reset_process_table(c, this)?;
     Ok(this)
 }
 
@@ -776,6 +794,110 @@ fn a_script_db_ctor(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// ScriptObjCam_IsBoundToProcess called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cam_is_bound(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0027d790;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_obj_cam_is_bound_to_process(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// RiderScriptObj_MatchesRiderSlot called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_matches_slot(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00280560;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_script_obj_matches_rider_slot(c, x0, x1, x2, x3);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// ScriptViewObj_AddCam called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_view_add_cam(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00281190;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = script_view_obj_add_cam(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0027_d790, a_cam_is_bound, "ScriptObjCam_IsBoundToProcess"),
     (0x0027_d7f0, a_cam_v02, "ScriptObjCam_v02"),

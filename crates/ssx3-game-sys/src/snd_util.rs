@@ -35,29 +35,11 @@ const NO_ARGS: [u32; 0] = [];
 
 const IS_INITIALISED: u32 = 0x003c_5df0;
 const SHUTDOWN: u32 = 0x003b_5320;
-const GET_CONFIG: u32 = 0x003b_4dd8;
-const SET_CONFIG: u32 = 0x003b_4fc0;
 const LOCK: u32 = 0x003b_58a0;
 const UNLOCK: u32 = 0x003b_58d8;
-const HANDLE_TO_CHANNEL: u32 = 0x003b_a6e8;
-const NEXT_HANDLE_CHANNEL: u32 = 0x003b_aa00;
-const CHANNEL_STOP_VOICES: u32 = 0x003c_2440;
-const CHANNEL_CALC_SEND: u32 = 0x003b_a740;
 const CHANNEL_APPLY_SEND: u32 = 0x003c_27e0;
-const CHANNEL_GET_POSITION: u32 = 0x003c_4318;
-const BANK_VALIDATE: u32 = 0x003b_64d8;
-const IS_HANDLE_DONE: u32 = 0x003b_8ab8;
-const BANK_GET_PATCH: u32 = 0x003c_6540;
 const PARSE_STREAM_HEADER: u32 = 0x003b_b820;
-const MEM_FREE: u32 = 0x003b_5e98;
-const MEM_COPY: u32 = 0x003c_51e8;
-const ISQRT: u32 = 0x003c_fb68;
-const NEXT_PRIME_DELAY: u32 = 0x003c_fb98;
 const MIDI_STOP_ALL: u32 = 0x003b_98c0;
-const REMOVE_TICK_CALLBACK: u32 = 0x003b_5948;
-const MIDI_GET_SLOT: u32 = 0x003b_8d98;
-const MIDI_GET_STATUS: u32 = 0x003b_9fc8;
-const STOP: u32 = 0x003b_89e0;
 const SIF_CHECK_STAT_RPC: u32 = 0x0042_6f08;
 const SIF_CALL_RPC: u32 = 0x0042_6d18;
 
@@ -226,10 +208,10 @@ pub fn get_init_info(c: &mut Cpu, device: u32, out_heap: u32, out_size: u32) -> 
 /// `first` at its `+0x64` and `second` at `+0x68`, write it back. Returns 0.
 pub fn set_config64(c: &mut Cpu, first: u32, second: u32) -> R<()> {
     lend(c, OPTIONS_FRAME, |c, block| {
-        gcall(c, GET_CONFIG, [block])?;
+        crate::snd::call_get_config(c, block)?;
         wr32(c, block.wrapping_add(0x64), first);
         wr32(c, block.wrapping_add(0x68), second);
-        gcall(c, SET_CONFIG, [block])?;
+        crate::snd::call_set_config(c, block)?;
         Ok(())
     })
 }
@@ -242,10 +224,10 @@ pub fn set_config_percent4b(c: &mut Cpu, index: u32, percent: FpuF32) -> R<i32> 
         return Ok(-5);
     }
     lend(c, OPTIONS_FRAME, |c, block| {
-        gcall(c, GET_CONFIG, [block])?;
+        crate::snd::call_get_config(c, block)?;
         let scaled = percent * FpuF32(0x42c8_0000);
         wr8(c, block.wrapping_add(0x4b), scaled.to_i32() as u32);
-        gcall(c, SET_CONFIG, [block])?;
+        crate::snd::call_set_config(c, block)?;
         Ok(0)
     })
 }
@@ -259,7 +241,7 @@ pub fn get_config_percent4b(c: &mut Cpu, index: u32, out: u32) -> R<i32> {
         return Ok(-5);
     }
     lend(c, OPTIONS_FRAME, |c, block| {
-        gcall(c, GET_CONFIG, [block])?;
+        crate::snd::call_get_config(c, block)?;
         let byte = rd8(c, block.wrapping_add(0x4b));
         let fraction = FpuF32::from_i32(byte as i32) * FpuF32(0x3c23_d70a);
         wr32(c, out, fraction.0);
@@ -271,10 +253,10 @@ pub fn get_config_percent4b(c: &mut Cpu, index: u32, out: u32) -> R<i32> {
 /// at `+0xcc` and `+0xd0`. Returns 0.
 pub fn set_config_cc(c: &mut Cpu, first: u32, second: u32) -> R<()> {
     lend(c, OPTIONS_FRAME, |c, block| {
-        gcall(c, GET_CONFIG, [block])?;
+        crate::snd::call_get_config(c, block)?;
         wr32(c, block.wrapping_add(0xcc), first);
         wr32(c, block.wrapping_add(0xd0), second);
-        gcall(c, SET_CONFIG, [block])?;
+        crate::snd::call_set_config(c, block)?;
         Ok(())
     })
 }
@@ -359,18 +341,18 @@ fn a_timer_null_callback(c: &mut Cpu) {
 /// are set from the envelope table. Returns the handle's first channel (or the error from
 /// `SND_HandleToChannel`).
 pub fn channel_key_off(c: &mut Cpu, handle: u32) -> R<u32> {
-    let first = gcall(c, HANDLE_TO_CHANNEL, [handle])?;
+    let first = crate::snd_handles::call_handle_to_channel(c, handle)?;
     if (first as i32) < 0 {
         return Ok(first);
     }
     lend(c, 0x10, |c, cursor| {
         wr32(c, cursor, u32::MAX);
-        while gcall(c, NEXT_HANDLE_CHANNEL, [first, cursor])? != 0 {
+        while crate::snd_handles::call_next_handle_channel(c, first, cursor)? != 0 {
             let index = rd32(c, cursor);
             let ch = chan_addr(c, index);
             let release = rds8(c, ch + CH_RELEASE_SEGMENT);
             if release < 0 {
-                gcall(c, CHANNEL_STOP_VOICES, [index])?;
+                crate::snd::call_channel_stop_voices(c, index)?;
                 continue;
             }
             if rds8(c, ch + CH_ENV_SEGMENT) >= release {
@@ -396,18 +378,18 @@ pub fn channel_key_off(c: &mut Cpu, handle: u32) -> R<u32> {
 /// applies it (`SND_ChannelApplySend`). Returns the handle's first channel (or the error from
 /// `SND_HandleToChannel`).
 pub fn set_aux_send(c: &mut Cpu, handle: u32, send: u32, level: u32) -> R<u32> {
-    let first = gcall(c, HANDLE_TO_CHANNEL, [handle])?;
+    let first = crate::snd_handles::call_handle_to_channel(c, handle)?;
     if (first as i32) < 0 {
         return Ok(first);
     }
     lend(c, 0x10, |c, cursor| {
         wr32(c, cursor, u32::MAX);
-        while gcall(c, NEXT_HANDLE_CHANNEL, [first, cursor])? != 0 {
+        while crate::snd_handles::call_next_handle_channel(c, first, cursor)? != 0 {
             let index = rd32(c, cursor);
             let ch = chan_addr(c, index);
             wr8(c, ch.wrapping_add(send).wrapping_add(CH_SENDS), level);
             let now = rd32(c, cursor);
-            gcall(c, CHANNEL_CALC_SEND, [send, now])?;
+            crate::snd::call_channel_calc_send(c, send, now)?;
             let now = rd32(c, cursor);
             gcall(c, CHANNEL_APPLY_SEND, [now, send])?;
         }
@@ -421,20 +403,20 @@ pub fn set_aux_send(c: &mut Cpu, handle: u32, send: u32, level: u32) -> R<u32> {
 /// skipped; the rest is `((end - position) * 100 / pitch << 12) / scale << 12) / rate`
 /// (hardware divisions), or `0x7fffffff` for a pitch scale below 0x11.
 pub fn get_time_remaining(c: &mut Cpu, handle: u32) -> R<i32> {
-    let first = gcall(c, HANDLE_TO_CHANNEL, [handle])?;
+    let first = crate::snd_handles::call_handle_to_channel(c, handle)?;
     if (first as i32) < 0 {
         return Ok(-7);
     }
     lend(c, 0x10, |c, cursor| {
         let mut best: i32 = -7;
         wr32(c, cursor, u32::MAX);
-        while gcall(c, NEXT_HANDLE_CHANNEL, [first, cursor])? != 0 {
+        while crate::snd_handles::call_next_handle_channel(c, first, cursor)? != 0 {
             let index = rd32(c, cursor);
             let ch = chan_addr(c, index);
             let position = if (rd32(c, ch + CH_PLAYING) as i32) > 0 {
                 -7
             } else {
-                gcall(c, CHANNEL_GET_POSITION, [index])? as i32
+                crate::snd_chan::call_channel_get_position(c, index)? as i32
             };
             if position < 0 {
                 continue;
@@ -463,7 +445,7 @@ pub fn get_time_remaining(c: &mut Cpu, handle: u32) -> R<i32> {
 /// otherwise, under the lock, 1 when a channel of that bank is not done
 /// (`SND_IsHandleDone` of its handle is 0), else 0.
 pub fn bank_is_in_use(c: &mut Cpu, bank: u32) -> R<i32> {
-    if gcall(c, BANK_VALIDATE, [bank])? != 0 {
+    if crate::snd_lookup::call_bank_validate(c, bank)? != 0 {
         return Ok(-8);
     }
     gcall(c, LOCK, NO_ARGS)?;
@@ -476,7 +458,7 @@ pub fn bank_is_in_use(c: &mut Cpu, bank: u32) -> R<i32> {
             continue;
         }
         let handle = rd32(c, ch);
-        let done = gcall(c, IS_HANDLE_DONE, [handle])?;
+        let done = crate::snd_handles::call_is_handle_done(c, handle)?;
         i += 1;
         if done == 0 {
             in_use = 1;
@@ -492,12 +474,12 @@ pub fn bank_is_in_use(c: &mut Cpu, bank: u32) -> R<i32> {
 /// (`SND_ParseStreamHeader`), frees the track buffers (count at `info + 2`; slots at `track +
 /// 0x18`, their sizes at `+0x30`) and returns 0.
 pub fn get_sound_info(c: &mut Cpu, bank: u32, a1: u32, info: u32, track: u32, t0: u32) -> R<i32> {
-    if (gcall(c, BANK_VALIDATE, [bank])? as i32) < 0 {
+    if (crate::snd_lookup::call_bank_validate(c, bank)? as i32) < 0 {
         return Ok(-8);
     }
     let banks = rd32(c, STATE + ST_BANKS);
     let key = rd32(c, banks.wrapping_add(bank << 4));
-    let patch = gcall(c, BANK_GET_PATCH, [key, a1])?;
+    let patch = crate::snd_lookup::call_bank_get_patch(c, key, a1)?;
     if patch == 0 {
         return Ok(-8);
     }
@@ -513,7 +495,7 @@ pub fn get_sound_info(c: &mut Cpu, bank: u32, a1: u32, info: u32, track: u32, t0
         loop {
             let buffer = rd32(c, slot);
             if buffer != 0 {
-                gcall(c, MEM_FREE, [buffer])?;
+                crate::snd_memory::call_mem_free(c, buffer)?;
                 wr32(c, slot, 0);
                 wr32(c, slot.wrapping_add(0x18), 0);
             }
@@ -577,7 +559,7 @@ pub fn calc_prime_delay(c: &mut Cpu, rate: i32, delay_ms: i32) -> R<i32> {
         delay_ms.wrapping_add(0xf)
     };
     let units = rounded >> 4;
-    let prime = gcall(c, NEXT_PRIME_DELAY, [rate as u32, units as u32])? as i32;
+    let prime = call_next_prime_delay(c, rate as u32, units as u32)? as i32;
     Ok(((prime as u32) << 4) as i32)
 }
 
@@ -608,7 +590,7 @@ pub fn next_prime_delay(c: &mut Cpu, duration: i32, rate: i32) -> R<i32> {
         n = 3;
     }
     'outer: loop {
-        let limit = (gcall(c, ISQRT, [n as u32])? as i32).wrapping_add(1);
+        let limit = (call_isqrt(c, n as u32)? as i32).wrapping_add(1);
         if limit < 2 {
             continue;
         }
@@ -637,7 +619,7 @@ pub fn next_prime_delay(c: &mut Cpu, duration: i32, rate: i32) -> R<i32> {
 pub fn midi_shutdown(c: &mut Cpu) -> R<()> {
     gcall(c, LOCK, NO_ARGS)?;
     gcall(c, MIDI_STOP_ALL, NO_ARGS)?;
-    gcall(c, REMOVE_TICK_CALLBACK, [MIDI_TICK_CALLBACK])?;
+    crate::snd::call_remove_tick_callback(c, MIDI_TICK_CALLBACK)?;
     wr32(c, MIDI_STATE_WORD, 0);
     gcall(c, UNLOCK, NO_ARGS)?;
     Ok(())
@@ -709,7 +691,7 @@ pub fn midi_play(c: &mut Cpu, song: u32, data: u32, a2: u32, a3: u32) -> i32 {
 /// the slot's status (`SNDMIDI_GetStatus`) is read under the lock and returned.
 pub fn midi_pause(c: &mut Cpu, handle: u32) -> R<u32> {
     gcall(c, LOCK, NO_ARGS)?;
-    let slot = gcall(c, MIDI_GET_SLOT, [handle])?;
+    let slot = crate::snd_lookup::call_midi_get_slot(c, handle)?;
     if (slot as i32) < 0 {
         gcall(c, UNLOCK, NO_ARGS)?;
         return Ok(slot);
@@ -722,12 +704,12 @@ pub fn midi_pause(c: &mut Cpu, handle: u32) -> R<u32> {
             if rds8(c, entry.wrapping_add(4)) == slot as i32 {
                 let live = rd32(c, entry);
                 if (live as i32) >= 0 {
-                    gcall(c, STOP, [live])?;
+                    crate::snd_handles::call_stop(c, live)?;
                 }
             }
         }
     }
-    let status = gcall(c, MIDI_GET_STATUS, [handle])?;
+    let status = crate::ealib::call_adapt_midi_get_status(c, handle)?;
     gcall(c, UNLOCK, NO_ARGS)?;
     Ok(status)
 }
@@ -749,7 +731,7 @@ fn stuck(c: &mut Cpu, what: &str) -> R<()> {
 pub fn iop_call_rpc(c: &mut Cpu, command: u32, src: u32, size: u32) -> R<u32> {
     let mode = (command == 2) as u32;
     if size != 0 {
-        gcall(c, MEM_COPY, [RPC_BUFFER, src, size])?;
+        crate::snd_memory::call_mem_copy(c, RPC_BUFFER, src, size)?;
     }
     let mut lines = 0;
     while gcall(c, SIF_CHECK_STAT_RPC, [RPC_CLIENT])? != 0 {
@@ -936,6 +918,99 @@ fn a_iop_call_rpc(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SND_ChannelKeyOff called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_channel_key_off(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003c7138;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let handle = x0;
+        let r = channel_key_off(c, handle);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_ISqrt called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_isqrt(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cfb68;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = isqrt(x0 as i32);
+        set_ret(c, v as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SND_NextPrimeDelay called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_next_prime_delay(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003cfb98;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let (duration, rate) = (x0 as i32, x1 as i32);
+        let r = next_prime_delay(c, duration, rate).map(|v| v as u32);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003c_5df0, a_is_initialised, "SND_IsInitialised"),
     (0x003c_5e08, a_shutdown_and_clear, "SND_ShutdownAndClear"),

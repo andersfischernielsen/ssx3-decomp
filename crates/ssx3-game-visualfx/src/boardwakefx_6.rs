@@ -21,7 +21,7 @@
 //! incidental live `v0`. Kernel services: none.
 
 use crate::abi::{arg, ret};
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Unwound, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -35,8 +35,6 @@ type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
-
-const ANIM_GET_LAYER_ANIM_ID: u32 = 0x0031_2aa0;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
@@ -369,7 +367,7 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
             let rider = vbase(c, this.wrapping_add(SELF_RIDER));
             let (press_mode, anim) = read_rider(c, rider, |r| (r.press_mode, r.rider_anim));
             let dir = if press_mode != 0 {
-                let s = gcall(c, ANIM_GET_LAYER_ANIM_ID, [anim, 2])?;
+                let s = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim, 2)?;
                 let d = (s as i32).wrapping_sub(23);
                 let in_range = (d as i64 as u64) < 6;
                 if in_range || s == 37 || s == 38 {

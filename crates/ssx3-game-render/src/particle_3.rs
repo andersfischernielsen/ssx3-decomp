@@ -29,7 +29,7 @@
 //! incidental `v0` of the void paths. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -42,7 +42,6 @@ type Mat4 = [V4; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const TEX_MAN_UNLOCK_VRAM: u32 = 0x0036_7b60;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const GRAPHICS_MAN_CTOR: u32 = 0x0039_5288;
@@ -310,7 +309,7 @@ pub fn boader_shadow_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
         let gp = c.g[GP][0] as u32;
         let mgr = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
         let tex_man = c.lw(mgr.wrapping_add(GM_TEX_MAN));
-        let _ = gcall(c, TEX_MAN_UNLOCK_VRAM, [tex_man as u32, handle as u32])?;
+        let _ = crate::ps2graphicsman::call_tex_man_unlock_vram(c, tex_man as u32, handle as u32)?;
         let mgr = c.lw(gp.wrapping_add(GP_GRAPHICS_MAN)) as u32;
         let handle = c.lw(at.wrapping_add(SHADOW_TEXTURE));
         let vt = c.lw(mgr.wrapping_add(GM_VPTR)) as u32;

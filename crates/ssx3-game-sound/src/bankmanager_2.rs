@@ -66,50 +66,20 @@ const BENEWRACEINT_GET_TRACK_INFO: u32 = 0x0014_4bc0;
 const SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP5: u32 = 0x002a_3fd8;
 /// `SSXAudioSystem_IsTrackIdGroup4(this, id)` (`0x2a4030`).
 const SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP4: u32 = 0x002a_4030;
-/// `SSXAudioSystem_GetChannelGainPtr(this, channel, index)` (`0x287968`).
-const SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-/// `MusicPlayer_SetSongTag(player, tag)` (`0x2b49c0`).
-const MUSIC_PLAYER_SET_SONG_TAG: u32 = 0x002b_49c0;
-/// `SSXAudioSystem_IsGameMusicEnabled(this)` (`0x28d960`).
-const SSX_AUDIO_SYSTEM_IS_GAME_MUSIC_ENABLED: u32 = 0x0028_d960;
-/// `SSXAudioSystem_GetBELibrary()` (`0x28b1e8`).
-const SSX_AUDIO_SYSTEM_GET_BE_LIBRARY: u32 = 0x0028_b1e8;
 /// `SSXAudioSystem_TrackToCategory(this, track)` (`0x2a1e20`).
 const SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 /// `SSXAudioSystem_SelectRandomSong(this)` (`0x28d488`).
 const SSX_AUDIO_SYSTEM_SELECT_RANDOM_SONG: u32 = 0x0028_d488;
 /// `SSXAudioSystem_PlayMusic(this, path, mode, arg, arg4)` (`0x28cf98`).
 const SSX_AUDIO_SYSTEM_PLAY_MUSIC: u32 = 0x0028_cf98;
-/// `MusicPlayer_PathCmdA(player, n)` (`0x2b3c28`).
-const MUSIC_PLAYER_PATH_CMD_A: u32 = 0x002b_3c28;
 /// `SSXAudioSystem_FindRider(this, index)` (`0x285d98`).
 const SSX_AUDIO_SYSTEM_FIND_RIDER: u32 = 0x0028_5d98;
 /// `Rider_GetMotionState(rider)` (`0x11fe98`).
 const RIDER_GET_MOTION_STATE: u32 = 0x0011_fe98;
 /// `MusicPlayer_GetDuckToLoops(player)` (`0x2b4878`).
 const MUSIC_PLAYER_GET_DUCK_TO_LOOPS: u32 = 0x002b_4878;
-/// `SSXAudioSystem_IsTrackGroup2Event(this)` (`0x2a4168`).
-const SSX_AUDIO_SYSTEM_IS_TRACK_GROUP2_EVENT: u32 = 0x002a_4168;
-/// `SSXAudioSystem_IsTrackGroup3Event(this)` (`0x2a41d8`).
-const SSX_AUDIO_SYSTEM_IS_TRACK_GROUP3_EVENT: u32 = 0x002a_41d8;
-/// `SSXAudioSystem_GetMusicTrigger(this)` (`0x28d898`).
-const SSX_AUDIO_SYSTEM_GET_MUSIC_TRIGGER: u32 = 0x0028_d898;
 /// `SSXAudioSystem_IsReplayPlaying(this)` (`0x288ae0`).
 const SSX_AUDIO_SYSTEM_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-/// `MusicPlayer_SetVolumePercent(player, percent)` (`0x2b3d10`).
-const MUSIC_PLAYER_SET_VOLUME_PERCENT: u32 = 0x002b_3d10;
-/// `MusicPlayer_SetSongVolume(player, volume)` (`0x2b3c98`).
-const MUSIC_PLAYER_SET_SONG_VOLUME: u32 = 0x002b_3c98;
-/// `SSXAudioSystem_StartAmbienceLoop(this)` (`0x2910e0`).
-const SSX_AUDIO_SYSTEM_START_AMBIENCE_LOOP: u32 = 0x0029_10e0;
-/// `MusicPlayer_AttachLoopBank(player)` (`0x2b4620`).
-const MUSIC_PLAYER_ATTACH_LOOP_BANK: u32 = 0x002b_4620;
-/// `SSXAudioSystem_StopAmbienceLoop(this)` (`0x2913d8`).
-const SSX_AUDIO_SYSTEM_STOP_AMBIENCE_LOOP: u32 = 0x0029_13d8;
-/// `MusicPlayer_AreLoopsActive(player)` (`0x2b46e8`).
-const MUSIC_PLAYER_ARE_LOOPS_ACTIVE: u32 = 0x002b_46e8;
-/// `MusicPlayer_ClearLoopsActive(player)` (`0x2b4708`, this file).
-const MUSIC_PLAYER_CLEAR_LOOPS_ACTIVE: u32 = 0x002b_4708;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -248,10 +218,10 @@ pub fn ssx_audio_system_play_char_select_music(c: &mut Cpu, this: u32) -> R<()> 
     let delta = lh32(c, mixer.wrapping_add(0x10));
     let target_this = player.wrapping_add(delta);
     let table = 0x004a_3598u32;
-    let gain = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [this, 1, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, this, 1, 0)?;
     let gain_fn = rd32(c, mixer.wrapping_add(0x14));
     gcall(c, gain_fn, [target_this, table, 0xc, gain, 1])?;
-    gcall(c, MUSIC_PLAYER_SET_SONG_TAG, [player, 0x12d])?;
+    crate::bankmonitor_3::call_music_player_set_song_tag(c, player, 0x12d)?;
     let mixer = rd32(c, this.wrapping_add(MIXER));
     let volume = read_audio(c, this, |a| a.front_end_music_mode) as u32;
     vcall(c, mixer, 0x20, player, &[volume])?;
@@ -268,10 +238,10 @@ fn peak_bank_gain(c: &mut Cpu, this: u32, kind: u32) -> R<()> {
     let delta = lh32(c, mixer.wrapping_add(0x10));
     let target_this = player.wrapping_add(delta);
     let table = 0x004a_3630u32.wrapping_add(8u32.wrapping_mul(kind - 1));
-    let gain = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [this, 1, 0])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, this, 1, 0)?;
     let gain_fn = rd32(c, mixer.wrapping_add(0x14));
     gcall(c, gain_fn, [target_this, table, 0xc, gain, 0])?;
-    gcall(c, MUSIC_PLAYER_SET_SONG_TAG, [player, kind])?;
+    crate::bankmonitor_3::call_music_player_set_song_tag(c, player, kind)?;
     Ok(())
 }
 
@@ -281,7 +251,7 @@ fn peak_bank_curve(c: &mut Cpu, this: u32) -> R<()> {
     let player = this.wrapping_add(PLAYER);
     let mixer = rd32(c, this.wrapping_add(MIXER));
     vcall(c, mixer, 0x20, player, &[0xc])?;
-    gcall(c, MUSIC_PLAYER_PATH_CMD_A, [player, 0x7f])?;
+    crate::bankmonitor_4::call_music_player_path_cmd_a(c, player, 0x7f)?;
     Ok(())
 }
 
@@ -298,13 +268,13 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
     let state = read_audio(c, this, |a| a.music_request) as u32;
     match state {
         0 => {
-            if gcall(c, SSX_AUDIO_SYSTEM_IS_GAME_MUSIC_ENABLED, [this])? == 0 {
+            if crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, this)? == 0 {
                 with_audio(c, this, |a| a.music_request_pending = 0);
                 return Ok(());
             }
             let pending = read_audio(c, this, |a| a.transport_track) as u32;
             let category = if pending == NO_TRACK {
-                let lib = gcall(c, SSX_AUDIO_SYSTEM_GET_BE_LIBRARY, [])?;
+                let lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
                 let interface = gcall(c, BELIBRARY_GET_INTERFACE, [lib, 0])?;
                 let track = gcall(c, BENEWRACEINT_GET_TRACK_INFO, [interface])?;
                 let id = rd32(c, track);
@@ -324,7 +294,7 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
             Ok(())
         }
         2 => {
-            if gcall(c, SSX_AUDIO_SYSTEM_IS_GAME_MUSIC_ENABLED, [this])? == 0 {
+            if crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, this)? == 0 {
                 with_audio(c, this, |a| a.music_request_pending = 0);
                 return Ok(());
             }
@@ -360,7 +330,7 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
             Ok(())
         }
         _ => {
-            if gcall(c, SSX_AUDIO_SYSTEM_IS_GAME_MUSIC_ENABLED, [this])? == 0 {
+            if crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, this)? == 0 {
                 with_audio(c, this, |a| a.music_request_pending = 0);
                 return Ok(());
             }
@@ -392,19 +362,19 @@ fn music_monitor_event(c: &mut Cpu, sys: u32, monitor: u32, event: u32) -> R<()>
 fn music_landed(c: &mut Cpu, sys: u32, was_in_air: u32) -> R<()> {
     let monitor = sys.wrapping_add(PLAYER);
     if was_in_air == 1 {
-        gcall(c, SSX_AUDIO_SYSTEM_STOP_AMBIENCE_LOOP, [sys])?;
-        if gcall(c, MUSIC_PLAYER_ARE_LOOPS_ACTIVE, [monitor])? != 0 {
-            if gcall(c, SSX_AUDIO_SYSTEM_IS_GAME_MUSIC_ENABLED, [sys])? != 0 {
+        crate::soundsys::call_ssx_audio_system_stop_ambience_loop(c, sys)?;
+        if crate::bankmonitor_3::call_music_player_are_loops_active(c, monitor)? != 0 {
+            if crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, sys)? != 0 {
                 music_monitor_event(c, sys, monitor, 8)?;
             }
-            gcall(c, MUSIC_PLAYER_CLEAR_LOOPS_ACTIVE, [monitor])?;
+            call_music_player_clear_loops_active(c, monitor)?;
         }
     }
-    gcall(c, MUSIC_PLAYER_SET_SONG_VOLUME, [monitor, 0x7f])?;
+    crate::bankmonitor_2::call_music_player_set_song_volume(c, monitor, 0x7f)?;
     let gain = audio_f(c, sys, |a| a.overlay_level);
     let pct = gain * FpuF32(0x42c8_0000);
     let level = sext8(pct.to_i32() as u32);
-    gcall(c, MUSIC_PLAYER_SET_VOLUME_PERCENT, [monitor, level])?;
+    crate::bankmonitor_4::call_music_player_set_volume_percent(c, monitor, level)?;
     Ok(())
 }
 
@@ -445,7 +415,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
     }
 
     // Channel gain, the speed threshold and whether the monitor may be driven (play).
-    let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 1, 0])?;
+    let gain_ptr = crate::audio_update::call_get_channel_gain_ptr(c, sys, 1, 0)?;
     let threshold = rdf(c, GP_THRESHOLD);
     let gain = channel_gain(c, gain_ptr);
     let in_air = rd32(c, GP_IN_AIR);
@@ -461,9 +431,9 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
             [sys.wrapping_add(PLAYER)],
         )?;
         if duck == 1
-            && gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP2_EVENT, [sys])? == 0
-            && gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_GROUP3_EVENT, [sys])? == 0
-            && gcall(c, SSX_AUDIO_SYSTEM_GET_MUSIC_TRIGGER, [sys])? == 0
+            && crate::soundsys_4::call_ssx_audio_system_is_track_group2_event(c, sys)? == 0
+            && crate::soundsys_4::call_ssx_audio_system_is_track_group3_event(c, sys)? == 0
+            && crate::bankmanager_5::call_ssxaudio_get_music_trigger(c, sys)? == 0
         {
             play = true;
         }
@@ -525,7 +495,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
             let v = t.min(vmax).max(vmin);
             let music_vol = sext8(v.to_i32() as u32);
             if play {
-                let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 1, 0])?;
+                let gain_ptr = crate::audio_update::call_get_channel_gain_ptr(c, sys, 1, 0)?;
                 let gain = channel_gain(c, gain_ptr);
                 let n = 0x7fu32.wrapping_sub(music_vol.wrapping_sub(0x14));
                 let scaled_gain = gain * inv;
@@ -533,7 +503,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
                 let pct = g * FpuF32(0x42c8_0000);
                 set_audio_f(c, sys, g, |a| &mut a.overlay_level);
                 let level = sext8(pct.to_i32() as u32);
-                gcall(c, MUSIC_PLAYER_SET_VOLUME_PERCENT, [monitor, level])?;
+                crate::bankmonitor_4::call_music_player_set_volume_percent(c, monitor, level)?;
             }
             let d = (vmax - floor) * ratio;
             let v = (vmax - d).min(vmax).max(floor);
@@ -542,25 +512,25 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
             let amb = FpuF32::from_i32(n as i32) * inv;
             set_audio_f(c, sys, amb, |a| &mut a.wind_volume);
             if play {
-                gcall(c, MUSIC_PLAYER_SET_SONG_VOLUME, [monitor, amb_vol])?;
+                crate::bankmonitor_2::call_music_player_set_song_volume(c, monitor, amb_vol)?;
             }
         } else {
             let amb = (vmax - floor) * inv;
             set_audio_f(c, sys, amb, |a| &mut a.wind_volume);
             if play {
                 let amb_vol = sext8(floor.to_i32() as u32);
-                gcall(c, MUSIC_PLAYER_SET_SONG_VOLUME, [monitor, amb_vol])?;
-                let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 1, 0])?;
+                crate::bankmonitor_2::call_music_player_set_song_volume(c, monitor, amb_vol)?;
+                let gain_ptr = crate::audio_update::call_get_channel_gain_ptr(c, sys, 1, 0)?;
                 let gain = channel_gain(c, gain_ptr);
                 set_audio_f(c, sys, gain, |a| &mut a.overlay_level);
                 let pct = gain * FpuF32(0x42c8_0000);
                 let level = sext8(pct.to_i32() as u32);
-                gcall(c, MUSIC_PLAYER_SET_VOLUME_PERCENT, [monitor, level])?;
+                crate::bankmonitor_4::call_music_player_set_volume_percent(c, monitor, level)?;
             }
         }
 
         // Ambience gain times the master ambience channel.
-        let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 5, 0])?;
+        let gain_ptr = crate::audio_update::call_get_channel_gain_ptr(c, sys, 5, 0)?;
         let master = channel_gain(c, gain_ptr);
         let amb_old = audio_f(c, sys, |a| a.wind_volume);
         let was_in_air = rd32(c, GP_WAS_IN_AIR);
@@ -570,15 +540,15 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
             return Ok(());
         }
         // Take-off: start the ambience loop, fire monitor event 7 when the monitor is driven.
-        gcall(c, SSX_AUDIO_SYSTEM_START_AMBIENCE_LOOP, [sys])?;
+        crate::soundsys_13::call_ssx_audio_system_start_ambience_loop(c, sys)?;
         let monitor = sys.wrapping_add(PLAYER);
         if !play {
             return Ok(());
         }
-        if gcall(c, MUSIC_PLAYER_ATTACH_LOOP_BANK, [monitor])? == 0 {
+        if crate::bankmonitor_15::call_music_player_attach_loop_bank(c, monitor)? == 0 {
             return Ok(());
         }
-        if gcall(c, SSX_AUDIO_SYSTEM_IS_GAME_MUSIC_ENABLED, [sys])? == 0 {
+        if crate::bankmanager::call_ssx_audio_system_is_game_music_enabled(c, sys)? == 0 {
             return Ok(());
         }
         music_monitor_event(c, sys, monitor, 7)?;
@@ -693,6 +663,37 @@ track_id_adapter!(
 );
 
 /// The replacements of this unit: (address, adapter, name).
+/// MusicPlayer_ClearLoopsActive called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_music_player_clear_loops_active(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002b4708;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        music_player_clear_loops_active(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0028_fc58,

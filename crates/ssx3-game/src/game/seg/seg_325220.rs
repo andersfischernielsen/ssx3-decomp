@@ -15,7 +15,19 @@
 //! tests' call logs match the old bodies'). Not reproduced on purpose: cycle charges, the guest
 //! stack frames and saved registers, the semaphore parameter block on the stack.
 
-use crate::call::{Unwound, gcall};
+/// `sceSifRpc_GetPacket(state)`: a free packet of the RPC state, or 0.
+#[cfg(test)]
+pub(crate) const RPC_GET_PACKET: u32 = 0x0042_65d0;
+/// `sceSifRpc_FreePacket(packet)`.
+#[cfg(test)]
+pub(crate) const RPC_FREE_PACKET: u32 = 0x0042_6678;
+/// `sceSifSendCmd(cid, packet, psize, src, dest, size)`: 0 when the send failed.
+#[cfg(test)]
+pub(crate) const SEND_CMD: u32 = 0x0042_61b0;
+/// `sceSifWriteBackDCache(addr, size)`.
+#[cfg(test)]
+pub(crate) const WRITE_BACK_DCACHE: u32 = 0x0042_6358;
+use crate::call::Unwound;
 use crate::game::lib::sifrpc::{
     C_BUFF, C_COMMAND, C_END_FUNC, C_END_PARAM, C_PACKET, C_SEMA, C_SERIAL, C_SERVE, NO_SEMA,
 };
@@ -44,15 +56,6 @@ pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[
 ];
 
 // --- Guest functions still register-level (called through `gcall`). ---------------------------
-
-/// `sceSifRpc_GetPacket(state)`: a free packet of the RPC state, or 0.
-pub(crate) const RPC_GET_PACKET: u32 = 0x0042_65d0;
-/// `sceSifRpc_FreePacket(packet)`.
-pub(crate) const RPC_FREE_PACKET: u32 = 0x0042_6678;
-/// `sceSifSendCmd(cid, packet, psize, src, dest, size)`: 0 when the send failed.
-pub(crate) const SEND_CMD: u32 = 0x0042_61b0;
-/// `sceSifWriteBackDCache(addr, size)`.
-pub(crate) const WRITE_BACK_DCACHE: u32 = 0x0042_6358;
 
 // --- Guest data and named offsets. -------------------------------------------------------------
 
@@ -117,7 +120,7 @@ fn reply_arrived(c: &mut Cpu, client: u32, pc: u32, what: &str) {
 pub fn bind_rpc_packets(c: &mut Cpu, client: u32, server: u32, mode: u32) -> R<i32> {
     wr32(c, client.wrapping_add(C_COMMAND), 0);
     wr32(c, client.wrapping_add(C_SERVE), 0);
-    let pkt = gcall(c, RPC_GET_PACKET, [SIF_RPC_STATE])?;
+    let pkt = ssx3_game_seg::seg_325220::call_sce_sif_rpc_get_packet(c, SIF_RPC_STATE)?;
     if pkt == 0 {
         return Ok(-1);
     }
@@ -128,8 +131,10 @@ pub fn bind_rpc_packets(c: &mut Cpu, client: u32, server: u32, mode: u32) -> R<i
     wr32(c, pkt.wrapping_add(P_SELF), pkt);
     wr32(c, pkt.wrapping_add(P_CLIENT), client);
     wr32(c, client.wrapping_add(C_SEMA), NO_SEMA);
-    if gcall(c, SEND_CMD, [CMD_BIND, pkt, PACKET_SIZE, 0, 0, 0])? == 0 {
-        gcall(c, RPC_FREE_PACKET, [pkt])?;
+    if ssx3_game_seg::seg_325220::call_sce_sif_send_cmd(c, CMD_BIND, pkt, PACKET_SIZE, 0, 0, 0)?
+        == 0
+    {
+        ssx3_game_seg::seg_325220::call_sce_sif_rpc_free_packet(c, pkt)?;
         return Ok(-2);
     }
     if mode & MODE_NOWAIT == 0 {
@@ -165,7 +170,7 @@ pub fn call_rpc_packets(
     end_function: u32,
     end_param: u32,
 ) -> R<i32> {
-    let pkt = gcall(c, RPC_GET_PACKET, [SIF_RPC_STATE])?;
+    let pkt = ssx3_game_seg::seg_325220::call_sce_sif_rpc_get_packet(c, SIF_RPC_STATE)?;
     if pkt == 0 {
         return Ok(-1);
     }
@@ -189,13 +194,13 @@ pub fn call_rpc_packets(
             } else {
                 ssize
             };
-            gcall(c, WRITE_BACK_DCACHE, [send, size])?;
+            ssx3_game_seg::seg_325220::call_sce_sif_write_back_d_cache(c, send, size)?;
         } else {
             if ssize as i32 > 0 {
-                gcall(c, WRITE_BACK_DCACHE, [send, ssize])?;
+                ssx3_game_seg::seg_325220::call_sce_sif_write_back_d_cache(c, send, ssize)?;
             }
             if rsize as i32 > 0 {
-                gcall(c, WRITE_BACK_DCACHE, [recv, rsize])?;
+                ssx3_game_seg::seg_325220::call_sce_sif_write_back_d_cache(c, recv, rsize)?;
             }
         }
     }
@@ -207,8 +212,17 @@ pub fn call_rpc_packets(
     );
     wr32(c, client.wrapping_add(C_SEMA), NO_SEMA);
     let dest = rd32(c, client.wrapping_add(C_BUFF));
-    if gcall(c, SEND_CMD, [CMD_CALL, pkt, PACKET_SIZE, send, dest, ssize])? == 0 {
-        gcall(c, RPC_FREE_PACKET, [pkt])?;
+    if ssx3_game_seg::seg_325220::call_sce_sif_send_cmd(
+        c,
+        CMD_CALL,
+        pkt,
+        PACKET_SIZE,
+        send,
+        dest,
+        ssize,
+    )? == 0
+    {
+        ssx3_game_seg::seg_325220::call_sce_sif_rpc_free_packet(c, pkt)?;
         return Ok(-2);
     }
     if wait {

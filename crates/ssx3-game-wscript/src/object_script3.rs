@@ -17,8 +17,11 @@
 //! words of `a1`), the `v0` the void run leaves, and the lowered `sp` of a callee that unwound.
 //! A callee that unwound leaves the running object set.
 
+/// `Handle World_GetObjectScriptFunc(ScriptCache* cache, WorldObj* object, int class)`.
+#[cfg(test)]
+const GET_OBJECT_SCRIPT_FUNC: u32 = 0x003a_6b78;
 use crate::abi::arg;
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use crate::object_script::run_obj_script;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -26,9 +29,6 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
-
-/// `Handle World_GetObjectScriptFunc(ScriptCache* cache, WorldObj* object, int class)`.
-const GET_OBJECT_SCRIPT_FUNC: u32 = 0x003a_6b78;
 
 const SCRIPT_CLASS: u32 = 3;
 const NO_SCRIPT: u64 = u64::MAX;
@@ -38,7 +38,7 @@ const NO_SCRIPT: u64 = u64::MAX;
 /// all-ones register.
 pub fn wscript_man_has_obj_script3(c: &mut Cpu, man: u32, object: u32) -> R<bool> {
     let world = read_wscript_man(c, man, |m| m.world);
-    gcall(c, GET_OBJECT_SCRIPT_FUNC, [world, object, SCRIPT_CLASS])?;
+    crate::object_script::call_world_get_object_script_func(c, world, object, SCRIPT_CLASS)?;
     Ok(c.g[V0][0] != NO_SCRIPT)
 }
 

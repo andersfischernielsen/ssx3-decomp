@@ -18,6 +18,12 @@
 //! garbage the old bodies left (`f0`.., `at`, `v1`..). The old bodies compared argument registers
 //! as 64-bit values; the typed ones take 32-bit arguments (the callers sign-extend them).
 
+/// `SND_GetConfig(SndOptions* out)`.
+#[cfg(test)]
+const GET_CONFIG: u32 = 0x003b_4dd8;
+/// `SND_SetConfig(const SndOptions* cfg)`.
+#[cfg(test)]
+const SET_CONFIG: u32 = 0x003b_4fc0;
 use crate::abi::{arg, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -30,10 +36,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ---------------------------------------------------
 
-/// `SND_GetConfig(SndOptions* out)`.
-const GET_CONFIG: u32 = 0x003b_4dd8;
-/// `SND_SetConfig(const SndOptions* cfg)`.
-const SET_CONFIG: u32 = 0x003b_4fc0;
 /// `SND_Init(void* heap, int size, void* this)`.
 const SND_INIT: u32 = 0x003b_5158;
 /// `SND_IsOutputModeSupported(int mode, int* out)`.
@@ -115,7 +117,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// A copy of the options record in lent guest memory: `SND_GetConfig(&copy)`, then `f`.
 fn with_config<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     lend(c, OPTIONS_BYTES, |c, rec| {
-        gcall(c, GET_CONFIG, [rec])?;
+        crate::snd::call_get_config(c, rec)?;
         f(c, rec)
     })
 }
@@ -124,7 +126,7 @@ fn with_config<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
 fn modify_config(c: &mut Cpu, change: impl FnOnce(&mut Cpu, u32)) -> R<u32> {
     with_config(c, |c, rec| {
         change(c, rec);
-        gcall(c, SET_CONFIG, [rec])?;
+        crate::snd::call_set_config(c, rec)?;
         Ok(0)
     })
 }
@@ -250,7 +252,7 @@ pub fn set_output_mode(c: &mut Cpu, mode: u32) -> R<u32> {
 /// first argument (`this`) is used.
 pub fn init_with_output_mode(c: &mut Cpu, this: u32) -> R<u32> {
     lend(c, OPTIONS_BYTES, |c, rec| {
-        gcall(c, GET_CONFIG, [rec])?;
+        crate::snd::call_get_config(c, rec)?;
         let mode = rd32(c, OUTPUT_MODE);
         let dolby = mode == 8;
         let mut list = [0u32; 8];
@@ -294,7 +296,7 @@ pub fn init_with_output_mode(c: &mut Cpu, this: u32) -> R<u32> {
         if ee != iop && (ee != 0x8ca0 || iop != 0x5dc0) {
             wr16(c, rec + O_IOP_RATE, ee);
         }
-        gcall(c, SET_CONFIG, [rec])?;
+        crate::snd::call_set_config(c, rec)?;
         let heap = rd32(c, HEAP_PTR);
         let size = rd32(c, HEAP_SIZE);
         gcall(c, SND_INIT, [heap, size, this])?;
@@ -317,7 +319,7 @@ pub fn set_sample_rate(c: &mut Cpu, mode: u32, rate: u32) -> R<u32> {
             1 => wr16(c, rec + O_IOP_RATE, rate),
             _ => return Ok(E_PARAM),
         }
-        gcall(c, SET_CONFIG, [rec])?;
+        crate::snd::call_set_config(c, rec)?;
         Ok(0)
     })
 }
@@ -362,7 +364,7 @@ pub fn set_config_core_param(c: &mut Cpu, index: u32, value: u32) -> R<u32> {
             return Ok(E_PARAM);
         }
         wr8(c, rec + O_CORE_PARAM + index, value);
-        gcall(c, SET_CONFIG, [rec])?;
+        crate::snd::call_set_config(c, rec)?;
         Ok(0)
     })
 }
@@ -391,7 +393,7 @@ pub fn set_config_percent_pair(c: &mut Cpu, index: u32, percent: FpuF32) -> R<u3
             return Ok(E_PARAM);
         }
         wr8(c, rec + O_PERCENT_PAIR + index, percent_to_int(percent));
-        gcall(c, SET_CONFIG, [rec])?;
+        crate::snd::call_set_config(c, rec)?;
         Ok(0)
     })
 }

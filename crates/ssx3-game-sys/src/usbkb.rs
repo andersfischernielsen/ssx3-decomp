@@ -72,8 +72,6 @@ const SIF_BIND_RPC: u32 = 0x0042_6b48;
 const SIF_CALL_RPC: u32 = 0x0042_6d18;
 const SIF_CHECK_STAT_RPC: u32 = 0x0042_6f08;
 const SYNC_RESULT: u32 = 0x0040_c8c0;
-const GET_INFO: u32 = 0x0040_c2e8;
-const SYNC: u32 = 0x0040_c810;
 const PRINTF: u32 = 0x0042_5c60;
 const DINTR: u32 = 0x0042_c078;
 const EINTR: u32 = 0x0042_c0c0;
@@ -192,10 +190,10 @@ fn init_body(c: &mut Cpu, buf: u32, count_out: u32) -> R<i32> {
     }
     wr(c, SEMA, UP);
     let count = {
-        if gcall(c, GET_INFO, [buf])? != 0 {
+        if call_get_info(c, buf)? != 0 {
             0
         } else {
-            gcall(c, SYNC, [0, buf + 0xb0])?;
+            call_sync(c, 0, buf + 0xb0)?;
             if rd(c, buf + 0xb0) != 0 {
                 0
             } else {
@@ -453,12 +451,7 @@ const KEYPAD_ROW: u32 = 0x54;
 const CNV_TABLES: [u32; 3] = [0x0049_83c8, 0x0049_87c8, 0x0049_8bc8];
 const MSG_BAD_ARRANGEMENT: u32 = 0x0049_83b0;
 
-const CNV_RAW_CODE: u32 = 0x0040_d268;
-const CNV_KEYPAD_CODE: u32 = 0x0040_d3c0;
 const CONVERT_KEY_CODES: u32 = 0x0040_d118;
-const KEY_BUF_PUSH: u32 = 0x0040_d040;
-const KEY_BUF_POP: u32 = 0x0040_d0b0;
-const RESET_KEY_BUF: u32 = 0x0040_d010;
 
 fn rd16(c: &mut Cpu, a: u32) -> u32 {
     c.bus.read16(a) as u32
@@ -666,7 +659,7 @@ pub fn sce_usb_kb_cnv_raw_code(c: &mut Cpu, arr: i32, mods: u32, leds: u32, raw:
     }
     let mut cc = rd16(c, table.wrapping_add(ch << 1));
     if cc == 0x4000 {
-        cc = gcall(c, CNV_KEYPAD_CODE, [leds & 0xff, ch & 0xff])?;
+        cc = call_cnv_keypad_code(c, leds & 0xff, ch & 0xff)?;
     }
     if cc == 0x8000 {
         cc = ch | 0x8000;
@@ -708,7 +701,7 @@ pub fn libusbkb_convert_key_codes(
             let v = if ty == 0 {
                 code
             } else {
-                gcall(c, CNV_RAW_CODE, [arr, mods & 0xff, leds & 0xff, code])? & 0xffff
+                call_cnv_raw_code(c, arr, mods & 0xff, leds & 0xff, code)? & 0xffff
             };
             wr16(c, dst.wrapping_add(at), v);
             i += 1;
@@ -801,30 +794,30 @@ fn read_callback_body(c: &mut Cpu, cur: u32) -> R<i32> {
     match int(c, p + P_STATE) {
         1 if int(c, p + P_COUNT) >= int(c, p + P_DELAY) => {
             wr(c, p + P_COUNT, 0);
-            gcall(c, RESET_KEY_BUF, [kb])?;
+            call_reset_key_buf(c, kb)?;
             if int(c, p + P_DELAY) >= 2 {
-                gcall(c, KEY_BUF_PUSH, [kb, 0])?;
+                call_key_buf_push(c, kb, 0)?;
             }
             let last = rep_last(c);
-            gcall(c, KEY_BUF_PUSH, [kb, last])?;
+            call_key_buf_push(c, kb, last)?;
             if int(c, p + P_RATE) >= 2 {
-                gcall(c, KEY_BUF_PUSH, [kb, 0])?;
+                call_key_buf_push(c, kb, 0)?;
             }
             wr(c, p + P_STATE, 2);
         }
         2 if int(c, p + P_COUNT) >= int(c, p + P_RATE) => {
             wr(c, p + P_COUNT, 0);
             let last = rep_last(c);
-            gcall(c, KEY_BUF_PUSH, [kb, last])?;
+            call_key_buf_push(c, kb, last)?;
             if int(c, p + P_RATE) >= 2 {
-                gcall(c, KEY_BUF_PUSH, [kb, 0])?;
+                call_key_buf_push(c, kb, 0)?;
             }
         }
         _ => {}
     }
 
     if count == 0 {
-        if gcall(c, KEY_BUF_POP, [kb, key])? == 0 {
+        if call_key_buf_pop(c, kb, key)? == 0 {
             let k = rd16(c, key);
             wr(c, out + D_N, 1);
             wr16(c, out_keys, k);
@@ -856,7 +849,7 @@ fn read_callback_body(c: &mut Cpu, cur: u32) -> R<i32> {
         }
     }
     wr(c, cur + D_N, j);
-    gcall(c, RESET_KEY_BUF, [kb])?;
+    call_reset_key_buf(c, kb)?;
     let first = rd16(c, cur + D_KEYS);
     if first == 0 || mods != rd(c, PREV + D_MOD) {
         wr16(c, out_keys, 0);
@@ -1099,6 +1092,226 @@ fn a_on_vblank(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, register adapter, name).
+/// sceUsbKbGetInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_get_info(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040c2e8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sce_usb_kb_get_info(c, x0);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// sceUsbKbSync called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sync(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040c810;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sce_usb_kb_sync(c, x0, x1);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libusbkb_ResetKeyBuf called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_reset_key_buf(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040d010;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        libusbkb_reset_key_buf(c, x0);
+        leaf(c, 0);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libusbkb_KeyBufPush called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_key_buf_push(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040d040;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = libusbkb_key_buf_push(c, x0, x1);
+        leaf(c, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libusbkb_KeyBufPop called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_key_buf_pop(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040d0b0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = libusbkb_key_buf_pop(c, x0, x1);
+        leaf(c, v);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// sceUsbKbCnvRawCode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cnv_raw_code(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040d268;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sce_usb_kb_cnv_raw_code(c, x0 as i32, x1, x2, x3).map(|v| v as i32);
+        finish(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// libusbkb_CnvKeypadCode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cnv_keypad_code(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0040d3c0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = libusbkb_cnv_keypad_code(c, x0, x1);
+        leaf(c, v as i32);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0040_c028, a_init, "sceUsbKbInit"),
     (0x0040_c220, a_end, "sceUsbKbEnd"),

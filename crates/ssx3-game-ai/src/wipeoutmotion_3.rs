@@ -213,10 +213,11 @@ fn ground_step(c: &mut Cpu, state: u32) -> R<()> {
         let mut stick = read_rider(c, rider, |r| r.use_root_pose_override) != 0;
         if !stick {
             let anim = read_rider(c, rider, |r| r.rider_anim);
-            stick = gcall(c, GET_LAYER_ANIM, [anim, 2])? == 0x1d;
+            stick = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)? == 0x1d;
             if !stick {
                 let anim = read_rider(c, rider, |r| r.rider_anim);
-                stick = gcall(c, GET_LAYER_ANIM, [anim, 2])? == 0x19;
+                stick =
+                    ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)? == 0x19;
             }
         }
         if stick {
@@ -281,7 +282,7 @@ fn ground_step(c: &mut Cpu, state: u32) -> R<()> {
     // The ground ray, into a lent hit record.
     lend(c, HIT_SIZE, |c, hit| {
         c.lend_at(&[state], |c| {
-            gcall(c, CAST_GROUND_RAY, [state, hit, rider + R_GROUND_NORMAL])
+            crate::wipeoutmotion::call_cast_ground_ray(c, state, hit, rider + R_GROUND_NORMAL)
         })?;
         let depth = FpuF32(c.f[0]);
         if zero.le(depth) {

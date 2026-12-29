@@ -34,8 +34,6 @@ const NO_ARGS: [u32; 0] = [];
 
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
-const SNDI_SPU_MEM_SET_BASE: u32 = 0x003c_4e50;
-const SNDI_SPU_MEM_GET_FREE: u32 = 0x003c_4ec8;
 /// `sceSifFreeSysMemory(address)`.
 const SIF_FREE_SYS_MEMORY: u32 = 0x0042_ad08;
 
@@ -211,7 +209,7 @@ pub fn spu_mem_clamp_value(c: &mut Cpu, addr: u32, size: u32) -> (u32, u32) {
 /// lock.
 pub fn spu_mem_set_base(c: &mut Cpu, start: u32, end: u32) -> R<u32> {
     gcall(c, SND_LOCK, NO_ARGS)?;
-    let r = gcall(c, SNDI_SPU_MEM_SET_BASE, [start, end])?;
+    let r = crate::snd::call_spu_mem_set_base(c, start, end)?;
     gcall(c, SND_UNLOCK, NO_ARGS)?;
     Ok(r)
 }
@@ -219,7 +217,7 @@ pub fn spu_mem_set_base(c: &mut Cpu, start: u32, end: u32) -> R<u32> {
 /// `int SND_SpuMemGetFree(int* largest)` (0x3b5b68): `SNDI_SpuMemGetFree` under the sound lock.
 pub fn spu_mem_get_free(c: &mut Cpu, largest: u32) -> R<u32> {
     gcall(c, SND_LOCK, NO_ARGS)?;
-    let r = gcall(c, SNDI_SPU_MEM_GET_FREE, [largest])?;
+    let r = crate::snd_chan::call_spu_mem_get_free(c, largest)?;
     gcall(c, SND_UNLOCK, NO_ARGS)?;
     Ok(r)
 }

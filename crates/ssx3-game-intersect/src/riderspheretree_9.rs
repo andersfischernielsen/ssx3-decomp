@@ -64,8 +64,6 @@ const TRIANGLE_INTERSECT: u32 = 0x0032_b6a8;
 const HITS_TRIANGLE_EDGES: u32 = 0x0033_0250;
 /// `EA_MemFree(ptr)`.
 const MEM_FREE: u32 = 0x0031_7e98;
-/// `RLE_Decode(dest, compressed tree)`: unpacks a tree's bit tree.
-const RLE_DECODE: u32 = 0x0032_b620;
 
 /// The game's `gp`: the `.lit4` constants and the cache globals are read at `gp + off`.
 const GP_BASE: u32 = 0x004a_30f0;
@@ -480,7 +478,7 @@ pub fn sphere_tree_cache_get_masks(c: &mut Cpu, info: u32) -> R<u32> {
     let buffers = rd32(c, buffers_g);
     let cmp_tree = rd32(c, info.wrapping_add(TI_CMP_TREE));
     let dest = rd32(c, buffers.wrapping_add(next << 2));
-    gcall(c, RLE_DECODE, [dest, cmp_tree])?;
+    crate::riderspheretree_7::call_rle_decode(c, dest, cmp_tree)?;
     let next = rd32(c, next_g);
     let ids = rd32(c, ids_g);
     wr32(c, ids.wrapping_add(next << 2), key);
@@ -671,6 +669,38 @@ fn a_coll_sphere_collide_triangle(c: &mut Cpu) {
         arg(c, 7),
     );
     done(c, ra, r.map(u32::from));
+}
+
+/// SphereTreeCache_GetMasks called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_sphere_tree_cache_get_masks(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0032df28;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = sphere_tree_cache_get_masks(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

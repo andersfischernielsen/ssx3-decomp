@@ -34,11 +34,6 @@ const INPUT_BINDING_EVAL_BOOL: u32 = 0x0032_0c48;
 const DEBUG_MENU_START_MULTIPLAYER: u32 = 0x0017_d0a8;
 /// `void* EA_MemAllocNamed(size, name, flags, a3)`.
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `void* cPreFELoadScreen_ctor(buffer)` / `void* cPreGameLoadScreen_ctor(buffer)`.
-const PREFE_LOADSCREEN_CTOR: u32 = 0x0023_2738;
-const PREGAME_LOADSCREEN_CTOR: u32 = 0x0023_2720;
-/// `void App_SetNextState(app, module)`.
-const APP_SET_NEXT_STATE: u32 = 0x0031_6ef8;
 /// `float InputBinding_EvalFloat(input, 0x3d)`.
 const INPUT_BINDING_EVAL_FLOAT: u32 = 0x0032_0bf0;
 /// `void* BELibrary_GetInterface(be, kind)`.
@@ -82,17 +77,12 @@ const DEBUG_MENU_DISPATCH_ITEM_ACTION: u32 = 0x0017_d1b8;
 /// `void* SSXAudioSystem_GetInstance()` and `void SSXAudioSystem_LoadPlaylist(snd, entry)`.
 const SSX_AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_LOAD_PLAYLIST: u32 = 0x0028_9520;
-/// `void ssx_LoadNetGuiElf()` and `void DNASAuth_RunBlocking()`.
-const SSX_LOAD_NET_GUI_ELF: u32 = 0x0025_6088;
 const DNASAUTH_RUN_BLOCKING: u32 = 0x0025_60b0;
 /// `void cCommSystem_Connect(comm, 0)`, `void cCommSystem_Update(comm)` and
 /// `void cCommSystem_Disconnect(comm)`.
 const COMM_CONNECT: u32 = 0x0025_5f50;
 const COMM_UPDATE: u32 = 0x0025_5a20;
 const COMM_DISCONNECT: u32 = 0x0025_5fa0;
-/// `int EATimer_ServiceCallbacks(0)` and `void THREAD_yieldticks(1)`.
-const TIMER_SERVICE_CALLBACKS: u32 = 0x003e_5928;
-const THREAD_YIELD_TICKS: u32 = 0x003e_52b0;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
 
@@ -286,14 +276,14 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
             let app = app_ptr(c, gp);
             wr32(c, app.wrapping_add(APP_F60), 1);
             let alloc = gcall(c, MEM_ALLOC_NAMED, [8, TAG_PREFE_LOADSCREEN, 0x100, 0])?;
-            let module = gcall(c, PREFE_LOADSCREEN_CTOR, [alloc])?;
+            let module = crate::loadscreens_prestart::call_c_pre_fe_load_screen_ctor(c, alloc)?;
             let app = app_ptr(c, gp);
-            gcall(c, APP_SET_NEXT_STATE, [app, module])?;
+            ssx3_game_bx::appman::call_app_set_next_state(c, app, module)?;
         } else {
             let alloc = gcall(c, MEM_ALLOC_NAMED, [8, TAG_PREGAME_LOADSCREEN, 0x100, 0])?;
-            let module = gcall(c, PREGAME_LOADSCREEN_CTOR, [alloc])?;
+            let module = crate::loadscreens_prestart::call_c_pre_game_load_screen_ctor(c, alloc)?;
             let app = app_ptr(c, gp);
-            gcall(c, APP_SET_NEXT_STATE, [app, module])?;
+            ssx3_game_bx::appman::call_app_set_next_state(c, app, module)?;
         }
     }
 
@@ -723,7 +713,7 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
             12 => {
                 if dir == 6 {
                     if rd32(c, this.wrapping_add(LS_F8C44)) == 3 {
-                        gcall(c, SSX_LOAD_NET_GUI_ELF, [])?;
+                        ssx3_game_bx::memblockman::call_ssx_load_net_gui_elf(c)?;
                     }
                     if rd32(c, this.wrapping_add(LS_F8C44)) == 4 {
                         gcall(c, DNASAUTH_RUN_BLOCKING, [])?;
@@ -786,8 +776,8 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                             loop {
                                 let comm = rd32(c, gp.wrapping_sub(GP_COMM));
                                 gcall(c, COMM_UPDATE, [comm])?;
-                                gcall(c, TIMER_SERVICE_CALLBACKS, [0])?;
-                                gcall(c, THREAD_YIELD_TICKS, [1])?;
+                                ssx3_game_sys::ealib::call_adapt_timer_service_callbacks(c, 0)?;
+                                ssx3_game_sys::eafile::call_adapt_yieldticks(c, 1)?;
                                 let comm = rd32(c, gp.wrapping_sub(GP_COMM));
                                 let state = rd32(c, comm.wrapping_add(COMM_STATE));
                                 if state != 3 && state != 4 {

@@ -47,17 +47,14 @@ const TAG_FIELD_SET_TOKEN: u32 = 0x003e_c0f8;
 const BUDDY_API_LOOKUP_PRODUCT: u32 = 0x003e_fe20;
 const BUDDY_API_SEND_PACKET: u32 = 0x003f_00d8;
 const BUDDY_API_DEBUG_PRINTF: u32 = 0x003e_fed0;
+#[cfg(test)]
 const BUDDY_API_DEBUG_PACKET: u32 = 0x003e_ff40;
 const PROTO_ARIES_SEND: u32 = 0x003f_5910;
 const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
-const PROTO_ARIES_CREATE: u32 = 0x003f_5478;
-const PROTO_ARIES_DESTROY: u32 = 0x003f_55b8;
-const BUDDY_API_DISCONNECT: u32 = 0x003f_0b50;
 const BUDDY_API_FLUSH_ROSTER: u32 = 0x003f_0be0;
-const LOBBY_MEM_ALLOC: u32 = 0x0025_91e8;
+#[cfg(test)]
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;
 const MEMSET: u32 = 0x0041_6210;
-const STRCHR: u32 = 0x0041_6404;
 
 // --- Guest data, tables and offsets. -----------------------------------------------------------
 
@@ -629,7 +626,7 @@ pub fn buddy_api_send_packet(c: &mut Cpu, self_: u32, kind: u32, data: u32) -> R
             c.sw(local.wrapping_add(BUDDY_PACKET_DATA), data as u64);
             c.sw(local.wrapping_add(BUDDY_PACKET_CODE), 0);
             c.sw(local.wrapping_add(BUDDY_PACKET_TYPE), 0);
-            gcall(c, BUDDY_API_DEBUG_PACKET, [self_, BUDDY_FMT_SEND, local])
+            call_buddy_api_debug_packet(c, self_, BUDDY_FMT_SEND, local)
         })?;
     }
     Ok(())
@@ -640,11 +637,11 @@ pub fn buddy_api_send_packet(c: &mut Cpu, self_: u32, kind: u32, data: u32) -> R
 /// `void BuddyApi_StripUserName(char* name)` (0x3f0150): cut `name` at its first `@` and then
 /// at its first `/` in place; the second `strchr` result stays in `v0`.
 pub fn buddy_api_strip_user_name(c: &mut Cpu, name: u32) -> R<()> {
-    let at = gcall(c, STRCHR, [name, b'@' as u32])?;
+    let at = ssx3_game_sys::ealib::call_adapt_strchr(c, name, b'@' as u32)?;
     if at != 0 {
         c.sb(at, 0);
     }
-    let slash = gcall(c, STRCHR, [name, b'/' as u32])?;
+    let slash = ssx3_game_sys::ealib::call_adapt_strchr(c, name, b'/' as u32)?;
     if slash != 0 {
         c.sb(slash, 0);
     }
@@ -720,7 +717,7 @@ pub fn buddy_api_set_pending_op(
 /// and clear the `0x50c`-byte object, copy the two strings, create the Aries connection
 /// (`0x8000`-byte buffer), store it and start the op counter at 100; 0 when allocation fails.
 pub fn buddy_api_create(c: &mut Cpu, product: u32, version: u32) -> R<u32> {
-    let obj = gcall(c, LOBBY_MEM_ALLOC, [BUDDY_SIZE])?;
+    let obj = crate::lobbyutil_6::call_lobby_mem_alloc(c, BUDDY_SIZE)?;
     if obj == 0 {
         return Ok(0);
     }
@@ -739,7 +736,7 @@ pub fn buddy_api_create(c: &mut Cpu, product: u32, version: u32) -> R<u32> {
         TAG_FIELD_STRNZCPY,
         [obj.wrapping_add(BUDDY_VERSION), BUDDY_STRING_SIZE, version],
     )?;
-    let aries = gcall(c, PROTO_ARIES_CREATE, [BUDDY_ARIES_BUFFER])?;
+    let aries = crate::buddyapi_5::call_proto_aries_create(c, BUDDY_ARIES_BUFFER)?;
     wr32(c, obj.wrapping_add(BUDDY_ARIES), aries);
     wr32(c, obj.wrapping_add(BUDDY_OP_COUNTER), BUDDY_FIRST_OP);
     Ok(obj)
@@ -757,11 +754,11 @@ pub fn buddy_api_destroy(c: &mut Cpu, self_: u32) -> R<()> {
         gcall(c, release, [lookup])?;
         wr32(c, self_, 0);
     }
-    gcall(c, BUDDY_API_DISCONNECT, [self_])?;
+    crate::buddyapi_2::call_buddy_api_disconnect(c, self_)?;
     gcall(c, BUDDY_API_FLUSH_ROSTER, [self_])?;
     let aries = rd32(c, self_.wrapping_add(BUDDY_ARIES));
-    gcall(c, PROTO_ARIES_DESTROY, [aries])?;
-    gcall(c, LOBBY_MEM_FREE, [self_])?;
+    crate::buddyapi_5::call_proto_aries_destroy(c, aries)?;
+    crate::lobbyutil_6::call_lobby_mem_free(c, self_)?;
     Ok(())
 }
 
@@ -931,6 +928,74 @@ fn a_buddy_api_send_presence(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// BuddyApi_DebugPacket called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_debug_packet(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003eff40;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_api_debug_packet(c, x0, x1, x2);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// BuddyApi_SetState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_buddy_api_set_state(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f0610;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = buddy_api_set_state(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x003e_fed0,

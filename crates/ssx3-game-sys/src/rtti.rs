@@ -36,8 +36,6 @@ type R<T> = Result<T, Unwound>;
 /// `operator delete(void *)` (`__builtin_delete`).
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const STRCMP: u32 = 0x0041_65a8;
-const RTTI_SI: u32 = 0x0041_4c00;
-const RTTI_USER: u32 = 0x0041_4c20;
 const TYPE_INFO_EQ: u32 = 0x0041_4b98;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -213,7 +211,7 @@ pub fn type_info_before(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
 /// `__rtti_user(slot, name)` when nothing installed it yet; the result is the slot's address.
 fn tf_single_base(c: &mut Cpu, slot: u32, name: u32) -> R<u32> {
     if c.lw(slot) == 0 {
-        gcall(c, RTTI_USER, [slot, name])?;
+        call_rtti_user(c, slot, name)?;
     }
     Ok(slot)
 }
@@ -239,9 +237,9 @@ pub fn tfq24rcmp11rcmp_system(c: &mut Cpu) -> R<u32> {
 pub fn tf23ps2_sony_codec_internal(c: &mut Cpu) -> R<u32> {
     if c.lw(TI_SONY_CODEC) == 0 {
         if c.lw(SLOT_CODEC) == 0 {
-            gcall(c, RTTI_USER, [SLOT_CODEC, NAME_CODEC])?;
+            call_rtti_user(c, SLOT_CODEC, NAME_CODEC)?;
         }
-        gcall(c, RTTI_SI, [TI_SONY_CODEC, NAME_SONY_CODEC, SLOT_CODEC])?;
+        call_rtti_si(c, TI_SONY_CODEC, NAME_SONY_CODEC, SLOT_CODEC)?;
     }
     Ok(TI_SONY_CODEC)
 }
@@ -305,8 +303,8 @@ fn lazy_type_info(c: &mut Cpu, obj: u32, pre: Option<u32>, name: u32, base: Opti
             gcall(c, pre, &[][..])?;
         }
         match base {
-            Some(base) => gcall(c, RTTI_SI, [obj, name, base])?,
-            None => gcall(c, RTTI_USER, [obj, name])?,
+            Some(base) => call_rtti_si(c, obj, name, base)?,
+            None => call_rtti_user(c, obj, name)?,
         };
     }
     Ok(obj)
@@ -1162,6 +1160,99 @@ fund_adapter!(a_tfuc, tfuc);
 fund_adapter!(a_tfsc, tfsc);
 
 /// The replacements of this unit: (address, register adapter, name).
+/// __rtti_si called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rtti_si(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00414c00;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = rtti_si(c, x0, x1, x2);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __rtti_user called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rtti_user(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00414c20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = rtti_user(c, x0, x1);
+        set_ret(c, v);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// __is_pointer called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_is_pointer(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00415728;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = is_pointer(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0041_03d8, a_throw_type_match, "__throw_type_match"),
     (0x0041_2e10, a_exception_what, "exception_what"),

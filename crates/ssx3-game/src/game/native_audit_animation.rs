@@ -31,8 +31,6 @@ use ssx3_game_base::anim::{
 
 type R<T> = Result<T, Unwound>;
 
-/// `AnimTable_GetEntry(anim)`: the table entry of an animation.
-const TABLE_GET_ENTRY: u32 = 0x0031_15c8;
 /// `AnimController_PlayAnimImpl(this, list, anim, clip)` with the blend in `f12`, the flags in
 /// `t0` and the layer's user word in `t1`.
 const PLAY_ANIM_IMPL: u32 = 0x0031_1f00;
@@ -104,7 +102,7 @@ pub fn anim_controller_play_anim(
     }
     let mut blend = blend;
     if blend.lt(FpuF32::ZERO) {
-        let entry = gcall(c, TABLE_GET_ENTRY, [anim])?;
+        let entry = ssx3_game_ai::rider_accessors::call_get_anim_table_entry(c, anim)?;
         blend = FpuF32(rd32(c, entry.wrapping_add(ENTRY_BLEND_TIME)));
     }
     let tables = rd32(c, LAYER_TABLES);
@@ -118,7 +116,7 @@ pub fn anim_controller_play_anim(
                 .wrapping_add(0x1030),
         )
     };
-    let entry = gcall(c, TABLE_GET_ENTRY, [anim])?;
+    let entry = ssx3_game_ai::rider_accessors::call_get_anim_table_entry(c, anim)?;
     let layer = rd32(c, entry.wrapping_add(ENTRY_LAYER));
     let lists = read_anim(c, this, |a| a.sequencer);
     let user = rd32(c, LAYER_USER_TABLE.wrapping_add(layer.wrapping_shl(2)));

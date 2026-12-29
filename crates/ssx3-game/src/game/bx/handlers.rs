@@ -36,7 +36,7 @@ fn renderer_vblank_start(c: &mut Cpu, cause: u32, man: u32) -> u32 {
         2,
         "Renderer_VBlankStartIntc: cause is not VBlank start",
     ) {
-        let _ = gcall(c, 0x0038_25f8, [man]);
+        let _ = ssx3_game_sys::gfxman::call_on_vblank_start_adapter(c, man);
     }
     1
 }
@@ -44,7 +44,7 @@ fn renderer_vblank_start(c: &mut Cpu, cause: u32, man: u32) -> u32 {
 /// `Renderer_Vif1DmacHandler` (0x382650): the graphics manager's `handleVif1DmaEnd`.
 fn renderer_vif1_dmac(c: &mut Cpu, cause: u32, man: u32) -> u32 {
     if assert_cause(c, cause, 1, "Renderer_Vif1DmacHandler: cause is not VIF1") {
-        let _ = gcall(c, 0x0038_2688, [man]);
+        let _ = ssx3_game_sys::gfxman::call_on_vif1_dma_end_adapter(c, man);
     }
     1
 }
@@ -113,7 +113,7 @@ fn sif_cmd_intr(c: &mut Cpu, _cause: u32, _arg: u32) -> u32 {
         c.lq(2, recv + 16 * q);
         c.sq(2, packet + 16 * q);
     }
-    let _ = gcall(c, 0x0042_4190, []); // isceSifSetDChain
+    let _ = ssx3_game_sys::sif::call_isce_sif_set_dchain_a(c); // isceSifSetDChain
     let cid = c.lw(packet + PKT_CID) as u32;
     let (table, count, id) = if cid & 0x8000_0000 != 0 {
         (SYS_TABLE, SYS_COUNT, cid & 0x7fff_ffff)

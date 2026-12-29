@@ -35,9 +35,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `PS2GraphicsMan_UpdateViewMatrices(self)` (0x37d968): refreshes the screen/world matrices when
-/// `self->texReady == 0`.
-const UPDATE_VIEW_MATRICES: u32 = 0x0037_d968;
 /// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x38f460): opens a sprite-stream block.
 const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
 /// `SprStream_EndBlockAligned(stream, q, 4)` (0x38f668): closes the block and returns `next`.
@@ -288,7 +285,7 @@ pub fn ps2_graphics_man_draw_glyphs_w(
     z: FpuF32,
 ) -> R<()> {
     if rd32(c, self_.wrapping_add(GM_TEX_READY)) == 0 {
-        gcall(c, UPDATE_VIEW_MATRICES, [self_])?;
+        crate::particle_4::call_ps2_graphics_man_update_view_matrices(c, self_)?;
     }
 
     let buf = rd32(c, self_.wrapping_add(GM_BUF_ADDR));

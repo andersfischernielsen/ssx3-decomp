@@ -66,16 +66,11 @@ type R<T> = Result<T, Unwound>;
 
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
-const SNDSTRM_CREATE: u32 = 0x003b_7818;
 const SNDSTRM_QUEUE_FILE: u32 = 0x003b_78d8;
 const SNDSTRM_MODIFY_HOLD: u32 = 0x003b_7d80;
-const SNDSTRM_PITCH_MULT: u32 = 0x003b_7fb8;
-const SNDSTRM_TIME_MULT: u32 = 0x003b_80e0;
 const MEMSET: u32 = 0x0041_6210;
 const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
 const OPERATOR_NEW: u32 = 0x0031_7e30;
-const SOUND_SYS_CTOR: u32 = 0x002a_de88;
-const BANK_MANAGER_CTOR: u32 = 0x0028_b9b8;
 const CROWD_AUDIO_CTOR: u32 = 0x002a_69a0;
 const MUSIC_SYS_CTOR: u32 = 0x002b_28c0;
 const SPEECH_SYS_CTOR: u32 = 0x002b_07f8;
@@ -220,9 +215,9 @@ pub fn stream_array_ctor(
         let bank_mgr = t.wrapping_add(SA_BANK_MANAGER);
         set_vbase(c, t.wrapping_add(SA_VBASE), bank_mgr);
         set_vbase(c, t.wrapping_add(SA_BANK_AT), sound_sys);
-        gcall(c, SOUND_SYS_CTOR, [sound_sys, audio_mode])?;
+        crate::streamsys::call_sound_manager_ref_ctor(c, sound_sys, audio_mode)?;
         let bank = vbase(c, t);
-        gcall(c, BANK_MANAGER_CTOR, [bank, 0, max_banks, audio_mode])?;
+        crate::bankmanager_3::call_snd_bank_man_ctor(c, bank, 0, max_banks, audio_mode)?;
     }
 
     let bank = vbase(c, t);
@@ -455,9 +450,9 @@ pub fn ssx_audio_system_base_ctor(
         set_vbase(c, t.wrapping_add(CTRL_BANK_PTR_AT), sound_sys);
         set_vbase(c, t.wrapping_add(CTRL_MUSIC_PART), stream_sys);
         set_vbase(c, t.wrapping_add(CTRL_SPEECH_PART), stream_sys);
-        gcall(c, SOUND_SYS_CTOR, [sound_sys, audio_mode])?;
+        crate::streamsys::call_sound_manager_ref_ctor(c, sound_sys, audio_mode)?;
         let bank = vbase(c, t.wrapping_add(CTRL_STREAM_SYS_AT));
-        gcall(c, BANK_MANAGER_CTOR, [bank, 0, max_banks, audio_mode])?;
+        crate::bankmanager_3::call_snd_bank_man_ctor(c, bank, 0, max_banks, audio_mode)?;
         let stream = vbase(c, t.wrapping_add(CTRL_SPEECH_PART));
         gcall(
             c,
@@ -630,7 +625,7 @@ pub fn stream_buffer_ctor_2(
     let inst = opts_inst(c, player);
     let current = opts(c, player, |a| a.opts_current);
     let desc = current.wrapping_add(inst.wrapping_mul(PLAY_OPT_SIZE));
-    let handle = gcall(c, SNDSTRM_CREATE, [desc, n, max_chunks, mem, size])?;
+    let handle = ssx3_game_sys::sndstrm::call_adapt_create(c, desc, n, max_chunks, mem, size)?;
     wr32(c, t.wrapping_add(SB_HANDLE), handle);
     Ok(this)
 }
@@ -675,7 +670,7 @@ pub fn stream_buffer_clear_prebuffer(c: &mut Cpu, this: u32) -> R<u64> {
 /// `void cStreamInstance::ReleaseHold1(int requestHandle)` (0x002aa240,
 /// `StreamBuffer_ClearPrebufferHandle`): `SNDSTRM_modifyhold(requestHandle, 0)`.
 pub fn stream_buffer_clear_prebuffer_handle(c: &mut Cpu, handle: u32) -> R<()> {
-    gcall(c, SNDSTRM_MODIFY_HOLD, [handle, 0])?;
+    ssx3_game_sys::sndstrm::call_adapt_set_prebuffer(c, handle, 0)?;
     Ok(())
 }
 
@@ -696,7 +691,7 @@ pub fn stream_buffer_get_request_length(c: &mut Cpu, this: u32) -> R<FpuF32> {
 pub fn stream_buffer_pause(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, SND_LOCK, [])?;
     let handle = rd32(c, this.wrapping_add(SB_HANDLE));
-    gcall(c, SNDSTRM_PITCH_MULT, [handle, 0])?;
+    ssx3_game_sys::sndstrm::call_adapt_set_pitch(c, handle, 0)?;
     gcall(c, SND_UNLOCK, [])?;
     Ok(())
 }
@@ -706,7 +701,7 @@ pub fn stream_buffer_pause(c: &mut Cpu, this: u32) -> R<()> {
 pub fn stream_buffer_resume(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, SND_LOCK, [])?;
     let handle = rd32(c, this.wrapping_add(SB_HANDLE));
-    gcall(c, SNDSTRM_PITCH_MULT, [handle, RESUME_PITCH])?;
+    ssx3_game_sys::sndstrm::call_adapt_set_pitch(c, handle, RESUME_PITCH)?;
     gcall(c, SND_UNLOCK, [])?;
     Ok(())
 }
@@ -741,7 +736,7 @@ pub fn stream_buffer_queue_from_big(
 pub fn stream_buffer_set_stream_param(c: &mut Cpu, this: u32, mult: u32) -> R<u64> {
     gcall(c, SND_LOCK, [])?;
     let handle = rd32(c, this.wrapping_add(SB_HANDLE));
-    gcall(c, SNDSTRM_TIME_MULT, [handle, mult])?;
+    ssx3_game_sys::sndstrm::call_adapt_set_channel_param6a(c, handle, mult)?;
     let result = c.g[V0][0];
     gcall(c, SND_UNLOCK, [])?;
     Ok(result)

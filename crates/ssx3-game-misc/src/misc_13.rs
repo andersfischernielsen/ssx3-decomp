@@ -14,6 +14,11 @@
 //! of void-looking bodies (their final `v0` is preserved wherever the old body leaves one).
 //! Kernel services: none. No function is held out of `TYPED`.
 
+/// `EAMutex_Lock` / `EAMutex_Unlock` (`0x003e_5700` / `0x003e_5760`).
+#[cfg(test)]
+const EA_MUTEX_LOCK: u32 = 0x003e_5700;
+#[cfg(test)]
+const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -24,9 +29,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EAMutex_Lock` / `EAMutex_Unlock` (`0x003e_5700` / `0x003e_5760`).
-const EA_MUTEX_LOCK: u32 = 0x003e_5700;
-const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 /// `NetConnQuery` (`0x003f_3bc8`).
 const NET_CONN_QUERY: u32 = 0x003f_3bc8;
 /// `NetConnStatus` (`0x003f_3cc0`).
@@ -34,6 +36,7 @@ const NET_CONN_STATUS: u32 = 0x003f_3cc0;
 /// `NetConnDisconnect` (`0x003f_40b8`).
 const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
 /// `cCommSystem_Disconnect` (`0x0025_5fa0`), called by address from `cCommSystem_Connect`.
+#[cfg(test)]
 const C_COMM_SYSTEM_DISCONNECT: u32 = 0x0025_5fa0;
 
 // --- Guest data and named offsets. -----------------------------------------------------------
@@ -171,11 +174,11 @@ fn a_c_comm_system_get_channel_status(c: &mut Cpu) {
 /// (whole 64-bit, as the old `lw` left it).
 pub fn c_comm_system_pool_alloc(c: &mut Cpu, pool: u32) -> R<u64> {
     let mutex = pool.wrapping_add(COMM_POOL_MUTEX);
-    gcall(c, EA_MUTEX_LOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_lock(c, mutex)?;
     let head = c.lw(pool.wrapping_add(COMM_POOL_HEAD));
     let next = c.lw(head as u32);
     c.sw(pool.wrapping_add(COMM_POOL_HEAD), next);
-    gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, mutex)?;
     c.sw(head as u32, 0);
     Ok(head)
 }
@@ -192,13 +195,13 @@ fn a_c_comm_system_pool_alloc(c: &mut Cpu) {
 /// return whatever `EAMutex_Unlock` leaves in `v0`.
 pub fn c_comm_system_pool_free(c: &mut Cpu, pool: u32, node: u32) -> R<u64> {
     let mutex = pool.wrapping_add(COMM_POOL_MUTEX);
-    gcall(c, EA_MUTEX_LOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_lock(c, mutex)?;
     let head = c.lw(pool.wrapping_add(COMM_POOL_HEAD));
     c.sw(node.wrapping_add(4), 0);
     c.sw(node, head);
     c.sw(node.wrapping_add(8), 0);
     c.sw(pool.wrapping_add(COMM_POOL_HEAD), node as u64);
-    gcall(c, EA_MUTEX_UNLOCK, [mutex])?;
+    ssx3_game_sys::ea_mutex::call_unlock(c, mutex)?;
     Ok(c.g[V0][0])
 }
 
@@ -231,7 +234,7 @@ fn a_net_config_query_connections(c: &mut Cpu) {
 /// parameters (config index, connection type 1, timeout `0x2328`, state 2, broadband 0) and
 /// return 1.
 pub fn c_comm_system_connect(c: &mut Cpu, comm: u32, config_index: u32) -> R<u32> {
-    gcall(c, C_COMM_SYSTEM_DISCONNECT, [comm])?;
+    call_c_comm_system_disconnect(c, comm)?;
     c.sw(comm.wrapping_add(COMM_CONFIG_INDEX), config_index as u64);
     c.sw(
         comm.wrapping_add(COMM_CONNECTION_TYPE),
@@ -321,6 +324,39 @@ fn a_c_comm_system_get_local_addr(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// cCommSystem_Disconnect called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_c_comm_system_disconnect(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00255fa0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let comm = x0;
+        let r = c_comm_system_disconnect(c, comm);
+        done_u32(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0025_5dc0,

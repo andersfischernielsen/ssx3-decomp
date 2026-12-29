@@ -51,14 +51,10 @@ const CHECK_RESET_PATH: u32 = 0x0011_6120;
 const TRY_START_RAILSLIDE: u32 = 0x0010_6848;
 /// `Input_QuantizeStickDirection(rider, &slew5.value, &slew0.value, f12, f13)`.
 const QUANTIZE_STICK_DIRECTION: u32 = 0x0011_58b8;
-/// `Rider_GetMainState(rider)`, `Rider_SetMainState(rider, state)`,
-/// `Rider_SetSubState(rider, state)`.
-const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 const RIDER_SET_MAIN_STATE: u32 = 0x0011_fe78;
 const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 /// `Rider_LaunchIntoAir(rider, speed in f12)`, `Rider_EmptyStanceHook(rider)`.
 const RIDER_LAUNCH_INTO_AIR: u32 = 0x0011_4298;
-const RIDER_EMPTY_STANCE_HOOK: u32 = 0x0011_6930;
 /// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
 const PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
 /// `Rider_SetSlew0Target(rider, f12)`, `Rider_SetSlew5Target(rider, f12)`,
@@ -72,10 +68,6 @@ const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
 const RIDER_TURN_AROUND_IF_BACKWARD: u32 = 0x0011_4cc0;
 /// `RiderPrewindSub_PlayDirectionalAnim(sub, table)`.
 const PREWIND_PLAY_DIRECTIONAL_ANIM: u32 = 0x0012_ee30;
-/// The animation controller: `GetLayerAnimEntry(ctrl, layer)`, `GetLayerAnimId(ctrl, layer)`,
-/// `PlayAnim(ctrl, anim, flags, blend in f12)`.
-const ANIM_GET_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
-const ANIM_GET_LAYER_ANIM_ID: u32 = 0x0031_2aa0;
 const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Math_SinCos(angle in f12, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
@@ -88,8 +80,6 @@ const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
 const RIDER_TRY_ENTER_PREWIND: u32 = 0x0011_62c8;
 const RIDER_TRY_ENTER_BOARD_PRESS: u32 = 0x0011_61d0;
 const RIDER_UPDATE_TWEAK_LAYER_ANIM: u32 = 0x0011_63b0;
-const RIDER_UPDATE_TIMED_EVENT_ANIM: u32 = 0x0011_5b58;
-const RIDER_UPDATE_IDLE_LOOK_ANIM: u32 = 0x0011_5d48;
 const AI_RAND: u32 = 0x0031_7810;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -238,8 +228,8 @@ fn prewind_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     }
     gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, ANIM_TABLE_RELEASE])?;
     with_rider(c, rider, |x| x.railslide_mode = 0);
-    gcall(c, RIDER_EMPTY_STANCE_HOOK, [rider])?;
-    if gcall(c, RIDER_GET_MAIN_STATE, [rider])? != 1 {
+    crate::rider_5::call_rider_empty_stance_hook(c, rider)?;
+    if crate::rider_accessors::call_get_main_state(c, rider)? != 1 {
         c.f[12] = read_rider(c, rider, |x| x.slewed[SLEW_C].cur.to_bits());
         gcall(c, RIDER_LAUNCH_INTO_AIR, [rider])?;
         gcall(c, RIDER_SET_MAIN_STATE, [rider, 1])?;
@@ -262,7 +252,7 @@ fn prewind_release(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
 /// the slew targets with rates by the distance, and the steering animation plays.
 fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) -> R<()> {
     let zero = FpuF32::ZERO;
-    gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, bit(buttons, 14), 0])?;
+    crate::rider_13::call_rider_handle_boost_input(c, rider, bit(buttons, 14), 0)?;
     c.f[12] = 0x3f80_0000;
     c.f[13] = zero.0;
     gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
@@ -273,7 +263,7 @@ fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) ->
     let pitch = clamp_half(stick(field6(sticks, 20), scale));
     // A kind-10 layer-2 animation: park the slews at the stick values.
     let anim = anim_ctrl(c, rider);
-    if gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim, 2])? == 0xa {
+    if ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)? == 0xa {
         if prewind_dir(c, rider) != 0 {
             c.f[12] = pitch.0;
             gcall(c, RIDER_SET_SLEW5_TARGET, [rider])?;
@@ -288,7 +278,7 @@ fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) ->
     }
     // Anim id 0x15: park the slews at zero.
     let anim = anim_ctrl(c, rider);
-    if gcall(c, ANIM_GET_LAYER_ANIM_ID, [anim, 2])? == 0x15 {
+    if ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim, 2)? == 0x15 {
         c.f[12] = zero.0;
         gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
         let rate = lit(c, -0x7780);
@@ -482,12 +472,12 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
     c.f[13] = cc.0;
     c.f[12] = y.0;
     gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
-    gcall(c, RIDER_UPDATE_TIMED_EVENT_ANIM, [rider])?;
-    gcall(c, RIDER_UPDATE_IDLE_LOOK_ANIM, [rider])?;
+    crate::rider_4::call_rider_update_timed_event_anim(c, rider)?;
+    crate::rider_5::call_rider_update_idle_look_anim(c, rider)?;
 
     // The animation of the layer-2 id.
     let ctrl = anim_ctrl(c, rider);
-    let cur = gcall(c, ANIM_GET_LAYER_ANIM_ID, [ctrl, 2])?;
+    let cur = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, ctrl, 2)?;
     let mut target = cur;
     if cur == 0x16 {
         let rate = lit(c, -0x75ec).0;
@@ -506,13 +496,13 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
             set_slew(c, rider, SLEW_B, rate, 0);
         } else {
             let ctrl = anim_ctrl(c, rider);
-            let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [ctrl, 2])?;
+            let kind = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, ctrl, 2)?;
             if kind == 0xa {
                 let rate = lit(c, -0x75e4).0;
                 set_slew(c, rider, SLEW_A, rate, 0);
             } else {
                 let ctrl = anim_ctrl(c, rider);
-                let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [ctrl, 2])?;
+                let kind = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, ctrl, 2)?;
                 if kind == 5 {
                     let rate = lit(c, -0x75e0).0;
                     let steer = slew_cur(c, rider, 0).0;

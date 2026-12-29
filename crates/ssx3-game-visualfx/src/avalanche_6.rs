@@ -49,19 +49,14 @@ const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 const FILESYS_WRITESYNC: u32 = 0x003d_ec80;
 const AVALANCHE_APPLY_HISTORY: u32 = 0x002d_a028;
-const AVALANCHE_BUILD_ACTIVE_ARRAY: u32 = 0x002d_7e60;
 const AVALANCHE_COMPUTE_FADE: u32 = 0x002d_7c00;
 const AVALANCHE_FREE_HISTORIES: u32 = 0x002d_9a80;
-const AVALANCHE_BAKE_GROUP: u32 = 0x002d_9660;
 const AVALANCHE_EXPORT_HISTORY_FILES: u32 = 0x002d_8258;
 const AVALANCHE_LOAD_HISTORY_FILE: u32 = 0x002d_87d0;
-const DYNAMIC_COLOUR_EMITTER_RESET: u32 = 0x0037_1600;
 const DYNAMIC_EMITTER_SETUP: u32 = 0x0037_0dc8;
 const WEATHER_COLOUR_R: u32 = 0x002e_e7c8;
 const WEATHER_COLOUR_G: u32 = 0x002e_e810;
 const WEATHER_COLOUR_B: u32 = 0x002e_e858;
-const AVALANCHE_STOP: u32 = 0x002d_81b0;
-const AVALANCHE_RELEASE_INSTANCE: u32 = 0x002d_7dd8;
 const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_AVALANCHE: u32 = 0x0029_def0;
@@ -501,7 +496,7 @@ pub fn avalanche_bake_all(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let mut group = rd32(c, gp.wrapping_add(GP_AVALANCHE_LIST));
     while group != 0 {
-        let _ = gcall(c, AVALANCHE_BAKE_GROUP, [group])?;
+        let _ = crate::avalanche::call_avalanche_bake_group(c, group)?;
         group = rd32(c, group.wrapping_add(GROUP_NEXT));
     }
     let _ = gcall(c, AVALANCHE_EXPORT_HISTORY_FILES, [0u32; 0])?;
@@ -541,7 +536,7 @@ fn avalanche_start_init_node(c: &mut Cpu, slot: u32, avnode: u32, act: u32) -> R
     let has_emitter = c.lbu(avnode.wrapping_add(NODE_HAS_EMITTER)) != 0;
     let emitter = act.wrapping_add(ACTIVE_EMITTER);
     if has_emitter {
-        let _ = gcall(c, DYNAMIC_COLOUR_EMITTER_RESET, [emitter])?;
+        let _ = ssx3_game_render::particle::call_memitter_reset_particles(c, emitter)?;
         c.f[12] = 0x4000_0000;
         let _ = gcall(c, DYNAMIC_EMITTER_SETUP, [emitter, avnode])?;
         with_colour_emitter(c, emitter, |k| k.is_avalanche = 1);
@@ -668,7 +663,7 @@ fn avalanche_start_in_slot(c: &mut Cpu, slot: u32, av: u32) -> R<u64> {
             }
         }
     }
-    let _ = gcall(c, AVALANCHE_BUILD_ACTIVE_ARRAY, [slot])?;
+    let _ = crate::avalanche::call_avalanche_build_active_node_array(c, slot)?;
     let audio = call_full(c, AUDIO_GET_INSTANCE, [0u64; 8])?;
     call_full(c, SSX_AUDIO_AVALANCHE, [audio, 1, 0, 0, 0, 0, 0, 0])?;
     let gp = c.g[GP][0] as u32;
@@ -887,7 +882,7 @@ pub fn avalanche_update_instance(c: &mut Cpu, node: u32, t: FpuF32) -> R<u32> {
         if c.lhu(data.wrapping_add(DATA_TYPE)) as u16 == DATA_TYPE_KEEP_ALIVE {
             return Ok(1);
         }
-        let _ = gcall(c, AVALANCHE_RELEASE_INSTANCE, [node, 0])?;
+        let _ = crate::avalanche::call_avalanche_release_instance(c, node, 0)?;
         return Ok(0);
     }
     c.bus
@@ -941,7 +936,7 @@ pub fn avalanche_load_state(c: &mut Cpu, stream: u32) -> R<()> {
     for i in 0..16u32 {
         let slot = AVALANCHE_SLOTS.wrapping_add(i * AVALANCHE_SLOT_SIZE);
         if rd32(c, slot) != 0 {
-            let _ = gcall(c, AVALANCHE_STOP, [slot])?;
+            let _ = crate::avalanche_5::call_avalanche_stop(c, slot)?;
         }
     }
     // The stream's `Read(buf, 0x80)` fills a lent stack buffer (a virtual slot is a real

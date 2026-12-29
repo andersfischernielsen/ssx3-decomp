@@ -53,14 +53,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ----------------------------------------------------
 
-/// `RiderBase_LoadState(this, stream)` (0x111d98).
-const RIDER_BASE_LOAD_STATE: u32 = 0x0011_1d98;
 /// `int ComputerActorRider_FindBoardPressMarker(self, int *direction_out)` (0x10bbf8).
 const FIND_BOARD_PRESS_MARKER: u32 = 0x0010_bbf8;
-/// `ComputerActorRider_GetSteerTarget(out, self)` (0x100610).
-const GET_STEER_TARGET: u32 = 0x0010_0610;
-/// `float ComputerActorRider_ComputeSteer(self, const Vec4 *target)` (0x100348): `f0` out.
-const COMPUTE_STEER: u32 = 0x0010_0348;
 /// `int ComputerActorRider_FindJumpMarker(self, dist, o0 /*a2*/, o1 /*a3*/, o2 /*t0*/, o3 /*t1*/,
 /// o4 /*t2*/)` (0x10b980).
 const FIND_JUMP_MARKER: u32 = 0x0010_b980;
@@ -68,8 +62,6 @@ const FIND_JUMP_MARKER: u32 = 0x0010_b980;
 const PLAN_AIR_TRICKS: u32 = 0x0010_bfa8;
 /// `int ComputerActorRider_FindSpeedMarker(self, dist, int *out)` (0x10bb18).
 const FIND_SPEED_MARKER: u32 = 0x0010_bb18;
-/// `AnimController_GetLayerAnimEntry(ctl, layer)` (0x311ae8).
-const GET_LAYER_ANIM: u32 = 0x0031_1ae8;
 /// `BELibrary_GetInstance()` (0x14dc80).
 const GET_BE_INSTANCE: u32 = 0x0014_dc80;
 /// `BELibrary_GetInterface(be, index)` (0x14dd58).
@@ -84,8 +76,6 @@ const GET_TRACK_PEAK: u32 = 0x0014_4c98;
 const SET_ALL_ATTRIBS: u32 = 0x0014_8aa8;
 /// `short ComputerActorRider_GetAggressionMode(self, level, mode)` (0x10c450): in this file.
 const GET_AGGRESSION_MODE: u32 = 0x0010_c450;
-/// `ComputerActorRider_ApplyDifficulty(self, level, difficulty)` (0x10c4f8).
-const APPLY_DIFFICULTY: u32 = 0x0010_c4f8;
 /// `SSXAudioSystem_GetInstance()` (0x28b180).
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SSXAudioSystem_PlayRiderCollisionSound(audio, a, b)` (0x298488).
@@ -239,7 +229,7 @@ fn up_balance(c: &mut Cpu, rider: u32) -> FpuF32 {
 /// stream), then re-point the think handler (`+0xf44`, eight bytes) at the table entry the loaded
 /// index (`+0xf38`, a signed halfword) names.
 pub fn computer_actor_rider_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
-    gcall(c, RIDER_BASE_LOAD_STATE, [this, stream])?;
+    crate::computer_13::call_rider_base_load_state(c, this, stream)?;
     c.lend_span(own(this), AI_BLOCK_SIZE, |c| {
         gvcall(c, stream, 0, SLOT_READ, &[own(this), AI_BLOCK_SIZE])
     })?;
@@ -269,8 +259,8 @@ pub fn computer_actor_rider_think_board_press(c: &mut Cpu, this: u32, pad: u32) 
         let marker = gcall(c, FIND_BOARD_PRESS_MARKER, [this, at(buf, 0x10)])?;
         let direction = rd32(c, at(buf, 0x10));
         let lean = if direction != 0 { NEG_ONE } else { FpuF32::ONE };
-        gcall(c, GET_STEER_TARGET, [buf, this])?;
-        gcall(c, COMPUTE_STEER, [this, buf])?;
+        crate::computer_think::call_steer_target(c, buf, this)?;
+        crate::computer::call_computer_actor_rider_compute_steer(c, this, buf)?;
         let steer = FpuF32(c.f[0]);
         let flags = pack(rd32(c, at(pad, PAD_FLAGS)), 18, steer);
         wr32(c, at(pad, PAD_FLAGS), flags);
@@ -343,7 +333,7 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
         let rider = vbase(c, at(this, AI_RIDER));
         let (state, ctl) = read_rider(c, rider, |x| (x.railslide_mode as u32, x.rider_anim));
         if state.wrapping_sub(3) >= 2 {
-            let layer = gcall(c, GET_LAYER_ANIM, [ctl, 2])?;
+            let layer = ssx3_game_animation::root_rotation::call_layer_anim_entry(c, ctl, 2)?;
             if layer != 0xe {
                 let side = FpuF32::from_f32(read_computer_fields(c, own(this), |f| f.spin_axis));
                 let lean = if side.lt(FpuF32::ZERO) {
@@ -469,7 +459,7 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
     let player = gcall(c, GET_BE_INTERFACE, [be, 1])?;
     let kind = c.lb(at(RACE_SETTINGS, RACE_KIND)) as u8;
     let difficulty = gcall(c, GET_DIFFICULTY, [player, (kind == 0) as u32])?;
-    gcall(c, APPLY_DIFFICULTY, [this, level, difficulty])?;
+    crate::computer_2::call_computer_actor_rider_apply_difficulty(c, this, level, difficulty)?;
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
     let race = gcall(c, GET_BE_INTERFACE, [be, 0])?;
 

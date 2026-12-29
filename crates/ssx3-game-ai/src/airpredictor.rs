@@ -48,12 +48,8 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `AirPredictor_Reset(ap)`.
-const AIR_PREDICTOR_RESET: u32 = 0x0011_3198;
 /// `AirPredictor_SetLaunchState(ap, pos, vel)` (`initLaunch`).
 const SET_LAUNCH_STATE: u32 = 0x0011_3618;
-/// `AirPredictor_Simulate(ap)`.
-const AIR_PREDICTOR_SIMULATE: u32 = 0x0011_3200;
 /// `float AirPredictor_Step(ap, pos, vel, out_pos, out_vel)`.
 const AIR_PREDICTOR_STEP: u32 = 0x0011_39a0;
 /// `cWorldLine::cWorldLine(line, end, start, precision, f12 = width)`.
@@ -257,7 +253,7 @@ pub fn air_predictor_reset(c: &mut Cpu, ap: u32) {
 /// `void AirPredictor_Prime(AirPredictor *ap, LaunchState *state, Vec4 *pos, float terminal)`
 /// (0x1135b8): reset the predictor, store the terminal velocity and start the launch.
 pub fn air_predictor_prime(c: &mut Cpu, ap: u32, state: u32, pos: u32, terminal: FpuF32) -> R<()> {
-    gcall(c, AIR_PREDICTOR_RESET, [ap])?;
+    call_air_predictor_reset(c, ap)?;
     with_air_predictor(c, ap, |x| x.terminal_vel = terminal.to_f32());
     gcall(c, SET_LAUNCH_STATE, [ap, state, pos])?;
     Ok(())
@@ -606,7 +602,7 @@ fn update(c: &mut Cpu, ap: u32, pos: u32, vel: u32, dt: FpuF32) -> R<()> {
         if state == SS_SIM || state == SS_SIM_CHECK_OBJECTS {
             // One run, then more while the state is unchanged and the sim is behind the clock.
             loop {
-                gcall(c, AIR_PREDICTOR_SIMULATE, [ap])?;
+                call_air_predictor_simulate(c, ap)?;
                 let (now, cur, total) = read_air_predictor(c, ap, |x| {
                     (
                         x.sim_state,
@@ -753,6 +749,69 @@ fn a_air_predictor_simulate(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AirPredictor_Reset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_air_predictor_reset(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00113198;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        air_predictor_reset(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// AirPredictor_Simulate called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_air_predictor_simulate(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00113200;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = air_predictor_simulate(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0011_3198, a_air_predictor_reset, "AirPredictor_Reset"),
     (0x0011_35b8, a_air_predictor_prime, "AirPredictor_Prime"),

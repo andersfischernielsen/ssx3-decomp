@@ -43,7 +43,6 @@ const SPEED_BOOST_STREAMER_RESET: u32 = 0x002e_6640;
 const TRANSITION_EFFECT_CTOR: u32 = 0x002e_4d70;
 const GAME_PROCESS_DTOR: u32 = 0x0035_46c8;
 const VISUAL_EFFECTS_STATIC_INIT: u32 = 0x002f_6b88;
-const ATTACHED_EMITTER_STATIC_INIT1: u32 = 0x002f_9040;
 
 // --- Guest data and constants. -----------------------------------------------------------------
 
@@ -237,7 +236,7 @@ pub fn visual_effects_man_global_dtors(c: &mut Cpu) -> R<()> {
 /// `void AttachedEmitterTypeData_GlobalCtors1(void)` (0x2f9818):
 /// `AttachedEmitterTypeData_StaticInit1(1, 0xffff)`.
 pub fn attached_emitter_type_data_global_ctors1(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, ATTACHED_EMITTER_STATIC_INIT1, [1, INIT_PRIORITY as u32])?;
+    let _ = call_attached_emitter_type_data_static_init1(c, 1, INIT_PRIORITY as u32)?;
     Ok(())
 }
 
@@ -358,6 +357,54 @@ fn a_attached_emitter_type_data_global_ctors1(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// AttachedEmitterTypeData_StaticInit1 called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_attached_emitter_type_data_static_init1(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002f9040;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        attached_emitter_type_data_static_init1(
+            c,
+            ssx3_ee_rt::cpu::sx(x0),
+            ssx3_ee_rt::cpu::sx(x1),
+        );
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x002f_7ab8,

@@ -20,16 +20,13 @@
 //! is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, ret, set_reg, set_ret};
-use crate::call::{Unwound, gcall};
+use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
-
-/// `tolower` (0x0041_ea18), called by address while its register-level body remains installed.
-const TOLOWER: u32 = 0x0041_ea18;
 
 /// `_ctype_ + 1`: the newlib character class table (bit 0: upper case).
 const CTYPE_TABLE: u32 = 0x0049_9c81;
@@ -66,9 +63,9 @@ pub fn strcasecmp(c: &mut Cpu, a: u32, b: u32) -> R<i32> {
         if ca == 0 {
             break;
         }
-        let la = gcall(c, TOLOWER, [ca as u32])?;
+        let la = call_tolower(c, ca as u32)?;
         let cb = c.bus.read8(pb) as i8 as i32;
-        let lb = gcall(c, TOLOWER, [cb as u32])?;
+        let lb = call_tolower(c, cb as u32)?;
         if la != lb {
             break;
         }
@@ -76,9 +73,9 @@ pub fn strcasecmp(c: &mut Cpu, a: u32, b: u32) -> R<i32> {
         pb = pb.wrapping_add(1);
     }
     let ca = c.bus.read8(pa) as u32;
-    let la = gcall(c, TOLOWER, [ca])?;
+    let la = call_tolower(c, ca)?;
     let cb = c.bus.read8(pb) as u32;
-    let lb = gcall(c, TOLOWER, [cb])?;
+    let lb = call_tolower(c, cb)?;
     Ok(la.wrapping_sub(lb) as i32)
 }
 
@@ -114,9 +111,9 @@ pub fn strncasecmp(c: &mut Cpu, a: u32, b: u32, n: u64) -> R<i32> {
             break;
         }
         let ca = (c.bus.read8(pa) as i8 as i32) as u32;
-        let la = gcall(c, TOLOWER, [ca])?;
+        let la = call_tolower(c, ca)?;
         let cb = (c.bus.read8(pb) as i8 as i32) as u32;
-        let lb = gcall(c, TOLOWER, [cb])?;
+        let lb = call_tolower(c, cb)?;
         if la != lb {
             break;
         }
@@ -130,9 +127,9 @@ pub fn strncasecmp(c: &mut Cpu, a: u32, b: u32, n: u64) -> R<i32> {
         pb = pb.wrapping_add(1);
     }
     let ca = c.bus.read8(pa) as u32;
-    let la = gcall(c, TOLOWER, [ca])?;
+    let la = call_tolower(c, ca)?;
     let cb = c.bus.read8(pb) as u32;
-    let lb = gcall(c, TOLOWER, [cb])?;
+    let lb = call_tolower(c, cb)?;
     Ok(la.wrapping_sub(lb) as i32)
 }
 
@@ -143,6 +140,36 @@ fn a_strncasecmp(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// tolower called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_tolower(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0041ea18;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [ssx3_ee_rt::cpu::sx(x0), 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let r = tolower(c, ssx3_ee_rt::cpu::sx(x0));
+        set_reg(c, V0, r);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0041_aa88, a_strcasecmp, "strcasecmp"),
     (0x0041_ab78, a_strncasecmp, "strncasecmp"),

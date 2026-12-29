@@ -65,7 +65,6 @@ const MATH_SIN: u32 = 0x0031_bf60;
 /// `cCSICubicSpline_ctor(spline)`, `_Init(spline, 4)`, `_AddPoint(spline)` (`f12` time, `f13`
 /// value), `_Evaluate(spline)` (`f12` in, `f0` out).
 const SPLINE_CTOR: u32 = 0x0031_d5e8;
-const SPLINE_INIT: u32 = 0x0031_d700;
 const SPLINE_ADD_POINT: u32 = 0x0031_d7e0;
 const SPLINE_EVALUATE: u32 = 0x0031_dee0;
 
@@ -830,7 +829,7 @@ pub fn spline_camera_ctor(
         a.algorithm_type = 0x4b;
     });
     for spline in splines {
-        gcall(c, SPLINE_INIT, [spline, 4])?;
+        ssx3_game_bx::cubicspline_3::call_c_csi_cubic_spline_init(c, spline, 4)?;
     }
 
     // The control points: one spline per axis, one point per corner at its time.

@@ -225,12 +225,6 @@ pub fn camera_trigger_read_spline(c: &mut Cpu, reader: u32, out: u32) -> R<u32> 
 // --- DebugMenu_AddWorldIfMissing (0x17a830). ---------------------------------------------------
 
 const STRCASECMP: u32 = 0x0041_aa88;
-const BXSTRING_COPY: u32 = 0x0031_82d8;
-const BXSTRING_PREFIX: u32 = 0x0031_86d0;
-const BXSTRING_DTOR: u32 = 0x0031_8260;
-const BXSTRING_ADD_BIG: u32 = 0x0031_8630;
-const BIGFILE_CTOR: u32 = 0x0031_68b0;
-const BIGFILE_DTOR: u32 = 0x0031_68e8;
 const VALID_MAP: u32 = 0x003a_6948;
 const WORLD_PREFIX: u32 = 0x0045_ce20; // 0x460000 - 0x31e0
 const BIG_SUFFIX: u32 = 0x004a_1298;
@@ -275,21 +269,21 @@ pub fn debug_menu_add_world_if_missing(c: &mut Cpu, this: u32, name: u32, tag: u
             }
         }
 
-        gcall(c, BXSTRING_COPY, [s, tag])?;
-        gcall(c, BXSTRING_PREFIX, [base, WORLD_PREFIX, s])?;
-        gcall(c, BXSTRING_DTOR, [s, 2])?;
-        gcall(c, BXSTRING_ADD_BIG, [s, base, BIG_SUFFIX])?;
+        ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, s, tag)?;
+        ssx3_game_bx::bxstring::call_bx_string_op_plus_cstr_str(c, base, WORLD_PREFIX, s)?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, s, 2)?;
+        ssx3_game_bx::bxstring::call_bx_string_op_plus_str_cstr(c, s, base, BIG_SUFFIX)?;
         let work_str = rd32(c, s);
-        gcall(c, BIGFILE_CTOR, [bf, work_str, 0x100])?;
-        gcall(c, BXSTRING_DTOR, [s, 2])?;
+        ssx3_game_bx::bigfile::call_big_file_ctor_2(c, bf, work_str, 0x100)?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, s, 2)?;
 
         let base_ptr = rd32(c, base);
         wr32(c, nm, name);
         let any = call_full3(c, VALID_MAP, base_ptr, 1, nm)?;
         let found = rd32(c, nm.wrapping_add(4));
         let result = if any == 0 { 0 } else { found };
-        gcall(c, BIGFILE_DTOR, [bf, 2])?;
-        gcall(c, BXSTRING_DTOR, [base, 2])?;
+        ssx3_game_bx::bigfile::call_big_file_dtor(c, bf, 2)?;
+        ssx3_game_bx::bxstring::call_bx_string_dtor(c, base, 2)?;
         Ok(result)
     })
 }

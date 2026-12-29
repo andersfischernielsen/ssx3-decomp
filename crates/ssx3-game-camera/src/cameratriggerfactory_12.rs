@@ -44,10 +44,7 @@ macro_rules! setf {
 
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info)` (`f12`..`f19` tuning).
 const GATHER_RIDER_STATE: u32 = 0x0016_2568;
-/// The chase-camera update passes.
-const UPDATE_HANDPLANT_FADE: u32 = 0x0016_2998;
 const UPDATE_AIR_TRANSITIONS: u32 = 0x0016_2a20;
-const SET_LOOK_AT_FROM_RIDER: u32 = 0x0016_2b80;
 const UPDATE_CHASE_HEADING: u32 = 0x0016_2c78;
 const APPLY_3_3010: u32 = 0x0016_3010;
 const APPLY_3_3270: u32 = 0x0016_3270;
@@ -180,9 +177,9 @@ pub fn default_4_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         );
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
         let saved = lit(c, 0x6044);
-        gcall(c, UPDATE_HANDPLANT_FADE, [this, info])?;
+        crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
         gcall(c, UPDATE_AIR_TRANSITIONS, [this, info])?;
-        gcall(c, SET_LOOK_AT_FROM_RIDER, [this, info])?;
+        crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
         gcall(c, UPDATE_CHASE_HEADING, [this, info])?;
         setf!(
             c,
@@ -300,9 +297,9 @@ pub fn direction_ne_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<(
             ],
         );
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
-        gcall(c, UPDATE_HANDPLANT_FADE, [this, info])?;
+        crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
         gcall(c, UPDATE_AIR_TRANSITIONS, [this, info])?;
-        gcall(c, SET_LOOK_AT_FROM_RIDER, [this, info])?;
+        crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
         gcall(c, UPDATE_CHASE_HEADING, [this, info])?;
         setf!(
             c,

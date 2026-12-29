@@ -51,14 +51,9 @@ type V4 = [VuF32; 4];
 
 /// `void RiderBase_RecordCheatCodeInput(RiderBase*, int code)`.
 const RECORD_CHEAT_CODE_INPUT: u32 = 0x002f_6ac8;
-/// `int Rider_GetMainState(Rider*)`, `int Rider_GetSubState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `void Rider_SetMainState(Rider*, int)`, `void Rider_SetSubState(Rider*, int)`.
 const SET_MAIN_STATE: u32 = 0x0011_fe78;
 const SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `int AnimController_GetLayerAnimEntry(AnimController*, int layer)`.
-const GET_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
 /// `bool OverlapList_FindNearestRail(OverlapList*, vec4* probe, RailHit* out, int mask)`, the
 /// search radius in `f12`.
 const FIND_NEAREST_RAIL: u32 = 0x0033_4680;
@@ -72,8 +67,6 @@ const IS_ON_GROUND: u32 = 0x0012_31a8;
 const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
 /// `void Rider_StartWipeout(Rider*, int anim, int flag, int 0, HitInfo* /*t0*/)`.
 const START_WIPEOUT: u32 = 0x0010_eb30;
-/// `void Rider_PlayBumpAnim(Rider*, HitInfo*, int speak)`.
-const PLAY_BUMP_ANIM: u32 = 0x0010_8388;
 /// `void Rider_ReportRiderHit0..3(Rider*, Rider* other)`.
 const REPORT_RIDER_HIT0: u32 = 0x0010_e228;
 const REPORT_RIDER_HIT1: u32 = 0x0010_e2e8;
@@ -284,7 +277,7 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
     let ai = read_rider(c, r, |x| x.rider_handler);
     let cheat = ai.wrapping_add(CHEAT_FX);
     c.lend_at(&[cheat], |c| gcall(c, RECORD_CHEAT_CODE_INPUT, [cheat, 2]))?;
-    if gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_AIR {
+    if crate::rider_accessors::call_get_main_state(c, r)? == MAIN_STATE_AIR {
         // In the air: high enough, upright, not already planting.
         let lowest = lit(c, LIT_MIN_HEIGHT);
         let height = read_rider(c, r, |x| FpuF32::from_f32(x.velocity[2]));
@@ -296,7 +289,11 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
             return Ok(0);
         }
         let anim = read_rider(c, r, |x| x.rider_anim);
-        let entry = gcall(c, GET_LAYER_ANIM_ENTRY, [anim, HANDPLANT_ANIM_LAYER])?;
+        let entry = ssx3_game_animation::root_rotation::call_layer_anim_entry(
+            c,
+            anim,
+            HANDPLANT_ANIM_LAYER,
+        )?;
         if entry.wrapping_sub(HANDPLANT_ANIM_FIRST) < HANDPLANT_ANIM_COUNT {
             return Ok(0);
         }
@@ -451,7 +448,7 @@ pub fn rider_resolve_rider_collision(
     flag: u32,
     speed: FpuF32,
 ) -> R<()> {
-    if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_IGNORE {
+    if crate::rider_accessors::call_get_sub_state(c, me)? == SUB_STATE_IGNORE {
         return Ok(());
     }
     // The hit strength is |speed|, the impulse speed clamped to +-555.56.
@@ -479,9 +476,9 @@ pub fn rider_resolve_rider_collision(
         with_rider(c, me, |x| {
             x.velocity = floats(vadd(lanes(x.velocity), impulse))
         });
-        let air = if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_AIR {
+        let air = if crate::rider_accessors::call_get_main_state(c, me)? == MAIN_STATE_AIR {
             true
-        } else if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_NO_HIT {
+        } else if crate::rider_accessors::call_get_main_state(c, me)? == MAIN_STATE_NO_HIT {
             let handler = read_rider(c, me, |x| x.rider_handler);
             read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
                 m.wipeout_motion_state
@@ -511,10 +508,10 @@ pub fn rider_resolve_rider_collision(
     }
 
     // Air state 2 and sub state 9 stop here; so do hits under 40.
-    if gcall(c, GET_MAIN_STATE, [me])? == MAIN_STATE_NO_HIT {
+    if crate::rider_accessors::call_get_main_state(c, me)? == MAIN_STATE_NO_HIT {
         return Ok(());
     }
-    if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_NO_HIT {
+    if crate::rider_accessors::call_get_sub_state(c, me)? == SUB_STATE_NO_HIT {
         return Ok(());
     }
     let bump_min = lit(c, LIT_BUMP_MIN);
@@ -553,7 +550,7 @@ pub fn rider_resolve_rider_collision(
         // A bump, then report hit 2 / 0.
         lend(c, HIT_RECORD, |c, info| {
             write_info(c, info);
-            gcall(c, PLAY_BUMP_ANIM, [me, info, 0])
+            call_rider_play_bump_anim(c, me, info, 0)
         })?;
         let report = if flag != 0 {
             REPORT_RIDER_HIT2
@@ -607,20 +604,20 @@ fn play(c: &mut Cpu, me: u32, id: u32) -> R<()> {
 /// Then the bump speech (if `speak`) and sub state 3.
 pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()> {
     // Main state 0, or 4.
-    if gcall(c, GET_MAIN_STATE, [me])? != MAIN_STATE_BUMP[0]
-        && gcall(c, GET_MAIN_STATE, [me])? != MAIN_STATE_BUMP[1]
+    if crate::rider_accessors::call_get_main_state(c, me)? != MAIN_STATE_BUMP[0]
+        && crate::rider_accessors::call_get_main_state(c, me)? != MAIN_STATE_BUMP[1]
     {
         return Ok(());
     }
     // Sub state 1 (cancel the board press), 0, 2 or 7.
-    if gcall(c, GET_SUB_STATE, [me])? == SUB_STATE_PRESS {
+    if crate::rider_accessors::call_get_sub_state(c, me)? == SUB_STATE_PRESS {
         let ai = read_rider(c, me, |x| x.rider_handler);
         let press = ai.wrapping_add(BOARD_PRESS_CONTROL);
         c.lend_at(&[press], |c| gcall(c, BOARD_PRESS_CANCEL, [press]))?;
     } else {
-        let plays = gcall(c, GET_SUB_STATE, [me])? == 0
-            || gcall(c, GET_SUB_STATE, [me])? == 2
-            || gcall(c, GET_SUB_STATE, [me])? == 7;
+        let plays = crate::rider_accessors::call_get_sub_state(c, me)? == 0
+            || crate::rider_accessors::call_get_sub_state(c, me)? == 2
+            || crate::rider_accessors::call_get_sub_state(c, me)? == 7;
         if !plays {
             return Ok(());
         }
@@ -655,7 +652,7 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
                     let vel = lanes(read_rider(c, me, |x| x.velocity));
                     hard_vel.lt(fpu(vlength(vel)))
                 }
-                && gcall(c, GET_MAIN_STATE, [me])? != MAIN_STATE_BUMP[1];
+                && crate::rider_accessors::call_get_main_state(c, me)? != MAIN_STATE_BUMP[1];
             let negative = side.lt(FpuF32::ZERO) as usize;
             if hard {
                 // A small spin (|a| < 2 pi) gets a random number of half turns.
@@ -701,6 +698,44 @@ fn a_rider_play_bump_anim(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// Rider_PlayBumpAnim called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_rider_play_bump_anim(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00108388;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = rider_play_bump_anim(c, x0, x1, x2);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0010_7578,

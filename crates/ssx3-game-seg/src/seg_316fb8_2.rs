@@ -42,8 +42,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions called by address. --------------------------------------------------------
 
 const SREFILL: u32 = 0x0041_7648;
-const FREAD: u32 = 0x0042_0260;
-const UNGETC: u32 = 0x0042_0378;
 const ATOF: u32 = 0x0041_87a0;
 const TRUNCDFSF2: u32 = 0x0041_27a8;
 /// The integer converters the old body kept at `ccfn`.
@@ -507,7 +505,7 @@ fn scan_chars(c: &mut Cpu, s: &mut Scan, flags: u32, width: u32) -> R<Flow> {
     if flags & SUPPRESS == 0 {
         let slot = s.next_slot();
         let dst = lw(c, slot);
-        let n = gcall(c, FREAD, [dst, 1, width, fp])?;
+        let n = ssx3_game_sys::stdio::call_fread(c, dst, 1, width, fp)?;
         if n == 0 {
             return Ok(s.input_failure());
         }
@@ -722,7 +720,7 @@ fn take(c: &mut Cpu, fp: u32, text: &mut Vec<u8>, ch: u32) -> R<bool> {
 
 /// `ungetc(ch)` of the text byte `b` (sign-extended, as the old body loaded it).
 fn unget(c: &mut Cpu, fp: u32, b: u8) -> R<()> {
-    gcall(c, UNGETC, [b as i8 as i32 as u32, fp])?;
+    ssx3_game_sys::stdio::call_ungetc(c, b as i8 as i32 as u32, fp)?;
     Ok(())
 }
 

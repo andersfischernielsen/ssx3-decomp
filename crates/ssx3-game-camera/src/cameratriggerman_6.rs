@@ -30,10 +30,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `CameraTriggerMan_RemoveTriggerRegions(man)`.
-const REMOVE_TRIGGER_REGIONS: u32 = 0x0016_ca18;
-/// `CameraTriggerMan_UpdateTriggers(man, mask)`.
-const UPDATE_TRIGGERS: u32 = 0x0016_cf48;
 /// `Math_SinCos(float* sin, float* cos, float angle in f12)`.
 const SIN_COS: u32 = 0x0031_be50;
 
@@ -202,7 +198,7 @@ fn rotate_step(
 /// `void CameraTriggerMan_RemoveTriggerRegions_Wrapper(CameraTriggerMan* man)` (0x16cea8):
 /// call `CameraTriggerMan_RemoveTriggerRegions(man)`.
 pub fn camera_trigger_man_remove_trigger_regions_wrapper(c: &mut Cpu, man: u32) -> R<()> {
-    gcall(c, REMOVE_TRIGGER_REGIONS, [man])?;
+    crate::cameratriggerman_7::call_camera_trigger_man_remove_trigger_regions(c, man)?;
     Ok(())
 }
 
@@ -212,7 +208,7 @@ pub fn camera_trigger_man_empty_stub() {}
 /// `void CameraTriggerMan_UpdateTriggersMask1(CameraTriggerMan* man)` (0x16d1d8):
 /// `CameraTriggerMan_UpdateTriggers(man, 1)`.
 pub fn camera_trigger_man_update_triggers_mask1(c: &mut Cpu, man: u32) -> R<()> {
-    gcall(c, UPDATE_TRIGGERS, [man, 1])?;
+    crate::cameratriggerman_4::call_camera_trigger_man_update_triggers(c, man, 1)?;
     Ok(())
 }
 

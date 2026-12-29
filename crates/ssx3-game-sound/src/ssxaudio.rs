@@ -40,9 +40,6 @@ const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const AUDIO_SYSTEM_CTOR: u32 = 0x0028_4c68;
 const BANK_MONITOR_INSTALL_TICK_CALLBACK: u32 = 0x002a_dbf0;
 const SOUND_MANAGER_REF_STOPALL: u32 = 0x002a_df80;
-const SET_MODE: u32 = 0x0028_5be0;
-const WORLD_TRIGGER_RESET_PLAYED: u32 = 0x002b_6900;
-const RESTART_ALL_BOARD_LOOPS: u32 = 0x0029_29d8;
 const GET_GAME_MODULE: u32 = 0x0028_b1c8;
 const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
@@ -55,15 +52,9 @@ const IS_TRACKED_SOUND_PLAYING: u32 = 0x0029_5028;
 const TRACK_SOUND: u32 = 0x0029_5628;
 const LEVEL_TO_VOLUME: u32 = 0x0028_73d8;
 const SET_CHANNEL_VOLUME: u32 = 0x0028_7700;
-const GET_CHANNEL_VOLUME: u32 = 0x0028_7920;
 const CROWD_AUDIO_STOP_ALL: u32 = 0x002a_7718;
-const BANK_MONITOR_STOP_ALL: u32 = 0x002a_d3c0;
-const CROWD_AUDIO_UNLOAD: u32 = 0x002a_6f38;
 const SND_LOAD_QUEUE_FINISH_CURRENT: u32 = 0x0028_9df0;
 const SND_BANK_MAN_UNLOAD_BANK: u32 = 0x0028_bce8;
-const SND_BANK_MAN_FREE_BANK_MEMORY: u32 = 0x0028_bde0;
-const SND_LOAD_QUEUE_FLUSH: u32 = 0x0028_a230;
-const SSX_AUDIO_UNLOAD_GRUNT_BANKS: u32 = 0x0029_f5e0;
 const SND_BANK_MAN_LOAD_BANK_FROM_MEMORY: u32 = 0x0028_be60;
 const SSX_AUDIO_SYSTEM_GET_APP: u32 = 0x0028_b1c0;
 const MATH_ATAN: u32 = 0x0031_c228;
@@ -467,7 +458,7 @@ fn a_ssx_audio_system_compute_3d_pan(c: &mut Cpu) {
 pub fn audio_stop_all_sounds(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, CROWD_AUDIO_STOP_ALL, [this])?;
     let monitor = sound_object(c, this);
-    gcall(c, BANK_MONITOR_STOP_ALL, [monitor.wrapping_add(0x1d8)])?;
+    crate::bankmonitor::call_bank_monitor_stop_all(c, monitor.wrapping_add(0x1d8))?;
     Ok(())
 }
 
@@ -481,7 +472,7 @@ fn a_audio_stop_all_sounds(c: &mut Cpu) {
 /// load queue entry, unload banks 0..17 except 13, free the bank memory at 3 and 12, flush the
 /// load queue and unload the grunt banks.
 pub fn ssx_audio_system_unload_world_banks(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, CROWD_AUDIO_UNLOAD, [this])?;
+    crate::soundsys_7::call_crowd_audio_unload(c, this)?;
     let queue = sound_object(c, this);
     gcall(c, SND_LOAD_QUEUE_FINISH_CURRENT, [queue, 1])?;
     // The chain is read again before every call, as the old body did.
@@ -490,12 +481,12 @@ pub fn ssx_audio_system_unload_world_banks(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, SND_BANK_MAN_UNLOAD_BANK, [queue, i])?;
     }
     let queue = sound_object(c, this);
-    gcall(c, SND_BANK_MAN_FREE_BANK_MEMORY, [queue, 3])?;
+    crate::bankmanager::call_snd_bank_man_free_bank_memory(c, queue, 3)?;
     let queue = sound_object(c, this);
-    gcall(c, SND_BANK_MAN_FREE_BANK_MEMORY, [queue, 0xc])?;
+    crate::bankmanager::call_snd_bank_man_free_bank_memory(c, queue, 0xc)?;
     let queue = sound_object(c, this);
-    gcall(c, SND_LOAD_QUEUE_FLUSH, [queue])?;
-    gcall(c, SSX_AUDIO_UNLOAD_GRUNT_BANKS, [this])?;
+    crate::asyncsys_2::call_snd_load_queue_flush(c, queue)?;
+    crate::soundsys_2::call_unload_grunt_banks(c, this)?;
     Ok(())
 }
 
@@ -545,10 +536,10 @@ fn a_ssx_audio_system_load_memory_bank(c: &mut Cpu) {
 /// trigger played list, restart the board loops, store the game module's id at `+0x582c`, look
 /// up the BE library, and say the "20BB" line when byte `0x535c11` is 1 or 2.
 pub fn ssx_audio_system_enter_game_init(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, SET_MODE, [this, 6])?;
+    call_ssx_audio_system_set_mode(c, this, 6)?;
     let played = rd32(c, gp(c).wrapping_add(0x21e4));
-    gcall(c, WORLD_TRIGGER_RESET_PLAYED, [played])?;
-    gcall(c, RESTART_ALL_BOARD_LOOPS, [this])?;
+    crate::worldtriggermanager::call_world_trigger_manager_reset_played_list(c, played)?;
+    crate::soundsys::call_ssx_audio_system_restart_all_board_loops(c, this)?;
     let module = call_v0(c, GET_GAME_MODULE, [this])? as u32;
     let table = c.read_object::<GameModule, _>(module, |g| g.ai);
     let value = c.read_object::<Ai, _>(table, |a| a.tick);
@@ -692,10 +683,10 @@ pub fn ssx_audio_system_set_sfx_sub_channels_enabled(c: &mut Cpu, this: u32, on:
         c.f[12] = 0;
         gcall(c, SET_CHANNEL_VOLUME, [this, 0xa])?;
     } else {
-        gcall(c, GET_CHANNEL_VOLUME, [this, 5])?;
+        crate::soundsys::call_ssx_audio_system_get_channel_volume(c, this, 5)?;
         c.f[12] = c.f[0];
         gcall(c, SET_CHANNEL_VOLUME, [this, 9])?;
-        gcall(c, GET_CHANNEL_VOLUME, [this, 5])?;
+        crate::soundsys::call_ssx_audio_system_get_channel_volume(c, this, 5)?;
         c.f[12] = c.f[0];
         gcall(c, SET_CHANNEL_VOLUME, [this, 0xa])?;
     }
@@ -712,7 +703,7 @@ fn a_ssx_audio_system_set_sfx_sub_channels_enabled(c: &mut Cpu) {
 /// The shared body of the three volume-level getters: read channel `channel`'s volume, multiply
 /// by 11.0 and truncate to an integer.
 fn volume_level(c: &mut Cpu, this: u32, channel: u32) -> R<u32> {
-    gcall(c, GET_CHANNEL_VOLUME, [this, channel])?;
+    crate::soundsys::call_ssx_audio_system_get_channel_volume(c, this, channel)?;
     let product = FpuF32(c.f[0]) * FpuF32(0x4130_0000);
     Ok(product.to_i32() as u32)
 }
@@ -904,6 +895,74 @@ fn a_ssx_audio_system_get_preset_gain(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// SSXAudioSystem_SetMode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_set_mode(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00285be0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let (this, mode) = (x0, ssx3_ee_rt::cpu::sx(x1));
+        ssx_audio_system_set_mode(c, this, mode);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// SSXAudioSystem_EnterGameInit called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_ssx_audio_system_enter_game_init(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00286e20;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = ssx_audio_system_enter_game_init(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0028_4bb0,

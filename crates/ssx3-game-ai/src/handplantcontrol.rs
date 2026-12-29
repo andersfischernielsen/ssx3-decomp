@@ -51,10 +51,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `RiderAirState_CastBoardRay(state, hit)`: fills the hit record, answers the reach in `f0`.
-const CAST_BOARD_RAY: u32 = 0x0013_a7b0;
-/// `Rider_GetSubState(rider)` / `Rider_SetSubState(rider, state)` / `Rider_SetMainState(rider, s)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 const SET_SUB_STATE: u32 = 0x0011_fec8;
 const SET_MAIN_STATE: u32 = 0x0011_fe78;
 /// `AirPredictor_ClearAirTime(predictor, pos, vel)`.
@@ -63,11 +59,7 @@ const AIR_PREDICTOR: u32 = 0x0011_3998;
 const CHECK_RESET_PATH: u32 = 0x0011_6120;
 /// `Rider_Translate(rider, &vector)`.
 const TRANSLATE: u32 = 0x0010_6538;
-/// `AnimController_GetLayerAnimEntry(anim, layer)` / `_GetLayerSequence(anim, layer)`.
-const ANIM_LAYER: u32 = 0x0031_1ae8;
 const ANIM_LAYER_SEQUENCE: u32 = 0x0031_1b20;
-/// `Flags64_Test(flags, bit)`.
-const FLAGS64_TEST: u32 = 0x0014_46a0;
 /// `Rand_NextGame()`.
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
 /// `BELibrary_GetInstance()` / `BELibrary_GetInterface(be, index)` /
@@ -93,9 +85,6 @@ const WSCRIPT_POST_AIR_EVENT: u32 = 0x0030_98b0;
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
 /// `RiderAirState_CollideWalls(state, &push)`: answers whether a wall pushed.
 const COLLIDE_WALLS: u32 = 0x0013_aa48;
-/// `Rider_HandleWallCollision(rider, push-or-0)` / `Rider_CheckRiderCollisions(rider)`.
-const HANDLE_WALL_COLLISION: u32 = 0x0010_5398;
-const CHECK_RIDER_COLLISIONS: u32 = 0x0010_7888;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -296,7 +285,7 @@ pub fn rider_air_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
 
 fn post_update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let hit = sp;
-    gcall(c, CAST_BOARD_RAY, [this, hit])?;
+    crate::handplantcontrol_2::call_rider_air_state_cast_board_ray(c, this, hit)?;
     let reach = FpuF32(c.f[0]);
     if fc(0.5).le(reach) {
         // `vn = (rider.vel - hit.vel) . hit.normal`: negative while the rider moves onto the
@@ -335,7 +324,7 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     let hit = sp;
     let rider = rider_of(c, this);
     let speed = fp(vlength(rider_vel(c, rider)));
-    if gcall(c, GET_SUB_STATE, [rider])? == 5 {
+    if crate::rider_accessors::call_get_sub_state(c, rider)? == 5 {
         gcall(c, SET_SUB_STATE, [rider, 0xd])?;
     }
 
@@ -495,7 +484,7 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
 fn anim_layer(c: &mut Cpu, this: u32) -> R<u32> {
     let rider = rider_of(c, this);
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, ANIM_LAYER, [anim, 2])
+    ssx3_game_animation::root_rotation::call_layer_anim_entry(c, anim, 2)
 }
 
 /// `Flags64_Test(AnimController_GetLayerSequence(rider.anim, 2) + 0xb0, bit)`.
@@ -503,7 +492,7 @@ fn layer_flag(c: &mut Cpu, this: u32, bit: u32) -> R<u32> {
     let rider = rider_of(c, this);
     let anim = read_rider(c, rider, |r| r.rider_anim);
     let sequence = gcall(c, ANIM_LAYER_SEQUENCE, [anim, 2])?;
-    gcall(c, FLAGS64_TEST, [sequence.wrapping_add(0xb0), bit])
+    crate::handplantcontrol_6::call_flags64_test(c, sequence.wrapping_add(0xb0), bit)
 }
 
 /// The animation of the landing (0x13a17c..0x13a4c8), [`ANIM_NONE`] when none is started: the
@@ -639,9 +628,9 @@ fn land(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32, speed: FpuF32) -> R<()> {
     let rider = rider_of(c, this);
     gcall(c, SET_MAIN_STATE, [rider, 0])?;
     let rider = rider_of(c, this);
-    if gcall(c, GET_SUB_STATE, [rider])? != 0xc {
+    if crate::rider_accessors::call_get_sub_state(c, rider)? != 0xc {
         let rider = rider_of(c, this);
-        if gcall(c, GET_SUB_STATE, [rider])? == 2 {
+        if crate::rider_accessors::call_get_sub_state(c, rider)? == 2 {
             let rider = rider_of(c, this);
             gcall(c, RESET_GRIND, [rider])?;
             c.f[12] = vn.0;
@@ -652,7 +641,7 @@ fn land(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32, speed: FpuF32) -> R<()> {
         } else {
             let rider = rider_of(c, this);
             if read_rider(c, rider, |r| r.press_mode) != 0 {
-                if gcall(c, GET_SUB_STATE, [rider])? != 1 {
+                if crate::rider_accessors::call_get_sub_state(c, rider)? != 1 {
                     let rider = rider_of(c, this);
                     let (trick, controller) =
                         read_rider(c, rider, |r| (r.press_mode as u32, r.rider_anim));
@@ -708,9 +697,9 @@ fn update_walls_and_camera(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     with_sphere_tree(c, walls, |x| x.sph_mask = 0xffff_ffff);
     let rider = rider_of(c, this);
     let out = if pushed != 0 { push } else { 0 };
-    gcall(c, HANDLE_WALL_COLLISION, [rider, out])?;
+    crate::rider_3::call_rider_handle_wall_collision(c, rider, out)?;
     let rider = rider_of(c, this);
-    gcall(c, CHECK_RIDER_COLLISIONS, [rider])?;
+    crate::rider_4::call_rider_check_rider_collisions(c, rider)?;
     Ok(())
 }
 

@@ -55,13 +55,9 @@ const AWARD_BONUS_BOOST: u32 = 0x0010_e8b8;
 const CHECK_RESET_PATH: u32 = 0x0011_6120;
 /// `float ComputerActorRider_GetPathClassWeight(self, int, int, int)` (0x10d870): `f0` out.
 const CLASS_WEIGHT: u32 = 0x0010_d870;
-/// `float Rider_GetAIPathLookAheadDist(rider, int)` (0x112588): `f0` out.
-const LOOK_AHEAD: u32 = 0x0011_2588;
 /// `Path_GetClosestPoint(path, const Vec4 *pos, Vec4 *out, float *distance, int /*t0*/)`
 /// (0x26a428).
 const CLOSEST_POINT: u32 = 0x0026_a428;
-/// `int AI_CountRidersOnPath(ai, path)` (0x10fc30).
-const COUNT_RIDERS: u32 = 0x0010_fc30;
 /// `u32 Rand_NextGame()` (0x317810).
 const RAND: u32 = 0x0031_7810;
 
@@ -261,7 +257,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     // Where the rider will be: pos + vel * (look_ahead / |vel|), and how far the path is from it.
     let velocity = lanes(read_rider(c, rider, |x| x.velocity));
     let length = vlength(velocity);
-    gcall(c, LOOK_AHEAD, [rider, 1])?;
+    crate::computer_4::call_rider_get_ai_path_look_ahead_dist(c, rider, 1)?;
     let look_ahead = FpuF32(c.f[0]);
     let rider = vbase(c, at(this, AI_RIDER));
     let velocity = lanes(read_rider(c, rider, |x| x.velocity));
@@ -322,7 +318,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let unit = FpuF32::ONE.div(TWENTY_TWO);
     let level_weight = lit(c, LIT_LEVEL_WEIGHT);
     sc[2] = FpuF32::from_i32(level as i32) * (unit * level_weight);
-    let on_path = gcall(c, COUNT_RIDERS, [ai, path])?;
+    let on_path = crate::computer_3::call_ai_count_riders_on_path(c, ai, path)?;
     let rider = vbase(c, at(this, AI_RIDER));
     let mine = (read_rider(c, rider, |x| x.ai_path) == path) as u32;
     let others = on_path.wrapping_sub(mine) as i32;

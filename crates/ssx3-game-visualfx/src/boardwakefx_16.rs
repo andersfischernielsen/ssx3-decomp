@@ -35,7 +35,6 @@ type R<T> = Result<T, Unwound>;
 
 const RIDER_CTOR: u32 = 0x0011_b698;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const EMITTER_CTOR: u32 = 0x0037_14b8;
 const CONFIGURE_FOR_RIDER: u32 = 0x002e_26b8;
 const SETUP_EMITTERS: u32 = 0x002d_f448;
 const SPRAY_FX_RESET: u32 = 0x002d_f3b0;
@@ -749,7 +748,7 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
         let emitter_array = emitter_pool.wrapping_add(EMITTER_ARRAY_OFFSET);
         let mut elem = emitter_array;
         for _ in 0..EMITTER_COUNT {
-            let _ = gcall(c, EMITTER_CTOR, [elem])?;
+            let _ = ssx3_game_render::particle::call_emitter_ctor(c, elem)?;
             elem = elem.wrapping_add(EMITTER_STRIDE);
         }
         with_dynamic_spray_fx(c, this, |d| d.emitters = emitter_array);

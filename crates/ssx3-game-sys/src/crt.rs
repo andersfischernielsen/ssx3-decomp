@@ -31,14 +31,10 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `__deregister_frame_info(void *begin)`.
-const DEREGISTER_FRAME_INFO: u32 = 0x0041_4780;
 /// `__do_global_ctors()`.
 const DO_GLOBAL_CTORS: u32 = 0x0040_fbe0;
 /// `__terminate()`: calls the installed terminate handler.
 const TERMINATE: u32 = 0x0041_03b0;
-/// `_fwalk(struct _reent *, int (*fn)(FILE *))`.
-const FWALK: u32 = 0x0041_7418;
 /// `_cleanup_r(struct _reent *)`.
 const CLEANUP_R: u32 = 0x0041_6fc0;
 /// `_exit(int status)`, the crt0 stub.
@@ -90,7 +86,7 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 /// `void __do_global_dtors_aux(void)` (0x100218): deregister the EH frame info once.
 pub fn do_global_dtors_aux(c: &mut Cpu) -> R<()> {
-    gcall(c, DEREGISTER_FRAME_INFO, [EH_FRAME_BEGIN])?;
+    crate::eh::call_deregister_frame_info_a(c, EH_FRAME_BEGIN)?;
     Ok(())
 }
 
@@ -150,7 +146,7 @@ pub fn pure_virtual(c: &mut Cpu) -> R<()> {
 /// `int _cleanup_r(struct _reent *ptr)` (0x416fc0): flush every open stream
 /// (`_fwalk(ptr, <stream flush>)`); the result is `_fwalk`'s.
 pub fn cleanup_r(c: &mut Cpu, ptr: u32) -> R<u32> {
-    gcall(c, FWALK, [ptr, CLEANUP_STREAM])
+    crate::stdio::call_fwalk(c, ptr, CLEANUP_STREAM)
 }
 
 /// `void _cleanup(void)` (0x416fe0): `_cleanup_r(_REENT)`; the result is `_fwalk`'s.

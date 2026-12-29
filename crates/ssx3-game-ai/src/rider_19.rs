@@ -49,9 +49,6 @@ type V4 = [VuF32; 4];
 /// `CollSegment* CollSegment_ctor(CollSegment*, const Vec4* from, const Vec4* to, int mask,
 /// float radius /*f12*/)`.
 const COLL_SEGMENT_CTOR: u32 = 0x0032_e100;
-/// `float OverlapList_FindClosestContact(OverlapList*, const CollSegment*, Hit*, int)` (the
-/// distance along the ray in `f0`; the hit record is filled in).
-const FIND_CLOSEST_CONTACT: u32 = 0x0033_42d0;
 /// `void RiderBase_TriggerDynamicSpray(void* obj, const Vec4* point, const Vec4* normal, int
 /// surface, float speed /*f12*/)`.
 const TRIGGER_DYNAMIC_SPRAY: u32 = 0x0011_1aa0;
@@ -252,7 +249,13 @@ fn probe_ground(c: &mut Cpu, r: u32, pos: Pos) -> R<()> {
             [buf + F_RAY, buf + F_LOW, buf + F_HIGH, RAY_MASK],
         )?;
         let list = read_rider(c, r, |x| x.overlap_list);
-        gcall(c, FIND_CLOSEST_CONTACT, [list, buf + F_RAY, hit, 0])?;
+        ssx3_game_intersect::worldsphtree_8::call_overlap_list_find_closest_contact(
+            c,
+            list,
+            buf + F_RAY,
+            hit,
+            0,
+        )?;
         let dist = FpuF32(c.f[0]);
         with_rider(c, r, |x| x.last_ground_normal = x.ground_normal);
 

@@ -156,7 +156,7 @@ fn composite(c: &mut Cpu, this: u32, flags: u32, members: &[(u32, u32)]) -> R<u3
     for &(off, dtor) in members {
         gcall(c, dtor, [at(this, off), MEMBER_FLAGS])?;
     }
-    gcall(c, ITEM_DTOR, [this, flags])
+    crate::menu::call_item_dtor(c, this, flags)
 }
 
 /// `MenuSysGroupItem_dtor` (0x2d3db0): the page member at `+0x18`, then the item.

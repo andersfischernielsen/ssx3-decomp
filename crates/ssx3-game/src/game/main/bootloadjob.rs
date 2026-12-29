@@ -38,9 +38,6 @@ const IOP_POWEROFF: u32 = 0x0031_9930;
 const IOP_MSIFRPC: u32 = 0x0031_97d0;
 const SPRINTF: u32 = 0x0041_7828;
 const FILESYS_ADDBIGSYNC: u32 = 0x003d_ed50;
-const BXFILE_EXISTS: u32 = 0x0031_7f38;
-const MEM_ALLOC: u32 = 0x0031_7d70;
-const HASH32: u32 = 0x0031_7670;
 const BE_GET: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const BX_AUDIO: u32 = 0x0028_b180;
@@ -146,7 +143,7 @@ fn load_net_drivers(c: &mut Cpu, buf: u32, at: u32) -> Flow {
 
 /// `if (BXFILE_exists(name)) FILESYS_addbigsync(name, 0, 100, out)`.
 fn big_if_exists(c: &mut Cpu, name: u32, out: u32) -> Flow {
-    if gcall(c, BXFILE_EXISTS, [name, 0, 0, 0])? != 0 {
+    if ssx3_game_sys::eafile::call_adapt_path_exists(c, name)? != 0 {
         gcall(c, FILESYS_ADDBIGSYNC, [name, 0, 0x64, out])?;
     }
     Ok(())
@@ -206,10 +203,10 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
     )?;
 
     // ScriptEngine: alloc, construct, InitOnce.
-    let sm = gcall(c, MEM_ALLOC, [0xa50, data(0x5730), 0, 0])?;
-    let sm = gcall(c, 0x0027_7f20, [sm, 0, 0, 0])?;
+    let sm = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0xa50, data(0x5730), 0, 0)?;
+    let sm = ssx3_game_scripter::datamanager::call_script_engine_ctor(c, sm, 0, 0, 0)?;
     c.sw(gp(c).wrapping_sub(0x84c), sm as u64);
-    gcall(c, 0x0027_8210, [sm, 0, 0, 0])?;
+    ssx3_game_scripter::datamanager::call_script_engine_load_master(c, sm, 0, 0)?;
 
     // input.map and input2.map.
     let m0 = gcall(c, 0x0022_6b60, [app, data(0x5720), 0, 0])?;
@@ -219,19 +216,25 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
 
     // Two cInputs (setPad, setMap), one per pad.
     for j in 0..2u32 {
-        let input = gcall(c, MEM_ALLOC, [8, HI_STR2.wrapping_add(0x29d0), 0, 0])?;
+        let input = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
+            c,
+            8,
+            HI_STR2.wrapping_add(0x29d0),
+            0,
+            0,
+        )?;
         if input != 0 {
             c.object::<Input>(input);
         }
         let pad = c.lw(app + APP_PADS + 4 * j) as u32;
         let map = c.lw(app + APP_INPUT_MAPS) as u32;
-        gcall(c, 0x0024_4400, [input, pad, 0, 0])?; // cInput_setPad
-        gcall(c, 0x0024_4408, [input, map, 0, 0])?; // cInput_setMap
+        ssx3_game_main::ssxappdtor_2::call_value_pair_set_first(c, input, pad)?; // cInput_setPad
+        ssx3_game_main::ssxappdtor_2::call_value_pair_set_second(c, input, map)?; // cInput_setMap
         c.sw(app + APP_PLAYERS + 4 * j, input as u64);
     }
 
     // The font interface: alloc 0x44, zero the entries and the counters.
-    let fonts = gcall(c, MEM_ALLOC, [0x44, data(0x56f0), 0, 0])?;
+    let fonts = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x44, data(0x56f0), 0, 0)?;
     c.sw(fonts, 0);
     for k in 0..12u32 {
         c.sw(fonts + 4 + 4 * k, 0);
@@ -241,27 +244,27 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
     c.sw(fonts + 0x38, 0);
     c.sw(fonts + 0x3c, 0);
     c.sw(fonts + 0x40, 0);
-    let h = gcall(c, HASH32, [HI_STR2.wrapping_add(0x29d8), 0, 0, 0])?; // "fefont_b"
+    let h = ssx3_game_fe::ui_boundaries::call_str_hash_a(c, HI_STR2.wrapping_add(0x29d8))?; // "fefont_b"
     let f = c.lw(app + APP_FONTS) as u32;
-    gcall(c, 0x0039_84b0, [f, 0, data(0x56d8), h])?; // cUIFontInterface_addFontEntry(fefont)
-    let h = gcall(c, HASH32, [HI_STR2.wrapping_add(0x29e0), 0, 0, 0])?; // "hudfont_b"
+    ssx3_game_ui::uiengine::call_uifont_set_add_font(c, f, 0, data(0x56d8), h)?; // cUIFontInterface_addFontEntry(fefont)
+    let h = ssx3_game_fe::ui_boundaries::call_str_hash_a(c, HI_STR2.wrapping_add(0x29e0))?; // "hudfont_b"
     let f = c.lw(app + APP_FONTS) as u32;
-    gcall(c, 0x0039_84b0, [f, 1, data(0x56c0), h])?; // addFontEntry(hudfont)
+    ssx3_game_ui::uiengine::call_uifont_set_add_font(c, f, 1, data(0x56c0), h)?; // addFontEntry(hudfont)
     let f = c.lw(app + APP_FONTS) as u32;
-    gcall(c, 0x0039_8568, [f, 0, 0, 0])?; // cUIFontInterface_loadFonts
+    ssx3_game_ui::uiengine_3::call_ui_font_set_load_fonts(c, f)?; // cUIFontInterface_loadFonts
     let be = gcall(c, BE_GET, [0; 4])?;
     c.sw(app + APP_BE, be as u64);
 
     // BE options, the locale, the animation data.
     gcall(c, 0x0022_8c08, [app, 0, 0, 0])?; // SSXApp_ApplyDisplayOptions
-    gcall(c, 0x0022_8a78, [app, 0, 0, 0])?; // SSXApp_LoadLocale
+    ssx3_game_main::ssxapp_4::call_ssx_app_load_locale(c, app)?; // SSXApp_LoadLocale
     gcall(c, 0x0031_1870, [0; 4])?; // cRiderAnimBase_initAIAnimEventMap
-    let m = gcall(c, MEM_ALLOC, [0x1848, data(0x56a8), 0, 0])?; // GameAnimMap
-    let m = gcall(c, 0x0031_4d98, [m, 0, 0, 0])?;
+    let m = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x1848, data(0x56a8), 0, 0)?; // GameAnimMap
+    let m = ssx3_game_animation::mdfarchive::call_ctor(c, m)?;
     c.sw(app + APP_ANIM_MAP, m as u64);
-    gcall(c, 0x0031_4dd8, [m, 0, 0, 0])?; // cGameAnimMap_initMap
-    let d = gcall(c, MEM_ALLOC, [0x3fc, data(0x5698), 0, 0])?; // AnimDataBase
-    let d = gcall(c, 0x0031_1048, [d, 0, 0, 0])?;
+    ssx3_game_animation::mdfarchive::call_build_name_index(c, m)?; // cGameAnimMap_initMap
+    let d = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x3fc, data(0x5698), 0, 0)?; // AnimDataBase
+    let d = ssx3_game_animation::animmodel::call_ctor(c, d)?;
     c.sw(app + APP_ANIM_DB, d as u64);
     let be = gcall(c, BE_GET, [0; 4])?;
     gcall(c, BE_GET_INTERFACE, [be, 4, 0, 0])?;
@@ -294,11 +297,16 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
     // WORLDTRIGGERMANAGER_Init, then the command-line track.
     gcall(c, 0x002b_4b08, [0; 4])?;
     let track = c.lw(app + APP_CMDLINE_TRACK) as u32;
-    if gcall(c, 0x0041_65a8, [track, HI_STR2.wrapping_add(0x29e8), 0, 0])? != 0 {
+    if crate::game::native_audit_extra_4::call_strcmp(c, track, HI_STR2.wrapping_add(0x29e8))? != 0
+    {
         let be = gcall(c, BE_GET, [0; 4])?;
         gcall(c, BE_GET_INTERFACE, [be, 0, 0, 0])?;
         let track = c.lw(app + APP_CMDLINE_TRACK) as u32;
-        gcall(c, 0x0031_84e8, [gp(c).wrapping_add(0x1bc8), track, 0, 0])?; // cBXString::operator=
+        ssx3_game_be::bedbreward::call_c_bx_string_assign_cstr(
+            c,
+            gp(c).wrapping_add(0x1bc8),
+            track,
+        )?; // cBXString::operator=
     }
     Ok(())
 }

@@ -49,8 +49,6 @@ type V4 = [VuF32; 4];
 const SINCOS: u32 = 0x0031_be50;
 /// `Rider_BuildWorldMatrix(rider)`.
 const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `RiderHandplantState_UpdateVelocity(state)`.
-const UPDATE_VELOCITY: u32 = 0x0013_9548;
 /// `AirPredictor_Prime(ap, &pos, &vel, time)` (time in `f12`) and `AirPredictor_Update(ap, &pos,
 /// &vel, dt)` (dt in `f12`).
 const AP_START_LAUNCH: u32 = 0x0011_35b8;
@@ -61,7 +59,6 @@ const RIDER_UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
 const AVALANCHE_INFO: u32 = 0x002d_a1c0;
 /// `Player_dtor(this, 0)`, `Rider_dtor(rider, 0)`, `__builtin_delete(this)`.
 const PLAYER_DTOR: u32 = 0x0012_5eb8;
-const RIDER_DTOR: u32 = 0x0011_b978;
 const DELETE: u32 = 0x0031_7e50;
 /// `cGameComm_OnRaceStart(comm)`.
 const GAME_COMM_ON_RACE_START: u32 = 0x0025_8988;
@@ -427,7 +424,7 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
         }
         if vel_zero {
             // The velocity step reads and fills the part through the pointer.
-            let moved = c.lend_whole(&[hp], |c| gcall(c, UPDATE_VELOCITY, [hp]))? != 0;
+            let moved = c.lend_whole(&[hp], |c| call_update_velocity(c, hp))? != 0;
             if moved {
                 let up = rdq(c, UP_VEC);
                 let up5 = vscale(up, VuF32(F_5_0));
@@ -633,7 +630,7 @@ pub fn mission_rider_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     }
     gcall(c, PLAYER_DTOR, [this, 0])?;
     if flags & 2 != 0 {
-        gcall(c, RIDER_DTOR, [rider, 0])?;
+        crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
         gcall(c, DELETE, [this])?;
@@ -785,6 +782,68 @@ fn a_reset_at_matrix(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// RiderHandplantState_UpdateVelocity called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_update_velocity(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x00139548;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let v = rider_handplant_state_update_velocity(c, x0);
+        set_ret(c, v as u32);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// DangerMan_GetRiderDangerLevel called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_danger_level(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001441b8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = danger_man_get_rider_danger_level(c, x0, x1);
+        done(c, ra, r.map(Some));
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0013_9548,

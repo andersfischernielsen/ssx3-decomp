@@ -37,16 +37,13 @@ type R<T> = Result<T, Unwound>;
 
 const PATH_PLAT_FIND_FREE_TRACK_SLOT: u32 = 0x002a_e1b8;
 const PATH_PLAT_TRACK_INIT: u32 = 0x002a_e138;
-const PATH_PLAT_FIND_BANK_SLOT: u32 = 0x002a_e230;
 const PATH_PLAT_CLEAR_BANK: u32 = 0x002a_e1f0;
 const PATH_PLAT_FORGET_PLAYER: u32 = 0x002a_e188;
 const SND_PLAY_SET_DEF: u32 = 0x003b_a020;
 const SNDSTRM_CREATE: u32 = 0x003b_7818;
-const SNDSTRM_DESTROY: u32 = 0x003b_7838;
 const LIBC_SPRINTF: u32 = 0x0041_7828;
 const SPCH_START_NEXT_REQUEST: u32 = 0x003d_7ec8;
 const C_SOUNDSYS_CTOR: u32 = 0x002a_de88;
-const C_BANKMANAGER_CTOR: u32 = 0x0028_b9b8;
 const C_STREAMSYS_CTOR: u32 = 0x002a_a490;
 const C_SPEECHSYS_CLEAR_REQUESTS: u32 = 0x002b_1428;
 const OPERATOR_NEW: u32 = 0x0031_7e30;
@@ -283,7 +280,7 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
     let slot_at = PATH_PLAT_PLAYERS.wrapping_add(idx.wrapping_shl(2));
     let player = rd32(c, slot_at);
     if read_player(c, player, |p| p.is_bank) != 0 {
-        gcall(c, PATH_PLAT_FIND_BANK_SLOT, [idx, 0xffff_ffff])?;
+        crate::bankmonitor::call_path_plat_find_bank_slot(c, idx, 0xffff_ffff)?;
         let first = c.g[V0][0];
         if (first as i64) >= 0 {
             let mut off = (first as u32).wrapping_mul(PATH_BANK_SIZE);
@@ -298,7 +295,7 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
                     }
                 }
                 gcall(c, PATH_PLAT_CLEAR_BANK, [record, 0xffff_ffff])?;
-                gcall(c, PATH_PLAT_FIND_BANK_SLOT, [idx, 0xffff_ffff])?;
+                crate::bankmonitor::call_path_plat_find_bank_slot(c, idx, 0xffff_ffff)?;
                 let next = c.g[V0][0];
                 if (next as i64) < 0 {
                     break;
@@ -312,8 +309,8 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
         gcall(c, PATH_PLAT_FORGET_PLAYER, [player, 0xffff_ffff])?;
     } else {
         let handle = read_player(c, player, |p| p.handle);
-        gcall(c, SNDSTRM_DESTROY, [handle])?;
-        gcall(c, PATH_PLAT_FORGET_PLAYER, [player])?;
+        ssx3_game_sys::sndstrm::call_adapt_close(c, handle)?;
+        crate::bankmonitor::call_path_plat_remove_track_slot(c, player)?;
     }
     Ok(())
 }
@@ -356,7 +353,7 @@ pub fn speech_system_ctor(
             set_vbase(c, this.wrapping_add(SPEECH_SOUNDSYS_PTR), vsound);
             gcall(c, C_SOUNDSYS_CTOR, [vsound, heap, vstream, max_streams])?;
             let bank = vbase(c, this.wrapping_add(SPEECH_STREAMSYS_BASE));
-            gcall(c, C_BANKMANAGER_CTOR, [bank, 0, max_banks, heap])?;
+            crate::bankmanager_3::call_snd_bank_man_ctor(c, bank, 0, max_banks, heap)?;
             let stream = vbase(c, this);
             gcall(
                 c,

@@ -44,9 +44,6 @@ const ATTACHED_EMITTER_FX_RESET: u32 = 0x002f_1a00;
 const ATTACHED_EMITTER_FX_FIND_BONES: u32 = 0x002f_22c8;
 const NOISE_FRACTAL1D: u32 = 0x002d_1928;
 const DYNAMIC_EMITTER_SPAWN: u32 = 0x0037_10d0;
-const DYNAMIC_EMITTER_RENDER: u32 = 0x0037_1380;
-const ATTACHED_EMITTER_TYPE_FREE_PART1: u32 = 0x002f_8ff8;
-const ATTACHED_EMITTER_TYPE_FREE_PART2: u32 = 0x002f_a5f8;
 const ATTACHED_EMITTER_TYPE_INIT_PART1: u32 = 0x002f_83b0;
 const ATTACHED_EMITTER_TYPE_INIT_PART2: u32 = 0x002f_9838;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
@@ -277,8 +274,8 @@ fn transform_vec(rows: &[Vec4; 4], v: Vec4) -> Vec4 {
 /// `void AttachedEmitterFX_FreeTypeData(void)` (0x2f1810): run the two type-data shutdown hooks;
 /// if the global type-data array is present, free it; clear the global.
 pub fn attached_emitter_fx_free_type_data(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, ATTACHED_EMITTER_TYPE_FREE_PART1, [])?;
-    let _ = gcall(c, ATTACHED_EMITTER_TYPE_FREE_PART2, [])?;
+    let _ = crate::worldlightman_7::call_attached_emitter_type_data_free_part1(c)?;
+    let _ = crate::worldlightman_7::call_attached_emitter_type_data_free_part2(c)?;
     let gp = gp32(c);
     let data = c.lw(gp.wrapping_add(GP_TYPE_DATA_ARRAY));
     if data != 0 {
@@ -652,7 +649,11 @@ pub fn attached_emitter_fx_render(c: &mut Cpu, fx: u32) -> R<()> {
                 visible = c.lw(info.wrapping_add(INFO_VISIBLE)) != 0;
             }
             if visible {
-                let _ = gcall(c, DYNAMIC_EMITTER_RENDER, [emitter, level as u32])?;
+                let _ = ssx3_game_render::particle_10::call_dynamic_emitter_render(
+                    c,
+                    emitter,
+                    level as u32,
+                )?;
             }
         }
     }

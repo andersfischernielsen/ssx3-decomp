@@ -25,6 +25,15 @@ pub fn enter(c: &Cpu, start: u32) {
     let _ = (c, start);
 }
 
+/// A call a typed caller made directly (no registers, no function table): recorded with the
+/// argument lanes its callee declares (`ints`: a0..a3, t0..t3; `floats`: f12..f15 bits), the
+/// others zero.
+pub fn enter_direct(start: u32, ints: [u64; 8], floats: [u32; 4]) {
+    #[cfg(feature = "calltrace")]
+    trace::enter_direct(start, ints, floats);
+    let _ = (start, ints, floats);
+}
+
 /// Differential tests (feature `calltrace`): the calls a function makes,
 /// with their arguments, so a replacement that passes a wrong argument to a
 /// real callee shows up even when the result does not.
@@ -146,6 +155,26 @@ pub mod trace {
 
     fn drain() -> Vec<BoundaryCall> {
         T.with(|t| t.borrow_mut().take().unwrap_or_default())
+    }
+
+    pub(super) fn enter_direct(start: u32, ints: [u64; 8], floats: [u32; 4]) {
+        if PAUSED.with(|p| p.get()) > 0 {
+            return;
+        }
+        let f = floats.map(u64::from);
+        let call = BoundaryCall {
+            args: [start as u64, ints[0], ints[1], ints[2], ints[3], f[0], f[1]],
+            extra: [ints[4], ints[5], ints[6], ints[7], f[2], f[3]],
+            ra: 0,
+        };
+        T.with(|t| {
+            if let Some(v) = t.borrow_mut().as_mut() {
+                if v.len() < LIMIT.with(|l| l.get()) {
+                    CYC.with(|y| y.borrow_mut().push(0));
+                    v.push(call);
+                }
+            }
+        });
     }
 
     pub(super) fn enter(c: &Cpu, start: u32) {

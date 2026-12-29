@@ -72,11 +72,6 @@ const CTM_UPDATE_TRIGGERS: u32 = 0x0016_cf48;
 const REMOVE_ALL_TRIGGERS: u32 = 0x0016_cbe0;
 /// `CameraTriggerMan_UpdateTriggersMask2(man)`.
 const CTM_UPDATE_TRIGGERS_MASK2: u32 = 0x0016_d1b8;
-/// `CameraTriggerStack_Clear(stack)`, `CameraTriggerMan_Destroy(man)`,
-/// `ActiveCameraTriggerList_Clear(list)` and `cCamera_resetChaseControllerSwitches()`.
-const STACK_CLEAR: u32 = 0x0016_d200;
-const CTM_DESTROY: u32 = 0x0016_c098;
-const ACTIVE_LIST_CLEAR: u32 = 0x0016_c628;
 const RESET_CHASE_SWITCHES: u32 = 0x0015_dc18;
 /// The manager's two trigger stacks and two active lists.
 const CTM_STACK_A: u32 = 0x1c;
@@ -471,11 +466,17 @@ pub fn camera_trigger_man_remove_all_triggers(c: &mut Cpu, man: u32) -> R<()> {
         }
         i = i.wrapping_add(1);
     }
-    gcall(c, STACK_CLEAR, [man.wrapping_add(CTM_STACK_A)])?;
-    gcall(c, STACK_CLEAR, [man.wrapping_add(CTM_STACK_B)])?;
-    gcall(c, CTM_DESTROY, [man])?;
-    gcall(c, ACTIVE_LIST_CLEAR, [man.wrapping_add(CTM_ACTIVE_A)])?;
-    gcall(c, ACTIVE_LIST_CLEAR, [man.wrapping_add(CTM_ACTIVE_B)])?;
+    call_camera_trigger_stack_clear(c, man.wrapping_add(CTM_STACK_A))?;
+    call_camera_trigger_stack_clear(c, man.wrapping_add(CTM_STACK_B))?;
+    crate::cameratriggerlist::call_camera_trigger_man_destroy(c, man)?;
+    crate::triggeralgorithms::call_active_camera_trigger_list_clear(
+        c,
+        man.wrapping_add(CTM_ACTIVE_A),
+    )?;
+    crate::triggeralgorithms::call_active_camera_trigger_list_clear(
+        c,
+        man.wrapping_add(CTM_ACTIVE_B),
+    )?;
     // The old body leaves the second list's address in `a0` for this argument-less callee.
     gcall(c, RESET_CHASE_SWITCHES, [man.wrapping_add(CTM_ACTIVE_B)])?;
     Ok(())
@@ -588,6 +589,73 @@ fn a_camera_trigger_stack_clear(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// CameraTriggerMan_UpdateTriggers called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_man_update_triggers(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0016cf48;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, ssx3_ee_rt::cpu::sx(x1), 0, 0, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = camera_trigger_man_update_triggers(c, x0, ssx3_ee_rt::cpu::sx(x1));
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CameraTriggerStack_Clear called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_camera_trigger_stack_clear(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0016d200;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        camera_trigger_stack_clear(c, x0);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
         0x0017_0d20,

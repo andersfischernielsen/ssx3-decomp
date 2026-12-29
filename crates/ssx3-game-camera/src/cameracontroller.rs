@@ -38,20 +38,6 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const ALGORITHM_LIST_CTOR: u32 = 0x0015_c930;
 const ALGORITHM_LIST_DTOR: u32 = 0x0015_c940;
 const ALGORITHM_LIST_PUSH: u32 = 0x0015_c988;
-/// `AlgorithmList_Clear(list)`.
-const ALGORITHM_LIST_CLEAR: u32 = 0x0015_cb08;
-/// `CamController_ctor(this, camera)`, `_dtor(this, flags)`, `_Reset(this)`,
-/// `_ResetForRider(this, rider)`, `_ClearAlgorithms(this)`.
-const CAM_CONTROLLER_CTOR: u32 = 0x0015_cba0;
-const CAM_CONTROLLER_DTOR: u32 = 0x0015_cc10;
-const CAM_CONTROLLER_RESET: u32 = 0x0015_ccf0;
-const CAM_CONTROLLER_RESET_FOR_RIDER: u32 = 0x0015_cc70;
-const CAM_CONTROLLER_CLEAR_ALGORITHMS: u32 = 0x0015_cd60;
-/// `ManualCamAlgo_ctor(mem)`, `EditorCamAlgo_ctor(mem)`, `ManualCamController_SelectAlgorithm(this,
-/// kind)`.
-const MANUAL_CAM_ALGO_CTOR: u32 = 0x0015_fd08;
-const EDITOR_CAM_ALGO_CTOR: u32 = 0x0015_ffb0;
-const MANUAL_CAM_SELECT_ALGORITHM: u32 = 0x0015_cf80;
 /// `ChaseCamController_SetAlgorithm(ctrl, kind, ctx, float blend)`.
 const CHASE_CAM_SET_ALGORITHM: u32 = 0x0015_d078;
 /// `GameCamera_ResetDefaultChase(camera)` and `cSplashManager_ResetForCamera(camera)`.
@@ -213,13 +199,13 @@ pub fn cam_controller_reset_for_rider(c: &mut Cpu, this: u32, rider: u32) -> R<(
 /// the callee's `v0` (a tail call).
 pub fn cam_controller_clear_algorithms(c: &mut Cpu, this: u32) -> R<u32> {
     let list = rd32(c, this + CC_ALGORITHMS);
-    gcall(c, ALGORITHM_LIST_CLEAR, [list])
+    crate::cameraalgolist::call_algorithm_list_clear(c, list)
 }
 
 /// `void CamController_SetAlgorithm(CamController* this, void* algo, void* arg)` (0x15cf28):
 /// clear the list and push the one algorithm with blend 1.0.
 pub fn cam_controller_set_algorithm(c: &mut Cpu, this: u32, algo: u32, arg: u32) -> R<()> {
-    gcall(c, CAM_CONTROLLER_CLEAR_ALGORITHMS, [this])?;
+    call_cam_controller_clear_algorithms(c, this)?;
     let list = rd32(c, this + CC_ALGORITHMS);
     c.f[12] = ONE_BITS;
     gcall(c, ALGORITHM_LIST_PUSH, [list, algo, arg])?;
@@ -232,7 +218,7 @@ pub fn cam_controller_set_algorithm(c: &mut Cpu, this: u32, algo: u32, arg: u32)
 /// the base controller, switch to the manual method table, build the manual and editor
 /// algorithms and select the manual one. Returns `this`.
 pub fn manual_cam_controller_ctor(c: &mut Cpu, this: u32, camera: u32) -> R<u32> {
-    gcall(c, CAM_CONTROLLER_CTOR, [this, camera])?;
+    call_cam_controller_ctor(c, this, camera)?;
     wr32(c, this + CC_VTABLE, CC_VTABLE_MANUAL);
     wr32(c, this + CC_FIELD0, 1);
     let mem = gcall(
@@ -240,16 +226,16 @@ pub fn manual_cam_controller_ctor(c: &mut Cpu, this: u32, camera: u32) -> R<u32>
         MEM_ALLOC_NAMED,
         [MC_ALGO_SIZE, MANUAL_ALGO_TAG, ALLOC_FLAGS, 0],
     )?;
-    let manual = gcall(c, MANUAL_CAM_ALGO_CTOR, [mem])?;
+    let manual = crate::camera::call_manual_cam_algo_ctor(c, mem)?;
     wr32(c, this + MC_MANUAL_ALGO, manual);
     let mem = gcall(
         c,
         MEM_ALLOC_NAMED,
         [MC_ALGO_SIZE, EDITOR_ALGO_TAG, ALLOC_FLAGS, 0],
     )?;
-    let editor = gcall(c, EDITOR_CAM_ALGO_CTOR, [mem])?;
+    let editor = crate::camera::call_editor_cam_algo_ctor(c, mem)?;
     wr32(c, this + MC_EDITOR_ALGO, editor);
-    gcall(c, MANUAL_CAM_SELECT_ALGORITHM, [this, MANUAL_KIND])?;
+    crate::camera::call_manual_cam_controller_select_algorithm(c, this, MANUAL_KIND)?;
     Ok(this)
 }
 
@@ -265,14 +251,14 @@ pub fn manual_cam_controller_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if editor != 0 {
         delete_owned(c, editor)?;
     }
-    gcall(c, CAM_CONTROLLER_DTOR, [this, flags])?;
+    call_cam_controller_dtor(c, this, flags)?;
     Ok(())
 }
 
 /// `void ManualCamController_ResetForRider(this, int rider)` (0x15ce98): reset the base
 /// controller for the rider and tell the manual algorithm (slot `+0x18`).
 pub fn manual_cam_controller_reset_for_rider(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    gcall(c, CAM_CONTROLLER_RESET_FOR_RIDER, [this, rider])?;
+    call_cam_controller_reset_for_rider(c, this, rider)?;
     let algo = rd32(c, this + MC_MANUAL_ALGO);
     let (that, func) = method(c, algo, VT_RESET_FOR_RIDER);
     gcall(c, func, [that, rider])?;
@@ -282,7 +268,7 @@ pub fn manual_cam_controller_reset_for_rider(c: &mut Cpu, this: u32, rider: u32)
 /// `void ManualCamController_Reset(this)` (0x15cee8): reset the base controller, then the manual
 /// algorithm (slot `+0x20`).
 pub fn manual_cam_controller_reset(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, CAM_CONTROLLER_RESET, [this])?;
+    call_cam_controller_reset(c, this)?;
     let algo = rd32(c, this + MC_MANUAL_ALGO);
     let (that, func) = method(c, algo, VT_RESET);
     gcall(c, func, [that])?;
@@ -391,6 +377,169 @@ fn a_cam_controller_clear_algorithms(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// CamController_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cam_controller_ctor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015cba0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = cam_controller_ctor(c, x0, x1);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CamController_dtor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cam_controller_dtor(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015cc10;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = cam_controller_dtor(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CamController_ResetForRider called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cam_controller_reset_for_rider(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015cc70;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = cam_controller_reset_for_rider(c, x0, x1);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CamController_Reset called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cam_controller_reset(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015ccf0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = cam_controller_reset(c, x0);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// CamController_ClearAlgorithms called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_cam_controller_clear_algorithms(
+    c: &mut Cpu,
+    x0: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x0015cd60;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = cam_controller_clear_algorithms(c, x0);
+        done(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0015_cba0, a_cam_controller_ctor, "CamController_ctor"),
     (0x0015_cc10, a_cam_controller_dtor, "CamController_dtor"),

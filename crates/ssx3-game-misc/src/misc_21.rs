@@ -53,10 +53,7 @@ const EA_MEM_COPY: u32 = 0x003e_6574;
 const STRLEN: u32 = 0x0041_6810;
 const SERIALIZE_WRITE_U32: u32 = 0x002d_21d0;
 const SERIALIZE_WRITE_U32_2: u32 = 0x002d_2210;
-const SERIALIZE_WRITE_U8: u32 = 0x002d_23c8;
-const SERIALIZE_READ_U32: u32 = 0x002d_2510;
 const SERIALIZE_READ_U32_2: u32 = 0x002d_2558;
-const SERIALIZE_READ_U8: u32 = 0x002d_2790;
 
 // --- Guest data and named offsets. -------------------------------------------------------------
 
@@ -679,7 +676,7 @@ pub fn serialize_write_string(c: &mut Cpu) -> R<Option<u64>> {
             sum = st.sum;
             cursor = sx(cursor.wrapping_add(1)) as u32;
             index = sx(index.wrapping_add(1)) as u32;
-            let ret = gcall(c, SERIALIZE_WRITE_U8, [stream, st.ch])?;
+            let ret = ssx3_game_seg::seg_1d3510::call_serialize_write_u8(c, stream, st.ch)?;
             sum = sx(sum.wrapping_add(ret)) as u32;
         }
         pc => {
@@ -707,10 +704,10 @@ pub fn serialize_write_string(c: &mut Cpu) -> R<Option<u64>> {
             }
             cursor = sx(cursor.wrapping_add(1)) as u32;
             index = sx(index.wrapping_add(1)) as u32;
-            let ret = gcall(c, SERIALIZE_WRITE_U8, [stream, ch])?;
+            let ret = ssx3_game_seg::seg_1d3510::call_serialize_write_u8(c, stream, ch)?;
             sum = sx(sum.wrapping_add(ret)) as u32;
         } else {
-            let _ = gcall(c, SERIALIZE_WRITE_U8, [stream, 0])?;
+            let _ = ssx3_game_seg::seg_1d3510::call_serialize_write_u8(c, stream, 0)?;
             return Ok(Some(sx(sum.wrapping_add(1))));
         }
     }
@@ -748,7 +745,7 @@ pub fn serialize_write_data_block(c: &mut Cpu, stream: u32, pp: u32) -> R<u64> {
         let addr = data.wrapping_add(cursor);
         let byte = c.lb(addr) as u32;
         cursor = sx(cursor.wrapping_add(1)) as u32;
-        let ret = gcall(c, SERIALIZE_WRITE_U8, [stream, byte])?;
+        let ret = ssx3_game_seg::seg_1d3510::call_serialize_write_u8(c, stream, byte)?;
         let block_iter = c.lw(pp) as u32;
         total = sx((total as u32).wrapping_add(ret));
         let size_now = c.lw(block_iter.wrapping_add(COMM_BLOCK_SIZE));
@@ -781,7 +778,7 @@ fn serialize_read_words(c: &mut Cpu, stream: u32, out: u32, count: u32, head: u3
     let mut cursor = out;
     let mut sum = 0u32;
     for i in 0..count {
-        let v = gcall(c, SERIALIZE_READ_U32, [stream, cursor])?;
+        let v = ssx3_game_seg::seg_1d3510::call_serialize_read_u32(c, stream, cursor)?;
         cursor = sx(cursor.wrapping_add(4)) as u32;
         sum = sx(sum.wrapping_add(v)) as u32;
         if i + 1 < count && event_due(c) {
@@ -855,7 +852,7 @@ pub fn serialize_read_data_block(c: &mut Cpu, stream: u32, out: u32) -> R<u64> {
     let mut data_ptr = c.lw(current.wrapping_add(COMM_BLOCK_DATA)) as u32;
     loop {
         let addr = data_ptr.wrapping_add(i);
-        let ret = gcall(c, SERIALIZE_READ_U8, [stream, addr])?;
+        let ret = ssx3_game_seg::seg_1d3510::call_serialize_read_u8(c, stream, addr)?;
         i = sx(i.wrapping_add(1)) as u32;
         let current_now = c.lw(out) as u32;
         total = sx((total as u32).wrapping_add(ret));

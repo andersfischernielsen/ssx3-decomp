@@ -43,12 +43,10 @@ const BALLOC: u32 = 0x0042_0510;
 const BFREE: u32 = 0x0042_05b8;
 const MULTADD: u32 = 0x0042_05f0;
 const HI0BITS: u32 = 0x0042_0830;
-const LO0BITS: u32 = 0x0042_08b8;
 const I2B: u32 = 0x0042_0978;
 const MULTIPLY: u32 = 0x0042_09b0;
 const MCMP: u32 = 0x0042_0e28;
 const B2D: u32 = 0x0042_10e8;
-const CALLOC_R: u32 = 0x0042_24a0;
 const MEMCPY: u32 = 0x0041_605c;
 const MULDF3: u32 = 0x0041_1fd8;
 const DIVDF3: u32 = 0x0041_2280;
@@ -67,7 +65,6 @@ const FIXDFSI: u32 = 0x0041_2608;
 const FLOATSIDF: u32 = 0x0041_2550;
 const STRTOD_R: u32 = 0x0041_98d8;
 const STRCPY: u32 = 0x0041_66f4;
-const REALLOC_R: u32 = 0x0042_1f20;
 const DTOA_R: u32 = 0x0042_2780;
 const FLOOR: u32 = 0x0041_ed60;
 const FMOD: u32 = 0x0041_ef50;
@@ -229,7 +226,7 @@ fn a_ulp(c: &mut Cpu) {
 /// Clears `sign` and `wds`; NULL when an allocation fails.
 pub fn balloc(c: &mut Cpu, r: u32, k: u32) -> R<u32> {
     if rd(c, r.wrapping_add(REENT_FREELIST)) == 0 {
-        let heads = gcall(c, CALLOC_R, [r, FREELIST_HEAD_SIZE, FREELIST_HEADS])?;
+        let heads = crate::malloc::call_calloc_r(c, r, FREELIST_HEAD_SIZE, FREELIST_HEADS)?;
         wr(c, r.wrapping_add(REENT_FREELIST), heads);
         if heads == 0 {
             return Ok(0);
@@ -244,7 +241,7 @@ pub fn balloc(c: &mut Cpu, r: u32, k: u32) -> R<u32> {
         wr(c, bucket, next);
     } else {
         let x = 1u32 << (k & 31);
-        rv = gcall(c, CALLOC_R, [r, 1, (x << 2).wrapping_add(BIGINT_X)])?;
+        rv = crate::malloc::call_calloc_r(c, r, 1, (x << 2).wrapping_add(BIGINT_X))?;
         if rv == 0 {
             return Ok(0);
         }
@@ -302,7 +299,7 @@ pub fn multadd(c: &mut Cpu, r: u32, mut b: u32, m: u32, a: u32) -> R<u32> {
                     (n << 2).wrapping_add(BIGINT_COPY_HEADER),
                 ],
             )?;
-            gcall(c, BFREE, [r, b])?;
+            crate::malloc::call_bfree(c, r, b)?;
             b = b1;
         }
         wr(c, b.wrapping_add(BIGINT_X).wrapping_add(wds << 2), carry);
@@ -517,7 +514,7 @@ pub fn pow5mult(c: &mut Cpu, r: u32, mut b: u32, k: i32) -> R<u32> {
     loop {
         if k & 1 != 0 {
             let b1 = gcall(c, MULTIPLY, [r, b, p5])?;
-            gcall(c, BFREE, [r, b])?;
+            crate::malloc::call_bfree(c, r, b)?;
             b = b1;
         }
         k >>= 1;
@@ -600,7 +597,7 @@ pub fn lshift(c: &mut Cpu, r: u32, b: u32, k: i32) -> R<u32> {
         }
     }
     wr(c, b1.wrapping_add(BIGINT_WDS), n1.wrapping_sub(1) as u32);
-    gcall(c, BFREE, [r, b])?;
+    crate::malloc::call_bfree(c, r, b)?;
     Ok(b1)
 }
 
@@ -709,7 +706,7 @@ pub fn b2d(c: &mut Cpu, a: u32, e: u32) -> R<u64> {
     let wds = rd(c, a.wrapping_add(BIGINT_WDS));
     let mut xa = xa0.wrapping_add(wds << 2).wrapping_sub(4);
     let y = rd(c, xa);
-    let mut k = gcall(c, HI0BITS, [y])?;
+    let mut k = crate::softfp::call_hi0bits_a(c, y)?;
     wr(c, e, 32u32.wrapping_sub(k));
     let (d0, d1);
     if k < DOUBLE_EBITS {
@@ -777,7 +774,7 @@ pub fn d2b(c: &mut Cpu, r: u32, d: u64, e: u32, bits: u32) -> R<u32> {
         wr(c, buf.wrapping_add(4), z0);
         wr(c, buf, y0);
         if y0 != 0 {
-            let k = gcall(c, LO0BITS, [buf])?;
+            let k = crate::softfp::call_lo0bits_a(c, buf)?;
             let y = rd(c, buf);
             let z = rd(c, buf.wrapping_add(4));
             if k != 0 {
@@ -792,7 +789,7 @@ pub fn d2b(c: &mut Cpu, r: u32, d: u64, e: u32, bits: u32) -> R<u32> {
             wr(c, b.wrapping_add(BIGINT_WDS), i);
             Ok((k, i))
         } else {
-            let k = gcall(c, LO0BITS, [buf.wrapping_add(4)])?;
+            let k = crate::softfp::call_lo0bits_a(c, buf.wrapping_add(4))?;
             let z = rd(c, buf.wrapping_add(4));
             wr(c, b.wrapping_add(BIGINT_WDS), 1);
             wr(c, x, z);
@@ -805,7 +802,7 @@ pub fn d2b(c: &mut Cpu, r: u32, d: u64, e: u32, bits: u32) -> R<u32> {
     } else {
         wr(c, e, k.wrapping_sub(DOUBLE_UNIT_EXP - 1));
         let top = rd(c, x.wrapping_add(i << 2).wrapping_sub(4));
-        let h = gcall(c, HI0BITS, [top])?;
+        let h = crate::softfp::call_hi0bits_a(c, top)?;
         wr(c, bits, (i << 5).wrapping_sub(h));
     }
     Ok(b)
@@ -1180,7 +1177,7 @@ fn cvt_buffer(c: &mut Cpu, ndigits: i32) -> R<u32> {
     if ndigits >= cap {
         let size = (ndigits as u32).wrapping_add(1);
         let old = rd(c, r.wrapping_add(REENT_CVTBUF));
-        let new = gcall(c, REALLOC_R, [r, old, size])?;
+        let new = crate::malloc::call_realloc_r(c, r, old, size)?;
         if new == 0 {
             return Ok(0);
         }

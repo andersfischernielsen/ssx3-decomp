@@ -52,7 +52,6 @@ const USB_KB_REQUEST_INFO: u32 = 0x003f_5f08;
 const USB_KB_SYNC_INFO: u32 = 0x003f_5f88;
 const USB_KB_FIND_NEXT_READY: u32 = 0x003f_6040;
 const USB_KB_REQUEST_READ: u32 = 0x003f_60b8;
-const USB_KB_SYNC_READ: u32 = 0x003f_6138;
 const USB_KB_UPDATE: u32 = 0x003f_63f0;
 const USB_KB_GET_MAX_KEYBOARDS: u32 = 0x003f_6348;
 const USB_KB_IS_CONNECTED: u32 = 0x003f_6520;
@@ -523,7 +522,7 @@ pub fn usb_kb_init(
         sx(USB_KB_NULL_CALLBACK)
     };
     c.sw(USB_KB_STATE + USB_KB_HOLD_CB, hold);
-    gcall(c, USB_KB_REQUEST_INFO, [])?;
+    call_usb_kb_request_info(c)?;
     loop {
         let res = gcall_full(c, USB_KB_SYNC_INFO, [0; 8])?;
         if res != 0 {
@@ -585,12 +584,12 @@ pub fn usb_kb_update(c: &mut Cpu) -> R<u64> {
     let request = c.lw(USB_KB_STATE + USB_KB_REQUEST);
     let mut v: u64;
     if request == USB_KB_REQ_INFO {
-        gcall(c, USB_KB_SYNC_INFO, [])?;
+        call_usb_kb_sync_info(c)?;
         v = c.lw(USB_KB_STATE + USB_KB_REQUEST);
     } else if request == 0 {
         v = c.lw(USB_KB_STATE + USB_KB_REQUEST);
     } else if request == USB_KB_REQ_READ {
-        gcall(c, USB_KB_SYNC_READ, [])?;
+        call_usb_kb_sync_read(c)?;
         v = c.lw(USB_KB_STATE + USB_KB_REQUEST);
     } else if request == USB_KB_REQ_HELD {
         let hold = rd32(c, USB_KB_STATE + USB_KB_HOLD_CB);
@@ -1033,6 +1032,93 @@ fn a_usb_kb_translate_key(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// UsbKb_RequestInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_usb_kb_request_info(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f5f08;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = usb_kb_request_info(c);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// UsbKb_SyncInfo called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_usb_kb_sync_info(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f5f88;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = usb_kb_sync_info(c);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// UsbKb_SyncRead called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_usb_kb_sync_read(c: &mut Cpu) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x003f6138;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, []);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [0, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let r = usb_kb_sync_read(c);
+        done_u64(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x003f_5da8, a_usb_kb_load_modules, "UsbKb_LoadModules"),
     (0x003f_5e90, a_usb_kb_unload_module, "UsbKb_UnloadModule"),

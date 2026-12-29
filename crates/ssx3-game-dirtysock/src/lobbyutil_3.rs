@@ -36,8 +36,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const UTF8_DECODE_CODE_PT: u32 = 0x003e_f640;
-const UTF8_ENCODE_FROM_UCS2_CODE_PT: u32 = 0x003e_f6f8;
 const LOBBY_PARSE_HEX: u32 = 0x003e_fc68;
 const LOBBY_PARSE_HEX_RANGE: u32 = 0x003e_fcd8;
 
@@ -77,7 +75,7 @@ pub fn utf8_decode_to_ucs2(c: &mut Cpu, dst: u32, capacity: u32, src: u32) -> R<
         loop {
             let out_word = dst.wrapping_add(out_count.wrapping_mul(2));
             let in_ptr = src.wrapping_add(src_offset);
-            let consumed = gcall(c, UTF8_DECODE_CODE_PT, [out_word, in_ptr])?;
+            let consumed = crate::lobbyutil_2::call_utf8_decode_code_pt(c, out_word, in_ptr)?;
             src_offset = src_offset.wrapping_add(consumed);
             if !(3i64 < sx(consumed) as i64) {
                 out_count = out_count.wrapping_add(1);
@@ -185,7 +183,8 @@ pub fn utf8_encode_from_8_bit(
             cursor = cursor.wrapping_add(1);
             let entry = table.wrapping_add(byte.wrapping_mul(2));
             let code_unit = c.lhu(entry) as u32;
-            let written = gcall(c, UTF8_ENCODE_FROM_UCS2_CODE_PT, [dst_cursor, code_unit])?;
+            let written =
+                crate::lobbyutil_2::call_utf8_encode_from_ucs2_code_pt(c, dst_cursor, code_unit)?;
             let next = c.lbu(cursor) as u32;
             out_count = out_count.wrapping_add(written);
             if next == 0 {

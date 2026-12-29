@@ -35,12 +35,10 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const SPHERE_TREE_INIT: u32 = 0x0032_c540;
 const RESOLVE_RECORDS: u32 = 0x0032_7da8;
 const RELOCATE_MESH_DMA_PARTS: u32 = 0x003a_bf50;
 const RELOCATE_MESH_DMA_PART: u32 = 0x003a_bfc0;
 const PATCH_DMA_CHAIN: u32 = 0x003a_c048;
-const IS_HULL_RESIDENT: u32 = 0x003a_8618;
 const CHECK_NODE_BOX: u32 = 0x003a_9bb8;
 const EA_MEM_SET: u32 = 0x003e_6448;
 
@@ -389,7 +387,9 @@ pub fn c_ps2_chunk_resolve_v19(c: &mut Cpu, base: u64, chunk: u32) -> R<u32> {
             loop {
                 let a0 = sx((c.lw(hdr) as u32).wrapping_add(off));
                 index = sx((index as u32).wrapping_add(1)) as u64;
-                let _ = gcall(c, SPHERE_TREE_INIT, [a0 as u32])?;
+                let _ = ssx3_game_intersect::riderspheretree_2::call_sphere_tree_reset_transform(
+                    c, a0 as u32,
+                )?;
                 let cnt = c.lw(hdr.wrapping_add(RELOC_HEADER_COUNT)) as i64;
                 let again = (index as i64) < cnt;
                 off = sx(off.wrapping_add(CHUNK_RECORD_STRIDE)) as u32;
@@ -667,7 +667,7 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
     let has_hull = c.lhu(hull_addr) != 0;
     if has_hull {
         let id = c.lw(sections.wrapping_add(SECTION_ID)) as u32;
-        if gcall(c, IS_HULL_RESIDENT, [cache, id])? == 0 {
+        if crate::worldcache::call_c_world_cache_is_hull_resident(c, cache, id)? == 0 {
             return Ok(0);
         }
     }

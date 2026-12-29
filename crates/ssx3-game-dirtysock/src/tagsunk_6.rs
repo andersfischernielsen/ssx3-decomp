@@ -32,28 +32,15 @@ type R<T> = Result<T, Unwound>;
 
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
-const BXSTRING_DTOR: u32 = 0x0031_8260;
-const BXSTRING_CTOR: u32 = 0x0031_82d8;
 const STRCASECMP: u32 = 0x0041_aa88;
-const LOBBY_API_PRINT_MESSAGE: u32 = 0x003e_8fd0;
-const LOBBY_API_CANCEL_CALLBACKS: u32 = 0x003e_8d70;
-const LOBBY_MAN_CTOR: u32 = 0x0025_94d0;
 const LOBBY_MAN_SEND_PRIVATE_MESSAGE: u32 = 0x0025_fb80;
-const LOBBY_MAN_SELECT_PERSONA: u32 = 0x0025_cd50;
-const BUDDY_MAN_GET_ROSTER_ENTRY: u32 = 0x0026_25c8;
 const BUDDY_MAN_GET_BUDDY_AT: u32 = 0x0026_2620;
 const BUDDY_MAN_GET_BLOCKED_AT: u32 = 0x0026_2658;
 const SHARED_LOGIN_MAN_CTOR: u32 = 0x0026_58e0;
-const SHARED_LOGIN_MAN_INIT: u32 = 0x0026_5950;
-const USB_KEYBOARD_CTOR: u32 = 0x0026_67e8;
-const USB_KEYBOARD_DTOR: u32 = 0x0026_6850;
-const VOIP_MAN_ACTIVATE: u32 = 0x0026_6e30;
-const VOIP_MAN_DEACTIVATE: u32 = 0x0026_6e88;
 const VOIP_RPC_GET_STATUS_BIT0: u32 = 0x003f_6b80;
 const VOIP_RPC_GET_STATUS_WORD: u32 = 0x003f_6c40;
 const COMM_CHANNEL_CLOSE: u32 = 0x0025_5840;
 const PS2_MEMCARD_START_SEEK_FILE: u32 = 0x002c_6a60;
-const CONN_MAN_DISCONNECT: u32 = 0x0026_36f0;
 
 // --- Guest data, tables and offsets. -----------------------------------------------------------
 
@@ -171,7 +158,7 @@ pub fn net_event_e2_clone(c: &mut Cpu, this: u32) -> R<u64> {
         VT_NET_EVENT_E2_CLONE,
     );
     wr32(c, clone.wrapping_add(NET_EVENT_TYPE), NET_EVENT_TYPE_E2);
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0x8), s])?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0x8), s)?;
     Ok(clone_full)
 }
 
@@ -206,8 +193,8 @@ pub fn net_event102_tooy_clone(c: &mut Cpu, this: u32) -> R<u64> {
 /// `void NetEvent102Lock_dtor(NetEvent102Lock* self, int flags)` (0x2682a8): destroy the two
 /// strings at +0x10 and +0xc, republish the vtable and delete on bit 0.
 pub fn net_event102_lock_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0x10), 2])?;
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0xc), 2])?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0x10), 2)?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0xc), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
         gcall(c, OPERATOR_DELETE, [this])?;
@@ -230,15 +217,15 @@ pub fn net_event102_lock_clone(c: &mut Cpu, this: u32) -> R<u64> {
     wr32(c, clone.wrapping_add(0x8), NET_EVENT_TAG_LOCK);
     wr32(c, clone.wrapping_add(0x4), VT_NET_EVENT_102_LOCK);
     wr32(c, clone, NET_EVENT_TYPE_TOOY);
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0xc), f0c])?;
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0x10), f10])?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0xc), f0c)?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0x10), f10)?;
     Ok(clone_full)
 }
 
 /// `void NetEvent102Down_dtor(NetEvent102Down* self, int flags)` (0x268398): destroy the string
 /// at +0xc, republish the vtable and delete on bit 0.
 pub fn net_event102_down_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0xc), 2])?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0xc), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
         gcall(c, OPERATOR_DELETE, [this])?;
@@ -260,15 +247,15 @@ pub fn net_event102_down_clone(c: &mut Cpu, this: u32) -> R<u64> {
     wr32(c, clone.wrapping_add(0x4), VT_NET_EVENT_102_DOWN);
     wr32(c, clone.wrapping_add(0x8), NET_EVENT_TAG_DOWN);
     wr32(c, clone, NET_EVENT_TYPE_TOOY);
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0xc), f0c])?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0xc), f0c)?;
     Ok(clone_full)
 }
 
 /// `void NetEventE3_dtor(NetEventE3* self, int flags)` (0x268460): destroy the strings at +0xc
 /// and +8, republish the vtable and delete on bit 0.
 pub fn net_event_e3_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0xc), 2])?;
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0x8), 2])?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0xc), 2)?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0x8), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
         gcall(c, OPERATOR_DELETE, [this])?;
@@ -293,8 +280,8 @@ pub fn net_event_e3_clone(c: &mut Cpu, this: u32) -> R<u64> {
     let f0c = rd32(c, this.wrapping_add(0xc));
     let f10 = rd32(c, this.wrapping_add(0x10));
     let f14 = rd32(c, this.wrapping_add(0x14));
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0x8), f8])?;
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0xc), f0c])?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0x8), f8)?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0xc), f0c)?;
     wr32(c, clone.wrapping_add(0x10), f10);
     wr32(c, clone.wrapping_add(0x14), f14);
     let q0 = Addr(this.wrapping_add(0x18)).read_u64_unaligned(c);
@@ -309,7 +296,7 @@ pub fn net_event_e3_clone(c: &mut Cpu, this: u32) -> R<u64> {
 /// `void NetEventE5_dtor(NetEventE5* self, int flags)` (0x268588): destroy the string at +8,
 /// republish the vtable and delete on bit 0.
 pub fn net_event_e5_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, BXSTRING_DTOR, [this.wrapping_add(0x8), 2])?;
+    ssx3_game_bx::bxstring::call_bx_string_dtor(c, this.wrapping_add(0x8), 2)?;
     wr32(c, this.wrapping_add(NET_EVENT_VTABLE), VT_NET_EVENT_BASE);
     if flags & 1 != 0 {
         gcall(c, OPERATOR_DELETE, [this])?;
@@ -331,7 +318,7 @@ pub fn net_event_e5_clone(c: &mut Cpu, this: u32) -> R<u64> {
     let f8 = rd32(c, this.wrapping_add(0x8));
     wr32(c, clone.wrapping_add(0x4), VT_NET_EVENT_E5);
     wr32(c, clone, NET_EVENT_TYPE_E5);
-    gcall(c, BXSTRING_CTOR, [clone.wrapping_add(0x8), f8])?;
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, clone.wrapping_add(0x8), f8)?;
     wr32(c, clone.wrapping_add(0xc), f0c);
     Ok(clone_full)
 }
@@ -430,7 +417,7 @@ pub fn lobby_man_compare_room_names(c: &mut Cpu, a2: u32, a3: u32) -> R<u64> {
 /// incoming lobby message through the lobby API at `self+0x54`; returns the callee's `v0`.
 pub fn lobby_man_on_recv_debug(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
     let api = rd32(c, this.wrapping_add(LOBBY_MAN_API));
-    gcall(c, LOBBY_API_PRINT_MESSAGE, [api, msg])?;
+    crate::lobbyapi_4::call_lobby_api_debug_packet(c, api, msg)?;
     Ok(c.g[V0][0])
 }
 
@@ -442,7 +429,7 @@ pub fn lobby_man_create(c: &mut Cpu) -> R<u64> {
         EA_MEM_ALLOC_NAMED,
         [0x300, ALLOC_TAG_LOBBY_MAN, ALLOC_FLAGS, 0],
     )?;
-    gcall(c, LOBBY_MAN_CTOR, [object])?;
+    crate::tagsunk_13::call_lobby_man_ctor(c, object)?;
     let result = c.g[V0][0];
     wr32(c, gp(c, LOBBY_MAN_GP), result as u32);
     Ok(result)
@@ -458,7 +445,7 @@ pub fn lobby_man_cancel_login(c: &mut Cpu, this: u32) -> R<u64> {
     }
     let request = rd32(c, this.wrapping_add(LOBBY_MAN_REQUEST_ID));
     let api = rd32(c, this.wrapping_add(LOBBY_MAN_API));
-    gcall(c, LOBBY_API_CANCEL_CALLBACKS, [api, request])?;
+    crate::lobbyapi_4::call_lobby_api_cancel_request(c, api, request)?;
     Ok(c.g[V0][0])
 }
 
@@ -467,7 +454,7 @@ pub fn lobby_man_cancel_login(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn lobby_man_select_persona_index(c: &mut Cpu, this: u32, index: u32) -> R<u64> {
     let at = this.wrapping_add(index.wrapping_shl(2));
     let persona = rd32(c, at.wrapping_add(LOBBY_MAN_PERSONAS));
-    gcall(c, LOBBY_MAN_SELECT_PERSONA, [this, persona])?;
+    crate::tagsunk_18::call_lobby_man_select_persona(c, this, persona)?;
     Ok(c.g[V0][0])
 }
 
@@ -521,7 +508,7 @@ pub fn buddy_man_is_blocked_at(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
 /// `void* BuddyMan_GetBuddyAt(BuddyMan* self, int index)` (0x262620): return the roster entry
 /// when its flags word at +0xa8 has bit 4 set, else 0.
 pub fn buddy_man_get_buddy_at(c: &mut Cpu, this: u32, index: u32) -> R<u64> {
-    gcall(c, BUDDY_MAN_GET_ROSTER_ENTRY, [this, index])?;
+    crate::tagsunk_3::call_buddy_man_get_roster_entry(c, this, index)?;
     let entry = c.g[V0][0];
     if entry == 0 {
         return Ok(0);
@@ -537,7 +524,7 @@ pub fn buddy_man_get_buddy_at(c: &mut Cpu, this: u32, index: u32) -> R<u64> {
 /// `void* BuddyMan_GetBlockedAt(BuddyMan* self, int index)` (0x262658): return the roster entry
 /// when its flags word at +0xa8 has bit 0x200 set, else 0.
 pub fn buddy_man_get_blocked_at(c: &mut Cpu, this: u32, index: u32) -> R<u64> {
-    gcall(c, BUDDY_MAN_GET_ROSTER_ENTRY, [this, index])?;
+    crate::tagsunk_3::call_buddy_man_get_roster_entry(c, this, index)?;
     let entry = c.g[V0][0];
     if entry == 0 {
         return Ok(0);
@@ -586,7 +573,7 @@ pub fn c_shared_login_man_create(c: &mut Cpu) -> R<u64> {
 /// `cSharedLoginMan* cSharedLoginMan_ctor(cSharedLoginMan* self)` (0x2658e0): initialise the
 /// shared-login manager in place and return `self`.
 pub fn c_shared_login_man_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, SHARED_LOGIN_MAN_INIT, [this])?;
+    crate::tagsunk_4::call_c_shared_login_man_init(c, this)?;
     Ok(this)
 }
 
@@ -654,7 +641,7 @@ pub fn c_usb_keyboard_create(c: &mut Cpu) -> R<u64> {
         EA_MEM_ALLOC_NAMED,
         [0x464, ALLOC_TAG_USB_KEYBOARD, ALLOC_FLAGS, 0],
     )?;
-    gcall(c, USB_KEYBOARD_CTOR, [object])?;
+    crate::tagsunk_5::call_c_usb_keyboard_ctor(c, object)?;
     let result = c.g[V0][0];
     wr32(c, gp(c, USB_KEYBOARD_GP), result as u32);
     Ok(result)
@@ -665,7 +652,7 @@ pub fn c_usb_keyboard_create(c: &mut Cpu) -> R<u64> {
 pub fn c_usb_keyboard_destroy(c: &mut Cpu) -> R<()> {
     let object = rd32(c, gp(c, USB_KEYBOARD_GP));
     if object != 0 {
-        gcall(c, USB_KEYBOARD_DTOR, [object, 3])?;
+        crate::tagsunk_11::call_c_usb_keyboard_dtor(c, object, 3)?;
         wr32(c, gp(c, USB_KEYBOARD_GP), 0);
     }
     Ok(())
@@ -675,9 +662,9 @@ pub fn c_usb_keyboard_destroy(c: &mut Cpu) -> R<()> {
 /// `self+4` is nonzero, otherwise activate; returns the callee's whole `v0`.
 pub fn c_voip_man_toggle_active(c: &mut Cpu, this: u32) -> R<u64> {
     if rd32(c, this.wrapping_add(VOIP_MAN_ACTIVE)) == 0 {
-        gcall(c, VOIP_MAN_ACTIVATE, [this])?;
+        crate::tagsunk_5::call_c_voip_man_activate(c, this)?;
     } else {
-        gcall(c, VOIP_MAN_DEACTIVATE, [this])?;
+        crate::tagsunk_5::call_voip_man_deactivate(c, this)?;
     }
     Ok(c.g[V0][0])
 }
@@ -744,12 +731,12 @@ pub fn net_update_connect(c: &mut Cpu, this: u32) -> R<()> {
             wr32(c, head.wrapping_add(0x4), node);
         } else if comm_state == COMM_STATE_FAILED {
             let error = rd32(c, comm.wrapping_add(COMM_SYSTEM_ERROR));
-            gcall(c, CONN_MAN_DISCONNECT, [this, error])?;
+            crate::tagsunk_8::call_net_disconnect_all(c, this, error)?;
         } else {
             let timer = FpuF32(c.bus.read32(this.wrapping_add(0x4)));
             let expired = timer.lt(FpuF32::ZERO);
             if expired {
-                gcall(c, CONN_MAN_DISCONNECT, [this, NET_TIMEOUT_ERROR])?;
+                crate::tagsunk_8::call_net_disconnect_all(c, this, NET_TIMEOUT_ERROR)?;
             } else {
                 let app = rd32(c, gp(c, APP_GP));
                 let frame_time = FpuF32(c.bus.read32(app.wrapping_add(APP_TIMER_PERIOD)));
@@ -762,7 +749,7 @@ pub fn net_update_connect(c: &mut Cpu, this: u32) -> R<()> {
         let comm_state = rd32(c, comm.wrapping_add(COMM_SYSTEM_STATE));
         if comm_state == COMM_STATE_FAILED {
             let error = rd32(c, comm.wrapping_add(COMM_SYSTEM_ERROR));
-            gcall(c, CONN_MAN_DISCONNECT, [this, error])?;
+            crate::tagsunk_8::call_net_disconnect_all(c, this, error)?;
         }
     }
     Ok(())

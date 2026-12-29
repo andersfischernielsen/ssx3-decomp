@@ -20,8 +20,6 @@ type R<T> = Result<T, Unwound>;
 
 const LOBBY_API_SEND_COMMAND: u32 = 0x003e_8b10;
 const EA_MEM_ALLOC: u32 = 0x0031_7d70;
-const TAG_FIELD_FIND: u32 = 0x003e_b6d8;
-const TAG_FIELD_GET_NUMBER: u32 = 0x003e_cf30;
 const LOBBY_MAN_PARSE_NAME_SUGGESTIONS: u32 = 0x0025_bc48;
 
 // --- Guest state, rodata and field offsets. ----------------------------------------------------
@@ -149,8 +147,8 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
         (h, list)
     } else if status == STATUS_TOOY {
         let field_ptr = rd32(c, msg_lo.wrapping_add(0xc));
-        let field = gcall(c, TAG_FIELD_FIND, [field_ptr, KEY_AGE])?;
-        let age = gcall(c, TAG_FIELD_GET_NUMBER, [field, 0])?;
+        let field = crate::tags::call_tag_field_find(c, field_ptr, KEY_AGE)?;
+        let age = crate::tags_3::call_tag_field_get_number(c, field, 0)?;
         let node = gcall(c, EA_MEM_ALLOC, [0x10, ALLOC_EVENT_TAG, ALLOC_FLAGS, 0])?;
         let h = rd32(c, this_lo.wrapping_add(L_EVENT_HEAD));
         wr32(c, node, 0x102);
@@ -197,8 +195,6 @@ pub fn lobby_man_on_create_account_reply(c: &mut Cpu, this: u64, msg: u64) -> R<
 // --- Lobby account requests. -----------------------------------------------------------------
 
 const LOBBY_MAN_SEND_REQUEST: u32 = 0x0025_b608;
-const LOBBY_MAN_GET_LANGUAGE: u32 = 0x0025_9198;
-const NET_CONN_MAC: u32 = 0x003f_3f78;
 const VOIP_MAN_GET_SHARED_STATUS: u32 = 0x0026_6f38;
 const RECORD_SIZE: u32 = 0x200;
 const STATE_CREATE_ACCOUNT: u64 = 4;
@@ -518,7 +514,7 @@ fn lobby_man_create_account(c: &mut Cpu, this: u64, info: u32) -> R<u64> {
         record.set_number(c, KEY_ALTS, 4)?;
         let age = record.set_number(c, KEY_MINAGE, 13)?;
         c.g[V0][0] = age;
-        gcall(c, LOBBY_MAN_GET_LANGUAGE, [])?;
+        crate::tagsunk::call_lobby_man_get_language(c)?;
         let language = c.g[V0][0];
         record.set_string(c, KEY_LANG, language)
     })
@@ -630,7 +626,7 @@ fn lobby_man_login(c: &mut Cpu, this: u64) -> R<u64> {
         record.set_string(c, KEY_PASS, password)?;
         let tos = record.set_number(c, KEY_TOS, 1)?;
         c.g[V0][0] = tos;
-        gcall(c, NET_CONN_MAC, [])?;
+        crate::lobbyutil_6::call_net_conn_mac(c)?;
         let mac = c.g[V0][0];
         record.set_string(c, KEY_MID, mac)?;
         record.set_string(c, KEY_PID, PRODUCT)?;

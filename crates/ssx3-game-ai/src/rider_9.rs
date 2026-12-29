@@ -21,10 +21,6 @@ use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
-/// `int Rider_GetMainState(Rider*)`.
-const GET_MAIN_STATE: u32 = 0x0011_fe98;
-/// `int Rider_GetSubState(Rider*)`.
-const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `void Rider_SetTimedEvent(Rider*, int event)` (the event time in `f12`).
 const SET_TIMED_EVENT: u32 = 0x0010_e028;
 
@@ -91,7 +87,8 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
     with_rider(c, r, |x| x.power_up_boost_timer = new_a.to_f32());
     // The second timer decays, except when it is not over the limit and the rider is in the air
     // (main state 1).
-    let hold_b = !limit.lt(b) && gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_AIR;
+    let hold_b =
+        !limit.lt(b) && crate::rider_accessors::call_get_main_state(c, r)? == MAIN_STATE_AIR;
     if !hold_b {
         with_rider(c, r, |x| {
             let v = decay(FpuF32::from_f32(x.power_up_trick_timer), step);
@@ -104,10 +101,10 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
     gvcall(c, base, 0, BASE_HOOK_SLOT, &[base])?;
 
     // The boost amount: raise to one frame, or decay.
-    let in_air = if gcall(c, GET_MAIN_STATE, [r])? == MAIN_STATE_AIR {
+    let in_air = if crate::rider_accessors::call_get_main_state(c, r)? == MAIN_STATE_AIR {
         true
     } else {
-        gcall(c, GET_SUB_STATE, [r])? == SUB_STATE_AIR
+        crate::rider_accessors::call_get_sub_state(c, r)? == SUB_STATE_AIR
     };
     let mut give_up = true;
     if in_air {
@@ -148,7 +145,7 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
         let kind = read_rider(c, r, |x| x.boost_mode);
         match kind {
             0 => with_rider(c, r, |x| x.boost_power_bar = FpuF32::ONE.to_f32()),
-            1 | 2 if gcall(c, GET_SUB_STATE, [r])? != SUB_STATE_NO_DECAY => {
+            1 | 2 if crate::rider_accessors::call_get_sub_state(c, r)? != SUB_STATE_NO_DECAY => {
                 let off = if kind == 1 {
                     LIT_RATE_KIND1
                 } else {

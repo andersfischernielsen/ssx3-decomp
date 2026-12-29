@@ -26,20 +26,10 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `unsigned HUFF_GetBigEndian(unsigned char* bytes, unsigned n)` (`bxggetm`, 0x2c8468).
-const HUFF_GET_BIG_ENDIAN: u32 = 0x002c_8468;
 /// `int HUFF_DecodeStream(int packBuf, int unpackBuf)` (`HUFF_decompress`, 0x2c76c0).
 const HUFF_DECODE_STREAM: u32 = 0x002c_76c0;
 /// `void HUFF_writebits(HuffEncodeContext*, HUFFMemStruct*, unsigned, unsigned)`.
 const HUFF_WRITEBITS: u32 = 0x002c_8600;
-/// `void HUFF_treechase(HuffEncodeContext*, unsigned node, int bits)`.
-const HUFF_TREECHASE: u32 = 0x002c_86f8;
-/// `int HUFF_minrep(HuffEncodeContext*, unsigned remaining, unsigned r)`.
-const HUFF_MINREP: u32 = 0x002c_8970;
-/// `void HUFF_writenum(HuffEncodeContext*, HUFFMemStruct*, int)`.
-const HUFF_WRITENUM: u32 = 0x002c_8a78;
-/// `void HUFF_writeexp(HuffEncodeContext*, HUFFMemStruct*, int)`.
-const HUFF_WRITEEXP: u32 = 0x002c_8c30;
 
 // --- Guest data and named offsets (`util/huff.h`). --------------------------------------------
 
@@ -107,7 +97,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// HUFF magics (`0x30fb`..`0x35fb`), else 0.
 pub fn huff_is(c: &mut Cpu, compressed: u32) -> R<u32> {
     for magic in [0x30fbu32, 0x31fb, 0x32fb, 0x33fb, 0x34fb, 0x35fb] {
-        let v = gcall(c, HUFF_GET_BIG_ENDIAN, [compressed, 2])?;
+        let v = crate::misc_14::call_huff_get_big_endian(c, compressed, 2)?;
         if v == magic {
             return Ok(100);
         }
@@ -127,9 +117,9 @@ fn a_huff_is(c: &mut Cpu) {
 /// `unsigned HUFF_size(unsigned char* p)`: read the 2-byte id; when bit `0x100` is set read the
 /// 3-byte size at `p + 5`, else at `p + 2`. The answer is the last read, left in `v0`.
 pub fn huff_size(c: &mut Cpu, compressed: u32) -> R<()> {
-    let id = gcall(c, HUFF_GET_BIG_ENDIAN, [compressed, 2])?;
+    let id = crate::misc_14::call_huff_get_big_endian(c, compressed, 2)?;
     let offset = if (id & 0x100) != 0 { 5 } else { 2 };
-    let _ = gcall(c, HUFF_GET_BIG_ENDIAN, [compressed.wrapping_add(offset), 3])?;
+    let _ = crate::misc_14::call_huff_get_big_endian(c, compressed.wrapping_add(offset), 3)?;
     Ok(())
 }
 
@@ -199,7 +189,7 @@ pub fn huff_writebits(c: &mut Cpu, s: u32, out: u32, code: u32, len: u32) -> R<(
             HUFF_WRITEBITS,
             [s, out, code >> 16, len.wrapping_sub(16)],
         )?;
-        gcall(c, HUFF_WRITEBITS, [s, out, code, 16])?;
+        call_huff_writebits(c, s, out, code, 16)?;
         return Ok(());
     }
     let packbits = rd32(c, s.wrapping_add(PACKBITS)).wrapping_add(len);
@@ -260,13 +250,13 @@ pub fn huff_treechase(c: &mut Cpu, s: u32, node: u32, bits: u32) -> R<()> {
         c,
         s.wrapping_add(TREE_LEFT).wrapping_add(node.wrapping_mul(4)),
     );
-    gcall(c, HUFF_TREECHASE, [s, left, bits.wrapping_add(1)])?;
+    call_huff_treechase(c, s, left, bits.wrapping_add(1))?;
     let right = rd32(
         c,
         s.wrapping_add(TREE_RIGHT)
             .wrapping_add(node.wrapping_mul(4)),
     );
-    gcall(c, HUFF_TREECHASE, [s, right, bits.wrapping_add(1)])?;
+    call_huff_treechase(c, s, right, bits.wrapping_add(1))?;
     Ok(())
 }
 
@@ -314,7 +304,7 @@ pub fn huff_maketree(c: &mut Cpu, s: u32) -> R<()> {
     wr32(c, s.wrapping_add(CODES), n.wrapping_sub(1));
     if n < 3 {
         let leaf = id[n.wrapping_sub(1) as usize];
-        gcall(c, HUFF_TREECHASE, [s, leaf, 1])?;
+        call_huff_treechase(c, s, leaf, 1)?;
         return Ok(());
     }
     loop {
@@ -378,7 +368,7 @@ pub fn huff_maketree(c: &mut Cpu, s: u32) -> R<()> {
         node = node.wrapping_add(1);
         id[imin as usize] = id[n as usize];
         if n < 3 {
-            gcall(c, HUFF_TREECHASE, [s, node.wrapping_sub(1), 0])?;
+            call_huff_treechase(c, s, node.wrapping_sub(1), 0)?;
             return Ok(());
         }
         if event_due(c) {
@@ -401,14 +391,14 @@ fn a_huff_maketree(c: &mut Cpu) {
 /// run length at level 0).
 pub fn huff_minrep(c: &mut Cpu, s: u32, remaining: u32, levels: u32) -> R<u32> {
     if levels != 0 {
-        let mut best = gcall(c, HUFF_MINREP, [s, remaining, levels.wrapping_sub(1)])?;
+        let mut best = call_huff_minrep(c, s, remaining, levels.wrapping_sub(1))?;
         let clue = rd32(c, s.wrapping_add(CLUE));
         let index = clue.wrapping_add(levels);
         let count = rd32(c, s.wrapping_add(COUNT).wrapping_add(index.wrapping_mul(4)));
         if count != 0 {
             let rep_count = remaining / levels;
             let rem = remaining.wrapping_sub(rep_count.wrapping_mul(levels));
-            let rest = gcall(c, HUFF_MINREP, [s, rem, levels.wrapping_sub(1)])?;
+            let rest = call_huff_minrep(c, s, rem, levels.wrapping_sub(1))?;
             let clue = rd32(c, s.wrapping_add(CLUE));
             let index = clue.wrapping_add(levels);
             let bits = rd32(
@@ -491,7 +481,7 @@ pub fn huff_writenum(c: &mut Cpu, s: u32, out: u32, num: u32) -> R<()> {
     } else {
         (18, 0x100000)
     };
-    gcall(c, HUFF_WRITEBITS, [s, out, 1, bits.wrapping_add(1)])?;
+    call_huff_writebits(c, s, out, 1, bits.wrapping_add(1))?;
     gcall(
         c,
         HUFF_WRITEBITS,
@@ -518,9 +508,9 @@ pub fn huff_writeexp(c: &mut Cpu, s: u32, out: u32, symbol: u32) -> R<()> {
     let off = clue.wrapping_mul(4);
     let bits = rd32(c, s.wrapping_add(BITSARRAY).wrapping_add(off));
     let code = rd32(c, s.wrapping_add(PATTERNARRAY).wrapping_add(off));
-    gcall(c, HUFF_WRITEBITS, [s, out, code, bits])?;
-    gcall(c, HUFF_WRITENUM, [s, out, 0])?;
-    gcall(c, HUFF_WRITEBITS, [s, out, symbol, 9])?;
+    call_huff_writebits(c, s, out, code, bits)?;
+    call_huff_writenum(c, s, out, 0)?;
+    call_huff_writebits(c, s, out, symbol, 9)?;
     Ok(())
 }
 
@@ -540,12 +530,12 @@ fn a_huff_writeexp(c: &mut Cpu) {
 pub fn huff_writecode(c: &mut Cpu, s: u32, out: u32, idx: u32) -> R<()> {
     let clue = rd32(c, s.wrapping_add(CLUE));
     if idx == clue {
-        gcall(c, HUFF_WRITEEXP, [s, out, idx])?;
+        call_huff_writeexp(c, s, out, idx)?;
     } else {
         let off = idx.wrapping_mul(4);
         let bits = rd32(c, s.wrapping_add(BITSARRAY).wrapping_add(off));
         let code = rd32(c, s.wrapping_add(PATTERNARRAY).wrapping_add(off));
-        gcall(c, HUFF_WRITEBITS, [s, out, code, bits])?;
+        call_huff_writebits(c, s, out, code, bits)?;
     }
     Ok(())
 }
@@ -642,6 +632,230 @@ fn a_huff_init_num_tables(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// HUFF_writebits called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_huff_writebits(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+    x3: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c8600;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2, x3]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(
+        AT,
+        [x0 as u64, x1 as u64, x2 as u64, x3 as u64, 0, 0, 0, 0],
+    );
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = ssx3_ee_rt::cpu::sx(x3);
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let s = x0;
+        let out = x1;
+        let code = x2;
+        let len = x3;
+        let r = huff_writebits(c, s, out, code, len);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// HUFF_treechase called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_huff_treechase(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c86f8;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let s = x0;
+        let node = x1;
+        let bits = x2;
+        let r = huff_treechase(c, s, node, bits);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// HUFF_maketree called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_huff_maketree(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c8770;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let s = x0;
+        let r = huff_maketree(c, s);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// HUFF_minrep called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_huff_minrep(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c8970;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let s = x0;
+        let remaining = x1;
+        let levels = x2;
+        let r = huff_minrep(c, s, remaining, levels);
+        done_v0(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// HUFF_writenum called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_huff_writenum(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c8a78;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let s = x0;
+        let out = x1;
+        let num = x2;
+        let r = huff_writenum(c, s, out, num);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
+/// HUFF_writeexp called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_huff_writeexp(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+    x2: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x002c8c30;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+    }
+    let _call =
+        ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = ssx3_ee_rt::cpu::sx(x2);
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        let ra = c.g[RA][0];
+        let s = x0;
+        let out = x1;
+        let symbol = x2;
+        let r = huff_writeexp(c, s, out, symbol);
+        done_void(c, ra, r);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_84a0, a_huff_is, "HUFF_is"),
     (0x002c_8550, a_huff_size, "HUFF_size"),

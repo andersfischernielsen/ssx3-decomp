@@ -26,8 +26,6 @@ use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
-/// `cRider::~cRider(rider, 0)` and `__builtin_delete(this)`.
-const RIDER_DTOR: u32 = 0x0011_b978;
 const DELETE: u32 = 0x0031_7e50;
 
 /// The base the vtables are addressed from (`lui 0x46`).
@@ -121,7 +119,7 @@ fn sub_dtor(c: &mut Cpu, this: u32, flags: u32, l: &Layout) -> R<()> {
     }
     if flags & 2 != 0 {
         let rider = rd32(c, this.wrapping_add(l.rider_ptr));
-        gcall(c, RIDER_DTOR, [rider, 0])?;
+        crate::rider_25::call_rider_dtor(c, rider, 0)?;
     }
     if flags & 1 != 0 {
         gcall(c, DELETE, [this])?;
@@ -157,8 +155,6 @@ pub fn danger_man_release_danger(c: &mut Cpu, man: u32, source: u32) {
     c.sw(man.wrapping_add(MAN_ACTIVE), n.wrapping_sub(1) as u64);
 }
 
-/// `AnimController_ctor(this)`.
-const ANIM_CONTROLLER_CTOR: u32 = 0x0031_18d0;
 /// `RiderTuning_StaticInit(mode, mask)`.
 const RIDER_TUNING_STATIC_INIT: u32 = 0x0013_fb20;
 /// `RiderAnim`'s vtable word (`0x458458`); the two rider links are typed fields.
@@ -168,7 +164,7 @@ const RIDER_ANIM_VTABLE: u32 = VT_BASE.wrapping_sub(0x7ba8);
 /// `RiderAnim* RiderAnim_ctor(RiderAnim* this)` (0x144630): the base `AnimController_ctor`, then
 /// the vtable word and the two cleared words; returns `this`.
 pub fn rider_anim_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, ANIM_CONTROLLER_CTOR, [this])?;
+    ssx3_game_animation::rideranimbase::call_anim_controller_ctor(c, this)?;
     with_anim(c, this, |a| {
         a.rider = 0;
         a.fe_rider = 0;
@@ -233,6 +229,38 @@ fn a_static_init_thunk(c: &mut Cpu) {
 }
 
 /// The replacements of this unit: (address, adapter, name).
+/// DangerMan_ReleaseDanger called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
+/// its slot when something re-hooked it after the ports were installed.
+pub fn call_release_danger(
+    c: &mut Cpu,
+    x0: u32,
+    x1: u32,
+) -> Result<u32, ssx3_game_base::call::Unwound> {
+    const AT: u32 = 0x001441a0;
+    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
+    if SLOT
+        .get_or_init(|| ssx3_game_base::ports::slot(AT))
+        .rehooked()
+    {
+        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+    }
+    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
+    // The argument registers `gcall` leaves, for register-level code below the callee.
+    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
+    c.g[ssx3_ee_rt::cpu::reg::A1][0] = ssx3_ee_rt::cpu::sx(x1);
+    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
+    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
+    c.pc = AT;
+    #[allow(clippy::redundant_closure_call)]
+    (|c: &mut Cpu| {
+        danger_man_release_danger(c, x0, x1);
+        ret(c);
+    })(c);
+    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
+    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
+}
+
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0014_2630, a_reset, "RiderResetSub_dtor"),
     (0x0014_2790, a_derived, "Rider_DerivedDtor_458928"),
