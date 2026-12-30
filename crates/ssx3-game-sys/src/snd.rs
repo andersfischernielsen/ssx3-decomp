@@ -49,9 +49,7 @@ const NO_ARGS: [u32; 0] = [];
 // --- Guest functions still called by address. ------------------------------------------------
 
 const TICK_STUB: u32 = 0x003c_2438;
-const CHANNEL_RELEASE: u32 = 0x003b_a550;
 const PAN_FIX_QUADRANT: u32 = 0x003c_3780;
-const GET_PAN_GAINS: u32 = 0x003b_c4c0;
 const EE_VOICE_SET_VOLUME: u32 = 0x003c_8560;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -748,11 +746,7 @@ fn pan_voice(c: &mut Cpu, ch: u32, i: u32, layout: u32) -> R<()> {
         let voice = rds16(c, voices + two_i);
         let offset = rds16(c, LAYOUTS + (i << 2) + layout) as u32;
         let angle = rd16(c, angles + two_i);
-        gcall(
-            c,
-            GET_PAN_GAINS,
-            [angle.wrapping_add(offset), gain_block(voice)],
-        )?;
+        call_get_pan_gains(c, angle.wrapping_add(offset), gain_block(voice))?;
         let count = rd8(c, ch + CH_VOICE_COUNT);
         if count >= 5 && i == 1 && output_channels(c) == 5 && rd16(c, ch + CH_FLAGS) & F_SPU != 0 {
             // SPU voices on 5 speakers: the second voice's centre and rear slots get the
@@ -1290,11 +1284,8 @@ pub fn restore_vu0_flags(_c: &mut Cpu, _status: u32) {}
 
 const RUN_SERVICE_CALLBACKS: u32 = 0x003c_60e0;
 const EE_VOICE_START: u32 = 0x003c_8158;
-const EE_VOICE_ACTIVATE: u32 = 0x003c_83a0;
-const EE_VOICE_STOP: u32 = 0x003c_8468;
 const EE_VOICE_SET_AUX_SEND: u32 = 0x003c_8598;
 const PARSE_PT_HEADER: u32 = 0x003b_bda0;
-const BANK_VALIDATE: u32 = 0x003b_64d8;
 const PLAY_PATCH: u32 = 0x003b_b588;
 
 /// `u32[]` of 16-bit voice numbers: the voices kept out of the allocator.
@@ -1850,7 +1841,7 @@ pub fn next_handle_serial(c: &mut Cpu) -> R<u32> {
 /// bank index, patch index, params)`) and return its handle. The old body also left `params` in
 /// the third argument register of the validation call.
 pub fn play(c: &mut Cpu, bank: u32, patch: u32, params: u32) -> R<u32> {
-    if (gcall(c, BANK_VALIDATE, [bank, patch, params])? as i32) >= 0 {
+    if (crate::snd_lookup::call_bank_validate(c, bank)? as i32) >= 0 {
         let table = rd32(c, BANKS);
         let bank_ptr = rd32(c, table.wrapping_add(bank << 4));
         if (patch as i32) >= 0 && (patch as i32) < rd16(c, bank_ptr.wrapping_add(6)) as i32 {
@@ -2088,11 +2079,7 @@ pub fn channel_stop_voices(c: &mut Cpu, channel: u32) -> R<()> {
         let base = voices_spu(c);
         let ee_base = voices_iop(c);
         let voice = rds16(c, slot) as u32;
-        gcall(
-            c,
-            EE_VOICE_STOP,
-            [voice.wrapping_sub(base.wrapping_add(ee_base))],
-        )?;
+        crate::snd_ee::call_voice_stop(c, voice.wrapping_sub(base.wrapping_add(ee_base)))?;
         let voice = rds16(c, slot) as u32;
         crate::snd_handles::call_channel_release(c, voice)?;
         i += 1;
@@ -2286,10 +2273,9 @@ pub fn channel_start_voices(
             let ee_first = voices_iop(c);
             let first = voices_spu(c);
             let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
-            gcall(
+            crate::snd_ee::call_voice_activate(
                 c,
-                EE_VOICE_ACTIVATE,
-                [voice.wrapping_sub(first.wrapping_add(ee_first))],
+                voice.wrapping_sub(first.wrapping_add(ee_first)),
             )?;
             i += 1;
             if i >= rd8(c, ch + CH_VOICE_COUNT) {
@@ -2735,8 +2721,6 @@ mod k {
     pub const BE_IOP_DATA: u32 = 0x04;
     pub const BE_SPU_DATA: u32 = 0x08;
     pub const BE_LOCKED: u32 = 0x0c;
-    pub const IOP_UPLOAD: u32 = 0x003c_42d8;
-    pub const BANK_RELOCATE_PATCHES: u32 = 0x003b_6788;
 }
 
 /// `int SND_RandomRange(int range)` (0x3c72a0): a random value in about `[-range, range)`:
@@ -2845,11 +2829,7 @@ pub fn init_patch_params(c: &mut Cpu, p: u32) -> u32 {
 pub fn iop_release_channel_callback(c: &mut Cpu, index: u32) -> R<()> {
     let base_b = voices_spu(c);
     let base_a = voices_iop(c);
-    gcall(
-        c,
-        CHANNEL_RELEASE,
-        [index.wrapping_add(base_b).wrapping_add(base_a)],
-    )?;
+    crate::snd_handles::call_channel_release(c, index.wrapping_add(base_b).wrapping_add(base_a))?;
     Ok(())
 }
 
@@ -2942,10 +2922,9 @@ pub fn channel_start_stream_voices(
             let first = voices_spu(c);
             let voice = rds16(c, ch + CH_VOICES + 2 * i) as u32;
             i += 1;
-            gcall(
+            crate::snd_ee::call_voice_activate(
                 c,
-                EE_VOICE_ACTIVATE,
-                [voice.wrapping_sub(first.wrapping_add(ee_first))],
+                voice.wrapping_sub(first.wrapping_add(ee_first)),
             )?;
             if i >= rd8(c, ch + CH_VOICE_COUNT) {
                 break;
@@ -3913,11 +3892,7 @@ fn bank_upload(
             .wrapping_add(extra)
             .wrapping_add(offset as u32);
         let next = offset.wrapping_add(0x1000);
-        let handle = gcall(
-            c,
-            k::IOP_UPLOAD,
-            [kind, src, dst.wrapping_add(offset as u32), len as u32],
-        )?;
+        let handle = call_iop_upload(c, kind, src, dst.wrapping_add(offset as u32), len as u32)?;
         let mut waited = Time::ZERO;
         while call_iop_upload_wait(c, handle)? == 0 {
             if !wait_event(c, &mut waited, "SND_BankAdd: the upload never completes") {
@@ -3942,11 +3917,7 @@ fn bank_relocate(c: &mut Cpu, hdr: u32, ent: u32, kind: u32, mem_at: u32) -> R<(
             let rel = rd32(c, at);
             if rel != 0 {
                 let mem = rd32(c, ent + mem_at);
-                gcall(
-                    c,
-                    k::BANK_RELOCATE_PATCHES,
-                    [kind, at.wrapping_add(rel), mem, first_offset],
-                )?;
+                call_bank_relocate_patches(c, kind, at.wrapping_add(rel), mem, first_offset)?;
             }
         }
         Ok(())

@@ -58,7 +58,6 @@ const BOLTS_GET_DB: u32 = 0x0014_bdb8;
 const BOLT_NAME_LOOKUP: u32 = 0x0014_b988;
 const QSORT: u32 = 0x0041_8ef8;
 const LOAD_LIST_COMPARE: u32 = 0x0011_b678;
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `Quat_FromEuler(_, out, x /*f12*/, y /*f13*/, z /*f14*/)` and
 /// `Math_SinCos(float* sin, float* cos)` (angle in `f12`).
 const QUAT_FROM_EULER: u32 = 0x0012_41c0;
@@ -68,9 +67,7 @@ const MATH_SIN_COS: u32 = 0x0031_be50;
 const SCRIPT_START: u32 = 0x0027_f9f8;
 const SCRIPT_GET_PARAMS: u32 = 0x0027_c958;
 const SCRIPT_READ_FIELDS: u32 = 0x0027_c9b0;
-const ANIM_PLAY: u32 = 0x0031_28e8;
 const SCRIPT_OBJ_RIDER_CTOR: u32 = 0x0027_f968;
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const SCRIPT_OBJ_REGISTER: u32 = 0x0028_3298;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_RIDER_INIT: u32 = 0x0028_9af0;
@@ -308,10 +305,12 @@ pub fn rider_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     c.object::<PathIntersectInfo>(v);
     with_rider(c, this, |r| r.ai_path_hint = v);
     // "OverlapList", over the cell tree of the game.
-    let list = gcall(
+    let list = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_ALLOC_NAMED,
-        [OverlapList::SIZE, 0x0045_0000 + 0x78e0, 0, 0],
+        OverlapList::SIZE,
+        0x0045_0000 + 0x78e0,
+        0,
+        0,
     )?;
     let g = (c.g[GP][0] as u32).wrapping_sub(GP_GAME);
     let game = rd32(c, g);
@@ -582,8 +581,7 @@ pub fn rider_attach_to_script(c: &mut Cpu, rider: u32, player: u32) -> R<()> {
     let anim = read_rider(c, rider, |r| r.rider_anim);
     ssx3_game_animation::anim_layers::call_anim_reset(c, anim)?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    c.f[12] = MINUS_ONE;
-    gcall(c, ANIM_PLAY, [anim, 5, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, 5, 0, MINUS_ONE)?;
     with_rider(c, rider, |r| {
         r.is_in_nis = 1;
         r.was_flipped = r.is_riding_fakie;
@@ -668,7 +666,7 @@ pub fn rider_attach_to_script(c: &mut Cpu, rider: u32, player: u32) -> R<()> {
     ];
     let rotation = qmul(euler, turn);
     with_rider(c, rider, |r| r.rotation = floats(rotation));
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
     // The velocity and the FX.
     let zero = rdq(c, ZERO_VEC);

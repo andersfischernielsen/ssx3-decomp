@@ -27,8 +27,10 @@
 //! without finishing (the old body would run on until the machine's event budget).
 
 /// `InSeq_HeapAlloc(heap, size)`.
+#[cfg(test)]
 const IN_SEQ_HEAP_ALLOC: u32 = 0x0027_2308;
 /// `InSeq_HeapNew(base, heap)`.
+#[cfg(test)]
 const IN_SEQ_HEAP_NEW: u32 = 0x0027_2488;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
@@ -53,10 +55,13 @@ type R<T> = Result<T, Unwound>;
 #[cfg(test)]
 const IN_SEQ_HEAP_FREE: u32 = 0x0027_23a8;
 /// `InSeq_HeapDelete(p)`.
+#[cfg(test)]
 const IN_SEQ_HEAP_DELETE: u32 = 0x0027_24e8;
 /// `InSeq_HeapNewArray(base, heap)`.
+#[cfg(test)]
 const IN_SEQ_HEAP_NEW_ARRAY: u32 = 0x0027_24c8;
 /// `InSeq_HeapDeleteArray(p)`.
+#[cfg(test)]
 const IN_SEQ_HEAP_DELETE_ARRAY: u32 = 0x0027_2510;
 /// `InSeq_HeapInit(heap, data, size)`.
 #[cfg(test)]
@@ -78,6 +83,7 @@ const IN_SEQ_INSTANCE_GET_LISTENER: u32 = 0x0027_4d70;
 const IN_SEQ_CHANNEL_STOP: u32 = 0x0027_3dc0;
 #[cfg(test)]
 const IN_SEQ_CHANNEL_CTOR: u32 = 0x0027_3938;
+#[cfg(test)]
 const IN_SEQ_CHANNEL_SETUP: u32 = 0x0027_39b8;
 #[cfg(test)]
 const IN_SEQ_CHANNEL_RELEASE: u32 = 0x0027_3a00;
@@ -93,6 +99,7 @@ const IN_SEQ_RAMP_TRACK_ACTIVATE_KEY: u32 = 0x0027_3860;
 const IN_SEQ_RAMP_TRACK_NEXT_KEY: u32 = 0x0027_38f8;
 /// `Replay_FreeSaveBuffers(replay)` and `Replay_ResetState(replay)`.
 const REPLAY_FREE_SAVE_BUFFERS: u32 = 0x0027_0f78;
+#[cfg(test)]
 const REPLAY_RESET_STATE: u32 = 0x0026_f228;
 /// The save-out steps `Replay_WriteSaveBlock` runs by state, in state order 0 to 9, and
 /// `Replay_FlushSaveOutput`.
@@ -116,6 +123,7 @@ const REPLAY_SAVE_EMIT: u32 = 0x0027_1058;
 /// The Huffman encoder `(src, src_len, dst, &out)` returning the encoded size.
 const HUFFMAN_ENCODE: u32 = 0x002c_a100;
 /// `Replay_QueueFrame(frame, 1)` (called on the next frame of the write queue).
+#[cfg(test)]
 const REPLAY_QUEUE_FRAME: u32 = 0x0026_ed90;
 
 // --- Guest data. --------------------------------------------------------------------------------
@@ -205,13 +213,13 @@ pub fn in_seq_heap_delete(c: &mut Cpu, p: u32) -> R<()> {
 
 /// `void* InSeq_HeapNewArray(base, heap)` (0x2724c8): a tail call of `InSeq_HeapNew`, the
 /// argument registers passed on.
-pub fn in_seq_heap_new_array(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, IN_SEQ_HEAP_NEW, [a0, a1, a2, a3])
+pub fn in_seq_heap_new_array(c: &mut Cpu, a0: u32, a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    call_heap_new(c, a0, a1)
 }
 
 /// `void InSeq_HeapDeleteArray(p)` (0x272510): a tail call of `InSeq_HeapDelete`.
-pub fn in_seq_heap_delete_array(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, IN_SEQ_HEAP_DELETE, [a0, a1, a2, a3])
+pub fn in_seq_heap_delete_array(c: &mut Cpu, a0: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    call_heap_delete(c, a0)
 }
 
 /// `int InSeq_ChannelGetHeaderField4(entity)` (0x274388, `cScriptPlayerEntity::GetNumVariations`):
@@ -236,8 +244,8 @@ pub fn replay_end_save(c: &mut Cpu, args: [u32; 4]) -> R<()> {
 
 /// `void Replay_ResetOnLoad(replay)` (0x270ef8): `Replay_ResetState`, the argument registers
 /// passed on.
-pub fn replay_reset_on_load(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
-    gcall(c, REPLAY_RESET_STATE, [a0, a1, a2, a3])?;
+pub fn replay_reset_on_load(c: &mut Cpu, a0: u32, _a1: u32, _a2: u32, _a3: u32) -> R<()> {
+    crate::frameptr::call_reset(c, a0)?;
     Ok(())
 }
 
@@ -381,7 +389,7 @@ pub fn replay_save_write_snapshot(c: &mut Cpu, this: u32) -> R<()> {
     with_replay(c, this, |r| {
         r.write_frame_count = r.write_frame_count.wrapping_add(1);
     });
-    gcall(c, REPLAY_QUEUE_FRAME, [frame, 1])?;
+    crate::frameptr::call_snapshot_empty_hook_b(c)?;
     let (out, f) = read_replay(c, this, |r| (r.write_tmp, r.write_frame));
     wr32(c, out, 0x1111_1113);
     let (start, end, size, ranking, highlight_end) = read_frame(c, f, |fr| {
@@ -510,10 +518,10 @@ pub fn in_seq_ramp_track_start(
         let records = rd16(c, keys.wrapping_add(2));
         let player = read_script_player_entity(c, entity, |e| e.owner);
         let heap = read_script_player(c, player, |p| p.manager).wrapping_add(IN_SEQ_HEAP);
-        let block = gcall(
+        let block = crate::replaycache::call_a5_heap_alloc(
             c,
-            IN_SEQ_HEAP_ALLOC,
-            [heap, records.wrapping_mul(ObjectEntry::SIZE)],
+            heap,
+            records.wrapping_mul(ObjectEntry::SIZE),
         )?;
         if block != 0 {
             for i in 0..records {
@@ -732,13 +740,12 @@ pub fn in_seq_instance_setup(
     let mut entity = data.wrapping_add(header_size);
     if count != 0 {
         let size = count.wrapping_mul(ENTITY_SIZE);
-        let array = gcall(
+        let array = call_heap_new_array(
             c,
-            IN_SEQ_HEAP_NEW_ARRAY,
-            [
-                size.wrapping_add(ARRAY_COOKIE),
-                owner.wrapping_add(IN_SEQ_HEAP),
-            ],
+            size.wrapping_add(ARRAY_COOKIE),
+            owner.wrapping_add(IN_SEQ_HEAP),
+            0,
+            0,
         )?;
         let entities = array.wrapping_add(ARRAY_COOKIE);
         wr32(c, array, count);
@@ -758,10 +765,11 @@ pub fn in_seq_instance_setup(
             let (mut i, mut off) = (0u32, 0u32);
             loop {
                 let base = read_script_player(c, this, |p| p.entity_players);
-                let used = gcall(
+                let used = crate::replaycache::call_channel_setup(
                     c,
-                    IN_SEQ_CHANNEL_SETUP,
-                    [base.wrapping_add(off), entity, this],
+                    base.wrapping_add(off),
+                    entity,
+                    this,
                 )?;
                 entity = entity.wrapping_add(used);
                 i += 1;
@@ -817,11 +825,7 @@ pub fn in_seq_instance_release(c: &mut Cpu, this: u32) -> R<()> {
             }
         }
         let array = read_script_player(c, this, |p| p.entity_players);
-        gcall(
-            c,
-            IN_SEQ_HEAP_DELETE_ARRAY,
-            [array.wrapping_sub(ARRAY_COOKIE)],
-        )?;
+        call_heap_delete_array(c, array.wrapping_sub(ARRAY_COOKIE), 0, 0, 0)?;
     }
     with_script_player(c, this, |p| {
         p.jump_frame = -1;
@@ -866,15 +870,14 @@ pub fn in_seq_ctor(
         s.script_heap = 0;
         s.script_unused = 0;
     });
-    let array = gcall(
+    let array = call_heap_new_array(
         c,
-        IN_SEQ_HEAP_NEW_ARRAY,
-        [
-            max_scripts
-                .wrapping_mul(NODE_SIZE)
-                .wrapping_add(ARRAY_COOKIE),
-            heap,
-        ],
+        max_scripts
+            .wrapping_mul(NODE_SIZE)
+            .wrapping_add(ARRAY_COOKIE),
+        heap,
+        0,
+        0,
     )?;
     let nodes = array.wrapping_add(ARRAY_COOKIE);
     wr32(c, array, max_scripts);

@@ -31,19 +31,8 @@
 //! position scratch frame), stale argument registers for callees that ignore them, and the
 //! dead `s2 = 0x18` in `PlayObjectSound`. Kernel services: none.
 
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_GET_TRACK_INFO: u32 = 0x0014_4bc0;
-const IS_RACE_TYPE4: u32 = 0x002a_4290;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const GET_CHANNEL_GAIN: u32 = 0x0028_7968;
-const PLAY_PUSHED: u32 = 0x0029_06b8;
-const SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const IS_CLOSER_SECOND_VIEW: u32 = 0x0028_8940;
-const MEMSET: u32 = 0x0041_6210;
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::soundsys_10::{bm, bm_mut};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -209,7 +198,7 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
 
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     let dst = queue.wrapping_add(count.wrapping_mul(8)).wrapping_add(0x40);
-    c.lend_at(&[dst], |c| gcall(c, MEMSET, [dst, 0, 8, t38_entry]))?;
+    c.lend_at(&[dst], |c| ssx3_game_libc::mem::call_memset(c, dst, 0, 8))?;
 
     table_set(c, monitor, |a| a.opts_ptr, 4, 0, 0);
     table_set(c, monitor, |a| a.opts_viewport, 4, 0, 0);
@@ -269,10 +258,12 @@ pub fn ssx_audio_system_on_race_position_change(
     limit: u64,
     position: u64,
 ) -> R<()> {
-    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
 
-    if c.bus.read8(AUDIO_RACE_TYPE_CHECK) != 0 && gcall(c, IS_RACE_TYPE4, [sys])? == 0 {
+    if c.bus.read8(AUDIO_RACE_TYPE_CHECK) != 0
+        && crate::soundsys_4::call_ssx_audio_system_is_race_type4(c)? == 0
+    {
         return Ok(());
     }
     let module = crate::audio_update::call_get_game_module(c)?;
@@ -283,7 +274,7 @@ pub fn ssx_audio_system_on_race_position_change(
     let rider32 = rider as u32;
     let local = read_rider(c, rider32, |x| x.is_human != 0 && x.is_local != 0);
     if !local {
-        gcall(c, FIND_RIDER, [sys, 0xffff_ffff])?;
+        crate::audio_update::call_find_rider(c, 0xffff_ffff)?;
         if c.g[V0][0] != rider {
             return Ok(());
         }
@@ -301,15 +292,15 @@ pub fn ssx_audio_system_on_race_position_change(
     let ahead = (position as i64) < (limit as i64);
     if position == 0
         && crate::soundsys_9::call_ssx_audio_system_is_tracked_sound_playing(c, sys, 1, 0)? == 0
-        && gcall(c, IS_REPLAY_PLAYING, [sys])? == 0
+        && crate::audio_update::call_is_replay_playing(c)? == 0
     {
         let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
         push_play_record(c, monitor)?;
-        let sample_arr = push_bank_sample(c, sys, 0, 0x6d);
+        let _sample_arr = push_bank_sample(c, sys, 0, 0x6d);
         let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-        let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 9, 0, sample_arr])?;
-        let (_monitor, gain_table) = store_gain(c, snd_root, gain);
-        let handle = gcall(c, PLAY_PUSHED, [sys, monitor, gain_table, sample_arr])?;
+        let gain = crate::audio_update::call_get_channel_gain_ptr(c, sys, 9, 0)?;
+        let (_monitor, _gain_table) = store_gain(c, snd_root, gain);
+        let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
         let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
         let monitor = vbase(c, snd_root);
         let time = bm(c, monitor, |a| a.monitor_counter as u32);
@@ -345,9 +336,9 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
         return Ok(());
     }
     if sound == 0x66 {
-        let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-        let iface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-        let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
+        let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+        let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
         if rd(c, track) == 0 {
             return Ok(());
         }
@@ -402,7 +393,7 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
     c.bus.write8(record, byte_val as u8);
 
     let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 5, 0, t38_base])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, sys, 5, 0)?;
     let mon = vbase(c, snd_root);
     c.f[12] = RADIUS_300_BITS;
     let count = bm(c, mon, |a| a.opts_inst as u32);
@@ -423,19 +414,15 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
 
     let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let mon = vbase(c, snd_root);
-    gcall(
+    crate::ps2soundman::call_snd_play_params_set_radius_vanish(
         c,
-        SET_RADIUS_VANISH,
-        [
-            mon.wrapping_add(MONITOR_PUSH_QUEUE),
-            gain_table,
-            1,
-            t38_base,
-        ],
+        mon.wrapping_add(MONITOR_PUSH_QUEUE),
+        c.f[12],
+        c.f[13],
     )?;
 
     let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let closer = gcall(c, IS_CLOSER_SECOND_VIEW, [sys, frame_sp, 1, t38_base])?;
+    let closer = crate::soundsys_13::call_ssx_audio_is_closer_to_second_view(c, sys, frame_sp)?;
     let mon = vbase(c, snd_root);
     let count = bm(c, mon, |a| a.opts_inst as u32);
     let listener_table = bm(c, mon, |a| a.opts_viewport);
@@ -450,11 +437,7 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
     let count = bm(c, mon, |a| a.opts_inst as u32);
     let priority_table = bm(c, mon, |a| a.opts_map_to_max_vol);
     wr(c, priority_table.wrapping_add(count.wrapping_mul(4)), 0x50);
-    let handle = gcall(
-        c,
-        PLAY_PUSHED,
-        [sys, priority_table, listener_table, t38_base],
-    )?;
+    let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
 
     let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let mon = vbase(c, snd_root);
@@ -486,11 +469,11 @@ pub fn ssx_audio_system_play_grab_trick_sound(c: &mut Cpu, sys: u32, rider: u32)
     }
     let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     push_play_record(c, monitor)?;
-    let sample_arr = push_bank_sample(c, sys, 0, 0x77);
+    let _sample_arr = push_bank_sample(c, sys, 0, 0x77);
     let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 9, 0, sample_arr])?;
-    let (_monitor, gain_table) = store_gain(c, snd_root, gain);
-    gcall(c, PLAY_PUSHED, [sys, monitor, gain_table, sample_arr])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, sys, 9, 0)?;
+    let (_monitor, _gain_table) = store_gain(c, snd_root, gain);
+    crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     Ok(())
 }
 

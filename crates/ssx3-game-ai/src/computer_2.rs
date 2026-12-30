@@ -53,8 +53,6 @@ const RAND_U: u32 = 0x0031_7810;
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `BEAggressionInt* BEAggressionInt_GetInstance()` (0x155a50).
 const AGGRESSION_INSTANCE: u32 = 0x0015_5a50;
-/// `int BEAggressionInt_GetRivalLevel(instance, rider_index, rival_index)` (0x155b50).
-const AGGRESSION_RIVAL_LEVEL: u32 = 0x0015_5b50;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 
@@ -659,9 +657,9 @@ fn attack_candidate(
     }
 
     // A rival (level 3 or more).
-    let instance = gcall(c, AGGRESSION_INSTANCE, NO_ARGS)?;
+    let _instance = gcall(c, AGGRESSION_INSTANCE, NO_ARGS)?;
     let index = ai_index(c, ai)?;
-    let level = gcall(c, AGGRESSION_RIVAL_LEVEL, [instance, index as u32, i])? as i32;
+    let level = ssx3_game_be::player_queries::call_rival_level(c, index as u32, i)? as i32;
     if level < 3 {
         return Ok(false);
     }

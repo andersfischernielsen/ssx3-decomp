@@ -21,7 +21,6 @@
 //! leftover of a void function, stale argument registers for callees that do not read them, and
 //! FPU scratch residue (`f0`, `f1`, `f2`). Kernel services: none.
 
-const FIND_RIDER: u32 = 0x0028_5d98;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -44,7 +43,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions called by address. --------------------------------------------------------
 
 const GET_NAME: u32 = 0x002b_5878;
-const CHECK_CROSSING: u32 = 0x002b_69b8;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
@@ -324,7 +322,9 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
     if flag8 != 0 {
         let _manager = trigger_manager(c);
         let id = c.read_object::<WorldTriggerInstance, _>(this, |i| i.object_ref);
-        crossed = gcall(c, CHECK_CROSSING, [manager, id, this])? != 0;
+        crossed =
+            crate::worldtriggermanager::call_world_trigger_manager_check_crossing(c, id, this, 0)?
+                != 0;
     }
     if crossed {
         let handle = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_handle) as i32;
@@ -419,8 +419,8 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
     }
     let mut load_result = 0xffff_ffffu32;
     if bank == BANKED_TYPE {
-        let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
-        let rider = gcall(c, FIND_RIDER, [audio, 0xffff_ffff])?;
+        let _audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
+        let rider = crate::audio_update::call_find_rider(c, 0xffff_ffff)?;
         let rider_owner = read_rider(c, rider, |x| x.view_index as u32);
         let owner = c.read_object::<WorldTriggerInstance, _>(this, |i| i.viewport);
         if rider_owner != owner {
@@ -476,7 +476,8 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
     if flag8 != 0 {
         let _manager = trigger_manager(c);
         let id = c.read_object::<WorldTriggerInstance, _>(this, |i| i.object_ref);
-        let crossed = gcall(c, CHECK_CROSSING, [manager, id, this])?;
+        let crossed =
+            crate::worldtriggermanager::call_world_trigger_manager_check_crossing(c, id, this, 0)?;
         if crossed == 0 {
             c.object::<WorldTriggerInstance>(this).audio_handle = HANDLE_NONE as u32;
             return Ok(());

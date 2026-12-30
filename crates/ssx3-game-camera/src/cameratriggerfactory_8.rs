@@ -15,8 +15,6 @@
 //! lent guest memory, `scratch::lend`), VU0 register/accumulator leftovers, FCC leftovers and stale argument registers.
 //! Kernel services: none.
 
-/// `Math_SinCos(float angle in f12, float* sin, float* cos)`.
-const SINCOS: u32 = 0x0031_be50;
 /// `operator delete(void* p)` (the old body passes the masked delete flag in `a1` too).
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 use crate::abi::{arg, arg64, set_ret};
@@ -169,7 +167,7 @@ fn sincos_call(c: &mut Cpu, angle: FpuF32, f13: Option<FpuF32>) -> R<(FpuF32, Fp
     }
     lend(c, 0x10, |c, sin_at| -> R<(FpuF32, FpuF32)> {
         let cos_at = sin_at.wrapping_add(4);
-        gcall(c, SINCOS, [sin_at, cos_at])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, sin_at, cos_at, c.f[12])?;
         Ok((rdf(c, sin_at), rdf(c, cos_at)))
     })
 }

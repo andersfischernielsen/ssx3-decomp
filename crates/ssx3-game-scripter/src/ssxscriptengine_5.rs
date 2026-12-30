@@ -37,6 +37,7 @@
 //! functions).
 
 /// `ScriptEngine_GetInstance()`.
+#[cfg(test)]
 const GET_INSTANCE: u32 = 0x0027_d2e8;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
@@ -289,7 +290,7 @@ pub fn script_obj_cam_is_bound_to_process(c: &mut Cpu, this: u32, process: u32) 
     if entity == 0 {
         return Ok(0);
     }
-    let instance = gcall(c, GET_INSTANCE, [this, process])?;
+    let instance = crate::ssxscriptengine_4::call_get_instance(c)?;
     let binding = rd32(c, entity.wrapping_add(ENTITY_DB_ID));
     crate::ssxscriptengine_4::call_binding_has_process(c, instance, binding, process)
 }

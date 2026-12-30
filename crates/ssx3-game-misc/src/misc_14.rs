@@ -17,10 +17,7 @@
 //! boundary fixtures never make an event due), and stale argument registers for callees that
 //! ignore them. Kernel services: none. No function is held out of `TYPED`.
 
-/// `EA_MemAllocNamed(size, name, flags, alignment)` (0x0031_7d70).
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 use crate::abi::{arg, ret, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -369,10 +366,12 @@ pub fn libc_qsort(c: &mut Cpu, base0: u32, n0: u32, es: u32, cmp: u32) -> R<u32>
 /// `EA_MemAllocNamed`, clear it with `memset`, fill the `HUFF` signature, sizes, flags and
 /// embedded author/version/type/description strings, and return the record (or 0 on failure).
 pub fn huff_about(c: &mut Cpu) -> R<u32> {
-    let ptr = gcall(
+    let ptr = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [HUFF_ABOUT_RECORD, HUFF_ABOUT_ALLOC_NAME, 0x2000_0000, 0],
+        HUFF_ABOUT_RECORD,
+        HUFF_ABOUT_ALLOC_NAME,
+        0x2000_0000,
+        0,
     )?;
     if ptr == 0 {
         return Ok(0);

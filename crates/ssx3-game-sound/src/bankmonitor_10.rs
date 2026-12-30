@@ -42,8 +42,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const PATH_EXECUTE_ACTION: u32 = 0x003c_fc30;
-const STREAM_CREATE_DEFAULT_PARAMS: u32 = 0x002a_a910;
-const SPEECH_INSTANCE_LOAD_SPEECH_INF: u32 = 0x002b_0088;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -531,16 +529,15 @@ pub fn speech_instance_ctor(
     let speech = rd32(c, gp.wrapping_add(SPEECH_STREAM_GP));
     let sys = vbase(c, speech);
     let stream_arg = rd32(c, this.wrapping_add(4));
-    gcall(
+    crate::streamsys_3::call_stream_array_create_stream_default_params(
         c,
-        STREAM_CREATE_DEFAULT_PARAMS,
-        [sys, stream_arg, mem_type, 0, SPEECH_STREAM_TYPE],
+        sys,
+        stream_arg,
+        mem_type,
+        0,
+        SPEECH_STREAM_TYPE,
     )?;
-    gcall(
-        c,
-        SPEECH_INSTANCE_LOAD_SPEECH_INF,
-        [this, instance_index, section, load_lang_head],
-    )?;
+    crate::speech_config::call_load_speech_inf(c, this, instance_index, section, load_lang_head)?;
     Ok(this)
 }
 

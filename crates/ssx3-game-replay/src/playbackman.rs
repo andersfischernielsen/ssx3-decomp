@@ -27,7 +27,9 @@
 //! buffer of the input frame holds the 255 channels a byte count allows where the old frame held
 //! 24), register garbage.
 
+#[cfg(test)]
 const SNAPSHOT_HOOK_A: u32 = 0x0026_ed88;
+#[cfg(test)]
 const SNAPSHOT_HOOK_B: u32 = 0x0026_ed90;
 /// `Replay_AllocSnapshot(replay)` and the two empty snapshot hooks `(snapshot, flag)`.
 #[cfg(test)]
@@ -71,6 +73,7 @@ const PLAYBACK_RESTORE_WORLD: u32 = 0x0026_cc18;
 const AI_DESTROY_MISSION_RIDERS: u32 = 0x0012_af68;
 const AI_SETUP_MISSION_RIDER: u32 = 0x0012_8ac0;
 /// `Replay_SetState(replay, state)`.
+#[cfg(test)]
 const REPLAY_SET_STATE: u32 = 0x0026_f4a0;
 /// `Rand_RestoreGameState(state)`.
 #[cfg(test)]
@@ -78,6 +81,7 @@ const RAND_RESTORE_GAME_STATE: u32 = 0x0031_7908;
 /// `GameCamera_SetTargetRider(camera, rider)`.
 const CAMERA_SET_TARGET_RIDER: u32 = 0x0015_edc8;
 /// `operator new(size, tag, flags, 0)`, `__builtin_delete(p)`, `EA_MemFree(p)`, `MEM_Free(p)`.
+#[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 #[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
@@ -86,6 +90,7 @@ const EA_MEM_FREE: u32 = 0x0031_7e98;
 #[cfg(test)]
 const MEM_FREE: u32 = 0x0025_23a8;
 /// `ReplayCache_Free(cache)` and `ReplayCache_Reset(cache)`.
+#[cfg(test)]
 const REPLAY_CACHE_FREE: u32 = 0x0026_d130;
 #[cfg(test)]
 const REPLAY_CACHE_RESET: u32 = 0x0026_d168;
@@ -97,6 +102,7 @@ const REPLAY_CACHE_RECORD_FRAME: u32 = 0x0026_d2b0;
 #[cfg(test)]
 const REPLAY_CACHE_READ_FRAME: u32 = 0x0026_d420;
 /// `WorldState_Write(replay, out)`.
+#[cfg(test)]
 const WORLD_STATE_WRITE: u32 = 0x0026_d818;
 /// `InputPad_Update(pad, n, values)`.
 #[cfg(test)]
@@ -311,11 +317,11 @@ pub fn playbackman_start_playback(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, AI_SETUP_MISSION_RIDER, [level])?;
     let replay = pbm_replay(c, this);
     // `replay->saved = replay->state`, and the state word stays in `a2` for the callee.
-    let state = with_replay(c, replay, |r| {
+    let _state = with_replay(c, replay, |r| {
         r.save_state = r.state;
         r.state
     });
-    gcall(c, REPLAY_SET_STATE, [replay, STATE_PLAYBACK, state])?;
+    crate::replay_stream::call_set_state(c, replay, STATE_PLAYBACK)?;
     call_save_world_state(c, this)?;
     let block = rd32(c, this + PBM_STREAM);
     wr32(c, block + STREAM_POS, 0);
@@ -477,10 +483,12 @@ pub fn playback_man_poll_file_load(c: &mut Cpu, this: u32) -> R<()> {
     })?;
     if data != 0 && (size as i32) > 0 {
         let entry = entry_at(c);
-        let buffer = gcall(
+        let buffer = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [size, PLAYBACK_ALLOC_NAME, 0x2000_0000, 0],
+            size,
+            PLAYBACK_ALLOC_NAME,
+            0x2000_0000,
+            0,
         )?;
         wr32(c, entry + ENTRY_BUFFER, buffer);
         let entry = entry_at(c);
@@ -499,10 +507,12 @@ pub fn playback_man_poll_file_load(c: &mut Cpu, this: u32) -> R<()> {
 /// `ReplayCache* ReplayCache_ctor(this)` (0x26d0a0): allocate the 32 KiB chunk buffer, store it
 /// at `+0xc` and reset the cache. Returns `this`.
 pub fn replay_cache_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    let buffer = gcall(
+    let buffer = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [RC_BUFFER_SIZE, CACHE_ALLOC_NAME, 0, 0],
+        RC_BUFFER_SIZE,
+        CACHE_ALLOC_NAME,
+        0,
+        0,
     )?;
     wr32(c, this + RC_CHUNKS, buffer);
     call_cache_reset(c, this)?;
@@ -512,7 +522,7 @@ pub fn replay_cache_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `void ReplayCache_dtor(this, flags)` (0x26d0e8): free the buffer, then `operator delete` the
 /// cache when `flags & 1`.
 pub fn replay_cache_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, REPLAY_CACHE_FREE, [this, flags])?;
+    call_cache_free(c, this)?;
     if flags & 1 != 0 {
         ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
@@ -698,7 +708,7 @@ pub fn replay_snapshot_set_highlight_value(c: &mut Cpu, frame: u32, slot: u32, v
 pub fn world_state_save(c: &mut Cpu, replay: u32, out: u32, desc: u32) -> R<()> {
     let word = word_unaligned(c, desc);
     with_frame(c, out, |f| f.set_frame_type_word(word));
-    gcall(c, WORLD_STATE_WRITE, [replay, out, desc])?;
+    call_world_state_write(c, replay, out)?;
     let counter = read_replay(c, replay, |r| r.record_tick);
     with_frame(c, out, |f| f.frame_start_tick = counter);
     Ok(())
@@ -907,6 +917,7 @@ const RAND_SAVE_GAME_STATE: u32 = 0x0031_78e0;
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 #[cfg(test)]
 const BE_SAVE_STATE: u32 = 0x0014_df08;
+#[cfg(test)]
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 #[cfg(test)]
 const BE_COUNT_MISSIONS: u32 = 0x0015_4278;
@@ -940,6 +951,7 @@ const STRCPY: u32 = 0x0041_66f4;
 const WORLD_STREAM_RESET: u32 = 0x0026_d628;
 #[cfg(test)]
 const REPLAY_STREAM_SET_BUFFER: u32 = 0x0026_e950;
+#[cfg(test)]
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 #[cfg(test)]
 const WORLD_STREAM_CTOR: u32 = 0x0026_d5e8;
@@ -968,7 +980,9 @@ const EA_TIMER_SERVICE_CALLBACKS: u32 = 0x003e_5928;
 const THREAD_YIELD_TICKS: u32 = 0x003e_52b0;
 /// `ReplayStream_Decompress(replay, pp, src, size, flags)`, `WorldState_Read` (the body behind
 /// `WorldState_Restore`), `HUFF_decode(src, 0, dst)`, `AsyncFile_Load(name, 0x100)`.
+#[cfg(test)]
 const REPLAY_STREAM_DECOMPRESS: u32 = 0x0026_eab8;
+#[cfg(test)]
 const WORLD_STATE_READ: u32 = 0x0026_dbf0;
 const HUFF_DECODE: u32 = 0x002c_85a0;
 const ASYNC_FILE_LOAD: u32 = 0x003d_f690;
@@ -1043,7 +1057,7 @@ pub fn replay_record_snapshot(c: &mut Cpu, this: u32, desc: u32) -> R<u32> {
     call_world_state_write(c, this, snap)?;
     let counter = read_replay(c, this, |r| r.record_tick);
     with_frame(c, snap, |f| f.frame_start_tick = counter);
-    gcall(c, SNAPSHOT_HOOK_A, [snap, 0])?;
+    crate::frameptr::call_snapshot_empty_hook_a(c)?;
     Ok(snap)
 }
 
@@ -1180,10 +1194,12 @@ pub fn playback_man_init(c: &mut Cpu, this: u32, location: u32) -> R<()> {
     wr32(c, this.wrapping_add(PBM_WORLD_STATE), 0);
     wr32(c, this.wrapping_add(PBM_HANDLE), u32::MAX);
     wr32(c, this.wrapping_add(PBM_CURRENT), u32::MAX);
-    let save = gcall(
+    let save = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [SAVE_DATA_SIZE, SAVE_DATA_NAME, 0, 0],
+        SAVE_DATA_SIZE,
+        SAVE_DATA_NAME,
+        0,
+        0,
     )?;
     wr32(c, this.wrapping_add(PBM_SAVE_DATA), save);
     crate::replaycache::call_world_state_stream_reset(c, frame_stream)?;
@@ -1196,10 +1212,12 @@ pub fn playback_man_init(c: &mut Cpu, this: u32, location: u32) -> R<()> {
     let max = rd32(c, this.wrapping_add(PBM_MAX_FILES));
     wr32(c, block, STREAM_MAGIC);
     wr32(c, block.wrapping_add(4), STREAM_PAYLOAD);
-    let table = gcall(
+    let table = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [max.wrapping_mul(ENTRY_SIZE), TABLE_NAME, 0x2000_0000, 0],
+        max.wrapping_mul(ENTRY_SIZE),
+        TABLE_NAME,
+        0x2000_0000,
+        0,
     )?;
     wr32(c, this.wrapping_add(PBM_ENTRIES), table);
     if (rd32(c, this.wrapping_add(PBM_MAX_FILES)) as i32) > 0 {
@@ -1224,8 +1242,8 @@ pub fn playback_man_init(c: &mut Cpu, this: u32, location: u32) -> R<()> {
             }
         }
     }
-    let be = gcall(c, BE_GET_INSTANCE, [])?;
-    let interface = gcall(c, BE_GET_INTERFACE, [be, MISSION_INTERFACE])?;
+    let _be = gcall(c, BE_GET_INSTANCE, [])?;
+    let interface = ssx3_game_be::library::call_be_library_get_interface(c, MISSION_INTERFACE)?;
     let missions = ssx3_game_be::beintmission::call_be_mission_int_count_missions_on_current_track(
         c, interface,
     )?;
@@ -1386,10 +1404,12 @@ pub fn playback_man_ctor_2(c: &mut Cpu, this: u32, max_files: u32) -> R<u32> {
     let table = read_player_fields(c, pads.wrapping_add(OWN_FIELDS), |p| p.input);
     let (live, second) = read_input(c, table, |i| (i.pad, i.map));
     wr32(c, this.wrapping_add(PBM_LIVE_PAD), live);
-    let out = gcall(
+    let out = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_ALLOC_NAMED,
-        [PAD_WORDS_SIZE, PAD_NAME, 0x2000_0000, 0],
+        PAD_WORDS_SIZE,
+        PAD_NAME,
+        0x2000_0000,
+        0,
     )?;
     wr32(c, this.wrapping_add(PBM_OUT_PAD), out);
     ssx3_game_input::pad::pad(c, out).count = 0;
@@ -1449,27 +1469,23 @@ pub fn replay_deserialize_snapshot_2(c: &mut Cpu, this: u32, pp: u32) -> R<u32> 
         f.highlight_end_tick = [h1c as i32, h20 as i32];
     });
     c.g[T0][0] = sx(h20);
-    gcall(
-        c,
-        REPLAY_STREAM_DECOMPRESS,
-        [this, pp, at.wrapping_add(0x24), h1c],
-    )?;
-    gcall(c, SNAPSHOT_HOOK_A, [this, 1])?;
+    crate::frameptr::call_decompress(c, this, pp, at.wrapping_add(0x24))?;
+    crate::frameptr::call_snapshot_empty_hook_a(c)?;
     Ok(1)
 }
 
 /// `void Replay_RestoreSnapshot(replay, frame)` (0x26db88): mark the frame used, then restore the
 /// world state from it.
 pub fn replay_restore_snapshot_2(c: &mut Cpu, this: u32, frame: u32) -> R<()> {
-    gcall(c, SNAPSHOT_HOOK_B, [frame, 1])?;
+    crate::frameptr::call_snapshot_empty_hook_b(c)?;
     call_world_state_restore(c, this, frame, 0, 0)?;
     Ok(())
 }
 
 /// `WorldState_Restore(...)` (0x26dbd0): a forwarder to `WorldState_Read`, with the argument
 /// registers as they are.
-pub fn world_state_restore_2(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, WORLD_STATE_READ, [a0, a1, a2, a3])
+pub fn world_state_restore_2(c: &mut Cpu, a0: u32, a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    crate::replay::call_world_state_read(c, a0, a1)
 }
 
 /// `bool PlaybackMan_IsFileLoaded(this, file)` (0x26c998): a missing entry is not loaded; an

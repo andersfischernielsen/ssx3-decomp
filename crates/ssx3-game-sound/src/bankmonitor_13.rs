@@ -51,9 +51,6 @@ type R<T> = Result<T, Unwound>;
 
 const SPRINTF: u32 = 0x0041_7828;
 const PATH_PLAT_INIT: u32 = 0x002a_e048;
-const PATH_PLAT_ADD_TRACK: u32 = 0x002a_e4c0;
-const BANK_MONITOR_INSTANCE_POLL_FREE: u32 = 0x002a_bb80;
-const BANK_MONITOR_INSTANCE_FADE_VOLUME: u32 = 0x002a_cb80;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -374,17 +371,14 @@ pub fn path_add_track(
     }
     wr8(c, s1.wrapping_add(REC_NAME_END), 0);
 
-    gcall(
+    crate::bankmonitor_8::call_path_plat_add_track(
         c,
-        PATH_PLAT_ADD_TRACK,
-        [
-            s1.wrapping_add(REC_FMT),
-            desc,
-            count,
-            max_chunks,
-            s3_final,
-            size_adj,
-        ],
+        s1.wrapping_add(REC_FMT),
+        desc,
+        count,
+        max_chunks,
+        s3_final,
+        size_adj,
     )?;
     let raw = c.g[V0][0];
     with_track(c, s1, |t| t.handle = raw as u32);
@@ -600,11 +594,12 @@ pub fn bank_monitor_fade_out_handle(
     crate::bank_lookup::call_bank_monitor_find_instance(c, this, idx, kind)?;
     let voice = c.g[V0][0];
     if voice != 0 {
-        c.f[12] = secs.0;
-        gcall(
+        crate::streamsys_2::call_bank_monitor_instance_fade_volume(
             c,
-            BANK_MONITOR_INSTANCE_FADE_VOLUME,
-            [voice as u32, 0xffff_ffff, 0],
+            voice as u32,
+            0xffff_ffff,
+            0,
+            secs.0,
         )?;
     }
     Ok(())
@@ -618,11 +613,7 @@ pub fn bank_monitor_count_playing(c: &mut Cpu, this: u32) -> R<u32> {
     let mut left: u32 = 0x3f;
     loop {
         let base = monitor_instances(c, this);
-        let busy = gcall(
-            c,
-            BANK_MONITOR_INSTANCE_POLL_FREE,
-            [base.wrapping_add(offset)],
-        )?;
+        let busy = crate::bank_instance::call_poll_free(c, base.wrapping_add(offset))?;
         left = left.wrapping_sub(1);
         if busy == 0 {
             let base2 = monitor_instances(c, this);
@@ -651,11 +642,7 @@ pub fn bank_monitor_count_active(c: &mut Cpu, this: u32) -> R<u32> {
     loop {
         let base = monitor_instances(c, this);
         left = left.wrapping_sub(1);
-        let free = gcall(
-            c,
-            BANK_MONITOR_INSTANCE_POLL_FREE,
-            [base.wrapping_add(offset)],
-        )?;
+        let free = crate::bank_instance::call_poll_free(c, base.wrapping_add(offset))?;
         offset = offset.wrapping_add(MONITOR_INSTANCE_SIZE);
         let more = (left as i32) >= 0;
         if free == 0 {

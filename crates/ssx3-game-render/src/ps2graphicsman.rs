@@ -22,7 +22,6 @@
 //! back-edge delivery timing in loops (native code charges no cycles, so the 60 Hz boundary
 //! fixtures never make an event due). Kernel services: none.
 
-const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
 use crate::abi::{arg, arg64, mult, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
@@ -43,7 +42,6 @@ const TEX_MAN_DESTROY_NB_TEX_INFO_ARRAY: u32 = 0x0036_7230;
 const TEX_MAN_FREE_B_TEX_INFO: u32 = 0x0036_72c0;
 const TEX_MAN_DESTROY_B_TEX_INFO_ARRAY: u32 = 0x0036_7310;
 const TEX_MAN_LOAD_TEXTURE: u32 = 0x0036_7440;
-const TEX_MAN_EMIT_PATH3_WINDOW: u32 = 0x0036_8138;
 const TEX_MAN_EMIT_IMAGE_UPLOAD: u32 = 0x0036_8170;
 const TEX_MAN_EMIT_CLUT_UPLOAD: u32 = 0x0036_84f0;
 const TEX_MAN_EMIT_TEX0: u32 = 0x0036_8970;
@@ -156,10 +154,12 @@ pub fn tex_man_alloc_nb_tex_info(c: &mut Cpu, this: u32) -> R<u64> {
         .wrapping_add(id.wrapping_mul(4));
     wr32(c, this.wrapping_add(TM_NB_FREE_HEAD), next);
     wr32(c, this.wrapping_add(TM_NUM_NBTEX), count);
-    let ptr = gcall(
+    let ptr = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_MAN_ALLOC,
-        [TEX_INFO_SIZE, TEX_INFO_TAG, TEX_INFO_FLAGS, 0],
+        TEX_INFO_SIZE,
+        TEX_INFO_TAG,
+        TEX_INFO_FLAGS,
+        0,
     )?;
     wr32(c, slot, ptr);
     Ok(sx(id))
@@ -193,10 +193,12 @@ pub fn tex_man_alloc_btex_info(c: &mut Cpu, this: u32, id: u32) -> R<u64> {
     const TEX_INFO_TAG: u32 = 0x0049_2078;
     const TEX_INFO_FLAGS: u32 = 0x2100_0000;
     let slot = this.wrapping_add(8).wrapping_add(id.wrapping_shl(2));
-    let ptr = gcall(
+    let ptr = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_MAN_ALLOC,
-        [TEX_INFO_SIZE, TEX_INFO_TAG, TEX_INFO_FLAGS, 0],
+        TEX_INFO_SIZE,
+        TEX_INFO_TAG,
+        TEX_INFO_FLAGS,
+        0,
     )?;
     wr32(c, slot, ptr);
     let count = rd32(c, this.wrapping_add(TM_NUM_BTEX)).wrapping_add(1);
@@ -407,7 +409,7 @@ pub fn tex_man_emit_clut_upload(
     // The path3 cursor cell, lent to `TexMan_EmitPath3Window`, which advances it.
     let new_d = lend(c, 0x10, |c, cell| {
         wr32(c, cell, saved_d);
-        gcall(c, TEX_MAN_EMIT_PATH3_WINDOW, [this, cell])
+        call_tex_man_emit_path3_window(c, cell)
     })?;
     wr32(c, dma, new_d);
     wr32(c, gif_cell, p.wrapping_add(0xb0));

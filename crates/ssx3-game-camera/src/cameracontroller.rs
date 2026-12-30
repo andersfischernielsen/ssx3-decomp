@@ -20,9 +20,6 @@
 //! Not reproduced on purpose: cycle charges, event delivery inside the list walks, frames and
 //! callee-saved spills, the scratch register values.
 
-/// `EA_MemAllocNamed(size, name, flags, 0)` and `__builtin_delete(ptr)`.
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const ALGORITHM_LIST_PUSH: u32 = 0x0015_c988;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -138,10 +135,12 @@ fn delete_owned(c: &mut Cpu, obj: u32) -> R<()> {
 /// set the method table, build the algorithm list, clear the fields. Returns `this`.
 pub fn cam_controller_ctor(c: &mut Cpu, this: u32, camera: u32) -> R<u32> {
     wr32(c, this + CC_VTABLE, CC_VTABLE_BASE);
-    let mem = gcall(
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_ALLOC_NAMED,
-        [ALGO_LIST_SIZE, ALGO_LIST_TAG, ALLOC_FLAGS, 0],
+        ALGO_LIST_SIZE,
+        ALGO_LIST_TAG,
+        ALLOC_FLAGS,
+        0,
     )?;
     let list = ssx3_game_be::bedbreward::call_algorithm_list_ctor(c, mem)?;
     wr32(c, this + CC_ALGORITHMS, list);
@@ -200,8 +199,7 @@ pub fn cam_controller_clear_algorithms(c: &mut Cpu, this: u32) -> R<u32> {
 pub fn cam_controller_set_algorithm(c: &mut Cpu, this: u32, algo: u32, arg: u32) -> R<()> {
     call_cam_controller_clear_algorithms(c, this)?;
     let list = rd32(c, this + CC_ALGORITHMS);
-    c.f[12] = ONE_BITS;
-    gcall(c, ALGORITHM_LIST_PUSH, [list, algo, arg])?;
+    crate::cameraalgolist::call_algorithm_list_push(c, list, algo, arg, ONE_BITS)?;
     Ok(())
 }
 
@@ -214,17 +212,21 @@ pub fn manual_cam_controller_ctor(c: &mut Cpu, this: u32, camera: u32) -> R<u32>
     call_cam_controller_ctor(c, this, camera)?;
     wr32(c, this + CC_VTABLE, CC_VTABLE_MANUAL);
     wr32(c, this + CC_FIELD0, 1);
-    let mem = gcall(
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_ALLOC_NAMED,
-        [MC_ALGO_SIZE, MANUAL_ALGO_TAG, ALLOC_FLAGS, 0],
+        MC_ALGO_SIZE,
+        MANUAL_ALGO_TAG,
+        ALLOC_FLAGS,
+        0,
     )?;
     let manual = crate::camera::call_manual_cam_algo_ctor(c, mem)?;
     wr32(c, this + MC_MANUAL_ALGO, manual);
-    let mem = gcall(
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_ALLOC_NAMED,
-        [MC_ALGO_SIZE, EDITOR_ALGO_TAG, ALLOC_FLAGS, 0],
+        MC_ALGO_SIZE,
+        EDITOR_ALGO_TAG,
+        ALLOC_FLAGS,
+        0,
     )?;
     let editor = crate::camera::call_editor_cam_algo_ctor(c, mem)?;
     wr32(c, this + MC_EDITOR_ALGO, editor);

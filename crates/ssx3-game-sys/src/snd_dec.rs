@@ -33,16 +33,6 @@
 //! floating-point registers `SND_UtkLpcFilter` leaves behind (`f0`..`f23`, `f30`, `f31`, the
 //! accumulator) are left as the old body leaves them.
 
-const UTK_LPC_FILTER: u32 = 0x003c_e410;
-const UTK_SET_INPUT: u32 = 0x003c_dde8;
-/// `SND_UtkParseHeader` (`CMTBLKDecf_initmut`).
-const UTK_PARSE_HEADER: u32 = 0x003c_d6f0;
-const PCM16_SCALAR: u32 = 0x003c_9da0;
-const EAXA_SET_INPUT: u32 = 0x003c_cf60;
-const SNDSTRM_POP_BLOCK: u32 = 0x003c_6de0;
-/// `SND_MemAlloc` / `SND_MemFree`.
-const SND_MEM_ALLOC: u32 = 0x003b_5c60;
-const SND_MEM_FREE: u32 = 0x003b_5e98;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -234,14 +224,14 @@ pub fn eaxa_set_input(c: &mut Cpu, this: u32, data: u32, size: u32, count: u32) 
 
 /// `void *SND_DecAllocThunk(...)` (0x3c7cc0, `SNDI_New`): `SND_MemAlloc` with the arguments as
 /// they came.
-pub fn dec_alloc_thunk(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, SND_MEM_ALLOC, [a0, a1, a2, a3])
+pub fn dec_alloc_thunk(c: &mut Cpu, a0: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    crate::snd_memory::call_mem_alloc(c, a0)
 }
 
 /// `void SND_DecFreeThunk(...)` (0x3c7ce0, `SNDI_Delete`): `SND_MemFree` with the arguments as
 /// they came.
-pub fn dec_free_thunk(c: &mut Cpu, a0: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, SND_MEM_FREE, [a0, a1, a2, a3])
+pub fn dec_free_thunk(c: &mut Cpu, a0: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    crate::snd_memory::call_mem_free(c, a0)
 }
 
 /// `void *SND_UtkAlloc(...)` (0x3cd1a8, `CMTBLKDecf_operator_new`): the decoder library's
@@ -334,14 +324,10 @@ pub fn utk_set_input(c: &mut Cpu, st: u32, data: u32, size: u32, count: u32) -> 
         let marked = rb(c, data) == 0xee;
         ww(c, st.wrapping_add(utk::HAS_PCM), marked as u32);
         let whole_init = rw(c, st.wrapping_add(utk::DO_WHOLE_INIT));
-        gcall(
-            c,
-            UTK_PARSE_HEADER,
-            [st, data.wrapping_add(1), st, whole_init],
-        )?;
+        call_utk_parse_header(c, data.wrapping_add(1), st, whole_init)?;
     } else {
         let whole_init = rw(c, st.wrapping_add(utk::DO_WHOLE_INIT));
-        gcall(c, UTK_PARSE_HEADER, [st, data, st, whole_init])?;
+        call_utk_parse_header(c, data, st, whole_init)?;
     }
     Ok(0)
 }
@@ -510,11 +496,7 @@ pub fn utk_synthesize(c: &mut Cpu, u: u32, index: u32, blocks: u32) -> R<()> {
     lend(c, 4 * LPC_ORDER as u32, |c, lpc| {
         call_utk_rc_to_lpc(c, u.wrapping_add(utk::COEFF), lpc)?;
         let x = u.wrapping_add(index << 2).wrapping_add(utk::DATA);
-        gcall(
-            c,
-            UTK_LPC_FILTER,
-            [blocks, lpc, u.wrapping_add(utk::OUTPUT), x],
-        )?;
+        call_utk_lpc_filter(c, blocks, lpc, u.wrapping_add(utk::OUTPUT), x)?;
         Ok(())
     })
 }
@@ -1138,10 +1120,12 @@ pub fn dec_eaxa_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
                 if dry {
                     let stream = rw(c, at(DX_STREAM));
                     let channel = rb(c, at(DX_CHANNEL));
-                    let block = gcall(
+                    let block = crate::sndstrm::call_adapt_pop_block(
                         c,
-                        SNDSTRM_POP_BLOCK,
-                        [stream, channel, at(DX_BLOCK_SAMPLES), s.wrapping_add(0x14)],
+                        stream,
+                        channel,
+                        at(DX_BLOCK_SAMPLES),
+                        s.wrapping_add(0x14),
                     )?;
                     ww(c, at(DX_BLOCK), block);
                     if block != 0 {
@@ -1561,11 +1545,7 @@ pub fn dec_utk_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
             let frames = rw(c, at(DS_TOTAL));
             let decoder = rw(c, at(DS_DECODER));
             let block = rw(c, at(DS_PSAMPLE));
-            gcall(
-                c,
-                UTK_SET_INPUT,
-                [decoder, block.wrapping_add(1), frames << 2, frames],
-            )?;
+            call_utk_set_input(c, decoder, block.wrapping_add(1), frames << 2, frames)?;
         }
         Ok(total)
     })
@@ -1618,14 +1598,11 @@ pub fn pcm16_to_float(c: &mut Cpu, n: u32, src: u32, dst: u32) -> R<()> {
     let rest = n & 0xf;
     if rest != 0 {
         blocks = n & 0x7ff0;
-        gcall(
+        call_pcm16_to_float_scalar(
             c,
-            PCM16_SCALAR,
-            [
-                rest,
-                src.wrapping_add(blocks << 1),
-                dst.wrapping_add(blocks << 2),
-            ],
+            rest,
+            src.wrapping_add(blocks << 1),
+            dst.wrapping_add(blocks << 2),
         )?;
         if (blocks as i32) <= 0 {
             return Ok(());
@@ -2179,10 +2156,12 @@ pub fn dec_pcm16_decode_stream(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> 
                 if cur >= total {
                     let stream = rw(c, at(PS_STREAM));
                     let channel = rb(c, at(PS_CHANNEL));
-                    let block = gcall(
+                    let block = crate::sndstrm::call_adapt_pop_block(
                         c,
-                        SNDSTRM_POP_BLOCK,
-                        [stream, channel, s, s.wrapping_add(4)],
+                        stream,
+                        channel,
+                        s,
+                        s.wrapping_add(4),
                     )?;
                     ww(c, at(PS_SAMPLE), block);
                     if block == 0 {
@@ -2310,11 +2289,7 @@ pub fn dec_eaxa_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
                 let k = idiv(start, 0x1c).wrapping_mul(0x1c);
                 let decoder = rw(c, at(DU_DECODER));
                 let sample = rw(c, at(XL_SAMPLE));
-                gcall(
-                    c,
-                    EAXA_SET_INPUT,
-                    [decoder, sample, (k as u32) << 2, k as u32],
-                )?;
+                call_eaxa_set_input(c, decoder, sample, (k as u32) << 2, k as u32)?;
                 ww(c, at(XL_FED), 1);
             }
             while n != 0 {

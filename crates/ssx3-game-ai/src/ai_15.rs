@@ -26,17 +26,6 @@
 //! them, `HI`/`LO` left by the `mult`s that index the option block, and the empty loop that
 //! "constructs" the six option entries of the AI state block.
 
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `BENewPlayerInt_GetPadIndex(iface, i)`, `_GetControlMap(iface, i)`, `_GetCharacter(iface, i)`,
-/// `_SetPadIndex(iface, i, pad)`, `_SetCharacter(iface, i, character)`.
-const BE_PLAYER_GET_PAD_INDEX: u32 = 0x0014_7290;
-const BE_PLAYER_GET_CONTROL_MAP: u32 = 0x0014_7618;
-const BE_PLAYER_GET_CHARACTER: u32 = 0x0014_7398;
-const BE_PLAYER_SET_PAD_INDEX: u32 = 0x0014_7220;
-const BE_PLAYER_SET_CHARACTER: u32 = 0x0014_7338;
-/// `BENewRaceInt_SetRiderSlot(race, slot, rider)`.
-const BE_RACE_SET_RIDER_SLOT: u32 = 0x0014_4d70;
-const RIDER_CTOR: u32 = 0x0011_b698;
 use crate::abi::{arg, set_ret};
 use crate::ai::{RiderList, list_get, list_set};
 use crate::call::{Unwound, gcall, gvcall};
@@ -56,14 +45,6 @@ type R<T> = Result<T, Unwound>;
 /// `InputSync_AddLocalPad(sync, input)`, `InputSync_AddRemotePad(sync, map)`.
 const INPUT_SYNC_ADD_LOCAL_PAD: u32 = 0x0023_7140;
 const INPUT_SYNC_ADD_REMOTE_PAD: u32 = 0x0023_7280;
-/// `Rider_ResetBoostMeter(rider, setting)`, `Rider_SetBoostEnabled(rider, on)`,
-/// `RiderMetrix_SetBaseScore(metrix, score)`.
-const RIDER_RESET_BOOST_METER: u32 = 0x0012_0d58;
-/// The EA file layer: `EAFile_MountBig(name, 0, 100, &handle)`, `EAFile_UnmountBig(handle, 100)`.
-const EAFILE_MOUNT_BIG: u32 = 0x003d_ed50;
-const EAFILE_UNMOUNT_BIG: u32 = 0x003d_edc0;
-const ANIM_DATA_EMPTY_HOOK: u32 = 0x0031_50b0;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -214,7 +195,7 @@ pub fn ai_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 pub fn ai_load_anim_data_sources(c: &mut Cpu) -> R<()> {
     // The mount's out-parameter (the archive handle) is lent; it is read right after the mount.
     let handle = ssx3_game_base::scratch::lend(c, 4, |c, out| -> R<u32> {
-        gcall(c, EAFILE_MOUNT_BIG, [0x0045_7f58, 0, 100, out])?;
+        ssx3_game_sys::eafile::call_adapt_mount_big(c, 0x0045_7f58, 0, 100, out)?;
         Ok(rd32(c, out))
     })?;
     // The loop runs once: bank 0.
@@ -227,8 +208,8 @@ pub fn ai_load_anim_data_sources(c: &mut Cpu) -> R<()> {
     with_database(c, table, |d| d.data_sources[0] = bank);
     ssx3_game_animation::mdfarchive::call_register_bank(c, map, 0, bank)?;
     let _map = gp_word(c, G_ANIM_MAP);
-    gcall(c, ANIM_DATA_EMPTY_HOOK, [map])?;
-    gcall(c, EAFILE_UNMOUNT_BIG, [handle, 100])?;
+    ssx3_game_animation::gameanimmap::call_empty_hook(c)?;
+    ssx3_game_sys::eafile::call_adapt_unmount_big(c, handle, 100)?;
     Ok(())
 }
 
@@ -249,18 +230,18 @@ fn set_input(c: &mut Cpu, player: u32, input: u32, pad: u32) {
 pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
     list_set(c, ai, RiderList::Players, 1, 0);
     list_set(c, ai, RiderList::Players, 0, 0);
-    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let rm = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 1])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let rm = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 1)?;
     let module = gp_word(c, G_GAME);
-    let owner = rd32(c, module.wrapping_add(MODULE_OWNER));
-    gcall(c, BE_GET_INTERFACE, [owner, 7])?;
+    let _owner = rd32(c, module.wrapping_add(MODULE_OWNER));
+    ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
     let humans = rd32(c, RACE_HUMAN_COUNT) as i32;
     let mut i = 0u32;
     if humans > 0 {
         loop {
-            let ch = gcall(c, BE_PLAYER_GET_PAD_INDEX, [iface, i])?;
+            let ch = ssx3_game_be::player_queries::call_pad_index(c, i)?;
             let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
                 c,
                 0x1950,
@@ -277,7 +258,8 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
             with_rider(c, rider, |x| x.ai_index = i as i32);
             let rider = list_get(c, ai, RiderList::Roster, i);
             with_rider(c, rider, |x| x.view_index = i as i32);
-            let map_index = gcall(c, BE_PLAYER_GET_CONTROL_MAP, [iface, i])?;
+            let map_index =
+                ssx3_game_be::beintplayer::call_be_new_player_int_get_control_map(c, i)?;
             if rd32(c, SPLIT) != 0 {
                 // Split-screen setup: the local pad of one player, the remote pad of the other.
                 let local = if rd32(c, SPLIT + SPLIT_ORDER) != 0 {
@@ -342,7 +324,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
             with_rider(c, player_rider, |x| x.boost_power_bar = 0.0);
             let rider = list_get(c, ai, RiderList::Roster, i);
             crate::rider_25::call_rider_load(c, rider, 0)?;
-            gcall(c, BE_RACE_SET_RIDER_SLOT, [rm, i, i])?;
+            ssx3_game_be::beintnewrace::call_be_new_race_int_set_rider_slot(c, i, i)?;
             list_set(c, ai, RiderList::Players, i, player);
             i += 1;
             if (i as i32) >= humans {
@@ -379,10 +361,10 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
 /// attributes and difficulty, apply the AI rules, assign the race slot and record the actor.
 /// Finally both interfaces update, the first free slot moves on and the ready flag is set.
 pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
-    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let rm = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 1])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let rm = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let iface = ssx3_game_be::library::call_be_library_get_interface(c, 1)?;
     let have = c.read_object::<Ai, _>(ai, |a| a.computers_allocated) as u32;
     let want = rd32(c, RACE_RIDER_COUNT);
     let mut left = want.wrapping_sub(have) as i32;
@@ -391,7 +373,7 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
         // The roster slot index advances with `idx` (one slot per rider created).
         let mut slot = idx;
         loop {
-            let character = gcall(c, BE_PLAYER_GET_CHARACTER, [iface, idx])?;
+            let character = ssx3_game_be::player_queries::call_character(c, idx)?;
             let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
                 c,
                 0x1a90,
@@ -407,8 +389,8 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
             list_set(c, ai, RiderList::Roster, slot, rider);
             with_rider(c, rider, |x| x.ai_index = idx as i32);
             left -= 1;
-            gcall(c, BE_PLAYER_SET_PAD_INDEX, [iface, idx, 0xffff_ffff])?;
-            gcall(c, BE_PLAYER_SET_CHARACTER, [iface, idx, character])?;
+            ssx3_game_be::beintplayer::call_be_new_player_int_set_pad_index(c, idx, 0xffff_ffff)?;
+            ssx3_game_be::beintplayer::call_be_new_player_int_set_character(c, idx, character)?;
             gvcall(c, iface, 0xc, 1, &[])?;
             let rider = list_get(c, ai, RiderList::Roster, slot);
             slot = slot.wrapping_add(1);
@@ -417,7 +399,7 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
             crate::computer_10::call_computer_actor_rider_set_attribs_for_peak(c, actor)?;
             crate::computer_10::call_computer_actor_rider_init_difficulty(c, actor)?;
             crate::ai_2::call_ai_apply_computer_rider_settings(c, ai, actor)?;
-            gcall(c, BE_RACE_SET_RIDER_SLOT, [rm, idx, idx])?;
+            ssx3_game_be::beintnewrace::call_be_new_race_int_set_rider_slot(c, idx, idx)?;
             idx = idx.wrapping_add(1);
             let n = c.read_object::<Ai, _>(ai, |a| a.computers_allocated) as u32;
             list_set(c, ai, RiderList::Computers, n, actor);
@@ -455,7 +437,7 @@ pub fn ai_apply_player_rider_settings(c: &mut Cpu, _ai: u32, obj: u32, i: u32) -
     }
     let rider = vbase(c, obj.wrapping_add(PLAYER_RIDER));
     with_rider(c, rider, |x| x.boost_mode = setting as i32);
-    gcall(c, RIDER_RESET_BOOST_METER, [rider, setting])?;
+    crate::rider_accessors::call_reset_boost_meter(c, rider)?;
     if (rd32(c, entry) >> 3) & 1 != 0 {
         with_rider(c, rider, |x| x.boost_meter_start = 1.0);
     }
@@ -473,8 +455,8 @@ pub fn ai_apply_player_rider_settings(c: &mut Cpu, _ai: u32, obj: u32, i: u32) -
     let handicap = ssx3_game_be::beintoption::call_be_option_int_get_player_handicap(c, i)?;
     with_rider(c, rider, |x| x.start_handicap = handicap as i32);
     let module = gp_word(c, G_GAME);
-    let owner = rd32(c, module.wrapping_add(MODULE_OWNER));
-    gcall(c, BE_GET_INTERFACE, [owner, 7])?;
+    let _owner = rd32(c, module.wrapping_add(MODULE_OWNER));
+    ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
     if rd32(c, SPLIT) != 0 {
         if rd32(c, SPLIT + SPLIT_SECOND) != 0 {
             with_rider(c, rider, |x| x.stats_index = 8);
@@ -505,7 +487,7 @@ pub fn rider_wipeout_state_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32> 
     if in_chrg != 0 {
         let base = this.wrapping_add(WS_RIDER_AT);
         set_vbase(c, link, base);
-        gcall(c, RIDER_CTOR, [base, in_chrg])?;
+        crate::rider_24::call_rider_ctor(c, base)?;
     }
     let rider = vbase(c, link);
     wr32(c, rider.wrapping_add(RB_VT_SCRIPT), VT_SCRIPT);
@@ -557,8 +539,13 @@ pub fn rider_wipeout_sub_switch_to_anim_set_b(c: &mut Cpu, sub: u32) -> R<()> {
     };
     if target != current {
         let ctrl = read_rider(c, rider, |x| x.rider_anim);
-        c.f[12] = BLEND_MINUS_ONE;
-        gcall(c, ANIM_PLAY_ANIM, [ctrl, target, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            ctrl,
+            target,
+            0,
+            BLEND_MINUS_ONE,
+        )?;
         crate::ai_10::call_rider_wipeout_sub_update_anim_speed(c, sub)?;
     }
     Ok(())
@@ -574,8 +561,13 @@ pub fn rider_wipeout_sub_play_final_anim(c: &mut Cpu, sub: u32) -> R<()> {
     let idx = current.wrapping_sub(0x17b);
     if idx < 5 {
         let ctrl = read_rider(c, rider, |x| x.rider_anim);
-        c.f[12] = BLEND_MINUS_ONE;
-        gcall(c, ANIM_PLAY_ANIM, [ctrl, 0x180 + idx, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            ctrl,
+            0x180 + idx,
+            0,
+            BLEND_MINUS_ONE,
+        )?;
     }
     Ok(())
 }

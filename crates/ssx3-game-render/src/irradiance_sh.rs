@@ -13,11 +13,8 @@
 //! Not reproduced on purpose: cycle charges, stack frames, the saved registers and the leftovers
 //! in registers.
 
-const IRRADIANCE_ADD_SCALED: u32 = 0x0038_9590;
-const IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT: u32 = 0x0038_9cb8;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -91,12 +88,10 @@ pub fn irradiance_build_sh(c: &mut Cpu, irr: u32, sun: u32) -> R<()> {
     if rd(c, SKY_SET + SKY_COUNT_AT) as i32 > 0 {
         let index = rd(c, SKY_ENTRY_INDEX);
         let entry = crate::irradiance_samples::call_get_entry(c, SKY_SET, index)?;
-        c.f[12] = ONE;
-        gcall(c, IRRADIANCE_ADD_SCALED, [irr, entry, SKY_AMBIENT_COLOUR])?;
+        crate::particle_6::call_irradiance_add_scaled(c, irr, entry, SKY_AMBIENT_COLOUR, ONE)?;
     }
     if sun != 0 {
-        c.f[12] = ONE;
-        gcall(c, IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT, [irr, sun])?;
+        crate::particle_7::call_irradiance_add_camera_relative_light(c, irr, sun, ONE)?;
     }
     Ok(())
 }

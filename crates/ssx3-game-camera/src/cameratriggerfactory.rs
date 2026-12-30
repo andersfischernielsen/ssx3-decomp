@@ -40,18 +40,10 @@ const RIDER_POSITION: u32 = 0x110;
 
 /// `Vec3_ctor(vec)` (a three-float vector constructor).
 const VEC3_CTOR: u32 = 0x0031_d5e8;
-/// `ChaseCameraAlgorithm_DefaultHeadingP/I/D()` (float in `f0`).
-const HEADING_P: u32 = 0x0016_7d88;
-const HEADING_I: u32 = 0x0016_7d98;
-const HEADING_D: u32 = 0x0016_7da8;
-/// `ChaseCameraAlgorithm_ClearHeadingRing(this, float)`.
-const CLEAR_HEADING_RING: u32 = 0x0016_7db8;
 /// Serializer reads: 32-bit word into `*a1`, its variant, and a 3-float vector.
 const READ_U32: u32 = 0x002d_2510;
 const READ_U32_2: u32 = 0x002d_2558;
 const READ_VEC3: u32 = 0x002d_25a0;
-/// `Math_SinCos(float angle in f12, float* sin, float* cos)`.
-const SINCOS: u32 = 0x0031_be50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -234,7 +226,7 @@ fn sincos_call(c: &mut Cpu, angle: FpuF32, f13: Option<FpuF32>) -> R<(FpuF32, Fp
         c.f[13] = v.0;
     }
     lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, SINCOS, [at, at.wrapping_add(4)])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at.wrapping_add(4), c.f[12])?;
         Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
     })
 }
@@ -262,21 +254,20 @@ pub fn chase_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     c.object::<ChaseAlgorithm>(this);
     // The old body leaves `a0` at `this + 0x334` from the last vector call; the getters ignore
     // it, but passing it keeps the call journal identical.
-    let stale = this.wrapping_add(ALGO_SPLINE_334);
-    gcall(c, HEADING_P, [stale])?;
+    let _stale = this.wrapping_add(ALGO_SPLINE_334);
+    crate::camera::call_chase_camera_algorithm_default_heading_p(c)?;
     let p = c.f[0];
     with_chase(c, this, |a| a.pid_proportion = p);
-    gcall(c, HEADING_I, [stale])?;
+    crate::camera::call_chase_camera_algorithm_default_heading_i(c)?;
     let i = c.f[0];
     with_chase(c, this, |a| a.pid_error_history = i);
-    gcall(c, HEADING_D, [stale])?;
+    crate::camera::call_chase_camera_algorithm_default_heading_d(c)?;
     let d = c.f[0];
     with_chase(c, this, |a| a.pid_derivative = d);
-    c.f[12] = 0;
-    gcall(
+    crate::camera::call_chase_camera_algorithm_clear_heading_ring(
         c,
-        CLEAR_HEADING_RING,
-        [this.wrapping_add(ALGO_HEADING_RING)],
+        this.wrapping_add(ALGO_HEADING_RING),
+        0,
     )?;
 
     let axis = rdq(c, DEFAULT_AXIS).map(|v| v.0);

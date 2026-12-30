@@ -15,12 +15,7 @@
 //! register leftovers (the masked `flags` word, the stale `a1`..`a3` lanes, `v1`) and the
 //! callee-unwind bookkeeping `ra` (typed calls use `JOB_RA`). Kernel services: none.
 
-/// `str_group_of_pictures_header` passed to `MPEG2_marker_bit` (`0x490000 + 0x5468`).
-const STR_GROUP_OF_PICTURES_HEADER: u32 = 0x0049_5468;
-const RCMP_STATIC_INIT_DESTROY: u32 = 0x003b_0770;
-const MPEG2_MARKER_BIT: u32 = 0x003b_2360;
 use crate::abi::{arg, arg64, ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -90,10 +85,12 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// `void* RCMP_GlobalCtors(void)` (0x3b07b8): run the unit's static constructors
 /// (`__sti__rcmpbase_cpp(1, 0xffff)`) and return its whole `v0`.
 pub fn rcmp_global_ctors(c: &mut Cpu) -> R<u64> {
-    gcall(
+    crate::wscriptcache_2::call_rcmp_static_init_destroy(
         c,
-        RCMP_STATIC_INIT_DESTROY,
-        [RCMP_STATIC_INIT, RCMP_STATIC_PRIORITY_ALL],
+        RCMP_STATIC_INIT,
+        RCMP_STATIC_PRIORITY_ALL,
+        0,
+        0,
     )?;
     Ok(c.g[V0][0])
 }
@@ -101,10 +98,12 @@ pub fn rcmp_global_ctors(c: &mut Cpu) -> R<u64> {
 /// `void* RCMP_GlobalDtors(void)` (0x3b07d8): run the unit's static destructors
 /// (`__sti__rcmpbase_cpp(0, 0xffff)`) and return its whole `v0`.
 pub fn rcmp_global_dtors(c: &mut Cpu) -> R<u64> {
-    gcall(
+    crate::wscriptcache_2::call_rcmp_static_init_destroy(
         c,
-        RCMP_STATIC_INIT_DESTROY,
-        [RCMP_STATIC_DESTROY, RCMP_STATIC_PRIORITY_ALL],
+        RCMP_STATIC_DESTROY,
+        RCMP_STATIC_PRIORITY_ALL,
+        0,
+        0,
     )?;
     Ok(c.g[V0][0])
 }
@@ -137,7 +136,7 @@ pub fn mpeg2_group_of_pictures_header_2(c: &mut Cpu) -> R<u64> {
     c.sw(GROUP_HOUR, hour as u64);
     let minute = crate::wscriptcache_2::call_mpeg2_get_bits(c, 6, 0, 0, 0)?;
     c.sw(GROUP_MINUTE, minute as u64);
-    gcall(c, MPEG2_MARKER_BIT, [STR_GROUP_OF_PICTURES_HEADER])?;
+    crate::wscriptcache_12::call_mpeg2_marker_bit(c)?;
     let second = crate::wscriptcache_2::call_mpeg2_get_bits(c, 6, 0, 0, 0)?;
     c.sw(GROUP_SECOND, second as u64);
     let frame = crate::wscriptcache_2::call_mpeg2_get_bits(c, 6, 0, 0, 0)?;

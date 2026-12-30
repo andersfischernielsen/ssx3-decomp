@@ -23,12 +23,12 @@
 //! deterministic `-2` (`0xffff_fffe` sign-extended). Kernel services: none.
 
 /// `EA_MemSet(dst, value, size)` (0x003e_6448; the dossier calls it `MEM_fill`).
+#[cfg(test)]
 const EA_MEMSET: u32 = 0x003e_6448;
 /// `memset(dst, value, size)` (0x0041_6210).
 #[cfg(test)]
 const MEMSET: u32 = 0x0041_6210;
 use crate::abi::{arg, arg64, ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -250,14 +250,11 @@ pub fn graphics_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     Addr(this.wrapping_add(GM_SCREEN_OFFSET)).write_u64_unaligned(c, zero_vec);
     c.sw(this.wrapping_add(GM_AI_UPDATES), 0);
 
-    let _ = gcall(
+    let _ = ssx3_game_libc::mem::call_ea_mem_set(
         c,
-        EA_MEMSET,
-        [
-            this.wrapping_add(GM_EFFECT_TEX_MAP),
-            0xffff_ffff,
-            GM_EFFECT_TEX_MAP_BYTES,
-        ],
+        this.wrapping_add(GM_EFFECT_TEX_MAP),
+        0xffff_ffff,
+        GM_EFFECT_TEX_MAP_BYTES,
     )?;
 
     c.sw(this.wrapping_add(GM_NUM_VIEWS), 1);

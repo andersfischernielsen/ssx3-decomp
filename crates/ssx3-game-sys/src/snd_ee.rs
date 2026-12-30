@@ -41,13 +41,10 @@ const NO_ARGS: [u32; 0] = [];
 /// `SND_Lock` / `SND_Unlock` (the SND mutex), `SND_MemAlloc(size)`, `SND_MemFree(p)`.
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
-/// The DSP nodes' setup functions (`SFILTER_*` in the C++).
-const RESAMPLE_INIT: u32 = 0x003c_bb28;
 #[cfg(test)]
 const LOWPASS_SET_PARAMS: u32 = 0x003c_a8a0;
 #[cfg(test)]
 const HIGHPASS_SET_CUTOFF: u32 = 0x003c_a9d8;
-const MIX_ADD_RAMP16: u32 = 0x003c_7828;
 /// The EE mixer's own entries (called by address from each other).
 const VOICE_MIX_RAMP: u32 = 0x003c_7ab0;
 const VOICE_FINISH: u32 = 0x003c_8430;
@@ -376,7 +373,7 @@ pub fn voice_stop(c: &mut Cpu, voice: u32) -> R<()> {
 /// `void SND_EeVoiceFinish(int voice)` (0x3c8430, `MIXI_stop`): stop the voice, then report it
 /// through the mixer's `chanovercallback`.
 pub fn voice_finish(c: &mut Cpu, voice: u32) -> R<()> {
-    gcall(c, VOICE_STOP, [voice])?;
+    call_voice_stop(c, voice)?;
     let hook = rd32(c, MIXER + CHAN_OVER_CALLBACK);
     gcall(c, hook, [voice])?;
     Ok(())
@@ -487,10 +484,10 @@ pub fn voice_set_pitch(c: &mut Cpu, voice: u32, pitch: i32) -> R<()> {
     let ent = voice_at(c, voice);
     if rd32(c, ent + V_RESAMPLER) == 0 {
         new_node(c, ent + V_RESAMPLER, 0x38, 0xa0, Some(0))?;
-        let big = (rd8(c, MIXER + RESAMPLE_QUALITY) >= 0x32) as u32;
-        let mode = rd8(c, RESAMPLE_MODE);
+        let _big = (rd8(c, MIXER + RESAMPLE_QUALITY) >= 0x32) as u32;
+        let _mode = rd8(c, RESAMPLE_MODE);
         let node = rd32(c, ent + V_RESAMPLER);
-        gcall(c, RESAMPLE_INIT, [node, mode, big])?;
+        crate::snd_dsp::call_dsp_resample_init(c, node)?;
         link_node(c, ent, ent + V_RESAMPLER)?;
     }
     let node = rd32(c, ent + V_RESAMPLER);
@@ -757,7 +754,7 @@ fn ramp_send(c: &mut Cpu, cur_at: u32, want_at: u32, buffer: u32) -> R<()> {
     c.f[13] = want;
     if !FpuF32(cur).eq_s(FpuF32(want)) {
         let block = rd32(c, MIXER + TEMPBUF + 4);
-        gcall(c, MIX_ADD_RAMP16, [block, buffer])?;
+        crate::snd_dsp::call_mix_add_ramp16(c, block, buffer, c.f[12], c.f[13])?;
         let want = rd32(c, want_at);
         wr32(c, cur_at, want);
         return Ok(());
@@ -830,7 +827,7 @@ fn mix_voice(c: &mut Cpu, j: u32, voice: u32, n: u32) -> R<()> {
     let left = if rd8s(c, voice + V_GAIN_CHANGED) == 0 {
         n
     } else {
-        skip = gcall(c, VOICE_MIX_RAMP, [voice])?;
+        skip = call_voice_mix_ramp(c, voice)?;
         wr8(c, voice + V_GAIN_CHANGED, 0);
         n.wrapping_sub(skip)
     };
@@ -843,7 +840,7 @@ fn mix_voice(c: &mut Cpu, j: u32, voice: u32, n: u32) -> R<()> {
     let block = rd32(c, MIXER + TEMPBUF + 4);
     let got = gcall(c, render, [node, left, scratch, block])? as i32;
     if got < 0 {
-        gcall(c, VOICE_FINISH, [j])?;
+        call_voice_finish(c, j)?;
         return Ok(());
     }
     if got == 0 {
@@ -979,7 +976,7 @@ pub fn mix(c: &mut Cpu, outs: u32, len: i32) -> R<()> {
         let mut left = len;
         while left > 0 {
             let n = if left < 513 { left } else { 0x200 };
-            gcall(c, MIX_BLOCK_FN, [buf, n as u32])?;
+            call_mix_block(c, buf, n as u32)?;
             let any = rd8(c, MIXER + OUT_CHANNELS);
             left = left.wrapping_sub(0x200);
             if any != 0 {
@@ -1034,7 +1031,7 @@ pub fn ee_thread_pass(c: &mut Cpu) -> R<()> {
         gcall(c, SAVE_SPR_DMA, NO_ARGS)?;
     }
     let size = rd16s(c, SND_SYNC + Y_BLOCK_SIZE);
-    gcall(c, MIX_FN, [SND_SYNC + Y_MIX_OUTS, size as u32])?;
+    call_mix(c, SND_SYNC + Y_MIX_OUTS, size as u32)?;
     let out_hook = read_hooks(c, |h| h.encode_frame);
     if spdif_mode(c) & 2 != 0 {
         // S/PDIF: the encoder's hook, unset (0) when the native driver takes the speaker
@@ -1258,7 +1255,6 @@ const FX_LOOKUP: u32 = 0x003c_bc20;
 /// `SND_EeFxProcess`, the post-mix hook `SND_EeFxLoad` installs.
 const FX_PROCESS: u32 = 0x003c_bc58;
 const MIXER_SHUTDOWN_STUB: u32 = 0x003c_7aa8;
-const ALLPASS_SET_PARAMS: u32 = 0x003c_f9d8;
 
 /// `wetbusactive` (+0x14 of the mixer): where the effect send goes when the IOP runs the effect.
 const WET_BUS: u32 = 0x14;
@@ -1511,7 +1507,7 @@ fn fx_node(c: &mut Cpu, off: u32) -> u32 {
 fn fx_map_output(c: &mut Cpu, off: u32, code: u32) -> R<()> {
     let layout = rd32(c, FX_CHANNELS);
     let outs = rd8(c, MIXER + OUT_CHANNELS);
-    let slot = gcall(c, FX_LOOKUP, [layout, outs, code])?;
+    let slot = call_fx_lookup_param(c, layout, outs, code)?;
     let node = fx_node(c, off);
     let slots = rd32(c, FX_SLOTS);
     wr32(c, slots.wrapping_add(slot << 2), node);
@@ -1590,7 +1586,7 @@ fn fx_init_node(c: &mut Cpu, rate: u32, p: u32, off: u32, rec: u32, kind: u32) -
             let b = read_be(c, at(4), 2)?;
             wr32(c, p + 8, b << 8);
             crate::snd_dsp::call_dsp_allpass_init(c, node)?;
-            gcall(c, ALLPASS_SET_PARAMS, [node, p])?;
+            crate::snd_dsp::call_dsp_allpass_set_params(c, node, p)?;
         }
         8 => {
             let node = fx_node(c, off);
@@ -1759,7 +1755,7 @@ pub fn fx_load(c: &mut Cpu, rate: u32, data: u32) -> R<()> {
     let k = read_be(c, counts.wrapping_add((last as u32) << 2), 4)? as i32;
     at = skip_records(c, at, k);
     wr32(c, FX_LINK_CURSOR, at);
-    gcall(c, FX_BUILD, [rate, data])?;
+    call_fx_build(c, rate)?;
     wr32(c, MIXER + POST_MIX, FX_PROCESS);
     wr8(c, MIXER + WET_ACTIVE, 1);
     Ok(())

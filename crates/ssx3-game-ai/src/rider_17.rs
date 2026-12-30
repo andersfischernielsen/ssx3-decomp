@@ -51,17 +51,8 @@ type V4 = [VuF32; 4];
 
 /// `void RiderBase_RecordCheatCodeInput(RiderBase*, int code)`.
 const RECORD_CHEAT_CODE_INPUT: u32 = 0x002f_6ac8;
-/// `bool OverlapList_FindNearestRail(OverlapList*, vec4* probe, RailHit* out, int mask)`, the
-/// search radius in `f12`.
-const FIND_NEAREST_RAIL: u32 = 0x0033_4680;
-/// `void RiderHandplantState_Setup(HandplantState*, RailHit*)`, the speed factor in `f12`.
-const HANDPLANT_STATE_SETUP: u32 = 0x0013_8ba0;
 /// `void RiderHandplantSub_Init(HandplantSub*, RailHit*, int flag)`, the speed factor in `f12`.
 const HANDPLANT_SUB_INIT: u32 = 0x0013_29b0;
-/// `bool Rider_IsOnGround(Rider*)`.
-const IS_ON_GROUND: u32 = 0x0012_31a8;
-/// `void AirPredictor_Prime(AirPredictor*, vec4* pos, vec4* dir)`, the launch speed in `f12`.
-const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
 /// `void Rider_StartWipeout(Rider*, int anim, int flag, int 0, HitInfo* /*t0*/)`.
 const START_WIPEOUT: u32 = 0x0010_eb30;
 /// `void Rider_ReportRiderHit0..3(Rider*, Rider* other)`.
@@ -69,10 +60,6 @@ const REPORT_RIDER_HIT0: u32 = 0x0010_e228;
 const REPORT_RIDER_HIT1: u32 = 0x0010_e2e8;
 const REPORT_RIDER_HIT2: u32 = 0x0010_e3a8;
 const REPORT_RIDER_HIT3: u32 = 0x0010_e468;
-/// `unsigned Rand_NextGame()` (AIrand).
-const RAND_NEXT_GAME: u32 = 0x0031_7810;
-/// `void AnimController_PlayAnim(AnimController*, int anim, int flags, float blend /*f12*/)`.
-const PLAY_ANIM: u32 = 0x0031_28e8;
 /// `SSXAudioSystem* SSXAudioSystem_GetInstance()`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `void SSXAudioSystem_RiderSay2077(SSXAudioSystem*, Rider*, int played)` (the bump speech).
@@ -315,10 +302,13 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
         c.f[12] = RADIUS.0;
         let overlaps = read_rider(c, r, |x| x.overlap_list);
         let out = buf.wrapping_add(RAIL_OUT);
-        let found = gcall(
+        let found = ssx3_game_intersect::worldsphtree_8::call_overlap_list_find_nearest_rail(
             c,
-            FIND_NEAREST_RAIL,
-            [overlaps, buf.wrapping_add(RAIL_PROBE), out, RAIL_MASK],
+            overlaps,
+            buf.wrapping_add(RAIL_PROBE),
+            out,
+            RAIL_MASK,
+            c.f[12],
         )?;
         if found == 0 {
             return Ok(0);
@@ -367,7 +357,9 @@ pub fn rider_try_start_handplant(c: &mut Cpu, r: u32) -> R<u32> {
         c.f[12] = factor.0;
         let ai = read_rider(c, r, |x| x.rider_handler);
         let state = ai.wrapping_add(HANDPLANT_MOTION);
-        c.lend_at(&[state], |c| gcall(c, HANDPLANT_STATE_SETUP, [state, out]))?;
+        c.lend_at(&[state], |c| {
+            crate::handplantcontrol_9::call_rider_handplant_state_setup(c, state, out, c.f[12])
+        })?;
         let ai = read_rider(c, r, |x| x.rider_handler);
         let flag =
             read_handplant_motion(c, ai.wrapping_add(HANDPLANT_MOTION), |m| m.is_toeside) as u32;
@@ -415,10 +407,10 @@ fn pick_wipeout(c: &mut Cpu, me: u32, n: u32) -> R<u32> {
             let gp = c.g[GP][0] as u32;
             let fast_limit = rdf(c, gp.wrapping_add(GP_FAST_FALL));
             let modulus = if fast_limit.lt(speed) { 6 } else { 3 };
-            let k = gcall(c, RAND_NEXT_GAME, [0u32; 0])? % modulus;
+            let k = ssx3_game_bx::bxrandom::call_rand_next_game(c)? % modulus;
             return Ok(FALL_FORWARD[k as usize]);
         }
-        let k = gcall(c, RAND_NEXT_GAME, [0u32; 0])? & 1;
+        let k = ssx3_game_bx::bxrandom::call_rand_next_game(c)? & 1;
         return Ok(FALL_BACK[k as usize]);
     }
     if adz.lt(adx) && ady.lt(adx) {
@@ -457,7 +449,7 @@ pub fn rider_resolve_rider_collision(
     };
     let normal = rdq(c, n);
     let impulse = vscale(normal, vu(clamped));
-    if gcall(c, IS_ON_GROUND, [me])? != 0 {
+    if crate::rider_transitions::call_rider_is_on_ground(c, me)? != 0 {
         // vel += impulse - ground_normal * (impulse . ground_normal).
         with_rider(c, me, |x| {
             let ground = lanes(x.ground_normal);
@@ -491,8 +483,7 @@ pub fn rider_resolve_rider_collision(
             let dir = gvcall(c, actor, 0, ACTOR_GET_DIRECTION, &[])?;
             let (predictor, launch) =
                 read_rider(c, me, |x| (x.air_predictor, x.terminal_velocity.to_bits()));
-            c.f[12] = launch;
-            gcall(c, AIR_PREDICTOR_PRIME, [predictor, pos, dir])?;
+            crate::airpredictor::call_air_predictor_prime(c, predictor, pos, dir, launch)?;
             let facing = lanes(read_rider(c, me, |x| x.matrix[2]));
             let n_now = rdq(c, n);
             let moving_into = fpu(vdot(n_now, facing)) * clamped;
@@ -586,8 +577,7 @@ fn a_rider_resolve_rider_collision(c: &mut Cpu) {
 /// Start the bump animation `id` on the rider's animation controller (blend -1.0 in `f12`).
 fn play(c: &mut Cpu, me: u32, id: u32) -> R<()> {
     let anim = read_rider(c, me, |x| x.rider_anim);
-    c.f[12] = MINUS_ONE;
-    gcall(c, PLAY_ANIM, [anim, id, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, id, 0, MINUS_ONE)?;
     Ok(())
 }
 
@@ -663,7 +653,8 @@ pub fn rider_play_bump_anim(c: &mut Cpu, me: u32, info: u32, speak: u32) -> R<()
                     } else {
                         (5, LIT_STEP_ZERO, 2)
                     };
-                    let k = (gcall(c, RAND_NEXT_GAME, [0u32; 0])? % modulus).wrapping_sub(bias);
+                    let k = (ssx3_game_bx::bxrandom::call_rand_next_game(c)? % modulus)
+                        .wrapping_sub(bias);
                     let spin = read_rider(c, me, |x| FpuF32::from_f32(x.spin_rate));
                     let step = lit(c, step);
                     let turned = spin + FpuF32::from_i32(k as i32) * step;

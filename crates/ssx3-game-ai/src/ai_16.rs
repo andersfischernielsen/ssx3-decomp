@@ -32,17 +32,8 @@
 //! old bodies leave behind for callees that do not read them, `v0` leftovers of void functions,
 //! the FPU condition bit and the scratch FPU registers the old bodies leave behind.
 
-/// `AI_IsRiderInSpecialList(ai, ai_index)`.
-const AI_IS_RIDER_IN_SPECIAL_LIST: u32 = 0x0012_a1f0;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-/// `RiderSphereTree_dtor(tree, flags)`, `Rider_dtor(rider, flags)`, `__builtin_delete(p)`.
-const RIDER_SPHERE_TREE_DTOR: u32 = 0x0032_9970;
-/// `Rider_AddBoost(rider, 1; f12 = amount)`.
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 use crate::abi::{arg, ret, set_fret, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
-use crate::call::gcall;
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -208,7 +199,7 @@ pub fn ai_listed_riders_have_render_slots(c: &mut Cpu, ai: u32) -> R<u32> {
                 let entry = list_get(c, ai, RiderList::Computers, i);
                 let rider = vbase(c, entry + ENTRY_RIDER);
                 let index = gvcall(c, rider + RIDER_AI_INDEX_OBJECT, 0, 7, &[])?;
-                let listed = gcall(c, AI_IS_RIDER_IN_SPECIAL_LIST, [ai, index])?;
+                let listed = crate::ai_17::call_ai_is_rider_in_special_list(c, index)?;
                 if listed != 0 {
                     ok = 0;
                 }
@@ -298,10 +289,12 @@ pub fn rider_wipeout_sub_play_end_anim_b(c: &mut Cpu, this: u32) -> R<()> {
     if case < END_ANIM_COUNT {
         c.f[12] = MINUS_ONE_BITS;
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        gcall(
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
             c,
-            ANIM_PLAY_ANIM,
-            [anim, id.wrapping_add(END_ANIM_DELTA), 0],
+            anim,
+            id.wrapping_add(END_ANIM_DELTA),
+            0,
+            c.f[12],
         )?;
     }
     Ok(())
@@ -347,7 +340,7 @@ pub fn rider_wipeout_state_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 fn wipeout_state_destroy(c: &mut Cpu, this: u32, rider: u32, flags: u32) -> R<()> {
     let sphere = rd32(c, this + STATE_SPHERE);
     if sphere != 0 {
-        gcall(c, RIDER_SPHERE_TREE_DTOR, [sphere, 3])?;
+        ssx3_game_intersect::riderspheretree::call_rider_sphere_tree_dtor(c, sphere, 3, 0, 0)?;
     }
     if flags & 2 != 0 {
         crate::rider_25::call_rider_dtor(c, rider, 0)?;
@@ -429,8 +422,7 @@ fn handplant_landing(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
     let metrix = read_rider(c, rider, |x| x.metrix);
     crate::ridermetrix_3::call_start_handplant(c, metrix, kind)?;
     let amount = c.f[0];
-    c.f[12] = amount;
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, amount)?;
     let ty = hp_type(c, this);
     let mode = read_rider(c, rider, |x| x.handplant_mode) as u32;
     crate::ai_18::call_rider_handplant_sub_play_anim(c, this, mode, ty)?;
@@ -547,7 +539,7 @@ fn handplant_exit_pose(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     }
     with_rider(c, rider, |x| x.handplant_mode = mode);
     crate::rider_8::call_rider_update_board_lean(c, rider, rider + RIDER_POSITION)?;
-    gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     with_rider(c, rider, |x| {
         for k in [0, 2, 8] {
             let ch = &mut x.slewed[k];
@@ -574,8 +566,7 @@ fn handplant_other(c: &mut Cpu, rider: u32) -> R<()> {
         let metrix = read_rider(c, rider, |x| x.metrix);
         crate::ridermetrix_7::call_finish_handplant(c, metrix)?;
         let amount = c.f[0];
-        c.f[12] = amount;
-        gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+        crate::computer_3::call_rider_add_boost(c, rider, 1, amount)?;
         crate::rider_main_state::call_rider_set_main_state(c, rider, 1)?;
     }
     let anim = read_rider(c, rider, |x| x.rider_anim);
@@ -645,7 +636,7 @@ fn handplant_set_landing_rate(c: &mut Cpu, rider: u32) -> R<()> {
 fn handplant_end(c: &mut Cpu, rider: u32, anim_id: u32, sub_state: u32) -> R<()> {
     c.f[12] = MINUS_ONE_BITS;
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_PLAY_ANIM, [anim, anim_id, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, anim_id, 0, c.f[12])?;
     crate::rider_main_state::call_rider_set_sub_state(c, rider, sub_state)?;
     Ok(())
 }

@@ -65,8 +65,6 @@ const UPDATE_RACE_POSITIONS: u32 = 0x0010_f998;
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `BEAggressionInt_GetInstance()` (0x155a50).
 const AGGRESSION_GET_INSTANCE: u32 = 0x0015_5a50;
-/// `int BEAggressionInt_GetRivalLevel(iface, a, b)` (0x155b50).
-const AGGRESSION_GET_RIVAL_LEVEL: u32 = 0x0015_5b50;
 /// `SSXAudioSystem_GetInstance()` (0x28b180).
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SSXAudioSystem_OnRacePositionChange(audio, rider, behind, ahead, old_position /*t0*/,
@@ -83,8 +81,6 @@ const METRIX_SAVE_STATE: u32 = 0x0011_74b0;
 /// `float Path_GetClosestPoint(path, probe, out_point, out, 1 /*t0*/)` (0x26a428): answers the
 /// distance along the path in `f0`.
 const PATH_CLOSEST_POINT: u32 = 0x0026_a428;
-/// `Path_GetPointAtDistance(out_point, path, 0, float distance /*f12*/)` (0x26ab20).
-const PATH_POINT_AT: u32 = 0x0026_ab20;
 
 /// The sub-state `SaveState(self + offset, stream)` functions of `RiderBase`, in the order the
 /// old body saved them: (offset, size of the typed part, address).
@@ -317,8 +313,8 @@ fn relate_pair(c: &mut Cpu, ai: u32, i: u32, j: u32) -> R<()> {
     set_pair(c, rider_j, i, |p| p.angle = angle.to_f32());
 
     // The rivalry level.
-    let iface = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
-    let level = gcall(c, AGGRESSION_GET_RIVAL_LEVEL, [iface, i, j])? as i32;
+    let _iface = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
+    let level = ssx3_game_be::player_queries::call_rival_level(c, i, j)? as i32;
     let rider_i = ai_rider(c, ai, i)?;
     let aggressive = if level < 2 { 0 } else { 1 };
     set_pair(c, rider_i, j, |p| p.aggressive = aggressive);
@@ -608,7 +604,13 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
 
                 // dist = |pos - closest|^2 + |probe - ahead|^2
                 let path = rd32(c, cursor);
-                gcall(c, PATH_POINT_AT, [s + 0x30, path, 0])?;
+                ssx3_game_bx::bxstringctor_3::call_path_get_point_at_distance(
+                    c,
+                    s + 0x30,
+                    path,
+                    0,
+                    c.f[12],
+                )?;
                 let (probe_q, ahead_q) = (rdq(c, probe), rdq(c, s + 0x30));
                 let to_ahead = vsub(probe_q, ahead_q);
                 let pos = lanes(read_rider(c, this, |r| r.position));

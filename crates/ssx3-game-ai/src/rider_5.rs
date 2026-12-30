@@ -54,8 +54,6 @@ const MATH_ATAN: u32 = 0x0031_c228;
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
 /// `int AI_GetFrameCounter()`: the AI tick counter.
 const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `AnimController_PlayAnim(anim, id, 0)`, the blend in `f12`.
-const PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Rider_Place(Rider*, Vec4* pos, Vec4* dir, int type)`, the snap radius in `f12`.
 const PLACE: u32 = 0x0011_d660;
 /// `void WScriptMan_PostResetEvent(WScriptMan*)`.
@@ -235,8 +233,7 @@ fn whole_turns(diff: FpuF32, inv_turn: FpuF32) -> FpuF32 {
 /// Start the look or glance animation `id` (blend -1) and clear the controller's blend source.
 fn play_look(c: &mut Cpu, rider: u32, id: u32) -> R<()> {
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    c.f[12] = MINUS_ONE.0;
-    gcall(c, PLAY_ANIM, [anim, id, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, id, 0, MINUS_ONE.0)?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
     with_anim(c, anim, |a| a.graft_mask = u64::MAX);
     Ok(())

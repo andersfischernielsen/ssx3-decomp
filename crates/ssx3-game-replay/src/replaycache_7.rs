@@ -53,6 +53,7 @@ const INSEQ_GET_INSTANCE: u32 = 0x0027_2cc0;
 #[cfg(test)]
 const INSEQ_BLOCK_GET_FIELD4: u32 = 0x0027_4398;
 /// `InSeq_InstanceRelease(instance, flags)` (`cScriptPlayerMain_DeInit`).
+#[cfg(test)]
 const INSEQ_INSTANCE_RELEASE: u32 = 0x0027_46f8;
 /// `InSeq_InstancePause(instance)`.
 #[cfg(test)]
@@ -498,7 +499,7 @@ pub fn in_seq_block_get_size(c: &mut Cpu, block: u32) -> u32 {
 /// `cScriptPlayerMain::~cScriptPlayerMain(this, flags)` (0x274578): releases the instance, then
 /// frees `this` with `operator delete` when bit 0 of `flags` is set.
 pub fn in_seq_instance_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, INSEQ_INSTANCE_RELEASE, [this, flags])?;
+    crate::replaycache_6::call_instance_release(c, this)?;
     if flags & 1 != 0 {
         ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }

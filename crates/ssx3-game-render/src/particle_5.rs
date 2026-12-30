@@ -32,7 +32,6 @@ const OPERATOR_DELETE: u32 = 0x0031_7e50;
 #[cfg(test)]
 const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
 use crate::abi::{arg, arg64, ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
@@ -50,6 +49,7 @@ const PACK_POSITION: u32 = 0x0038_5a38;
 /// `PS2GraphicsMan_EmitShadowStrips(...)` (0x0038_7ec0).
 const EMIT_SHADOW_STRIPS: u32 = 0x0038_7ec0;
 /// `GraphicsMan_EmptyHook(void*)` (0x0036_9ff0).
+#[cfg(test)]
 const GRAPHICS_MAN_EMPTY_HOOK: u32 = 0x0036_9ff0;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
@@ -484,8 +484,8 @@ pub fn ps2_graphics_man_add_view(c: &mut Cpu, this: u32, idx: u32) {
 // --- PS2GraphicsMan_v118 (0x0038_6cf0). -------------------------------------------------------
 
 /// `void PS2GraphicsMan_v118(void* self)` (0x0038_6cf0): forward to `GraphicsMan_EmptyHook`.
-pub fn ps2_graphics_man_v118(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, GRAPHICS_MAN_EMPTY_HOOK, [this])?;
+pub fn ps2_graphics_man_v118(c: &mut Cpu, _this: u32) -> R<()> {
+    crate::graphicsman_4::call_graphics_man_empty_hook(c)?;
     Ok(())
 }
 

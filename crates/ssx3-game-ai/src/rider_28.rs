@@ -116,6 +116,7 @@ const GET_SCRIPT_PARAMS: u32 = 0x0027_c958;
 #[cfg(test)]
 const PATH_GET_START_POINT: u32 = 0x0026_b5e0;
 /// `cWorldLine::cWorldLine(this, lo, hi, float /*f12*/, int precision)` (`CollSegment_ctor`).
+#[cfg(test)]
 const WORLD_LINE_CTOR: u32 = 0x0032_e100;
 /// `float cBXNash_terrainIntersect1(void* nash, cWorldLine* ray, tIntersectInfo* out, int a3)`
 /// (`Nash_FindClosestContact`; the result in `f0`).
@@ -652,7 +653,9 @@ pub fn rider_get_event_switch_start_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32>
         let (hit_at, ray_at) = (buf.wrapping_add(RB_HIT), buf.wrapping_add(RB_RAY));
         wrq(c, lo_at, lo);
         wrq(c, hi_at, hi);
-        gcall(c, WORLD_LINE_CTOR, [ray_at, lo_at, hi_at, 2])?;
+        ssx3_game_intersect::riderspheretree_3::call_coll_segment_ctor(
+            c, ray_at, lo_at, hi_at, 2, c.f[12],
+        )?;
         let world = rd32(c, gpv.wrapping_sub(GP_WORLD));
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
         let nash = c.read_object::<GameModule, _>(stage, |g| g.nash);

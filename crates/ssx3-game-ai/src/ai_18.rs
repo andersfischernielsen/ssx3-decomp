@@ -56,11 +56,8 @@ const NO_ARGS: [u32; 0] = [];
 /// `Math_Atan(x in f12)` (answers in `f0`), `Math_SinCos(&sin, &cos, angle in f12)`.
 const MATH_ATAN: u32 = 0x0031_c228;
 const MATH_SIN_COS: u32 = 0x0031_be50;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 const ANIM_FADE_OUT_LAYER: u32 = 0x0031_1e88;
 const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `SSXAudioSystem_GetInstance()`, `SSXAudioSystem_PlayHandplantSfx(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_PLAY_HANDPLANT_SFX: u32 = 0x0029_dc48;
@@ -449,7 +446,9 @@ pub fn rider_board_press_sub_check_spin(c: &mut Cpu, this: u32, input: u32) -> R
     let rider = vbase(c, this + BP_RIDER);
     c.f[12] = MINUS_ONE_BITS;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_PLAY_ANIM, [anim_ctrl, wanted, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+        c, anim_ctrl, wanted, 0, c.f[12],
+    )?;
     Ok(1)
 }
 
@@ -462,12 +461,13 @@ fn press_spin(c: &mut Cpu, this: u32, rider: u32, anim_id: u32, mode: u32) -> R<
     let metrix = read_rider(c, rider, |x| x.metrix);
     crate::ridermetrix_3::call_set_press_spin(c, metrix, flag)?;
     let rider = vbase(c, this + BP_RIDER);
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     let rider = vbase(c, this + BP_RIDER);
     c.f[12] = MINUS_ONE_BITS;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_PLAY_ANIM, [anim_ctrl, anim_id, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+        c, anim_ctrl, anim_id, 0, c.f[12],
+    )?;
     let rider = vbase(c, this + BP_RIDER);
     with_rider(c, rider, |x| x.press_mode = mode as i32);
     Ok(())
@@ -481,7 +481,9 @@ fn press_flip(c: &mut Cpu, this: u32, anim_id: u32) -> R<()> {
     let rider = vbase(c, this + BP_RIDER);
     c.f[12] = MINUS_ONE_BITS;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_PLAY_ANIM, [anim_ctrl, anim_id, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+        c, anim_ctrl, anim_id, 0, c.f[12],
+    )?;
     Ok(())
 }
 
@@ -629,7 +631,7 @@ pub fn rider_handplant_sub_play_anim(c: &mut Cpu, this: u32, mode: u32, ty: u32)
         let rider = vbase(c, this + HP_RIDER);
         with_rider(c, rider, |x| x.rotation = floats(rotated));
         let rider = vbase(c, this + HP_RIDER);
-        gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
         let rider = vbase(c, this + HP_RIDER);
         c.f[12] = gp_word(c, LIT_HALF_TURN);
         let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
@@ -639,7 +641,7 @@ pub fn rider_handplant_sub_play_anim(c: &mut Cpu, this: u32, mode: u32, ty: u32)
     let id = rd32(c, row);
     c.f[12] = MINUS_ONE_BITS;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_PLAY_ANIM, [anim_ctrl, id, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim_ctrl, id, 0, c.f[12])?;
     Ok(())
 }
 
@@ -673,7 +675,7 @@ fn uber_play(c: &mut Cpu, this: u32, entry: u32, off: u32) -> R<()> {
     let rider = vbase(c, this + UG_RIDER);
     let id = rd32(c, entry + off);
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_PLAY_ANIM, [anim_ctrl, id, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim_ctrl, id, 0, c.f[12])?;
     Ok(())
 }
 
@@ -699,8 +701,13 @@ pub fn rider_uber_grind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         3 => {
             let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
             let id = rd32(c, entry + UBER_ANIM_1);
-            c.f[12] = MINUS_ONE_BITS;
-            gcall(c, ANIM_PLAY_ANIM, [anim_ctrl, id, 0])?;
+            ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+                c,
+                anim_ctrl,
+                id,
+                0,
+                MINUS_ONE_BITS,
+            )?;
         }
         2 => {
             with_rider(c, rider, |x| x.is_riding_fakie = 0);
@@ -731,8 +738,7 @@ pub fn rider_uber_grind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let metrix = read_rider(c, rider, |x| x.metrix);
     crate::ridermetrix_6::call_start_uber_grind(c, metrix, word, stance)?;
     let rider = vbase(c, this + UG_RIDER);
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     let rider = vbase(c, this + UG_RIDER);
     with_rider(c, rider, |x| x.railslide_mode = 3);
     with_uber_grind_control(c, this, |u| u.grind_state = 0);

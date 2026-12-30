@@ -51,7 +51,6 @@ const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
 const EA_RUN_FATAL_HANDLERS: u32 = 0x003e_49b8;
 const EA_MEM_COPY: u32 = 0x003e_6574;
 const STRLEN: u32 = 0x0041_6810;
-const SERIALIZE_WRITE_U32: u32 = 0x002d_21d0;
 const SERIALIZE_WRITE_U32_2: u32 = 0x002d_2210;
 const SERIALIZE_READ_U32_2: u32 = 0x002d_2558;
 
@@ -131,7 +130,6 @@ const ABORT_FILE_NAME: u32 = 0x0045_100c;
 const ABORT_LINE_NUM: u32 = 0x0045_1010;
 const FATAL_CHANNEL: u32 = 2;
 const DEBUG_PRINTF: u32 = 0x003e_5d30;
-const EA_ABORT: u32 = 0x003e_4a10;
 const READ_MATRIX_HEAD: u32 = 0x002d_26b8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -548,7 +546,7 @@ fn serialize_write_floats(
     c.f[12] = c.lw(ptr) as u32;
     let mut remaining = count as i32;
     loop {
-        let _ = gcall(c, SERIALIZE_WRITE_U32, [stream])?;
+        let _ = ssx3_game_seg::seg_1d3510::call_serialize_write_u32(c, stream, c.f[12])?;
         ptr = ptr.wrapping_add(4);
         remaining = remaining.wrapping_sub(1);
         if remaining >= 0 {
@@ -1094,7 +1092,7 @@ pub fn ea_fatal_error(c: &mut Cpu, fmt_full: u64, regs: &[u64; 7], sp: u32) -> R
             let line = c.lw(ABORT_LINE_NUM) as u32;
             gcall(c, DEBUG_PRINTF, [FATAL_CHANNEL, FATAL_FILE_FMT, file, line])?;
         }
-        gcall(c, EA_ABORT, [0u32; 0])?;
+        call_ea_abort(c)?;
         Ok(())
     })
 }

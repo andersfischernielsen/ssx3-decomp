@@ -24,11 +24,8 @@
 //! call and stays there (the old body left it), so the `GetLayerAnimId` calls of the later
 //! channels see it. Kernel services: none.
 
-/// `void AnimController_PlayAnim(AnimController*, int anim, int flags, float blend /*f12*/)`.
-const PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::arg;
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -48,13 +45,9 @@ type V4 = [VuF32; 4];
 // --- Guest functions still called by address. ------------------------------------------------
 
 const UPDATE_SPEED_ANIMS_ENTRY: u32 = 0x0012_0378;
-/// `int AI_GetFrameCounter()`.
-const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 /// `void OverlapList_GatherAll(OverlapList*, Bounds*)` (called by value: the box core).
 #[cfg(test)]
 const OVERLAP_LIST_GATHER_ALL: u32 = 0x0033_2db8;
-/// `void Rider_FindNearbyLights(Rider*)`.
-const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -387,7 +380,7 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
     }
 
     // Every sixth tick, on the rider's phase: the channels.
-    let counter = gcall(c, AI_GET_FRAME_COUNTER, [0u32; 0])? as i32;
+    let counter = crate::rider_roster::call_frame_counter(c)? as i32;
     let phase = read_rider(c, r, |x| x.ai_index);
     if counter.wrapping_rem(CHANNEL_PERIOD) != phase {
         return Ok(());
@@ -412,8 +405,9 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
         };
         if wanted != current {
             let anim = read_rider(c, r, |x| x.rider_anim);
-            c.f[12] = PLAY_BLEND;
-            gcall(c, PLAY_ANIM, [anim, wanted, 0])?;
+            ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+                c, anim, wanted, 0, PLAY_BLEND,
+            )?;
         }
     }
     Ok(())
@@ -500,7 +494,7 @@ pub fn rider_refresh_overlaps(c: &mut Cpu, r: u32) -> R<()> {
     let (list, min, max) = read_rider(c, r, |x| (x.overlap_list, x.bounds_min, x.bounds_max));
     let corner = |v: [f32; 4]| [v[0], v[1], v[2]].map(FpuF32::from_f32);
     overlap_list_gather_all_box(c, list, corner(min), corner(max))?;
-    gcall(c, FIND_NEARBY_LIGHTS, [r])?;
+    crate::rider_frame::call_rider_find_nearby_lights(c, r)?;
     Ok(())
 }
 

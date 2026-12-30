@@ -426,10 +426,8 @@ pub fn ps2_bezier_man_emit_patch_type2(
     let h = rd32(c, handle);
     wr32(c, handle, h.wrapping_add(HANDLE_ADVANCE));
     if do_a {
-        gcall(
-            c,
-            EMIT_PATCH_MATRIX_PASS,
-            [self_, base, patch_copy, 2, tbl, patch, handle],
+        call_ps2_bezier_man_emit_patch_matrix_pass(
+            c, self_, base, patch_copy, 2, tbl, patch, handle,
         )?;
     }
     if do_b {

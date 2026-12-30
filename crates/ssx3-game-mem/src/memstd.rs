@@ -16,8 +16,6 @@
 //! this list ([`vd_texture_sink_flush`]) lets a scanline of time pass per round instead of the
 //! old body's event checks at its back edge.
 
-/// `VD_StaticInit(int, int)` (0x254e60): the video static initializer.
-const VD_STATIC_INIT: u32 = 0x0025_4e60;
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -55,11 +53,9 @@ const AV_PLAYER_DECODE_FRAME: u32 = 0x003a_e6c8;
 const AV_PLAYER_IS_AUDIO_DONE: u32 = 0x003a_e860;
 /// `RCMP_DECODER_Reset(decoder, frame)`: hands a decoded frame back.
 const DECODER_RELEASE_FRAME: u32 = 0x003b_0680;
-/// `operator delete`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `VD_TextureSink_ctor(sink, a, b, c, d)`.
 const TEXTURE_SINK_CTOR: u32 = 0x0025_4410;
-const INSTALL_MEM_HOOKS: u32 = 0x0025_3aa0;
+#[cfg(test)]
 const PLAYER_CLOSE: u32 = 0x0025_35f8;
 /// The movie allocator hooks `VidEngine_InstallMemHooks` installs.
 const HOOK_ALLOC_FN: u32 = 0x0025_3ad0;
@@ -309,7 +305,7 @@ pub fn vid_engine_player_init_open_params(c: &mut Cpu, o: u32) {
 /// `cMoviePlayer::cMoviePlayer`): install the movie allocator hooks, reset the open parameters
 /// (at `+0x14`), copy the `+0x34` option to `+0x10` and clear the playback fields.
 pub fn vid_engine_player_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, INSTALL_MEM_HOOKS, [this])?;
+    call_vid_engine_install_mem_hooks(c)?;
     call_vid_engine_player_init_open_params(c, this.wrapping_add(P_OPEN_PARAMS))?;
     let option = rd32(c, this.wrapping_add(P_OPTION_34));
     wr32(c, this.wrapping_add(P_AV_PLAYER), 0);
@@ -325,7 +321,7 @@ pub fn vid_engine_player_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `cMoviePlayer::~cMoviePlayer`): close the player, then `operator delete` it when
 /// `flags & 1`.
 pub fn vid_engine_player_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, PLAYER_CLOSE, [this, flags])?;
+    call_vid_engine_player_close(c, this)?;
     if flags & 1 != 0 {
         crate::delete::call_builtin_delete_a(c, this)?;
     }
@@ -757,8 +753,8 @@ fn a_vd_texture_sink_flush(c: &mut Cpu) {
 const AV_PLAYER_OPEN_FILE: u32 = 0x003a_de08;
 const AV_PLAYER_OPEN_MEM: u32 = 0x003a_ddc0;
 /// `VidEnginePlayer_Open(player, params)`.
+#[cfg(test)]
 const PLAYER_OPEN: u32 = 0x0025_34a8;
-const SET_FRAME_RATE: u32 = 0x0025_4400;
 const DRAW_FRAME: u32 = 0x0025_48d0;
 /// `PS2GraphicsMan_SetTextureFilter(device, texture, ...)`.
 const SET_TEXTURE_FILTER: u32 = 0x0037_d090;
@@ -859,10 +855,10 @@ pub fn c_dsock_channel_base_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// The deleting destructors of the two base classes: the vtable word at `this + at`, then
 /// `operator delete` (flag word `1`; `a2`, `a3` pass through) when `flags & 1`.
 fn base_dtor(c: &mut Cpu, a: [u32; 4], vtable: u32, at: u32) -> R<()> {
-    let [this, flags, a2, a3] = a;
+    let [this, flags, _a2, _a3] = a;
     wr32(c, this.wrapping_add(at), vtable);
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this, 1, a2, a3])?;
+        crate::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -901,12 +897,12 @@ pub fn c_dsock_channel_reset_state(c: &mut Cpu, this: u32) {
 /// the C++ `cMoviePlayer::init1`): close the player, reset a fresh set of open parameters on the
 /// stack, put `p` in their first word and open again on them; the result is the open's.
 /// `a2`, `a3` pass through to the close.
-pub fn vid_engine_player_reopen(c: &mut Cpu, this: u32, p: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, PLAYER_CLOSE, [this, p, a2, a3])?;
+pub fn vid_engine_player_reopen(c: &mut Cpu, this: u32, p: u32, _a2: u32, _a3: u32) -> R<u32> {
+    call_vid_engine_player_close(c, this)?;
     lend(c, 0x40, |c, buf| {
         call_vid_engine_player_init_open_params(c, buf)?;
         wr32(c, buf, p);
-        gcall(c, PLAYER_OPEN, [this, buf])
+        call_vid_engine_player_open(c, this, buf, 0, 0)
     })
 }
 
@@ -916,8 +912,8 @@ pub fn vid_engine_player_reopen(c: &mut Cpu, this: u32, p: u32, a2: u32, a3: u32
 /// object (`alloc(name, 0x78, 0, 0, mem dir)`) and open it, from the file name when the
 /// parameters carry a non-empty one, else from the buffer; the decoder lands at `+0x38`.
 /// The result is always 1. `a2`, `a3` pass through to the close.
-pub fn vid_engine_player_open(c: &mut Cpu, this: u32, p: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, PLAYER_CLOSE, [this, p, a2, a3])?;
+pub fn vid_engine_player_open(c: &mut Cpu, this: u32, p: u32, _a2: u32, _a3: u32) -> R<u32> {
+    call_vid_engine_player_close(c, this)?;
     // Four doublewords loaded, then four stored (the two ranges may overlap).
     let mut bytes = [0u8; P_PARAM_COPY as usize];
     for (i, b) in bytes.iter_mut().enumerate() {
@@ -1192,9 +1188,7 @@ pub fn vd_texture_sink_ctor(
     let x = (screen_w - frame_w) * half;
     let depth = rd32(c, SINK_DEPTH);
     call_vd_texture_sink_set_frame_size(c, this, x.0, y.0, depth)?;
-    c.f[12] = ONE;
-    c.f[13] = ONE;
-    gcall(c, SET_FRAME_RATE, [this])?;
+    call_vd_texture_sink_set_frame_rate(c, this, ONE, ONE)?;
     wr32(c, this.wrapping_add(S_LAYER), layer);
     Ok(this)
 }
@@ -1626,8 +1620,8 @@ pub fn vd_free_2(c: &mut Cpu, a: [u32; 4]) -> R<u32> {
 
 /// `void VD_GlobalCtors(void)` (0x2557c0): the video static initializer with `(1, 0xffff)`
 /// (`a2`, `a3` pass through).
-pub fn vd_global_ctors(c: &mut Cpu, a: [u32; 4]) -> R<()> {
-    gcall(c, VD_STATIC_INIT, [1, 0xffff, a[2], a[3]])?;
+pub fn vd_global_ctors(c: &mut Cpu, _a: [u32; 4]) -> R<()> {
+    call_vd_static_init(c, 1, 0xffff)?;
     Ok(())
 }
 

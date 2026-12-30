@@ -469,7 +469,7 @@ pub fn default_2_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
 
         crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
         let f21 = lit(c, 0x61b8);
-        gcall(c, 0x0016_2a20, [this, info])?;
+        crate::chase_transitions::call_update_air_transitions(c, this, info)?;
         crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
         crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
 
@@ -546,10 +546,12 @@ pub fn default_2_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (12, lit(c, 0x6148)),
             ],
         );
-        gcall(c, 0x0016_35f8, [this, info])?;
+        crate::camera::call_chase_camera_algorithm_apply_jump_curves(
+            c, this, info, c.f[12], c.f[13], c.f[14], c.f[15],
+        )?;
 
         setf!(c, [(12, lit(c, 0x6144))]);
-        gcall(c, 0x0016_4878, [this, info])?;
+        crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
 
         setf!(c, [(12, lit(c, 0x6140)), (13, lit(c, 0x613c))]);
         gcall(c, 0x0016_46a0, [this, info])?;

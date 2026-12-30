@@ -59,8 +59,6 @@ const FIND_BOARD_PRESS_MARKER: u32 = 0x0010_bbf8;
 const FIND_JUMP_MARKER: u32 = 0x0010_b980;
 /// `int ComputerActorRider_SelectTargetRider(rider, int *out)` (0x10bd10).
 const SELECT_TARGET_RIDER: u32 = 0x0010_bd10;
-/// `Rider_SetAnimTimeScale(model, float scale in f12)` (0x120090).
-const SET_ANIM_TIME_SCALE: u32 = 0x0012_0090;
 /// The think steps by sub-state (`ComputerActorRider_Think*(rider, input)`).
 const THINK_CRUISE: u32 = 0x0010_a960;
 const THINK_BOARD_PRESS: u32 = 0x0010_ad78;
@@ -72,8 +70,6 @@ const THINK_RAILSLIDE: u32 = 0x0010_aed8;
 const THINK_WIPEOUT: u32 = 0x0010_b750;
 /// `ComputerActorRider_UpdateSpinPlan(ai, float height in f12)` (0x10b0e8).
 const UPDATE_SPIN_PLAN: u32 = 0x0010_b0e8;
-/// `int ComputerActorRider_ChooseTrick(ai, float height in f12)` (0x10cad8).
-const CHOOSE_TRICK: u32 = 0x0010_cad8;
 /// `u32 RandU()` (0x317810).
 const RAND_U: u32 = 0x0031_7810;
 /// `Math_Atan(x in f12)` (0x31c228): `f0` out.
@@ -374,8 +370,7 @@ pub fn computer_actor_rider_get_control_input(c: &mut Cpu, rider: u32, input: u3
     crate::computer_7::call_computer_actor_rider_compute_rubber_band(c, rider)?;
     let scale = c.f[0];
     let model = vbase(c, rider + AI_RIDER);
-    c.f[12] = scale;
-    gcall(c, SET_ANIM_TIME_SCALE, [model])?;
+    crate::rider_transitions::call_rider_set_anim_time_scale(c, model, scale)?;
     let model = vbase(c, rider + AI_RIDER);
     let state = crate::rider_accessors::call_get_sub_state(c, model)?;
     let think = match state {
@@ -644,8 +639,8 @@ fn spin_plan(c: &mut Cpu, ai: u32, height: FpuF32) -> R<()> {
                 if !tick::frame60_due(c, ai.wrapping_add(AI_TRICK_KEY), 0) {
                     return Ok(());
                 }
-                c.f[12] = height.0;
-                let trick = gcall(c, CHOOSE_TRICK, [ai])?;
+                let trick =
+                    crate::computer_6::call_computer_actor_rider_choose_trick(c, ai, height.0)?;
                 with_computer_fields(c, fields, |f| f.grab_id = trick as i32);
                 return Ok(());
             }

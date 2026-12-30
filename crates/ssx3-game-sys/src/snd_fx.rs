@@ -21,6 +21,7 @@
 
 /// `SND_DmaToSpr`/`FromSpr` flag: wait for the transfer (the save/restore pass it; the copies
 /// are complete when they return, so nothing reads it any more).
+#[cfg(test)]
 const WAIT: u32 = 0x1_0000;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
@@ -42,12 +43,9 @@ const NO_ARGS: [u32; 0] = [];
 
 const LOCK: u32 = 0x003b_58a0;
 const UNLOCK: u32 = 0x003b_58d8;
-const SET_SPU_FX_VOLUME: u32 = 0x003c_36c8;
 const SIF_DMA_QUEUE: u32 = 0x003c_4668;
 const SIF_SEND_CMD: u32 = 0x0042_61b0;
 const ISIF_SEND_CMD: u32 = 0x0042_61f0;
-const DMA_TO_SPR: u32 = 0x003c_4978;
-const DMA_FROM_SPR: u32 = 0x003c_4a38;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -345,12 +343,12 @@ pub fn set_fx_send(c: &mut Cpu, flags: u32, level: u32) -> R<u32> {
 /// `int SND_SetFxVolume(bus, flags, c, panPair*)` (0x3b84e0): with flags bit 0x8 the 8-byte pan
 /// pair is copied into the bus record (`0x50ab14`, stride 0x14). Then `SND_SetSpuFxVolume` runs
 /// with the same arguments. Returns 0.
-pub fn set_fx_volume(c: &mut Cpu, bus: u32, flags: u32, a2: u32, pair: u32) -> R<u32> {
+pub fn set_fx_volume(c: &mut Cpu, bus: u32, flags: u32, _a2: u32, pair: u32) -> R<u32> {
     if flags & 8 != 0 {
         let dst = FX_BUS_PAN.wrapping_add((bus as i32).wrapping_mul(FX_REC_SIZE) as u32);
         copy(c, pair, dst, 8);
     }
-    gcall(c, SET_SPU_FX_VOLUME, [bus, flags, a2, pair])?;
+    crate::snd::call_set_spu_fx_volume(c, flags)?;
     Ok(0)
 }
 
@@ -506,7 +504,7 @@ pub fn save_spr_dma(c: &mut Cpu) -> R<()> {
     let spr = read_set(c, |s| s.fast_ram_addr);
     let mem = rd32(c, SYNC + SY_SPR_MEM);
     let qwc = rd16(c, SYNC + SY_SPR_BYTES) >> 4;
-    gcall(c, DMA_FROM_SPR, [spr, mem, qwc, WAIT])?;
+    call_dma_from_spr(c, spr, mem, qwc)?;
     Ok(())
 }
 
@@ -517,7 +515,7 @@ pub fn restore_spr_dma(c: &mut Cpu) -> R<()> {
     let spr = read_set(c, |s| s.fast_ram_addr);
     let qwc = rd16(c, SYNC + SY_SPR_BYTES) >> 4;
     let mem = rd32(c, SYNC + SY_SPR_MEM);
-    gcall(c, DMA_TO_SPR, [mem, spr, qwc, WAIT])?;
+    call_dma_to_spr(c, mem, spr, qwc)?;
     Ok(())
 }
 

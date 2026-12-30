@@ -50,7 +50,6 @@ const BUDDY_API_DEBUG_PRINTF: u32 = 0x003e_fed0;
 #[cfg(test)]
 const BUDDY_API_DEBUG_PACKET: u32 = 0x003e_ff40;
 const PROTO_ARIES_SEND: u32 = 0x003f_5910;
-const PROTO_ARIES_TICK: u32 = 0x003f_5d88;
 #[cfg(test)]
 const LOBBY_MEM_FREE: u32 = 0x0025_9210;
 
@@ -593,13 +592,13 @@ pub fn buddy_api_debug_packet(c: &mut Cpu, self_: u32, prefix: u32, packet: u32)
         }
     }
     if count == 0 {
-        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_NULL_DATA])?;
+        call_buddy_api_debug_printf(c, self_, BUDDY_FMT_NULL_DATA)?;
     } else if binary != 0 {
-        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_BINARY_DATA])?;
+        call_buddy_api_debug_printf(c, self_, BUDDY_FMT_BINARY_DATA)?;
     } else if ((count as i32) as i64) < 513 {
-        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_LINE, data])?;
+        call_buddy_api_debug_printf(c, self_, BUDDY_FMT_LINE)?;
     } else {
-        gcall(c, BUDDY_API_DEBUG_PRINTF, [self_, BUDDY_FMT_LONG_DATA])?;
+        call_buddy_api_debug_printf(c, self_, BUDDY_FMT_LONG_DATA)?;
     }
     Ok(())
 }
@@ -691,8 +690,8 @@ pub fn buddy_api_set_pending_op(
     let deadline: u32 = if (timeout as i64) <= 0 {
         0
     } else {
-        let aries = rd32(c, self_.wrapping_add(BUDDY_ARIES));
-        let tick = gcall(c, PROTO_ARIES_TICK, [aries])?;
+        let _aries = rd32(c, self_.wrapping_add(BUDDY_ARIES));
+        let tick = crate::buddyapi_5::call_proto_aries_tick(c)?;
         tick.wrapping_add((timeout as u32).wrapping_mul(BUDDY_MS_PER_SECOND))
     };
     let slot_base = self_.wrapping_add(op.wrapping_mul(BUDDY_OP_SIZE));
@@ -720,19 +719,17 @@ pub fn buddy_api_create(c: &mut Cpu, product: u32, version: u32) -> R<u32> {
         return Ok(0);
     }
     ssx3_game_libc::mem::call_memset(c, obj, 0, BUDDY_SIZE)?;
-    gcall(
+    crate::tags::call_tag_field_strnzcpy(
         c,
-        TAG_FIELD_STRNZCPY,
-        [
-            obj.wrapping_add(BUDDY_PRODUCT_NAME),
-            BUDDY_STRING_SIZE,
-            product,
-        ],
+        obj.wrapping_add(BUDDY_PRODUCT_NAME),
+        BUDDY_STRING_SIZE,
+        product,
     )?;
-    gcall(
+    crate::tags::call_tag_field_strnzcpy(
         c,
-        TAG_FIELD_STRNZCPY,
-        [obj.wrapping_add(BUDDY_VERSION), BUDDY_STRING_SIZE, version],
+        obj.wrapping_add(BUDDY_VERSION),
+        BUDDY_STRING_SIZE,
+        version,
     )?;
     let aries = crate::buddyapi_5::call_proto_aries_create(c, BUDDY_ARIES_BUFFER)?;
     wr32(c, obj.wrapping_add(BUDDY_ARIES), aries);
@@ -774,10 +771,11 @@ pub fn buddy_api_config(
     codes: u32,
     accept_dotted: u32,
 ) -> R<u32> {
-    gcall(
+    crate::tags::call_tag_field_strnzcpy(
         c,
-        TAG_FIELD_STRNZCPY,
-        [self_.wrapping_add(BUDDY_PRES), BUDDY_STRING_SIZE, pres],
+        self_.wrapping_add(BUDDY_PRES),
+        BUDDY_STRING_SIZE,
+        pres,
     )?;
     wr32(c, self_.wrapping_add(BUDDY_PRODUCT), product);
     let mut src = codes;

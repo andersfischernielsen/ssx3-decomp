@@ -82,6 +82,7 @@ const REPLAY_FIND_RIDER_INDEX: u32 = 0x0027_0730;
 /// `Replay_EmptyRiderHook(replay, data)`.
 const REPLAY_EMPTY_RIDER_HOOK: u32 = 0x0027_05a8;
 /// `Replay_BeginHighlight(replay, slot, data)`.
+#[cfg(test)]
 const REPLAY_BEGIN_HIGHLIGHT: u32 = 0x0027_0b88;
 /// `SnapshotList_Clear(list)`.
 #[cfg(test)]
@@ -509,10 +510,11 @@ pub fn replay_on_rider_event(c: &mut Cpu, replay: u32, player: u32, kind: u32) -
         }
         1 => {
             let metrix = read_rider(c, object, |r| r.metrix);
-            gcall(
+            crate::replaycache::call_a5_begin_highlight(
                 c,
-                REPLAY_BEGIN_HIGHLIGHT,
-                [replay, index, metrix.wrapping_add(REPLAY_PART_DATA)],
+                replay,
+                index,
+                metrix.wrapping_add(REPLAY_PART_DATA),
             )?;
         }
         _ => {}

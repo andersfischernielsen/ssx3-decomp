@@ -23,14 +23,8 @@
 //! it), event delivery at loop back edges beyond the old checks, the stale argument registers for
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
-const SPEECH_INSTANCE_IS_PLAYING: u32 = 0x002b_07c0;
-const SPEECH_INSTANCE_LOAD_SPEECH_INF: u32 = 0x002b_0088;
-const SPEECH_SYSTEM_REQUEST_EVENT: u32 = 0x002b_1058;
-const SPCH_SERVICE_CHANNEL: u32 = 0x003d_8040;
-const SND_SYS_ENTER_CRITICAL: u32 = 0x003b_58a0;
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
@@ -182,7 +176,7 @@ pub fn path_plat_set_aux_send_2(c: &mut Cpu, idx: u32, effect_bus: u32, send_lev
     let player = rd32(c, slot);
     let mut result = 0xffff_fff8u32;
     if player != 0 {
-        gcall(c, SND_SYS_ENTER_CRITICAL, [slot, effect_bus, send_level])?;
+        ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
         let (handle, is_bank) = read_player(c, player, |p| (p.handle, p.is_bank != 0));
         result = if is_bank {
             ssx3_game_sys::snd_util::call_set_aux_send(c, handle, effect_bus, send_level)?
@@ -635,11 +629,7 @@ pub fn speech_system_load_speech_inf(c: &mut Cpu, this: u32, index: u32, section
     let array = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
     let instance = rd32(c, array.wrapping_add(index.wrapping_shl(2)));
     if instance != 0 {
-        gcall(
-            c,
-            SPEECH_INSTANCE_LOAD_SPEECH_INF,
-            [instance, index, section, 0],
-        )?;
+        crate::speech_config::call_load_speech_inf(c, instance, index, section, 0)?;
     }
     Ok(())
 }
@@ -709,11 +699,7 @@ pub fn speech_system_request_event(
         wr32(c, this.wrapping_add(SPEECH_SYS_CALLBACK), callback as u32);
         wr32(c, this.wrapping_add(SPEECH_SYS_CALLBACK_INSTANCE), index);
     }
-    gcall(
-        c,
-        SPCH_SERVICE_CHANNEL,
-        [index, index, play_arg, callback as u32, volume_arg],
-    )?;
+    ssx3_game_sys::speech::call_service_channel(c, index)?;
     let array = rd32(c, this.wrapping_add(SPEECH_SYS_INSTANCES));
     wr32(c, this.wrapping_add(SPEECH_SYS_CALLBACK_INSTANCE), u32::MAX);
     wr32(c, this.wrapping_add(SPEECH_SYS_CALLBACK), 0);
@@ -738,8 +724,7 @@ pub fn speech_system_flush_instance(c: &mut Cpu, this: u32, index: u32) -> R<()>
     set_gp_word(c, GP_SPEECH_FLUSH, 1);
     let mut remaining: i32 = 3;
     loop {
-        c.f[12] = 0;
-        gcall(c, SPEECH_SYSTEM_REQUEST_EVENT, [this, index, 0, 0, 0])?;
+        call_speech_system_request_event(c, this, index, 0, 0, 0, 0)?;
         remaining = remaining.wrapping_sub(1);
         if remaining >= 0 {
             if event_due(c) {
@@ -762,7 +747,7 @@ pub fn speech_system_is_instance_playing(c: &mut Cpu, this: u32, index: u32) -> 
     if instance == 0 {
         Ok(0)
     } else {
-        gcall(c, SPEECH_INSTANCE_IS_PLAYING, [instance, slot])
+        call_speech_instance_is_playing(c, instance)
     }
 }
 

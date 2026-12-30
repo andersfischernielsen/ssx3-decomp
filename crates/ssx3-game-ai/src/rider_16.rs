@@ -29,6 +29,9 @@
 //! for callees that do not read them. `f12` is left as the old bodies leave it at each call
 //! (untouched unless they set it). Kernel services: none.
 
+/// `PadDevice_StopActuators(pad)`.
+/// `RiderSphereTree_UpdateFromBones(tree)`.
+const SPHERE_TREE_UPDATE: u32 = 0x0032_9ae0;
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -55,8 +58,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. ------------------------------------------------
 
 /// `PadDevice_StopActuators(pad)`.
-/// `RiderSphereTree_UpdateFromBones(tree)`.
-const SPHERE_TREE_UPDATE: u32 = 0x0032_9ae0;
 const PAD_STOP_ACTUATORS: u32 = 0x0032_6cf0;
 /// `Rider_IsOnGround(rider)`.
 const RIDER_IS_ON_GROUND: u32 = 0x0012_31a8;
@@ -72,19 +73,9 @@ const BE_GET_ATTRIB2_FACTOR: u32 = 0x0014_9690;
 const BE_GET_RIDER_CHAR_ID: u32 = 0x0014_7398;
 const BE_GET_ALT_CHARACTER: u32 = 0x0014_7410;
 const BE_GET_VIBRATION: u32 = 0x0014_74e8;
-/// `Rider_BuildWorldMatrix(rider)`, `Rider_ToggleStance(rider)`,
-/// `AirPredictor_Prime(predictor, position, ground)` (`f12` = time).
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-const RIDER_TOGGLE_STANCE: u32 = 0x0011_5168;
-const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
 /// `AnimController_RotateRoots(ctrl)` (`f12` = angle), `Math_SinCos(&sin, &cos)` (`f12` = angle).
 const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `Rider_GetHipsPosition(out, rider)`.
-const RIDER_GET_HIPS_POSITION: u32 = 0x0011_ff48;
-const IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT: u32 = 0x0038_9cb8;
-const IRRADIANCE_ADD_DYNAMIC_LIGHT: u32 = 0x0038_a6a8;
-const IRRADIANCE_ADD_DIRECTIONAL: u32 = 0x0038_9520;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -444,28 +435,17 @@ pub fn rider_try_air_reverse(c: &mut Cpu, rider: u32) -> R<bool> {
 
     // The registers the old body leaves for its callees: `a1` the bone table, `a2` 0x12, `a3`
     // the low word of the up quadword.
-    let extra = [bones, SURFACE_OWN_PLANE, up[0].0];
-    gcall(
-        c,
-        RIDER_BUILD_WORLD_MATRIX,
-        [rider, extra[0], extra[1], extra[2]],
-    )?;
-    gcall(
-        c,
-        RIDER_TOGGLE_STANCE,
-        [rider, extra[0], extra[1], extra[2]],
-    )?;
+    let _extra = [bones, SURFACE_OWN_PLANE, up[0].0];
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
+    call_rider_toggle_stance(c, rider)?;
     let pred = read_rider(c, rider, |r| r.air_predictor);
     c.f[12] = lit(c, LIT_PRIME_TIME).0;
-    gcall(
+    crate::airpredictor::call_air_predictor_prime(
         c,
-        AIR_PREDICTOR_PRIME,
-        [
-            pred,
-            rider.wrapping_add(R_POS),
-            rider.wrapping_add(R_GROUND),
-            extra[2],
-        ],
+        pred,
+        rider.wrapping_add(R_POS),
+        rider.wrapping_add(R_GROUND),
+        c.f[12],
     )?;
     Ok(true)
 }
@@ -713,15 +693,18 @@ pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
 
     // The hips quadword, filled by the callee and handed to the two light adds.
     lend(c, 0x10, |c, hips| {
-        gcall(c, RIDER_GET_HIPS_POSITION, [hips, rider])?;
+        crate::rider_accessors::call_get_hips_position(c, hips, rider)?;
         let index = ai_index(c, rider)?;
         ssx3_game_visualfx::angerfx_2::call_get_lighting30(c, index)?;
-        c.f[12] = c.f[0];
-        gcall(c, IRRADIANCE_ADD_CAMERA_RELATIVE_LIGHT, [set_at, hips])?;
+        ssx3_game_render::particle_7::call_irradiance_add_camera_relative_light(
+            c, set_at, hips, c.f[0],
+        )?;
         for i in 0..8u32 {
             let light = read_rider(c, rider, |r| r.active_lights[i as usize]);
             if light != 0 {
-                gcall(c, IRRADIANCE_ADD_DYNAMIC_LIGHT, [set_at, hips, light])?;
+                ssx3_game_render::particle_7::call_irradiance_add_dynamic_light(
+                    c, set_at, hips, light,
+                )?;
             }
         }
         Ok(())
@@ -753,7 +736,9 @@ pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
                 for (k, w) in (0u32..).zip(dir) {
                     wr32(c, dir_at.wrapping_add(4 * k), w);
                 }
-                gcall(c, IRRADIANCE_ADD_DIRECTIONAL, [set_at, dir_at, colour_at])
+                ssx3_game_render::irradiance_samples::call_add_directional(
+                    c, set_at, dir_at, colour_at,
+                )
             })?;
             i += 1;
             if (i as i32) >= count(c) {
@@ -920,40 +905,6 @@ pub fn call_rider_toggle_stance(
     (|c: &mut Cpu| {
         let ra = c.g[RA][0];
         if rider_toggle_stance(c, x0).is_ok() {
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-    })(c);
-    ssx3_game_base::call::returned(c, ssx3_game_base::call::JOB_RA)?;
-    Ok(c.g[ssx3_ee_rt::cpu::reg::V0][0] as u32)
-}
-
-/// Rider_UpdateSphereTree called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
-/// its slot when something re-hooked it after the ports were installed.
-pub fn call_rider_update_sphere_tree(
-    c: &mut Cpu,
-    x0: u32,
-) -> Result<u32, ssx3_game_base::call::Unwound> {
-    const AT: u32 = 0x00106828;
-    static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT
-        .get_or_init(|| ssx3_game_base::ports::slot(AT))
-        .rehooked(a_rider_update_sphere_tree)
-    {
-        return ssx3_game_base::call::gcall(c, AT, [x0]);
-    }
-    let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
-    // The argument registers `gcall` leaves, for register-level code below the callee.
-    c.g[ssx3_ee_rt::cpu::reg::A0][0] = ssx3_ee_rt::cpu::sx(x0);
-    c.g[ssx3_ee_rt::cpu::reg::A1][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A2][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::A3][0] = 0;
-    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx(ssx3_game_base::call::JOB_RA);
-    c.pc = AT;
-    #[allow(clippy::redundant_closure_call)]
-    (|c: &mut Cpu| {
-        let ra = c.g[RA][0];
-        if rider_update_sphere_tree(c, [x0, 0, 0, 0]).is_ok() {
             c.g[RA][0] = ra;
             c.pc = ra as u32;
         }

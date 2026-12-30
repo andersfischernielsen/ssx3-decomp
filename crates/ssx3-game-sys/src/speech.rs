@@ -1156,7 +1156,6 @@ pub fn sentence_append(
 
 const RESET_SENTENCE: u32 = 0x003d_9a40;
 const SENTENCE_APPEND: u32 = 0x003d_9ac8;
-const FIND_BANK_BY_ID: u32 = 0x003d_6d50;
 const CHOOSE_SAMPLE: u32 = 0x003d_88c8;
 const NOTIFY_PART_CALLBACK: u32 = 0x003d_b040;
 const CHOOSE_EVENT_SAMPLES: u32 = 0x003d_9088;
@@ -2106,7 +2105,7 @@ pub fn choose_event_samples(
                     wh(c, slot, found);
                 }
                 2 => {
-                    let mut found = gcall(c, FIND_BANK_BY_ID, [bank_id, 2])?;
+                    let mut found = call_find_bank_by_id(c, bank_id)?;
                     let at = args.wrapping_add(arg_index << 2);
                     let sample = rw(c, at);
                     if call_bank_has_sample(c, found, sample)? == 0 {

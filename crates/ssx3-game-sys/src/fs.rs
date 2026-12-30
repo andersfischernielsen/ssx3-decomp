@@ -87,7 +87,6 @@ const DINTR: u32 = 0x0042_c078;
 const EINTR: u32 = 0x0042_c0c0;
 const FS_INIT: u32 = 0x0042_7a90;
 const FS_ALLOC_FD: u32 = 0x0042_7498;
-const FS_GET_FD: u32 = 0x0042_7520;
 const FS_NEEDS_REBIND: u32 = 0x0042_7c98;
 /// `sceFs_RcvIntrHandler` and `sceFs_CallFuncCmdHandler`, the command handlers `sceFsInit` installs.
 const RCV_INTR_HANDLER: u32 = 0x0042_7590;
@@ -403,7 +402,7 @@ pub fn sce_open(c: &mut Cpu, path: u32, flags: u32, mode: u32) -> R<i32> {
 /// The prologue of the calls on an open descriptor: its entry and flags, or the error (`-1`
 /// when the library is not initialised, `-9` for a bad or closed descriptor).
 fn open_slot(c: &mut Cpu, fd: u32) -> R<Result<(u32, u32), i32>> {
-    let slot = gcall(c, FS_GET_FD, [fd])?;
+    let slot = call_get_fd(c, fd)?;
     if lw(c, INIT_FLAG) == 0 {
         return Ok(Err(-1));
     }
@@ -559,7 +558,7 @@ pub fn sce_lseek64(c: &mut Cpu, fd: u32, offset: u64, whence: u32) -> R<i64> {
 /// (any pending no-wait call; the last reply buffer's first word and doubleword), the rest go
 /// to the IOP with the 0x400 bytes of `arg`.
 pub fn sce_ioctl(c: &mut Cpu, fd: u32, request: u32, arg: u32) -> R<i32> {
-    let slot = gcall(c, FS_GET_FD, [fd])?;
+    let slot = call_get_fd(c, fd)?;
     sw(c, IOCTL_ARG, arg);
     ensure_init(c)?;
     if slot == 0 || lw(c, slot + 4) == 0 {
@@ -620,7 +619,7 @@ pub fn sce_ioctl2(
     out: u32,
     out_len: u32,
 ) -> R<i32> {
-    let slot = gcall(c, FS_GET_FD, [fd])?;
+    let slot = call_get_fd(c, fd)?;
     ensure_init(c)?;
     if slot == 0 || lw(c, slot + 4) == 0 {
         return Ok(-9);

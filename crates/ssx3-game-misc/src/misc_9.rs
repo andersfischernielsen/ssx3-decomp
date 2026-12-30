@@ -18,14 +18,6 @@
 //! scratch leftovers and stale argument registers of callees that ignore them. Kernel services:
 //! none. No function is held out of `TYPED`.
 
-/// `void Rider_BuildWorldMatrix(Rider*)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `void Rider_BankTrickBoost(Rider*, int, int, int, WallHit*, float)` (the hit is in `t0`).
-const BANK_TRICK_BOOST: u32 = 0x0010_e910;
-/// `void AirPredictor_Prime(AirPredictor*, sVec4* pos, sVec4* vel, float arg)`.
-const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
-/// `void AnimController_PlayAnim(AnimController*, int id, int layer, float speed)`.
-const ANIM_PLAY: u32 = 0x0031_28e8;
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -238,8 +230,15 @@ fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32
     };
     if restart {
         with_rider(c, rider, |r| r.surface_type = 0);
-        c.f[12] = along_speed.0;
-        gcall(c, BANK_TRICK_BOOST, [rider, 0, 0, 0, hit])?;
+        ssx3_game_ai::computer_7::call_rider_bank_trick_boost(
+            c,
+            rider,
+            0,
+            0,
+            0,
+            hit,
+            along_speed.0,
+        )?;
         let (natural, stance, metrix) = read_rider(c, rider, |r| {
             (r.is_goofy_stance as u32, r.is_riding_fakie as u32, r.metrix)
         });
@@ -248,8 +247,9 @@ fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32
         ssx3_game_ai::rider_main_state::call_rider_set_sub_state(c, rider, SUB_STATE_BAIL)?;
         ssx3_game_ai::rider_main_state::call_rider_set_sub_state(c, rider, SUB_STATE_5)?;
         let anim_id = read_rider(c, rider, |r| r.rider_anim);
-        c.f[12] = NEG_ONE;
-        gcall(c, ANIM_PLAY, [anim_id, BAIL_ANIM, PLAY_LAYER])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c, anim_id, BAIL_ANIM, PLAY_LAYER, NEG_ONE,
+        )?;
     }
 
     let iface = rider.wrapping_add(RIDER_IFACE);
@@ -260,8 +260,7 @@ fn launch_off_wall(c: &mut Cpu, rider: u32, hit: u32, bounce: FpuF32, vn: FpuF32
     let (prime, predictor) = read_rider(c, rider, |r| {
         (FpuF32::from_f32(r.terminal_velocity), r.air_predictor)
     });
-    c.f[12] = prime.0;
-    gcall(c, AIR_PREDICTOR_PRIME, [predictor, pos, vel])?;
+    ssx3_game_ai::airpredictor::call_air_predictor_prime(c, predictor, pos, vel, prime.0)?;
     Ok(())
 }
 
@@ -339,7 +338,7 @@ pub fn rider_bounce_off_wall(
         if state == MAIN_STATE_GROUND {
             ssx3_game_ai::rider_motion::call_deflect_along_wall(c, rider, hit)?;
         }
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+        ssx3_game_ai::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     } else {
         let hundred = FpuF32(SOFT_HUNDRED);
         let one = FpuF32::ONE;

@@ -52,8 +52,6 @@ type V4 = [VuF32; 4];
 const SET_LAUNCH_STATE: u32 = 0x0011_3618;
 /// `float AirPredictor_Step(ap, pos, vel, out_pos, out_vel)`.
 const AIR_PREDICTOR_STEP: u32 = 0x0011_39a0;
-/// `cWorldLine::cWorldLine(line, end, start, precision, f12 = width)`.
-const WORLD_LINE_CTOR: u32 = 0x0032_e100;
 /// `float cBXNash_terrainIntersect1(nash, line, hit, 0)`.
 const TERRAIN_INTERSECT: u32 = 0x0033_6850;
 /// `float cBXNash_staticObjectIntersect1(nash, line, hit, 0)`.
@@ -451,8 +449,14 @@ fn simulate(c: &mut Cpu, ap: u32, buf: u32) -> R<()> {
     let ray = vscale(ray, vu(extension));
     wrq(c, start_p, vsub(prev_pos, ray));
     wrq(c, end_p, vadd(seg_end, ray));
-    c.f[12] = FpuF32::ONE.0;
-    gcall(c, WORLD_LINE_CTOR, [line, end_p, start_p, 1])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_segment_ctor(
+        c,
+        line,
+        end_p,
+        start_p,
+        1,
+        FpuF32::ONE.0,
+    )?;
 
     // The sweep: the terrain while simulating, the static objects otherwise.
     let state = read_air_predictor(c, ap, |x| x.sim_state);

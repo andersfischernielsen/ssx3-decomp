@@ -20,10 +20,8 @@
 //! in the 60 Hz boundary fixtures (native code charges no cycles), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
-const LOBBY_PARSE_HEX: u32 = 0x003e_fc68;
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::lobbyutil_2::{
     DecodedCodePt, utf8_decode_code_pt_value, utf8_get_seq_len, utf8_translate_code_pt,
@@ -302,12 +300,12 @@ fn hex_number(c: &mut Cpu, mut at: u32) -> (u32, u32) {
 /// character after a following `,` (or after `end` when the delimiter is not a comma). Returns 0
 /// when there is no colon.
 pub fn lobby_parse_hex_range(c: &mut Cpu, cursor: u32, start_out: u32, end_out: u32) -> R<u32> {
-    let first = gcall(c, LOBBY_PARSE_HEX, [cursor, start_out])?;
+    let first = call_lobby_parse_hex(c, cursor, start_out)?;
     if c.lb(first) as u8 != b':' {
         return Ok(0);
     }
     let next = first.wrapping_add(1);
-    let second = gcall(c, LOBBY_PARSE_HEX, [next, end_out])?;
+    let second = call_lobby_parse_hex(c, next, end_out)?;
     let after = c.lb(second) as u32;
     if after ^ (b',' as u32) == 0 {
         Ok(second.wrapping_add(1))

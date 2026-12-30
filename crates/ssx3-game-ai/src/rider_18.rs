@@ -46,12 +46,6 @@ const MATH_COS: u32 = 0x0031_c040;
 const MATH_SIN: u32 = 0x0031_bf60;
 /// `void WScriptMan_PostJumpEvent(WScriptMan*)`.
 const POST_JUMP_EVENT: u32 = 0x0030_9848;
-/// `void RiderMetrix_InterruptTrick(Metrix*, int stance_changed, int steered)`.
-const INTERRUPT_TRICK: u32 = 0x0011_9e38;
-/// `void Rider_AddBoost(Rider*, int mask)` (the amount in `f12`).
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-/// `int AI_GetFrameCounter()`.
-const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -430,14 +424,9 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
     let (stance_b, stance_a, metrix) =
         read_rider(c, r, |x| (x.is_goofy_stance, x.is_riding_fakie, x.metrix));
     let stance_changed = (stance_a ^ stance_b) != 0;
-    gcall(
-        c,
-        INTERRUPT_TRICK,
-        [metrix, stance_changed as u32, steered as u32],
-    )?;
+    crate::ridermetrix_4::call_interrupt_trick(c, metrix, stance_changed as u32, steered as u32)?;
     // `Rider_AddBoost` takes its amount from `f12`, which the old body fills from `f0`.
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [r, 1, steered as u32])?;
+    crate::computer_3::call_rider_add_boost(c, r, 1, c.f[0])?;
 
     // On a steep lip the backward part of the change is undone with speed.
     let margin = lit(c, LIT_MARGIN);
@@ -465,7 +454,7 @@ pub fn rider_launch_into_air(c: &mut Cpu, r: u32, push: FpuF32) -> R<()> {
         let sub =
             (read_rider(c, r, |x| x.ground_material) as u32).wrapping_sub(SUB_STATE_NO_DAMP_FIRST);
         if sub >= SUB_STATE_NO_DAMP_COUNT {
-            let now = gcall(c, AI_GET_FRAME_COUNTER, [r, 1, steered as u32])?;
+            let now = crate::rider_roster::call_frame_counter(c)?;
             let owner = read_rider(c, r, |x| x.rider_handler);
             let per_frame = lit(c, LIT_FRAME_STEP);
             let start = read_ground_motion(c, owner, |g| g.ai_tick_on_gain_focus) as u32;

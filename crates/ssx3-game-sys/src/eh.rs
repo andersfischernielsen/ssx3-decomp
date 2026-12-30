@@ -69,7 +69,6 @@ const TERMINATE_CPP: u32 = 0x0041_2800;
 const EH_CONTEXT_STATIC: u32 = 0x0041_04e0;
 const UNWINDING_CLEANUP: u32 = 0x0041_0c10;
 const FIND_HANDLER: u32 = 0x0041_0930;
-const GET_REG_ADDR: u32 = 0x0041_0a78;
 
 /// Where `cp_exception_info` ends up after its fall-through (the return address the old body
 /// left in `ra`: the entry of the second function).
@@ -373,7 +372,7 @@ pub fn get_reg_addr(c: &mut Cpu, reg: u32, area: u32) -> R<u32> {
         let off = rd(c, slots.wrapping_add(reg << 3));
         Ok(base.wrapping_add(off))
     } else {
-        gcall(c, ABORT, [1])
+        crate::crt::call_abort(c)
     }
 }
 
@@ -505,7 +504,7 @@ fn throw_scan(
             }
         }
         let col = c.lhu(udata.wrapping_add(FS_RETADDR_COL)) as u32;
-        let at = gcall(c, GET_REG_ADDR, [col, udata, prev])?;
+        let at = call_get_reg_addr_a(c, col, udata)?;
         pc = rd(c, at).wrapping_sub(1);
     }
 
@@ -543,7 +542,7 @@ fn throw_scan(
                     col = c.lhu(udata.wrapping_add(FS_RETADDR_COL)) as u32;
                 }
             }
-            let at = gcall(c, GET_REG_ADDR, [col, udata, prev])?;
+            let at = call_get_reg_addr_a(c, col, udata)?;
             pc = rd(c, at).wrapping_sub(1);
             prev = udata;
             if pc == handler_pc {
@@ -1208,7 +1207,6 @@ const START_CP_HANDLER: u32 = 0x0041_28a8;
 /// `__tf13bad_exception`: the type information of `bad_exception`.
 const BAD_EXCEPTION_TYPE: u32 = 0x0041_2e80;
 const TYPE_MATCH_RTTI: u32 = 0x0041_5260;
-const FIND_FDE: u32 = 0x0041_4148;
 const EXTRACT_CIE_INFO: u32 = 0x0041_4230;
 const EXECUTE_CFA_INSN: u32 = 0x0041_4338;
 
@@ -1270,7 +1268,7 @@ pub fn unwinding_cleanup() {}
 pub fn new_eh_context(c: &mut Cpu) -> R<u32> {
     let p = crate::malloc::call_malloc(c, 0x18)?;
     if p == 0 {
-        gcall(c, TERMINATE, [p])?;
+        call_terminate_a(c)?;
     }
     ssx3_game_libc::mem::call_memset(c, p, 0, 0x18)?;
     wr(c, p.wrapping_add(4), p.wrapping_add(0x10));
@@ -1814,7 +1812,7 @@ pub fn frame_state_for(c: &mut Cpu, pc: u32, udata: u32) -> R<u32> {
 fn frame_state_scan(c: &mut Cpu, sp: u32, pc: u32, udata: u32) -> R<u32> {
     let info = sp;
     let state = sp + FSF_STATE;
-    let fde = gcall(c, FIND_FDE, [pc, udata])?;
+    let fde = call_find_fde_a(c, pc)?;
     if fde == 0 {
         return Ok(0);
     }

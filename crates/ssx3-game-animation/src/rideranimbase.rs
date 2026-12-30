@@ -29,9 +29,6 @@
 //! `lq`/`sq` (which ignore the low address bits): the typed copies use words, so unaligned
 //! structures behave differently (the game's objects are 16-byte aligned).
 
-const SEQ_LIST_CLEAR: u32 = 0x0031_4668;
-const SEQ_LIST_GET_AT: u32 = 0x0031_4760;
-const SEQ_LIST_COLLECT: u32 = 0x0031_4418;
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
@@ -51,10 +48,6 @@ type R<T> = Result<T, Unwound>;
 
 const SEQ_LIST_PUSH: u32 = 0x0031_4518;
 const SEQ_LIST_PUSH_LOOPING: u32 = 0x0031_4588;
-/// `AnimTable_GetAnimNameStub`.
-const ANIM_NAME_STUB: u32 = 0x0031_1860;
-/// `AnimController_PlayAnim(this, anim, 0)` with the blend in `f12`.
-const PLAY_ANIM: u32 = 0x0031_28e8;
 /// `AnimController_PlayAnimImpl(this, list, anim, clip, keep, user)` with the blend in `f12`.
 const PLAY_ANIM_IMPL: u32 = 0x0031_1f00;
 /// `AnimTable_GetEntry(anim)`: the table entry of an animation.
@@ -62,18 +55,6 @@ const TABLE_GET_ENTRY: u32 = 0x0031_15c8;
 /// `Flags64_Test(flags, bit)` / `Flags64_MoveToSecond(flags, bit)`.
 const FLAGS64_TEST: u32 = 0x0014_46a0;
 const FLAGS64_MOVE_TO_SECOND: u32 = 0x0014_4670;
-/// `AnimSequence_FireTriggersInRange(seq)` (`f12` low, `f13` high) / `_FireTriggersAtTime(seq)`
-/// (`f12`) / `_FireEndTriggers(seq)`.
-const SEQ_FIRE_RANGE: u32 = 0x0031_3868;
-const SEQ_FIRE_AT_TIME: u32 = 0x0031_3938;
-/// `AnimSequence_SetWeightFade(seq)` (`f12` weight, `f13` time) / `_FadeOut(seq)` (`f12`) /
-/// `_AddEventTrigger(seq, bit)` / `_RemoveEventTrigger(seq, bit)` /
-/// `_AddTrigger(seq, index, bank, events)` (`f12` time) / `_SetTrackAnim(seq, track, anim)` /
-/// `_SetTrackTime(seq, track)` (`f12`) / `_SetTrackWeight(seq, track)` (`f12`).
-const SEQ_SET_WEIGHT_FADE: u32 = 0x0031_3a10;
-const SEQ_FADE_OUT: u32 = 0x0031_3a20;
-const SEQ_ADD_TRIGGER: u32 = 0x0031_3a70;
-const SEQ_SET_TRACK_TIME: u32 = 0x0031_3cf0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -314,11 +295,7 @@ pub fn anim_controller_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// layer's sequence list and mark the layer's slot (`this + 4 * layer`) as empty.
 pub fn anim_controller_clear_layer(c: &mut Cpu, this: u32, layer: u32) -> R<()> {
     let lists = sequencers(c, this);
-    gcall(
-        c,
-        SEQ_LIST_CLEAR,
-        [lists.wrapping_add(layer.wrapping_mul(AC_LIST_SIZE))],
-    )?;
+    crate::animsequencer::call_list_clear(c, lists.wrapping_add(layer.wrapping_mul(AC_LIST_SIZE)))?;
     set_current_anim(c, this, layer, EMPTY_LAYER);
     Ok(())
 }
@@ -369,11 +346,8 @@ pub fn anim_controller_get_current_anim_trigger_time(
 /// layer's first sequence's `elapsed (+8) / length (+0x10)`.
 pub fn anim_controller_get_layer_progress(c: &mut Cpu, this: u32, layer: u32) -> R<FpuF32> {
     let lists = sequencers(c, this);
-    let seq = gcall(
-        c,
-        SEQ_LIST_GET_AT,
-        [lists.wrapping_add(layer.wrapping_mul(AC_LIST_SIZE)), 0],
-    )?;
+    let seq =
+        crate::skeleton::call_get_at(c, lists.wrapping_add(layer.wrapping_mul(AC_LIST_SIZE)), 0)?;
     let (length, elapsed) = read_sequence(c, seq, |s| {
         let t = &s.sub_anims[0];
         (FpuF32::from_f32(t.total_time), FpuF32::from_f32(t.time))
@@ -389,7 +363,7 @@ pub fn anim_controller_dispatch_end_events(c: &mut Cpu, this: u32) -> R<()> {
     for layer in 0..AC_LAYERS {
         let offset = layer << 3;
         let lists = sequencers(c, this);
-        let mut node = gcall(c, SEQ_LIST_GET_AT, [lists.wrapping_add(offset), 0])?;
+        let mut node = crate::skeleton::call_get_at(c, lists.wrapping_add(offset), 0)?;
         while node != 0 {
             let flags = node.wrapping_add(SEQ_ACTIVE);
             let flag = c.peek_at(&[flags], |c| gcall(c, FLAGS64_TEST, [flags, FLAG_BIT]))?;
@@ -509,9 +483,9 @@ pub fn anim_controller_transform_roots(c: &mut Cpu, this: u32, xf: u32) -> R<()>
                 break;
             }
             let lists = sequencers(c, this);
-            let src = gcall(c, SEQ_LIST_GET_AT, [lists.wrapping_add(offset), i])?;
+            let src = crate::skeleton::call_get_at(c, lists.wrapping_add(offset), i)?;
             let lists = sequencers(c, this);
-            let dst = gcall(c, SEQ_LIST_GET_AT, [lists.wrapping_add(offset), i])?;
+            let dst = crate::skeleton::call_get_at(c, lists.wrapping_add(offset), i)?;
             transform_root(c, xf, src, dst);
             i = i.wrapping_add(1);
         }
@@ -534,8 +508,7 @@ pub fn rider_anim_clear_flags_and_play_anim(
         FLAGS64_MOVE_TO_SECOND,
         [rider.wrapping_add(RIDER_FLAGS), FLAG_BIT],
     )?;
-    c.f[12] = 0xbf80_0000;
-    gcall(c, PLAY_ANIM, [this, anim, 0])
+    crate::anim_play::call_anim_controller_play_anim(c, this, anim, 0, 0xbf80_0000)
 }
 
 /// `void* AnimController_SampleAnimPose(void* out, AnimController* this, int anim, int key,
@@ -565,10 +538,9 @@ pub fn anim_controller_sample_anim_pose(
         set_t(c, 0, 1);
         set_t(c, 1, 0);
         gcall(c, PLAY_ANIM_IMPL, [this, list, anim, key])?;
-        let seq = gcall(c, SEQ_LIST_GET_AT, [list, 0])?;
-        c.f[12] = time.0;
-        gcall(c, SEQ_SET_TRACK_TIME, [seq, 0])?;
-        gcall(c, SEQ_LIST_COLLECT, [list, buf, 0x40])?;
+        let seq = crate::skeleton::call_get_at(c, list, 0)?;
+        crate::anim_play::call_anim_sequence_set_track_time(c, seq, 0, time.0)?;
+        crate::animsequencer::call_list_collect_tracks(c, list, buf)?;
         crate::animsequencer::call_list_clear(c, list)?;
         // The scratch list dies with the frame.
         c.release_object(list);
@@ -597,17 +569,14 @@ pub fn anim_controller_replace_sequence(
         )
     });
     crate::skeleton::call_remove(c, list, node)?;
-    c.f[12] = 0xbf80_0000;
-    gcall(c, PLAY_ANIM, [this, anim, 0])?;
-    let seq = gcall(c, SEQ_LIST_GET_AT, [list, 0])?;
+    crate::anim_play::call_anim_controller_play_anim(c, this, anim, 0, 0xbf80_0000)?;
+    let seq = crate::skeleton::call_get_at(c, list, 0)?;
     with_sequence(c, seq, |s| {
         s.current_weight = weight.to_f32();
         s.target_weight = weight.to_f32();
     });
     if !target.eq_s(FpuF32::ZERO) {
-        c.f[12] = fade_weight.0;
-        c.f[13] = target.0;
-        gcall(c, SEQ_SET_WEIGHT_FADE, [seq])?;
+        crate::track_blend::call_set_weight_fade(c, seq, fade_weight.0, target.0)?;
     }
     Ok(anim)
 }
@@ -647,10 +616,9 @@ fn play_blend_out(c: &mut Cpu, list: u32, anim: u32, seq: u32, keep: u32, blend:
     let mut i: i32 = 1;
     if i < list_count(c, list) {
         loop {
-            let other = gcall(c, SEQ_LIST_GET_AT, [list, i as u32])?;
+            let other = crate::skeleton::call_get_at(c, list, i as u32)?;
             crate::animsequencer::call_remove_event_trigger(c, other, FLAG_BIT)?;
-            c.f[12] = blend.0;
-            gcall(c, SEQ_FADE_OUT, [other])?;
+            crate::track_blend::call_fade_out(c, other, blend.0)?;
             let entry = gcall(c, TABLE_GET_ENTRY, [anim])?;
             let ty = rd32(c, entry.wrapping_add(ENTRY_TYPE));
             // The same first-track id, or a type other than 0, 2 and 1.
@@ -672,9 +640,7 @@ fn play_blend_out(c: &mut Cpu, list: u32, anim: u32, seq: u32, keep: u32, blend:
             s.target_weight = 0.0;
             s.current_weight = 0.0;
         });
-        c.f[12] = FpuF32::ONE.0;
-        c.f[13] = blend.0;
-        gcall(c, SEQ_SET_WEIGHT_FADE, [seq])?;
+        crate::track_blend::call_set_weight_fade(c, seq, FpuF32::ONE.0, blend.0)?;
         return Ok(());
     }
     // Inherit the match's active tracks (anim, time, weight).
@@ -698,8 +664,12 @@ fn play_blend_out(c: &mut Cpu, list: u32, anim: u32, seq: u32, keep: u32, blend:
     });
     let weight = read_sequence(c, matched, |s| FpuF32::from_f32(s.current_weight));
     if weight.lt(FpuF32::ONE) {
-        c.f[13] = (blend * (FpuF32::ONE - weight)).0;
-        gcall(c, SEQ_SET_WEIGHT_FADE, [seq])?;
+        crate::track_blend::call_set_weight_fade(
+            c,
+            seq,
+            c.f[12],
+            (blend * (FpuF32::ONE - weight)).0,
+        )?;
     }
     crate::skeleton::call_remove(c, list, matched)?;
     Ok(())
@@ -786,8 +756,12 @@ pub fn anim_controller_play_anim_impl(
             let first = rd16(c, header.wrapping_add(CLIP_FIRST_EVENT));
             let at = first.wrapping_add(i).wrapping_shl(2).wrapping_add(keys);
             let frame = rd16(c, at);
-            c.f[12] = (FpuF32::from_i32(frame as i32) * scale).0;
-            gcall(c, SEQ_ADD_TRIGGER, [seq, i, bank, keys])?;
+            crate::animsequencer::call_add_trigger(
+                c,
+                seq,
+                i,
+                (FpuF32::from_i32(frame as i32) * scale).0,
+            )?;
             i = i.wrapping_add(1);
             if (i as i32) >= events as i32 {
                 break;
@@ -806,7 +780,7 @@ pub fn anim_controller_play_anim_impl(
                 s.current_weight = 0.0;
                 s.target_weight = 0.0;
             });
-            gcall(c, SEQ_SET_WEIGHT_FADE, [seq])?;
+            crate::track_blend::call_set_weight_fade(c, seq, c.f[12], c.f[13])?;
         }
     } else if !blend.eq_s(FpuF32::ZERO) {
         play_blend_out(c, list, anim, seq, keep, blend)?;
@@ -930,9 +904,7 @@ pub fn anim_sequence_advance_track(c: &mut Cpu, seq: u32, track: u32, dt: FpuF32
     const ZERO: FpuF32 = FpuF32::ZERO;
     /// `AnimSequence_FireTriggersInRange(seq, lo, hi)`.
     fn fire_range(c: &mut Cpu, seq: u32, lo: FpuF32, hi: FpuF32) -> R<()> {
-        c.f[12] = lo.0;
-        c.f[13] = hi.0;
-        gcall(c, SEQ_FIRE_RANGE, [seq])?;
+        call_anim_sequence_fire_triggers_in_range(c, seq, lo.0, hi.0)?;
         Ok(())
     }
     let first = track == 0;
@@ -966,8 +938,7 @@ pub fn anim_sequence_advance_track(c: &mut Cpu, seq: u32, track: u32, dt: FpuF32
             dirty
         });
         if dirty != 0 {
-            c.f[12] = old_time.0;
-            gcall(c, SEQ_FIRE_AT_TIME, [seq])?;
+            call_anim_sequence_fire_triggers_at_time(c, seq, old_time.0)?;
             with_sequence(c, seq, |s| s.check_triggers_at_current_frame = 0);
         }
     }
@@ -1530,8 +1501,8 @@ pub fn anim_table_get_anim_name_stub() -> u32 {
 
 /// `const char* AnimTable_GetAnimName(void* this, int anim)` (0x311a30): forwards the animation
 /// index to the name stub (`a0 = anim`; the stub ignores it).
-pub fn animtable_get_anim_name(c: &mut Cpu, anim: u32) -> R<u32> {
-    gcall(c, ANIM_NAME_STUB, [anim])
+pub fn animtable_get_anim_name(c: &mut Cpu, _anim: u32) -> R<u32> {
+    call_anim_table_get_anim_name_stub(c)
 }
 
 /// `void AnimController_SetSequencesUserData(AnimController* this, void* data)` (0x311d88): sets
@@ -1545,7 +1516,7 @@ pub fn animcontroller_set_sequences_user_data(c: &mut Cpu, this: u32, data: u32)
         let mut i: i32 = 0;
         while i < count {
             let lists = sequencers(c, this);
-            let seq = gcall(c, SEQ_LIST_GET_AT, [lists.wrapping_add(off), i as u32])?;
+            let seq = crate::skeleton::call_get_at(c, lists.wrapping_add(off), i as u32)?;
             i += 1;
             with_sequence(c, seq, |s| s.is_flipped = data as i32);
             let lists = sequencers(c, this);

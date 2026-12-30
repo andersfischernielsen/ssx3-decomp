@@ -27,7 +27,6 @@
 //! them, the FPU condition bit and the FPU leftovers. The gate enter's sine/cosine pair is lent
 //! guest memory (`scratch::lend`), because `Math_SinCos` writes through its two pointers.
 
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -50,7 +49,6 @@ type V4 = [VuF32; 4];
 const ANIM_LAYER_ID: u32 = 0x0031_2aa0;
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
 const ANIM_LAYER_FINISHED: u32 = 0x0031_2ae8;
-const ANIM_SEQ_SET_TRACK_TIME: u32 = 0x0031_3cf0;
 /// `Math_SinCos(&sin, &cos, angle)` (angle in `f12`) and `Math_Atan(x)` (`f12`, answers `f0`).
 const MATH_SIN_COS: u32 = 0x0031_be50;
 const MATH_ATAN: u32 = 0x0031_c228;
@@ -236,10 +234,10 @@ pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let anim = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = MINUS_ONE;
     if mode == 2 {
-        gcall(c, ANIM_PLAY_ANIM, [anim, 1, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, 1, 0, c.f[12])?;
         with_gate_control(c, this, |g| g.cur_thrust_max = 0.0);
     } else {
-        gcall(c, ANIM_PLAY_ANIM, [anim, 0, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, 0, 0, c.f[12])?;
         with_gate_control(c, this, |g| {
             g.gate_state = 0;
             g.cur_thrust_max = 0.0;
@@ -437,8 +435,12 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
                     let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(
                         c, anim, LAYER,
                     )?;
-                    c.f[12] = (speed * progress).0;
-                    gcall(c, ANIM_SEQ_SET_TRACK_TIME, [seq, 0])?;
+                    ssx3_game_animation::anim_play::call_anim_sequence_set_track_time(
+                        c,
+                        seq,
+                        0,
+                        (speed * progress).0,
+                    )?;
                     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
                     lent_call(c, this, AUDIO_START_WIPEOUT_LOOP2, [audio, this])?;
                 }
@@ -652,8 +654,13 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
             let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])?;
             if entry != ENTRY_AIR_A {
                 let anim = read_rider(c, rider, |r| r.rider_anim);
-                c.f[12] = MINUS_ONE;
-                gcall(c, ANIM_PLAY_ANIM, [anim, ID_AIR_IDLE as u32, 0])?;
+                ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+                    c,
+                    anim,
+                    ID_AIR_IDLE as u32,
+                    0,
+                    MINUS_ONE,
+                )?;
             }
         }
         crate::rider_main_state::call_rider_set_sub_state(c, rider, 5)?;
@@ -675,8 +682,7 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
         return Ok(());
     }
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    c.f[12] = MINUS_ONE;
-    gcall(c, ANIM_PLAY_ANIM, [anim, wanted, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, wanted, 0, MINUS_ONE)?;
     Ok(())
 }
 

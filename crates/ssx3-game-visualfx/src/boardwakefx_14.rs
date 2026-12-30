@@ -50,7 +50,6 @@ const SCRIPT_OBJ_DTOR: u32 = 0x0028_3228;
 const BOARD_WAKE_RESET_HEAD: u32 = 0x002d_e368;
 const BOARD_WAKE_RESET: u32 = 0x002d_cf28;
 const RIDER_CTOR: u32 = 0x0011_b698;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
@@ -373,10 +372,12 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
             c.bus.write16(base.wrapping_add(0x58), patch2 as u16);
         }
 
-        let first = gcall(
+        let first = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [BWFX_STRIP_POOL_SIZE, BWFX_STRIPS_NAME],
+            BWFX_STRIP_POOL_SIZE,
+            BWFX_STRIPS_NAME,
+            0,
+            0,
         )?;
         // The wake lines are typed state from their allocation on (nothing wrote them yet).
         c.object::<WakeLines>(first);

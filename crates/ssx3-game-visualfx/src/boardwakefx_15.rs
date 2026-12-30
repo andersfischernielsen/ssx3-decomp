@@ -47,7 +47,6 @@ const PLAYER_PULSE_FX_RESET: u32 = 0x002e_3930;
 const SPEED_BOOST_FX_RESET: u32 = 0x002e_6640;
 const TRANSITION_MAN_STOP: u32 = 0x002e_4578;
 const GAME_PROCESS_CTOR: u32 = 0x0035_4648;
-const MEM_REPORT_STATS_LOCKED: u32 = 0x0031_9cc8;
 const SNOW_BOX_CTOR: u32 = 0x002e_4d88;
 
 // --- Rider-wrapper layouts and static vtable tables. -------------------------------------------
@@ -382,7 +381,7 @@ pub fn snow_fall_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     let _ = call_full(c, GAME_PROCESS_CTOR, [this_full, a1_full, 0, 0, 0, 0, 0, 0])?;
     c.bus
         .write32(this.wrapping_add(SNOW_FALL_VTABLE_OFF), SNOW_FALL_VTABLE);
-    let _ = gcall(c, MEM_REPORT_STATS_LOCKED, [0xffff_ffff])?;
+    let _ = ssx3_game_bx::memblockman::call_mem_report_stats_locked(c)?;
 
     {
         let fall = c.object::<SnowFall>(this);

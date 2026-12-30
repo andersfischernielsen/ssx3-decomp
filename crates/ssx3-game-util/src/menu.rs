@@ -33,17 +33,6 @@
 //! arrays are 16-byte aligned). `MenuSysItem_HandleInput` maps the key codes as the generated
 //! body does (the old Rust sent every code below zero to 4).
 
-/// `cMenuSys::getKey` (`MenuSys_GetInputCode`).
-const SYS_GET_INPUT_CODE: u32 = 0x002c_c248;
-/// `cMenu::preRender` / `postRender` / `drawTexturedScreenQuad`, the two arrows, `checkFocus`.
-const PAGE_BEGIN_DRAW: u32 = 0x002c_b180;
-const PAGE_END_DRAW: u32 = 0x002c_b2f8;
-/// `cMenuItem::cMenuItem(this, id)`.
-const ITEM_CTOR: u32 = 0x002c_a258;
-/// `MenuSys_FormatFloat(string, f12)`: builds the float's text in a string object.
-const FORMAT_FLOAT: u32 = 0x002c_dfd8;
-/// `operator delete`.
-const DELETE: u32 = 0x0031_7e50;
 use crate::abi::{arg, c_lt_s, div, farg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -164,7 +153,7 @@ fn deleting_dtor(c: &mut Cpu, this: u32, flags: u32, off: u32, vtable: u32) -> R
     let flag = flags & 1;
     wr32(c, this + off, vtable);
     if flag != 0 {
-        return gcall(c, DELETE, [this, flag]);
+        return ssx3_game_mem::delete::call_builtin_delete_a(c, this);
     }
     Ok(vtable)
 }
@@ -225,7 +214,7 @@ pub fn menu_sys_item_is_disabled(c: &mut Cpu, item: u32) -> u32 {
 pub fn menu_sys_item_get_input_code(c: &mut Cpu, item: u32) -> R<u32> {
     let page = rd32(c, item + IT_OWNER);
     let sys = rd32(c, page + PG_SYS);
-    gcall(c, SYS_GET_INPUT_CODE, [sys])
+    call_sys_get_input_code(c, sys)
 }
 
 // --- The page. ---------------------------------------------------------------------------------
@@ -688,7 +677,7 @@ pub fn menu_sys_page_on_deactivate(c: &mut Cpu, page: u32) -> R<()> {
 pub fn menu_sys_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let flag = flags & 1;
     if flag != 0 {
-        gcall(c, DELETE, [this, flag])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -1024,7 +1013,7 @@ pub fn menu_sys_action_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `MenuSysActionItem_ctor_3` (0x2ccf98): the base item (`a1`..`a3` go on to it), the text
 /// (`+0x14`) and the command argument (`+0x1c`), the action vtable. Returns `this`.
 pub fn menu_sys_action_item_ctor_3(c: &mut Cpu, this: u32, a1: u32, text: u32, arg: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, text, arg])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, text);
     wr32(c, this + IT_F1C, arg);
     wr32(c, this + IT_VTABLE, ACTION_VTABLE);
@@ -1149,7 +1138,7 @@ pub fn menu_sys_int_item_ctor_3(
     t0: u32,
     t1: u32,
 ) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, t1);
     wr32(c, this + IT_F18, a2);
     wr32(c, this + IT_F1C, a3);
@@ -1201,7 +1190,7 @@ pub fn menu_sys_float_item_ctor_2(
 ) -> R<u32> {
     c.f[12] = lo;
     c.f[13] = hi;
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, a3);
     wr32(c, this + IT_F18, a2);
     wr32(c, this + IT_F1C, lo);
@@ -1704,8 +1693,7 @@ pub fn menu_sys_float_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<()> {
         let scale = rdf(c, item + IT_F24);
         let value = rdf(c, cell);
         let bias = rdf(c, item + IT_F28);
-        c.f[12] = ((value * scale) + bias).0;
-        gcall(c, FORMAT_FLOAT, [buf])?;
+        crate::menu_8::call_format_float(c, buf, ((value * scale) + bias).0)?;
         let text_ptr = rd32(c, buf);
         let text = rd32(c, item + IT_F14);
         gcall5(c, ITEM_DRAW_ROW, [item, ctx, text, 0], text_ptr)?;
@@ -1740,7 +1728,7 @@ pub fn menu_sys_float_range_item_draw(c: &mut Cpu, item: u32, ctx: u32) -> R<u32
 /// to it), the field `+0x14` (`a1`), `+0x28` = 0, the vtable, the name (15 characters) copied to
 /// `+0x18` and terminated at `+0x27`. Returns `this`.
 pub fn menu_sys_text_edit_item_ctor(c: &mut Cpu, this: u32, a1: u32, name: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff, name])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, a1);
     wr32(c, this + IT_F28, 0);
     wr32(c, this + IT_VTABLE, TEXT_EDIT_VTABLE);
@@ -1752,7 +1740,7 @@ pub fn menu_sys_text_edit_item_ctor(c: &mut Cpu, this: u32, a1: u32, name: u32) 
 /// `MenuSysColorChannelItem_ctor(this, a1, a2)` (0x2ced20): the base item with id -1 (`a2` goes on
 /// to it), the fields `+0x14` (`a1`), `+0x18` (`a2`), the vtable. Returns `this`.
 pub fn menu_sys_color_channel_item_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff, a2])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, a1);
     wr32(c, this + IT_F18, a2);
     wr32(c, this + IT_VTABLE, COLOR_CHANNEL_VTABLE);
@@ -1762,7 +1750,7 @@ pub fn menu_sys_color_channel_item_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32
 /// `MenuSysColorSwatchItem_ctor(this, a1, a2)` (0x2cff28): as the channel item with the two
 /// fields swapped (`+0x14` = `a2`, `+0x18` = `a1`). Returns `this`.
 pub fn menu_sys_color_swatch_item_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, 0xffff_ffff, a2])?;
+    call_item_ctor(c, this, 0xffff_ffff)?;
     wr32(c, this + IT_F14, a2);
     wr32(c, this + IT_F18, a1);
     wr32(c, this + IT_VTABLE, COLOR_SWATCH_VTABLE);
@@ -2736,7 +2724,7 @@ pub fn menu_sys_page_draw(c: &mut Cpu, page: u32) -> R<()> {
             }
             ypos = FpuF32(ROOM_BOTTOM);
         }
-        gcall(c, PAGE_BEGIN_DRAW, [page])?;
+        call_page_begin_draw(c)?;
         let mut s3 = rd_i32(c, page + PG_UNK8);
         if s3 < rd_i32(c, page + PG_COUNT) {
             loop {
@@ -2789,7 +2777,7 @@ pub fn menu_sys_page_draw(c: &mut Cpu, page: u32) -> R<()> {
             wr32(c, buf + 0xc, 0x4170_0000);
             call_page_draw_scroll_arrow_up(c, page, buf)?;
         }
-        gcall(c, PAGE_END_DRAW, [page])?;
+        call_page_end_draw(c)?;
         Ok(())
     })
 }
@@ -3098,7 +3086,7 @@ pub fn menu_sys_bool_item_ctor(
     on: u32,
     off: u32,
 ) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, a3);
     wr32(c, this + IT_F18, on);
     wr32(c, this + IT_F1C, off);
@@ -3282,7 +3270,7 @@ pub fn menu_sys_enum_item_ctor_3(
     t0: u32,
     t1: u32,
 ) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, a3);
     wr32(c, this + IT_F20, a2);
     wr32(c, this + IT_F18, t0);
@@ -3454,7 +3442,7 @@ pub fn menu_sys_callback_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// `MenuSysCallbackItem_ctor_2` (0x2cd168): the base item (`a1`..`a3` go on to it), the text
 /// (`+0x14` = `a2`), the function (`+0x18` = `a3`), the callback vtable. Returns `this`.
 pub fn menu_sys_callback_item_ctor_2(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, a2);
     wr32(c, this + IT_F18, a3);
     wr32(c, this + IT_VTABLE, CALLBACK_ITEM_VT);
@@ -3548,7 +3536,7 @@ pub fn menu_sys_int8_item_ctor_3(
     t0: u32,
     t1: u32,
 ) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, t1);
     wr32(c, this + IT_F18, a2);
     c.sb(this + IT_F1C, (a3 & 0xff) as u64);

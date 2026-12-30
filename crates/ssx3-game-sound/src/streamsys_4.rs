@@ -45,8 +45,6 @@ type R<T> = Result<T, Unwound>;
 
 const STREAM_BUFFER_PAUSE: u32 = 0x002a_a2b0;
 const STREAM_BUFFER_RESUME: u32 = 0x002a_a2e8;
-const STREAM_BUFFER_CLEAR_PREBUFFER_HANDLE: u32 = 0x002a_a240;
-const MUSIC_PLAYER_DTOR: u32 = 0x002b_3398;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -262,7 +260,7 @@ pub fn stream_array_clear_prebuffer_handle(
     let slot = stream_slot(c, array, index);
     let stream = rd32(c, slot);
     if stream != 0 {
-        gcall(c, STREAM_BUFFER_CLEAR_PREBUFFER_HANDLE, [stream, handle])?;
+        crate::streamsys_3::call_stream_buffer_clear_prebuffer_handle(c, handle)?;
     }
     Ok(())
 }
@@ -461,11 +459,7 @@ pub fn ssx_audio_system_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             );
         }
         crate::bankmonitor_14::call_speech_system_dtor(c, this.wrapping_add(AUDIO_SPEECH), 0)?;
-        gcall(
-            c,
-            MUSIC_PLAYER_DTOR,
-            [this.wrapping_add(AUDIO_STREAM_ARRAY), 0],
-        )?;
+        crate::bankmonitor_15::call_music_player_dtor(c, this.wrapping_add(AUDIO_STREAM_ARRAY), 0)?;
         crate::soundsys_35::call_crowd_audio_dtor(c, this, 0)?;
         if flags & 2 != 0 {
             let x = rd32(c, this.wrapping_add(AUDIO_STREAM_ARRAY));

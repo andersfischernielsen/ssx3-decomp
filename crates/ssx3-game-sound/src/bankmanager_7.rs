@@ -24,10 +24,7 @@
 //! registers the old bodies leave behind, and stale argument registers a callee has already
 //! clobbered or ignores. Kernel services: none.
 
-const SSX_AUDIO_SYSTEM_SET_MUSIC_STATE: u32 = 0x0028_def0;
-const SND_LOCK: u32 = 0x003b_58a0;
 use crate::abi;
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::soundsys_10::bm;
 use ssx3_ee_rt::Cpu;
@@ -129,11 +126,7 @@ pub fn ssx_audio_restart_race_music(c: &mut Cpu, self_: u32) -> R<()> {
     {
         return Ok(());
     }
-    gcall(
-        c,
-        SSX_AUDIO_SYSTEM_SET_MUSIC_STATE,
-        [self_, MUSIC_STATE_RACE],
-    )?;
+    crate::bankmanager::call_ssx_audio_system_set_music_state(c, self_, MUSIC_STATE_RACE)?;
     with_audio(c, self_, |a| a.stop_speech_on_resume = 1);
     ssx3_game_fe::menu_audio_control_support::call_stop_song_adapter(c, player)?;
     crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, self_)?;
@@ -161,7 +154,7 @@ pub fn ssx_audio_restart_race_music(c: &mut Cpu, self_: u32) -> R<()> {
 /// `SND_Lock`/`SND_Unlock`; when bank entry `idx` has state 1, ask its handle through
 /// `SndBankMan_GetBankHandle` and return whether `SND_BankIsInUse(handle)` is 1.
 pub fn snd_bank_man_is_bank_in_use(c: &mut Cpu, self_: u32, idx: u32) -> R<u32> {
-    gcall(c, SND_LOCK, [self_, idx])?;
+    ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
     let table = bm(c, self_, |a| a.bank_manager_bank);
     let entry = table.wrapping_add(idx.wrapping_mul(BANK_STRIDE));
     let mut in_use = 0u32;

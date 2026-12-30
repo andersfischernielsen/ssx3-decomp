@@ -28,8 +28,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `UIList_First(list)`: the first node, or null for an empty list.
 const LIST_FIRST: u32 = 0x0039_7840;
-/// `UIList_Reset(list)`.
-const LIST_RESET: u32 = 0x0039_7930;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -120,7 +118,7 @@ pub fn ctor(c: &mut Cpu, this: u32) -> R<u32> {
     wr32(c, this + L_TAIL, sentinel);
     wr32(c, this + L_VT_B, LIST_VTABLE_A);
     wr32(c, this + L_SENTINEL_LINK, sentinel);
-    gcall(c, LIST_RESET, [this, sentinel])?;
+    call_reset(c, this)?;
     Ok(this)
 }
 

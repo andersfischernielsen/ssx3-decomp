@@ -5,7 +5,7 @@
 //! register-level code stay `gcall` by address so the call log and arguments match. The platform
 //! track and request statuses also have value forms for typed callers.
 
-const SPEECH_BANK_LOAD: u32 = 0x002a_f960;
+#[cfg(test)]
 const SONG_INSTANCE_GET_STREAM_HANDLE: u32 = 0x002b_2488;
 use crate::abi;
 use crate::bankmonitor_15::song_stream_status;
@@ -367,8 +367,8 @@ pub fn speech_bank_has_id(c: &mut Cpu, this: u32, id: u64) -> u32 {
 }
 
 /// `SpeechInstance::AddBank(self, a, b, c)` (0x002b0348).
-pub fn speech_instance_add_bank(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    let bank = gcall(c, SPEECH_BANK_LOAD, [a1, a2, a3, a3])?;
+pub fn speech_instance_add_bank(c: &mut Cpu, this: u32, a1: u32, _a2: u32, a3: u32) -> R<u32> {
+    let bank = crate::bankmonitor_7::call_speech_bank_load(c, a1, a3)?;
     let base = this.wrapping_add(SPEECH_INSTANCE_BANK_ARRAY);
     let count = Addr(this.wrapping_add(SPEECH_INSTANCE_BANKS)).read_u32(c);
     let addr = base.wrapping_add(count.wrapping_shl(2));
@@ -561,7 +561,7 @@ pub fn song_instance_path_cmd_a(c: &mut Cpu, value: u32) -> R<u32> {
 /// `void SongInstance::FadeOut(self, seconds)` (0x002b2418).
 pub fn song_instance_fade_out(c: &mut Cpu, this: u32, seconds: FpuF32) -> R<u32> {
     ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
-    let handle = gcall(c, SONG_INSTANCE_GET_STREAM_HANDLE, [this])?;
+    let handle = ssx3_game_fe::audio_update_support::call_stream_handle_adapter(c)?;
     if (handle as i32) >= 0 {
         let ms = (seconds * FpuF32(0x447a_0000)).to_i32();
         ssx3_game_sys::sndstrm::call_adapt_fade_volume(c, handle, ms as u32, 0)?;

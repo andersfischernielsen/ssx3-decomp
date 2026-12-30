@@ -522,8 +522,6 @@ pub fn irradiance_ref_resolve(c: &mut Cpu, r_full: u64) -> R<u64> {
 
 const SECTION_GET_EVENT_WORLD_SECTION: u32 = 0x0022_e098;
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
-const BLEND_VIEW_COLOURS: u32 = 0x002e_d1d0;
-const LERP_VIEW_COLOURS: u32 = 0x002e_d338;
 const COMPUTE_COLOUR_FACTOR: u32 = 0x002e_df00;
 const GET_LIGHTING28: u32 = 0x002e_eff0;
 
@@ -660,8 +658,7 @@ fn lerp_colours(c: &mut Cpu, rider: u32, record: u32) -> R<()> {
     }
     lend(c, 0x20, |c, buf| -> R<()> {
         store_pair(c, buf, &pair);
-        c.f[12] = factor.0;
-        gcall(c, LERP_VIEW_COLOURS, [record, buf, buf.wrapping_add(0x10)])?;
+        call_world_painter_lerp_view_colours(c, record, buf, buf.wrapping_add(0x10), factor.0)?;
         Ok(())
     })
 }
@@ -683,7 +680,7 @@ fn surface_colours(c: &mut Cpu, rider: u32, tile: u32, record: u32) -> R<()> {
             for (i, w) in [0, one, one, one].into_iter().enumerate() {
                 c.sw(buf.wrapping_add(4 * i as u32), u64::from(w));
             }
-            gcall(c, BLEND_VIEW_COLOURS, [record, buf, BLEND_COLOURS, 0])?;
+            crate::view_colours::call_blend_view_colours(c, record, buf, BLEND_COLOURS, 0)?;
             Ok(())
         });
     }
@@ -701,10 +698,12 @@ fn surface_colours(c: &mut Cpu, rider: u32, tile: u32, record: u32) -> R<()> {
             pair[4..].copy_from_slice(&colour_words(colours.ratio));
             store_pair(c, buf, &pair);
         }
-        gcall(
+        crate::view_colours::call_blend_view_colours(
             c,
-            BLEND_VIEW_COLOURS,
-            [record, buf, buf.wrapping_add(0x10), pending],
+            record,
+            buf,
+            buf.wrapping_add(0x10),
+            pending,
         )?;
         Ok(())
     })?;

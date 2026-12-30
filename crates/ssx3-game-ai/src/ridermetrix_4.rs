@@ -95,16 +95,9 @@ const F_2_5: u32 = 0x4020_0000;
 
 /// `RiderMetrix_ShowHUDNumber(m, type, value, extra)` with the scale in `f12`.
 const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
-/// `cHUDFX_ShowNumberDelayed(slot, type, value, extra)` with a delay in `f12`.
-const HUDFX_SHOW_NUMBER_DELAYED: u32 = 0x0011_71a8;
-/// `RiderMetrix_UpdatePeakA4(m)` with the seconds in `f12`.
-const UPDATE_PEAK_A4: u32 = 0x0011_7708;
 const FINISH_TRICK: u32 = 0x0011_a228;
-const GET_SCORE_TIER: u32 = 0x0011_9310;
 /// `RiderMetrix_BuildTrickDesc(m, buf, stance, alternate, style, flag)`: six register arguments.
 const BUILD_TRICK_DESC: u32 = 0x0011_a8c8;
-/// `Trick_LookupBonusTrick(m, desc)`.
-const LOOKUP_BONUS_TRICK: u32 = 0x0011_b1a8;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SSXAudioSystem_OnTrickLanded(audio, rider, ubers, total_ubers)`.
 const AUDIO_ON_TRICK_LANDED: u32 = 0x0029_b430;
@@ -113,9 +106,6 @@ const AUDIO_ON_BONUS_TRICK: u32 = 0x0029_b7e0;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, kind)`, and the trick table's
 /// `BEBAGTInt_GetTrickPoints(iface, id)`, `BEBAGTInt_GetTrickPoints2(iface, id)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_GET_TRICK_POINTS: u32 = 0x0015_0528;
-const BE_GET_TRICK_POINTS_2: u32 = 0x0015_0540;
 
 // --- Memory and float helpers. ------------------------------------------------------------------
 
@@ -263,7 +253,7 @@ pub fn finish_trick(
         if (c.g[V0][0] as i64) > 0 {
             let mut repeats: i64 = 0;
             if named {
-                gcall(c, LOOKUP_BONUS_TRICK, [m, buf])?;
+                crate::ridermetrix_5::call_lookup_bonus_trick(c, buf)?;
                 let bonus = c.g[V0][0] as i64;
                 if bonus > 0 {
                     let k = lit(c, LIT_MONSTER_POWER);
@@ -284,7 +274,7 @@ pub fn finish_trick(
             let divisor = (repeats as i32).wrapping_add(1);
             let pending = crate::ridermetrix::call_get_rounded_trick_points(c, m)? as i32;
             let points = crate::ridermetrix_5::call_get_trick_score(c, m)? as i32;
-            let grade = gcall(c, GET_SCORE_TIER, [m, pending as u32])?;
+            let grade = crate::rider_accessors::call_get_score_tier(c, pending as u32)?;
             let inverted = crate::ridermetrix_3::call_get_trick_bonus(c, m)?;
             let (chain_points, _) = sdiv(pending, divisor);
             call_add_combo_points(c, m, chain_points as u32)?;
@@ -379,8 +369,8 @@ pub fn finish_trick(
             });
 
             // Shown as points, or paid as cash in a career free ride.
-            let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-            gcall(c, BE_GET_INTERFACE, [be, 0])?;
+            let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+            ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
             if !career_free_ride(c) {
                 c.f[12] = F_2_5;
                 let kind = if repeats > 0 { 0x24 } else { 0x23 };
@@ -413,8 +403,7 @@ pub fn finish_trick(
         if !FpuF32::ZERO.lt(power) && !reset.lt(FpuF32::ZERO) {
             return Ok(delta);
         }
-        c.f[12] = F_1_5;
-        gcall(c, UPDATE_PEAK_A4, [m])?;
+        crate::ridermetrix::call_update_peak_a4(c, m, F_1_5)?;
         Ok(delta)
     })
 }
@@ -470,8 +459,8 @@ pub fn bank_combo(c: &mut Cpu, m: u32) -> R<()> {
                     t.longest_combo = x.num_combos;
                 }
             });
-            let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-            gcall(c, BE_GET_INTERFACE, [be, 0])?;
+            let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+            ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
             let career = career_free_ride(c);
             let points = read_metrix(c, m, |x| x.combo_points) as u32;
             if !career {
@@ -503,11 +492,11 @@ fn a_bank_combo(c: &mut Cpu) {
 /// becomes the grab power per tick (+0x3c); a negative hold timer (+0x40) is zeroed, an uber trick
 /// (`id >= 35`) sets the uber flag (+0x5c), and the combo clock stops (`ClearPeakA4`). 0.0.
 pub fn add_trick(c: &mut Cpu, m: u32, id: i32) -> R<FpuF32> {
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    let table = gcall(c, BE_GET_INTERFACE, [be, 6])?;
-    let points = gcall(c, BE_GET_TRICK_POINTS, [table, id as u32])? as i32;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let _table = ssx3_game_be::library::call_be_library_get_interface(c, 6)?;
+    let points = ssx3_game_be::beintbagt::call_beb_agt_int_get_trick_points(c, id as u32)? as i32;
     let scaled = FpuF32::from_i32(points) * lit(c, LIT_TRICK_POINTS);
-    let second = gcall(c, BE_GET_TRICK_POINTS_2, [table, id as u32])? as i32;
+    let second = ssx3_game_be::beintbagt::call_beb_agt_int_get_trick_points_2(c, id as u32)? as i32;
     let rate = FpuF32::from_i32(second) * lit(c, LIT_TRICK_RATE);
     with_metrix(c, m, |x| {
         let power = FpuF32::from_f32(x.cur_trick_power);
@@ -660,8 +649,7 @@ pub fn add_combo_points(c: &mut Cpu, m: u32, points: i32) -> R<()> {
             f.display_int as u32
         }
     });
-    c.f[12] = 0;
-    gcall(c, HUDFX_SHOW_NUMBER_DELAYED, [slot, 3, shown, n])?;
+    ssx3_game_visualfx::hud_messages::call_show_number_delayed(c, slot, 3, shown, n, 0)?;
     Ok(())
 }
 

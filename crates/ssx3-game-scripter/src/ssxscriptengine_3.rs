@@ -29,6 +29,7 @@
 //! test of the slot's async file after the count (nothing runs in between that could clear it).
 
 /// `ASYNCFILE_load(name, flags, mem_size)`: start a plain async load; the async file.
+#[cfg(test)]
 const ASYNC_FILE_LOAD: u32 = 0x003d_f690;
 /// `ASYNCFILE_loadat(name, mem, mem_size)`: start a load into a buffer; the async file.
 #[cfg(test)]
@@ -84,6 +85,7 @@ const SET_SCRIPT_SURFACE_MODE: u32 = 0x002e_f368;
 /// `ScriptBinding_ctor(self)` / `ScriptObj_ctor(self, slots)` / `ScriptObj_Deactivate(self)`.
 #[cfg(test)]
 const SCRIPT_BINDING_CTOR: u32 = 0x0028_2f60;
+#[cfg(test)]
 const SCRIPT_OBJ_CTOR: u32 = 0x0028_3200;
 #[cfg(test)]
 const SCRIPT_OBJ_DEACTIVATE: u32 = 0x0028_3440;
@@ -207,7 +209,10 @@ pub fn script_engine_load_bank_async(
             0,
         )
     } else {
-        (gcall(c, ASYNC_FILE_LOAD, [name, flags, mem_size])?, 1)
+        (
+            ssx3_game_fe::feasyncfile_3::call_async_file_load_a(c, name, flags)?,
+            1,
+        )
     };
     with_bank_slot(c, slot, |s| {
         s.async_handle = file;
@@ -432,11 +437,7 @@ pub fn script_engine_exit_script_mode(c: &mut Cpu, this: u32) -> R<()> {
 /// `+0x18`). Returns `self`. The object (the engine's `cScriptObjGS`) stays guest.
 pub fn script_dummy_obj_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     crate::bxscriptengine::call_binding_ctor(c, this)?;
-    gcall(
-        c,
-        SCRIPT_OBJ_CTOR,
-        [this.wrapping_add(DUMMY_OBJ), DUMMY_OBJ_SLOTS],
-    )?;
+    crate::bxscriptengine::call_script_obj_ctor(c, this.wrapping_add(DUMMY_OBJ), DUMMY_OBJ_SLOTS)?;
     wr32(c, this.wrapping_add(DUMMY_OBJ_VTABLE_AT), DUMMY_OBJ_VTABLE);
     wr32(c, this, DUMMY_VTABLE);
     Ok(this)

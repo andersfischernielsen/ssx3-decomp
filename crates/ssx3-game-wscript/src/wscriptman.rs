@@ -32,9 +32,12 @@
 const SAVE_PROCESS_LIST: u32 = 0x0030_bc80;
 const RIDER_ON_MISSION_COMPLETED: u32 = 0x0010_f2d8;
 /// `WScriptMan_EventQueueReset(queue)`.
+#[cfg(test)]
 const EVENT_QUEUE_RESET: u32 = 0x0030_c790;
 /// `WScriptMan_EventQueuePop(queue)` / `WScriptMan_EventQueuePeek(queue)`.
+#[cfg(test)]
 const EVENT_QUEUE_POP: u32 = 0x0030_c820;
+#[cfg(test)]
 const EVENT_QUEUE_PEEK: u32 = 0x0030_c870;
 /// `World_GetSectionScriptFunc(cache)`.
 #[cfg(test)]
@@ -149,10 +152,13 @@ const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `WScriptMission_ctor(mem, man, a, b, c)`.
 const WSCRIPT_MISSION_CTOR: u32 = 0x0030_7128;
 /// `WScriptProcessList_PushFront_2(list, node)` (the create path's entry of the push).
+#[cfg(test)]
 const PROCESS_LIST_PUSH_FRONT_2: u32 = 0x0030_b2c0;
 /// `WScriptProcessList_PushFront(list, node)`.
+#[cfg(test)]
 const PROCESS_LIST_PUSH_FRONT: u32 = 0x0030_b260;
 /// `WScriptProcessList_Remove(list, node)`.
+#[cfg(test)]
 const PROCESS_LIST_REMOVE: u32 = 0x0030_b2d0;
 /// `WScriptProcessList_Contains(list, node)`.
 #[cfg(test)]
@@ -161,6 +167,7 @@ const PROCESS_LIST_CONTAINS: u32 = 0x0030_b428;
 #[cfg(test)]
 const MAN_DEACTIVATE_PROCESS: u32 = 0x0030_9aa0;
 /// `World_GetObjectScriptFunc(cache, key, class)`: -1 when there is none.
+#[cfg(test)]
 const WORLD_GET_OBJECT_SCRIPT_FUNC: u32 = 0x003a_6b78;
 /// `WScriptMan_CallFunc(man, &func)`.
 #[cfg(test)]
@@ -347,10 +354,12 @@ pub fn wscript_man_create_mission(
     p3: u32,
     front: u32,
 ) -> R<u32> {
-    let mem = gcall(
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [MISSION_SIZE, MISSION_ALLOC_NAME, ALLOC_FLAGS, 0],
+        MISSION_SIZE,
+        MISSION_ALLOC_NAME,
+        ALLOC_FLAGS,
+        0,
     )?;
     // The constructor's fifth argument (`t0`).
     c.g[T0][0] = sx(p3);
@@ -360,11 +369,7 @@ pub fn wscript_man_create_mission(
     } else {
         WScriptMan::IDLE_LIST
     };
-    gcall(
-        c,
-        PROCESS_LIST_PUSH_FRONT_2,
-        [this.wrapping_add(list), mission],
-    )?;
+    call_wscript_process_list_push_front_2(c, this.wrapping_add(list), mission)?;
     Ok(mission)
 }
 
@@ -455,16 +460,8 @@ pub fn wscript_man_post_reset_event(c: &mut Cpu, this: u32) {
 /// `void WScriptMan_ActivateProcess(man, node)` (0x309a60): move the process from the inactive
 /// list to the active list.
 pub fn wscript_man_activate_process(c: &mut Cpu, man: u32, node: u32) -> R<()> {
-    gcall(
-        c,
-        PROCESS_LIST_REMOVE,
-        [man.wrapping_add(WScriptMan::IDLE_LIST), node],
-    )?;
-    gcall(
-        c,
-        PROCESS_LIST_PUSH_FRONT,
-        [man.wrapping_add(WScriptMan::ACTIVE_LIST), node],
-    )?;
+    call_wscript_process_list_remove(c, man.wrapping_add(WScriptMan::IDLE_LIST), node)?;
+    call_wscript_process_list_push_front(c, man.wrapping_add(WScriptMan::ACTIVE_LIST), node)?;
     Ok(())
 }
 
@@ -474,11 +471,7 @@ fn deactivate(c: &mut Cpu, man: u32, node: u32) -> R<()> {
     call_wscript_process_list_contains(c, active, node)?;
     if v0_64(c) != 0 {
         call_wscript_process_list_remove(c, active, node)?;
-        gcall(
-            c,
-            PROCESS_LIST_PUSH_FRONT,
-            [man.wrapping_add(WScriptMan::IDLE_LIST), node],
-        )?;
+        call_wscript_process_list_push_front(c, man.wrapping_add(WScriptMan::IDLE_LIST), node)?;
     }
     Ok(())
 }
@@ -670,8 +663,10 @@ const PROCESS_LIST_POP_FRONT: u32 = 0x0030_b208;
 #[cfg(test)]
 const PROCESS_LIST_FIND_BY_ID: u32 = 0x0030_b320;
 /// `WScriptProcessList_FindMissionById(list, id)`.
+#[cfg(test)]
 const PROCESS_LIST_FIND_MISSION_BY_ID: u32 = 0x0030_b388;
 /// `WScriptProcess_Terminate(process)`.
+#[cfg(test)]
 const PROCESS_TERMINATE: u32 = 0x0030_7d78;
 /// `WScriptProcess_JumpToTask(process, task)`.
 #[cfg(test)]
@@ -1075,17 +1070,9 @@ pub fn wscript_man_deactivate_all(c: &mut Cpu, this: u32) -> R<()> {
             break;
         }
         with_process(c, node, |p| p.state = 0);
-        gcall(
-            c,
-            PROCESS_LIST_PUSH_FRONT,
-            [this.wrapping_add(WScriptMan::IDLE_LIST), node],
-        )?;
+        call_wscript_process_list_push_front(c, this.wrapping_add(WScriptMan::IDLE_LIST), node)?;
     }
-    gcall(
-        c,
-        EVENT_QUEUE_RESET,
-        [this.wrapping_add(WScriptMan::MENU_QUEUE)],
-    )?;
+    call_wscript_man_event_queue_reset(c, this.wrapping_add(WScriptMan::MENU_QUEUE))?;
     Ok(())
 }
 
@@ -1119,6 +1106,7 @@ const BE_MISSION_GET_COLLECTED_COUNT: u32 = 0x0015_3498;
 /// `SSXAudioSystem_GetInstance()`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SSXAudioSystem_PlayMultiplierSfx(audio, sfx, a, float volume)`.
+#[cfg(test)]
 const AUDIO_PLAY_MULTIPLIER_SFX: u32 = 0x0029_ced8;
 /// `BENewRaceInt_GetTrackPeak(race)`.
 const BE_TRACK_PEAK: u32 = 0x0014_4c98;
@@ -1259,9 +1247,14 @@ pub fn w_script_man_collect_item(c: &mut Cpu, man: u32, player: u32, id: u32, it
         return Ok(());
     }
     call_wscript_man_collect_set_mark_item(c, set, item)?;
-    let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
-    c.f[12] = UNIT_F32;
-    gcall(c, AUDIO_PLAY_MULTIPLIER_SFX, [audio, SFX_COLLECT, 0])?;
+    let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
+    ssx3_game_sound::soundsys_24::call_ssx_audio_system_play_multiplier_sfx(
+        c,
+        audio,
+        SFX_COLLECT,
+        0,
+        UNIT_F32,
+    )?;
     let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
     let race = gcall(
         c,
@@ -1568,11 +1561,7 @@ pub fn wscript_man_call_func(c: &mut Cpu, man: u32, handle: u32) -> R<()> {
 /// else the current process), or on a table made for the call and deleted after.
 fn run_trigger_func(c: &mut Cpu, this: u32) -> R<()> {
     let (cache, trigger) = read_wscript_man(c, this, |m| (m.world, m.inst));
-    gcall(
-        c,
-        WORLD_GET_OBJECT_SCRIPT_FUNC,
-        [cache, trigger, CLASS_TRIGGER],
-    )?;
+    crate::object_script::call_world_get_object_script_func(c, cache, trigger, CLASS_TRIGGER)?;
     let func = v0_64(c);
     if func == NO_SCRIPT {
         return Ok(());
@@ -2073,7 +2062,7 @@ pub fn wscript_man_process_command(c: &mut Cpu, this: u32, id: u32, kind: u32) -
         0x12 => {
             let node = command_target(c, this, id, WScriptMan::ACTIVE_LIST)?;
             if node != 0 {
-                gcall(c, PROCESS_TERMINATE, [node, node])?;
+                call_wscript_process_terminate(c, node)?;
             }
         }
         _ => {}
@@ -2213,7 +2202,7 @@ pub fn wscript_man_collect_set_add_items(c: &mut Cpu, pool: u32, ids: u32, n: u3
                 // A full pool (never in the game): the old store past the array.
                 spill32(c, pool.wrapping_add(count << 2).wrapping_add(CS_ITEMS), id);
             }
-            let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+            let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
             gcall(
                 c,
                 BE_LIBRARY_GET_INTERFACE,
@@ -2587,11 +2576,7 @@ pub fn wscript_process_list_find_mission_by_name(c: &mut Cpu, this: u32, name: u
 /// result).
 pub fn wscript_man_find_mission_by_id(c: &mut Cpu, man: u32, id: u32) -> R<u32> {
     for list in LISTS_ACTIVE_IDLE_ADD {
-        gcall(
-            c,
-            PROCESS_LIST_FIND_MISSION_BY_ID,
-            [man.wrapping_add(list), id],
-        )?;
+        call_wscript_process_list_find_mission_by_id(c, man.wrapping_add(list), id)?;
         if v0_64(c) != 0 {
             break;
         }
@@ -3016,20 +3001,12 @@ pub fn wscript_man_static_init(c: &mut Cpu, init: u64, prio: u64) {
 /// `void WScriptMan_PopEvent(WScriptMan* this)` (0x30d348): pop the next entry of the queue at
 /// `this + 0x1c4`; the answer of the callee stays in `v0`.
 pub fn wscriptman_pop_event(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(
-        c,
-        EVENT_QUEUE_POP,
-        [this.wrapping_add(WScriptMan::MENU_QUEUE)],
-    )
+    crate::event_ring::call_event_queue_pop(c, this.wrapping_add(WScriptMan::MENU_QUEUE))
 }
 
 /// `void WScriptMan_PeekEvent(WScriptMan* this)` (0x30d368): look at the next entry of the queue.
 pub fn wscriptman_peek_event(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(
-        c,
-        EVENT_QUEUE_PEEK,
-        [this.wrapping_add(WScriptMan::MENU_QUEUE)],
-    )
+    crate::event_ring::call_event_queue_peek(c, this.wrapping_add(WScriptMan::MENU_QUEUE))
 }
 
 /// `void WScriptProcess_RunCallback(WScriptProcess* this, void* obj, int data)` (0x30d3e0): run
@@ -3061,10 +3038,12 @@ pub fn wscript_man_create_process_2(
     data: u32,
     front: u32,
 ) -> R<u32> {
-    let mem = gcall(
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [PROCESS_SIZE, PROCESS_ALLOC_NAME, ALLOC_FLAGS, 0],
+        PROCESS_SIZE,
+        PROCESS_ALLOC_NAME,
+        ALLOC_FLAGS,
+        0,
     )?;
     let process = crate::wscriptprocess::call_process_ctor(c, mem, man, section, data)?;
     let list = if front != 0 {
@@ -3072,11 +3051,7 @@ pub fn wscript_man_create_process_2(
     } else {
         WScriptMan::IDLE_LIST
     };
-    gcall(
-        c,
-        PROCESS_LIST_PUSH_FRONT,
-        [man.wrapping_add(list), process],
-    )?;
+    call_wscript_process_list_push_front(c, man.wrapping_add(list), process)?;
     Ok(process)
 }
 
@@ -3367,7 +3342,7 @@ pub fn wscript_mission_v02(c: &mut Cpu, this: u32) -> R<()> {
     if v0_64(c) != 0 {
         gvcall(c, this, WP_VTABLE, WP_SLOT_STOP, &[])?;
         gvcall(c, this, WP_VTABLE, MS_SLOT_COMPLETE, &[])?;
-        let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
+        let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
         ssx3_game_sound::soundsys_31::call_ssx_audio_system_on_mission_start(c, audio)?;
     }
     Ok(())
@@ -3399,7 +3374,7 @@ pub fn wscript_mission_v18(c: &mut Cpu, this: u32) -> R<()> {
         let id = read_process(c, this, |p| p.process_id);
         let field =
             ssx3_game_be::beintmission::call_be_mission_int_get_mission_field18(c, missions, id)?;
-        let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
         let reward = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_REWARD])?;
         points = gcall(c, REWARD_GET_POINTS, [reward, field])?;
     }

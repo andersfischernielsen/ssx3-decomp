@@ -10,8 +10,8 @@ Reads every `TYPED` table and its register adapters (macro-built ones expanded,
 its arguments only through `arg(c, i)`, `arg64(c, i)` and `farg(c, i)` with literal indices, and
 whose typed function reads no argument register itself, nor the functions of the same file it
 hands `c` on to (a float register read after the same body wrote it is not an argument). Columns: start (hex),
-the integer lanes a0..a3, t0..t3 (`w`: 32 bits, `d`: 64 bits, `-`: not an argument), the float
-lanes f12..f15 (`f` or `-`). A function with no row keeps every lane at full width.
+the integer lanes a0..a3, t0..t3 (`w`: 32 bits, `d`: 64 bits, `p`: a0..a3 handed on as it is to
+a register-level call, `-`: not an argument), the float lanes f12..f15 (`f` or `-`). A function with no row keeps every lane at full width.
 
 `--check` fails if the file is not what the sources give. `--why START...` writes nothing and
 prints, for each start, its lanes or what keeps it from having them.
@@ -96,6 +96,39 @@ def bodies(src: str):
 
 
 FREAD = re.compile(r"c\.f\[\s*(1[2-9])\s*\]")
+# A register-level call (`call_ptr`) hands the callee every argument register as it is: a0..a3
+# that the body did not write before it are read. (Undeclared t and float lanes keep their value
+# on every call path, so only a0..a3 can be lost.)
+CALL_PTR = re.compile(r"\b(?:call_ptr|call_indirect|call_function)\s*\(")
+A_WRITE = re.compile(
+    r"c\.g\[\s*(?:[\w:]*::)?(A[0-3])\s*\](?:\[0\])?\s*=(?!=)"
+    r"|\bset_(?:reg|word|gpr128)\(\s*c\s*,\s*(?:[\w:]*::)?(A[0-3])\b"
+)
+# A register list a loop writes (`for r in [A1, A2, A3] { c.g[r][0] = .. }`), or `ARG_REGS`.
+# An indexed write in a loop (`c.g[A0 + i]`, `set_reg(c, A0 + i, ..)`) counts as all four.
+A_LIST = re.compile(
+    r"\[\s*((?:(?:[\w:]*::)?[AT][0-3]\s*,\s*)+(?:[\w:]*::)?[AT][0-3])\s*,?\s*\]|\bARG_REGS\b"
+    r"|(?:c\.g\[|\bset_reg\(\s*c\s*,)\s*(?:[\w:]*::)?A0\s*\+"
+)
+A_ALL = {"A0", "A1", "A2", "A3"}
+
+
+def forwards(body: str) -> set:
+    """The argument registers a0..a3 (as lane numbers) a register-level call in `body` hands on
+    without the body writing them first (undeclared t and float lanes keep their value on every
+    call path, so only these differ between a call through `gcall` and a direct one)."""
+    out = set()
+    for m in CALL_PTR.finditer(body):
+        written = set()
+        for w in A_WRITE.finditer(body, 0, m.start()):
+            written.add(w.group(1) or w.group(2))
+        for w in A_LIST.finditer(body, 0, m.start()):
+            if w.group(1) is None:
+                written |= A_ALL
+            else:
+                written |= {r.split("::")[-1].strip() for r in w.group(1).split(",")} & A_ALL
+        out |= {int(r[1]) for r in A_ALL - written}
+    return out
 
 
 def reads(body: str) -> bool:
@@ -143,6 +176,7 @@ def lanes(adapter: str, index: dict, local: dict, why=None):
             ints[n] = "d" if "d" in (ints[n], w) else w
     # The typed functions it hands `c` to read no argument register of their own, nor what they
     # hand `c` on to in the same file.
+    passed = forwards(adapter)
     seen = set()
     todo = [(name, 1) for name in set(CALL_WITH_C.findall(adapter)) - HELPERS]
     while todo:
@@ -158,8 +192,14 @@ def lanes(adapter: str, index: dict, local: dict, why=None):
             continue
         if reads(callee) or LIT.search(callee):
             return no(f"`{name}` (given `c`, depth {depth}) reads an argument register")
+        passed |= forwards(callee)
         closures = set(CLOSURE.findall(callee))
         todo.extend((n, depth + 1) for n in set(CALL_WITH_C.findall(callee)) - HELPERS - closures)
+    # An argument register handed on as it is to a register-level callee: `p` (its digest lane
+    # is the whole register; a direct call puts 0 there, as `gcall` does).
+    for i in passed:
+        if ints[i] == "-":
+            ints[i] = "p"
     return "".join(ints), "".join(floats)
 
 

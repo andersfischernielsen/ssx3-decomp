@@ -20,8 +20,6 @@
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due). Kernel services: none. No function is held out of `TYPED`.
 
-/// `Rider_ProbeRail` (`0x0010_86b8`).
-const RIDER_PROBE_RAIL: u32 = 0x0010_86b8;
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -47,11 +45,6 @@ type V4 = [VuF32; 4];
 /// calls the value core).
 #[cfg(test)]
 const OVERLAP_LIST_FIND_NEAREST_RAIL: u32 = 0x0033_4680;
-/// `Flags64_Test` (`0x0014_46a0`).
-const FLAGS64_TEST: u32 = 0x0014_46a0;
-/// `atanf` (`0x0031_c228`) and `cosf` (`0x0031_c040`).
-const ATANF: u32 = 0x0031_c228;
-const COSF: u32 = 0x0031_c040;
 /// `QuadTree_FindLeaf` (`0x002c_1cd8`).
 const QUAD_TREE_FIND_LEAF: u32 = 0x002c_1cd8;
 
@@ -304,10 +297,10 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
         let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(
             c, anim_after, ANIM_LAYER,
         )?;
-        let flag2 = gcall(
+        let flag2 = ssx3_game_ai::handplantcontrol_6::call_flags64_test(
             c,
-            FLAGS64_TEST,
-            [seq.wrapping_add(SEQUENCE_FLAGS), ANIM_LAYER],
+            seq.wrapping_add(SEQUENCE_FLAGS),
+            ANIM_LAYER,
         )?;
         if flag2 != 0 {
             probe_ok = true;
@@ -333,10 +326,10 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
                 anim_after2,
                 ANIM_LAYER,
             )?;
-            let flag2 = gcall(
+            let flag2 = ssx3_game_ai::handplantcontrol_6::call_flags64_test(
                 c,
-                FLAGS64_TEST,
-                [seq.wrapping_add(SEQUENCE_FLAGS), ANIM_LAYER],
+                seq.wrapping_add(SEQUENCE_FLAGS),
+                ANIM_LAYER,
             )?;
             probe_ok = flag2 != 0;
         } else {
@@ -350,10 +343,10 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
                 let seq = ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(
                     c, anim_again, ANIM_LAYER,
                 )?;
-                let flag2 = gcall(
+                let flag2 = ssx3_game_ai::handplantcontrol_6::call_flags64_test(
                     c,
-                    FLAGS64_TEST,
-                    [seq.wrapping_add(SEQUENCE_FLAGS), ANIM_LAYER],
+                    seq.wrapping_add(SEQUENCE_FLAGS),
+                    ANIM_LAYER,
                 )?;
                 probe_ok = flag2 != 0;
             } else {
@@ -362,11 +355,7 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
         }
     }
     if probe_ok {
-        gcall(
-            c,
-            RIDER_PROBE_RAIL,
-            [rider, out, out.wrapping_add(OUT_VEC_STRIDE)],
-        )
+        crate::misc_6::call_rider_probe_rail(c, rider, out, out.wrapping_add(OUT_VEC_STRIDE))
     } else {
         Ok(0)
     }
@@ -511,8 +500,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
 
                 let heading = if !vx.eq_s(FpuF32::ZERO) {
                     let ratio = vy.div(vx);
-                    c.f[12] = ratio.0;
-                    gcall(c, ATANF, [])?;
+                    ssx3_game_util::math_arc::call_atan(c, ratio.0)?;
                     let atan = FpuF32(c.f[0]);
                     if vx.lt(FpuF32::ZERO) {
                         if FpuF32::ZERO.lt(vy) {
@@ -544,8 +532,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
                 }
                 let two_pi = gp_f(c, GP_TWO_PI);
                 let angle = diff - rounded_f * two_pi;
-                c.f[12] = angle.0;
-                gcall(c, COSF, [])?;
+                ssx3_game_util::math_sincos::call_cos(c, angle.0)?;
                 let cos = FpuF32(c.f[0]);
                 let factor = if rival == 0 {
                     one - cos

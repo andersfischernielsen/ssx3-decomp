@@ -29,7 +29,6 @@
 //! alone halts with a message.
 
 use crate::abi::{arg, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -289,16 +288,13 @@ pub fn multadd(c: &mut Cpu, r: u32, mut b: u32, m: u32, a: u32) -> R<u32> {
         if (wds as i32) >= (maxwds as i32) {
             // Move `b` into a Bigint of the next size.
             let k = rd(c, b.wrapping_add(BIGINT_K));
-            let b1 = gcall(c, BALLOC, [r, k.wrapping_add(1)])?;
+            let b1 = call_balloc(c, r, k.wrapping_add(1))?;
             let n = rd(c, b.wrapping_add(BIGINT_WDS));
-            gcall(
+            ssx3_game_lib::memory::call_memcpy_a(
                 c,
-                MEMCPY,
-                [
-                    b1.wrapping_add(BIGINT_SIGN),
-                    b.wrapping_add(BIGINT_SIGN),
-                    (n << 2).wrapping_add(BIGINT_COPY_HEADER),
-                ],
+                b1.wrapping_add(BIGINT_SIGN),
+                b.wrapping_add(BIGINT_SIGN),
+                (n << 2).wrapping_add(BIGINT_COPY_HEADER),
             )?;
             crate::malloc::call_bfree(c, r, b)?;
             b = b1;
@@ -334,7 +330,7 @@ pub fn s2b(c: &mut Cpu, r: u32, s: u32, nd0: i32, nd: i32, y9: u32) -> R<u32> {
             }
         }
     }
-    let mut b = gcall(c, BALLOC, [r, k])?;
+    let mut b = call_balloc(c, r, k)?;
     wr(c, b.wrapping_add(BIGINT_X), y9);
     wr(c, b.wrapping_add(BIGINT_WDS), 1);
     let mut s = s;
@@ -347,7 +343,7 @@ pub fn s2b(c: &mut Cpu, r: u32, s: u32, nd0: i32, nd: i32, y9: u32) -> R<u32> {
             let d = (c.lb(s) as u32).wrapping_sub(b'0' as u32);
             i = i.wrapping_add(1);
             s = s.wrapping_add(1);
-            b = gcall(c, MULTADD, [r, b, 10, d])?;
+            b = call_multadd(c, r, b, 10, d)?;
             if !(i < nd0) {
                 break;
             }
@@ -360,7 +356,7 @@ pub fn s2b(c: &mut Cpu, r: u32, s: u32, nd0: i32, nd: i32, y9: u32) -> R<u32> {
             let d = (c.lb(s) as u32).wrapping_sub(b'0' as u32);
             s = s.wrapping_add(1);
             left = left.wrapping_sub(1);
-            b = gcall(c, MULTADD, [r, b, 10, d])?;
+            b = call_multadd(c, r, b, 10, d)?;
             if left == 0 {
                 break;
             }
@@ -397,7 +393,7 @@ pub fn multiply(c: &mut Cpu, r: u32, mut a: u32, mut b: u32) -> R<u32> {
     let k = rd(c, a.wrapping_add(BIGINT_K));
     let mut wc = wa.wrapping_add(wb);
     let k1 = k.wrapping_add((maxwds < wc) as u32);
-    let prod = gcall(c, BALLOC, [r, k1])?;
+    let prod = call_balloc(c, r, k1)?;
     let xa = a.wrapping_add(BIGINT_X);
     let xb = b.wrapping_add(BIGINT_X);
     let n = wc.max(0) as usize;
@@ -500,7 +496,7 @@ pub fn pow5mult(c: &mut Cpu, r: u32, mut b: u32, k: i32) -> R<u32> {
     let low = (k & 3) as u32;
     if low != 0 {
         let m = rd(c, P05.wrapping_add((low - 1) << 2));
-        b = gcall(c, MULTADD, [r, b, m, 0])?;
+        b = call_multadd(c, r, b, m, 0)?;
     }
     let mut k = k >> 2;
     if k == 0 {
@@ -508,13 +504,13 @@ pub fn pow5mult(c: &mut Cpu, r: u32, mut b: u32, k: i32) -> R<u32> {
     }
     let mut p5 = rd(c, r.wrapping_add(REENT_P5S));
     if p5 == 0 {
-        p5 = gcall(c, I2B, [r, 625])?;
+        p5 = call_i2b(c, r, 625)?;
         wr(c, r.wrapping_add(REENT_P5S), p5);
         wr(c, p5.wrapping_add(BIGINT_NEXT), 0);
     }
     loop {
         if k & 1 != 0 {
-            let b1 = gcall(c, MULTIPLY, [r, b, p5])?;
+            let b1 = call_multiply(c, r, b, p5)?;
             crate::malloc::call_bfree(c, r, b)?;
             b = b1;
         }
@@ -524,7 +520,7 @@ pub fn pow5mult(c: &mut Cpu, r: u32, mut b: u32, k: i32) -> R<u32> {
         }
         let mut p51 = rd(c, p5.wrapping_add(BIGINT_NEXT));
         if p51 == 0 {
-            p51 = gcall(c, MULTIPLY, [r, p5, p5])?;
+            p51 = call_multiply(c, r, p5, p5)?;
             wr(c, p5.wrapping_add(BIGINT_NEXT), p51);
             wr(c, p51.wrapping_add(BIGINT_NEXT), 0);
         }
@@ -560,7 +556,7 @@ pub fn lshift(c: &mut Cpu, r: u32, b: u32, k: i32) -> R<u32> {
             }
         }
     }
-    let b1 = gcall(c, BALLOC, [r, k1])?;
+    let b1 = call_balloc(c, r, k1)?;
     let kk = (k & 31) as u32;
     let mut x = b.wrapping_add(BIGINT_X);
     let mut x1 = b1.wrapping_add(BIGINT_X);
@@ -614,9 +610,9 @@ fn a_lshift(c: &mut Cpu) {
 /// `sign` says whether `a < b` (zero for equal values, as a one-word zero). Subtracts 16 bits at
 /// a time with an arithmetic borrow, then trims zero top words.
 pub fn mdiff(c: &mut Cpu, r: u32, mut a: u32, mut b: u32) -> R<u32> {
-    let i = gcall(c, MCMP, [a, b])? as i32;
+    let i = call_mcmp(c, a, b)? as i32;
     if i == 0 {
-        let d = gcall(c, BALLOC, [r, 0])?;
+        let d = call_balloc(c, r, 0)?;
         wr(c, d.wrapping_add(BIGINT_X), 0);
         wr(c, d.wrapping_add(BIGINT_WDS), 1);
         return Ok(d);
@@ -627,7 +623,7 @@ pub fn mdiff(c: &mut Cpu, r: u32, mut a: u32, mut b: u32) -> R<u32> {
         sign = 1;
     }
     let k = rd(c, a.wrapping_add(BIGINT_K));
-    let d = gcall(c, BALLOC, [r, k])?;
+    let d = call_balloc(c, r, k)?;
     wr(c, d.wrapping_add(BIGINT_SIGN), sign);
     let wa = rd(c, a.wrapping_add(BIGINT_WDS));
     let wb = rd(c, b.wrapping_add(BIGINT_WDS));
@@ -759,7 +755,7 @@ fn a_b2d(c: &mut Cpu) {
 /// its units bit and `*bits` its significant bit count (denormals: from the top word's leading
 /// zeros).
 pub fn d2b(c: &mut Cpu, r: u32, d: u64, e: u32, bits: u32) -> R<u32> {
-    let b = gcall(c, BALLOC, [r, 1])?;
+    let b = call_balloc(c, r, 1)?;
     let hi = (d >> 32) as u32;
     let d0 = hi & 0x7fff_ffff;
     let dabs = (d & 0xffff_ffff) | ((d0 as u64) << 32);
@@ -1057,7 +1053,7 @@ fn a_strtof(c: &mut Cpu) {
 
 /// `_Bigint *__i2b(struct _reent *r, int i)`: a one-word Bigint holding `i`.
 pub fn i2b(c: &mut Cpu, r: u32, i: u32) -> R<u32> {
-    let b = gcall(c, BALLOC, [r, 1])?;
+    let b = call_balloc(c, r, 1)?;
     wr(c, b.wrapping_add(BIGINT_X), i);
     wr(c, b.wrapping_add(BIGINT_WDS), 1);
     Ok(b)

@@ -809,11 +809,7 @@ fn air_land(c: &mut Cpu, state: u32, buf: u32, vn: FpuF32) -> R<()> {
     let ground_normal = ground + HIT_INORM;
     let rider = vbase(c, state + WS_RIDER);
     let predictor = read_rider(c, rider, |r| r.air_predictor);
-    gcall(
-        c,
-        AIR_LAND,
-        [predictor, rider + R_POSITION, rider + R_VELOCITY],
-    )?;
+    crate::airpredictor::call_air_predictor_clear_air_time(c, predictor)?;
     let rider = vbase(c, state + WS_RIDER);
     let stype = rd32(c, ground + HIT_STYPE);
     let handler = read_rider(c, rider, |r| r.rider_handler);

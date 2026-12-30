@@ -24,15 +24,6 @@
 //! the stale `f12` the old body left at callees that take no float), the VU0 register leftovers
 //! and the stack temporaries the old body kept its values in. Kernel services: none.
 
-/// `void* BELibrary_GetInstance()`, `void* BELibrary_GetInterface(be, kind)`.
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `int BECharacterInterface_GetIsGoofyFoot(iface, riderIndex)`.
-const BE_IS_GOOFY: u32 = 0x0014_ef70;
-/// `int BENewPlayerInterface_IsFirstTimeWC(iface, index)`.
-const BE_FIRST_TIME_WC: u32 = 0x0014_5c38;
-/// `int* BENewRaceInterface_GetLocation(iface)`.
-const BE_GET_LOCATION: u32 = 0x0014_4bc0;
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -63,8 +54,6 @@ const MATH_SIN_COS: u32 = 0x0031_be50;
 const SEGMENT_CTOR: u32 = 0x0032_e100;
 /// `float Nash_FindClosestContact(nash, line*, hit*, hint)` (`cBXNash_terrainIntersect1`).
 const TERRAIN_INTERSECT: u32 = 0x0033_6850;
-/// `void Rider_BuildWorldMatrix(Rider*)` (`cRider_updateOrientationImplicit`).
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `AnimController_PlayAnim(anim, id, flags, f12 = blend)` and
 /// `AnimController_EvaluatePose(anim, minParts)`.
 const ANIM_PLAY: u32 = 0x0031_28e8;
@@ -77,7 +66,6 @@ const UPDATE_SKELETON: u32 = 0x0011_eb98;
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
 #[cfg(test)]
 const OVERLAP_GATHER_ALL: u32 = 0x0033_2db8;
-const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 
 // --- Guest struct offsets and constants. ----------------------------------------------------------
 
@@ -276,13 +264,13 @@ fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
 
 /// `BELibrary_GetInterface(BELibrary_GetInstance(), kind)`.
 fn be_interface(c: &mut Cpu, kind: u32) -> R<u32> {
-    let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
-    gcall(c, BE_GET_INTERFACE, [lib, kind])
+    let _lib = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, kind)
 }
 
 /// `location = *BENewRaceInterface_GetLocation(iface)`.
-fn race_location(c: &mut Cpu, iface: u32) -> R<i32> {
-    let p = gcall(c, BE_GET_LOCATION, [iface])?;
+fn race_location(c: &mut Cpu, _iface: u32) -> R<i32> {
+    let p = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     Ok(rd32(c, p) as i32)
 }
 
@@ -327,15 +315,16 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
     // The anim controller, the stance and the track paths.
     let anim = read_rider(c, rider, |r| r.rider_anim);
     ssx3_game_animation::anim_layers::call_anim_reset(c, anim)?;
-    let iface = be_interface(c, 2)?;
+    let _iface = be_interface(c, 2)?;
     let ai = read_rider(c, rider, |r| r.ai_index) as u32;
-    let goofy = gcall(c, BE_IS_GOOFY, [iface, ai])?;
+    let goofy = ssx3_game_be::beintnetwork::call_be_get_rider_char_db_flag14(c, ai)?;
     with_rider(c, rider, |r| r.is_goofy_stance = goofy as i32);
     crate::computer_13::call_rider_init_track_paths(c, rider, 1)?;
     let race_iface = be_interface(c, 0)?;
-    let player_iface = be_interface(c, 1)?;
+    let _player_iface = be_interface(c, 1)?;
     let ai = read_rider(c, rider, |r| r.ai_index) as u32;
-    let first_time = gcall(c, BE_FIRST_TIME_WC, [player_iface, ai])?;
+    let first_time =
+        ssx3_game_be::beintplayer::call_be_new_player_int_get_first_time_wc_flag(c, ai)?;
 
     // The drop-off: a first-time world-circuit rider at ABC1 in free ride.
     let mut dropped = false;
@@ -561,7 +550,7 @@ pub fn rider_place(
             r.rotation = floats(quat_mul(axis_quat(unit, sin, cos), heading_rot));
         });
     }
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
     // The ground frame: the normal, the forward row flattened against it and normalised,
     // and the side.
@@ -643,7 +632,7 @@ pub fn rider_place(
         read_rider(c, rider, |r| (r.overlap_list, r.bounds_min, r.bounds_max));
     let corner = |v: [f32; 4]| [v[0], v[1], v[2]].map(FpuF32::from_f32);
     overlap_list_gather_all_box(c, overlap, corner(min), corner(max))?;
-    gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
+    crate::rider_frame::call_rider_find_nearby_lights(c, rider)?;
     let ai = read_rider(c, rider, |r| r.ai_index) as u32;
     ssx3_game_fe::festatesmisc_5::call_race_progress_reset_rider_a(c, ai)?;
     gvcall(c, rider, R_VTABLE, VT_VIBRATION_RESET, &[])?;

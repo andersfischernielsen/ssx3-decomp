@@ -24,10 +24,7 @@
 //! typed body lends the 0x10-byte record as guest memory (`scratch::lend`) for the two calls; the
 //! record becomes a Rust value when those two callees are native.
 
-/// `RiderBase_SetMainState(owner, state)`.
-const BASE_SET_MAIN_STATE: u32 = 0x0011_12b8;
 use crate::abi::{arg, ret};
-use crate::call::gcall;
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -66,7 +63,7 @@ fn owner_of(c: &mut Cpu, rider: u32) -> u32 {
 /// `RiderBase` (exits the old main state, enters the new one).
 pub fn rider_set_main_state(c: &mut Cpu, rider: u32, state: u32) -> R<()> {
     let owner = owner_of(c, rider);
-    gcall(c, BASE_SET_MAIN_STATE, [owner, state])?;
+    crate::rider_transitions::call_rider_base_set_main_state(c, owner, state)?;
     Ok(())
 }
 

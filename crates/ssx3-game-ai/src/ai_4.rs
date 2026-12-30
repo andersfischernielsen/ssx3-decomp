@@ -26,7 +26,6 @@
 //! the animation ids against the record's) are done on 32 bits; the callees answer sign
 //! extended words.
 
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -46,20 +45,7 @@ type R<T> = Result<T, Unwound>;
 
 /// `Math_Atan(x in f12)`: the angle in `f0`.
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `Rider_CheckResetPath(rider, flag)`, `Rider_TryStartRailslide(rider, 0x24)`,
-/// `Rider_HandleBoostInput(rider, bit, bit)`, `Rider_SetSlew5Target(rider)` (`f12`),
-/// `Rider_SetSlew3And4Targets(rider)` (`f12`, `f13`), `Rider_GetMainState(rider)`,
-/// `Rider_SetSubState(rider, state)`, `Rider_ResetGrindOrientation(rider)`,
-/// `Rider_AddBoost(rider, 1)` (`f12` = amount).
-const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
-const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
-const RIDER_HANDLE_BOOST_INPUT: u32 = 0x0011_4130;
-const RIDER_SET_SLEW5_TARGET: u32 = 0x0011_3f38;
-const RIDER_SET_SLEW3_AND4_TARGETS: u32 = 0x0011_3f88;
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 const RIDER_RESET_GRIND_ORIENTATION: u32 = 0x0011_5640;
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
-const RAILSLIDE_PLAY_ENTER_ANIM: u32 = 0x0013_26c8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -245,8 +231,7 @@ pub fn rider_spin_sub_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<u32> {
 fn play_anim(c: &mut Cpu, this: u32, anim: u32) -> R<()> {
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
-    c.f[12] = MINUS_ONE;
-    gcall(c, ANIM_PLAY_ANIM, [model, anim, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, model, anim, 0, MINUS_ONE)?;
     Ok(())
 }
 
@@ -367,11 +352,7 @@ fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
     if crate::rider_accessors::call_get_main_state(c, rider)? == 4 {
         let rider = rd32(c, this + UBER_RIDER);
         let handler = read_rider(c, rider, |r| r.rider_handler);
-        gcall(
-            c,
-            RAILSLIDE_PLAY_ENTER_ANIM,
-            [handler + RAILSLIDE_CONTROL, 0],
-        )?;
+        crate::ai_14::call_rider_railslide_sub_play_enter_anim(c, handler + RAILSLIDE_CONTROL, 0)?;
         let rider = rd32(c, this + UBER_RIDER);
         crate::rider_main_state::call_rider_set_sub_state(c, rider, 7)?;
     } else {
@@ -380,18 +361,17 @@ fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
         let rider = rd32(c, this + UBER_RIDER);
         let state = crate::rider_accessors::call_get_main_state(c, rider)?;
         let rider = rd32(c, this + UBER_RIDER);
-        gcall(
+        crate::rider_main_state::call_rider_set_sub_state(
             c,
-            RIDER_SET_SUB_STATE,
-            [rider, if state == 1 { 5 } else { 0 }],
+            rider,
+            if state == 1 { 5 } else { 0 },
         )?;
     }
     let rider = rd32(c, this + UBER_RIDER);
     let (stance, metrix) = read_rider(c, rider, |r| (r.railslide_mode as u32, r.metrix));
     crate::ridermetrix_3::call_chain_uber_grind(c, metrix, stance)?;
     let rider = rd32(c, this + UBER_RIDER);
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     let rider = rd32(c, this + UBER_RIDER);
     with_rider(c, rider, |r| {
         if r.uber_level < 10 {
@@ -413,11 +393,8 @@ fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
 pub fn rider_uber_grind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
     let rider = rd32(c, this + UBER_RIDER);
     let inp = rd32(c, input);
-    if gcall(
-        c,
-        RIDER_CHECK_RESET_PATH,
-        [rider, ((inp as i32) >> 12) as u32 & 1],
-    )? != 0
+    if crate::race_state::call_rider_check_reset_path(c, rider, ((inp as i32) >> 12) as u32 & 1, 0)?
+        != 0
     {
         return Ok(());
     }
@@ -426,7 +403,7 @@ pub fn rider_uber_grind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> 
         .wrapping_mul(UBER_RECORD_SIZE)
         .wrapping_add(UBER_RECORDS);
     let rider = rd32(c, this + UBER_RIDER);
-    if gcall(c, RIDER_TRY_START_RAILSLIDE, [rider, 0x24])? != 0 {
+    if crate::rider_2::call_rider_try_start_railslide(c, rider)? != 0 {
         if uber_phase(c, this) == 1 {
             let anim = rd32(c, rec + REC_INTERRUPT);
             play_anim(c, this, anim)?;
@@ -435,25 +412,19 @@ pub fn rider_uber_grind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> 
     }
     let inp = rd32(c, input);
     let rider = rd32(c, this + UBER_RIDER);
-    gcall(
+    crate::rider_13::call_rider_handle_boost_input(
         c,
-        RIDER_HANDLE_BOOST_INPUT,
-        [
-            rider,
-            ((inp as i32) >> 14) as u32 & 1,
-            ((inp as i32) >> 13) as u32 & 1,
-        ],
+        rider,
+        ((inp as i32) >> 14) as u32 & 1,
+        ((inp as i32) >> 13) as u32 & 1,
     )?;
     let inp = rd32(c, input);
     let axis = ((inp << 3) as i32) >> 26;
     let scale = lit(c, LIT_AXIS_SCALE);
     let rider = rd32(c, this + UBER_RIDER);
-    c.f[12] = (FpuF32::from_i32(axis) * scale).0;
-    gcall(c, RIDER_SET_SLEW5_TARGET, [rider])?;
+    crate::rider_4::call_rider_set_slew5_target(c, rider, (FpuF32::from_i32(axis) * scale).0)?;
     let rider = rd32(c, this + UBER_RIDER);
-    c.f[12] = 0;
-    c.f[13] = 0;
-    gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, 0, 0)?;
     if uber_phase(c, this) == 0 {
         uber_enter(c, this, rec)?;
     }

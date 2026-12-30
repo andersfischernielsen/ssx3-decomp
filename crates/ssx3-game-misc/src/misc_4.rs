@@ -30,7 +30,6 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
@@ -63,8 +62,6 @@ const RIDER_TOGGLE_STANCE: u32 = 0x0011_5168;
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 /// `Rider_SetSubState(rider, state)`.
 const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
-/// `RiderAnimBase_play(controller, anim, flags, blend in f12)`.
-const ANIM_CONTROLLER_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `SNDMIDI_UpdateFade(int slot)`.
 const SNDMIDI_UPDATE_FADE: u32 = 0x003b_8de8;
 
@@ -346,8 +343,13 @@ pub fn rider_try_enter_board_press(c: &mut Cpu, rider_full: u64, dir: FpuF32) ->
     } else {
         (ANIM_TAIL_PRESS, PRESS_SIDE_TAIL)
     };
-    c.f[12] = BLEND_MINUS_ONE;
-    gcall(c, ANIM_CONTROLLER_PLAY_ANIM, [controller, anim, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+        c,
+        controller,
+        anim,
+        0,
+        BLEND_MINUS_ONE,
+    )?;
     with_rider(c, rider, |r| r.press_mode = side as i32);
     call_full(
         c,

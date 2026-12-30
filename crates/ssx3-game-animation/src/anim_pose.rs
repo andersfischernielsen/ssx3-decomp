@@ -11,8 +11,6 @@
 //! Not reproduced on purpose: cycle charges, stack frames, the saved registers and the leftovers
 //! in registers.
 
-/// `AnimSeqList_GetAt(list, index)`.
-const ANIM_SEQ_LIST_GET_AT: u32 = 0x0031_4760;
 /// `AnimSeqList_CollectTracks(list, tracks, room)`: how many tracks it wrote.
 const ANIM_SEQ_LIST_COLLECT_TRACKS: u32 = 0x0031_4418;
 use crate::abi::{arg, set_ret};
@@ -46,11 +44,7 @@ const POSE_LEND: u32 = TRACKS_SIZE + 0x70;
 /// sequence reads address `0xc0`.)
 pub fn anim_controller_is_layer_anim_finished(c: &mut Cpu, this: u32, layer: u32) -> R<u32> {
     let lists = read_anim(c, this, |a| a.sequencer);
-    let seq = gcall(
-        c,
-        ANIM_SEQ_LIST_GET_AT,
-        [lists.wrapping_add(layer.wrapping_shl(3)), 0],
-    )?;
+    let seq = crate::skeleton::call_get_at(c, lists.wrapping_add(layer.wrapping_shl(3)), 0)?;
     Ok(read_sequence(c, seq, |s| s.end_event) as u32)
 }
 

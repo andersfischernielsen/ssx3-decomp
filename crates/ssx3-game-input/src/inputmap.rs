@@ -32,8 +32,6 @@
 //! the callee-saved register spills and the scratch values (and FCC bits) the old bodies left
 //! in registers.
 
-/// `operator new(size, tag, align, flags)`.
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::pad::{self, MAX_BUTTONS};
@@ -62,8 +60,6 @@ const SPRINTF: u32 = 0x0041_7828;
 const VSPRINTF: u32 = 0x0041_86c8;
 /// `EAFile_LoadFileGetSizeEx(path, &size, align)`: the loaded buffer.
 const EA_FILE_LOAD_GET_SIZE_EX: u32 = 0x003e_1a10;
-/// `cInputMapParser::compileStatement(parser, src, out, room, 5)`: the words written.
-const COMPILE_IDENTIFIER: u32 = 0x0032_45a8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -259,10 +255,12 @@ use ssx3_game_base::tick::ticks_from_frames60;
 /// The table is adopted after the fill (`MapOffsets`).
 pub fn init(c: &mut Cpu, this: u32, count: u32) -> R<()> {
     map(c, this).count = count;
-    let offsets = gcall(
+    let offsets = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [count.wrapping_shl(2), TAG_OFFSETS, 0, 0],
+        count.wrapping_shl(2),
+        TAG_OFFSETS,
+        0,
+        0,
     )?;
     let m = map(c, this);
     m.offsets = offsets;
@@ -289,10 +287,12 @@ pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
     let m = map(c, this);
     m.parser = 0;
     let used = m.used;
-    let copy = gcall(
+    let copy = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [used.wrapping_shl(2), TAG_OPCODES, 0, 0],
+        used.wrapping_shl(2),
+        TAG_OPCODES,
+        0,
+        0,
     )?;
     let m = *map(c, this);
     let bytes = m.used.wrapping_shl(2);
@@ -391,10 +391,12 @@ pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
     let m = *map(c, this);
     if (m.cap.wrapping_sub(m.used) as i32) < 0x100 {
         let new_cap = m.cap.wrapping_add(0x400);
-        let buf = gcall(
+        let buf = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [new_cap.wrapping_shl(2), TAG_CODE, 0x100, 0],
+            new_cap.wrapping_shl(2),
+            TAG_CODE,
+            0x100,
+            0,
         )?;
         let m = *map(c, this);
         if m.code != 0 {
@@ -417,11 +419,8 @@ pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
     let room = m.cap.wrapping_sub(m.used);
     let code = m.code.wrapping_add(m.used.wrapping_shl(2));
     // The fifth argument (the statement kind) goes in `t0`.
-    let words = gcall(
-        c,
-        COMPILE_IDENTIFIER,
-        [m.parser, src, code, room, TOKEN_SEMICOLON],
-    )?;
+    let words =
+        crate::inputparse::call_compile_identifier(c, m.parser, src, code, room, TOKEN_SEMICOLON)?;
     let m = map(c, this);
     m.used = m.used.wrapping_add(words);
     Ok(())

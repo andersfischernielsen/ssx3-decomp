@@ -3,7 +3,6 @@
 //! Each request owns its tag record until the send. The event list and connection fields stay
 //! in guest RAM for the other lobby routines.
 
-const LOBBY_API_SEND_COMMAND: u32 = 0x003e_8b10;
 use crate::abi::{arg64, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -80,11 +79,7 @@ pub fn lobby_man_on_connect_reply(c: &mut Cpu, this: u64, msg: u64) -> R<u32> {
 
     let (head, list_node) = if status == 0 {
         let api = rd32(c, this_lo.wrapping_add(L_LOBBY_API));
-        gcall(
-            c,
-            LOBBY_API_SEND_COMMAND,
-            [api, KEY_SELECT, COMMAND_SUBSCRIBE, 0, 0],
-        )?;
+        crate::lobbyapi_4::call_lobby_api_send(c, api, KEY_SELECT, COMMAND_SUBSCRIBE, 0, 0)?;
         let event = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
             c,
             8,

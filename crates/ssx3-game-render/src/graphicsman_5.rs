@@ -23,8 +23,10 @@
 //! of these void functions. Kernel services: none.
 
 /// `SprStream_BeginBlock(stream, src, size, flags)` (0x0038f460).
+#[cfg(test)]
 const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
 /// `SprStream_EndBlock(stream, mode, flags)` (0x0038f598).
+#[cfg(test)]
 const SPR_STREAM_END_BLOCK: u32 = 0x0038_f598;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
@@ -336,7 +338,7 @@ pub fn ps2_graphics_man_build_depth_fog_clut(c: &mut Cpu, man: u32, mat: u32, id
     let density_bits = c.bus.read32(fog.wrapping_add(FOG_DENSITY));
     c.bus.write32(density_slot, density_bits);
 
-    let buf = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, mat, 0x400, 0])?;
+    let buf = crate::scratchpad::call_begin(c, stream, mat, 0x400)?;
 
     let mode = c.lw(fog.wrapping_add(FOG_MODE));
     if mode == 1 {
@@ -365,7 +367,7 @@ pub fn ps2_graphics_man_build_depth_fog_clut(c: &mut Cpu, man: u32, mat: u32, id
         }
     }
 
-    gcall(c, SPR_STREAM_END_BLOCK, [stream, 0x400, 4])?;
+    crate::scratchpad::call_end(c, stream, 0x400, 4)?;
     Ok(())
 }
 

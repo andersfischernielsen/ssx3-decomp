@@ -46,11 +46,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `ChaseCamController_PushAlgorithm(ctrl, algo, float blend)`.
-const CHASE_PUSH_ALGORITHM: u32 = 0x0016_1e58;
-
 // The algorithm constructors: `ctor(mem, ...)` returns the object.
 const CTOR_DEFAULT_3: u32 = 0x0017_6d68;
 const CTOR_DEFAULT_4: u32 = 0x0017_7068;
@@ -62,11 +57,7 @@ const CTOR_MANUAL: u32 = 0x0016_0438;
 const CTOR_LAZY: u32 = 0x0016_82b8;
 const CTOR_LOOK_BACK: u32 = 0x0016_8650;
 const CTOR_MATRIX: u32 = 0x0016_0760;
-/// `RelativeChaseAlgorithm(mem)`, the angle in `f12`.
-const CTOR_RELATIVE: u32 = 0x0016_0b70;
 const CTOR_SPOKE: u32 = 0x0017_7e50;
-/// `PostRaceChaseAlgorithm(mem, target)`.
-const CTOR_POST_RACE: u32 = 0x0017_89e8;
 /// `SplineCameraAlgorithm(mem, p0*, p1*, p2*, p3*, float, float, float, float)`: the four
 /// floats in `f12`..`f15`, the fourth point in `t0`.
 const CTOR_SPLINE: u32 = 0x0016_1060;
@@ -228,10 +219,12 @@ pub fn game_camera_reset_all_chase_algorithms(c: &mut Cpu) -> R<()> {
 
 /// `EA_MemAllocNamed(size, name, 0x20000000, 0)`; the name is the string at `0x460000 - back`.
 fn alloc_block(c: &mut Cpu, size: u32, back: u32) -> R<u32> {
-    gcall(
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_ALLOC_NAMED,
-        [size, 0x46_0000u32.wrapping_sub(back), ALLOC_FLAGS, 0],
+        size,
+        0x46_0000u32.wrapping_sub(back),
+        ALLOC_FLAGS,
+        0,
     )
 }
 
@@ -250,10 +243,10 @@ fn build_direction(c: &mut Cpu, dir: u32) -> R<u32> {
     crate::cameratriggerfactory_4::call_direction_ne_chase_camera_algorithm_ctor(c, mem, dir)
 }
 
-/// `RelativeChaseAlgorithm(mem)` with the angle already in `f12`, then the kind is stored in
-/// the object (kinds 33..40 and 94..97).
-fn build_relative_tail(c: &mut Cpu, mem: u32, kind: u32) -> R<u32> {
-    let algo = gcall(c, CTOR_RELATIVE, [mem])?;
+/// `RelativeChaseAlgorithm(mem, angle)` (the angle also left in `f12`), then the kind is stored
+/// in the object (kinds 33..40 and 94..97).
+fn build_relative_tail(c: &mut Cpu, mem: u32, kind: u32, angle: u32) -> R<u32> {
+    let algo = crate::camera::call_relative_chase_camera_algorithm_ctor(c, mem, angle)?;
     with_chase(c, algo, |a| a.algorithm_type = kind as i32);
     Ok(algo)
 }
@@ -264,15 +257,16 @@ fn build_relative_step(c: &mut Cpu, kind: u32) -> R<u32> {
     let angle = FpuF32::from_i32(kind.wrapping_sub(33) as i32) * quarter;
     let mem = alloc_block(c, 0x3c0, 0x4aa8)?;
     c.f[12] = angle.0;
-    build_relative_tail(c, mem, kind)
+    build_relative_tail(c, mem, kind, angle.0)
 }
 
 /// Kinds 94..97: a relative camera at a fixed angle (a `.lit4` word).
 fn build_relative_fixed(c: &mut Cpu, kind: u32) -> R<u32> {
     let mem = alloc_block(c, 0x3c0, 0x4aa8)?;
     let lit = LIT_RELATIVE_FIXED - 4 * (kind - 94);
-    c.f[12] = rd32(c, GAME_GP - lit);
-    build_relative_tail(c, mem, kind)
+    let angle = rd32(c, GAME_GP - lit);
+    c.f[12] = angle;
+    build_relative_tail(c, mem, kind, angle)
 }
 
 /// Kind 91: the superpipe camera when the camera net is not busy and the context's bound is a
@@ -352,7 +346,9 @@ fn build_algorithm(c: &mut Cpu, ctrl: u32, kind: u32, ctx: u32) -> R<u32> {
         68 => {
             let mem = alloc_block(c, 0x3b0, 0x4a68)?;
             let target = rd32(c, ctrl + CTRL_TARGET);
-            gcall(c, CTOR_POST_RACE, [mem, target])
+            crate::cameratriggerfactory_13::call_post_race_1_chase_camera_algorithm_ctor(
+                c, mem, target,
+            )
         }
         91 => build_superpipe_or_bounded(c, ctx),
         92 => build_spline(c, ctx),
@@ -389,8 +385,7 @@ pub fn chase_cam_controller_set_algorithm(
     let func = rd32(c, vt + ALGO_VT_SET_TARGET + 4);
     gcall(c, func, [algo.wrapping_add(delta), target])?;
     // `ctrl->push(algo, blend)`.
-    c.f[12] = blend.0;
-    gcall(c, CHASE_PUSH_ALGORITHM, [ctrl, algo])?;
+    crate::camera::call_chase_cam_controller_push_algorithm(c, ctrl, algo, blend.0)?;
     // `algo->activate()`.
     let vt = rd32(c, algo + ALGO_VTABLE);
     let delta = rd16s(c, vt + ALGO_VT_ACTIVATE);

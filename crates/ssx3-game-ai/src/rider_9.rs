@@ -11,10 +11,7 @@
 //! leftovers. `f12` is set to zero before the `Rider_SetTimedEvent` call, as the old body's
 //! compare leaves it. Kernel services: none.
 
-/// `void Rider_SetTimedEvent(Rider*, int event)` (the event time in `f12`).
-const SET_TIMED_EVENT: u32 = 0x0010_e028;
 use crate::abi::arg;
-use crate::call::gcall;
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -125,7 +122,7 @@ pub fn rider_update_boost_timers(c: &mut Cpu, r: u32) -> R<()> {
             c.f[12] = 0;
             with_rider(c, r, |x| x.uber_timer = left.to_f32());
             if left.eq_s(FpuF32::ZERO) {
-                gcall(c, SET_TIMED_EVENT, [r, EVENT_BOOST_END])?;
+                crate::computer_2::call_rider_set_timed_event(c, r, EVENT_BOOST_END, c.f[12])?;
             }
         }
     }

@@ -22,8 +22,6 @@
 //! words of the impact record (`+0x34..+0x3f`) the old body never wrote (stack garbage) are
 //! zeroed. Kernel services: none.
 
-/// `int Rider_IsOnGround(Rider*)`.
-const IS_ON_GROUND: u32 = 0x0012_31a8;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -45,8 +43,6 @@ type V4 = [VuF32; 4];
 const BOUNCE_OFF_WALL: u32 = 0x0010_57b8;
 /// `int OverlapList_CollideObjects(list, CollHull*, Contact* out, int max, int flags)`.
 const OVERLAP_LIST_COLLIDE_OBJECTS: u32 = 0x0033_4458;
-/// `void CameraTriggerMan_UpdateForRider(CameraTriggerMan*, Rider*)`.
-const CAMERA_TRIGGER_UPDATE_FOR_RIDER: u32 = 0x0016_d320;
 /// `void SSXAudioSystem_PlayWallHitSound(audio, Rider*, Surface*, int material)`.
 const PLAY_WALL_HIT_SOUND: u32 = 0x0029_6088;
 
@@ -494,7 +490,11 @@ fn wall_collision(c: &mut Cpu, r: u32, ground: u32, buf: u32) -> R<()> {
     if FpuF32::ZERO.le(depth) {
         wall_response(c, r, ground, buf, depth)?;
     }
-    gcall(c, CAMERA_TRIGGER_UPDATE_FOR_RIDER, [CAMERA_TRIGGER_MAN, r])?;
+    ssx3_game_camera::cameratriggerman_2::call_camera_trigger_man_update_for_rider(
+        c,
+        CAMERA_TRIGGER_MAN,
+        r,
+    )?;
     ssx3_game_intersect::riderspheretree_3::call_coll_hull_dtor(c, hull, 2)?;
     Ok(())
 }
@@ -508,7 +508,7 @@ fn wall_response(c: &mut Cpu, r: u32, ground: u32, buf: u32, depth: FpuF32) -> R
     // The push-out normal: flattened onto the ground plane when there is a ground normal (the
     // rider's up vector when on the ground), or the board's normal facing the contact when
     // grinding.
-    let on_ground = gcall(c, IS_ON_GROUND, [r])?;
+    let on_ground = crate::rider_transitions::call_rider_is_on_ground(c, r)?;
     let normal = rdq(c, contact + CONTACT_NORMAL);
     // A ground-normal argument that is the rider's own `ground_normal` is read typed.
     let g = if on_ground != 0 || ground == r.wrapping_add(R_GROUND_NORMAL) {

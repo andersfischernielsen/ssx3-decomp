@@ -37,19 +37,14 @@ const NO_ARGS: [u32; 0] = [];
 // --- Guest functions still called by address. ------------------------------------------------
 
 const AUDIO_SYSTEM_CTOR: u32 = 0x0028_4c68;
-const BANK_MONITOR_INSTALL_TICK_CALLBACK: u32 = 0x002a_dbf0;
 const SOUND_MANAGER_REF_STOPALL: u32 = 0x002a_df80;
 const GET_GAME_MODULE: u32 = 0x0028_b1c8;
 const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const IS_TRACK_GROUP_2_EVENT: u32 = 0x002a_4168;
 const IS_TRACK_GROUP_3_EVENT: u32 = 0x002a_41d8;
 const IS_EVENT_MODE_4: u32 = 0x002a_4040;
 const IS_TRACKED_SOUND_PLAYING: u32 = 0x0029_5028;
 const TRACK_SOUND: u32 = 0x0029_5628;
-const LEVEL_TO_VOLUME: u32 = 0x0028_73d8;
-const SET_CHANNEL_VOLUME: u32 = 0x0028_7700;
-const SND_BANK_MAN_LOAD_BANK_FROM_MEMORY: u32 = 0x0028_be60;
 const SSX_AUDIO_SYSTEM_GET_APP: u32 = 0x0028_b1c0;
 const MATH_ATAN: u32 = 0x0031_c228;
 
@@ -175,12 +170,8 @@ pub fn ssx_audio_system_create(c: &mut Cpu, speakers: u32) -> R<()> {
         c.sw(singleton, built as u64);
     }
     let sound = rd32(c, singleton);
-    let monitor = sound_object(c, sound);
-    gcall(
-        c,
-        BANK_MONITOR_INSTALL_TICK_CALLBACK,
-        [monitor.wrapping_add(0x1d8)],
-    )?;
+    let _monitor = sound_object(c, sound);
+    crate::bankmonitor_7::call_bank_monitor_install_tick_callback(c)?;
     Ok(())
 }
 
@@ -504,10 +495,12 @@ pub fn ssx_audio_system_load_memory_bank(c: &mut Cpu, this: u32, id: u32, data: 
     let bank = id >> 8;
     if data != 0 {
         let queue = sound_object(c, this);
-        gcall(
+        crate::bankmanager_3::call_snd_bank_man_load_bank_from_memory(
             c,
-            SND_BANK_MAN_LOAD_BANK_FROM_MEMORY,
-            [queue, bank.wrapping_add(8), data as u32, 0x20000],
+            queue,
+            bank.wrapping_add(8),
+            data as u32,
+            0x20000,
         )?;
         if bank < 2 {
             with_audio(c, this, |a| {
@@ -545,8 +538,8 @@ pub fn ssx_audio_system_enter_game_init(c: &mut Cpu, this: u32) -> R<()> {
     let table = c.read_object::<GameModule, _>(module, |g| g.ai);
     let value = c.read_object::<Ai, _>(table, |a| a.tick);
     with_audio(c, this, |a| a.grunt_cycle = value as i32);
-    let instance = call_v0(c, BE_LIBRARY_GET_INSTANCE, NO_ARGS)? as u32;
-    gcall(c, BE_LIBRARY_GET_INTERFACE, [instance, 0])?;
+    let _instance = call_v0(c, BE_LIBRARY_GET_INSTANCE, NO_ARGS)? as u32;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let flag = c.lb(0x0053_5c11);
     if flag == 1 || flag == 2 {
         crate::soundsys_25::call_ssx_audio_system_pa_say_20bb(c, this)?;
@@ -615,16 +608,13 @@ fn a_ssx_audio_system_level_to_volume(c: &mut Cpu) {
 /// converted volume to channels 1 and 8, and to channel 2 when the music exists and the mode is
 /// not the alternative one.
 pub fn ssx_audio_system_set_music_volume(c: &mut Cpu, this: u32, level: u32) -> R<()> {
-    gcall(c, LEVEL_TO_VOLUME, [this, level])?;
+    call_ssx_audio_system_level_to_volume(c, level)?;
     let volume = FpuF32(c.f[0]);
-    c.f[12] = volume.0;
-    gcall(c, SET_CHANNEL_VOLUME, [this, 1])?;
-    c.f[12] = volume.0;
-    gcall(c, SET_CHANNEL_VOLUME, [this, 8])?;
+    ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, 1, volume.0)?;
+    ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, 8, volume.0)?;
     let (dj_speech, radio_mode) = read_audio(c, this, |a| (a.dj_speech, a.radio_mode_id));
     if dj_speech != 0 && radio_mode != 2 {
-        c.f[12] = volume.0;
-        gcall(c, SET_CHANNEL_VOLUME, [this, 2])?;
+        ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, 2, volume.0)?;
     }
     Ok(())
 }
@@ -638,17 +628,14 @@ fn a_ssx_audio_system_set_music_volume(c: &mut Cpu) {
 /// `void SSXAudioSystem_SetSfxVolume(SSXAudioSystem* self, int level)` (0x287488): apply the
 /// converted volume to SFX channels 5, 3, 6, 7 and (when the extra bank exists) 9 and 10.
 pub fn ssx_audio_system_set_sfx_volume(c: &mut Cpu, this: u32, level: u32) -> R<()> {
-    gcall(c, LEVEL_TO_VOLUME, [this, level])?;
+    call_ssx_audio_system_level_to_volume(c, level)?;
     let volume = FpuF32(c.f[0]);
     for channel in [5u32, 3, 6, 7] {
-        c.f[12] = volume.0;
-        gcall(c, SET_CHANNEL_VOLUME, [this, channel])?;
+        ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, channel, volume.0)?;
     }
     if read_audio(c, this, |a| a.arcade_sfx) != 0 {
-        c.f[12] = volume.0;
-        gcall(c, SET_CHANNEL_VOLUME, [this, 9])?;
-        c.f[12] = volume.0;
-        gcall(c, SET_CHANNEL_VOLUME, [this, 0xa])?;
+        ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, 9, volume.0)?;
+        ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, 0xa, volume.0)?;
     }
     Ok(())
 }
@@ -662,9 +649,8 @@ fn a_ssx_audio_system_set_sfx_volume(c: &mut Cpu) {
 /// `void SSXAudioSystem_SetSpeechVolume(SSXAudioSystem* self, int level)` (0x287520): apply the
 /// converted volume to speech channel 4.
 pub fn audio_set_speech_volume(c: &mut Cpu, this: u32, level: u32) -> R<()> {
-    gcall(c, LEVEL_TO_VOLUME, [this, level])?;
-    c.f[12] = c.f[0];
-    gcall(c, SET_CHANNEL_VOLUME, [this, 4])?;
+    call_ssx_audio_system_level_to_volume(c, level)?;
+    ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, 4, c.f[0])?;
     Ok(())
 }
 
@@ -679,17 +665,13 @@ fn a_audio_set_speech_volume(c: &mut Cpu) {
 /// and 10; remember `on` at `+0x62b4`.
 pub fn ssx_audio_system_set_sfx_sub_channels_enabled(c: &mut Cpu, this: u32, on: u64) -> R<()> {
     if on == 0 {
-        c.f[12] = 0;
-        gcall(c, SET_CHANNEL_VOLUME, [this, 9])?;
-        c.f[12] = 0;
-        gcall(c, SET_CHANNEL_VOLUME, [this, 0xa])?;
+        ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, 9, 0)?;
+        ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, 0xa, 0)?;
     } else {
         crate::soundsys::call_ssx_audio_system_get_channel_volume(c, this, 5)?;
-        c.f[12] = c.f[0];
-        gcall(c, SET_CHANNEL_VOLUME, [this, 9])?;
+        ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, 9, c.f[0])?;
         crate::soundsys::call_ssx_audio_system_get_channel_volume(c, this, 5)?;
-        c.f[12] = c.f[0];
-        gcall(c, SET_CHANNEL_VOLUME, [this, 0xa])?;
+        ssx3_game_fe::music_abi_closure::call_volume_adapter(c, this, 0xa, c.f[0])?;
     }
     with_audio(c, this, |a| a.arcade_sfx = on as i32);
     Ok(())

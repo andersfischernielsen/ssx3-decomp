@@ -59,10 +59,6 @@ type V4 = [VuF32; 4];
 /// `GetLayerSequence(ctrl, layer)` and `FadeOutLayer(ctrl, layer)` (blend in `f12`).
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
 const ANIM_FADE_OUT_LAYER: u32 = 0x0031_1e88;
-/// `AI_GetFrameCounter()`.
-const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `Rider_SetTimedEvent(rider, event)` (time in `f12`).
-const RIDER_SET_TIMED_EVENT: u32 = 0x0010_e028;
 /// `SSXAudioSystem_GetInstance()`, `SpeechWipeoutRecover(audio, rider)` and
 /// `ResetWipeoutSfx(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -73,18 +69,10 @@ const AUDIO_RESET_WIPEOUT_SFX: u32 = 0x0029_e578;
 /// body's call.
 #[cfg(test)]
 const WIPEOUT_STATE_ROOT_OVERRIDE: u32 = 0x0013_6d40;
-/// `Replay_OnRiderWipeout(replay, a, b, rider)` and `WScriptMan_PostWipeoutEvent(event)`.
-const REPLAY_ON_RIDER_WIPEOUT: u32 = 0x0027_08f0;
 const POST_WIPEOUT_EVENT: u32 = 0x0030_9990;
-const SPIN_SET_SPIN_DIRECTION: u32 = 0x0013_5b30;
-const SPIN_APPLY_POSE_ROTATION: u32 = 0x0013_4dd0;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, 3)` and
 /// `BECharInt_GetAttrib4Factor(iface, a, b)` (answers `f0`).
 const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-const BECHARINT_GET_ATTRIB4_FACTOR: u32 = 0x0014_95a8;
-/// `Rider_BuildWorldMatrix(rider)`.
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `Math_Atan(x)` (argument in `f12`, answers `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
 
@@ -483,13 +471,11 @@ pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let factor = c.f[0];
     with_spin_control(c, this, |s| s.flip_axis_weight = f32::from_bits(factor));
     let (axis_a, axis_b) = read_rider(c, rider, |r| (fl(r.slewed[15].cur), fl(r.slewed[16].cur)));
-    c.f[13] = axis_a.0;
-    c.f[12] = axis_b.0;
-    gcall(c, SPIN_SET_SPIN_DIRECTION, [this])?;
-    let lib = gcall(c, BELIBRARY_GET_INSTANCE, NO_ARGS)?;
-    let iface = gcall(c, BELIBRARY_GET_INTERFACE, [lib, 3])?;
+    call_rider_spin_sub_set_spin_direction(c, this, axis_b.0, axis_a.0)?;
+    let _lib = gcall(c, BELIBRARY_GET_INSTANCE, NO_ARGS)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let (p1, p2) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
-    gcall(c, BECHARINT_GET_ATTRIB4_FACTOR, [iface, p1, p2])?;
+    ssx3_game_be::rider_attributes::call_attrib4_factor(c, p1, p2)?;
     let attrib = FpuF32(c.f[0]);
     let k4 = lit(c, LIT_SPIN_K4);
     let (scale_b, scale_a) = read_rider(c, rider, |r| (fl(r.flip_rate), fl(r.spin_rate)));
@@ -530,12 +516,8 @@ pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     });
     // The pose rotation takes the rider's pose (`+0x110`) by pointer; its typed port reads the
     // rider's position and rotation and the spin control through the helpers.
-    gcall(
-        c,
-        SPIN_APPLY_POSE_ROTATION,
-        [this, rider.wrapping_add(0x110)],
-    )?;
-    gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+    crate::ai_6::call_rider_spin_sub_apply_pose_rotation(c, this, rider.wrapping_add(0x110))?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     let decay = lit(c, LIT_EXIT_DECAY);
     let hi = lit(c, LIT_EXIT_HI);
     let x = fl(read_rider(c, rider, |r| r.spin_rate)) * decay;
@@ -633,11 +615,7 @@ pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let (metrix, replay_arg) = read_rider(c, rider, |r| (r.metrix, r.ai_index as u32));
     let metrix = metrix.wrapping_add(0xfc);
     let replay = c.read_object::<GameModule, _>(block, |g| g.replay);
-    gcall(
-        c,
-        REPLAY_ON_RIDER_WIPEOUT,
-        [replay, replay_arg, metrix, rider],
-    )?;
+    ssx3_game_replay::replaycache::call_a5_on_rider_wipeout(c, replay, replay_arg, metrix)?;
     let event = rd(c, gp.wrapping_add(GP_WIPEOUT_EVENT), 0);
     gcall(c, POST_WIPEOUT_EVENT, [event])?;
     Ok(())
@@ -648,7 +626,7 @@ pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 /// also in `a1`); when it answers nonzero start timed event 4 (time 0), then tell the audio
 /// system the rider recovers.
 pub fn rider_wipeout_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
-    let frame = gcall(c, AI_GET_FRAME_COUNTER, [this])?;
+    let frame = crate::rider_roster::call_frame_counter(c)?;
     if frame & 1 != 0 {
         return Ok(());
     }
@@ -660,8 +638,7 @@ pub fn rider_wipeout_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     let adjusted = slot.this(sub as u64) as u32;
     let answer = gcall64(c, target, &[adjusted, slot.delta as u32])?;
     if answer != 0 {
-        c.f[12] = 0;
-        gcall(c, RIDER_SET_TIMED_EVENT, [rider, 4])?;
+        crate::computer_2::call_rider_set_timed_event(c, rider, 4, 0)?;
     }
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
     gcall(c, AUDIO_SPEECH_WIPEOUT_RECOVER, [audio, rider])?;

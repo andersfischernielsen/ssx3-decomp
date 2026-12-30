@@ -44,9 +44,6 @@ type V4 = [VuF32; 4];
 const SCRIPT_CAM_TARGET_GET_POS: u32 = 0x0027_c2a8;
 /// `ScriptCam_ReadTargetFields(cam, float* out)` (ten floats).
 const SCRIPT_CAM_READ_TARGET_FIELDS: u32 = 0x0027_c300;
-/// `CameraWobble_UpdateTarget(wobble, float amount)` / `_UpdateRoll(wobble, float amount)`.
-const WOBBLE_UPDATE_TARGET: u32 = 0x0016_0028;
-const WOBBLE_UPDATE_ROLL: u32 = 0x0016_0130;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -304,10 +301,10 @@ pub fn target_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     let pos = rdq(c, this + SC_POS);
     wrq(c, this + SC_TARGET, vsub(pos, scaled));
 
-    c.f[12] = rdf(c, this + SC_R6C).0;
-    gcall(c, WOBBLE_UPDATE_TARGET, [this + TARGET_WOBBLE])?;
-    c.f[12] = rdf(c, this + SC_R70).0;
-    gcall(c, WOBBLE_UPDATE_ROLL, [this + TARGET_WOBBLE])?;
+    let target = rdf(c, this + SC_R6C).0;
+    crate::camera::call_camera_wobble_update_target(c, this + TARGET_WOBBLE, target)?;
+    let roll = rdf(c, this + SC_R70).0;
+    crate::camera::call_camera_wobble_update_roll(c, this + TARGET_WOBBLE, roll)?;
     Ok(())
 }
 

@@ -27,8 +27,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `FILE_load(name, 0x100)` (0x003e_18c8).
 const FILE_LOAD: u32 = 0x003e_18c8;
-/// `operator_new__FUi(size, tag, flags, 0)` (0x0031_7e30).
-const OPERATOR_NEW: u32 = 0x0031_7e30;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
@@ -78,10 +76,12 @@ pub fn irradiance_load(c: &mut Cpu, db: u32) -> R<()> {
     let src2 = src.wrapping_add(index_size);
     c.sw(db.wrapping_add(DB_INDEX), index as u64);
 
-    let samples = gcall(
+    let samples = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW,
-        [sample_size, IRRADIANCE_ARRAY_TAG, SAMPLE_ALLOC_FLAGS, 0],
+        sample_size,
+        IRRADIANCE_ARRAY_TAG,
+        SAMPLE_ALLOC_FLAGS,
+        0,
     )?;
     // The old delay slot reloads the index pointer before storing the samples pointer.
     let index_ptr = c.lw(db.wrapping_add(DB_INDEX)) as u32;

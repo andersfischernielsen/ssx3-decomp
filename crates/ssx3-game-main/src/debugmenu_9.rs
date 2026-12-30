@@ -25,7 +25,6 @@
 //! read, and the FPU leftovers. Kernel services: none.
 
 use crate::abi::arg64;
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -37,8 +36,6 @@ type R<T> = Result<T, Unwound>;
 
 const PAGE_CTOR: u32 = 0x002c_aa58;
 const PAGE_ADD_ITEM: u32 = 0x002c_bcc8;
-const INT_ITEM_CTOR: u32 = 0x002c_d8f8;
-const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
 
 // --- Guest data and constants. -----------------------------------------------------------------
 
@@ -244,10 +241,14 @@ fn add_item(c: &mut Cpu, this: u64, item: u32) -> R<()> {
 
 /// `cIntMenuItem(item, index, &gp[var], min, max, name)`.
 fn int_item(c: &mut Cpu, item: u32, index: u32, var: u32, min: u32, max: u32, name: u32) -> R<()> {
-    gcall(
+    ssx3_game_util::menu::call_int_item_ctor_3(
         c,
-        INT_ITEM_CTOR,
-        [item, index, GP_BASE.wrapping_add(var), min, max, name],
+        item,
+        index,
+        GP_BASE.wrapping_add(var),
+        min,
+        max,
+        name,
     )?;
     Ok(())
 }
@@ -262,12 +263,14 @@ fn float_item(
     min: u32,
     max: u32,
 ) -> R<()> {
-    c.f[12] = min;
-    c.f[13] = max;
-    gcall(
+    ssx3_game_util::menu::call_float_item_ctor_2(
         c,
-        FLOAT_ITEM_CTOR,
-        [item, index, GP_BASE.wrapping_add(var), name],
+        item,
+        index,
+        GP_BASE.wrapping_add(var),
+        name,
+        min,
+        max,
     )?;
     Ok(())
 }

@@ -27,16 +27,6 @@
 //! kept, native code charges no cycles), stale argument registers left for callees that ignore
 //! them, and `v0` leftovers of void functions. Kernel services: none (all calls are guest calls).
 
-const SSX_GET_BE_LIBRARY: u32 = 0x0028_b1e8;
-const SSX_IS_EVENT_MODE4: u32 = 0x002a_4040;
-const SSX_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const GET_RACE_MAN: u32 = 0x0028_b1d8;
-const GET_GRUNT_VOICE: u32 = 0x0029_f378;
-const BE_GET_BE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const GET_TRACK_INFO: u32 = 0x0014_4bc0;
-const SPEECH_SET_EVENT_CONTEXT: u32 = 0x002b_1458;
-const GET_SPEECH_CONTEXT_MASK: u32 = 0x002a_1bd8;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -56,7 +46,6 @@ type R<T> = Result<T, Unwound>;
 
 const GET_SELECTED_SONG_SED_VALUE: u32 = 0x002b_4908;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
-const EA_FILE_LOAD_FILE: u32 = 0x003e_1908;
 const SOUND_MANAGER_REF_CTOR: u32 = 0x002a_de88;
 const SND_BANK_MAN_CTOR: u32 = 0x0028_b9b8;
 const MIDI_BANKS_CTOR: u32 = 0x002a_8140;
@@ -176,9 +165,9 @@ fn load_grunt_slot(c: &mut Cpu, sys: u32, slot: u32, file: &[u8]) -> R<()> {
 /// grunt bank into slot 0xf. `GetSndLibrary` (0x28b1d8) is called with the caller's `a0` still
 /// in place, as the old body leaves it.
 pub fn ssx_audio_system_load_grunt_bank(c: &mut Cpu, sys: u32) -> R<()> {
-    let race = gcall(c, GET_RACE_MAN, [sys])? as u32;
+    let race = crate::audio_update::call_get_race_man(c)?;
     let arg1 = c.read_object::<Ai, _>(race, |a| a.riders[0]);
-    let _ = gcall(c, GET_GRUNT_VOICE, [sys, arg1])?;
+    let _ = crate::soundsys_14::call_ssx_audio_system_get_grunt_voice(c, arg1)?;
     let voice = c.g[V0][0];
     load_grunt_slot(c, sys, GRUNT_SLOT, grunt_bank_file(voice))?;
     load_grunt_slot(c, sys, GRUNT_AI_SLOT, GRUNT_AI_FILE)
@@ -273,11 +262,11 @@ pub fn ssx_audio_system_pa_say_race_intro(c: &mut Cpu, this: u32) -> R<()> {
     if crate::soundsys_2::call_audio_is_pa_speech_on(c, this)? == 0 {
         return Ok(());
     }
-    if gcall(c, SSX_IS_EVENT_MODE4, [this])? != 0 {
+    if crate::soundsys_4::call_ssx_audio_system_is_event_mode4(c)? != 0 {
         return Ok(());
     }
-    let be = gcall(c, BE_GET_BE, [this])?;
-    let _ = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _ = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     if c.lb(GAME_MODE_BYTE) != 0 {
         return Ok(());
     }
@@ -297,10 +286,8 @@ pub fn ssx_audio_system_pa_say_race_intro(c: &mut Cpu, this: u32) -> R<()> {
     }
     c.f[12] = 0;
     let speech = this.wrapping_add(SYS_SPEECH);
-    if gcall(
-        c,
-        SPEECH_SET_EVENT_CONTEXT,
-        [speech, 0, 0x20c0, 0, 0xb, 0, 0],
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x20c0, 0, 0xb, 0, 0, c.f[12],
     )? == 0
     {
         return Ok(());
@@ -322,20 +309,18 @@ pub fn ssx_audio_system_pa_say_20bb(c: &mut Cpu, this: u32) -> R<()> {
     }
     c.f[12] = 0;
     let speech = this.wrapping_add(SYS_SPEECH);
-    if gcall(
-        c,
-        SPEECH_SET_EVENT_CONTEXT,
-        [speech, 0, 0x20bb, 0, 0xb, 0, 0],
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x20bb, 0, 0xb, 0, 0, c.f[12],
     )? == 0
     {
         return Ok(());
     }
     let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
-    let be = gcall(c, SSX_GET_BE_LIBRARY, [this])?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let info = gcall(c, GET_TRACK_INFO, [iface])?;
+    let _be = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let info = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let track = rd32(c, info);
-    let mask = gcall(c, GET_SPEECH_CONTEXT_MASK, [this, track, 0xffff_ffff])?;
+    let mask = call_ssx_audio_system_get_speech_context_mask(c, track, 0xffff_ffff)?;
     let id = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, 0x20bb)?;
     let g = gp(c);
     let hook = rd32(c, g.wrapping_add(GP_SPEECH_POST));
@@ -358,15 +343,13 @@ pub fn ssx_audio_system_arcade_say_2145(c: &mut Cpu, this: u32, who: u64, arg: u
     if FpuF32::ZERO.le(value) {
         return Ok(());
     }
-    if gcall(c, SSX_IS_REPLAY_PLAYING, [this])? != 0 {
+    if crate::audio_update::call_is_replay_playing(c)? != 0 {
         return Ok(());
     }
     c.f[12] = 0;
     let speech = this.wrapping_add(SYS_SPEECH);
-    if gcall(
-        c,
-        SPEECH_SET_EVENT_CONTEXT,
-        [speech, 0, 0x2145, 0, 0xc, 0, 0],
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x2145, 0, 0xc, 0, 0, c.f[12],
     )? != 0
     {
         let id = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, 0x2145)?;
@@ -382,8 +365,8 @@ pub fn ssx_audio_system_arcade_say_2145(c: &mut Cpu, this: u32, who: u64, arg: u
 /// for track group 5 a fixed one after cue 0xd, otherwise one carrying the selected song's sed
 /// value. The 64-bit timer key is passed full-width in `a2` with the hook index in `t0`.
 pub fn ssx_audio_system_schedule_intro_music(c: &mut Cpu, this: u32) -> R<()> {
-    let be = gcall(c, BE_GET_BE, [this])?;
-    let _ = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _ = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     if read_audio(c, this, |a| a.first_time_on_peak) != 0 {
         return Ok(());
     }
@@ -431,7 +414,7 @@ pub fn crowd_audio_add_sample_file(c: &mut Cpu, list: u32, name: u32, flags: u32
     if c.peek_at(&[list], |c| c.lw(list)) as i64 >= SAMPLE_LIST_MAX {
         return Ok(0);
     }
-    let file = gcall(c, EA_FILE_LOAD_FILE, [name, flags])?;
+    let file = ssx3_game_sys::eafile::call_adapt_load_file(c, name, flags)?;
     Ok(c.lend_at(&[list], |c| {
         let count = rd32(c, list);
         let slot = list

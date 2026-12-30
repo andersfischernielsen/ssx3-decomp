@@ -28,21 +28,6 @@
 //! calls), the FPU condition bit left by `PlaySong`'s volume test, and the alignment branch of
 //! the stack copy the old body makes of the location record.
 
-const MUSIC_PLAY_SONG: u32 = 0x002b_35a0;
-const MUSIC_FADE_OUT: u32 = 0x002b_3d48;
-const SOUND_SYS_SND_RAND: u32 = 0x002a_df60;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_NEW_RACE_GET_LOCATION: u32 = 0x0014_4bc0;
-const AUDIO_REPLAY_MODE: u32 = 0x0028_8ae0;
-const AUDIO_GET_FOCUS_RIDER: u32 = 0x0028_5d98;
-const AUDIO_IS_PEAK_CHALLENGE_EVENT: u32 = 0x002a_42c8;
-const AUDIO_IS_PEAK_TIME_EVENT: u32 = 0x002a_4318;
-const AUDIO_IS_PEAK_POINTS_EVENT: u32 = 0x002a_4368;
-const AUDIO_IS_RACE_LOCATION: u32 = 0x002a_40e0;
-const AUDIO_IS_SLOPESTYLE_LOCATION: u32 = 0x002a_4158;
-const AUDIO_IS_BIG_AIR_LOCATION: u32 = 0x002a_41c8;
-const AUDIO_IS_HALFPIPE_LOCATION: u32 = 0x002a_4238;
-const AUDIO_GET_LOCATION_PEAK_BIT: u32 = 0x002a_1e20;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -282,11 +267,7 @@ pub fn ssx_audio_system_play_music(
     type_arg: u32,
     request_line: u32,
 ) -> R<()> {
-    let replay = gcall(
-        c,
-        AUDIO_REPLAY_MODE,
-        [sys, start_event, skip_peak_theme, type_arg],
-    )?;
+    let replay = crate::audio_update::call_is_replay_playing(c)?;
     if replay != 0 && rd_audio(c, sys, |a| a.replay_music_started) == 0 {
         return Ok(());
     }
@@ -299,11 +280,11 @@ pub fn ssx_audio_system_play_music(
 
     if radio == RADIO_MODE_MOUNTAIN {
         let peak = if type_arg == PEAK_FROM_LOCATION {
-            let lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
-            let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
-            let record = gcall(c, BE_NEW_RACE_GET_LOCATION, [iface])?;
+            let _lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+            let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+            let record = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
             let location = rd32(c, record);
-            gcall(c, AUDIO_GET_LOCATION_PEAK_BIT, [sys, location])?
+            crate::soundsys_25::call_ssx_audio_system_track_to_category(c, location)?
         } else {
             type_arg
         };
@@ -321,16 +302,16 @@ pub fn ssx_audio_system_play_music(
     }
 
     // The race location record: only its first word (locationID) is read.
-    let instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let iface = gcall(c, BE_GET_INTERFACE, [instance, 0])?;
-    let record = gcall(c, BE_NEW_RACE_GET_LOCATION, [iface])?;
+    let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let record = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let location = c.lw(record);
     let location_below_hub = (location as i64) < 17;
 
     let peak_theme = !location_below_hub
         && skip_peak_theme == 0
         && request_line == 0
-        && gcall(c, AUDIO_IS_PEAK_CHALLENGE_EVENT, [sys])? == 0;
+        && crate::bankmanager_2::call_ssx_audio_system_is_race_type6_to11(c)? == 0;
     if !peak_theme {
         // Default: play the current playlist song on the music control.
         let vt = rd32(c, sys.wrapping_add(AUDIO_MUSIC_VT));
@@ -349,17 +330,17 @@ pub fn ssx_audio_system_play_music(
             event = 0x24;
         }
         set_music_state(c, sys, event)?;
-        let rider = gcall(c, AUDIO_GET_FOCUS_RIDER, [sys, PEAK_FROM_LOCATION])?;
+        let rider = crate::audio_update::call_find_rider(c, PEAK_FROM_LOCATION)?;
         call_ssx_audio_system_reset_music_fade_in(c, sys, rider)?;
         return Ok(());
     }
 
     // Peak theme at a station.
-    let lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
-    let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
-    let record = gcall(c, BE_NEW_RACE_GET_LOCATION, [iface])?;
+    let _lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let record = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let location = rd32(c, record);
-    let peak = gcall(c, AUDIO_GET_LOCATION_PEAK_BIT, [sys, location])?;
+    let peak = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, location)?;
     let (name, tag) = match peak {
         1 => (STR_PEAK1_B, SONG_TAG_PEAK1),
         2 => (STR_PEAK2_B, SONG_TAG_PEAK2),
@@ -374,27 +355,27 @@ pub fn ssx_audio_system_play_music(
 
 /// `int cSSXAudio::GetSongCategory()` (0x28d8a0; `SSXAudioSystem_GetTrackMusicGroup`): the
 /// current race's song category 0..4 from the BE race location and game-event predicates.
-pub fn ssx_audio_system_get_track_music_group(c: &mut Cpu, sys: u32) -> R<u32> {
-    let instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let iface = gcall(c, BE_GET_INTERFACE, [instance, 0])?;
-    let record = gcall(c, BE_NEW_RACE_GET_LOCATION, [iface])?;
+pub fn ssx_audio_system_get_track_music_group(c: &mut Cpu, _sys: u32) -> R<u32> {
+    let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let record = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let location = rd32(c, record);
-    if gcall(c, AUDIO_IS_PEAK_TIME_EVENT, [sys])? != 0 {
+    if crate::soundsys_4::call_ssx_audio_system_is_race_type6_to8(c)? != 0 {
         return Ok(0);
     }
-    if gcall(c, AUDIO_IS_PEAK_POINTS_EVENT, [sys])? != 0 {
+    if crate::soundsys_4::call_ssx_audio_system_is_race_type9_to11(c)? != 0 {
         return Ok(1);
     }
-    if gcall(c, AUDIO_IS_RACE_LOCATION, [sys, location])? != 0 {
+    if crate::bankmanager_2::call_ssx_audio_system_is_track_id_group0(c, location)? != 0 {
         return Ok(0);
     }
-    if gcall(c, AUDIO_IS_SLOPESTYLE_LOCATION, [sys, location])? != 0 {
+    if crate::bankmanager_2::call_ssx_audio_system_is_track_id_group1(c, location)? != 0 {
         return Ok(1);
     }
-    if gcall(c, AUDIO_IS_BIG_AIR_LOCATION, [sys, location])? != 0 {
+    if crate::bankmanager_2::call_ssx_audio_system_is_track_id_group2(c, location)? != 0 {
         return Ok(2);
     }
-    if gcall(c, AUDIO_IS_HALFPIPE_LOCATION, [sys, location])? != 0 {
+    if crate::bankmanager_2::call_ssx_audio_system_is_track_id_group3(c, location)? != 0 {
         Ok(3)
     } else {
         Ok(4)
@@ -430,8 +411,7 @@ pub fn ssx_audio_system_on_event_select_enter(c: &mut Cpu, sys: u32) -> R<()> {
     crate::soundsys_26::call_ssx_audio_system_play_fe_sound(c, sys, 9)?;
     let monitor = sys.wrapping_add(AUDIO_MUSIC_SYS);
     if rd_audio(c, sys, |a| a.radio_mode_id) != RADIO_MODE_MOUNTAIN {
-        c.f[12] = 0x3f80_0000;
-        gcall(c, MUSIC_FADE_OUT, [monitor])?;
+        ssx3_game_fe::menu_audio_control_support::call_fade_out_adapter(c, monitor, 0x3f80_0000)?;
         call_ssx_audio_system_play_loading_screen_loop(c, sys)?;
         set_music_state(c, sys, 0)?;
         crate::bankmonitor_4::call_music_player_path_cmd_a(c, monitor, MAX_VOLUME)?;
@@ -616,13 +596,13 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
 pub fn ssx_audio_system_select_random_song(c: &mut Cpu, sys: u32) -> R<()> {
     let count = rd_audio(c, sys, |a| a.music_num_fe_songs);
     let previous = rd_audio(c, sys, |a| a.last_playlist_song);
-    let soundsys = sound_sys_ptr(c, sys);
-    let r1 = gcall(c, SOUND_SYS_SND_RAND, [soundsys])? & 0x7fff;
+    let _soundsys = sound_sys_ptr(c, sys);
+    let r1 = crate::bankmonitor::call_audio_rand(c)? & 0x7fff;
     let product = (r1 as i32).wrapping_mul(count as i32) as u32;
     let quotient = product / 0x7fff;
     wr_audio(c, sys, |a| &mut a.music_current_song_num, quotient);
-    let soundsys = sound_sys_ptr(c, sys);
-    let r2 = gcall(c, SOUND_SYS_SND_RAND, [soundsys])? & 0x7fff;
+    let _soundsys = sound_sys_ptr(c, sys);
+    let r2 = crate::bankmonitor::call_audio_rand(c)? & 0x7fff;
     let product = (r2 as i32).wrapping_mul(10) as u32;
     let steps = (product / 0x7fff).wrapping_add(1);
     let monitor = sys.wrapping_add(AUDIO_MUSIC_SYS);
@@ -657,10 +637,13 @@ pub fn ssx_audio_system_on_song_changed(
     sync_load: u32,
 ) -> R<()> {
     let monitor = sys.wrapping_add(AUDIO_MUSIC_SYS);
-    gcall(
+    crate::bankmonitor_9::call_music_player_play_song(
         c,
-        MUSIC_PLAY_SONG,
-        [monitor, song_name, bank_index, volume_control, sync_load],
+        monitor,
+        song_name,
+        bank_index,
+        volume_control,
+        sync_load,
     )?;
     crate::ssxaudio::call_ssx_audio_system_get_channel_gain(c, sys, 1, 0)?;
     // `clear f1; c.lt.s f1, f0; bc1f` leaves only when 0.0 < volume (by the PS2 float key).

@@ -270,8 +270,8 @@ fn time_limit_step(c: &mut Cpu, this: u32) -> R<Limit> {
 pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let world = rd32(c, gp.wrapping_sub(GP_WORLD));
-    let library = rd32(c, world + WORLD_BE);
-    gcall(c, BE_GET_INTERFACE, [library, 7])?;
+    let _library = rd32(c, world + WORLD_BE);
+    ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
     if rd32(c, RACE_ACTIVE) == 0 {
         return Ok(());
     }
@@ -291,8 +291,8 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
             return Ok(());
         }
     }
-    let instance = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
-    gcall(c, BE_GET_INTERFACE, [instance, 0])?;
+    let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let mode = c.lb(RACE_MODE) as u8;
     let limit = if mode == 0 || mode == 4 {
         let countdown = c.read_object::<Ai, _>(this, |a| a.end_of_race_timer);

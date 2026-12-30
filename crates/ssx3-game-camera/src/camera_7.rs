@@ -25,6 +25,7 @@
 //! the stack stores of the debug printf stub (its register save area below `sp`).
 
 /// `Math_SinCos(float* sin, float* cos, float x)` (`x` in `f12`).
+#[cfg(test)]
 const SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
@@ -48,13 +49,11 @@ type V4 = [VuF32; 4];
 
 /// `Math_Asin(x)` (`f12` in, `f0` out).
 const ASIN: u32 = 0x0031_c128;
-/// `cCSICubicSpline_InitWithStartSlope(spline, n, f12, f13)`.
-const SPLINE_INIT: u32 = 0x0031_d738;
-/// `cCSICubicSpline_AddPoint(spline, f12 = x, f13 = y)`.
-const SPLINE_ADD: u32 = 0x0031_d7e0;
 /// `cCSICubicSpline_Evaluate(spline, f12 = t)` (the value in `f0`).
+#[cfg(test)]
 const SPLINE_EVAL: u32 = 0x0031_dee0;
 /// `ChaseCameraAlgorithm_CheckDistanceReset(algorithm)`.
+#[cfg(test)]
 const CHECK_DISTANCE: u32 = 0x0016_8150;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -400,9 +399,7 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
 
     // The nine-key ease curve.
     let spline = this.wrapping_add(HP_ANGLE_SPLINE);
-    c.f[12] = 0;
-    c.f[13] = 0;
-    gcall(c, SPLINE_INIT, [spline, 9])?;
+    ssx3_game_bx::cubicspline_7::call_c_csi_cubic_spline_init_with_start_slope(c, spline, 9, 0, 0)?;
     const XS: [u32; 9] = [
         0x0000_0000,
         0x3e00_0000,
@@ -422,9 +419,7 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
             8 => FpuF32::ONE.0,
             _ => lit(c, YS[i - 1]).0,
         };
-        c.f[12] = *x;
-        c.f[13] = y;
-        gcall(c, SPLINE_ADD, [spline])?;
+        ssx3_game_bx::cubicspline::call_c_csi_cubic_spline_add_point(c, spline, *x, y)?;
     }
     with_chase(c, this, |a| a.half_pipe_cam_initialized = 1);
     Ok(())
@@ -447,14 +442,13 @@ fn half_pipe_swing(c: &mut Cpu, this: u32, info: u32) -> R<()> {
         wr32(c, G_SPLINE_ACTIVE, 1);
         let spline = this.wrapping_add(HP_ANGLE_SPLINE);
         wr32(c, G_CUR_SPLINE, spline);
-        c.f[12] = frac.0;
-        gcall(c, SPLINE_EVAL, [spline])?;
+        ssx3_game_bx::cubicspline::call_c_csi_cubic_spline_evaluate(c, spline, frac.0)?;
         let fraction = FpuF32(c.f[0]);
         let ang = FpuF32(read_chase(c, this, |a| a.half_pipe_rotator_angle));
         let half = (fraction * ang) * FpuF32(0x3f00_0000);
         c.f[12] = half.0;
         let (sn, cs) = lend(c, 0x10, |c, buf| -> R<(FpuF32, FpuF32)> {
-            gcall(c, SIN_COS, [buf, buf.wrapping_add(4)])?;
+            ssx3_game_util::math_sincos::call_sin_cos(c, buf, buf.wrapping_add(4), c.f[12])?;
             Ok((rdf(c, buf), rdf(c, buf.wrapping_add(4))))
         })?;
         let (rotator, inbound, full) = read_chase(c, this, |a| {
@@ -625,7 +619,7 @@ pub fn chase_camera_algorithm_apply_air_swing(
             with_chase(c, this, |a| a.position = uq(eye0));
         }
     }
-    gcall(c, CHECK_DISTANCE, [this])?;
+    crate::chase_view::call_check_distance(c, this)?;
     Ok(())
 }
 

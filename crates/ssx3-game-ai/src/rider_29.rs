@@ -18,10 +18,6 @@
 //! (`sp+0x10..0x38`) no callee reads, VU0 register and accumulator leftovers, stale `a1..a3` for
 //! callees that read only `a0`. Kernel services: none.
 
-/// `void Rider_BuildWorldMatrix(Rider*)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `AnimController_RotateRoots(anim)`, the angle in `f12`.
-const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
 use crate::abi::{arg, farg, ret, set_fret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -147,7 +143,7 @@ fn rebuild(c: &mut Cpu, r: u32) -> R<()> {
         let a = [axis[0], axis[1], axis[2], VuF32::ZERO];
         x.rotation = floats(qmul(a, lanes(x.rotation)));
     });
-    gcall(c, BUILD_WORLD_MATRIX, [r])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, r)?;
     crate::rider_16::call_rider_toggle_stance(c, r)?;
     Ok(())
 }
@@ -163,8 +159,7 @@ fn lean(c: &mut Cpu, r: u32, l: &Lean) -> R<()> {
         crate::rider_orientation::call_rider_rotate_around_axis(c, r, at, angle.0)
     })?;
     let anim = read_rider(c, r, |x| x.rider_anim);
-    c.f[12] = angle.0;
-    gcall(c, ANIM_ROTATE_ROOTS, [anim])?;
+    ssx3_game_animation::root_rotation::call_rotate_roots(c, anim, angle.0)?;
     let anim = read_rider(c, r, |x| x.rider_anim);
     let sin_angle = lit(c, l.sin_angle);
     c.f[12] = sin_angle.0;

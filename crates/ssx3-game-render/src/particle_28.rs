@@ -22,13 +22,8 @@
 //! `SprStream_EndBlockAligned` ignores `a3`). Kernel services: none. No function is held out of
 //! `TYPED`.
 
-/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x0038_f460).
-const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
-/// `SprStream_EndBlockAligned(stream, end, 4)` (0x0038_f668).
-const SPR_STREAM_END_BLOCK: u32 = 0x0038_f668;
 use crate::abi::{arg, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -248,7 +243,7 @@ pub fn ps2_graphics_man_draw_emitter(c: &mut Cpu, gm: u32, emitter: u32) -> R<u3
     wr32(c, t.wrapping_add(RS_W2), w2b);
 
     let pkt = rd32(c, gm.wrapping_add(GM_CURSOR));
-    let block = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, pkt, 0xffff_ffff, 0])?;
+    let block = crate::scratchpad::call_begin(c, stream, pkt, 0xffff_ffff)?;
 
     // Block header and the emitter descriptor (21 quads from emitter + 0).
     c.sd(block, EMITTER_BLOCK_KIND);
@@ -266,7 +261,7 @@ pub fn ps2_graphics_man_draw_emitter(c: &mut Cpu, gm: u32, emitter: u32) -> R<u3
     c.sd(data_end.wrapping_add(8), BLOCK_TAIL_TAG);
     let stream_end = rd32(c, gp.wrapping_add(GP_SPR_STREAM));
     let end_block = data_end.wrapping_add(0x10);
-    let next = gcall(c, SPR_STREAM_END_BLOCK, [stream_end, end_block, 4])?;
+    let next = crate::scratchpad::call_end_aligned(c, stream_end, end_block, 4)?;
 
     let valid = rd32(c, gm.wrapping_add(GM_MATRICES_VALID));
     wr32(c, gm.wrapping_add(GM_CURSOR), next);
@@ -346,11 +341,7 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
             let pkt_start = rd32(c, gm.wrapping_add(GM_CURSOR));
             let stream = rd32(c, gp.wrapping_add(GP_SPR_STREAM));
             let next_index = index.wrapping_add(1);
-            let block = gcall(
-                c,
-                SPR_STREAM_BEGIN_BLOCK,
-                [stream, pkt_start, 0xffff_ffff, 0],
-            )?;
+            let block = crate::scratchpad::call_begin(c, stream, pkt_start, 0xffff_ffff)?;
 
             // Block header.
             c.sd(block, DYNAMIC_BLOCK_KIND);
@@ -482,7 +473,7 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
             c.sd(tail_dest.wrapping_add(8), BLOCK_TAIL_TAG);
             let stream_end = rd32(c, gp.wrapping_add(GP_SPR_STREAM));
             let end_block = tail_dest.wrapping_add(0x10);
-            let next = gcall(c, SPR_STREAM_END_BLOCK, [stream_end, end_block, 4])?;
+            let next = crate::scratchpad::call_end_aligned(c, stream_end, end_block, 4)?;
 
             let ring = rd32(c, gm.wrapping_add(GM_RING));
             wr32(c, gm.wrapping_add(GM_CURSOR), next);

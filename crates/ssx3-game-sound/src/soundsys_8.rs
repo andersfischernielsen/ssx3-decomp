@@ -29,15 +29,6 @@
 //! `v0` leftovers of void functions. Kernel services: none (the sound-lock/SPU calls are guest
 //! calls).
 
-const SND_SHUTDOWN: u32 = 0x003b_5320;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const PS2_SOUND_MANAGER_CTOR: u32 = 0x002a_8c20;
-const MEMSET: u32 = 0x0041_6210;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const BANK_MONITOR_STOP_BY_BANK: u32 = 0x002a_d650;
-const SSX_AUDIO_GET_RACE_MAN: u32 = 0x0028_b1d8;
-const SSX_AUDIO_START_LOOP_SFX: u32 = 0x0029_d370;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -275,7 +266,7 @@ pub fn midi_banks_push_play_params(c: &mut Cpu, banks: u32, p: u32, channel: u32
     let cur = opts_cursor(c, desc);
     let rec_base = opts(c, desc, |a| a.opts_current);
     let arr38 = opts(c, desc, |a| a.opts_base_vol);
-    let t0 = opts(c, desc, |a| a.opts_current);
+    let _t0 = opts(c, desc, |a| a.opts_current);
     let a3 = cur.wrapping_shl(2).wrapping_add(arr38);
     let byte = c.lb(cur.wrapping_mul(MIDI_RECORD_SIZE).wrapping_add(rec_base));
     c.sw(a3, byte);
@@ -291,11 +282,7 @@ pub fn midi_banks_push_play_params(c: &mut Cpu, banks: u32, p: u32, channel: u32
         .wrapping_add(MIDI_DESC_40);
     // The cleared slot is the level's callback (`mCallback[4]`).
     c.lend_at(&[memset_at], |c| {
-        gcall(
-            c,
-            MEMSET,
-            [memset_at, 0, MIDI_CLEAR_SIZE, a3, t0, MIDI_RECORD_SIZE],
-        )
+        ssx3_game_libc::mem::call_memset(c, memset_at, 0, MIDI_CLEAR_SIZE)
     })?;
 
     let v1 = opts_cursor(c, desc);
@@ -391,10 +378,10 @@ pub fn ps2_sound_manager_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     wr32(c, this, SM_VTABLE);
     let buf = read_ps2_sound_manager(c, this, |m| m.sound_heap);
     if buf != 0 {
-        gcall(c, EA_MEM_FREE, [buf, flags as u32])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buf)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this, flags as u32])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -403,10 +390,10 @@ pub fn ps2_sound_manager_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 /// `-1`, shut the driver down and free the owned buffer.
 pub fn ps2_sound_manager_shutdown(c: &mut Cpu, this: u32) -> R<()> {
     ssx3_game_sys::snd_dsp::call_spu_mem_set_base(c, 0xffff_ffff, 0xffff_ffff)?;
-    gcall(c, SND_SHUTDOWN, [0xffff_ffff, 0xffff_ffff])?;
+    ssx3_game_sys::snd_chan::call_shutdown(c)?;
     let buf = read_ps2_sound_manager(c, this, |m| m.sound_heap);
     if buf != 0 {
-        gcall(c, EA_MEM_FREE, [buf, 0xffff_ffff])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buf)?;
     }
     with_ps2_sound_manager(c, this, |m| m.sound_heap = 0);
     Ok(())
@@ -420,7 +407,7 @@ pub fn ps2_sound_manager_create(c: &mut Cpu) -> R<u64> {
     if ptr as u32 != 0 {
         c.object::<Ps2SoundManager>(ptr as u32);
     }
-    let _ = gcall(c, PS2_SOUND_MANAGER_CTOR, [ptr, 0x0048_3168, 0, 0])?;
+    let _ = call_ps2_sound_manager_ctor(c, ptr)?;
     Ok(c.g[V0][0])
 }
 
@@ -661,8 +648,13 @@ pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
                     let _ = tracked_push_word(c, this, stop as u64);
                     let _ = tracked_push_word(c, this, extra as u64);
                 } else if stop != 0 {
-                    c.f[12] = 0;
-                    let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle as u32, 1])?;
+                    let _ = crate::bank_lookup::call_bank_monitor_stop_handle(
+                        c,
+                        bm,
+                        handle as u32,
+                        1,
+                        0,
+                    )?;
                 }
             }
         }
@@ -691,8 +683,7 @@ pub fn ssx_audio_system_update_object_loops(c: &mut Cpu, this: u32) -> R<()> {
                 let chans = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
                 let bm = vbase(c, chans).wrapping_add(AUDIO_BANK_MONITOR);
                 let handle = read_audio(c, this, |a| a.attached_sounds[i].handle as u32);
-                c.f[12] = 0;
-                let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle, 1])?;
+                let _ = crate::bank_lookup::call_bank_monitor_stop_handle(c, bm, handle, 1, 0)?;
                 with_audio(c, this, |a| a.attached_sounds[i].used = 0);
             } else {
                 let bone = read_audio(c, this, |a| a.attached_sounds[i].mesh);
@@ -758,7 +749,7 @@ fn stop_event_bank(c: &mut Cpu, this: u32, on: u32, fade_gp: u32) -> R<()> {
     };
     let bm = obj.wrapping_add(AUDIO_BANK_MONITOR);
     c.lwc1(12, gp_sub(c, fade_gp));
-    gcall(c, BANK_MONITOR_STOP_BY_BANK, [bm, bank])?;
+    crate::bankmonitor::call_bank_monitor_stop_by_bank(c, bm, bank, c.f[12])?;
     Ok(())
 }
 
@@ -768,8 +759,8 @@ fn stop_event_bank(c: &mut Cpu, this: u32, on: u32, fade_gp: u32) -> R<()> {
 /// start the loop sfx; afterwards stop it (with the `.lit4` fade) and stop the banks of the two
 /// race events.
 pub fn ssx_audio_system_update_race_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
-    let race_man = gcall(c, SSX_AUDIO_GET_RACE_MAN, [this])?;
-    let race_state = c.read_object::<Ai, _>(race_man as u32, |a| a.riders[0]);
+    let race_man = crate::audio_update::call_get_race_man(c)?;
+    let race_state = c.read_object::<Ai, _>(race_man, |a| a.riders[0]);
     let loop_id = read_rider(c, race_state, |x| x.ground_poly_id);
     if loop_id == 0xffff_ffff {
         return Ok(());
@@ -781,7 +772,7 @@ pub fn ssx_audio_system_update_race_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
     with_audio(c, this, |a| a.last_patch_rid = loop_id);
     let phase = read_rider(c, race_state, |x| x.ground_material) as i64;
     if phase < RACE_PHASE_LOOPING {
-        let _ = gcall(c, SSX_AUDIO_START_LOOP_SFX, [this, race_state])?;
+        let _ = crate::soundsys_2::call_start_loop_sfx(c, this)?;
     } else {
         c.lwc1(12, gp_sub(c, GP_LOOP_FADE));
         let _ = gcall(c, SSX_AUDIO_STOP_LOOP_SFX, [this, race_state])?;

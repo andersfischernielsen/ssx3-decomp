@@ -32,7 +32,6 @@ const MEMSET: u32 = 0x0041_6210;
 const MEMCPY: u32 = 0x0041_605c;
 const LOBBY_LIST_GROW: u32 = 0x003e_e028;
 const LOBBY_HASH_GROW_POOL: u32 = 0x003e_e900;
-const LOBBY_MERGE_SORT: u32 = 0x003e_f210;
 const LIST_COMPARE_THUNK: u32 = 0x003e_e1b0;
 
 // --- List header and entry layout. -------------------------------------------------------------
@@ -574,16 +573,13 @@ pub fn lobby_list_sort(c: &mut Cpu, list: u32) -> R<u32> {
     wr32(c, list.wrapping_add(LIST_ENTRY_COUNT), total_count);
     if compare != 0 {
         let visible = rd32(c, list.wrapping_add(LIST_VISIBLE_COUNT));
-        gcall(
+        crate::lobbyutil_2::call_lobby_merge_sort(
             c,
-            LOBBY_MERGE_SORT,
-            [
-                list,
-                entries_now,
-                visible,
-                LIST_ENTRY_BYTES,
-                LIST_COMPARE_THUNK,
-            ],
+            list,
+            entries_now,
+            visible,
+            LIST_ENTRY_BYTES,
+            LIST_COMPARE_THUNK,
         )?;
     }
     wr32(c, list.wrapping_add(LIST_NOTIFY_DIRTY), 0);

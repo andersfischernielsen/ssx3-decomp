@@ -604,15 +604,15 @@ fn libmrpc_request_end_a(c: &mut Cpu) {
 // checks inside loops, register garbage in the temporaries.
 
 // Guest functions still register-level (called by address).
-const STOP_DMA: u32 = 0x0042_4070;
+#[cfg(test)]
 const LOAD_FILE_INIT: u32 = 0x0042_b068;
+#[cfg(test)]
 const NEEDS_REBIND: u32 = 0x0042_b168;
 const CALL_RPC: u32 = 0x0042_6d18;
 const BIND_RPC: u32 = 0x0042_6b48;
 const MEMCMP: u32 = 0x0041_5fc8;
 const STRNCPY: u32 = 0x0041_6ce0;
 const EINTR: u32 = 0x0042_c0c0;
-const SET_DCHAIN: u32 = 0x0042_4190;
 
 /// The SIF command state (`sSifCmdData`).
 const CMD_DATA: u32 = 0x0052_bcd8;
@@ -733,7 +733,7 @@ pub fn sce_sif_cmd_intr_handler(c: &mut Cpu) -> R<u32> {
             let v = c.bus.read128((recv & !0xf).wrapping_add(q * 16));
             c.bus.write128(buf + q * 16, v);
         }
-        gcall(c, SET_DCHAIN, [0u32; 0])?;
+        call_isce_sif_set_dchain_a(c)?;
         dispatch_command(c, buf)
     })?;
     c.ei();
@@ -798,10 +798,10 @@ fn call_rpc(
 /// and its interface still the one the bind found (`libkernl_LoadfileNeedsRebind`). `Some(err)`
 /// is the call's result.
 fn loader_ready(c: &mut Cpu) -> R<Option<u32>> {
-    if (gcall(c, LOAD_FILE_INIT, [0u32; 0])? as i32) < 0 {
+    if (call_sce_sif_load_file_init_a(c)? as i32) < 0 {
         return Ok(Some(ERR_NOINIT));
     }
-    if gcall(c, NEEDS_REBIND, [0u32; 0])? != 0 {
+    if call_libkernl_loadfile_needs_rebind_a(c)? != 0 {
         return Ok(Some(ERR_REBIND));
     }
     Ok(None)
@@ -1149,9 +1149,6 @@ adapter!(sce_sif_load_iop_heap_a, |c| {
 const SET_DMA: u32 = 0x0042_4160;
 #[cfg(test)]
 const GET_REG: u32 = 0x0042_41b0;
-const RESET_TTY: u32 = 0x0042_4220;
-const INIT_RPC: u32 = 0x0042_6408;
-const EXIT_RPC: u32 = 0x0042_65a8;
 const ADD_CMD_HANDLER: u32 = 0x0042_6020;
 const GET_SREG: u32 = 0x0042_5cf0;
 const DINTR: u32 = 0x0042_c078;
@@ -1496,7 +1493,7 @@ adapter!(sce_sif_load_elf_part_a, |c| {
 /// (`kind` 2, 1, 0) to the value at `*value`: 0, `ERR_NOINIT` while the loader is not bound,
 /// `ERR_WIDTH` for another kind (after the address and kind went to the block), `ERR_RPC`.
 pub fn sce_sif_iop_set_val(c: &mut Cpu, addr: u32, value: u32, kind: u32) -> R<u32> {
-    if (gcall(c, LOAD_FILE_INIT, [0u32; 0])? as i32) < 0 {
+    if (call_sce_sif_load_file_init_a(c)? as i32) < 0 {
         return Ok(ERR_NOINIT);
     }
     wr32(c, LF_DATA, addr);
@@ -1527,7 +1524,7 @@ adapter!(sce_sif_iop_set_val_a, |c| {
 /// `int sceSifIopGetVal(addr, value*, kind)` (0x42bbf8): read the IOP word/half/byte at `addr`
 /// into `*value`: 0, `ERR_NOINIT`, `ERR_WIDTH` for a kind above 2 (before any call), `ERR_RPC`.
 pub fn sce_sif_iop_get_val(c: &mut Cpu, addr: u32, value: u32, kind: u32) -> R<u32> {
-    if (gcall(c, LOAD_FILE_INIT, [0u32; 0])? as i32) < 0 {
+    if (call_sce_sif_load_file_init_a(c)? as i32) < 0 {
         return Ok(ERR_NOINIT);
     }
     if kind >= 3 {
@@ -1573,7 +1570,7 @@ pub fn sce_sif_sync_iop(c: &mut Cpu) -> R<u32> {
     if call_sce_sif_get_reg_a(c, 4)? & 0x4_0000 == 0 {
         return Ok(0);
     }
-    gcall(c, RESET_TTY, [0u32; 0])?;
+    crate::kernel::call_libkernl_reset_tty_init_a(c)?;
     Ok(1)
 }
 adapter!(sce_sif_sync_iop_a, |c| sce_sif_sync_iop(c));
@@ -1583,7 +1580,7 @@ adapter!(sce_sif_sync_iop_a, |c| sce_sif_sync_iop(c));
 /// (DMA descriptor `{ packet, SIF register 0x80000000, 0x68, 0x44 }` in a scratch block); when
 /// the transfer was queued sets the status bits and returns 1, else 0.
 pub fn sce_sif_reset_iop(c: &mut Cpu, arg: u32, mode: u32) -> R<u32> {
-    gcall(c, STOP_DMA, [0u32; 0])?;
+    call_sce_sif_stop_dma_a(c)?;
     let sreg0 = call_sce_sif_get_reg_a(c, 0x8000_0000)?;
     wr32(c, RESET_PKT + 0x14, mode);
     let mut len = 0u32;
@@ -1631,8 +1628,8 @@ pub fn sce_sif_reboot_iop(c: &mut Cpu, img: u32) -> R<u32> {
         gcall(c, PRINTF, [STR_REBOOT_LONG, img])?;
         return Ok(0);
     }
-    gcall(c, INIT_RPC, [0u32; 1])?;
-    gcall(c, EXIT_RPC, [0u32; 0])?;
+    call_sce_sif_init_rpc_a(c)?;
+    call_sce_sif_exit_rpc_a(c)?;
     lend(c, 0x80, |c, buf| {
         let mut n = 0u32;
         for src in [REBOOT_PREFIX, img] {
@@ -1676,8 +1673,6 @@ adapter!(sce_sif_reboot_iop_a, |c| {
 
 const SEND_CMD_INNER: u32 = 0x0042_6078;
 const ISEND_CMD: u32 = 0x0042_61f0;
-const INIT_CMD: u32 = 0x0042_5d38;
-const EXIT_CMD: u32 = 0x0042_5fb8;
 #[cfg(test)]
 const SEARCH_SVDATA: u32 = 0x0042_6a48;
 
@@ -1899,7 +1894,7 @@ pub fn sce_sif_init_rpc(c: &mut Cpu) -> R<u32> {
     }
     wr32(c, RPC_INIT, 1);
     gcall(c, EINTR, [0u32; 0])?;
-    gcall(c, INIT_CMD, [0u32; 0])?;
+    crate::kernel::call_sce_sif_init_cmd_a(c)?;
     gcall(c, DINTR, [0u32; 0])?;
     let st = SIF_RPC_STATE;
     wr32(c, st + RS_SEND_COUNT, 0x20);
@@ -1946,7 +1941,7 @@ adapter!(sce_sif_init_rpc_a, |c| sce_sif_init_rpc(c));
 
 /// `int sceSifExitRpc(void)` (0x4265a8): `sceSifExitCmd`, then the client word is cleared.
 pub fn sce_sif_exit_rpc(c: &mut Cpu) -> R<u32> {
-    gcall(c, EXIT_CMD, [0u32; 0])?;
+    crate::kernel::call_sce_sif_exit_cmd_a(c)?;
     wr32(c, RPC_INIT, 0);
     Ok(0)
 }

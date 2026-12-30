@@ -33,10 +33,6 @@
 //! VU0 register / accumulator / Q / FCC leftovers, and the stale argument registers the callees
 //! do not read (`a3` and up of most calls). Kernel services: none.
 
-/// `AirPredictor_Prime(predictor, pos, vel)` (the launch speed in `f12`).
-const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
-/// `AnimController_PlayAnim(anim, id, 0)` (the blend time `-1.0` in `f12`).
-const PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -66,9 +62,6 @@ const START_WIPEOUT: u32 = 0x0010_eb30;
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
 /// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
 const PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
-/// `RiderGroundState_CollideWalls(state)` (the old body leaves `a1 = rider`).
-const GROUND_COLLIDE_WALLS: u32 = 0x0013_f488;
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 const RIDER_HANDLE_IMPACT: u32 = 0x0010_5d98;
 /// `SSXAudioSystem_GetInstance()` / `SSXAudioSystem_PlayGroundWallHitSound(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -271,15 +264,12 @@ pub fn rider_air_state_enter(c: &mut Cpu, this: u32, previous: u32) -> R<()> {
     let rider = vbase(c, this + AS_RIDER);
     let speed = lit(c, LIT_AIR_LAUNCH);
     let predictor = read_rider(c, rider, |x| x.air_predictor);
-    c.f[12] = speed.0;
-    gcall(
+    crate::airpredictor::call_air_predictor_prime(
         c,
-        AIR_PREDICTOR_PRIME,
-        [
-            predictor,
-            rider.wrapping_add(R_POS),
-            rider.wrapping_add(R_VEL),
-        ],
+        predictor,
+        rider.wrapping_add(R_POS),
+        rider.wrapping_add(R_VEL),
+        speed.0,
     )?;
     Ok(())
 }
@@ -296,8 +286,13 @@ pub fn rider_air_state_play_land_anim2(c: &mut Cpu, this: u32, vy: FpuF32) -> R<
     let hard = lit(c, LIT_HARD_LANDING);
     if vy.lt(hard) {
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        c.f[12] = 0xbf80_0000;
-        gcall(c, PLAY_ANIM, [anim, 0x3f, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            anim,
+            0x3f,
+            0,
+            0xbf80_0000,
+        )?;
         with_rider(c, rider, |x| x.spin_rate = 0.0);
         return Ok(());
     }
@@ -311,8 +306,7 @@ pub fn rider_air_state_play_land_anim2(c: &mut Cpu, this: u32, vy: FpuF32) -> R<
         let medium = lit(c, LIT_MEDIUM_LANDING);
         if vy.lt(medium) { 0x3e } else { 0x3d }
     };
-    c.f[12] = 0xbf80_0000;
-    gcall(c, PLAY_ANIM, [anim, id, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, id, 0, 0xbf80_0000)?;
     Ok(())
 }
 
@@ -382,7 +376,7 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     let walls = read_rider(c, rider, |x| x.sphere_tree);
     let mask = rd32(c, GP_BASE.wrapping_sub(GP_WALL_MASK));
     with_sphere_tree(c, walls, |x| x.sph_mask = mask);
-    c.peek_at(&[this], |c| gcall(c, GROUND_COLLIDE_WALLS, [this, rider]))?;
+    c.peek_at(&[this], |c| call_rider_ground_state_collide_walls(c, this))?;
     let walls = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, walls, |x| x.sph_mask = 0xffff_ffff);
     crate::rider_3::call_rider_handle_wall_collision(c, rider, 0)?;
@@ -568,7 +562,7 @@ fn collide_walls_hit(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     });
     // Rider_DeflectAlongWall(rider, &contact); Rider_BuildWorldMatrix(rider)
     crate::rider_motion::call_deflect_along_wall(c, rider, buf)?;
-    gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     // Rider_HandleImpact(rider, &{ contact.pos, dir, contact.normal, into }, contact.material)
     let pos = rdq(c, buf + F_HIT);
     let normal = rdq(c, buf + F_HIT_NORMAL);

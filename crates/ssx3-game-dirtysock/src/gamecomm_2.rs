@@ -42,8 +42,6 @@ const C_COMM_SYSTEM_GET_CHANNEL_STATUS: u32 = 0x0025_5e40;
 const UI_STATE_MGR_GET_ACTIVE_STATE: u32 = 0x0039_fa88;
 const GAME_UI_OPEN_SCREEN: u32 = 0x0020_ab50;
 const C_GAME_COMM_RECEIVE_PACKETS: u32 = 0x0025_7cd8;
-const C_GAME_COMM_FREE_PACKET: u32 = 0x0025_81b8;
-const C_GAME_COMM_ALLOC_PACKET: u32 = 0x0025_8188;
 const C_COMM_SYSTEM_CHANNEL_RECV: u32 = 0x0025_5dc0;
 const C_GAME_COMM_CHECK_CONNECTION: u32 = 0x0025_77c8;
 const C_GAME_COMM_FLUSH_SEND_QUEUE: u32 = 0x0025_7dc0;
@@ -514,7 +512,7 @@ fn pop_packet_with(
     let length = c.lhu(packet.wrapping_add(2)) as u32;
     let payload = length.wrapping_sub(4);
     copy(c, packet.wrapping_add(4), payload)?;
-    gcall(c, C_GAME_COMM_FREE_PACKET, [this, packet])?;
+    crate::gamecomm_3::call_c_game_comm_free_packet(c, packet)?;
     if ring == 0 {
         wr32(c, this.wrapping_add(C_SYNC_INPUT_DELAY), 0);
         wr32(c, this.wrapping_add(C_WAITING_TIMER), 0);
@@ -570,7 +568,7 @@ fn receive_packets(c: &mut Cpu, this: u32) -> R<()> {
     loop {
         let mut packet = rd32(c, this.wrapping_add(C_PACKET_CACHE));
         if packet == 0 {
-            let fresh = gcall(c, C_GAME_COMM_ALLOC_PACKET, [this])?;
+            let fresh = crate::gamecomm_3::call_c_game_comm_alloc_packet(c)?;
             let conn = rd32(c, gp_below(c, GP_CONN));
             let channel = rd32(c, this.wrapping_add(C_CHANNEL));
             wr32(c, this.wrapping_add(C_PACKET_CACHE), fresh);

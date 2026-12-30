@@ -2,7 +2,6 @@
 //! guest layout for the remaining front-end readers; temporary values are native locals.
 
 use crate::abi;
-use crate::call::gcall;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
@@ -29,7 +28,7 @@ fn gcall_wide(c: &mut Cpu, target: u32, args: [u64; 4]) -> Result<u64, Unwound> 
 
 /// Replaces the old selection buffer, recording and allocating the signed-byte state count.
 pub fn fe_flow_state_init(c: &mut Cpu, this: u32, count: i8) -> Flow {
-    gcall(c, FREE_FLOW_STATE, [this])?;
+    call_fe_flow_state_free_a(c, this)?;
     c.sb(this.wrapping_add(NUM_STATES), count as u8 as u64);
     let size = count as i64 as u64;
     let selections = gcall_wide(c, ALLOCATE, [size, ALLOCATION_NAME as u64, 0x100, 0])?;

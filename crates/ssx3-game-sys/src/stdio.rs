@@ -88,7 +88,7 @@ const SAPP: u32 = 0x100;
 /// The flag `__sread`/`__swrite`/`__sseek` keep in sync with the success of the last call.
 const SOPT: u32 = 0x1000;
 
-/// `struct reent`: stdout, the glue list, the locale name used by `_mbtowc_r`.
+/// `struct _reent`: stdout, the glue list, the locale name used by `_mbtowc_r`.
 const REENT_STDOUT: u32 = 0x8;
 const REENT_GLUE: u32 = 0x1d8;
 const REENT_LOCALE: u32 = 0x34;
@@ -250,7 +250,7 @@ fn stuck(c: &mut Cpu, what: &str) -> Unwound {
 pub fn sread(c: &mut Cpu, cookie: u32, buf: u32, n: u32) -> R<u32> {
     let data = lw(c, cookie + FP_DATA);
     let fd = lh(c, cookie + FP_FILE);
-    let got = gcall(c, READ_R, [data, fd, buf, n])?;
+    let got = call_read_r(c, data, fd, buf, n)?;
     if (got as i32) < 0 {
         let flags = lhu(c, cookie + FP_FLAGS);
         sh(c, cookie + FP_FLAGS, flags & !SOPT);
@@ -267,13 +267,13 @@ pub fn swrite(c: &mut Cpu, cookie: u32, buf: u32, n: u32) -> R<u32> {
     if lhu(c, cookie + FP_FLAGS) & SAPP != 0 {
         let data = lw(c, cookie + FP_DATA);
         let fd = lh(c, cookie + FP_FILE);
-        gcall(c, LSEEK_R, [data, fd, 0, 2])?;
+        call_lseek_r(c, data, fd, 0, 2)?;
     }
     let flags = lhu(c, cookie + FP_FLAGS);
     let fd = lh(c, cookie + FP_FILE);
     let data = lw(c, cookie + FP_DATA);
     sh(c, cookie + FP_FLAGS, flags & !SOPT);
-    gcall(c, WRITE_R, [data, fd, buf, n])
+    call_write_r(c, data, fd, buf, n)
 }
 
 /// `int __sseek(void *cookie, int off, int whence)` (0x417a30): `_lseek_r`; on success store
@@ -281,7 +281,7 @@ pub fn swrite(c: &mut Cpu, cookie: u32, buf: u32, n: u32) -> R<u32> {
 pub fn sseek(c: &mut Cpu, cookie: u32, off: u32, whence: u32) -> R<u32> {
     let data = lw(c, cookie + FP_DATA);
     let fd = lh(c, cookie + FP_FILE);
-    let pos = gcall(c, LSEEK_R, [data, fd, off, whence])?;
+    let pos = call_lseek_r(c, data, fd, off, whence)?;
     let flags = lhu(c, cookie + FP_FLAGS);
     if pos != u32::MAX {
         sw(c, cookie + FP_OFFSET, pos);
@@ -296,10 +296,10 @@ pub fn sseek(c: &mut Cpu, cookie: u32, off: u32, whence: u32) -> R<u32> {
 pub fn sclose(c: &mut Cpu, cookie: u32) -> R<u32> {
     let data = lw(c, cookie + FP_DATA);
     let fd = lh(c, cookie + FP_FILE);
-    gcall(c, CLOSE_R, [data, fd])
+    call_close_r(c, data, fd)
 }
 
-/// `int __sflags(struct reent *r, const char *mode, int *optr)` (0x420180): decode a stdio
+/// `int __sflags(struct _reent *r, const char *mode, int *optr)` (0x420180): decode a stdio
 /// mode ("r", "w", "a", optionally with "+" second or third): returns the `__SRD`/`__SWR`/
 /// `__SRW` flags and stores the open flags through `optr`; an unknown mode stores `EINVAL`
 /// (22) through `r` and returns 0.
@@ -436,7 +436,7 @@ fn jis_class(ch: u32) -> u32 {
     }
 }
 
-/// `int _mbtowc_r(struct reent *r, wchar_t *pwc, const char *s, size_t n, mbstate_t *state)`
+/// `int _mbtowc_r(struct _reent *r, wchar_t *pwc, const char *s, size_t n, mbstate_t *state)`
 /// (0x418958): decode the next character of `s` under the reent's locale (`"C-SJIS"`,
 /// `"C-EUCJP"`, `"C-JIS"`; anything else is single byte), write it through `pwc` and return the
 /// bytes used (-1 invalid or incomplete, 0 for a null string or the end of one).
@@ -563,7 +563,7 @@ fn mbtowc_with(c: &mut Cpu, reent: u32, s: u32, n: u32, out: &mut dyn MbSink) ->
 
 // --- Small leaves. -----------------------------------------------------------------------------
 
-/// `struct lconv *_localeconv_r(struct reent *r)` (0x41ec08): the built-in C locale.
+/// `struct lconv *_localeconv_r(struct _reent *r)` (0x41ec08): the built-in C locale.
 pub fn localeconv_r() -> u32 {
     C_LOCALE
 }
@@ -601,54 +601,54 @@ fn reentrant_io(c: &mut Cpu, reent: u32, stub: u32, args: &[u32]) -> R<u32> {
     Ok(v)
 }
 
-/// `int _close_r(struct reent *r, int fd)` (0x41fb98).
+/// `int _close_r(struct _reent *r, int fd)` (0x41fb98).
 pub fn close_r(c: &mut Cpu, reent: u32, fd: u32) -> R<u32> {
     reentrant_io(c, reent, STUB_CLOSE, &[fd])
 }
 
-/// `int _fstat_r(struct reent *r, int fd, struct stat *st)` (0x41fbf0).
+/// `int _fstat_r(struct _reent *r, int fd, struct stat *st)` (0x41fbf0).
 pub fn fstat_r(c: &mut Cpu, reent: u32, fd: u32, st: u32) -> R<u32> {
     reentrant_io(c, reent, STUB_FSTAT, &[fd, st])
 }
 
-/// `int _lseek_r(struct reent *r, int fd, int off, int whence)` (0x41fc50).
+/// `int _lseek_r(struct _reent *r, int fd, int off, int whence)` (0x41fc50).
 pub fn lseek_r(c: &mut Cpu, reent: u32, fd: u32, off: u32, whence: u32) -> R<u32> {
     reentrant_io(c, reent, STUB_LSEEK, &[fd, off, whence])
 }
 
-/// `int _open_r(struct reent *r, const char *path, int flags, int mode)` (0x41fcb0).
+/// `int _open_r(struct _reent *r, const char *path, int flags, int mode)` (0x41fcb0).
 pub fn open_r(c: &mut Cpu, reent: u32, path: u32, flags: u32, mode: u32) -> R<u32> {
     reentrant_io(c, reent, STUB_OPEN, &[path, flags, mode])
 }
 
-/// `int _read_r(struct reent *r, int fd, void *buf, int n)` (0x41fd10).
+/// `int _read_r(struct _reent *r, int fd, void *buf, int n)` (0x41fd10).
 pub fn read_r(c: &mut Cpu, reent: u32, fd: u32, buf: u32, n: u32) -> R<u32> {
     reentrant_io(c, reent, STUB_READ, &[fd, buf, n])
 }
 
-/// `int _write_r(struct reent *r, int fd, const void *buf, int n)` (0x41fdd0).
+/// `int _write_r(struct _reent *r, int fd, const void *buf, int n)` (0x41fdd0).
 pub fn write_r(c: &mut Cpu, reent: u32, fd: u32, buf: u32, n: u32) -> R<u32> {
     reentrant_io(c, reent, STUB_WRITE, &[fd, buf, n])
 }
 
 // --- fopen / fwalk / printf. -------------------------------------------------------------------
 
-/// `FILE *_fopen_r(struct reent *reent, const char *file, const char *mode)` (0x416eb0):
+/// `FILE *_fopen_r(struct _reent *reent, const char *file, const char *mode)` (0x416eb0):
 /// resolve the mode with `__sflags`, take a free `FILE` from `__sfp`, open it with `_open_r`
 /// (0 back on failure, after marking the `FILE` free again) and seek to the end for append.
 pub fn fopen_r(c: &mut Cpu, reent: u32, file: u32, mode: u32) -> R<u32> {
     lend(c, 0x10, |c, oflags| {
-        let sflags = gcall(c, SFLAGS, [reent, mode, oflags])?;
+        let sflags = call_sflags(c, reent, mode, oflags)?;
         if sflags == 0 {
             return Ok(0);
         }
-        let fp = gcall(c, SFP, [reent])?;
+        let fp = call_sfp(c, reent)?;
         if fp == 0 {
             return Ok(0);
         }
         let open_flags = lw(c, oflags);
         let data = lw(c, fp + FP_DATA);
-        let fd = gcall(c, OPEN_R, [data, file, open_flags, 0x1b6])?;
+        let fd = call_open_r(c, data, file, open_flags, 0x1b6)?;
         if (fd as i32) < 0 {
             sh(c, fp + FP_FLAGS, 0);
             return Ok(0);
@@ -661,13 +661,13 @@ pub fn fopen_r(c: &mut Cpu, reent: u32, file: u32, mode: u32) -> R<u32> {
         sh(c, fp + FP_FLAGS, sflags);
         sw(c, fp + FP_COOKIE, fp);
         if sflags & SAPP != 0 {
-            gcall(c, FSEEK, [fp, 0, 2])?;
+            call_fseek(c, fp, 0, 2)?;
         }
         Ok(fp)
     })
 }
 
-/// `int _fwalk(struct reent *reent, int (*fn)(FILE *))` (0x417418): call `fn` on every open
+/// `int _fwalk(struct _reent *reent, int (*fn)(FILE *))` (0x417418): call `fn` on every open
 /// `FILE` (nonzero flags) of the glue list, OR-ing the results.
 pub fn fwalk(c: &mut Cpu, reent: u32, f: u32) -> R<u32> {
     let mut sum = 0u32;
@@ -693,7 +693,7 @@ pub fn fwalk(c: &mut Cpu, reent: u32, f: u32) -> R<u32> {
     Ok(sum)
 }
 
-/// `int _printf_r(struct reent *reent, const char *fmt, ...)` (0x417578): spill the register
+/// `int _printf_r(struct _reent *reent, const char *fmt, ...)` (0x417578): spill the register
 /// varargs (`a2`, `a3`, `t0`..`t3` as 8-byte slots, `f12`, `f14`, `f16`, `f18` in the four words
 /// before them) into a guest va_list and call `_vfprintf_r` on the reent's stdout.
 pub fn printf_r(c: &mut Cpu, reent: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]) -> R<u32> {
@@ -707,7 +707,7 @@ pub fn printf_r(c: &mut Cpu, reent: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]
             sw(c, spill + 4 * i as u32, *f);
         }
         let out = lw(c, reent + REENT_STDOUT);
-        gcall(c, VFPRINTF_R, [reent, out, fmt, spill + 0x10])
+        call_vfprintf_r(c, out, fmt, spill + 0x10)
     })
 }
 
@@ -798,7 +798,7 @@ fn emit(c: &mut Cpu, fp: u32, src: u32, n: u32, inline: bool) -> R<()> {
             sh(c, fp + FP_FILE, 1);
         }
         let fd = lh(c, fp + FP_FILE);
-        gcall(c, BUFFERED_WRITE, [fd, src, n, 0])?;
+        call_vfiprintf_buffered_write(c, fd, src, n, 0)?;
     }
     Ok(())
 }
@@ -823,7 +823,7 @@ fn pad(c: &mut Cpu, fp: u32, src: u32, count: i32) -> R<()> {
 fn finish(c: &mut Cpu, fp: u32, written: u32) -> R<u32> {
     if lhu(c, fp + FP_FLAGS) & SSTR == 0 {
         let fd = lh(c, fp + FP_FILE);
-        gcall(c, BUFFERED_WRITE, [fd, 0, 0, 1])?;
+        call_vfiprintf_buffered_write(c, fd, 0, 0, 1)?;
     }
     Ok(written)
 }
@@ -861,7 +861,7 @@ fn fetch(c: &mut Cpu, ap: &mut u32, flags: u32, signed: bool) -> u64 {
     }
 }
 
-/// `int _vfiprintf_r(struct reent *r, FILE *fp, const char *fmt, va_list ap)` (0x41ca70): the
+/// `int _vfiprintf_r(struct _reent *r, FILE *fp, const char *fmt, va_list ap)` (0x41ca70): the
 /// integer-only printf of this build. Returns the number of characters produced (a count that
 /// keeps growing when a string stream is full).
 pub fn vfiprintf_r(c: &mut Cpu, fp: u32, fmt: u32, ap: u32) -> R<u32> {
@@ -1163,11 +1163,7 @@ fn vfiprintf_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) ->
                 }
                 if class == 1 && flags & GROUP != 0 {
                     // The helper rewrites the digits with separators and sets the length slot.
-                    gcall(
-                        c,
-                        INSERT_THOUSANDS_SEP,
-                        [base, s4, base + NUMBUF, base + LEN],
-                    )?
+                    call_insert_thousands_sep(c, base, s4, base + NUMBUF, base + LEN)?
                 } else {
                     sw(c, base + LEN, (base + NUMBUF).wrapping_sub(s4));
                     s4
@@ -1288,7 +1284,7 @@ fn lbs(c: &mut Cpu, a: u32) -> i32 {
     c.lb(a) as i8 as i32
 }
 
-/// `int sprintf_r(struct reent *, char *buf, const char *fmt, ...)` (0x4177b0): the string
+/// `int sprintf_r(struct _reent *, char *buf, const char *fmt, ...)` (0x4177b0): the string
 /// stream's whole output at `buf`, then the NUL, formatted by the native printf engine under the
 /// global locale (the old body's `vfprintf` ignores `reent`; `crate::printf`). `va` are the register varargs (`a3`, `t0`..`t3`), the
 /// next slots are the caller's stack arguments from `stack_args` (its `sp`). Not reproduced:
@@ -1369,19 +1365,19 @@ pub fn sscanf(c: &mut Cpu, s: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]) -> R
 /// `int vfiprintf(FILE *fp, const char *fmt, va_list ap)` (0x41ca40): `_vfiprintf_r` with the
 /// reent stored in the `FILE`.
 pub fn vfiprintf(c: &mut Cpu, fp: u32, fmt: u32, ap: u32) -> R<u32> {
-    let reent = lw(c, fp + FP_DATA);
-    gcall(c, VFIPRINTF_R, [reent, fp, fmt, ap])
+    let _reent = lw(c, fp + FP_DATA);
+    call_vfiprintf_r(c, fp, fmt, ap)
 }
 
 /// `int lflush(FILE *fp)` (0x417628): `fflush`.
 pub fn lflush(c: &mut Cpu, fp: u32) -> R<u32> {
-    gcall(c, FFLUSH, [fp])
+    call_fflush(c, fp)
 }
 
 /// `int vfprintf_FlushFile(FILE *fp)` (0x41b528): `BufferedWrite(fp->_file, 0, 0, 2)`.
 pub fn vfprintf_flush_file(c: &mut Cpu, fp: u32) -> R<u32> {
     let fd = lh(c, fp + FP_FILE);
-    gcall(c, VFPRINTF_BUFFERED_WRITE, [fd, 0, 0, 2])
+    call_vfprintf_buffered_write(c, fd, 0, 0, 2)
 }
 
 /// `BufferedWrite(fd, buf, len, mode)` over one static 128-byte buffer: mode 1 writes the
@@ -1391,7 +1387,7 @@ pub fn vfprintf_flush_file(c: &mut Cpu, fp: u32) -> R<u32> {
 fn buffered_write(c: &mut Cpu, st: &BwStatic, fd: u32, buf: u32, len: u32, mode: u32) -> R<u32> {
     if mode == 1 {
         let n = lw(c, st.count);
-        let r = gcall(c, STUB_WRITE, [fd, st.base, n])?;
+        let r = call_sys_write(c, fd, st.base, n)?;
         sw(c, st.count, 0);
         sw(c, st.ptr, st.base);
         return Ok(r);
@@ -1409,7 +1405,7 @@ fn buffered_write(c: &mut Cpu, st: &BwStatic, fd: u32, buf: u32, len: u32, mode:
         sw(c, st.count, n);
         sw(c, st.ptr, p);
         if (n as i32) >= 128 {
-            let r = gcall(c, STUB_WRITE, [fd, st.base, n])?;
+            let r = call_sys_write(c, fd, st.base, n)?;
             sw(c, st.ptr, st.base);
             sw(c, st.count, 0);
             if r == 0 {
@@ -1480,7 +1476,7 @@ pub fn vfprintf_int_to_str(c: &mut Cpu, value: u32, buf: u32, base: u32) -> R<u3
         n += 1;
     }
     sb(c, buf.wrapping_add(n), 0);
-    gcall(c, STR_REVERSE, [buf])
+    call_str_reverse(c, buf)
 }
 
 /// `char *vfprintf_InsertThousandsSep(char *dst, const char *start, const char *end, int *added)`
@@ -1702,14 +1698,14 @@ fn strto_finish(c: &mut Cpu, reent: u32, s: u32, endp: u32, r: &Strto, overflow_
     value
 }
 
-/// `unsigned long _strtoul_r(struct reent *, const char *s, char **end, int base)` (0x41a840).
+/// `unsigned long _strtoul_r(struct _reent *, const char *s, char **end, int base)` (0x41a840).
 /// The result is the 64-bit register the old body left (callers use the low word).
 pub fn strtoul_r(c: &mut Cpu, reent: u32, s: u32, endp: u32, base: u32) -> u64 {
     let r = strto_scan(c, s, base, false);
     strto_finish(c, reent, s, endp, &r, u64::MAX)
 }
 
-/// `long _strtol_r(struct reent *, const char *s, char **end, int base)` (0x41e7a8).
+/// `long _strtol_r(struct _reent *, const char *s, char **end, int base)` (0x41e7a8).
 pub fn strtol_r(c: &mut Cpu, reent: u32, s: u32, endp: u32, base: u32) -> u64 {
     let r = strto_scan(c, s, base, true);
     let clamp = if r.negative {
@@ -1720,7 +1716,7 @@ pub fn strtol_r(c: &mut Cpu, reent: u32, s: u32, endp: u32, base: u32) -> u64 {
     strto_finish(c, reent, s, endp, &r, clamp)
 }
 
-/// `char *_setlocale_r(struct reent *, int category, const char *locale)` (0x41ea38): a null
+/// `char *_setlocale_r(struct _reent *, int category, const char *locale)` (0x41ea38): a null
 /// `locale` queries (the current name for `LC_CTYPE` (2), "C" otherwise); only the names of
 /// the pool are accepted (`LC_CTYPE` takes the set of six comparisons below, other categories
 /// "C" and ""). A set stores the name through the reent (and, for `LC_ALL` (0) and `LC_CTYPE`,
@@ -1901,7 +1897,7 @@ pub fn srefill(c: &mut Cpu, fp: u32) -> R<u32> {
     }
     let reent = lw(c, fp + FP_DATA);
     if lw(c, reent + REENT_DIDINIT) == 0 {
-        gcall(c, SINIT, [reent])?;
+        call_sinit(c, reent)?;
     }
     let flags = lhu(c, fp + FP_FLAGS);
     sw(c, fp + FP_R, 0);
@@ -1914,7 +1910,7 @@ pub fn srefill(c: &mut Cpu, fp: u32) -> R<u32> {
             return Ok(u32::MAX);
         }
         if flags & 0x8 != 0 {
-            if gcall(c, FFLUSH, [fp])? != 0 {
+            if call_fflush(c, fp)? != 0 {
                 return Ok(u32::MAX);
             }
             let f = lhu(c, fp + FP_FLAGS);
@@ -1940,7 +1936,7 @@ pub fn srefill(c: &mut Cpu, fp: u32) -> R<u32> {
         lw(c, fp + FP_BF_BASE)
     };
     if base == 0 {
-        gcall(c, SMAKEBUF, [fp])?;
+        call_smakebuf(c, fp)?;
     }
     if lhu(c, fp + FP_FLAGS) & 0x3 != 0 {
         let reent = lw(c, fp + FP_DATA);
@@ -1994,12 +1990,12 @@ fn fseek_body(c: &mut Cpu, fp: u32, offset: u32, whence: u32) -> R<u32> {
     }
     let first = lw(c, fp + FP_DATA);
     if lw(c, first + REENT_DIDINIT) == 0 {
-        gcall(c, SINIT, [first])?;
+        call_sinit(c, first)?;
     }
     let flags = lhu(c, fp + FP_FLAGS);
     let reent = lw(c, fp + FP_DATA);
     if flags & 0x108 == 0x108 {
-        gcall(c, FFLUSH, [fp])?;
+        call_fflush(c, fp)?;
     }
     let seek = lw(c, fp + FP_SEEK);
     if seek == 0 {
@@ -2017,7 +2013,7 @@ fn fseek_body(c: &mut Cpu, fp: u32, offset: u32, whence: u32) -> R<u32> {
         havepos: false,
     };
     if w == 1 {
-        gcall(c, FFLUSH, [fp])?;
+        call_fflush(c, fp)?;
         let mut flags = lhu(c, fp + FP_FLAGS);
         let mut cur: i64;
         if flags & 0x1000 != 0 {
@@ -2059,7 +2055,7 @@ fn fseek_body(c: &mut Cpu, fp: u32, offset: u32, whence: u32) -> R<u32> {
 /// A seek the buffer cannot satisfy or a stream that cannot be optimised: flush, then seek to
 /// the target as asked and drop the buffer.
 fn fseek_flushed(c: &mut Cpu, k: &Seek) -> R<u32> {
-    if gcall(c, FFLUSH, [k.fp])? != 0 {
+    if call_fflush(c, k.fp)? != 0 {
         return Ok(u32::MAX);
     }
     let cookie = lw(c, k.fp + FP_COOKIE);
@@ -2078,7 +2074,7 @@ fn fseek_flushed(c: &mut Cpu, k: &Seek) -> R<u32> {
 fn fseek_positioned(c: &mut Cpu, k: &Seek) -> R<u32> {
     let fp = k.fp;
     if lw(c, fp + FP_BF_BASE) == 0 {
-        gcall(c, SMAKEBUF, [fp])?;
+        call_smakebuf(c, fp)?;
     }
     let flags = lhu(c, fp + FP_FLAGS);
     if flags & 0x81a != 0 {
@@ -2181,7 +2177,7 @@ fn fseek_positioned(c: &mut Cpu, k: &Seek) -> R<u32> {
     if skip == 0 {
         return Ok(0);
     }
-    if gcall(c, SREFILL, [fp])? != 0 {
+    if call_srefill(c, fp)? != 0 {
         return fseek_flushed(c, k);
     }
     let have = lw(c, fp + FP_R) as i32 as i64;
@@ -2207,13 +2203,10 @@ const REENT_ERRNO_SLOT: u32 = 0;
 const STD: u32 = 0x0041_ff40;
 const SFMOREGLUE: u32 = 0x0041_ff98;
 const FREAD_BCOPY: u32 = 0x0042_0228;
-const GETREENT: u32 = 0x0041_5fb8;
-const TTY_INIT: u32 = 0x0042_5260;
 /// The word `_write`/`_read` set once the tty channel is open.
 const TTY_OPEN_FLAG: u32 = 0x0045_5168;
 /// The 0x44-byte message `ungetc` writes to fd 1 when the pushback buffer is full.
 const UNGETC_MSG: u32 = 0x0049_a8a0;
-const LOCALECONV: u32 = 0x0041_ec48;
 const FLOAT_TO_STR: u32 = 0x0041_af88;
 const CMPDF2: u32 = 0x0041_2500;
 const SUBDF3: u32 = 0x0041_1f70;
@@ -2241,7 +2234,7 @@ pub fn fflush(c: &mut Cpu, fp: u32) -> R<u32> {
     }
     let reent = lw(c, fp + FP_DATA);
     if lw(c, reent + REENT_DIDINIT) == 0 {
-        gcall(c, SINIT, [reent])?;
+        call_sinit(c, reent)?;
     }
     if lh(c, fp + FP_FLAGS) & SWR == 0 {
         return Ok(0);
@@ -2275,7 +2268,7 @@ pub fn fflush(c: &mut Cpu, fp: u32) -> R<u32> {
     Ok(0)
 }
 
-/// `void std(FILE *fp, int flags, int fd, struct reent *r)` (0x41ff40): wire a stock stream
+/// `void std(FILE *fp, int flags, int fd, struct _reent *r)` (0x41ff40): wire a stock stream
 /// (`stdin`/`stdout`/`stderr` shape) at `fp`: the `__sread`/`__swrite`/`__sseek`/`__sclose`
 /// methods, an empty buffer.
 pub fn file_std(c: &mut Cpu, fp: u32, flags: u32, fd: u32, reent: u32) {
@@ -2294,7 +2287,7 @@ pub fn file_std(c: &mut Cpu, fp: u32, flags: u32, fd: u32, reent: u32) {
     sw(c, fp + FP_COOKIE, fp);
 }
 
-/// `struct _glue *__sfmoreglue(struct reent *r, int n)` (0x41ff98): a glue block (next, count,
+/// `struct _glue *__sfmoreglue(struct _reent *r, int n)` (0x41ff98): a glue block (next, count,
 /// files pointer, then `n` zeroed `FILE`s) from `_malloc_r`; 0 when the allocation fails.
 pub fn sfmoreglue(c: &mut Cpu, reent: u32, n: u32) -> R<u32> {
     let size = n.wrapping_mul(FILE_SIZE);
@@ -2310,12 +2303,12 @@ pub fn sfmoreglue(c: &mut Cpu, reent: u32, n: u32) -> R<u32> {
     Ok(glue)
 }
 
-/// `FILE *__sfp(struct reent *r)` (0x420010): the first free (`_flags == 0`) `FILE` of the glue
+/// `FILE *__sfp(struct _reent *r)` (0x420010): the first free (`_flags == 0`) `FILE` of the glue
 /// list, claimed (`__SWR`... flags 1, fd -1, the rest zeroed, its reent set); the list grows by
 /// four `FILE`s when it is full; 0 with `ENOMEM` when it cannot.
 pub fn sfp(c: &mut Cpu, reent: u32) -> R<u32> {
     if lw(c, reent + REENT_DIDINIT) == 0 {
-        gcall(c, SINIT, [reent])?;
+        call_sinit(c, reent)?;
     }
     let mut glue = reent.wrapping_add(REENT_GLUE);
     loop {
@@ -2345,7 +2338,7 @@ pub fn sfp(c: &mut Cpu, reent: u32) -> R<u32> {
             glue = next;
             continue;
         }
-        let more = gcall(c, SFMOREGLUE, [reent, 4])?;
+        let more = call_sfmoreglue(c, reent, 4)?;
         sw(c, glue, more);
         if more == 0 {
             sw(c, reent + REENT_ERRNO_SLOT, 0xc);
@@ -2355,16 +2348,16 @@ pub fn sfp(c: &mut Cpu, reent: u32) -> R<u32> {
     }
 }
 
-/// `void __sinit(struct reent *r)` (0x4200f0): the cleanup hook, `__sdidinit`, and the three
+/// `void __sinit(struct _reent *r)` (0x4200f0): the cleanup hook, `__sdidinit`, and the three
 /// standard streams (`stdin` read, `stdout` write, `stderr` unbuffered write) as the first glue
 /// block of three.
 pub fn sinit(c: &mut Cpu, reent: u32) -> R<()> {
     sw(c, reent + 0x3c, 0x0041_6fc0);
     sw(c, reent + REENT_DIDINIT, 1);
     let stdin = reent.wrapping_add(0x1e4);
-    gcall(c, STD, [stdin, 0x4, 0, reent])?;
-    gcall(c, STD, [reent.wrapping_add(0x23c), 0x9, 1, reent])?;
-    gcall(c, STD, [reent.wrapping_add(0x294), 0xa, 2, reent])?;
+    call_std(c, stdin, 0x4, 0, reent)?;
+    call_std(c, reent.wrapping_add(0x23c), 0x9, 1, reent)?;
+    call_std(c, reent.wrapping_add(0x294), 0xa, 2, reent)?;
     sw(c, reent + 0x1e0, stdin);
     sw(c, reent + 0x1dc, 3);
     sw(c, reent + 0x1d8, 0);
@@ -2397,11 +2390,11 @@ pub fn fread(c: &mut Cpu, dst: u32, size: u32, nmemb: u32, fp: u32) -> R<u32> {
         loop {
             let src = lw(c, fp);
             left = left.wrapping_sub(have);
-            gcall(c, FREAD_BCOPY, [out, src, have])?;
+            call_fread_bcopy(c, out, src, have)?;
             out = out.wrapping_add(have);
             let p = lw(c, fp);
             sw(c, fp, p.wrapping_add(have));
-            let failed = gcall(c, SREFILL, [fp])? != 0;
+            let failed = call_srefill(c, fp)? != 0;
             if failed {
                 return Ok(want.wrapping_sub(left) / size);
             }
@@ -2412,7 +2405,7 @@ pub fn fread(c: &mut Cpu, dst: u32, size: u32, nmemb: u32, fp: u32) -> R<u32> {
         }
     }
     let src = lw(c, fp);
-    gcall(c, FREAD_BCOPY, [out, src, left])?;
+    call_fread_bcopy(c, out, src, left)?;
     let r = lw(c, fp + FP_R).wrapping_sub(left);
     let p = lw(c, fp).wrapping_add(left);
     sw(c, fp + FP_R, r);
@@ -2435,7 +2428,7 @@ pub fn ungetc(c: &mut Cpu, ch: u32, fp: u32) -> R<u32> {
     }
     let reent = lw(c, fp + FP_DATA);
     if lw(c, reent + REENT_DIDINIT) == 0 {
-        gcall(c, SINIT, [reent])?;
+        call_sinit(c, reent)?;
     }
     let flags = lhu(c, fp + FP_FLAGS) & 0xffdf;
     sh(c, fp + FP_FLAGS, flags);
@@ -2444,7 +2437,7 @@ pub fn ungetc(c: &mut Cpu, ch: u32, fp: u32) -> R<u32> {
             return Ok(u32::MAX);
         }
         if flags & SWR != 0 {
-            if gcall(c, FFLUSH, [fp])? != 0 {
+            if call_fflush(c, fp)? != 0 {
                 return Ok(u32::MAX);
             }
             sw(c, fp + FP_W, 0);
@@ -2490,18 +2483,18 @@ pub fn ungetc(c: &mut Cpu, ch: u32, fp: u32) -> R<u32> {
         sw(c, fp + FP_R, r.wrapping_add(1));
         Ok(byte)
     } else {
-        gcall(c, STUB_WRITE, [1, UNGETC_MSG, 0x44])?;
+        call_sys_write(c, 1, UNGETC_MSG, 0x44)?;
         Ok(u32::MAX)
     }
 }
 
 /// Open the tty channel on first use (`libkernl_TtyInit`, whose answer says whether it came up).
 /// The old stubs left `buf, buf, n` in `a0..a2` for the call (the init takes no arguments).
-fn tty_ready(c: &mut Cpu, buf: u32, n: u32) -> R<bool> {
+fn tty_ready(c: &mut Cpu, _buf: u32, _n: u32) -> R<bool> {
     if lw(c, TTY_OPEN_FLAG) != 0 {
         return Ok(true);
     }
-    let up = gcall(c, TTY_INIT, [buf, buf, n])? != 0;
+    let up = crate::kernel::call_libkernl_tty_init_a(c)? != 0;
     if up {
         sw(c, TTY_OPEN_FLAG, 1);
     }
@@ -2535,7 +2528,7 @@ pub fn sys_read(c: &mut Cpu, fd: u32, buf: u32, n: u32) -> R<u32> {
 /// `int _open(const char *path, int flags, int mode)` (0x424460): no filesystem: errno 5 (`EIO`)
 /// in the current reent, -1.
 pub fn sys_open(c: &mut Cpu) -> R<u32> {
-    let reent = gcall(c, GETREENT, [0u32; 0])?;
+    let reent = crate::crt::call_getreent(c)?;
     sw(c, reent, 5);
     Ok(u32::MAX)
 }
@@ -2626,7 +2619,7 @@ fn femit(c: &mut Cpu, fp: u32, src: u32, n: u32, inline: bool) -> R<()> {
             sh(c, fp + FP_FILE, 1);
         }
         let fd = lh(c, fp + FP_FILE);
-        gcall(c, VFPRINTF_BUFFERED_WRITE, [fd, src, n, 0])?;
+        call_vfprintf_buffered_write(c, fd, src, n, 0)?;
     }
     Ok(())
 }
@@ -2650,7 +2643,7 @@ fn fpad(c: &mut Cpu, fp: u32, src: u32, count: i32) -> R<()> {
 fn ffinish(c: &mut Cpu, fp: u32, written: u32) -> R<u32> {
     if lhu(c, fp + FP_FLAGS) & SSTR == 0 {
         let fd = lh(c, fp + FP_FILE);
-        gcall(c, VFPRINTF_BUFFERED_WRITE, [fd, 0, 0, 1])?;
+        call_vfprintf_buffered_write(c, fd, 0, 0, 1)?;
     }
     Ok(written)
 }
@@ -2721,16 +2714,12 @@ fn float_conversion(
     let len = ssx3_game_lib::memory::call_strlen_a(c, s)?;
     sw(c, base + LEN, len);
     if flags & GROUP != 0 {
-        return gcall(
-            c,
-            INSERT_THOUSANDS_SEP,
-            [s, s, s.wrapping_add(len), base + LEN],
-        );
+        return call_insert_thousands_sep(c, s, s, s.wrapping_add(len), base + LEN);
     }
     Ok(s)
 }
 
-/// `int _vfprintf_r(struct reent *r, FILE *fp, const char *fmt, va_list ap)` (0x41b728):
+/// `int _vfprintf_r(struct _reent *r, FILE *fp, const char *fmt, va_list ap)` (0x41b728):
 /// newlib's printf engine with floats. As [`vfiprintf_r`] (`ap` is a block of 8-byte slots), and
 /// the reent argument is unused (the multibyte decoder takes `_impure_ptr`).
 pub fn vfprintf_r(c: &mut Cpu, fp: u32, fmt: u32, ap: u32) -> R<u32> {
@@ -2739,7 +2728,7 @@ pub fn vfprintf_r(c: &mut Cpu, fp: u32, fmt: u32, ap: u32) -> R<u32> {
 
 fn vfprintf_r_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) -> R<u32> {
     let mut written = 0u32;
-    gcall(c, LOCALECONV, [0u32; 0])?;
+    crate::string::call_localeconv(c)?;
     sw(c, base + MBSTATE, 0);
     sw(c, base + LEN, 0);
     'format: loop {
@@ -3043,11 +3032,7 @@ fn vfprintf_r_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) -
                     }
                 }
                 if class == 1 && flags & GROUP != 0 {
-                    gcall(
-                        c,
-                        INSERT_THOUSANDS_SEP,
-                        [base, s4, base + NUMBUF, base + LEN],
-                    )?
+                    call_insert_thousands_sep(c, base, s4, base + NUMBUF, base + LEN)?
                 } else {
                     sw(c, base + LEN, (base + NUMBUF).wrapping_sub(s4));
                     s4

@@ -16,13 +16,7 @@
 //! constructor's lent vtable-copy frame), scratch registers/leftovers, and stale argument
 //! registers the old bodies leave for callees that do not read them. Kernel services: none.
 
-const SSX_IS_IN_GAME: u32 = 0x0028_b1b0;
-const SSX_FIND_RIDER: u32 = 0x0028_5d98;
-const SSX_IS_EVENT_MODE4: u32 = 0x002a_4040;
-const SSX_IS_RACE_TYPE6_11: u32 = 0x002a_42c8;
-const BANK_MONITOR_CTOR: u32 = 0x002a_cd08;
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -248,7 +242,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
     }
 
     if cue == 0xb {
-        let race = gcall(c, SSX_IS_RACE_TYPE6_11, [self_])? != 0;
+        let race = crate::bankmanager_2::call_ssx_audio_system_is_race_type6_to11(c)? != 0;
         let armed = rd_audio(c, self_, |a| a.music_trigger_ready);
         if race {
             if armed == 0 {
@@ -287,7 +281,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
             return Ok(());
         }
         if !trigger_same_as_last(c, self_, trigger) {
-            let race = gcall(c, SSX_IS_RACE_TYPE6_11, [self_])?;
+            let race = crate::bankmanager_2::call_ssx_audio_system_is_race_type6_to11(c)?;
             if race == 0 {
                 wr_audio(c, self_, |a| &mut a.pending_between_events_line2, s3);
             }
@@ -305,7 +299,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
         if trigger_same_as_last(c, self_, trigger) {
             return Ok(());
         }
-        let race = gcall(c, SSX_IS_RACE_TYPE6_11, [self_])?;
+        let race = crate::bankmanager_2::call_ssx_audio_system_is_race_type6_to11(c)?;
         if race == 0 {
             wr_audio(c, self_, |a| &mut a.pending_location_part, cue);
             wr_audio(c, self_, |a| &mut a.pending_location_part_line, s3);
@@ -315,10 +309,10 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
     }
 
     if cue == 0x12 {
-        if gcall(c, SSX_IS_EVENT_MODE4, [self_])? == 0 {
+        if crate::soundsys_4::call_ssx_audio_system_is_event_mode4(c)? == 0 {
             return Ok(());
         }
-        if gcall(c, SSX_IS_RACE_TYPE6_11, [self_])? != 0 {
+        if crate::bankmanager_2::call_ssx_audio_system_is_race_type6_to11(c)? != 0 {
             return Ok(());
         }
         if rd_audio(c, self_, |a| a.music_trigger_ready) == 0 {
@@ -377,7 +371,7 @@ pub fn ssx_audio_system_handle_music_trigger(
             wr_audio(c, self_, |a| &mut a.music_trigger_ready, 1);
         }
     } else {
-        let found = gcall(c, SSX_FIND_RIDER, [self_, 0xffff_ffff])?;
+        let found = crate::audio_update::call_find_rider(c, 0xffff_ffff)?;
         if found != rider {
             return Ok(());
         }
@@ -431,10 +425,11 @@ pub fn snd_bank_man_ctor(c: &mut Cpu, this_: u32, embedded: u32, count: u32, hea
             })?;
         }
         crate::ssxaudio_2::call_sndloadqueue_ctor(c, this_)?;
-        gcall(
+        crate::bankmonitor_7::call_bank_monitor_ctor(
             c,
-            BANK_MONITOR_CTOR,
-            [this_.wrapping_add(MAN_SOUND_SYS), 0, heap],
+            this_.wrapping_add(MAN_SOUND_SYS),
+            0,
+            heap,
         )?;
 
         let obj = vbase(c, this_.wrapping_add(MAN_SOUND_SYS));
@@ -573,7 +568,7 @@ pub fn ssx_audio_system_set_request_playlist(c: &mut Cpu, self_: u32, key: u64) 
     if mode != 1 && mode != 3 {
         return Ok(());
     }
-    let in_game = gcall(c, SSX_IS_IN_GAME, [self_])? != 0;
+    let in_game = crate::asyncsys::call_ssx_audio_system_is_in_game(c)? != 0;
     restart_radio_music(c, self_, in_game)
 }
 

@@ -22,9 +22,6 @@
 //! 64-bit compare of callee results (the typed side compares the low 32 bits; the callees answer
 //! sign-extended words).
 
-const RIDER_FN_1162C8: u32 = 0x0011_62c8;
-const RIDER_FN_113F38: u32 = 0x0011_3f38;
-const RIDER_FN_113F88: u32 = 0x0011_3f88;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -43,7 +40,6 @@ type V4 = [VuF32; 4];
 // --- Guest functions still called by address. ------------------------------------------------
 
 const RIDER_FN_1161D0: u32 = 0x0011_61d0;
-const ANIM_PLAY: u32 = 0x0031_28e8;
 /// The wipeout: `Singleton_Get()` (0x28b180), `Singleton_Notify(obj, rider)` (0x2a1560) and
 /// `Rider_StartEffect(rider, id, 0, tag, &info)` (0x10eb30, the info pointer in `t0`).
 const SINGLETON_GET: u32 = 0x0028_b180;
@@ -371,7 +367,13 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         return Ok(());
     }
     let word = rd32(c, input);
-    if gcall(c, RIDER_FN_1162C8, [rider, bit(word, 14), bit(word, 13)])? != 0 {
+    if crate::rider_transitions::call_rider_try_enter_prewind(
+        c,
+        rider,
+        bit(word, 14),
+        bit(word, 13),
+    )? != 0
+    {
         return Ok(());
     }
     let word = rd32(c, input);
@@ -386,11 +388,12 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
     let scale = gp_f(c, GP_PAD_SCALE);
     crate::rider_13::call_rider_handle_boost_input(c, rider, bit(word, 16), bit(word, 15))?;
     let word = rd32(c, input);
-    c.f[12] = (FpuF32::from_i32(pad_field(word, 1)) * scale).0;
-    gcall(c, RIDER_FN_113F38, [rider])?;
-    c.f[13] = 0;
-    c.f[12] = 0;
-    gcall(c, RIDER_FN_113F88, [rider])?;
+    crate::rider_4::call_rider_set_slew5_target(
+        c,
+        rider,
+        (FpuF32::from_i32(pad_field(word, 1)) * scale).0,
+    )?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, 0, 0)?;
     crate::rider_4::call_rider_update_timed_event_anim(c, rider)?;
     crate::rider_5::call_rider_update_idle_look_anim(c, rider)?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
@@ -471,7 +474,9 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
     c.f[12] = MINUS_ONE.0;
     if current != wanted {
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, ANIM_PLAY, [anim, wanted, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c, anim, wanted, 0, c.f[12],
+        )?;
     }
     Ok(())
 }

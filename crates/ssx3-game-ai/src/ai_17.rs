@@ -21,11 +21,6 @@
 //! callees that do not read them (`a1`/`a2` of `RiderBoardPressSub_FinishPress`, `a1` of the hook
 //! of `AI_Init`), the FPU condition bit and the FPU leftovers (`f0`..`f2`, `f20`).
 
-const AI_LOAD_ANIM_DATA_SOURCES: u32 = 0x0012_b280;
-/// `AI_IsRiderInSpecialList(ai, idx)`.
-const AI_IS_RIDER_IN_SPECIAL_LIST: u32 = 0x0012_a1f0;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
 use crate::abi::{arg, ret, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
@@ -43,10 +38,6 @@ type R<T> = Result<T, Unwound>;
 const RIDER_RESET_GRIND_ORIENTATION: u32 = 0x0011_5640;
 const RIDER_TURN_AROUND_IF_BACKWARD: u32 = 0x0011_4cc0;
 const RIDER_LAUNCH_INTO_AIR: u32 = 0x0011_4298;
-/// `RiderRailslideSub_PlayEnterAnim(sub, 0)` (the handler's sub at `+0x2b0`),
-/// `RiderBoardPressSub_FinishPress(sub)` (`cBoardPressControl_blendOutOfPivot`) and
-/// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
-const RAILSLIDE_PLAY_ENTER_ANIM: u32 = 0x0013_26c8;
 const AUDIO_PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -147,8 +138,7 @@ fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
 
 /// `AnimController_PlayAnim(ctrl, anim, 0)` with the blend `-1.0` in `f12`.
 fn play_anim(c: &mut Cpu, ctrl: u32, anim: u32) -> R<()> {
-    c.f[12] = MINUS_ONE;
-    gcall(c, ANIM_PLAY_ANIM, [ctrl, anim, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, ctrl, anim, 0, MINUS_ONE)?;
     Ok(())
 }
 
@@ -185,7 +175,7 @@ pub fn ai_init(c: &mut Cpu, this: u32) -> R<()> {
         a.mission_rider = 0;
         a.computers = [0; 5];
     }
-    gcall(c, AI_LOAD_ANIM_DATA_SOURCES, [this])?;
+    crate::ai_15::call_ai_load_anim_data_sources(c)?;
     let block = rd32(c, this + AI_HOOK_BLOCK);
     let offset = c.lh(block.wrapping_add(HOOK_ARG_OFFSET)) as u32;
     let hook = rd32(c, block.wrapping_add(HOOK_FN));
@@ -255,7 +245,7 @@ pub fn ai_reset_listed_rider_render_slots(c: &mut Cpu, this: u32) -> R<()> {
         let rider = rd32(c, rec + REC_RIDER);
         if read_rider(c, rider, |x| x.render_flag) != 0 {
             let character = gvcall(c, rider + R_VTABLE, 0, SLOT_CHARACTER, &[])?;
-            let special = gcall(c, AI_IS_RIDER_IN_SPECIAL_LIST, [this, character])?;
+            let special = call_ai_is_rider_in_special_list(c, character)?;
             let owner = gp_word(c, G_FRAME_OWNER);
             if special != 0 {
                 let rec = list_get(c, this, RiderList::Computers, i);
@@ -327,16 +317,16 @@ pub fn rider_board_press_sub_update_end(c: &mut Cpu, this: u32, input: u32) -> R
         // The score is the callee's answer in `f0`, handed on in `f12`.
         c.f[12] = c.f[0];
         let rider = rd32(c, this + BP_RIDER);
-        gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+        crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[12])?;
     }
     let rider = rd32(c, this + BP_RIDER);
     if crate::rider_accessors::call_get_main_state(c, rider)? == MS_RAILSLIDE {
         let rider = rd32(c, this + BP_RIDER);
         let handler = read_rider(c, rider, |x| x.rider_handler);
-        gcall(
+        crate::ai_14::call_rider_railslide_sub_play_enter_anim(
             c,
-            RAILSLIDE_PLAY_ENTER_ANIM,
-            [handler.wrapping_add(HANDLER_RAILSLIDE_SUB), 0],
+            handler.wrapping_add(HANDLER_RAILSLIDE_SUB),
+            0,
         )?;
         let rider = rd32(c, this + BP_RIDER);
         crate::rider_main_state::call_rider_set_sub_state(c, rider, CS_RAILSLIDE)?;

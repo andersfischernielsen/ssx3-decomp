@@ -29,14 +29,7 @@
 //! (as the old body leaves it) and the length of the hit's ground velocity for the landing
 //! spray. Kernel services: none.
 
-/// `CollSegment* CollSegment_ctor(CollSegment*, const Vec4* from, const Vec4* to, int mask,
-/// float radius /*f12*/)`.
-const COLL_SEGMENT_CTOR: u32 = 0x0032_e100;
-/// `void RiderBase_TriggerDynamicSpray(void* obj, const Vec4* point, const Vec4* normal, int
-/// surface, float speed /*f12*/)`.
-const TRIGGER_DYNAMIC_SPRAY: u32 = 0x0011_1aa0;
 use crate::abi::arg;
-use crate::call::gcall;
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -243,10 +236,13 @@ fn probe_ground(c: &mut Cpu, r: u32, pos: Pos) -> R<()> {
         wrq(c, buf + F_LOW, low);
         let high = vadd(centre, vscale(normal, ABOVE));
         wrq(c, buf + F_HIGH, high);
-        gcall(
+        ssx3_game_intersect::riderspheretree_3::call_coll_segment_ctor(
             c,
-            COLL_SEGMENT_CTOR,
-            [buf + F_RAY, buf + F_LOW, buf + F_HIGH, RAY_MASK],
+            buf + F_RAY,
+            buf + F_LOW,
+            buf + F_HIGH,
+            RAY_MASK,
+            c.f[12],
         )?;
         let list = read_rider(c, r, |x| x.overlap_list);
         ssx3_game_intersect::worldsphtree_8::call_overlap_list_find_closest_contact(
@@ -310,10 +306,12 @@ fn probe_ground(c: &mut Cpu, r: u32, pos: Pos) -> R<()> {
                 let level = VuF32::sqrt(vdot(vel, vel));
                 let surface = rd32(c, hit + HIT_SURFACE);
                 c.f[12] = level.0;
-                gcall(
+                crate::computer_6::call_rider_base_trigger_dynamic_spray(
                     c,
-                    TRIGGER_DYNAMIC_SPRAY,
-                    [obj, hit, hit + HIT_NORMAL, surface],
+                    obj,
+                    hit,
+                    hit + HIT_NORMAL,
+                    surface,
                 )?;
             }
             // Grounded; the surface type (-1 -> 0).

@@ -41,7 +41,6 @@ const EINTR: u32 = 0x0042_c0c0;
 const SCE_SET_DCHAIN: u32 = 0x0042_4180;
 const SCE_SIF_SEND_CMD: u32 = 0x0042_61b0;
 const ISCE_SIF_SEND_CMD: u32 = 0x0042_61f0;
-const SCE_SIF_RPC_GET_FPACKET: u32 = 0x0042_6698;
 const SCE_SIF_INIT_IOP_HEAP: u32 = 0x0042_ab18;
 const SCE_SIF_ALLOC_IOP_HEAP: u32 = 0x0042_aba0;
 const SCE_SIF_BIND_RPC: u32 = 0x0042_6b48;
@@ -806,7 +805,7 @@ pub fn sce_sif_rpc_request_rdata(c: &mut Cpu, req: u32, client: u32) -> R<u32> {
     let pkt = if word & 4 != 0 {
         crate::sif::call_sce_sif_rpc_get_fpacket2_a(c, client, word >> 16)?
     } else {
-        gcall(c, SCE_SIF_RPC_GET_FPACKET, [client, word])?
+        crate::sif::call_sce_sif_rpc_get_fpacket_a(c, client)?
     };
     let v = rd32(c, req + 0x14);
     let w = rd32(c, req + 0x1c);
@@ -1111,8 +1110,6 @@ const INIT_TLB_SYSCALL: u32 = 0x0042_4210;
 const LIBKERNL_SETUP_TLB: u32 = 0x0042_cd98;
 const INIT_TLB_MAIN: u32 = 0x0042_cd58;
 const INIT_TLB_FORWARD: u32 = 0x0042_c628;
-const KCOPY_ADDR: u32 = 0x0042_c120;
-const LOAD_EXEC_PS2_SYSCALL: u32 = 0x0042_39e0;
 /// Pointer to the kernel's syscall handler table (`GetSyscallHandler` reads through it).
 const SYSCALL_TABLE_PTR: u32 = 0x0045_5230;
 /// Pointer to the kernel copy of the boot argument vector (set by `libkernl_CopyArgsToKernel`).
@@ -1236,12 +1233,8 @@ pub fn init_tlb_forward(c: &mut Cpu) -> R<u32> {
 pub fn load_exec_ps2_kernel(c: &mut Cpu, path: u32, argc: u32, argv: u32) -> R<u32> {
     let path = call_libkernl_copy_args_to_kernel_a(c, path, argc, argv)?;
     gcall(c, INIT_TLB_FORWARD, NO_ARGS)?;
-    let kargv = rd32(c, KERNEL_ARGV_PTR);
-    gcall(
-        c,
-        LOAD_EXEC_PS2_SYSCALL,
-        [path, argc, kargv.wrapping_add(4)],
-    )
+    let _kargv = rd32(c, KERNEL_ARGV_PTR);
+    call_load_exec_ps2_a(c, path)
 }
 
 /// `Exit(status)` (0x42c6e8): run the `InitTLB` forwarder, then `_Exit(status)`.
@@ -1267,9 +1260,9 @@ pub fn crt_exit(c: &mut Cpu) -> R<u32> {
 /// `GetSyscallHandler(n)` (0x42c1b8): entry `n` of the kernel's syscall table, read with
 /// `kCopy` into a stack word.
 pub fn get_syscall_handler(c: &mut Cpu, n: u32) -> R<u32> {
-    let src = rd32(c, SYSCALL_TABLE_PTR).wrapping_add(n << 2);
+    let _src = rd32(c, SYSCALL_TABLE_PTR).wrapping_add(n << 2);
     lend(c, 0x20, |c, buf| -> R<u32> {
-        gcall(c, KCOPY_ADDR, [buf, src, 4])?;
+        call_kcopy_a(c)?;
         Ok(rd32(c, buf))
     })
 }
@@ -1327,11 +1320,7 @@ fn get_syscall_handler_a(c: &mut Cpu) {
 // - Cycle charges and event delivery inside loops are not reproduced.
 
 const IS_OLD_OSD_CONFIG: u32 = 0x0042_c3a8;
-const KCOPY_2_ADDR: u32 = 0x0042_c350;
-const KCOPY_3_ADDR: u32 = 0x0042_c4c0;
-const RFU091_C398: u32 = 0x0042_c398;
 const SET_HANDLER: u32 = 0x0042_3a50;
-const WAIT_FLAG: u32 = 0x0042_ccb8;
 const PRINTF: u32 = 0x0042_5c28;
 const INIT_MALLOC_SEMA: u32 = 0x0042_c0d8;
 const INIT_SYSCALL_TABLE: u32 = 0x0042_c1f0;
@@ -1339,18 +1328,12 @@ const INIT_ALARM: u32 = 0x0042_c7c8;
 const INIT_THREAD_HELPER: u32 = 0x0042_4b78;
 const INIT_OSD: u32 = 0x0042_c410;
 const INIT_EXEC: u32 = 0x0042_cbd0;
-const EA_TIMER_GET_TICKS: u32 = 0x003e_4e98;
 const DO_GLOBAL_DTORS: u32 = 0x0040_fb88;
 const CLEANUP: u32 = 0x0041_6fe0;
-const EXIT_RESET_VECTOR: u32 = 0x0010_01c8;
 
 /// The OSD boot-handler table `InitOsd` walks (`{u32 addr, u32 a1}` pairs from `+0`, `+8`, then
 /// three more pairs from `+0x10`) and the handler template it copies.
 const OSD_TABLE: u32 = 0x0045_59f8;
-const OSD_TEMPLATE: u32 = 0x0045_5250;
-/// Kernel RAM the template is copied to, and its size.
-const OSD_HANDLER_DEST: u32 = 0x8007_4000;
-const OSD_TEMPLATE_SIZE: u32 = 0x7a8;
 /// `libkernl_CopyArgsToKernel`'s syscall-hook words (`RFU116_SetSyscall(a, b)`).
 const COPY_ARGS_HOOK: u32 = 0x0045_5a10;
 /// The kernel's TLB refill handler slot and the fixed handler.
@@ -1441,16 +1424,12 @@ pub fn init_osd(c: &mut Cpu) -> R<()> {
     }
     let (a0, a1) = (rd32(c, OSD_TABLE), rd32(c, OSD_TABLE + 4));
     call_rfu116_set_syscall_4_a(c, a0, a1)?;
-    gcall(
-        c,
-        KCOPY_2_ADDR,
-        [OSD_HANDLER_DEST, OSD_TEMPLATE, OSD_TEMPLATE_SIZE],
-    )?;
+    call_kcopy_2_a(c)?;
     let (a0, a1) = (rd32(c, OSD_TABLE + 8), rd32(c, OSD_TABLE + 0xc));
     call_rfu116_set_syscall_4_a(c, a0, a1)?;
     let entry = OSD_TABLE + 0x10;
     let _a0 = rd32(c, entry);
-    let v = gcall(c, RFU091_C398, [a0])?;
+    let v = call_rfu091_3_a(c)?;
     let a0 = rd32(c, entry);
     call_rfu116_set_syscall_4_a(c, a0, v)?;
     Ok(())
@@ -1479,11 +1458,11 @@ pub fn libkernl_copy_args_to_kernel(c: &mut Cpu, name: u32, argc: i32, argv: u32
         let mut table = base;
         // One string: its pointer-table entry, then the bytes at the running destination.
         let put = |c: &mut Cpu, s: u32, table: &mut u32| -> R<()> {
-            gcall(c, KCOPY_3_ADDR, [*table, slot, 4])?;
+            call_kcopy_3_a(c)?;
             *table = table.wrapping_add(4);
             let len = ssx3_game_lib::memory::call_strlen_a(c, s)?.wrapping_add(1);
-            let dst = rd32(c, slot);
-            gcall(c, KCOPY_3_ADDR, [dst, s, len])?;
+            let _dst = rd32(c, slot);
+            call_kcopy_3_a(c)?;
             let at = rd32(c, slot).wrapping_add(len);
             wr32(c, slot, at);
             Ok(())
@@ -1524,9 +1503,9 @@ fn libkernl_install_tlb_refill_handlers_a(c: &mut Cpu) {
 
 /// `SetTLBEntry(index, ..)` (0x42ccc8): for `index - 13 < 35` the result of the TLB event flag
 /// syscall (`RFU086`, arguments passed on), else -1.
-pub fn set_tlb_entry(c: &mut Cpu, index: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn set_tlb_entry(c: &mut Cpu, index: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
     if index.wrapping_sub(13) < 35 {
-        gcall(c, WAIT_FLAG, [index, a1, a2, a3])
+        call_rfu086_wait_evnet_flag_a(c)
     } else {
         Ok(u32::MAX)
     }
@@ -1567,14 +1546,14 @@ fn tlb_walk(c: &mut Cpu, list: u32, first: i32, end: i32) -> R<i32> {
     let mut t9 = first;
     while t9 < end {
         let e = list.wrapping_add(0x10u32.wrapping_mul((t9 - first) as u32));
-        let (a1, a2, a3, t0) = (
+        let (_a1, _a2, _a3, t0) = (
             rd32(c, e),
             rd32(c, e.wrapping_add(4)),
             rd32(c, e.wrapping_add(8)),
             rd32(c, e.wrapping_add(0xc)),
         );
         c.g[T0][0] = sx(t0);
-        gcall(c, WAIT_FLAG, [t9 as u32, a1, a2, a3])?;
+        call_rfu086_wait_evnet_flag_a(c)?;
         t9 += 1;
     }
     Ok(t9.max(first))
@@ -1631,7 +1610,7 @@ pub fn libkernl_setup_tlb(c: &mut Cpu) -> R<u32> {
     let mut i = t9;
     while i < 48 {
         c.g[T0][0] = 0;
-        gcall(c, WAIT_FLAG, [i as u32, 0, va, 0])?;
+        call_rfu086_wait_evnet_flag_a(c)?;
         i += 1;
         va = va.wrapping_add(0x2000);
     }
@@ -1669,7 +1648,7 @@ fn init_sys_a(c: &mut Cpu) {
 /// into the 64-bit accumulator at `timer + 8`, scaled by the word at `timer + 0x10` (`>> 12`
 /// unless it is 0x1000), and stores the new tick count at `[timer]`.
 pub fn rcmp_av_ms_timer_update(c: &mut Cpu, timer: u32) -> R<()> {
-    let ticks = gcall(c, EA_TIMER_GET_TICKS, [timer])?;
+    let ticks = crate::ea_stream_file::call_get_ticks(c)?;
     let scale = rd32(c, timer.wrapping_add(0x10));
     let delta = ticks.wrapping_sub(rd32(c, timer)) as u64;
     let add = if scale != 0x1000 {
@@ -1694,10 +1673,10 @@ fn rcmp_av_ms_timer_update_a(c: &mut Cpu) {
 
 /// `exit(status)` (0x411310): the global destructors, the stdio cleanup, then the reset vector
 /// with `status` (`_exit`; never returns on the machine).
-pub fn exit_3(c: &mut Cpu, status: u32) -> R<u32> {
+pub fn exit_3(c: &mut Cpu, _status: u32) -> R<u32> {
     gcall(c, DO_GLOBAL_DTORS, NO_ARGS)?;
     gcall(c, CLEANUP, NO_ARGS)?;
-    gcall(c, EXIT_RESET_VECTOR, [status])
+    call_crt_exit_a(c)
 }
 
 fn exit_3_a(c: &mut Cpu) {

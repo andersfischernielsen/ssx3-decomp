@@ -20,7 +20,6 @@
 //! leftover `v0` of the void functions other than the old final loaded/call values. Kernel
 //! services: none.
 
-const BUDDY_API_SEND_PACKET: u32 = 0x003f_00d8;
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::{
     ENTRY_FLAGS, ENTRY_GROUP, KEY_PRODUCT, KEY_USER, ROSTER_ENTRY_SIZE, guest_text, send_record,
@@ -512,11 +511,7 @@ pub fn buddy_api_disconnect(c: &mut Cpu, api: u32) -> R<()> {
         let _ = gcall(c, release, [lookup])?;
         wr32(c, api.wrapping_add(BUDDY_LOOKUP), 0);
     }
-    gcall(
-        c,
-        BUDDY_API_SEND_PACKET,
-        [api, BUDDY_KIND_DISC, BUDDY_STR_EMPTY],
-    )?;
+    crate::buddyapi::call_buddy_api_send_packet(c, api, BUDDY_KIND_DISC, BUDDY_STR_EMPTY)?;
     let aries = rd32(c, api.wrapping_add(BUDDY_ARIES));
     crate::buddyapi_5::call_proto_aries_unconnect(c, aries)?;
     if rd32(c, api.wrapping_add(BUDDY_STATE)) == BUDDY_STATE_LINK_UP {

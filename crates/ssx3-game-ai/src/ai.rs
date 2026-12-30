@@ -18,10 +18,6 @@
 //! the seven arms below; the old body jumps to the table entry, the typed one stores what that
 //! arm stores).
 
-const AI_RESET_RIDER_RELATIONS_2: u32 = 0x0010_f398;
-/// `AI_FreeAnimDataSources(ai)`.
-const AI_FREE_ANIM_SOURCES: u32 = 0x0012_b200;
-const RIDER_TICK_ANIMATION: u32 = 0x0011_eb60;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
@@ -36,12 +32,8 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. ------------------------------------------------
 
 const RIDER_UPDATE_SKELETON: u32 = 0x0011_eb98;
-/// `BELibrary_GetInstance()` / `BELibrary_GetInterface(instance, which)`.
-const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 /// `SectionMan_FindLogicalSection(section)` and `PathData_EmptyHook(path_data)`.
 const FIND_LOGICAL_SECTION: u32 = 0x0022_e0e0;
-const PATH_DATA_EMPTY_HOOK: u32 = 0x0026_ada0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -58,8 +50,6 @@ const G_ANIM_SOURCES: i32 = 0xd08;
 const G_ANIM_MAP: i32 = 0xd8c;
 /// The byte the game keeps for "computer players off" (`0x530000 + 0x5c11`).
 const COMPUTER_PLAYERS_FLAG: u32 = 0x0053_5c11;
-/// The path data global handed to the empty hook (`0x4d33a0`).
-const PATH_DATA: u32 = 0x004d_33a0;
 /// The vtable word the AI destructor stores (`0x460000 - 0x7b78`).
 const AI_VTABLE: u32 = 0x0046_0000 - 0x7b78;
 
@@ -291,8 +281,8 @@ pub fn ai_setup_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
 /// unless the "computer players off" byte is set, store `n` and create the actor riders. (The
 /// instance lookup gets the caller's `a0`/`a1` left in the registers.)
 pub fn ai_setup_actor_riders(c: &mut Cpu, ai: u32, n: u32) -> R<()> {
-    let instance = gcall(c, BE_LIBRARY_GET_INSTANCE, [ai, n])?;
-    gcall(c, BE_LIBRARY_GET_INTERFACE, [instance, 0])?;
+    let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     if c.lb(COMPUTER_PLAYERS_FLAG) == 0 {
         c.object::<Ai>(ai).actors_required = n as i32;
         crate::ai_19::call_ai_create_actor_riders(c, ai)?;
@@ -318,7 +308,7 @@ pub fn ai_path_data_init_if_early_section(c: &mut Cpu, a1: u32) -> R<()> {
     let id = c.read_object::<GameModule, _>(record, |g| g.section_man);
     let section = gcall(c, FIND_LOGICAL_SECTION, [id, a1])?;
     if (section as i32) < 22 {
-        gcall(c, PATH_DATA_EMPTY_HOOK, [PATH_DATA])?;
+        ssx3_game_bx::bxstringctor_4::call_path_data_empty_hook(c)?;
     }
     Ok(())
 }
@@ -360,7 +350,7 @@ pub fn ai_restart(c: &mut Cpu, ai: u32, state: u32) -> R<()> {
 /// every roster rider that answers its sub-object's query (or all of them when `clear`), then
 /// every mission rider.
 pub fn ai_reset_riders(c: &mut Cpu, ai: u32, clear: u32) -> R<()> {
-    gcall(c, AI_RESET_RIDER_RELATIONS_2, [ai, clear])?;
+    crate::computer_3::call_ai_reset_rider_relations_2(c, ai)?;
     {
         let a = c.object::<Ai>(ai);
         a.tick = 0;
@@ -435,8 +425,7 @@ pub fn ai_update_rider_poses(c: &mut Cpu, ai: u32) -> R<()> {
         let mut i = 0u32;
         loop {
             let rider = list_get(c, ai, RiderList::Roster, i);
-            c.f[12] = 0x3f80_0000;
-            gcall(c, RIDER_TICK_ANIMATION, [rider])?;
+            crate::rider_motion::call_tick_animation(c, rider, 0x3f80_0000)?;
             let rider = list_get(c, ai, RiderList::Roster, i);
             gcall(c, RIDER_UPDATE_SKELETON, [rider])?;
             let rider = list_get(c, ai, RiderList::Roster, i);
@@ -661,7 +650,7 @@ pub fn ai_destroy_all_riders(c: &mut Cpu, ai: u32) -> R<()> {
         a.players_allocated = 0;
         a.riders_allocated = 0;
     }
-    gcall(c, AI_FREE_ANIM_SOURCES, [ai])?;
+    call_ai_free_anim_sources(c)?;
     c.object::<Ai>(ai).race_rank_type = 0;
     Ok(())
 }

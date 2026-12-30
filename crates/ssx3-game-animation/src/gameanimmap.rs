@@ -20,15 +20,12 @@
 //! void functions), event delivery. `AnimData_Identity` returns its first argument and nothing
 //! else is observable (the old body only spilled the argument registers to its own frame).
 
-/// `Math_SinCos(float angle (f12), float* sin, float* cos)`.
-const MATH_SINCOS: u32 = 0x0031_be50;
 /// `AnimMath_StaticInitDestroy(init, priority)` and `AnimTables_StaticInitDestroy(init,
 /// priority)`, called by the constructor stubs.
 #[cfg(test)]
 const ANIM_MATH_STATIC_INIT: u32 = 0x0031_50f8;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -792,7 +789,7 @@ pub fn xform_set_rotation_z(c: &mut Cpu, this: u32, angle: FpuF32) -> R<()> {
     let half = negated * FpuF32(0x3f00_0000);
     c.f[12] = half.0;
     let (sin, cos) = lend(c, 0x10, |c, buf| {
-        gcall(c, MATH_SINCOS, [buf + SINCOS_SIN, buf + SINCOS_COS])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, buf + SINCOS_SIN, buf + SINCOS_COS, c.f[12])?;
         Ok::<_, Unwound>((rd32(c, buf + SINCOS_SIN), rd32(c, buf + SINCOS_COS)))
     })?;
     let sin = FpuF32(sin);

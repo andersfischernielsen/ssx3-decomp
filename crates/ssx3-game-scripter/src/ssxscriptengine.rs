@@ -40,16 +40,22 @@
 //! values the old bodies left in registers.
 
 /// `ScriptEngine_StopMainLists(engine)`.
+#[cfg(test)]
 const STOP_MAIN_LISTS: u32 = 0x0027_90f8;
 /// `ScriptEngine_StopAuxLists(engine)`.
+#[cfg(test)]
 const STOP_AUX_LISTS: u32 = 0x0027_9488;
 /// `ScriptEngine_StopAllProcessSeqs(engine)`.
+#[cfg(test)]
 const STOP_ALL_PROCESS_SEQS: u32 = 0x0028_2390;
 /// `ScriptList_SetPausedNested(list, paused)`.
+#[cfg(test)]
 const SET_PAUSED_NESTED: u32 = 0x0027_66b0;
 /// `ScriptList_GetEntryType(list, entry)`.
+#[cfg(test)]
 const GET_ENTRY_TYPE: u32 = 0x0027_6998;
 /// `ScriptList_Add(list, cmd, arg)`.
+#[cfg(test)]
 const LIST_ADD: u32 = 0x0027_5dd8;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
@@ -78,55 +84,78 @@ const LIST_ADD_MOVIE: u32 = 0x0027_6048;
 /// `ScriptList_AddChoice(list, ...)` (seven arguments).
 const LIST_ADD_CHOICE: u32 = 0x0027_5ed0;
 /// `SectionMan_FindLogicalSection(name)`: the locator table index.
+#[cfg(test)]
 const FIND_LOGICAL_SECTION: u32 = 0x0022_e0e0;
 /// `ScriptEngine_PollAsyncLoads(engine)`.
+#[cfg(test)]
 const POLL_ASYNC_LOADS: u32 = 0x0027_8918;
 /// `ScriptEngine_IsBankSlotLoaded(engine, slot)`.
+#[cfg(test)]
 const IS_BANK_SLOT_LOADED: u32 = 0x0027_bf50;
 /// `ScriptList_IsCurrentSkippable(list)`.
+#[cfg(test)]
 const IS_CURRENT_SKIPPABLE: u32 = 0x0027_70c0;
 /// `ScriptList_GetState(list)`.
+#[cfg(test)]
 const LIST_GET_STATE: u32 = 0x0027_6b98;
 /// `ScriptList_Start(list, a, b)`.
 #[cfg(test)]
 const LIST_START: u32 = 0x0027_6388;
 /// `WorldPainter_SetScriptSurfaceMode(mode)`.
+#[cfg(test)]
 const SET_SCRIPT_SURFACE_MODE: u32 = 0x002e_f368;
 /// `ScriptEngine_UnloadBank(engine, slot)`.
+#[cfg(test)]
 const UNLOAD_BANK: u32 = 0x0027_b410;
 /// `AsyncFile_Cancel(file)`.
+#[cfg(test)]
 const ASYNC_FILE_CANCEL: u32 = 0x003d_faf0;
 /// `AsyncFile_GetResult(file, a, b)`.
+#[cfg(test)]
 const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
 /// `MEM_Free(ptr)`.
+#[cfg(test)]
 const MEM_FREE: u32 = 0x0025_23a8;
 /// `ScriptEngine_ListStop(engine, index)`.
+#[cfg(test)]
 const ENGINE_LIST_STOP: u32 = 0x0027_90a0;
 /// `ScriptEngine_ListAddMovie(engine, list, ...)`.
 const ENGINE_LIST_ADD_MOVIE: u32 = 0x0027_8e90;
 /// `ScriptEngine_TickProcess(engine, key)`.
+#[cfg(test)]
 const TICK_PROCESS: u32 = 0x0028_2450;
 /// `ScriptEngine_GetProcessInSeq(engine, key)`.
+#[cfg(test)]
 const GET_PROCESS_IN_SEQ: u32 = 0x0028_2bf0;
 /// `ScriptViewObj_Update(view)`.
+#[cfg(test)]
 const VIEW_UPDATE: u32 = 0x0028_1100;
 /// `ScriptList_Update(list)`.
+#[cfg(test)]
 const LIST_UPDATE: u32 = 0x0027_6cc8;
 /// `ScriptEngine_UpdateProcesses(engine)`.
+#[cfg(test)]
 const UPDATE_PROCESSES: u32 = 0x0028_20b0;
 /// `ScriptMovie_Update(movie)`.
+#[cfg(test)]
 const MOVIE_UPDATE: u32 = 0x0028_3aa0;
 /// `ScriptAudioObj_UpdateSounds(audio)`.
+#[cfg(test)]
 const AUDIO_UPDATE: u32 = 0x0028_0640;
 /// `ScriptList_CanSkip(list)`.
+#[cfg(test)]
 const CAN_SKIP: u32 = 0x0027_7060;
 /// `ScriptEngine_ExitScriptMode(engine)`.
+#[cfg(test)]
 const EXIT_SCRIPT_MODE: u32 = 0x0027_bf90;
 /// `ScriptList_IsPaused(list)`.
+#[cfg(test)]
 const IS_PAUSED: u32 = 0x0027_7298;
 /// `ScriptList_SkipCurrent(list)`.
+#[cfg(test)]
 const SKIP_CURRENT: u32 = 0x0027_6f48;
 /// `StrHash(name)` (through the function table).
+#[cfg(test)]
 const STR_HASH: u32 = 0x0031_7670;
 /// `UIStateMgr_FindState(owner, hash)`.
 const UI_STATE_FIND: u32 = 0x0039_f9d8;
@@ -134,14 +163,17 @@ const UI_STATE_FIND: u32 = 0x0039_f9d8;
 const HUD_BUSY_SET: u32 = 0x001f_36c0;
 const HUD_BUSY_CLEAR: u32 = 0x001f_36d8;
 /// `InputBinding_EvalBool(binding, id)`.
+#[cfg(test)]
 const INPUT_EVAL_BOOL: u32 = 0x0032_0c48;
 /// `ScriptList_GetPlayStatus(list, offset)`.
 const LIST_GET_PLAY_STATUS: u32 = 0x0027_6bd8;
 /// `ScriptList_Count(list, offset)`.
 const LIST_COUNT: u32 = 0x0027_6ca8;
 /// `ScriptList_GetFieldB0(list, engine)`.
+#[cfg(test)]
 const LIST_GET_FIELD_B0: u32 = 0x0027_72b8;
 /// `ScriptList_IsPlayingScript(list, ...)`.
+#[cfg(test)]
 const LIST_IS_PLAYING_SCRIPT: u32 = 0x0027_71c8;
 /// `ScriptList_Stop(list, 1)`.
 #[cfg(test)]
@@ -149,11 +181,15 @@ const LIST_STOP: u32 = 0x0027_6868;
 /// `ScriptEngine_ChooseScript(engine, category, ...)`: the chosen script record, or null.
 const CHOOSE_SCRIPT: u32 = 0x0027_b0c0;
 /// `ScriptEngine_PopFreeNode(engine)` / `ScriptEngine_PushFreeNode(engine, node)`.
+#[cfg(test)]
 const POP_FREE_NODE: u32 = 0x0027_bd78;
+#[cfg(test)]
 const PUSH_FREE_NODE: u32 = 0x0027_bd90;
 /// `ScriptEngine_StartScript(engine, script, node)`: negative on failure.
+#[cfg(test)]
 const START_SCRIPT: u32 = 0x0028_21a0;
 /// `ScriptEngine_GetInstanceScript(engine, process)`.
+#[cfg(test)]
 const GET_INSTANCE_SCRIPT: u32 = 0x0027_a668;
 /// `ScriptEngine_RunProcess(engine, key, a, b)`.
 #[cfg(test)]
@@ -161,29 +197,43 @@ const RUN_PROCESS: u32 = 0x0028_22a0;
 /// `sprintf(buffer, format, ...)`.
 const SPRINTF: u32 = 0x0041_7828;
 /// `ScriptEngine_FindFreeBankSlot(engine)`.
+#[cfg(test)]
 const FIND_FREE_BANK_SLOT: u32 = 0x0027_b528;
 /// `ScriptEngine_LoadBankAsync(engine, slot, name, size, id, 0, 0)`.
 const LOAD_BANK_ASYNC: u32 = 0x0027_b370;
 /// `ScriptEngine_FindBankSlotById(engine, id, 2)`.
+#[cfg(test)]
 const FIND_BANK_SLOT_BY_ID: u32 = 0x0027_b578;
 /// `ScriptEngine_CancelBankLoad(engine, slot, id)`.
+#[cfg(test)]
 const CANCEL_BANK_LOAD: u32 = 0x0027_b4b8;
 /// `ScriptData_GetBankList(data, id)`.
+#[cfg(test)]
 const GET_BANK_LIST: u32 = 0x0027_c078;
 /// `ScriptEngine_UnregisterScript(engine, handle)`.
+#[cfg(test)]
 const UNREGISTER_SCRIPT: u32 = 0x0028_2178;
 /// `ScriptAnimBankMan_RemoveBank(manager, id)`, `ScriptSoundBankMan_RemoveBank(manager, id)`.
+#[cfg(test)]
 const ANIM_BANK_REMOVE: u32 = 0x0027_5650;
+#[cfg(test)]
 const SOUND_BANK_REMOVE: u32 = 0x0028_3610;
 /// `ScriptEngine_SeqListenerOnStart(engine, seq)` / `...OnStop(engine, seq)`.
+#[cfg(test)]
 const SEQ_LISTENER_ON_START: u32 = 0x0028_29d0;
+#[cfg(test)]
 const SEQ_LISTENER_ON_STOP: u32 = 0x0028_2a18;
 /// `ScriptEngine_GetSeqProcessId(engine, seq)`.
+#[cfg(test)]
 const GET_SEQ_PROCESS_ID: u32 = 0x0028_2be0;
 /// `ScriptList_OnSeqStart/OnSeqAdvance/OnSeqEnd/OnSeqStopped(list, process, seq, ...)`.
+#[cfg(test)]
 const LIST_ON_SEQ_START: u32 = 0x0027_72c0;
+#[cfg(test)]
 const LIST_ON_SEQ_ADVANCE: u32 = 0x0027_7310;
+#[cfg(test)]
 const LIST_ON_SEQ_END: u32 = 0x0027_73a0;
+#[cfg(test)]
 const LIST_ON_SEQ_STOPPED: u32 = 0x0027_7400;
 /// `ScriptEngine_ListGetEntryType(engine, index, entry)` (typed in this unit, called by address).
 #[cfg(test)]
@@ -191,9 +241,11 @@ const ENGINE_LIST_GET_ENTRY_TYPE: u32 = 0x0027_9148;
 /// `ScriptEngine_ListAddChoice(engine, index, a, b, c, d, e, f)` (typed in this unit).
 const ENGINE_LIST_ADD_CHOICE: u32 = 0x0027_8e50;
 /// `BELibrary_GetInstance()` / `BELibrary_GetInterface(instance, id)`.
+#[cfg(test)]
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 /// `SectionMan_GetWorldSectionIndex(name, section)`.
+#[cfg(test)]
 const SECTION_WORLD_INDEX: u32 = 0x0022_e0c8;
 
 /// The rider table's rider limit (`+0x78`; `+0x7c` is the other count).
@@ -369,25 +421,25 @@ pub fn inseq_channel_get_block_payload(c: &mut Cpu, this: u32, block: u32) -> u3
 
 /// `void ScriptEngine_StopLists(ScriptEngine* engine)` (0x2789e0): stop the main and the
 /// auxiliary lists. `a1..a3` are the caller's, passed on untouched.
-pub fn script_engine_stop_lists(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
-    gcall(c, STOP_MAIN_LISTS, [this, a1, a2, a3])?;
-    gcall(c, STOP_AUX_LISTS, [this, a1, a2, a3])?;
+pub fn script_engine_stop_lists(c: &mut Cpu, this: u32, _a1: u32, a2: u32, a3: u32) -> R<()> {
+    call_stop_main_lists(c, this, a2, a3)?;
+    call_stop_aux_lists(c, this, a2, a3)?;
     Ok(())
 }
 
 /// `void ScriptEngine_StopAll(ScriptEngine* self)` (0x278a98): stop the main and the auxiliary
 /// lists and every process sequence.
-pub fn script_engine_stop_all(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
-    gcall(c, STOP_MAIN_LISTS, [this, a1, a2, a3])?;
-    gcall(c, STOP_AUX_LISTS, [this, a1, a2, a3])?;
-    gcall(c, STOP_ALL_PROCESS_SEQS, [this, a1, a2, a3])?;
+pub fn script_engine_stop_all(c: &mut Cpu, this: u32, _a1: u32, a2: u32, a3: u32) -> R<()> {
+    call_stop_main_lists(c, this, a2, a3)?;
+    call_stop_aux_lists(c, this, a2, a3)?;
+    crate::bxscriptengine::call_stop_all_process_seqs(c, this)?;
     Ok(())
 }
 
 /// `void ScriptEngine_StopMainLists(ScriptEngine* self)` (0x2790f8): stop the main lists 0 and 1.
-pub fn script_engine_stop_main_lists(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
+pub fn script_engine_stop_main_lists(c: &mut Cpu, this: u32, _a2: u32, _a3: u32) -> R<()> {
     for index in 0..2 {
-        gcall(c, ENGINE_LIST_STOP, [this, index, a2, a3])?;
+        crate::ssxscriptengine_7::call_list_stop(c, this, index)?;
     }
     Ok(())
 }
@@ -402,11 +454,11 @@ pub fn script_engine_set_locator_table(
     this: u32,
     key: u32,
     value: u32,
-    a3: u32,
+    _a3: u32,
 ) -> R<()> {
     let m = manager(c);
-    let name = c.read_object::<GameModule, _>(m, |g| g.section_man);
-    let index = gcall(c, FIND_LOGICAL_SECTION, [name, key, value, a3])?;
+    let _name = c.read_object::<GameModule, _>(m, |g| g.section_man);
+    let index = ssx3_game_world::section_lookup::call_section_man_find_logical_section(c, key)?;
     set_locator(c, this, index, value);
     Ok(())
 }
@@ -428,12 +480,12 @@ pub fn script_engine_clear_locator_table(
     c: &mut Cpu,
     this: u32,
     key: u32,
-    a2: u32,
-    a3: u32,
+    _a2: u32,
+    _a3: u32,
 ) -> R<()> {
     let m = manager(c);
-    let name = c.read_object::<GameModule, _>(m, |g| g.section_man);
-    let index = gcall(c, FIND_LOGICAL_SECTION, [name, key, a2, a3])?;
+    let _name = c.read_object::<GameModule, _>(m, |g| g.section_man);
+    let index = ssx3_game_world::section_lookup::call_section_man_find_logical_section(c, key)?;
     set_locator(c, this, index, 0);
     Ok(())
 }
@@ -444,7 +496,7 @@ pub fn script_engine_clear_locator_table(
 /// append a command to list `index`. `arg` stays in `a3` too.
 pub fn script_engine_list_add(c: &mut Cpu, this: u32, index: u32, cmd: u32, arg: u32) -> R<()> {
     let list = list_at(c, this, index);
-    gcall(c, LIST_ADD, [list, cmd, arg, arg])?;
+    crate::datamanager::call_scriptlist_add(c, list, cmd, arg)?;
     Ok(())
 }
 
@@ -505,12 +557,12 @@ pub fn script_engine_list_add_movie_by_id(
 /// surface mode off. The list's start result.
 pub fn script_engine_list_start(c: &mut Cpu, this: u32, index: u32, a: u32, b: u32) -> R<u32> {
     with_script_engine(c, this, |e| e.playing_nis_list = index as i32);
-    gcall(c, SET_SCRIPT_SURFACE_MODE, [1, index, a, b])?;
+    ssx3_game_visualfx::renderstateman::call_world_painter_set_script_surface_mode(c, 1)?;
     let list = list_at(c, this, index);
     let result = crate::datamanager::call_script_list_start(c, list, a, b, b)?;
     if result != LIST_PLAYING {
         with_script_engine(c, this, |e| e.playing_nis_list = ACTIVE_NONE);
-        gcall(c, SET_SCRIPT_SURFACE_MODE, [0, a, b, b])?;
+        ssx3_game_visualfx::renderstateman::call_world_painter_set_script_surface_mode(c, 0)?;
     }
     Ok(result)
 }
@@ -525,7 +577,7 @@ pub fn script_engine_list_set_paused(
     a3: u32,
 ) -> R<u32> {
     let list = list_at(c, this, index);
-    gcall(c, SET_PAUSED_NESTED, [list, paused, paused, a3])
+    crate::datamanager::call_script_list_set_paused_nested(c, list, paused, a3)
 }
 
 /// `void ScriptEngine_ListSkip(ScriptEngine* self, int index, void* arg)` (0x279070): skip in list
@@ -543,10 +595,10 @@ pub fn script_engine_list_get_entry_type(
     this: u32,
     index: u32,
     entry: u32,
-    a3: u32,
+    _a3: u32,
 ) -> R<u32> {
     let list = list_at(c, this, index);
-    gcall(c, GET_ENTRY_TYPE, [list, entry, entry, a3])
+    crate::datamanager::call_script_list_get_entry_type(c, list, entry)
 }
 
 /// `int ScriptEngine_ListGetState(ScriptEngine* self, int index)` (0x2791d8): pump the async
@@ -555,31 +607,36 @@ pub fn script_engine_list_get_state(
     c: &mut Cpu,
     this: u32,
     index: u32,
-    a2: u32,
-    a3: u32,
+    _a2: u32,
+    _a3: u32,
 ) -> R<u32> {
-    gcall(c, POLL_ASYNC_LOADS, [this, index, a2, a3])?;
+    crate::ssxscriptengine_6::call_poll_async_loads(c, this)?;
     let list = list_at(c, this, index);
-    gcall(c, LIST_GET_STATE, [list, index, a2, a3])
+    crate::datamanager::call_script_list_get_state(c, list)
 }
 
 /// `bool ScriptEngine_IsActiveListSkippable(ScriptEngine* self)` (0x278da0): true while script
 /// mode is off, else whether the active list's current entry can be skipped.
-pub fn script_engine_is_active_list_skippable(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn script_engine_is_active_list_skippable(
+    c: &mut Cpu,
+    this: u32,
+    _a2: u32,
+    _a3: u32,
+) -> R<u32> {
     match active_list(c, this) {
         None => Ok(1),
-        Some(list) => gcall(c, IS_CURRENT_SKIPPABLE, [list, this, a2, a3]),
+        Some(list) => crate::datamanager::call_script_list_is_current_skippable(c, list),
     }
 }
 
 /// `bool ScriptEngine_IsLoadDone(ScriptEngine* self)` (0x278d58): pump the async loaders; true
 /// when no world-script file is pending and bank slot 1 is not loaded.
-pub fn script_engine_is_load_done(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, POLL_ASYNC_LOADS, [this, a1, a2, a3])?;
+pub fn script_engine_is_load_done(c: &mut Cpu, this: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    crate::ssxscriptengine_6::call_poll_async_loads(c, this)?;
     if read_script_engine(c, this, |e| e.filter_table_async_handle) != 0 {
         return Ok(0);
     }
-    let loaded = gcall(c, IS_BANK_SLOT_LOADED, [this, 1, a2, a3])?;
+    let loaded = crate::ssxscriptengine_3::call_is_bank_slot_loaded(c, this, 1)?;
     Ok((loaded == 0) as u32)
 }
 
@@ -588,23 +645,23 @@ pub fn script_engine_is_load_done(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: 
 pub fn script_engine_unload_world_scripts(
     c: &mut Cpu,
     this: u32,
-    a1: u32,
+    _a1: u32,
     a2: u32,
-    a3: u32,
+    _a3: u32,
 ) -> R<()> {
-    let mut a2 = a2;
+    let mut _a2 = a2;
     let file = read_script_engine(c, this, |e| e.filter_table_async_handle);
     if file != 0 {
-        gcall(c, ASYNC_FILE_CANCEL, [file, a1, a2, a3])?;
+        ssx3_game_fe::feasyncfile_3::call_async_file_cancel_a(c, file)?;
         let file = read_script_engine(c, this, |e| e.filter_table_async_handle);
-        gcall(c, ASYNC_FILE_GET_RESULT, [file, 0, 0, a3])?;
+        ssx3_game_sys::ea_stream_file::call_get_result(c, file, 0, 0)?;
         with_script_engine(c, this, |e| e.num_asyncs = e.num_asyncs.wrapping_sub(1));
-        a2 = 0;
+        _a2 = 0;
     }
-    gcall(c, UNLOAD_BANK, [this, 1, a2, a3])?;
+    crate::ssxscriptengine_3::call_unload_bank(c, this, 1)?;
     let buffer = read_script_engine(c, this, |e| e.filter_table_header);
     if buffer != 0 {
-        gcall(c, MEM_FREE, [buffer, 1, a2, a3])?;
+        ssx3_game_mem::block_alloc::call_free(c, buffer)?;
     }
     with_script_engine(c, this, |e| {
         e.category_filter_table = 0;
@@ -620,26 +677,26 @@ pub fn script_engine_unload_world_scripts(
 /// non-zero, hand it to the two view objects through the listener's slot-4 call, updating the
 /// view while the call accepts. The tick's result. `a2`/`a3` stay as the caller left them.
 pub fn script_engine_v06(c: &mut Cpu, this: u32, key: u32, a2: u32, a3: u32) -> R<u32> {
-    let result = gcall(c, TICK_PROCESS, [this, key, a2, a3])?;
+    let result = crate::bxscriptengine::call_tick_process(c, this, key)?;
     if result == 0 {
         return Ok(result);
     }
     // `a2` keeps the previous round's process word for the next lookup.
-    let mut a2 = a2;
+    let mut _a2 = a2;
     for view in ScriptEngine::CAM_MGR.map(|at| this.wrapping_add(at)) {
         // The listener's vptr and the view's header word are guest words (not typed).
         let listener = rd32(c, this.wrapping_add(E_LISTENER));
         let view_word = rd32(c, view.wrapping_add(VIEW_WORD));
         let delta = c.lh(listener.wrapping_add(SLOT_VIEW_CMD_DELTA)) as i16 as i32 as u32;
         let target = this.wrapping_add(delta);
-        let process = gcall(c, GET_PROCESS_IN_SEQ, [this, key, a2, a3])?;
+        let process = crate::bxscriptengine::call_get_process_in_seq(c, this, key)?;
         let handler = rd32(c, listener.wrapping_add(SLOT_VIEW_CMD_FN));
         // The process's player (`mID`, an InSeq node's word): a getter's answer.
         let process_word = c.peek_at(&[process], |c| rd32(c, process));
-        a2 = process_word;
+        _a2 = process_word;
         let accepted = gcall(c, handler, [target, view_word, process_word, a3])?;
         if accepted != 0 {
-            gcall(c, VIEW_UPDATE, [view, view_word, process_word, a3])?;
+            crate::ssxscriptengine_5::call_view_update(c, view)?;
         }
     }
     Ok(result)
@@ -655,29 +712,21 @@ pub fn script_engine_v06(c: &mut Cpu, this: u32, key: u32, a2: u32, a3: u32) -> 
 ///
 /// `a1` is the caller's `a1` (the list calls see it until the active index replaces it), `a2`
 /// and `a3` stay as the caller left them.
-pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
+pub fn script_engine_update(c: &mut Cpu, this: u32, _a1: u32, a2: u32, a3: u32) -> R<()> {
     // The lists, the processes, the movie, the views and the sounds. The list arrays are made
     // once by the constructor: one read.
     let (nis, idle) = read_script_engine(c, this, |e| (e.nis_lists, e.idle_lists));
     for lists in [nis, idle] {
         for index in 0..2u32 {
-            gcall(c, LIST_UPDATE, [nth_list(lists, index), a1, a2, a3])?;
+            crate::datamanager::call_script_list_update(c, nth_list(lists, index))?;
         }
     }
-    gcall(c, UPDATE_PROCESSES, [this, a1, a2, a3])?;
-    gcall(
-        c,
-        MOVIE_UPDATE,
-        [this.wrapping_add(ScriptEngine::VID_ENGINE), a1, a2, a3],
-    )?;
+    crate::bxscriptengine::call_update_processes(c, this)?;
+    crate::videngine::call_update(c, this.wrapping_add(ScriptEngine::VID_ENGINE))?;
     for view in ScriptEngine::CAM_MGR {
-        gcall(c, VIEW_UPDATE, [this.wrapping_add(view), a1, a2, a3])?;
+        crate::ssxscriptengine_5::call_view_update(c, this.wrapping_add(view))?;
     }
-    gcall(
-        c,
-        AUDIO_UPDATE,
-        [this.wrapping_add(ScriptEngine::OBJ_EVENT), a1, a2, a3],
-    )?;
+    crate::ssxscriptengine_6::call_update_sounds(c, this.wrapping_add(ScriptEngine::OBJ_EVENT))?;
 
     let (active, lists) = read_script_engine(c, this, |e| (e.playing_nis_list, e.nis_lists));
     if active != ACTIVE_NONE {
@@ -685,7 +734,7 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
         // evaluation.
         let mut a1 = active as u32;
         let list = nth_list(lists, a1);
-        let skippable = gcall(c, CAN_SKIP, [list, a1, a2, a3])?;
+        let skippable = crate::datamanager::call_script_list_can_skip(c, list)?;
         if skippable != 0 {
             let m = manager(c);
             let riders = c.read_object::<GameModule, _>(m, |g| g.ai);
@@ -703,11 +752,13 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
                     let mut pressed = false;
                     if has_input && no_delay {
                         a1 = INPUT_SKIP;
-                        pressed = gcall(c, INPUT_EVAL_BOOL, [input, a1, a2, a3])? != 0;
+                        pressed = ssx3_game_fe::menu_input_async_support::call_binding_bool_adapter(
+                            c, input, a1,
+                        )? != 0;
                     }
                     seen += 1;
                     if pressed {
-                        gcall(c, SKIP_CURRENT, [list, a1, a2, a3])?;
+                        crate::datamanager::call_script_list_skip_current(c, list, a2, a3)?;
                         break;
                     }
                     if seen >= count {
@@ -717,18 +768,18 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
             }
         }
         // The list's state; script mode ends when it is not playing.
-        let state = gcall(c, LIST_GET_STATE, [list, a1, a2, a3])?;
+        let state = crate::datamanager::call_script_list_get_state(c, list)?;
         if state != LIST_PLAYING {
-            gcall(c, EXIT_SCRIPT_MODE, [this, a1, a2, a3])?;
+            crate::ssxscriptengine_3::call_exit_script_mode(c, this)?;
         }
         // The HUD busy flag, when the HUD state is on the UI stack.
         let m = manager(c);
         let owner = c.read_object::<GameModule, _>(m, |g| g.ui_engine);
         let states = owner.wrapping_add(HUD_OWNER_STATES);
-        let hash = gcall(c, STR_HASH, [HUD_STATE_NAME, a1, a2, a3])?;
+        let hash = ssx3_game_fe::ui_boundaries::call_str_hash_a(c, HUD_STATE_NAME)?;
         a1 = hash;
         if gcall(c, UI_STATE_FIND, [states, a1, a2, a3])? != 0 {
-            let paused = gcall(c, IS_PAUSED, [list, a1, a2, a3])? != 0;
+            let paused = crate::datamanager::call_script_list_is_paused(c, list)? != 0;
             let m = manager(c);
             let target = c.read_object::<GameModule, _>(m, |g| g.load_indicator);
             let f = if paused { HUD_BUSY_SET } else { HUD_BUSY_CLEAR };
@@ -785,20 +836,25 @@ fn active_list(c: &mut Cpu, this: u32) -> Option<u32> {
 
 /// `int ScriptEngine_GetActiveListFieldB0(ScriptEngine* self)` (0x279298): field `0xb0` of the
 /// active list (0 while script mode is off). The list's callee gets the engine in `a1`.
-pub fn script_engine_get_active_list_field_b0(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn script_engine_get_active_list_field_b0(
+    c: &mut Cpu,
+    this: u32,
+    _a2: u32,
+    _a3: u32,
+) -> R<u32> {
     match active_list(c, this) {
         None => Ok(0),
-        Some(list) => gcall(c, LIST_GET_FIELD_B0, [list, this, a2, a3]),
+        Some(list) => crate::datamanager::call_script_list_get_field_b0(c, list),
     }
 }
 
 /// `bool ScriptEngine_IsPlayingScript(ScriptEngine* self, int a)` (0x279370): whether the active
 /// list is playing a script (0 while script mode is off). `a1` is the caller's, the engine goes
 /// in `a2`.
-pub fn script_engine_is_playing_script(c: &mut Cpu, this: u32, a1: u32, a3: u32) -> R<u32> {
+pub fn script_engine_is_playing_script(c: &mut Cpu, this: u32, a1: u32, _a3: u32) -> R<u32> {
     match active_list(c, this) {
         None => Ok(0),
-        Some(list) => gcall(c, LIST_IS_PLAYING_SCRIPT, [list, a1, this, a3]),
+        Some(list) => crate::datamanager::call_scriptlist_is_playing_script(c, list, a1),
     }
 }
 
@@ -819,20 +875,20 @@ pub fn script_engine_stop_aux_lists(c: &mut Cpu, this: u32, a2: u32, a3: u32) ->
 fn start_in_node(
     c: &mut Cpu,
     this: u32,
-    pop_a1: u32,
-    pop_a2: u32,
-    a3: u32,
+    _pop_a1: u32,
+    _pop_a2: u32,
+    _a3: u32,
     riders: [u32; 3],
     script: impl FnOnce(&mut Cpu) -> u32,
 ) -> R<u32> {
-    let node = gcall(c, POP_FREE_NODE, [this, pop_a1, pop_a2, a3])?;
+    let node = crate::ssxscriptengine_3::call_pop_free_node(c, this)?;
     wr32(c, node, riders[0]);
     wr32(c, node.wrapping_add(NODE_RIDER_B), riders[1]);
     wr32(c, node.wrapping_add(NODE_RIDER_C), riders[2]);
     let script = script(c);
-    let started = gcall(c, START_SCRIPT, [this, script, node, a3])?;
+    let started = crate::bxscriptengine::call_start_script(c, this, script, node)?;
     if (started as i32) < 0 {
-        gcall(c, PUSH_FREE_NODE, [this, node, node, a3])?;
+        crate::ssxscriptengine_3::call_push_free_node(c, this, node)?;
     }
     Ok(started)
 }
@@ -899,8 +955,8 @@ pub fn script_engine_play_script_instance(
     a3: u32,
     t0: u32,
 ) -> R<()> {
-    let process = gcall(c, GET_PROCESS_IN_SEQ, [this, a2, a2, a3])?;
-    let instance = gcall(c, GET_INSTANCE_SCRIPT, [this, process, a2, a3])?;
+    let process = crate::bxscriptengine::call_get_process_in_seq(c, this, a2)?;
+    let instance = crate::ssxscriptengine_7::call_get_instance_script(c, this, process)?;
     wr32(c, instance.wrapping_add(INSTANCE_FIELD), a1);
     crate::bxscriptengine::call_run_process(c, this, a2, a3, t0)?;
     Ok(())
@@ -933,7 +989,7 @@ pub fn script_engine_load_script_bank(c: &mut Cpu, this: u32, id: u32) -> R<u32>
     // The name `sprintf` fills and the async load reads: guest memory.
     lend(c, BANK_NAME_SIZE, |c, name| -> R<u32> {
         gcall(c, SPRINTF, [name, BANK_FORMAT, BANK_PREFIX, id])?;
-        let slot = gcall(c, FIND_FREE_BANK_SLOT, [this, BANK_FORMAT, BANK_PREFIX, id])?;
+        let slot = crate::ssxscriptengine_3::call_find_free_bank_slot(c, this)?;
         gcall_t(
             c,
             LOAD_BANK_ASYNC,
@@ -946,9 +1002,9 @@ pub fn script_engine_load_script_bank(c: &mut Cpu, this: u32, id: u32) -> R<u32>
 
 /// `void ScriptEngine_CancelScriptBank(ScriptEngine* self, int id)` (0x279840): find the bank
 /// slot of `id` and cancel its load.
-pub fn script_engine_cancel_script_bank(c: &mut Cpu, this: u32, id: u32, a3: u32) -> R<()> {
-    let slot = gcall(c, FIND_BANK_SLOT_BY_ID, [this, id, 2, a3])?;
-    gcall(c, CANCEL_BANK_LOAD, [this, slot, id, a3])?;
+pub fn script_engine_cancel_script_bank(c: &mut Cpu, this: u32, id: u32, _a3: u32) -> R<()> {
+    let slot = crate::ssxscriptengine_3::call_find_bank_slot_by_id(c, this, id, 2)?;
+    crate::ssxscriptengine_3::call_cancel_bank_load(c, this, slot)?;
     Ok(())
 }
 
@@ -960,29 +1016,21 @@ pub fn script_engine_on_data_removed(
     c: &mut Cpu,
     this: u32,
     obj: u32,
-    a2: u32,
+    _a2: u32,
     kind: u32,
     id: u32,
 ) -> R<()> {
     match kind {
         DATA_SCRIPT => {
-            let banks = gcall(c, GET_BANK_LIST, [obj, id, a2, kind])?;
+            let banks = crate::ssxscriptengine_7::call_data_get_bank_list(c, obj)?;
             let handle = rd32(c, banks.wrapping_add(BANK_LIST_HANDLE));
-            gcall(c, UNREGISTER_SCRIPT, [this, handle, a2, kind])?;
+            crate::bxscriptengine::call_unregister_script(c, this, handle)?;
         }
         DATA_ANIM => {
-            gcall(
-                c,
-                ANIM_BANK_REMOVE,
-                [this.wrapping_add(ScriptEngine::ANIM_BANKS), id, a2, kind],
-            )?;
+            crate::scanimmgr::call_remove_bank(c, this.wrapping_add(ScriptEngine::ANIM_BANKS), id)?;
         }
         DATA_SOUND => {
-            gcall(
-                c,
-                SOUND_BANK_REMOVE,
-                [this.wrapping_add(ScriptEngine::SOUND_BANKS), id, a2, kind],
-            )?;
+            crate::scsndmgr::call_remove_bank(c, this.wrapping_add(ScriptEngine::SOUND_BANKS), id)?;
         }
         _ => {}
     }
@@ -991,28 +1039,28 @@ pub fn script_engine_on_data_removed(
 
 /// `void ScriptEngine_v12(this, unused, Node *node)` (0x279ce0): give `node` back to the free
 /// list (`PushFreeNode(this, node)`).
-pub fn script_engine_v12(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
-    gcall(c, PUSH_FREE_NODE, [this, a2, a2, a3])?;
+pub fn script_engine_v12(c: &mut Cpu, this: u32, a2: u32, _a3: u32) -> R<()> {
+    crate::ssxscriptengine_3::call_push_free_node(c, this, a2)?;
     Ok(())
 }
 
 /// `int ScriptEngine_GetWorldSection2B(void)` (0x27a688): the world section 0x2b of the current
 /// section name (`a2` and `a3` are the caller's registers).
-pub fn script_engine_get_world_section2b(c: &mut Cpu, a2: u32, a3: u32) -> R<u32> {
+pub fn script_engine_get_world_section2b(c: &mut Cpu, _a2: u32, _a3: u32) -> R<u32> {
     let m = manager(c);
-    let name = c.read_object::<GameModule, _>(m, |g| g.section_man);
-    gcall(c, SECTION_WORLD_INDEX, [name, WORLD_SECTION_2B, a2, a3])
+    let _name = c.read_object::<GameModule, _>(m, |g| g.section_man);
+    ssx3_game_main::game::call_section_man_get_world_section_index(c, WORLD_SECTION_2B)
 }
 
 // --- Sequence events. ------------------------------------------------------------------------------
 
 /// `void ScriptEngine_OnSeqStart(ScriptEngine* e, ScriptList* list)` (0x27a6b0): tell the
 /// listener the sequence started and, unless script mode is off, the active list.
-pub fn script_engine_on_seq_start(c: &mut Cpu, this: u32, seq: u32, a2: u32, a3: u32) -> R<()> {
-    gcall(c, SEQ_LISTENER_ON_START, [this, seq, a2, a3])?;
+pub fn script_engine_on_seq_start(c: &mut Cpu, this: u32, seq: u32, _a2: u32, _a3: u32) -> R<()> {
+    crate::bxscriptengine::call_seq_listener_on_start(c, this, seq)?;
     if let Some(list) = active_list(c, this) {
-        let process = gcall(c, GET_SEQ_PROCESS_ID, [this, seq, a2, a3])?;
-        gcall(c, LIST_ON_SEQ_START, [list, process, seq, a3])?;
+        let _process = crate::bxscriptengine::call_get_seq_process_id(c, seq)?;
+        crate::datamanager::call_script_list_on_seq_start(c, list, seq)?;
     }
     Ok(())
 }
@@ -1024,28 +1072,28 @@ pub fn script_engine_on_seq_advance(
     c: &mut Cpu,
     this: u32,
     seq: u32,
-    a2: u32,
-    a3: u32,
+    _a2: u32,
+    _a3: u32,
     f12: u32,
     f13: u32,
 ) -> R<()> {
     if let Some(list) = active_list(c, this) {
         c.f[12] = f12;
         c.f[13] = f13;
-        let process = gcall(c, GET_SEQ_PROCESS_ID, [this, seq, a2, a3])?;
+        let _process = crate::bxscriptengine::call_get_seq_process_id(c, seq)?;
         c.f[12] = f12;
         c.f[13] = f13;
-        gcall(c, LIST_ON_SEQ_ADVANCE, [list, process, seq, a3])?;
+        crate::datamanager::call_script_list_on_seq_advance(c, list, seq)?;
     }
     Ok(())
 }
 
 /// `void ScriptEngine_OnSeqEnd(ScriptEngine* e, void* seq)` (0x27a798): tell the active list
 /// (unless script mode is off) that the sequence ended.
-pub fn script_engine_on_seq_end(c: &mut Cpu, this: u32, seq: u32, a2: u32, a3: u32) -> R<()> {
+pub fn script_engine_on_seq_end(c: &mut Cpu, this: u32, seq: u32, _a2: u32, _a3: u32) -> R<()> {
     if let Some(list) = active_list(c, this) {
-        let process = gcall(c, GET_SEQ_PROCESS_ID, [this, seq, a2, a3])?;
-        gcall(c, LIST_ON_SEQ_END, [list, process, seq, a3])?;
+        let process = crate::bxscriptengine::call_get_seq_process_id(c, seq)?;
+        crate::datamanager::call_script_list_on_seq_end(c, list, process, seq)?;
     }
     Ok(())
 }
@@ -1054,14 +1102,14 @@ pub fn script_engine_on_seq_end(c: &mut Cpu, this: u32, seq: u32, a2: u32, a3: u
 /// active list (unless script mode is off) and then the listener that the sequence stopped.
 /// The listener's call gets `seq` in `a2` when the list was told (the register the list call
 /// set), else the caller's `a2`.
-pub fn script_engine_on_seq_stopped(c: &mut Cpu, this: u32, seq: u32, a2: u32, a3: u32) -> R<()> {
-    let mut a2_now = a2;
+pub fn script_engine_on_seq_stopped(c: &mut Cpu, this: u32, seq: u32, a2: u32, _a3: u32) -> R<()> {
+    let mut _a2_now = a2;
     if let Some(list) = active_list(c, this) {
-        let process = gcall(c, GET_SEQ_PROCESS_ID, [this, seq, a2, a3])?;
-        gcall(c, LIST_ON_SEQ_STOPPED, [list, process, seq, a3])?;
-        a2_now = seq;
+        let _process = crate::bxscriptengine::call_get_seq_process_id(c, seq)?;
+        crate::datamanager::call_script_list_on_seq_stopped(c, list, seq)?;
+        _a2_now = seq;
     }
-    gcall(c, SEQ_LISTENER_ON_STOP, [this, seq, a2_now, a3])?;
+    crate::bxscriptengine::call_seq_listener_on_stop(c, this, seq)?;
     Ok(())
 }
 
@@ -1098,8 +1146,8 @@ fn add_intro_choice(c: &mut Cpu, kind: u32, arg: u32) -> R<()> {
 pub fn script_engine_queue_intro_scripts(c: &mut Cpu, mode: u32, a2: u32, a3: u32) -> R<()> {
     match mode as i32 {
         0 => {
-            let engine = script_engine(c);
-            let instance = gcall(c, BE_GET_INSTANCE, [engine, 0, a2, a3])?;
+            let _engine = script_engine(c);
+            let instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
             gcall(c, BE_GET_INTERFACE, [instance, 0, a2, a3])?;
             let gp = c.g[GP][0] as u32;
             let world = rd32(c, gp.wrapping_sub(GP_WORLD));

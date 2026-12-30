@@ -38,7 +38,6 @@
 //! function is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, farg};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -69,7 +68,6 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const WORLD_GET_SECONDS_PER_TICK: u32 = 0x002d_1c70;
 const WORLD_GET_NASH: u32 = 0x002d_1be0;
 const SPATIAL_HASH_UPDATE: u32 = 0x0032_91e0;
-const MULTI_SPLINE_DEBUG_DRAW_PATH: u32 = 0x0034_5430;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
 
@@ -635,13 +633,10 @@ pub fn multi_spline_modifier_v11(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     if c.read_object(this, |m: &MultiSplineModifier| m.draw_path) != 0 {
-        gcall(
+        crate::debouncenode_2::call_multi_spline_modifier_debug_draw_path(
             c,
-            MULTI_SPLINE_DEBUG_DRAW_PATH,
-            [
-                this.wrapping_add(MULTI_CURSOR_AT),
-                this.wrapping_add(MS_COLOUR),
-            ],
+            this.wrapping_add(MULTI_CURSOR_AT),
+            this.wrapping_add(MS_COLOUR),
         )?;
     }
     Ok(())

@@ -20,7 +20,9 @@
 //! the stale argument registers the old bodies pass on to callees that take fewer arguments (the
 //! callees take what is passed here).
 
+#[cfg(test)]
 const SNAPSHOT_LIST_PUSH_BACK: u32 = 0x0026_e5d0;
+#[cfg(test)]
 const REPLAY_STREAM_ALLOC_BUFFER: u32 = 0x0026_e908;
 #[cfg(test)]
 const WORLD_STATE_STREAM_CTOR: u32 = 0x0026_d5e8;
@@ -409,11 +411,7 @@ pub fn replay_init(c: &mut Cpu, this: u32) -> R<()> {
     });
     let mut i: i32 = 0;
     loop {
-        gcall(
-            c,
-            REPLAY_STREAM_ALLOC_BUFFER,
-            [frame_addr(this, i as u32), size],
-        )?;
+        call_alloc_buffer(c, frame_addr(this, i as u32), size)?;
         i = i.wrapping_add(1);
         let (max_frames, next_size) = read_replay(c, this, |r| (r.max_frames, r.frame_block_size));
         size = next_size;
@@ -578,6 +576,7 @@ fn a_snapshot_empty_hook_a(c: &mut Cpu) {
 
 #[cfg(test)]
 const HIGHLIGHT_SLOT_INIT: u32 = 0x0027_2288;
+#[cfg(test)]
 const REPLAY_EMPTY_RESET_HOOK: u32 = 0x0026_f498;
 const REPLAY_END_PLAYBACK: u32 = 0x0026_f980;
 #[cfg(test)]
@@ -1178,7 +1177,7 @@ pub fn replay_reset(c: &mut Cpu, this: u32) -> R<()> {
     if idle_state(replay_state(c, this)) {
         return Ok(());
     }
-    gcall(c, REPLAY_EMPTY_RESET_HOOK, [this])?;
+    call_empty_reset_hook(c)?;
     with_replay(c, this, |r| r.save_state = 15);
     set_state(c, this, S_PRE_RACE)?;
     with_replay(c, this, |r| {
@@ -1237,10 +1236,10 @@ pub fn replay_reset(c: &mut Cpu, this: u32) -> R<()> {
     if read_replay(c, this, |r| r.max_frames) > 0 {
         let mut i: i32 = 0;
         loop {
-            gcall(
+            crate::replay_stream::call_push_snapshot(
                 c,
-                SNAPSHOT_LIST_PUSH_BACK,
-                [this + FREE_FRAME_LIST_AT, frame_addr(this, i as u32)],
+                this + FREE_FRAME_LIST_AT,
+                frame_addr(this, i as u32),
             )?;
             i = i.wrapping_add(1);
             if i >= read_replay(c, this, |r| r.max_frames) {
@@ -1323,7 +1322,7 @@ pub fn replay_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     if is_playback(replay_state(c, this)) {
         gcall(c, REPLAY_END_PLAYBACK, [this])?;
     }
-    gcall(c, REPLAY_EMPTY_RESET_HOOK, [this])?;
+    call_empty_reset_hook(c)?;
     call_free_buffers(c, this)?;
     let first = frame_addr(this, 0);
     if first != 0 {

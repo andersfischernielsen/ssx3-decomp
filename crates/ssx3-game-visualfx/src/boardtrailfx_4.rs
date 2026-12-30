@@ -26,7 +26,6 @@
 //! scalars (kept in Rust values), and event delivery inside those empty loops. Event checks are
 //! kept at the section and draw loop back edges. Kernel services: none.
 
-const TRANSITION_EFFECT_DRAW_RECT: u32 = 0x002e_b938;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -383,11 +382,12 @@ pub fn transition_effect_draw_fade(c: &mut Cpu, this: u32) -> R<()> {
         for (i, v) in rect.into_iter().enumerate() {
             wr32(c, frame.wrapping_add(0x20 + 4 * i as u32), v);
         }
-        c.f[12] = 0;
-        gcall(
+        crate::boardtrailfx_5::call_transition_effect_draw_rect(
             c,
-            TRANSITION_EFFECT_DRAW_RECT,
-            [frame.wrapping_add(0x10), frame.wrapping_add(0x20), frame],
+            frame.wrapping_add(0x10),
+            frame.wrapping_add(0x20),
+            frame,
+            0,
         )?;
         Ok(())
     })
@@ -499,15 +499,12 @@ pub fn transition_wipe_draw(c: &mut Cpu, this: u32) -> R<()> {
         wr32(c, frame.wrapping_add(0x14), v0.0);
         wr32(c, frame.wrapping_add(0x18), uw.0);
         wr32(c, frame.wrapping_add(0x1c), vh.0);
-        c.f[12] = 0;
-        gcall(
+        crate::boardtrailfx_5::call_transition_effect_draw_rect(
             c,
-            TRANSITION_EFFECT_DRAW_RECT,
-            [
-                frame,
-                frame.wrapping_add(0x10),
-                this.wrapping_add(EFFECT_COLOR),
-            ],
+            frame,
+            frame.wrapping_add(0x10),
+            this.wrapping_add(EFFECT_COLOR),
+            0,
         )?;
         Ok(())
     })

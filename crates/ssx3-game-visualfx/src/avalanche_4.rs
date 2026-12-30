@@ -43,8 +43,6 @@
 //! test wrote it (they start from a zero record; no path of the old body uses them). Kernel
 //! services: none.
 
-/// `Rand_NextMain()`.
-const RAND_NEXT: u32 = 0x0031_77f0;
 use crate::abi::arg64;
 use crate::angerfx::{
     avalanche_pack_bytes3, avalanche_pack_clamped255x3, avalanche_pack_snorm3_alpha,
@@ -66,10 +64,6 @@ type V4 = [VuF32; 4];
 
 /// `qsort(base, count, size, compare)`.
 const QSORT: u32 = 0x0041_8ef8;
-/// `CollSphere_ctor(this, centre*, flag, radius /*f12*/)`.
-const COLL_SPHERE_CTOR: u32 = 0x0032_fb48;
-/// `float Nash_FindClosestObjectContact(world, sweep, hit*, full)`.
-const NASH_FIND_CLOSEST_OBJECT_CONTACT: u32 = 0x0033_78c0;
 /// `Avalanche_CompareFloat` / `Avalanche_CompareU16`: the sort orders.
 const COMPARE_FLOAT: u32 = 0x002d_5718;
 const COMPARE_U16: u32 = 0x002d_5750;
@@ -285,7 +279,7 @@ fn lane(v: V4, i: usize) -> FpuF32 {
 
 /// `randf()`: the next random number's mantissa as a float in `[0, 1)`.
 fn randf(c: &mut Cpu) -> R<FpuF32> {
-    let bits = (gcall(c, RAND_NEXT, [0u32; 0])? & 0x007f_ffff) | 0x3f80_0000;
+    let bits = (ssx3_game_bx::bxrandom::call_rand_next_main(c)? & 0x007f_ffff) | 0x3f80_0000;
     Ok(FpuF32(bits) - FpuF32::ONE)
 }
 
@@ -407,13 +401,12 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
 
                     // The first sweep: the closest object contact.
                     wrq(c, pos_at, pos);
-                    c.f[12] = radius.0;
-                    gcall(c, COLL_SPHERE_CTOR, [sweep1, pos_at, 0])?;
+                    ssx3_game_intersect::riderspheretree_4::call_coll_sphere_ctor(
+                        c, sweep1, pos_at, 0, radius.0,
+                    )?;
                     put_hit(c, hit_at, &hit);
-                    gcall(
-                        c,
-                        NASH_FIND_CLOSEST_OBJECT_CONTACT,
-                        [ctx, sweep1, hit_at, 1],
+                    ssx3_game_intersect::worldsphtree_25::call_nash_find_closest_object_contact(
+                        c, ctx, sweep1, hit_at, 1,
                     )?;
                     let contact = FpuF32(c.f[0]).to_i32() > 0;
                     hit = get_hit(c, hit_at);
@@ -470,8 +463,9 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
 
                     // The second sweep: the surface contact.
                     wrq(c, pos_at, pos);
-                    c.f[12] = radius.0;
-                    gcall(c, COLL_SPHERE_CTOR, [sweep2, pos_at, 0])?;
+                    ssx3_game_intersect::riderspheretree_4::call_coll_sphere_ctor(
+                        c, sweep2, pos_at, 0, radius.0,
+                    )?;
                     put_hit(c, hit_at, &hit);
                     ssx3_game_intersect::worldsphtree_10::call_nash_find_closest_contact(
                         c, ctx, sweep2, hit_at, 0,

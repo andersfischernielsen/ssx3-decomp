@@ -17,14 +17,6 @@
 //! saved registers, stale argument registers for callees that ignore them, and volatile register
 //! leftovers. Kernel services: none.
 
-const WORLD_BLOCK_POOL_INIT: u32 = 0x003a_7598;
-const SECTION_ALLOCATOR_FREE_ALL: u32 = 0x003a_7818;
-const WORLD_MEMMAN_CREATE_SECTION_ALLOCATOR: u32 = 0x003a_7b18;
-const WORLD_CACHE_RELEASE_RESOURCE: u32 = 0x003a_8e20;
-const WORLD_CACHE_STREAMER_DTOR_STUB: u32 = 0x003a_9180;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const MEMSET: u32 = 0x0041_6210;
 use crate::abi::arg;
 use crate::abi::arg64;
 use crate::call::Unwound;
@@ -435,7 +427,7 @@ pub fn section_allocator_ctor(c: &mut Cpu, this_full: u64, begin: u32, end: u32)
 pub fn section_allocator_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     // `FreeAll` walks the chain through the allocator's own bytes.
     let base = c.lend_span(this, ALLOC_SIZE, |c| {
-        gcall(c, SECTION_ALLOCATOR_FREE_ALL, [this, flags])
+        crate::worldcache_3::call_section_allocator_free_all(c, this)
     })?;
     if flags & 1 == 0 {
         return Ok(base);
@@ -482,19 +474,11 @@ pub fn world_memman_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 
     let a1 = c.lw(table.wrapping_add(0x10)) as u32;
     let a2 = c.lw(table.wrapping_add(0x14)) as u32;
-    let _ = gcall(
-        c,
-        WORLD_BLOCK_POOL_INIT,
-        [this.wrapping_add(POOL_STRIDE), a1, a2],
-    )?;
+    let _ = call_world_block_pool_init(c, this.wrapping_add(POOL_STRIDE), a1, a2)?;
 
     let a1 = c.lw(table.wrapping_add(0x1c)) as u32;
     let a2 = c.lw(table.wrapping_add(0x20)) as u32;
-    let _ = gcall(
-        c,
-        WORLD_BLOCK_POOL_INIT,
-        [this.wrapping_add(2 * POOL_STRIDE), a1, a2],
-    )?;
+    let _ = call_world_block_pool_init(c, this.wrapping_add(2 * POOL_STRIDE), a1, a2)?;
 
     // The pools are set up (through their bytes); the manager is typed from here on.
     c.object::<WorldMemman>(this).allocators = [0; MEMMAN_SLOTS as usize];
@@ -534,10 +518,12 @@ pub fn worldmemman_create_section_allocator(
     index: u32,
     section: u32,
 ) -> R<u32> {
-    let ptr = gcall(
+    let ptr = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [ALLOC_SIZE, 0x0049_4de8, 0x2000_0000, 0],
+        ALLOC_SIZE,
+        0x0049_4de8,
+        0x2000_0000,
+        0,
     )?;
     let begin = this.wrapping_add(section.wrapping_mul(POOL_STRIDE));
     let alloc = call_section_allocator_ctor(c, ptr, begin, index)?;
@@ -569,10 +555,12 @@ pub fn c_hull_page_ctor(c: &mut Cpu, this_full: u64, data: u32) -> R<u64> {
     page.data = data;
     page.current = 0;
     page.count = count;
-    let buffer = gcall(
+    let buffer = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [count.wrapping_mul(4), 0x0049_4e00, 0x2000_0000, 0],
+        count.wrapping_mul(4),
+        0x0049_4e00,
+        0x2000_0000,
+        0,
     )?;
     hull_page(c, this).entries = buffer as u32;
     // The entries are written typed (`append_page_entry`) and read by `FreeHullPage`.
@@ -609,14 +597,11 @@ pub fn section_table_ctor(c: &mut Cpu, this_full: u64, sizes: u32) -> R<u64> {
         this.wrapping_add(SECTION_TABLE_ROWS),
         SECTION_TABLE_ROW_BYTES,
         |c| {
-            gcall(
+            ssx3_game_libc::mem::call_memset(
                 c,
-                MEMSET,
-                [
-                    this.wrapping_add(SECTION_TABLE_ROWS),
-                    0,
-                    SECTION_TABLE_ROW_BYTES,
-                ],
+                this.wrapping_add(SECTION_TABLE_ROWS),
+                0,
+                SECTION_TABLE_ROW_BYTES,
             )
         },
     )?;
@@ -696,11 +681,7 @@ pub fn c_world_cache_create_section_table(
     section: u32,
 ) -> R<u32> {
     let memman = c.read_object::<SectionCache, _>(this, |s| s.memory_manager);
-    let _ = gcall(
-        c,
-        WORLD_MEMMAN_CREATE_SECTION_ALLOCATOR,
-        [memman, index, section],
-    )?;
+    let _ = call_worldmemman_create_section_allocator(c, memman, index, section)?;
     let sections = c.read_object::<SectionCache, _>(this, |s| s.section_tables);
     let slot = sections.wrapping_add(index.wrapping_mul(4));
     let obj = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0xe8, 0x0049_4e60, 0, 0)?;
@@ -798,7 +779,7 @@ pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
             let b0 = word & 0xff;
             let id = word >> 8;
             idx = idx.wrapping_sub(1);
-            let _ = gcall(c, WORLD_CACHE_RELEASE_RESOURCE, [this, page, b0, id])?;
+            let _ = crate::worldcache_2::call_cworld_cache_release_resource(c, this, b0, id)?;
             if (idx as i32) < 0 {
                 break;
             }
@@ -868,7 +849,7 @@ pub fn c_world_cache_flag_section_objects(c: &mut Cpu, this: u32, section: u32) 
 /// `void cWorldCache_StreamerDtor(cWorldCache_Streamer* self, int flags)` (0x3a8fb8):
 /// forward to the streamer destructor stub and optionally delete the streamer.
 pub fn c_world_cache_streamer_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    let _ = gcall(c, WORLD_CACHE_STREAMER_DTOR_STUB, [this, flags])?;
+    let _ = crate::worldcache_3::call_cworld_cache_streamer_dtor_stub(c)?;
     if flags & 1 != 0 {
         let _ = ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }

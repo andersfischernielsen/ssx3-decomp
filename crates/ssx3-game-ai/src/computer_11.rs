@@ -31,8 +31,6 @@
 const ADD_BOOST: u32 = 0x0010_e098;
 /// `Rider_AwardBonusBoost(rider, int bonus)` (0x10e8b8).
 const AWARD_BONUS_BOOST: u32 = 0x0010_e8b8;
-/// `float ComputerActorRider_GetPathClassWeight(self, int, int, int)` (0x10d870): `f0` out.
-const CLASS_WEIGHT: u32 = 0x0010_d870;
 use crate::abi::{arg, arg64, farg, set_fret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -227,10 +225,12 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let solo = flags & 1 != 0;
 
     c.lend_at(&[this], |c| {
-        gcall(
+        crate::computer_6::call_computer_actor_rider_get_path_class_weight(
             c,
-            CLASS_WEIGHT,
-            [this, (flags >> 3) & 1, (flags >> 2) & 1, (flags >> 1) & 1],
+            this,
+            (flags >> 3) & 1,
+            (flags >> 2) & 1,
+            (flags >> 1) & 1,
         )
     })?;
     let weight = FpuF32(c.f[0]);

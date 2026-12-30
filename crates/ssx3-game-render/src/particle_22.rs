@@ -22,13 +22,8 @@
 //! this void path, and event back-edge delivery timing (native code charges no cycles, so the
 //! 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
-/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x38f460): opens a sprite-stream block.
-const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
-/// `SprStream_EndBlockAligned(stream, q, 4)` (0x38f668): closes the block and returns `next`.
-const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
 use crate::abi::{arg, farg};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
@@ -290,7 +285,7 @@ pub fn ps2_graphics_man_draw_glyphs_w(
 
     let buf = rd32(c, self_.wrapping_add(GM_BUF_ADDR));
     let stream = rd32(c, GP_BASE.wrapping_add(GP_SPR_STREAM));
-    let block = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, buf, 0xffff_ffff, 0])?;
+    let block = crate::scratchpad::call_begin(c, stream, buf, 0xffff_ffff)?;
     let mut q = block.wrapping_add(0x50);
 
     let depth = rd32(c, self_.wrapping_add(GM_VIEW_DEPTH));
@@ -604,7 +599,7 @@ pub fn ps2_graphics_man_draw_glyphs_w(
     wr64(c, block.wrapping_add(0x38), p7);
 
     let stream_end = rd32(c, GP_BASE.wrapping_add(GP_SPR_STREAM));
-    let next = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream_end, q, 4])?;
+    let next = crate::scratchpad::call_end_aligned(c, stream_end, q, 4)?;
 
     let ring = rd32(c, self_.wrapping_add(GM_DEFER_MAN));
     let next_plus = next.wrapping_add(0x10);

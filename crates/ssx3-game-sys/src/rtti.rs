@@ -183,7 +183,7 @@ pub fn type_info_eq(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
 
 /// `bool type_info::operator!=(const type_info &) const` (0x4151b8): `!(*this == other)`.
 pub fn type_info_ne(c: &mut Cpu, this: u32, other: u32) -> R<u32> {
-    Ok(gcall(c, TYPE_INFO_EQ, [this, other])? ^ 1)
+    Ok(call_type_info_eq(c, this, other)? ^ 1)
 }
 
 /// `const char *type_info::name() const` (0x4151d8).
@@ -287,7 +287,7 @@ pub fn rtti_user(c: &mut Cpu, obj: u32, name: u32) -> u32 {
 /// `void *__user_type_info::dcast(const type_info &want, int, void *, void *obj)` (0x414c40):
 /// `*this == want ? obj : 0` (`type_info::operator==` by address).
 pub fn user_type_info_dcast(c: &mut Cpu, this: u32, want: u32, obj: u32) -> R<u32> {
-    Ok(if gcall(c, TYPE_INFO_EQ, [this, want])? != 0 {
+    Ok(if call_type_info_eq(c, this, want)? != 0 {
         obj
     } else {
         0
@@ -564,7 +564,7 @@ pub fn si_type_info_dcast(
     sub: u32,
     subp: u32,
 ) -> R<u32> {
-    if gcall(c, TYPE_INFO_EQ, [this, want])? != 0 {
+    if call_type_info_eq(c, this, want)? != 0 {
         return Ok(obj);
     }
     let base = rd(c, this.wrapping_add(8));
@@ -584,7 +584,7 @@ pub fn class_type_info_dcast(
     sub: u32,
     subp: u32,
 ) -> R<u32> {
-    if gcall(c, TYPE_INFO_EQ, [this, desired])? != 0 {
+    if call_type_info_eq(c, this, desired)? != 0 {
         return Ok(obj);
     }
     let mut found = 0;
@@ -654,7 +654,7 @@ pub fn is_pointer(c: &mut Cpu, ti: u32) -> R<u32> {
 /// multi-level pointers are compared level by level (a level may add a qualifier only when
 /// every level above is const).
 pub fn throw_type_match_rtti_2(c: &mut Cpu, catch_t: u32, thrown: u32, objptr: u32) -> R<u32> {
-    if gcall(c, TYPE_INFO_EQ, [catch_t, thrown])? != 0 {
+    if call_type_info_eq(c, catch_t, thrown)? != 0 {
         return Ok(objptr);
     }
     let user = dyn_cast(c, thrown, TF16_USER_TYPE_INFO)?;
@@ -677,11 +677,11 @@ pub fn throw_type_match_rtti_2(c: &mut Cpu, catch_t: u32, thrown: u32, objptr: u
     if (cvto & 1) < (cvfrom & 1) || (cvto & 2) < (cvfrom & 2) {
         return Ok(0);
     }
-    if gcall(c, TYPE_INFO_EQ, [subto, subfr])? != 0 {
+    if call_type_info_eq(c, subto, subfr)? != 0 {
         return Ok(objptr);
     }
     let void = gcall(c, TFV, &[][..])?;
-    if gcall(c, TYPE_INFO_EQ, [subto, void])? != 0
+    if call_type_info_eq(c, subto, void)? != 0
         && (subfr == 0 || dyn_cast(c, subfr, TF16_FUNC_TYPE_INFO)? == 0)
     {
         return Ok(objptr);
@@ -711,7 +711,7 @@ pub fn throw_type_match_rtti_2(c: &mut Cpu, catch_t: u32, thrown: u32, objptr: u
         if !constp && ((cvfrom & 1) < (cvto & 1) || (cvfrom & 2) < (cvto & 2)) {
             return Ok(0);
         }
-        if gcall(c, TYPE_INFO_EQ, [subto, subfr])? != 0 {
+        if call_type_info_eq(c, subto, subfr)? != 0 {
             return Ok(objptr);
         }
         let pto = dyn_cast(c, subto, TF19_POINTER_TYPE_INFO)?;

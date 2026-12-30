@@ -59,24 +59,11 @@ const PLAY_COLLISION_SOUND: u32 = 0x0029_8488;
 const SPEECH_COLLISION: u32 = 0x002a_0a30;
 /// `BEAggressionInt_GetInstance()` (0x155a50).
 const AGGRESSION_GET_INSTANCE: u32 = 0x0015_5a50;
-/// `BEAggressionInt_AddAggression(iface, from, to, 0)` (0x155bf0).
-const ADD_AGGRESSION: u32 = 0x0015_5bf0;
 /// `BELibrary_GetInstance()` (0x14dc80).
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-/// `BELibrary_GetInterface(be, kind)` (0x14dd58).
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 /// `float RiderMetrix_LandTrick(metrix, differs, a1, a2, a3 /*t0*/)` (0x119d40): the boost, in
 /// `f0` (`f12` is the caller's own).
 const LAND_TRICK: u32 = 0x0011_9d40;
-/// `RiderBase_TriggerDynamicSpray(spray, info, info + 0x10 /* or +0x20 */, word, f12 = amount)`
-/// (0x111aa0).
-const TRIGGER_DYNAMIC_SPRAY: u32 = 0x0011_1aa0;
-/// `Rider_SetTimedEvent(rider, kind, f12 = 0.0)` (0x10e028).
-const SET_TIMED_EVENT: u32 = 0x0010_e028;
-/// `BECharInt_IsTrickScoreAboveRating(iface, target, score)` (0x149778).
-const IS_TRICK_SCORE_ABOVE: u32 = 0x0014_9778;
-/// `Rider_AddBoost(rider, 1, f12 = boost)` (0x10e098).
-const ADD_BOOST: u32 = 0x0010_e098;
 /// `SSXAudioSystem_PlayLandingSound(audio, rider, f12 = boost)` (0x2948d0).
 const PLAY_LANDING_SOUND: u32 = 0x0029_48d0;
 /// `SSXAudioSystem_PlayWipeoutImpact(audio, rider)` (0x296310).
@@ -85,18 +72,8 @@ const PLAY_WIPEOUT_IMPACT: u32 = 0x0029_6310;
 const PLAY_RIDER_GRUNT: u32 = 0x0029_f660;
 /// `SSXAudioSystem_PlayWipeoutCrowdReaction(audio, rider, f12 = boost)` (0x2961f0).
 const PLAY_CROWD_REACTION: u32 = 0x0029_61f0;
-/// `AnimController_RotateRoots(ctl, f12 = angle)` (0x311b48).
-const ROTATE_ROOTS: u32 = 0x0031_1b48;
 /// `Math_SinCos(float *sin, float *cos, f12 = angle)` (0x31be50).
 const SIN_COS: u32 = 0x0031_be50;
-/// `Rider_UpdateBoardLean(rider, rider + 0x110)` (0x11fa10).
-const UPDATE_BOARD_LEAN: u32 = 0x0011_fa10;
-/// `Rider_BuildWorldMatrix(rider)` (0x11e098).
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `AnimController_SampleAnimPose(out, ctl, anim, word)` (0x312660).
-const SAMPLE_ANIM_POSE: u32 = 0x0031_2660;
-/// `AnimController_PlayAnim(ctl, anim, 0, f12 = -1.0)` (0x3128e8).
-const PLAY_ANIM: u32 = 0x0031_28e8;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 
@@ -282,10 +259,10 @@ pub fn rider_report_rider_hit0(c: &mut Cpu, a: u32, b: u32) -> R<()> {
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
     c.g[T0][0] = 0;
     gcall(c, SPEECH_COLLISION, [audio, b, a, 1])?;
-    let aggression = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
+    let _aggression = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
     let index_b = gvcall(c, b.wrapping_add(R_IFACE), 0, SLOT_INDEX, &[])?;
     let index_a = gvcall(c, a.wrapping_add(R_IFACE), 0, SLOT_INDEX, &[])?;
-    gcall(c, ADD_AGGRESSION, [aggression, index_b, index_a, 0])?;
+    ssx3_game_be::beintaggression::call_be_aggression_int_add_aggression(c, index_b, index_a, 0)?;
     Ok(())
 }
 
@@ -359,38 +336,37 @@ pub fn rider_bank_trick_boost(
     c.f[12] = amount.0;
     let spray = read_rider(c, rider, |r| r.rider_handler);
     let word = rd32(c, info + HIT_SPRAY_WORD);
-    gcall(
+    crate::computer_6::call_rider_base_trigger_dynamic_spray(
         c,
-        TRIGGER_DYNAMIC_SPRAY,
-        [spray, info, info.wrapping_add(HIT_SPRAY_A), word],
+        spray,
+        info,
+        info.wrapping_add(HIT_SPRAY_A),
+        word,
     )?;
     let attacking = gvcall(c, rider.wrapping_add(R_IFACE), 0, SLOT_ATTACKING, &[])?;
     if attacking != 0 {
         if chain_before < chain_after {
-            c.f[12] = 0;
-            gcall(c, SET_TIMED_EVENT, [rider, 3])?;
+            crate::computer_2::call_rider_set_timed_event(c, rider, 3, 0)?;
         } else if more_tricks {
-            c.f[12] = 0;
-            gcall(c, SET_TIMED_EVENT, [rider, 2])?;
+            crate::computer_2::call_rider_set_timed_event(c, rider, 2, 0)?;
         } else {
-            let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-            let iface = gcall(c, BE_GET_INTERFACE, [be, 3])?;
+            let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+            let iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
             let target = read_rider(c, rider, |r| r.ai_index) as u32;
-            let above = gcall(
+            let above = ssx3_game_be::beintstat::call_bechar_int_is_trick_score_above_rating(
                 c,
-                IS_TRICK_SCORE_ABOVE,
-                [iface, target, score_after.wrapping_sub(score_before)],
+                iface,
+                target,
+                score_after.wrapping_sub(score_before),
             )?;
             if above != 0 {
-                c.f[12] = 0;
-                gcall(c, SET_TIMED_EVENT, [rider, 1])?;
+                crate::computer_2::call_rider_set_timed_event(c, rider, 1, 0)?;
             }
         }
     }
 
     // The boost, and what follows from it.
-    c.f[12] = boost.0;
-    gcall(c, ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, boost.0)?;
     if FpuF32::ZERO.lt(boost) {
         with_rider(c, rider, |r| r.power_up_trick_timer = 0.0);
     }
@@ -413,8 +389,8 @@ pub fn rider_bank_trick_boost(
 /// it slows by `1 / ((d - k2) / k2 + 1) * 0.909` (`d` = the human's distance to the finish minus
 /// the rider's).
 pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let human = c.peek_at(&[this], |c| {
         crate::rider_motion::call_get_human_rider(c, this)
     })?;
@@ -474,8 +450,7 @@ fn wipeout_spin(c: &mut Cpu, rider: u32, s: u32, angle_off: u32) -> R<()> {
     let angle = lit(c, angle_off);
     crate::rider_orientation::call_rider_rotate_around_axis(c, rider, s + F_AXIS, angle.0)?;
     let ctl = read_rider(c, rider, |r| r.rider_anim);
-    c.f[12] = angle.0;
-    gcall(c, ROTATE_ROOTS, [ctl])?;
+    ssx3_game_animation::root_rotation::call_rotate_roots(c, ctl, angle.0)?;
     c.f[12] = 0;
     let origin = c.bus.read128(ORIGIN);
     let ctl = read_rider(c, rider, |r| r.rider_anim);
@@ -524,8 +499,7 @@ pub fn rider_start_wipeout(
         let metrix = read_rider(c, rider, |r| r.metrix);
         crate::ridermetrix_5::call_on_wipeout(c, metrix, kind)?;
         let boost = FpuF32(c.f[0]);
-        c.f[12] = boost.0;
-        gcall(c, ADD_BOOST, [rider, 1])?;
+        crate::computer_3::call_rider_add_boost(c, rider, 1, boost.0)?;
 
         // The sounds.
         let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
@@ -539,10 +513,12 @@ pub fn rider_start_wipeout(
         // The spray at the impact, and the fallen sub-state.
         let spray = read_rider(c, rider, |r| r.rider_handler);
         c.f[12] = rdf(c, hit + HIT_SPEED).0;
-        gcall(
+        crate::computer_6::call_rider_base_trigger_dynamic_spray(
             c,
-            TRIGGER_DYNAMIC_SPRAY,
-            [spray, hit, hit.wrapping_add(HIT_SPRAY_B), word],
+            spray,
+            hit,
+            hit.wrapping_add(HIT_SPRAY_B),
+            word,
         )?;
         crate::rider_main_state::call_rider_set_sub_state(c, rider, 0xd)?;
 
@@ -557,12 +533,8 @@ pub fn rider_start_wipeout(
         with_rider(c, rider, |r| r.railslide_mode = 0);
         let minus_one = FpuF32(0xbf80_0000);
         crate::rider_5::call_rider_empty_stance_hook(c, rider)?;
-        gcall(
-            c,
-            UPDATE_BOARD_LEAN,
-            [rider, rider.wrapping_add(R_POSITION)],
-        )?;
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+        crate::rider_8::call_rider_update_board_lean(c, rider, rider.wrapping_add(R_POSITION))?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
         let speed_source = with_rider(c, rider, |r| {
             for k in [0, 2, 8] {
                 r.slewed[k].cur = 0.0;
@@ -575,7 +547,14 @@ pub fn rider_start_wipeout(
         c.f[12] = speed_source.to_bits();
         let ctl = read_rider(c, rider, |r| r.rider_anim);
         let word_gp = rd32(c, POSE_WORD_PTR);
-        gcall(c, SAMPLE_ANIM_POSE, [s + F_POSE, ctl, anim, word_gp])?;
+        ssx3_game_animation::rideranimbase::call_anim_controller_sample_anim_pose(
+            c,
+            s + F_POSE,
+            ctl,
+            anim,
+            word_gp,
+            c.f[12],
+        )?;
         let model = read_rider(c, rider, |r| r.anim_model);
         ssx3_game_animation::animmodel::call_sample_part_transform(
             c,
@@ -644,7 +623,7 @@ pub fn rider_start_wipeout(
             r.position = new_pos;
             r.rotation = new_rot;
         });
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
         // The inverse of the fallen model's transform goes to the animation roots.
         let quat_conj: V4 = [neg(quat_f[0]), neg(quat_f[1]), neg(quat_f[2]), quat_f[3]];
@@ -669,8 +648,13 @@ pub fn rider_start_wipeout(
             s + F_TRANSFORM,
         )?;
         let ctl = read_rider(c, rider, |r| r.rider_anim);
-        c.f[12] = minus_one.0;
-        gcall(c, PLAY_ANIM, [ctl, anim, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            ctl,
+            anim,
+            0,
+            minus_one.0,
+        )?;
         crate::rider_main_state::call_rider_set_sub_state(c, rider, 8)?;
         crate::rider_main_state::call_rider_set_main_state(c, rider, 2)?;
         Ok(())

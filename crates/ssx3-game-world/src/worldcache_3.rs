@@ -30,7 +30,6 @@
 #![allow(unused_assignments)]
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -55,13 +54,11 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const WORLD_BLOCK_POOL_ALLOC_BLOCK: u32 = 0x003a_7768;
-const STREAM_MAN_CANCEL: u32 = 0x003a_7010;
 const WORLD_MEMMAN_FREE_SECTION_ALLOCATOR: u32 = 0x003a_7b98;
 const SECTION_TABLE_DTOR: u32 = 0x003a_7d80;
 const WORLD_CACHE_LOAD: u32 = 0x003a_7fc0;
 const WORLD_CACHE_FREE_HULL_PAGE: u32 = 0x003a_8528;
 const WORLD_CACHE_STREAMER_RESET: u32 = 0x003a_9188;
-const WORLD_CACHE_STREAMER_IS_SECTION_UNLOADED: u32 = 0x003a_9890;
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const WORLD_MEMMAN_CTOR: u32 = 0x003a_7a20;
@@ -453,10 +450,10 @@ pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
         if count != 0 {
             let mut i: u32 = 0;
             loop {
-                let unloaded = gcall(
+                let unloaded = crate::worldview::call_c_world_cache_streamer_is_section_unloaded(
                     c,
-                    WORLD_CACHE_STREAMER_IS_SECTION_UNLOADED,
-                    [streamer(this), i],
+                    streamer(this),
+                    i,
                 )?;
                 if unloaded == 0 {
                     call_world_cache_free_section_table_2(c, this, i)?;
@@ -662,7 +659,7 @@ pub fn c_world_cache_release_all_hulls(c: &mut Cpu, self_low: u32) -> R<()> {
             if state < 5 {
                 match state as u32 {
                     2 => {
-                        gcall(c, STREAM_MAN_CANCEL, [stream_reader(this), i])?;
+                        crate::streamman::call_stream_man_cancel(c, stream_reader(this))?;
                         with_slot(c, this, i, |s| s.state = 4);
                         crate::worldcache::call_cworldcache_free_hull_page(c, this, i)?;
                     }

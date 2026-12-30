@@ -19,6 +19,7 @@
 //! whatever the last call returned there): `StreamFile_OnClose`, `IssueRead`, `CancelRequest`,
 //! `CancelAll`, `EATimer_AddCallback`, `EAFile_FreeRequest`.
 
+#[cfg(test)]
 const EA_THREAD_DESTROY: u32 = 0x003e_51a0;
 /// Register-level callees of the timer, thread and debug functions.
 #[cfg(test)]
@@ -1489,11 +1490,13 @@ const STREAM_ON_READ: u32 = 0x003e_0170;
 const STREAM_ON_OPEN: u32 = 0x003e_00d8;
 #[cfg(test)]
 const EA_FILE_RELEASE_REQUEST: u32 = 0x003d_d310;
+#[cfg(test)]
 const EA_FILE_QUEUE_OPEN: u32 = 0x003d_d4e8;
 const EA_FILE_QUEUE_READ: u32 = 0x003d_d648;
 const EA_FILE_SET_REQUEST_CALLBACK: u32 = 0x003d_cf70;
 #[cfg(test)]
 const EA_FILE_SET_REQUEST_PRIORITY: u32 = 0x003d_cfc0;
+#[cfg(test)]
 const EA_FILE_CLOSE: u32 = 0x003d_eca0;
 #[cfg(test)]
 const EA_MUTEX_INIT: u32 = 0x003e_5698;
@@ -1503,6 +1506,7 @@ const EA_MUTEX_DESTROY: u32 = 0x003e_56e0;
 const EA_MUTEX_LOCK: u32 = 0x003e_5700;
 #[cfg(test)]
 const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
+#[cfg(test)]
 const EA_MEM_ZERO: u32 = 0x003e_6220;
 #[cfg(test)]
 const EA_MEM_SET: u32 = 0x003e_6448;
@@ -2145,7 +2149,7 @@ pub fn create(
     ww(c, block + SF_REQS, reqs);
     ww(c, block + SF_SUBS, filters);
     ww(c, block + SF_BUFS, bufs);
-    gcall(c, EA_MEM_ZERO, [block + SF_NAME, 0x100])?;
+    crate::ea_mem_zero::call_mem_zero(c, block + SF_NAME, 0x100)?;
     ww(c, block + SF_FILE, 0);
     // The smallest read, by the ring size.
     let min_read = if room < 0x4000 {
@@ -2224,7 +2228,7 @@ pub fn destroy(c: &mut Cpu, handle: u32) -> Result<u32, Unwound> {
     if file == 0 {
         return Ok(stream);
     }
-    gcall(c, EA_FILE_CLOSE, [file, 0x64])
+    crate::eafile::call_adapt_close(c, file, 0x64)
 }
 
 /// `u32 StreamFile_QueueFile(handle, data, len, terminator)` (0x3e0d80): allocates and enqueues
@@ -2286,7 +2290,7 @@ pub fn on_close(c: &mut Cpu, st: u32) -> Result<(), Unwound> {
     let request = rw(c, st + SF_REQUEST);
     crate::eafile::call_adapt_release_request(c, request)?;
     let priority = rw(c, st + SF_PRIORITY2);
-    let req = gcall(c, EA_FILE_QUEUE_OPEN, [st + SF_NAME, 1, priority, st])?;
+    let req = crate::eafile::call_adapt_queue_open(c, st + SF_NAME, 1, priority, st)?;
     ww(c, st + SF_REQUEST, req);
     if req != 0 {
         gcall(c, EA_FILE_SET_REQUEST_CALLBACK, [req, STREAM_ON_OPEN])?;
@@ -2733,7 +2737,7 @@ pub fn timer_get_tick_rate(c: &mut Cpu) -> u32 {
 
 /// `void EAThread_DestroyThunk(thread)` (0x3e5268): `EAThread_Destroy(thread)`; its result.
 pub fn thread_destroy_thunk(c: &mut Cpu, thread: u32) -> Result<u32, Unwound> {
-    gcall(c, EA_THREAD_DESTROY, [thread])
+    crate::eafile::call_adapt_thread_destroy(c, thread)
 }
 
 /// `void EATimer_ClearCallbacks()` (0x3e57d0): zero the sixteen callback records.
@@ -3394,6 +3398,7 @@ const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
 #[cfg(test)]
 const SND_ADD_TICK_CALLBACK: u32 = 0x003b_5910;
+#[cfg(test)]
 const SND_SET_VOLUME: u32 = 0x003b_85f0;
 #[cfg(test)]
 const SND_SET_PITCH: u32 = 0x003b_8790;
@@ -3514,11 +3519,7 @@ pub fn midi_update_fade(c: &mut Cpu, slot: u32) -> Result<u32, Unwound> {
         let chan = rb(c, v + NV_CHANNEL);
         let channel_volume = (channel_word(c, seq, chan) >> 10) & 0x7f;
         let high = rh(c, seq + SQ_VOL_HI) as i16 as i32;
-        gcall(
-            c,
-            SND_SET_VOLUME,
-            [handle, scaled_volume(channel_volume, high)],
-        )?;
+        crate::snd::call_set_volume(c, handle, scaled_volume(channel_volume, high))?;
     }
     Ok(0)
 }
@@ -3917,10 +3918,10 @@ pub fn midi_set_volume(c: &mut Cpu, handle: u32, volume: u32) -> Result<u32, Unw
         if (voice_handle as i32) >= 0 {
             let chan = rb(c, v + NV_CHANNEL);
             let channel_volume = (channel_word(c, seq, chan) >> 10) & 0x7f;
-            gcall(
+            crate::snd::call_set_volume(
                 c,
-                SND_SET_VOLUME,
-                [voice_handle, scaled_volume(channel_volume, volume as i32)],
+                voice_handle,
+                scaled_volume(channel_volume, volume as i32),
             )?;
         }
     }

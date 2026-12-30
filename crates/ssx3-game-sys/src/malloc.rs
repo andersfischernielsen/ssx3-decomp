@@ -17,10 +17,6 @@
 //! `__malloc_lock`/`__malloc_unlock`, `memset`, `memcpy`, `__udivdi3`, `__muldi3`,
 //! `EndOfHeap` and `__getreent` are still called by address.
 
-/// Guest functions called by address.
-const MALLOC_LOCK: u32 = 0x0041_8ca8;
-const MALLOC_UNLOCK: u32 = 0x0041_8d08;
-const SBRK_R: u32 = 0x0041_fd70;
 use crate::abi::{arg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
@@ -235,8 +231,8 @@ fn mark_next_in_use(c: &mut Cpu, victim: u64, size: u64) {
 }
 
 /// `MALLOC_UNLOCK; return chunk2mem(victim)`.
-fn finish(c: &mut Cpu, reent: u32, victim: u64) -> R<u32> {
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+fn finish(c: &mut Cpu, _reent: u32, victim: u64) -> R<u32> {
+    crate::fs::call_malloc_unlock(c)?;
     Ok(addu(victim, MEM as u64) as u32)
 }
 
@@ -267,7 +263,7 @@ fn make_last_remainder(c: &mut Cpu, victim: u64, nb: u64, spare: i64) {
 // ---------------------------------------------------------------------------
 // _malloc_r
 
-/// `void *_malloc_r(struct reent *r, size_t bytes)` (0x41dbf8): under `__malloc_lock`, round
+/// `void *_malloc_r(struct _reent *r, size_t bytes)` (0x41dbf8): under `__malloc_lock`, round
 /// the request to a chunk size `nb`, then take the first of: an exact fit from the small bin,
 /// a fit from the request's large bin, the last remainder (re-split, used whole, or put back
 /// in its bin), the best chunk of the first marked `binblocks` block at or past the request's
@@ -281,7 +277,7 @@ pub fn malloc_r(c: &mut Cpu, reent: u32, bytes: u32) -> R<u32> {
     } else {
         padded & !ALIGN_MASK
     };
-    gcall(c, MALLOC_LOCK, [reent])?;
+    crate::fs::call_malloc_lock(c)?;
     let av = AV as u64;
 
     // The request's own bin.
@@ -460,7 +456,7 @@ pub fn malloc_r(c: &mut Cpu, reent: u32, bytes: u32) -> R<u32> {
         let top = lw(c, av, FD);
         short = (lw(c, top, SIZE) & SIZE_MASK) < nb;
         if short || spare < MINSIZE as i64 {
-            gcall(c, MALLOC_UNLOCK, [reent])?;
+            crate::fs::call_malloc_unlock(c)?;
             return Ok(0);
         }
     }
@@ -481,7 +477,7 @@ fn a_malloc_r(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // _free_r
 
-/// `void _free_r(struct reent *r, void *mem)` (0x41e340): return a chunk to the heap,
+/// `void _free_r(struct _reent *r, void *mem)` (0x41e340): return a chunk to the heap,
 /// consolidating with free neighbours; the chunk next to the top merges into it (and trims it
 /// past `trim_threshold`), the last remainder absorbs a free neighbour in place, anything else
 /// is linked into its bin. `free(NULL)` does nothing.
@@ -489,7 +485,7 @@ pub fn free_r(c: &mut Cpu, reent: u32, mem: u32) -> R<()> {
     if mem == 0 {
         return Ok(());
     }
-    gcall(c, MALLOC_LOCK, [reent])?;
+    crate::fs::call_malloc_lock(c)?;
     let av = AV as u64;
     let lr = addu(av, BIN_STRIDE);
     let mem = sx(mem);
@@ -516,7 +512,7 @@ pub fn free_r(c: &mut Cpu, reent: u32, mem: u32) -> R<()> {
             let pad = c.lw(TOP_PAD) as u32;
             call_malloc_trim(c, reent, pad)?;
         }
-        gcall(c, MALLOC_UNLOCK, [reent])?;
+        crate::fs::call_malloc_unlock(c)?;
         return Ok(());
     }
     // Clear the next chunk's PREV_INUSE and consolidate backward.
@@ -554,7 +550,7 @@ pub fn free_r(c: &mut Cpu, reent: u32, mem: u32) -> R<()> {
     if !islr {
         frontlink(c, p, sz);
     }
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(())
 }
 
@@ -606,7 +602,7 @@ fn split(c: &mut Cpu, reent: u32, newp: u64, newsize: u64, nb: u64) -> R<u32> {
         sw(c, after, SIZE, after_head);
         call_free_r(c, reent, addu(rest, MEM as u64) as u32)?;
     }
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(addu(newp, MEM as u64) as u32)
 }
 
@@ -630,7 +626,7 @@ fn move_contents(c: &mut Cpu, dst: u64, src: u64, oldsize: u64) -> R<()> {
     Ok(())
 }
 
-/// `void *_realloc_r(struct reent *r, void *oldmem, size_t bytes)` (0x421f20): newlib's
+/// `void *_realloc_r(struct _reent *r, void *oldmem, size_t bytes)` (0x421f20): newlib's
 /// dlmalloc 2.6 `realloc`. A NULL `oldmem` is `malloc(bytes)`. Otherwise, under the malloc
 /// lock, it rounds `bytes` to a chunk size `nb`; a chunk already that big keeps its place. A
 /// smaller one grows forward into the top chunk (keeping at least `MINSIZE` of top) or into a
@@ -646,7 +642,7 @@ pub fn realloc_r(c: &mut Cpu, reent: u32, oldmem: u32, bytes: u32) -> R<u32> {
     }
     let oldmem = sx(oldmem);
     let oldp = subu(oldmem, MEM as u64);
-    gcall(c, MALLOC_LOCK, [reent])?;
+    crate::fs::call_malloc_lock(c)?;
     let oldsize = lw(c, oldp, SIZE) & SIZE_MASK;
     let padded = addu(bytes as u64, REQUEST_PAD);
     let nb = if padded < MINSIZE + ALIGN_MASK {
@@ -671,7 +667,14 @@ pub fn realloc_r(c: &mut Cpu, reent: u32, oldmem: u32, bytes: u32) -> R<u32> {
 
 /// The grow phases: forward into the top or a free next chunk, then backward into a free
 /// previous chunk. `None` when nothing next to the chunk helps (go and malloc).
-fn grow(c: &mut Cpu, reent: u32, oldmem: u64, oldp: u64, oldsize: u64, nb: u64) -> R<Option<Step>> {
+fn grow(
+    c: &mut Cpu,
+    _reent: u32,
+    oldmem: u64,
+    oldp: u64,
+    oldsize: u64,
+    nb: u64,
+) -> R<Option<Step>> {
     let av = AV as u64;
     let mut next = addu(oldp, oldsize);
     let mut nextsize = 0;
@@ -700,7 +703,7 @@ fn grow(c: &mut Cpu, reent: u32, oldmem: u64, oldp: u64, oldsize: u64, nb: u64) 
             sw(c, av, FD, new_top);
             sw(c, new_top, SIZE, subu(newsize, nb) | PREV_INUSE);
             set_head_size(c, oldp, nb);
-            gcall(c, MALLOC_UNLOCK, [reent])?;
+            crate::fs::call_malloc_unlock(c)?;
             return Ok(Some(Step::Done(addu(oldp, MEM as u64) as u32)));
         }
     }
@@ -733,7 +736,7 @@ fn grow(c: &mut Cpu, reent: u32, oldmem: u64, oldp: u64, oldsize: u64, nb: u64) 
             sw(c, av, FD, new_top);
             sw(c, new_top, SIZE, subu(newsize, nb) | PREV_INUSE);
             set_head_size(c, prev, nb);
-            gcall(c, MALLOC_UNLOCK, [reent])?;
+            crate::fs::call_malloc_unlock(c)?;
             return Ok(Some(Step::Done(newmem as u32)));
         }
     }
@@ -759,7 +762,7 @@ fn malloc_copy(
 ) -> R<Step> {
     let newmem = sx(call_malloc_r(c, reent, bytes)?);
     if newmem == 0 {
-        gcall(c, MALLOC_UNLOCK, [reent])?;
+        crate::fs::call_malloc_unlock(c)?;
         return Ok(Step::Done(0));
     }
     let old_head = lw(c, oldp, SIZE);
@@ -771,7 +774,7 @@ fn malloc_copy(
     }
     move_contents(c, newmem, oldmem, oldsize)?;
     call_free_r(c, reent, oldmem as u32)?;
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(Step::Done(newmem as u32))
 }
 
@@ -784,7 +787,7 @@ fn a_realloc_r(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // _calloc_r
 
-/// `void *_calloc_r(struct reent *r, size_t n, size_t size)` (0x4224a0): `n * size` zeroed
+/// `void *_calloc_r(struct _reent *r, size_t n, size_t size)` (0x4224a0): `n * size` zeroed
 /// bytes through `_malloc_r`. The chunk's usable bytes (`chunksize - SIZE_SZ`) are cleared: up
 /// to 0x24 of them by 3, 5, 7 or 9 inline words, more through `memset`. NULL when the
 /// allocation fails.
@@ -822,12 +825,12 @@ fn a_calloc_r(c: &mut Cpu) {
 
 /// `void *malloc(size_t n)` (0x4188c0): lock the global heap, `_malloc_r`, unlock.
 pub fn malloc(c: &mut Cpu, n: u32) -> R<u32> {
-    let reent = c.lw(IMPURE_PTR) as u32;
-    gcall(c, MALLOC_LOCK, [reent])?;
+    let _reent = c.lw(IMPURE_PTR) as u32;
+    crate::fs::call_malloc_lock(c)?;
     let reent = c.lw(IMPURE_PTR) as u32;
     let mem = call_malloc_r(c, reent, n)?;
-    let reent = c.lw(IMPURE_PTR) as u32;
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    let _reent = c.lw(IMPURE_PTR) as u32;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(mem)
 }
 
@@ -839,12 +842,12 @@ fn a_malloc(c: &mut Cpu) {
 
 /// `void free(void *p)` (0x418910): lock the global heap, `_free_r`, unlock.
 pub fn free(c: &mut Cpu, p: u32) -> R<()> {
-    let reent = c.lw(IMPURE_PTR) as u32;
-    gcall(c, MALLOC_LOCK, [reent])?;
+    let _reent = c.lw(IMPURE_PTR) as u32;
+    crate::fs::call_malloc_lock(c)?;
     let reent = c.lw(IMPURE_PTR) as u32;
     call_free_r(c, reent, p)?;
-    let reent = c.lw(IMPURE_PTR) as u32;
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    let _reent = c.lw(IMPURE_PTR) as u32;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(())
 }
 
@@ -857,7 +860,7 @@ fn a_free(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // malloc_extend_top, malloc_trim
 
-/// `void malloc_extend_top(struct reent *r, size_t nb)` (0x41d990): grow the heap by
+/// `void malloc_extend_top(struct _reent *r, size_t nb)` (0x41d990): grow the heap by
 /// `nb + top_pad + MINSIZE` (rounded to pages once the first break is known) through
 /// `_sbrk_r` and make the new memory the top: it extends the old top when contiguous,
 /// otherwise a page-aligned new top, with the old top freed behind a fence. Does nothing when
@@ -952,10 +955,10 @@ fn a_malloc_extend_top(c: &mut Cpu) {
     fin0(c, ra, r);
 }
 
-/// `int malloc_trim(struct reent *r, size_t pad)` (0x41e638): give the free top memory
+/// `int malloc_trim(struct _reent *r, size_t pad)` (0x41e638): give the free top memory
 /// beyond `pad` back to the system, in whole pages. Returns 1 when memory was released.
 pub fn malloc_trim(c: &mut Cpu, reent: u32, pad: u32) -> R<u32> {
-    gcall(c, MALLOC_LOCK, [reent])?;
+    crate::fs::call_malloc_lock(c)?;
     let av = AV as u64;
     let top = lw(c, av, FD);
     let top_size = (lw(c, top, SIZE) & SIZE_MASK) & 0xffff_ffff;
@@ -963,29 +966,25 @@ pub fn malloc_trim(c: &mut Cpu, reent: u32, pad: u32) -> R<u32> {
     let pages = call64(c, UDIVDI3, excess.wrapping_add(0xfef), 0x1000)?;
     let extra = call64(c, MULDI3, pages.wrapping_sub(1), 0x1000)?;
     if (extra as i64) < 4096 {
-        gcall(c, MALLOC_UNLOCK, [reent])?;
+        crate::fs::call_malloc_unlock(c)?;
         return Ok(0);
     }
     // Make sure the break is at the end of the top.
     let cur = sx(call_sbrk_r(c, reent, 0)?);
     let top_end = addu(lw(c, av, FD), sx(top_size as u32));
     if cur != top_end {
-        gcall(c, MALLOC_UNLOCK, [reent])?;
+        crate::fs::call_malloc_unlock(c)?;
         return Ok(0);
     }
     let released = sx(extra as u32);
-    let back = sx(gcall(
-        c,
-        SBRK_R,
-        [reent, 0u32.wrapping_sub(released as u32)],
-    )?);
+    let back = sx(call_sbrk_r(c, reent, 0u32.wrapping_sub(released as u32))?);
     if back != u64::MAX {
         let head = sx((top_size.wrapping_sub(extra) | PREV_INUSE) as u32);
         let top = lw(c, av, FD);
         sw(c, top, SIZE, head);
         let sbrked = c.lw(SBRKED_MEM);
         c.sw(SBRKED_MEM, subu(sbrked, released));
-        gcall(c, MALLOC_UNLOCK, [reent])?;
+        crate::fs::call_malloc_unlock(c)?;
         return Ok(1);
     }
     // The break would not move back: record where it is.
@@ -998,7 +997,7 @@ pub fn malloc_trim(c: &mut Cpu, reent: u32, pad: u32) -> R<u32> {
         c.sw(SBRKED_MEM, subu(cur, base));
         sw(c, top, SIZE, head);
     }
-    gcall(c, MALLOC_UNLOCK, [reent])?;
+    crate::fs::call_malloc_unlock(c)?;
     Ok(0)
 }
 
@@ -1011,7 +1010,7 @@ fn a_malloc_trim(c: &mut Cpu) {
 // ---------------------------------------------------------------------------
 // _Bfree, _sbrk_r, _sbrk
 
-/// `void _Bfree(struct reent *r, struct _Bigint *p)` (0x4205b8): push `p` onto the free-list
+/// `void _Bfree(struct _reent *r, struct _Bigint *p)` (0x4205b8): push `p` onto the free-list
 /// bucket `r->_freelist[p->k]` (the table at `r + 0x4c`, `k` at `p + 4`, the link at `p`).
 pub fn bfree(c: &mut Cpu, reent: u32, p: u32) {
     if p == 0 {
@@ -1034,7 +1033,7 @@ fn a_bfree(c: &mut Cpu) {
     ret(c);
 }
 
-/// `void *_sbrk_r(struct reent *r, int incr)` (0x41fd70): `_sbrk` with `errno` cleared first;
+/// `void *_sbrk_r(struct _reent *r, int incr)` (0x41fd70): `_sbrk` with `errno` cleared first;
 /// a failure copies the global `errno` into `r`.
 pub fn sbrk_r(c: &mut Cpu, reent: u32, incr: u32) -> R<u32> {
     c.sw(REENT_ERRNO, 0);

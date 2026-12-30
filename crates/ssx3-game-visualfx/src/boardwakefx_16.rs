@@ -34,7 +34,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const RIDER_CTOR: u32 = 0x0011_b698;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const CONFIGURE_FOR_RIDER: u32 = 0x002e_26b8;
 const SETUP_EMITTERS: u32 = 0x002d_f448;
 const SPRAY_FX_RESET: u32 = 0x002d_f3b0;
@@ -739,10 +738,12 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
         c.bus.write32(this.wrapping_add(FX_IC), 1);
         with_dynamic_spray_fx(c, this, |d| d.mb_reinit_emitters = 1);
 
-        let emitter_pool = gcall(
+        let emitter_pool = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [EMITTER_POOL_SIZE, EMITTER_NAME, 0, 0],
+            EMITTER_POOL_SIZE,
+            EMITTER_NAME,
+            0,
+            0,
         )?;
         c.bus.write32(emitter_pool, EMITTER_COUNT);
         let emitter_array = emitter_pool.wrapping_add(EMITTER_ARRAY_OFFSET);
@@ -753,10 +754,12 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
         }
         with_dynamic_spray_fx(c, this, |d| d.emitters = emitter_array);
 
-        let spray = gcall(
+        let spray = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [SPRAY_DATA_SIZE, SPRAY_DATA_NAME, 0, 0],
+            SPRAY_DATA_SIZE,
+            SPRAY_DATA_NAME,
+            0,
+            0,
         )?;
         with_dynamic_spray_fx(c, this, |d| d.spray_data = spray);
         let mut block = spray;

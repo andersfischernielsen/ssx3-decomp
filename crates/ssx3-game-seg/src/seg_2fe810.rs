@@ -16,10 +16,7 @@
 //! Kernel services: none. No function is held out of `TYPED`; `__kernel_rem_pio2f` is held in
 //! `seg_2fe810_2` and called here by address.
 
-/// `fabsf` (`0x0040_f8a0`).
-const FABSF: u32 = 0x0040_f8a0;
 use crate::abi::{arg, farg};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -111,8 +108,7 @@ pub fn ieee754_rem_pio2f(c: &mut Cpu, y: u32, x: FpuF32) -> R<u64> {
     }
     if ix <= 0x4349_0f80 {
         // |x| <= 2^7 * pi/2: medium range.
-        c.f[12] = x.0;
-        gcall(c, FABSF, [0u32; 0])?;
+        ssx3_game_sys::float_bits::call_fabsf(c, x.0)?;
         let t = FpuF32(c.f[0]);
         let scaled = t * INV_PIO2;
         let shifted = scaled + HALF;

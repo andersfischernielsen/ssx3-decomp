@@ -51,15 +51,11 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // Callees that are still register-level (or typed elsewhere and reached through the table).
-/// `AI_SelectRaceState(ai, new, old)`.
-const AI_SELECT_RACE_STATE: u32 = 0x0011_3b48;
 /// `SSXAudioSystem_GetInstance()` and `SSXAudioSystem_OnRiderReset(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_ON_RIDER_RESET: u32 = 0x0029_a220;
 /// `Replay_OnRiderReset(replay, rider index)`.
 const REPLAY_ON_RIDER_RESET: u32 = 0x0027_0970;
-/// `Path_GetPointAtDistance(out, path, 0)` with the parameter in `f12`.
-const PATH_GET_POINT: u32 = 0x0026_ab20;
 
 /// The rider states `Rider_TryEnterFinishLine` and `Rider_CheckResetPath` enter.
 const SUB_STATE_FINISH: u32 = 0xa;
@@ -198,7 +194,7 @@ pub fn ai_set_race_state(c: &mut Cpu, ai: u32, state: u32) -> R<()> {
         a.previous_state = cur as i32;
         a.previous_handler = obj;
     }
-    gcall(c, AI_SELECT_RACE_STATE, [ai, state, cur])?;
+    crate::ai::call_ai_select_race_state(c, ai, state)?;
     Ok(())
 }
 
@@ -394,7 +390,9 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
         let target = buf.wrapping_add(PREWIND_VEC_TARGET);
         wrq(c, out, half);
         c.f[12] = rd32(c, buf.wrapping_add(i * EVENT_SIZE + EVENT_PARAM_END));
-        c.peek_at(&[path], |c| gcall(c, PATH_GET_POINT, [out, path, 0]))?;
+        c.peek_at(&[path], |c| {
+            ssx3_game_bx::bxstringctor_3::call_path_get_point_at_distance(c, out, path, 0, c.f[12])
+        })?;
         let point = rdq(c, out);
         wrq(c, target, sub4(point, half));
         c.lend_span(own, COMPUTER_FIELDS_LEN, |c| {

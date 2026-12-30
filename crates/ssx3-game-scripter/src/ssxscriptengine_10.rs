@@ -30,6 +30,7 @@
 //! (and `v0` of the void functions), the FCC bit the compares left latched.
 
 /// `ScriptViewObj_CutToShot(view, frame, currFrame in f12)`.
+#[cfg(test)]
 const CUT_TO_SHOT: u32 = 0x0028_1c68;
 /// `ScriptView_ReadFields(obj, frame)` / `ScriptView_GetParams(obj)`.
 #[cfg(test)]
@@ -99,6 +100,7 @@ fn gcall_t(c: &mut Cpu, f: u32, a: [u32; 4], t: [u32; 4]) -> R<u32> {
 #[cfg(test)]
 const GET_SLOT_CAM: u32 = 0x0028_1c40;
 /// `ScriptObjCam_SetWeight(cam, weight in f12)`.
+#[cfg(test)]
 const CAM_SET_WEIGHT: u32 = 0x0027_d788;
 /// `ScriptObjCam_SetCameraEntity(cam, 0)` / `ScriptObjCam_SetCameraManager(cam, 0)`.
 #[cfg(test)]
@@ -270,8 +272,7 @@ fn transition_end(c: &mut Cpu, node: u32) -> FpuF32 {
 
 /// `ScriptObjCam_SetWeight(cam, weight)` (the weight travels in `f12`).
 fn set_weight(c: &mut Cpu, cam: u32, weight: FpuF32) -> R<()> {
-    c.f[12] = weight.0;
-    gcall(c, CAM_SET_WEIGHT, [cam])?;
+    crate::ssxscriptengine_9::call_obj_cam_set_weight(c, cam, weight.0)?;
     Ok(())
 }
 
@@ -331,8 +332,7 @@ pub fn script_view_obj_tick(c: &mut Cpu, this: u32, obj: u32, cur: FpuF32, dt: F
                 if beat && cut != 0 {
                     // The cut sees the beat; the cut flag and the clock are written after it.
                     with_cam_mgr(c, this, |m| m.beat_occurred = 1);
-                    c.f[12] = cur.0;
-                    gcall(c, CUT_TO_SHOT, [this, frame])?;
+                    crate::ssxscriptengine_7::call_cut_to_shot(c, this, frame, cur.0)?;
                     with_cam_mgr(c, this, |m| {
                         m.cut_on_beat = 0;
                         m.last_beat_time_left = f32::from_bits(now.0);

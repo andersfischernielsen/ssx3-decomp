@@ -16,10 +16,7 @@
 //! leftovers of the void functions, and stale argument registers the callees ignore (handled by
 //! the dropped-argument audit). Kernel services: none (all calls are game functions).
 
-const SSX_AUDIO_WIPEOUT_SLIDE_END: u32 = 0x0029_6e20;
-const SSX_AUDIO_WIPEOUT_TUMBLE_END: u32 = 0x0029_7438;
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
@@ -38,7 +35,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const C_MONITOR_MONITOR_DESTROY_ALL1: u32 = 0x002a_dde0;
-const SSX_AUDIO_START_LOCATION_MUSIC: u32 = 0x0028_cf98;
 const C_BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const C_BE_MISSION_INTERFACE_GET_AUDIO_TYPE: u32 = 0x0015_47a0;
 
@@ -303,12 +299,12 @@ pub fn ssx_audio_system_on_mission_end(c: &mut Cpu, sys: u32, mission: u64) -> R
     let _ = crate::audio_update::call_get_race_man(c)?;
     let ai = c.g[V0][0] as u32;
     let rider = c.read_object::<Ai, _>(ai, |a| a.riders[0]);
-    let _ = gcall(c, SSX_AUDIO_WIPEOUT_SLIDE_END, [sys, rider])?;
+    let _ = crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop(c, rider)?;
 
     let _ = crate::audio_update::call_get_race_man(c)?;
     let ai = c.g[V0][0] as u32;
     let rider = c.read_object::<Ai, _>(ai, |a| a.riders[0]);
-    let _ = gcall(c, SSX_AUDIO_WIPEOUT_TUMBLE_END, [sys, rider])?;
+    let _ = crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop_2(c, rider)?;
 
     let _ = crate::rider_events::call_stop_trick_meter_sound(c, sys, 0)?;
 
@@ -340,11 +336,8 @@ pub fn ssx_audio_system_on_mission_end(c: &mut Cpu, sys: u32, mission: u64) -> R
         }
         let _ = crate::bankmanager::call_ssx_audio_system_set_music_state(c, sys, 18)?;
         let _ = crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, sys)?;
-        let _ = gcall(
-            c,
-            SSX_AUDIO_START_LOCATION_MUSIC,
-            [sys, 0, 0, 0xffff_ffff, 0],
-        )?;
+        let _ =
+            crate::bankmanager_4::call_ssx_audio_system_play_music(c, sys, 0, 0, 0xffff_ffff, 0)?;
         return Ok(());
     }
 

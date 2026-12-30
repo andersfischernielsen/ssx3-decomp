@@ -29,9 +29,7 @@
 //! version starts it at 0. Writes the old `__sccl` made below its table (a `%[` member byte of
 //! 0x80 or more indexes as a signed byte) are dropped. Kernel services: none.
 
-const SREFILL: u32 = 0x0041_7648;
 use crate::abi::{arg, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -240,7 +238,7 @@ impl Scan {
 
 /// `__srefill(fp)`: true when it failed (end of input).
 fn refill(c: &mut Cpu, fp: u32) -> R<bool> {
-    Ok(gcall(c, SREFILL, [fp])? != 0)
+    Ok(ssx3_game_sys::stdio::call_srefill(c, fp)? != 0)
 }
 
 /// The bytes left in the `FILE` buffer, signed.

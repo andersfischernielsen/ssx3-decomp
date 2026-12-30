@@ -35,8 +35,6 @@
 //! stale argument registers the callees do not read (`a1`-`a3` of the math calls, `a1` and up of
 //! `UpdateVelocity`). Kernel services: none.
 
-/// `cRider::cRider(rider)`.
-const RIDER_CTOR: u32 = 0x0011_b698;
 use crate::abi::{arg, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -112,7 +110,7 @@ fn rider_ctor(c: &mut Cpu, this: u32, in_chrg: u32, l: &CtorLayout) -> R<u32> {
     if in_chrg != 0 {
         let rider = this.wrapping_add(l.rider_at);
         set_vbase(c, this.wrapping_add(l.rider_ptr), rider);
-        gcall(c, RIDER_CTOR, [rider, in_chrg])?;
+        crate::rider_24::call_rider_ctor(c, rider)?;
     }
     let rider = vbase(c, this.wrapping_add(l.rider_ptr));
     let script_vt = VT_BASE.wrapping_sub(l.script_vt);

@@ -25,16 +25,6 @@
 //! Rust values. The fourth word of a vertex header is a stale stack word in the old body and stays
 //! unwritten (or copied from vertex 0, as the old body does) here.
 
-/// `cMenuItem::cMenuItem(this, id)`.
-const ITEM_CTOR: u32 = 0x002c_a258;
-/// `cMenuItem::getLeft()` (a float in `f0`).
-const ITEM_GET_LEFT_AXIS: u32 = 0x002c_a408;
-/// `cMenuItem::getRight()` (a float in `f0`).
-const ITEM_GET_RIGHT_AXIS: u32 = 0x002c_a428;
-/// `cMenuItem::getLeftShift()` (slow modifier).
-const ITEM_IS_SLOW_MOD: u32 = 0x002c_a488;
-/// `cMenuItem::getRightShift()` (fine modifier).
-const ITEM_IS_FINE_MOD: u32 = 0x002c_a4a8;
 use crate::abi::{arg, c_lt_s, div, farg, mult, set_fcc, set_ret};
 use crate::call::{Unwound, call_ptr, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -51,10 +41,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `MenuSysItem_MeasureRow(out, item, a2, a3, t0)`.
 const ITEM_MEASURE_ROW: u32 = 0x002c_a4c8;
-/// `cMenuSys::getVKey()`.
-const SYS_GET_KEY_CODE: u32 = 0x002c_c250;
-/// `cMenuSys::getAsciiKey()`.
-const SYS_GET_KEY_CHAR: u32 = 0x002c_c258;
 /// `strcat`, `strcpy`, `strlen`.
 const STRCAT: u32 = 0x0041_62d0;
 /// `logf`.
@@ -294,9 +280,9 @@ fn notify_changed(c: &mut Cpu, item: u32) -> R<()> {
 
 /// The slider items' stick value: the right axis minus the left one (right asked first).
 fn stick(c: &mut Cpu, item: u32) -> R<FpuF32> {
-    gcall(c, ITEM_GET_RIGHT_AXIS, [item])?;
+    crate::menu::call_item_get_right_axis(c, item)?;
     let right = FpuF32(c.f[0]);
-    gcall(c, ITEM_GET_LEFT_AXIS, [item])?;
+    crate::menu::call_item_get_left_axis(c, item)?;
     let left = FpuF32(c.f[0]);
     Ok(right - left)
 }
@@ -322,13 +308,15 @@ fn stick_dir(c: &mut Cpu, side: FpuF32, neg: u32, pos: u32) -> i32 {
 /// The step divisor of the modifiers the input handlers read (the queries repeat as the old
 /// bodies do): both held 50, slow 20, fine 5, else 1.
 fn held_divisor(c: &mut Cpu, item: u32) -> R<FpuF32> {
-    if gcall(c, ITEM_IS_SLOW_MOD, [item])? != 0 && gcall(c, ITEM_IS_FINE_MOD, [item])? != 0 {
+    if crate::menu::call_item_is_slow_mod_held(c, item)? != 0
+        && crate::menu::call_item_is_fine_mod_held(c, item)? != 0
+    {
         return Ok(F_FIFTY);
     }
-    if gcall(c, ITEM_IS_SLOW_MOD, [item])? != 0 {
+    if crate::menu::call_item_is_slow_mod_held(c, item)? != 0 {
         return Ok(F_TWENTY);
     }
-    if gcall(c, ITEM_IS_FINE_MOD, [item])? != 0 {
+    if crate::menu::call_item_is_fine_mod_held(c, item)? != 0 {
         return Ok(F_FIVE);
     }
     Ok(F_ONE)
@@ -625,7 +613,7 @@ pub fn menu_sys_float_range_item_ctor(
 ) -> R<u32> {
     c.f[12] = lo;
     c.f[13] = hi;
-    gcall(c, ITEM_CTOR, [this, a1, a2, a3])?;
+    crate::menu::call_item_ctor(c, this, a1)?;
     wr32(c, this + IT_F14, a3);
     wr32(c, this + IT_F18, a2);
     wr32(c, this + IT_F1C, lo);
@@ -808,10 +796,10 @@ pub fn menu_sys_text_edit_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
         _ => {
             let menu = rd32(c, item);
             let sys = rd32(c, menu + PG_SYS);
-            let code = gcall(c, SYS_GET_KEY_CODE, [sys])?;
+            let code = crate::menu::call_sys_get_key_code(c, sys)?;
             let menu = rd32(c, item);
             let sys = rd32(c, menu + PG_SYS);
-            let ch = gcall(c, SYS_GET_KEY_CHAR, [sys])?;
+            let ch = crate::menu::call_sys_get_key_char(c, sys)?;
             if code == 8 {
                 if len == 0 {
                     return Ok(r);
@@ -1304,7 +1292,7 @@ pub fn menu_sys_group_item_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// first constructor with the base item's id from `a1` and the header item `a2`; a non-zero header
 /// is added to the group's page (`addItem(header, -1)`). Returns `this`.
 pub fn menu_sys_group_item_ctor_2(c: &mut Cpu, this: u32, a1: u32, a2: u32) -> R<u32> {
-    gcall(c, ITEM_CTOR, [this, a1, a2])?;
+    crate::menu::call_item_ctor(c, this, a1)?;
     group_item_fields(c, this, a2)?;
     let header = rd32(c, this + GR_HEADER);
     wr32(c, this + GR_SELF, this);

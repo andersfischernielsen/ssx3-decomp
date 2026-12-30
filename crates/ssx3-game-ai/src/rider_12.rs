@@ -28,7 +28,6 @@
 //! none. `gcall`'s 32-bit results are used where the old body tests a register loaded with `lw`;
 //! the tests of callee answers (`v0 != 0`) read the full 64-bit register as the old body does.
 
-const AIR_PREDICTOR_PRIME: u32 = 0x0011_35b8;
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -48,14 +47,12 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions. --------------------------------------------------------------------------
 
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+const FIXUNSSFSI: u32 = 0x0041_39f8;
 const READ_FIELDS: u32 = 0x0027_c9b0;
-const APPLY_SCRIPT_TRACK: u32 = 0x0012_4788;
-const UPDATE_SCRIPT_SOUNDS: u32 = 0x0012_5448;
 const MATH_SIN_COS: u32 = 0x0031_be50;
 /// `GameModule_GetTransitionMan(module, index)` and `cTransitionMan_Stop(man)`.
 const GET_TRANSITION_MAN: u32 = 0x0023_0698;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const FIXUNSSFSI: u32 = 0x0041_39f8;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const IS_ARCADE_SPEECH_ON: u32 = 0x0029_f160;
 const AUDIO_FIND_RIDER: u32 = 0x0028_5d98;
@@ -318,12 +315,9 @@ pub fn rider_update_from_script(
     }
     lend(c, 0x30, |c, buf| {
         gcall(c, READ_FIELDS, [script, buf])?;
-        c.f[12] = f12;
+        crate::rider_20::call_rider_apply_script_track(c, r, buf, a3, f12, f13)?;
         c.f[13] = f13;
-        gcall(c, APPLY_SCRIPT_TRACK, [r, buf, a3])?;
-        c.f[13] = f13;
-        c.f[12] = f12;
-        gcall(c, UPDATE_SCRIPT_SOUNDS, [r, buf, a3])?;
+        crate::rider_21::call_rider_update_script_sounds(c, r, buf, a3, f12)?;
         Ok(())
     })
 }
@@ -425,10 +419,12 @@ pub fn rider_add_velocity(c: &mut Cpu, r: u32, v: u32) -> R<()> {
     }
     let air = read_rider(c, r, |x| x.air_predictor);
     c.f[12] = lit(c, LIT_AIR_STEP).0;
-    gcall(
+    crate::airpredictor::call_air_predictor_prime(
         c,
-        AIR_PREDICTOR_PRIME,
-        [air, r.wrapping_add(R_POSITION), r.wrapping_add(R_VELOCITY)],
+        air,
+        r.wrapping_add(R_POSITION),
+        r.wrapping_add(R_VELOCITY),
+        c.f[12],
     )?;
     Ok(())
 }

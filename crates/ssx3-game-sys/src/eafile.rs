@@ -2205,7 +2205,6 @@ const CD_SECTOR: u32 = CD + 0x3c;
 
 /// The sector buffer (0x800 bytes) and the callback thread's stack word the library takes.
 const SECTOR_BUFFER: u32 = 0x0051_9c80;
-const CB_STACK: u32 = 0x0051_a480;
 /// The directory path under construction.
 const DIR_PATH: u32 = 0x0051_ec80;
 
@@ -2249,7 +2248,6 @@ const THREAD_SIGNATURE: u32 = 0x5053_3254;
 const SCE_CD_INIT: u32 = 0x0040_1718;
 #[cfg(test)]
 const SCE_CD_GET_DISK_TYPE: u32 = 0x0040_2268;
-const SCE_CD_INIT_EE_CB: u32 = 0x0040_0a78;
 #[cfg(test)]
 const SCE_CD_READ: u32 = 0x0040_1df8;
 #[cfg(test)]
@@ -2263,12 +2261,12 @@ const STRLEN: u32 = 0x0041_6810;
 #[cfg(test)]
 const STRCAT: u32 = 0x0041_62d0;
 const STRNCMP: u32 = 0x0041_6b18;
+#[cfg(test)]
 const EA_MEM_ZERO: u32 = 0x003e_6220;
+#[cfg(test)]
 const EA_MEM_COPY: u32 = 0x003e_6574;
 #[cfg(test)]
 const EA_FILE_CD_RESET: u32 = 0x003e_3618;
-const EA_FILE_CD_SCAN_DIR: u32 = 0x003e_3758;
-const EA_FILE_CD_BUILD_HASH_TABLE: u32 = 0x003e_39a8;
 #[cfg(test)]
 const EA_FILE_COMPLETE_REQUEST: u32 = 0x003d_e420;
 #[cfg(test)]
@@ -2405,7 +2403,7 @@ pub fn ea_file_cd_init(c: &mut Cpu, n: u32, files: u32) -> Result<u32, Unwound> 
     let malloc = rw(c, OPT_MALLOC);
     let entries = gcall(c, malloc, [STR_NAMED_DIR, table_size, 0])?;
     ww(c, DIR_ENTRIES, entries);
-    gcall(c, EA_MEM_ZERO, [entries, table_size])?;
+    crate::ea_mem_zero::call_mem_zero(c, entries, table_size)?;
     let builtin = rw(c, OPT_BUILTIN);
     if builtin != 0 {
         // A path and a file name (0x100 and 0xc0 bytes), lent where the old frame had them
@@ -2429,11 +2427,7 @@ pub fn ea_file_cd_init(c: &mut Cpu, n: u32, files: u32) -> Result<u32, Unwound> 
     ww(c, CD_COUNT, count);
     let entries = rw(c, DIR_ENTRIES);
     let seed = rw(c, DIR_SEED);
-    let sorted = gcall(
-        c,
-        EA_FILE_CD_BUILD_HASH_TABLE,
-        [entries, files, count, seed],
-    )?;
+    let sorted = call_adapt_cd_build_hash_table(c, entries, files, count, seed)?;
     ww(c, CD_SORTED, sorted);
     let free = rw(c, OPT_FREE);
     let entries = rw(c, DIR_ENTRIES);
@@ -2441,7 +2435,7 @@ pub fn ea_file_cd_init(c: &mut Cpu, n: u32, files: u32) -> Result<u32, Unwound> 
     ww(c, DIR_COUNT, 0);
     ww(c, DIR_ENTRIES, 0);
     // (the semaphore, the read thread and their ids: gone)
-    gcall(c, SCE_CD_INIT_EE_CB, [11, CB_STACK, 0x800])?;
+    crate::cdvd::call_init_ee_cb(c)?;
     crate::cdvd::call_cd_callback(c, EA_FILE_CD_SIGNAL)?;
     ww(c, CD_SECTOR, SECTOR_BUFFER);
     crate::ealib::call_adapt_timer_add_callback(c, EA_FILE_CD_REMOUNT, 0, 0)?;
@@ -2505,11 +2499,7 @@ fn read_disc_files(c: &mut Cpu) -> Result<(), Unwound> {
         // The root record of the volume descriptor: sector at +0x9e, size at +0xa6.
         let lba = ulw(c, pvd.wrapping_add(0x9e));
         let size = ulw(c, pvd.wrapping_add(0xa6));
-        gcall(
-            c,
-            EA_FILE_CD_SCAN_DIR,
-            [lba, size.wrapping_add(0x7ff) >> 11],
-        )?;
+        call_adapt_cd_scan_dir(c, lba, size.wrapping_add(0x7ff) >> 11)?;
         return Ok(());
     }
     let lba = ulw(c, pvd.wrapping_add(0x9e));
@@ -2528,11 +2518,7 @@ fn read_disc_files(c: &mut Cpu) -> Result<(), Unwound> {
             crate::string::call_strcat(c, DIR_PATH, STR_SLASH)?;
             let lba = ulw(c, record.wrapping_add(2));
             let size = ulw(c, record.wrapping_add(0xa));
-            gcall(
-                c,
-                EA_FILE_CD_SCAN_DIR,
-                [lba, size.wrapping_add(0x7ff) >> 11],
-            )?;
+            call_adapt_cd_scan_dir(c, lba, size.wrapping_add(0x7ff) >> 11)?;
             return Ok(());
         }
         let len = c.lb(record) as i8 as i32 as u32;
@@ -2628,11 +2614,7 @@ pub fn ea_file_cd_read(
         let sector = rw(c, CD_SECTOR);
         let part = rw(c, R_PART);
         let dst = rw(c, R_BUF);
-        gcall(
-            c,
-            EA_MEM_COPY,
-            [dst, sector.wrapping_add(part), step as u32],
-        )?;
+        ssx3_game_libc::mem::call_ea_mem_copy(c, dst, sector.wrapping_add(part), step as u32)?;
         let rest = rw(c, R_REST) as i32;
         if rest <= 0 {
             let flags = rw(c, CD_FLAGS);
@@ -2741,7 +2723,7 @@ pub fn ea_file_cd_mount_disc(c: &mut Cpu) -> Result<u32, Unwound> {
             break;
         }
     }
-    gcall(c, SCE_CD_INIT_EE_CB, [11, CB_STACK, 0x800])?;
+    crate::cdvd::call_init_ee_cb(c)?;
     crate::cdvd::call_cd_callback(c, EA_FILE_CD_SIGNAL)?;
     // (the reader's semaphore was signalled here)
     Ok(0)
@@ -2824,7 +2806,7 @@ pub fn ea_thread_init_main(c: &mut Cpu) -> Result<(), Unwound> {
 /// thread record.
 pub fn ea_thread_shutdown(c: &mut Cpu) -> Result<(), Unwound> {
     call_adapt_mutex_destroy(c, LIBRARY_MUTEX)?;
-    gcall(c, EA_MEM_ZERO, [MAIN_THREAD, 8])?;
+    crate::ea_mem_zero::call_mem_zero(c, MAIN_THREAD, 8)?;
     Ok(())
 }
 
@@ -3432,22 +3414,17 @@ const STR_BIGFILE_BUF: u32 = 0x0049_5d68;
 const EA_FILE_ON_BIG_HEADER_READ: u32 = 0x003d_d8e8;
 
 // Register-level callees of the layer.
-const EA_FILE_QUEUE_SIGNAL_STUB: u32 = 0x003d_e668;
 #[cfg(test)]
 const EA_FILE_ALLOC_FILE_HANDLE: u32 = 0x003d_e800;
 #[cfg(test)]
 const EA_FILE_RELEASE_REQUEST: u32 = 0x003d_d310;
 const EA_FILE_QUEUE_READ: u32 = 0x003d_d648;
 const EA_FILE_SET_REQUEST_CALLBACK: u32 = 0x003d_cf70;
-const EA_FILE_CALC_MEM_SIZE: u32 = 0x003d_cd98;
-const EA_FILE_INIT: u32 = 0x003d_cc88;
-const EA_FILE_PLATFORM_INIT: u32 = 0x003e_3020;
 const EA_FILE_PLATFORM_OPEN: u32 = 0x003e_3208;
 #[cfg(test)]
 const EA_FILE_PLATFORM_CLOSE: u32 = 0x003e_32f8;
 #[cfg(test)]
 const EA_FILE_PLATFORM_GET_SIZE: u32 = 0x003e_34e8;
-const EA_FILE_PLATFORM_WRITE: u32 = 0x003e_3478;
 const BIG_FILE_FIND_ENTRY: u32 = 0x003e_2768;
 #[cfg(test)]
 const BIG_FILE_GET_TYPE: u32 = 0x003e_2500;
@@ -3490,7 +3467,7 @@ fn set_type(c: &mut Cpu, req: u32, ty: u32) {
 /// `EAFile_QueueSignalStub` marks a request that cannot run.
 fn fail_request(c: &mut Cpu, req: u32, error: u32) -> Result<(), Unwound> {
     ww(c, req + OP_ERROR, error);
-    gcall(c, EA_FILE_QUEUE_SIGNAL_STUB, [req])?;
+    call_adapt_queue_signal_stub(c)?;
     Ok(())
 }
 
@@ -3855,7 +3832,7 @@ pub fn eafile_service_queue(c: &mut Cpu, req: u32) -> Result<(), Unwound> {
             let data = rw(c, run + OP_DATA);
             let offset = rw(c, run + OP_VALUE);
             let amount = rw(c, run + OP_AMOUNT);
-            gcall(c, EA_FILE_PLATFORM_WRITE, [file, data, offset, amount])?;
+            call_adapt_platform_write(c, file, data, offset, amount)?;
             Ok(())
         }
         T_SIZE => {
@@ -3918,11 +3895,7 @@ fn service_open(c: &mut Cpu, run: u32) -> Result<(), Unwound> {
         if how & 1 != 0 {
             let handle = rw(c, run + OP_HANDLE);
             let flags = rw(c, run + OP_VALUE);
-            let opened = gcall(
-                c,
-                EA_FILE_PLATFORM_OPEN,
-                [handle.wrapping_add(H_NAME), flags, handle],
-            )?;
+            let opened = call_adapt_platform_open(c, handle.wrapping_add(H_NAME), flags, handle)?;
             if opened != 0 {
                 found = true;
                 if op_type(rw(c, run + OP_ID)) == T_EXIST {
@@ -4007,11 +3980,11 @@ pub fn ea_file_startup(
     if rw(c, FS_MAXOPS) != 0 {
         return Ok(0);
     }
-    let size = gcall(c, EA_FILE_CALC_MEM_SIZE, [open_files, dir_files, requests])?;
+    let size = call_adapt_calc_mem_size(c, open_files, dir_files, requests)?;
     let alloc = rw(c, OPT_ALLOC);
     let mem = gcall(c, alloc, [STR_FILE_SYS, size, 0x100])?;
     ww(c, FS_MEM, mem);
-    gcall(c, EA_FILE_INIT, [open_files, dir_files, requests, mem])
+    call_adapt_init(c, open_files, dir_files, requests, mem)
 }
 
 /// `int EAFile_Init(openFiles, dirFiles, requests, memory)` (`FILESYS_initadr`): zero counts take
@@ -4037,7 +4010,7 @@ pub fn ea_file_init(
     ww(c, FS_MAXOPEN, open_files);
     call_adapt_mutex_init(c, FS_MUTEX)?;
     ww(c, FS_OPLIST, memory);
-    let size = gcall(c, EA_FILE_CALC_MEM_SIZE, [open_files, dir_files, requests])?;
+    let size = call_adapt_calc_mem_size(c, open_files, dir_files, requests)?;
     let oplist = rw(c, FS_OPLIST);
     ssx3_game_libc::mem::call_ea_mem_set(c, oplist, 0, size)?;
     let oplist = rw(c, FS_OPLIST);
@@ -4048,7 +4021,7 @@ pub fn ea_file_init(
         let area = handles.wrapping_add(rw(c, FS_MAXOPEN).wrapping_mul(H_SIZE));
         dir = call_adapt_cd_init(c, dir_files, area)?;
     }
-    gcall(c, EA_FILE_PLATFORM_INIT, [open_files, dir])?;
+    call_adapt_platform_init(c, open_files, dir)?;
     Ok(1)
 }
 
@@ -4569,10 +4542,13 @@ const EA_FILE_WAIT_REQUEST: u32 = 0x003d_d1d8;
 #[cfg(test)]
 const EA_FILE_GET_REQUEST_STATUS: u32 = 0x003d_ce90;
 const EA_FILE_TRANSFER_CHUNKED: u32 = 0x003d_eb50;
+#[cfg(test)]
 const EA_FILE_OPEN: u32 = 0x003d_ebf0;
+#[cfg(test)]
 const EA_FILE_GET_SIZE: u32 = 0x003d_ecf8;
+#[cfg(test)]
 const EA_FILE_CLOSE: u32 = 0x003d_eca0;
-const EA_FILE_EXISTS: u32 = 0x003d_ee18;
+#[cfg(test)]
 const EA_FILE_CALL_WITH_PRIORITY: u32 = 0x003d_ddf0;
 const EA_FILE_GET_FILE_SIZE_WORKER: u32 = 0x003e_1728;
 /// Request completion callbacks.
@@ -4658,7 +4634,7 @@ pub fn ea_file_queue_mount_big(
     let alloc = rw(c, OPT_MALLOC);
     let header = gcall(c, alloc, [STR_BIGFILE_BUF, 0x800, mem_flags])?;
     ww(c, big + BIG_HEADER, header);
-    let opened = gcall(c, EA_FILE_QUEUE_OPEN, [name, 1, priority, big])?;
+    let opened = call_adapt_queue_open(c, name, 1, priority, big)?;
     gcall(
         c,
         EA_FILE_SET_REQUEST_CALLBACK,
@@ -4741,7 +4717,7 @@ pub fn ea_file_queue_unmount_big(
     gcall(c, free, [header])?;
     let free = rw(c, OPT_FREE);
     gcall(c, free, [big])?;
-    let closed = gcall(c, EA_FILE_QUEUE_CLOSE, [big_handle, priority, req])?;
+    let closed = call_adapt_queue_close(c, big_handle, priority, req)?;
     gcall(
         c,
         EA_FILE_SET_REQUEST_CALLBACK,
@@ -4974,7 +4950,7 @@ pub fn ea_file_get_settings_value(c: &mut Cpu) -> FileSettings {
 pub fn ea_file_get_settings(c: &mut Cpu, out: u32) -> Result<u32, Unwound> {
     let size = rw(c, out);
     if size as i32 >= 37 {
-        gcall(c, EA_MEM_ZERO, [out, size])?;
+        crate::ea_mem_zero::call_mem_zero(c, out, size)?;
     }
     refresh_file_settings(c);
     ssx3_game_libc::mem::call_ea_mem_copy(c, out, OPT_BASE, size)?;
@@ -4987,7 +4963,7 @@ pub fn ea_file_get_settings(c: &mut Cpu, out: u32) -> Result<u32, Unwound> {
 /// Always 1.
 pub fn ea_file_set_settings(c: &mut Cpu, settings: u32) -> Result<u32, Unwound> {
     if (rw(c, settings) as i32) < 36 {
-        gcall(c, EA_MEM_ZERO, [OPT_BASE, 0x24])?;
+        crate::ea_mem_zero::call_mem_zero(c, OPT_BASE, 0x24)?;
     }
     let size = rw(c, settings);
     ssx3_game_libc::mem::call_ea_mem_copy(c, OPT_BASE, settings, size)?;
@@ -5259,7 +5235,7 @@ pub fn ea_file_exists(c: &mut Cpu, name: u32, priority: u32) -> Result<u32, Unwo
 /// `int EAFile_ExistsDefault(name)`: [`ea_file_exists`] at the synchronous priority option.
 pub fn ea_file_exists_default(c: &mut Cpu, name: u32) -> Result<u32, Unwound> {
     let priority = rw(c, OPT_SYNC_PRIORITY);
-    gcall(c, EA_FILE_EXISTS, [name, priority])
+    call_adapt_exists(c, name, priority)
 }
 
 // ---------------------------------------------------------------------------
@@ -5278,8 +5254,8 @@ pub fn ea_file_get_file_size_worker(
         return Ok(0);
     };
     let inner = priority.wrapping_sub(1);
-    let size = gcall(c, EA_FILE_GET_SIZE, [file, inner])?;
-    gcall(c, EA_FILE_CLOSE, [file, inner])?;
+    let size = call_adapt_get_size(c, file, inner)?;
+    call_adapt_close(c, file, inner)?;
     Ok(size)
 }
 
@@ -5290,11 +5266,7 @@ fn file_size_request(c: &mut Cpu, path: u32, flag: u32) -> Result<u32, Unwound> 
         ww(c, sp, path);
         ww(c, sp + 0xc, flag);
         let priority = rw(c, OPT_SYNC_PRIORITY);
-        gcall(
-            c,
-            EA_FILE_CALL_WITH_PRIORITY,
-            [EA_FILE_GET_FILE_SIZE_WORKER, 0, priority, sp],
-        )
+        call_adapt_call_with_priority(c, EA_FILE_GET_FILE_SIZE_WORKER, 0, priority, sp)
     })
 }
 
@@ -5461,15 +5433,20 @@ fn adapt_get_file_size(c: &mut Cpu) {
 // buffer is freed (`t0 += 0x40` to 4096) are not reproduced: native code charges no cycles.
 
 const EA_FILE_READ: u32 = 0x003d_ec60;
+#[cfg(test)]
 const EA_FILE_LOAD_FILE: u32 = 0x003e_1908;
+#[cfg(test)]
 const EA_FILE_LOAD_FILE_GET_SIZE: u32 = 0x003e_1a70;
+#[cfg(test)]
 const EA_FILE_LOAD_FILE_INTO: u32 = 0x003e_1bb8;
 const EA_FILE_LOAD_FILE_WORKER: u32 = 0x003e_1810;
 const EA_FILE_LOAD_FILE_GET_SIZE_WORKER: u32 = 0x003e_1948;
 const EA_FILE_LOAD_FILE_INTO_WORKER: u32 = 0x003e_1ad0;
 const EA_FILE_LOAD_FILES_WORKER: u32 = 0x003e_1c00;
 const EA_FILE_LOAD_BIG_HEADER_WORKER: u32 = 0x003e_1d68;
+#[cfg(test)]
 const EA_FILE_LOAD_DECOMPRESSED: u32 = 0x003e_2190;
+#[cfg(test)]
 const EA_FILE_LOAD_DECOMPRESSED_INTO: u32 = 0x003e_2310;
 const REFPACK_UNPACK: u32 = 0x003b_4740;
 const EAC_GET_UNPACKED_SIZE: u32 = 0x003b_4818;
@@ -5497,7 +5474,7 @@ const LREQ_SIZE: u32 = 8;
 /// the call, or `None` when the open fails.
 fn open_file(c: &mut Cpu, path: u32, priority: u32, frame: u32) -> Result<Option<u32>, Unwound> {
     lend(c, frame, |c, out| {
-        if gcall(c, EA_FILE_OPEN, [path, 1, priority, out])? == 0 {
+        if call_adapt_open(c, path, 1, priority, out)? == 0 {
             return Ok(None);
         }
         Ok(Some(rw(c, out)))
@@ -5517,7 +5494,7 @@ fn run_with_priority(
             ww(c, sp + off, v);
         }
         let priority = rw(c, OPT_SYNC_PRIORITY);
-        gcall(c, EA_FILE_CALL_WITH_PRIORITY, [worker, 0, priority, sp])
+        call_adapt_call_with_priority(c, worker, 0, priority, sp)
     })
 }
 
@@ -5530,17 +5507,17 @@ pub fn ea_file_load_file_worker(c: &mut Cpu, priority: u32, request: u32) -> Res
         return Ok(0);
     };
     let inner = priority.wrapping_sub(1);
-    let size = gcall(c, EA_FILE_GET_SIZE, [file, inner])?;
+    let size = call_adapt_get_size(c, file, inner)?;
     let alloc = rw(c, OPT_ALLOC);
     let path = rw(c, request + LREQ_PATH);
     let tag = rw(c, request + LREQ_ARG);
     let buf = gcall(c, alloc, [path, size, tag])?;
     if buf == 0 {
-        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        call_adapt_close(c, file, inner)?;
         return Ok(0);
     }
     gcall6(c, EA_FILE_READ, [file, 0, buf, size], inner, 0)?;
-    gcall(c, EA_FILE_CLOSE, [file, inner])?;
+    call_adapt_close(c, file, inner)?;
     Ok(buf)
 }
 
@@ -5577,17 +5554,17 @@ pub fn ea_file_load_file_get_size_worker(
         return Ok(0);
     };
     let inner = priority.wrapping_sub(1);
-    let size = gcall(c, EA_FILE_GET_SIZE, [file, inner])?;
+    let size = call_adapt_get_size(c, file, inner)?;
     let alloc = rw(c, OPT_ALLOC);
     let path = rw(c, request + LREQ_PATH);
     let tag = rw(c, request + LREQ_ARG);
     let buf = gcall(c, alloc, [path, size, tag])?;
     if buf == 0 {
-        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        call_adapt_close(c, file, inner)?;
         return Ok(0);
     }
     gcall6(c, EA_FILE_READ, [file, 0, buf, size], inner, 0)?;
-    gcall(c, EA_FILE_CLOSE, [file, inner])?;
+    call_adapt_close(c, file, inner)?;
     ww(c, request + LREQ_SIZE, size);
     Ok(buf)
 }
@@ -5623,11 +5600,7 @@ fn load_with_size(c: &mut Cpu, path: u32, tag: u32, flag: u32) -> Result<LoadedF
         ww(c, sp + LREQ_ARG, tag);
         ww(c, sp + LREQ_FLAG, flag);
         let priority = rw(c, OPT_SYNC_PRIORITY);
-        gcall(
-            c,
-            EA_FILE_CALL_WITH_PRIORITY,
-            [EA_FILE_LOAD_FILE_GET_SIZE_WORKER, 0, priority, sp],
-        )?;
+        call_adapt_call_with_priority(c, EA_FILE_LOAD_FILE_GET_SIZE_WORKER, 0, priority, sp)?;
         let buffer = c.g[V0][0];
         let size = rw(c, sp + LREQ_SIZE);
         Ok(LoadedFile { buffer, size })
@@ -5682,7 +5655,7 @@ pub fn ea_file_load_file_into_worker(
     let inner = priority.wrapping_sub(1);
     let buffer = rw(c, request + 4);
     let read = gcall6(c, EA_FILE_READ, [file, 0, buffer, bytes], inner, 0)?;
-    gcall(c, EA_FILE_CLOSE, [file, inner])?;
+    call_adapt_close(c, file, inner)?;
     Ok(read)
 }
 
@@ -5745,7 +5718,7 @@ pub fn ea_file_load_files_worker(
         let tag = rw(c, request + 0xc);
         let paths = rw(c, request + 4);
         let path = rw(c, paths.wrapping_add(4 * i));
-        let buf = gcall(c, EA_FILE_LOAD_FILE, [path, tag])?;
+        let buf = call_adapt_load_file(c, path, tag)?;
         let results = rw(c, request + 8);
         ww(c, results.wrapping_add(4 * i), buf);
         let results = rw(c, request + 8);
@@ -5829,7 +5802,7 @@ pub fn ea_file_load_big_header_worker(
     let tag = rw(c, request + 8);
     let first = gcall(c, alloc, [path, FIRST, tag])?;
     if first == 0 {
-        gcall(c, EA_FILE_CLOSE, [file, inner])?;
+        call_adapt_close(c, file, inner)?;
         return Ok(0);
     }
     gcall6(c, EA_FILE_READ, [file, 0, first, FIRST], inner, 0)?;
@@ -5867,7 +5840,7 @@ pub fn ea_file_load_big_header_worker(
         let free = rw(c, OPT_FREE);
         gcall(c, free, [first])?;
     }
-    gcall(c, EA_FILE_CLOSE, [file, inner])?;
+    call_adapt_close(c, file, inner)?;
     Ok(header)
 }
 
@@ -5895,7 +5868,7 @@ pub fn ea_file_load_big_header(c: &mut Cpu, path: u32, tag: u32) -> Result<u32, 
 /// unpacked size from them; 0 when the load fails.
 pub fn ea_file_get_unpacked_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
     lend(c, 0x90, |c, sp| {
-        if gcall(c, EA_FILE_LOAD_FILE_INTO, [path, sp, 0x80])? == 0 {
+        if call_adapt_load_file_into(c, path, sp, 0x80)? == 0 {
             return Ok(0);
         }
         gcall(c, EAC_GET_UNPACKED_SIZE, [sp])
@@ -5905,7 +5878,7 @@ pub fn ea_file_get_unpacked_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound>
 /// `u32 EAFile_ReadUnpackedSize(path)`: the same without the null check.
 pub fn ea_file_read_unpacked_size(c: &mut Cpu, path: u32) -> Result<u32, Unwound> {
     lend(c, 0x90, |c, sp| {
-        gcall(c, EA_FILE_LOAD_FILE_INTO, [path, sp, 0x80])?;
+        call_adapt_load_file_into(c, path, sp, 0x80)?;
         gcall(c, EAC_GET_UNPACKED_SIZE, [sp])
     })
 }
@@ -5950,7 +5923,7 @@ pub fn ea_file_load_decompressed(c: &mut Cpu, path: u32, tag: u32) -> Result<u32
 /// size, read once right after the call (stale when the load failed).
 fn load_get_size_lent(c: &mut Cpu, path: u32, tag: u32) -> Result<(u32, u32), Unwound> {
     lend(c, 0x90, |c, out| {
-        let buf = gcall(c, EA_FILE_LOAD_FILE_GET_SIZE, [path, out, tag])?;
+        let buf = call_adapt_load_file_get_size(c, path, out, tag)?;
         Ok((buf, rw(c, out)))
     })
 }
@@ -5958,7 +5931,7 @@ fn load_get_size_lent(c: &mut Cpu, path: u32, tag: u32) -> Result<(u32, u32), Un
 /// `void *EAFile_LoadDecompressedThunk(path, tag)`: a forwarding wrapper (its registers pass
 /// through; `a2` and `a3` are not arguments of the callee).
 pub fn ea_file_load_decompressed_thunk(c: &mut Cpu, path: u32, tag: u32) -> Result<u32, Unwound> {
-    gcall(c, EA_FILE_LOAD_DECOMPRESSED, [path, tag])
+    call_adapt_load_decompressed(c, path, tag)
 }
 
 /// `u32 EAFile_LoadDecompressedInto(path, dst, max)`: [`ea_file_load_decompressed`] into the
@@ -6006,7 +5979,7 @@ pub fn ea_file_load_decompressed_into_thunk(
     dst: u32,
     max: u32,
 ) -> Result<u32, Unwound> {
-    gcall(c, EA_FILE_LOAD_DECOMPRESSED_INTO, [path, dst, max])
+    call_adapt_load_decompressed_into(c, path, dst, max)
 }
 
 // ---------------------------------------------------------------------------
@@ -6261,12 +6234,16 @@ fn adapt_platform_write(c: &mut Cpu) {
 
 const QSORT: u32 = 0x0041_8ef8;
 const BSEARCH: u32 = 0x0041_87e8;
+#[cfg(test)]
 const EA_FILE_HASH_NAME: u32 = 0x003e_36f8;
 const EA_FILE_CD_COMPARE_HASH: u32 = 0x003e_3968;
+#[cfg(test)]
 const EA_FILE_CD_LOOKUP: u32 = 0x003e_4508;
+#[cfg(test)]
 const EA_FILE_CD_GET_ENTRY: u32 = 0x003e_48d8;
 #[cfg(test)]
 const EA_FILE_PARSE_BIG_PATH: u32 = 0x003d_e4d0;
+#[cfg(test)]
 const EA_FILE_RESOLVE_PATH: u32 = 0x003e_3098;
 /// `EAFile_QueueWrite`, the chunk function of `EAFile_Write`.
 const EA_FILE_QUEUE_WRITE: u32 = 0x003d_d720;
@@ -6289,7 +6266,7 @@ pub fn ea_file_platform_get_lsn(c: &mut Cpu, drive_fd: u32) -> Result<u32, Unwou
     }
     // The `lba` word, lent at the bottom of the old 0x20-byte frame (where the fixtures fill it).
     lend(c, 0x20, |c, lba| {
-        gcall(c, EA_FILE_CD_GET_ENTRY, [drive_fd & 0x00ff_ffff, 0, 0, lba])?;
+        call_adapt_cd_get_entry(c, drive_fd & 0x00ff_ffff, 0, 0, lba)?;
         Ok(rw(c, lba))
     })
 }
@@ -6335,7 +6312,7 @@ pub fn ea_file_cd_build_hash_table(
         let mut name = src;
         if (n as i32) > 0 {
             for _ in 0..n {
-                let hash = gcall(c, EA_FILE_HASH_NAME, [name, seed])?;
+                let hash = call_adapt_hash_name(c, name, seed)?;
                 ww(c, entry, hash);
                 let lba = rw(c, name + 0x100);
                 ww(c, entry + 4, lba);
@@ -6416,7 +6393,7 @@ fn cd_lookup_result(c: &mut Cpu, name: u32) -> Result<Option<u32>, Unwound> {
         }
         c.sb(dst, 0);
         let seed = rw(c, CD_SORTED);
-        let hash = gcall(c, EA_FILE_HASH_NAME, [sp, seed])?;
+        let hash = call_adapt_hash_name(c, sp, seed)?;
         ww(c, key, hash);
         let size = rw(c, SET_NAMELEN).wrapping_add(0xc);
         let base = rw(c, CD_FILES);
@@ -6610,11 +6587,7 @@ pub fn ea_file_cd_scan_dir(c: &mut Cpu, lba: u32, sectors: u32) -> Result<(), Un
                     ssx3_game_libc::mem::call_ea_mem_copy(c, saved_sector, SECTOR_BUFFER, 0x800)?;
                     let lba = ulw(c, rec + 2);
                     let size = ulw(c, rec + 0xa);
-                    gcall(
-                        c,
-                        EA_FILE_CD_SCAN_DIR,
-                        [lba, size.wrapping_add(0x7ff) >> 11],
-                    )?;
+                    call_adapt_cd_scan_dir(c, lba, size.wrapping_add(0x7ff) >> 11)?;
                     ssx3_game_libc::mem::call_ea_mem_copy(c, SECTOR_BUFFER, saved_sector, 0x800)?;
                     ssx3_game_libc::mem::call_strcpy(c, DIR_PATH, saved_path)?;
                 } else {
@@ -6670,7 +6643,7 @@ pub fn ea_file_shutdown(c: &mut Cpu) -> Result<(), Unwound> {
             gcall(c, free, [header])?;
             let handle = rw(c, big + BIG_HANDLE);
             let file = rw(c, handle);
-            gcall(c, EA_FILE_CLOSE, [file, 0])?;
+            call_adapt_close(c, file, 0)?;
             big = rw(c, big + BIG_NEXT);
             if big == 0 {
                 break;
@@ -6678,7 +6651,7 @@ pub fn ea_file_shutdown(c: &mut Cpu) -> Result<(), Unwound> {
         }
     }
     call_adapt_mutex_destroy(c, FS_MUTEX)?;
-    gcall(c, EA_MEM_ZERO, [FS, 0x38])?;
+    crate::ea_mem_zero::call_mem_zero(c, FS, 0x38)?;
     let memory = rw(c, FS_MEM);
     if memory != 0 {
         let free = rw(c, OPT_FREE);
@@ -6804,10 +6777,10 @@ pub fn ea_file_platform_open(
     // The lent block holds the resolved path (0x100 bytes) and the device word behind it.
     lend(c, 0x140, |c, sp| {
         let kind_at = sp + 0x100;
-        gcall(c, EA_FILE_RESOLVE_PATH, [path, sp, kind_at])?;
+        call_adapt_resolve_path(c, path, sp, kind_at)?;
         let kind = rw(c, kind_at);
         if kind == FS_DISC {
-            if gcall(c, EA_FILE_CD_LOOKUP, [sp, flags, handle])? == 0 {
+            if call_adapt_cd_lookup(c, sp, flags, handle)? == 0 {
                 return Ok(0);
             }
             let index = rw(c, handle);
@@ -6844,7 +6817,7 @@ pub fn ea_file_platform_get_size(c: &mut Cpu, handle: u32) -> Result<u32, Unwoun
     let device = (handle as i32) >> 24;
     let id = handle & 0x00ff_ffff;
     if device == 1 {
-        gcall(c, EA_FILE_CD_GET_ENTRY, [id, 0, 0, 0])
+        call_adapt_cd_get_entry(c, id, 0, 0, 0)
     } else {
         crate::fs::call_sce_lseek(c, id, 0, 2)
     }

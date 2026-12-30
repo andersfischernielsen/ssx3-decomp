@@ -56,30 +56,16 @@ type V4 = [VuF32; 4];
 const PATH_QUERY: u32 = 0x0026_afb8;
 /// `float Path_GetClosestPoint(path, pos, out, float *t_out, hint)` (0x26a428): `f0` out.
 const PATH_GET_CLOSEST: u32 = 0x0026_a428;
-/// `Path_GetPointAtDistance(out, path, clamped, distance in f12)` (0x26ab20).
-const PATH_GET_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
 /// `float Path_GetClosestPointFrom(path, pos, out, search, hint, flag)` (0x26a638): `f0` out.
 const PATH_GET_CLOSEST_FROM: u32 = 0x0026_a638;
 /// `BELibrary_GetInstance()` (0x14dc80).
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-/// `BELibrary_GetInterface(instance, id)` (0x14dd58).
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `BEBAGTInt_GetTrickField6(iface, kind, index)` (0x150138): the animation of a fitted trick.
-const BE_TRICK_FIELD6: u32 = 0x0015_0138;
-/// `BEBAGTInt_GetTrickField0(iface, kind, index)` (0x1500d8).
-const BE_TRICK_FIELD0: u32 = 0x0015_00d8;
 /// `ComputerActorRider_RollUberTrick(self)` (0x10c258).
 const ROLL_UBER_TRICK: u32 = 0x0010_c258;
 /// `ComputerActorRider_RollFittedTrick(self)` (0x10c320).
 const ROLL_FITTED_TRICK: u32 = 0x0010_c320;
 /// `ComputerActorRider_RollRandomTrick(self)` (0x10c3b8).
 const ROLL_RANDOM_TRICK: u32 = 0x0010_c3b8;
-/// `int ComputerActorRider_PickRandomTrick(self, float height in f12)` (0x10cbe0).
-const PICK_RANDOM_TRICK: u32 = 0x0010_cbe0;
-/// `int ComputerActorRider_PickFittedTrick(self, float height in f12)` (0x10cd20).
-const PICK_FITTED_TRICK: u32 = 0x0010_cd20;
-/// `int ComputerActorRider_PickUberTrick(self, float height in f12)` (0x10cf68).
-const PICK_UBER_TRICK: u32 = 0x0010_cf68;
 /// `cDynamicSprayFX_QueueBurst(fx, ...)` (0x2e23e0).
 const QUEUE_BURST: u32 = 0x002e_23e0;
 
@@ -310,10 +296,12 @@ fn select_ai_path(c: &mut Cpu, rider: u32, keep: bool, buf: u32) -> R<()> {
             // The point 796 units on from the closest point.
             c.f[12] = (along + fc(796.0)).0;
             let path_again = rd32(c, slot);
-            gcall(
+            ssx3_game_bx::bxstringctor_3::call_path_get_point_at_distance(
                 c,
-                PATH_GET_POINT_AT_DISTANCE,
-                [buf.wrapping_add(SEL_POINT), path_again, 0],
+                buf.wrapping_add(SEL_POINT),
+                path_again,
+                0,
+                c.f[12],
             )?;
             let ahead = rdq(c, buf.wrapping_add(SEL_POINT));
             let look = rdq(c, pos_at);
@@ -372,7 +360,7 @@ fn select_ai_path(c: &mut Cpu, rider: u32, keep: bool, buf: u32) -> R<()> {
         let point = buf.wrapping_add(SEL_FINAL_POINT);
         let path = read_rider(c, rider, |r| r.ai_path);
         with_rider(c, rider, |r| r.path_param = progress.to_f32());
-        gcall(c, PATH_GET_POINT_AT_DISTANCE, [point, path, 0])?;
+        ssx3_game_bx::bxstringctor_3::call_path_get_point_at_distance(c, point, path, 0, c.f[12])?;
         let ahead = floats(rdq(c, point));
         with_rider(c, rider, |r| {
             r.intersect_pos = ahead;
@@ -567,22 +555,19 @@ pub fn computer_actor_rider_choose_trick(c: &mut Cpu, this: u32, height: FpuF32)
 
     let mut pick = NONE;
     if gcall(c, ROLL_UBER_TRICK, [this])? != 0 {
-        c.f[12] = height.0;
-        pick = gcall(c, PICK_UBER_TRICK, [this])?;
+        pick = call_computer_actor_rider_pick_uber_trick(c, this, height.0)?;
     }
     if pick != NONE {
         return Ok(pick);
     }
     if gcall(c, ROLL_FITTED_TRICK, [this])? != 0 {
-        c.f[12] = height.0;
-        pick = gcall(c, PICK_FITTED_TRICK, [this])?;
+        pick = call_computer_actor_rider_pick_fitted_trick(c, this, height.0)?;
     }
     if pick != NONE {
         return Ok(pick);
     }
     if gcall(c, ROLL_RANDOM_TRICK, [this])? != 0 {
-        c.f[12] = height.0;
-        pick = gcall(c, PICK_RANDOM_TRICK, [this])?;
+        pick = crate::computer_8::call_computer_actor_rider_pick_random_trick(c, this, height.0)?;
     }
     Ok(pick)
 }
@@ -592,8 +577,8 @@ pub fn computer_actor_rider_choose_trick(c: &mut Cpu, this: u32, height: FpuF32)
 /// The BE trick-table interface and the rider's trick skill factor (the divisor of the animation
 /// times).
 fn trick_tables(c: &mut Cpu, this: u32) -> R<(u32, FpuF32)> {
-    let instance = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    let iface = gcall(c, BE_GET_INTERFACE, [instance, BE_TRICK_INTERFACE])?;
+    let _instance = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let iface = ssx3_game_be::library::call_be_library_get_interface(c, BE_TRICK_INTERFACE)?;
     let rider = vbase(c, this.wrapping_add(AI_RIDER));
     crate::rider_16::call_rider_get_trick_skill_factor(c, rider)?;
     Ok((iface, FpuF32(c.f[0])))
@@ -617,14 +602,14 @@ fn high_level(c: &mut Cpu, this: u32) -> u32 {
 fn trick_times(
     c: &mut Cpu,
     this: u32,
-    iface: u32,
+    _iface: u32,
     skill: FpuF32,
     index: u32,
     anim: u32,
 ) -> R<(FpuF32, FpuF32, FpuF32)> {
     let rider = vbase(c, this.wrapping_add(AI_RIDER));
-    let kind = trick_kind(c, rider)?;
-    let anim2 = gcall(c, BE_TRICK_FIELD0, [iface, kind, index])?;
+    let _kind = trick_kind(c, rider)?;
+    let anim2 = ssx3_game_be::beintbagt::call_bebagtint_get_trick_field0(c, index)?;
     let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let ctl = read_rider(c, rider, |r| r.rider_anim);
     ssx3_game_animation::rideranimbase::call_anim_controller_get_current_anim_trigger_time(
@@ -715,8 +700,8 @@ pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: Fp
     let (iface, skill) = trick_tables(c, this)?;
     for index in 1..TRICK_KINDS as u32 {
         let rider = vbase(c, this.wrapping_add(AI_RIDER));
-        let kind = trick_kind(c, rider)?;
-        let anim = gcall(c, BE_TRICK_FIELD6, [iface, kind, index])?;
+        let _kind = trick_kind(c, rider)?;
+        let anim = ssx3_game_be::beintbagt::call_bebagtint_get_trick_field6(c, index)?;
         if anim == NO_ANIM {
             continue;
         }

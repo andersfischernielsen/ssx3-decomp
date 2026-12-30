@@ -58,11 +58,9 @@ const STORE_RACE_RESULT: u32 = 0x002a_4660;
 const CROWD_AUDIO_FREE_SAMPLE_LIST: u32 = 0x002a_4cf8;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
 const SPEECH_SYSTEM_STOP_INSTANCE: u32 = 0x002b_11b0;
-const SPEECH_SYSTEM_SET_EVENT_CONTEXT: u32 = 0x002b_1458;
 const MUSIC_PLAYER_GET_SELECTED_SONG_SED: u32 = 0x002b_4908;
 const MUSIC_PLAYER_GET_SONG_TAG: u32 = 0x002b_49e0;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const RAND_NEXT_MAIN: u32 = 0x0031_77f0;
 const SPCH_MAKE_ID: u32 = 0x003d_8008;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
@@ -151,10 +149,16 @@ pub fn dj_say(c: &mut Cpu, this: u32, arg1: u64, event: u64) -> R<()> {
     }
     c.f[12] = 0;
     let speech = this.wrapping_add(SYS_SPEECH);
-    gcall(
+    crate::bankmonitor_2::call_speech_system_set_event_context(
         c,
-        SPEECH_SYSTEM_SET_EVENT_CONTEXT,
-        [speech, 0, event as u32, 0, 0xa, 0, 0],
+        speech,
+        0,
+        event as u32,
+        0,
+        0xa,
+        0,
+        0,
+        c.f[12],
     )?;
     if c.g[V0][0] == 0 {
         return Ok(());
@@ -199,10 +203,8 @@ pub fn pa_say(c: &mut Cpu, this: u32, event: u32) -> R<()> {
     }
     c.f[12] = 0;
     let speech = this.wrapping_add(SYS_SPEECH);
-    gcall(
-        c,
-        SPEECH_SYSTEM_SET_EVENT_CONTEXT,
-        [speech, 0, event, 0, 0xb, 0, 0],
+    crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, event, 0, 0xb, 0, 0, c.f[12],
     )?;
     if c.g[V0][0] == 0 {
         return Ok(());
@@ -268,10 +270,8 @@ pub fn ssx_audio_system_pa_say20c5(c: &mut Cpu, this: u64, rider: u64) -> R<()> 
     }
     c.f[12] = 0;
     let speech = low_this.wrapping_add(SYS_SPEECH);
-    gcall(
-        c,
-        SPEECH_SYSTEM_SET_EVENT_CONTEXT,
-        [speech, 0, 0x20c5, 0, 0xb, 0, 0],
+    crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x20c5, 0, 0xb, 0, 0, c.f[12],
     )?;
     if c.g[V0][0] == 0 {
         return Ok(());
@@ -312,10 +312,8 @@ pub fn ssx_audio_system_arcade_say20a7(c: &mut Cpu, this: u64, obj: u64, arg: u6
     }
     c.f[12] = 0;
     let speech = (this as u32).wrapping_add(SYS_SPEECH);
-    gcall(
-        c,
-        SPEECH_SYSTEM_SET_EVENT_CONTEXT,
-        [speech, 0, 0x20a7, 0, 0xc, 0, 0],
+    crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x20a7, 0, 0xc, 0, 0, c.f[12],
     )?;
     if c.g[V0][0] == 0 {
         return Ok(());
@@ -635,7 +633,7 @@ pub fn crowd_audio_pick_random_sample(c: &mut Cpu, list: u32) -> R<u64> {
     if count == 0 {
         return Ok(0);
     }
-    let r = gcall(c, RAND_NEXT_MAIN, [list])?;
+    let r = ssx3_game_bx::bxrandom::call_rand_next_main(c)?;
     let n = count as u32;
     let rem = r % n;
     let idx = sx(list.wrapping_add(rem.wrapping_shl(2)));

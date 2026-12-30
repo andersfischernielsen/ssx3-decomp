@@ -27,11 +27,6 @@
 //! registers, and the dead count-down loop of the graph's draw (it did nothing).
 //! The unwritten words of the vertices (`+0xc` of each) are left as the frame had them.
 
-/// `cMenuItem::getLeft` / `getRight` / `getUp` / `getDown` (answer a float in `f0`).
-const ITEM_LEFT_AXIS: u32 = 0x002c_a408;
-const ITEM_RIGHT_AXIS: u32 = 0x002c_a428;
-const ITEM_UP_AXIS: u32 = 0x002c_a448;
-const ITEM_DOWN_AXIS: u32 = 0x002c_a468;
 /// `cMenuItem::getKey` (`MenuSysItem_GetInputCode`).
 #[cfg(test)]
 const ITEM_GET_INPUT_CODE: u32 = 0x002c_a3e8;
@@ -51,10 +46,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `MenuSysItem_DrawRow` (the row's label draw).
 const ITEM_DRAW_ROW: u32 = 0x002c_a988;
-/// `cFloatMenuItem::cFloatMenuItem` (`MenuSysFloatItem_ctor_2`).
-const FLOAT_ITEM_CTOR_2: u32 = 0x002c_dce8;
-/// `MenuSysGroupItem_ctor_2`, `MenuSysGroupItem_AddItem`, `MenuSysGroupItem_HandleInput`.
-const GROUP_CTOR_2: u32 = 0x002c_f860;
 /// `WorldObjFactory_DeadNode`.
 const DEAD_NODE: u32 = 0x002f_c2c0;
 /// The font's text draw (`a0` the font, `a1` the text, the position in `f12`/`f13`).
@@ -407,7 +398,7 @@ pub fn menu_sys_color_item_ctor(
     adjust: u32,
 ) -> R<u32> {
     let swatch = at(this, CI_SWATCH);
-    gcall(c, GROUP_CTOR_2, [this, name, swatch, adjust])?;
+    crate::menu_8::call_group_item_ctor_2(c, this, name, swatch)?;
     wr32(c, at(this, CI_ADJUST), adjust);
     wr32(c, at(this, IT_VTABLE), COLOR_ITEM_VTABLE);
     for (k, off) in CI_CHANNEL.into_iter().enumerate() {
@@ -463,21 +454,18 @@ pub fn menu_sys_vector_item_ctor(
     max: FpuF32,
 ) -> R<u32> {
     let label = at(this, VI_LABEL);
-    gcall(c, GROUP_CTOR_2, [this, name, label, caption])?;
+    crate::menu_8::call_group_item_ctor_2(c, this, name, label)?;
     wr32(c, at(this, VI_VALUES), values);
     wr32(c, at(this, IT_VTABLE), VECTOR_ITEM_VTABLE);
     for (k, off) in VI_EDITOR.into_iter().enumerate() {
-        c.f[12] = min.0;
-        c.f[13] = max.0;
-        gcall(
+        crate::menu::call_float_item_ctor_2(
             c,
-            FLOAT_ITEM_CTOR_2,
-            [
-                at(this, off),
-                k as u32,
-                at(values, 4 * k as u32),
-                ED_NAME[k],
-            ],
+            at(this, off),
+            k as u32,
+            at(values, 4 * k as u32),
+            ED_NAME[k],
+            min.0,
+            max.0,
         )?;
     }
     call_vector_label_item_ctor(c, label, caption, values)?;
@@ -598,9 +586,9 @@ fn point2d_edit(c: &mut Cpu, item: u32) -> R<bool> {
     let step = (max_x - min_x).div(FpuF32::from_i32(denom));
 
     // The y drag.
-    gcall(c, ITEM_UP_AXIS, [item])?;
+    crate::menu::call_item_get_up_axis(c, item)?;
     let up = FpuF32(c.f[0]);
-    gcall(c, ITEM_DOWN_AXIS, [item])?;
+    crate::menu::call_item_get_down_axis(c, item)?;
     let down = FpuF32(c.f[0]);
     let dy = up - down;
     let none = dy.eq_s(FpuF32::ZERO);
@@ -661,9 +649,9 @@ fn point2d_edit(c: &mut Cpu, item: u32) -> R<bool> {
     }
 
     // The x drag.
-    gcall(c, ITEM_RIGHT_AXIS, [item])?;
+    crate::menu::call_item_get_right_axis(c, item)?;
     let right = FpuF32(c.f[0]);
-    gcall(c, ITEM_LEFT_AXIS, [item])?;
+    crate::menu::call_item_get_left_axis(c, item)?;
     let left = FpuF32(c.f[0]);
     let dx = right - left;
     let none = dx.eq_s(FpuF32::ZERO);

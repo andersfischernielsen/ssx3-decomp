@@ -278,11 +278,13 @@ pub fn record_best_jump(c: &mut Cpu, m: u32, value: FpuF32) -> R<FpuF32> {
     if bank != 0 {
         let best = FpuF32::from_f32(read_metrix(c, m, |x| x.cur_trick_point_mult));
         if best.lt(value) {
-            c.f[12] = 0;
-            gcall(
+            ssx3_game_visualfx::hud_messages::call_show_number_delayed(
                 c,
-                HUDFX_SHOW_NUMBER_DELAYED,
-                [bank.wrapping_add(0x270), 4, value.to_i32() as u32, 0],
+                bank.wrapping_add(0x270),
+                4,
+                value.to_i32() as u32,
+                0,
+                0,
             )?;
             with_metrix(c, m, |x| x.cur_trick_point_mult = value.to_f32());
         }
@@ -427,8 +429,7 @@ pub fn set_press_spin(c: &mut Cpu, m: u32, kind: u32) -> R<FpuF32> {
         x.cur_trick_press_mode = kind as i32;
         FpuF32::from_f32(x.cur_trick_spin_ang)
     });
-    c.f[12] = (spin + pi).0;
-    gcall(c, SET_SPIN_AMOUNT, [m])?;
+    call_set_spin_amount(c, m, (spin + pi).0)?;
     Ok(FpuF32(c.f[0]))
 }
 
@@ -587,10 +588,10 @@ fn a_get_trick_bonus(c: &mut Cpu) {
 pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
     let one = FpuF32::ONE;
     let zero = FpuF32::ZERO;
-    let lib = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    let iface = gcall(c, BE_GET_INTERFACE, [lib, 3])?;
+    let _lib = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let (arg1, arg2) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
-    gcall(c, BE_ATTRIB0_FACTOR, [iface, arg1, arg2])?;
+    ssx3_game_be::rider_attributes::call_attrib0_factor(c, arg1, arg2)?;
     let attrib = FpuF32(c.f[0]);
     let tuning_index = read_rider(c, rider, |r| r.surface_type as u32);
     let block = rd32(c, GP_BASE.wrapping_sub(LIT_MANAGER_PTR));

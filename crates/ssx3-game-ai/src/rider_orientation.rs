@@ -7,7 +7,6 @@
 
 use crate::abi;
 use crate::call::Flow;
-use crate::call::gcall;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
@@ -242,7 +241,7 @@ fn rider_rotate_around_axis(c: &mut Cpu, rider: Addr, axis: Addr, angle: FpuF32)
     with_rider(c, rider.0, |r| r.rotation = product.to_f32s());
 
     abi::set_gpr128(c, V0, product.to_bits());
-    gcall(c, BUILD_WORLD_MATRIX, [rider.0])?;
+    call_rider_build_world_matrix(c, rider.0)?;
     abi::set_word(c, SP, sp);
     Ok(())
 }

@@ -45,10 +45,6 @@
 //! `divu` does (HI = dividend); a spatial-hash start cell below its target level never ends,
 //! as in the old body.
 
-/// `AIFwdDiffCache_Touch(this, node)`, `HashRemove(this, node)`, `HashInsert(this, node)`,
-/// `BuildEntry(this, src, entry)`, `ResetEntries(this, entry)`.
-const FDC_TOUCH: u32 = 0x0032_7ac0;
-const FDC_RESET_ENTRIES: u32 = 0x0032_7c68;
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::aifwddiff::Key;
 use crate::call::{Unwound, gcall};
@@ -134,12 +130,6 @@ const SHM_REMOVE: u32 = 0x0032_84b8;
 const SHM_INSERT_AT_KEY: u32 = 0x0032_8660;
 #[cfg(test)]
 const SHM_MOVE: u32 = 0x0032_8808;
-/// `EA_MemAllocNamed(size, name, flags, 0)`, `__builtin_delete(ptr)`, `memset(p, 0, n)`.
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-/// `Vu0_LoadRegsAndCall(regs, coeffs)`, `Vu0_ReadVI1(regs)` (`Vu0_CopyOutputMem(regs, out)` is
-/// read by value: `vu0_copy_output_value`).
-const VU0_LOAD_REGS_AND_CALL: u32 = 0x0039_1418;
-const VU0_READ_VI1: u32 = 0x0039_14f8;
 #[cfg(test)]
 const VU0_COPY_OUTPUT_MEM: u32 = 0x0039_1480;
 
@@ -282,10 +272,12 @@ fn unlink_item(c: &mut Cpu, node: u32, list: u32, item: u32) {
 /// A fresh spatial-hash node: allocated by name and adopted as a typed cell, the list heads and
 /// the child words cleared (the child words by `memset`, in a lent window of the cell).
 fn new_node(c: &mut Cpu) -> R<u32> {
-    let n = gcall(
+    let n = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [NODE_SIZE, NODE_ALLOC_NAME, NODE_ALLOC_FLAGS, 0],
+        NODE_SIZE,
+        NODE_ALLOC_NAME,
+        NODE_ALLOC_FLAGS,
+        0,
     )?;
     c.object::<NashCell>(n);
     with_cell(c, n, |cell| cell.lists = [0; 3]);
@@ -347,7 +339,7 @@ pub fn ai_fwd_diff_cache_get(c: &mut Cpu, this: u32, src: u32, out: u32) -> R<()
             break;
         }
         if node_key == key {
-            gcall(c, FDC_TOUCH, [this, node])?;
+            crate::aifwddiff::call_ai_fwd_diff_cache_touch(c, this, node)?;
             wr32(c, out, node);
             return Ok(());
         }
@@ -585,15 +577,11 @@ pub(crate) fn spatial_hash_insert_at_key_key(
 /// `void AIFwdDiffCache_BuildEntry(this, src, entry)` (0x327c00): load the source's matrix
 /// coefficients into the VU0 register block, reset the entry's rows, run the microprogram and
 /// copy its output into the entry.
-pub fn ai_fwd_diff_cache_build_entry(c: &mut Cpu, this: u32, src: u32, entry: u32) -> R<()> {
-    let regs = gp(c).wrapping_add(FD_VU_REGS);
-    gcall(
-        c,
-        VU0_LOAD_REGS_AND_CALL,
-        [regs, src.wrapping_add(FD_SRC_COEFFS)],
-    )?;
-    gcall(c, FDC_RESET_ENTRIES, [this, entry])?;
-    gcall(c, VU0_READ_VI1, [regs])?;
+pub fn ai_fwd_diff_cache_build_entry(c: &mut Cpu, _this: u32, src: u32, entry: u32) -> R<()> {
+    let _regs = gp(c).wrapping_add(FD_VU_REGS);
+    ssx3_game_util::vu_cache::call_vu0_load_regs_and_call(c, src.wrapping_add(FD_SRC_COEFFS))?;
+    call_ai_fwd_diff_cache_reset_entries(c, entry)?;
+    ssx3_game_util::vu_cache::call_vu0_read_vi1(c)?;
     // The microprogram's output (`Vu0_CopyOutputMem`) goes into the entry's vertex grid by value.
     let grid = vu0_copy_output_value(c);
     with_fwd_diff(c, entry, |e| {

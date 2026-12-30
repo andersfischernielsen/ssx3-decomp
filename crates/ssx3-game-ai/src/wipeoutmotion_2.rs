@@ -238,10 +238,12 @@ pub fn enter(c: &mut Cpu, state: u32, launched: u32) -> R<()> {
         with_wipeout_motion(c, state, |s| s.wipeout_motion_state = 1);
         c.f[12] = lit(c, LIT_LAUNCH_SPEED).0;
         let predictor = read_rider(c, rider, |r| r.air_predictor);
-        gcall(
+        crate::airpredictor::call_air_predictor_prime(
             c,
-            AIR_PRIME,
-            [predictor, rider + R_POSITION, rider + R_VELOCITY],
+            predictor,
+            rider + R_POSITION,
+            rider + R_VELOCITY,
+            c.f[12],
         )?;
     } else {
         // `vel -= up * dot(vel, up)`.
@@ -284,10 +286,12 @@ pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
         let rider = vbase(c, state + WS_RIDER);
         c.f[12] = lit(c, LIT_THROW_SPEED).0;
         let predictor = read_rider(c, rider, |r| r.air_predictor);
-        gcall(
+        crate::airpredictor::call_air_predictor_prime(
             c,
-            AIR_PRIME,
-            [predictor, rider + R_POSITION, rider + R_VELOCITY],
+            predictor,
+            rider + R_POSITION,
+            rider + R_VELOCITY,
+            c.f[12],
         )?;
         with_wipeout_motion(c, state, |s| s.force_natural_air = 0);
     } else {
@@ -326,11 +330,12 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
         (FpuF32::from_f32(r.time_scale), r.air_predictor)
     });
     let dt = rate * tick;
-    c.f[12] = dt.0;
-    gcall(
+    crate::airpredictor::call_air_predictor_update(
         c,
-        AIR_UPDATE,
-        [predictor, rider + R_POSITION, rider + R_VELOCITY],
+        predictor,
+        rider + R_POSITION,
+        rider + R_VELOCITY,
+        dt.0,
     )?;
 
     let rider = vbase(c, state + WS_RIDER);
@@ -358,10 +363,13 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
         let turn = lit(c, LIT_TURN_RATE);
         c.f[13] = (rate * turn).0;
         let predictor = read_rider(c, rider, |r| r.air_predictor);
-        gcall(
+        crate::rider_14::call_rider_update_orientation(
             c,
-            UPDATE_ORIENTATION,
-            [rider, predictor + 0x20, predictor + 0x10],
+            rider,
+            predictor + 0x20,
+            predictor + 0x10,
+            c.f[12],
+            c.f[13],
         )?;
     }
 
@@ -371,7 +379,7 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
         s.rider_ang_velocity = floats(vscale(lanes(s.rider_ang_velocity), vu(decay)));
     });
     let rider = vbase(c, state + WS_RIDER);
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 
@@ -575,9 +583,7 @@ fn bounce_board(c: &mut Cpu, state: u32, hit: u32, v: FpuF32) -> R<()> {
     };
     let (sin_pitch, cos_pitch) = sin_cos(c, pitch)?;
     let (sin_yaw, cos_yaw) = sin_cos(c, yaw)?;
-    c.f[12] = 0x4234_0000;
-    c.f[13] = 0x4334_0000;
-    gcall(c, RAND_RANGE, [0u32; 0])?;
+    ssx3_game_bx::bxrandom::call_rand_float_range(c, 0x4234_0000, 0x4334_0000)?;
     let deg = FpuF32(c.f[0]);
     let x = cos_pitch * sin_yaw;
     let y = cos_pitch * cos_yaw;

@@ -69,7 +69,9 @@ const PATH_PLAYER_LOOP_HEAD: u32 = 0x003d_51d8;
 
 #[cfg(test)]
 const PATH_PLAT_REFRESH_STATUS: u32 = 0x002a_efa8;
+#[cfg(test)]
 const PATH_SELECT_MASTER_TRACK: u32 = 0x003d_4b00;
+#[cfg(test)]
 const PATH_UPDATE_TRACKS: u32 = 0x003d_4f10;
 
 /// `void PATH_Update(char mode)` (0x3d5128): the PATH music player's tick. When PATH is not
@@ -120,8 +122,8 @@ pub fn path_update(c: &mut Cpu, mode: u8) -> R<u64> {
                 c.lw(PATH_CURRENT) as u32
             };
             if handle != 0 {
-                gcall(c, PATH_SELECT_MASTER_TRACK, [handle])?;
-                gcall(c, PATH_UPDATE_TRACKS, [handle])?;
+                ssx3_game_sound::bankmonitor_4::call_path_select_master_track(c)?;
+                crate::misc_3::call_path_update_tracks(c)?;
             }
         }
         index = index.wrapping_add(1) & 0xff;
@@ -158,6 +160,7 @@ const PAD_SLOT_SIZE: u32 = 0x1c;
 const PAD_FIRST_COUNTER: u32 = 0x58;
 const PAD_SECOND_COUNTER: u32 = 0xd8;
 const PAD_HALF_SIZE: u32 = 0x80;
+#[cfg(test)]
 const SYNC_DCACHE: u32 = 0x0042_4698;
 
 /// `u8* libpad_GetDmaBuffer(int port, int slot)` (0x3ff9a8): look up the slot's buffer pointer
@@ -169,7 +172,7 @@ pub fn libpad_get_dma_buffer(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
         .wrapping_mul(PAD_PORT_SIZE)
         .wrapping_add(slot.wrapping_mul(PAD_SLOT_SIZE));
     let buf = c.lw(PAD_PORTS.wrapping_add(offset)) as u32;
-    gcall(c, SYNC_DCACHE, [buf, buf.wrapping_add(0xff)])?;
+    ssx3_game_sys::kernel::call_dcache_guarded_a_424698(c)?;
     let first = c.lw(buf.wrapping_add(PAD_FIRST_COUNTER));
     let second = c.lw(buf.wrapping_add(PAD_SECOND_COUNTER));
     let shift = if (first as i64) < (second as i64) {

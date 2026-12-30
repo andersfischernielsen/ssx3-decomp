@@ -76,9 +76,6 @@ const CAMERA_SUBJECT_FRAME: u32 = 0x0027_c510;
 const SCRIPT_ENGINE_RIDER: u32 = 0x0027_9f18;
 /// `Math_Atan(x in f12)` (result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `CameraWobble_UpdateTarget(wobble, amount)` / `_UpdateRoll(wobble, amount)`.
-const WOBBLE_TARGET: u32 = 0x0016_0028;
-const WOBBLE_ROLL: u32 = 0x0016_0130;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -545,11 +542,13 @@ pub fn algorithmic_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     };
     let focus = rdf(c, this.wrapping_add(SC_R68));
     wrf(c, this.wrapping_add(SC_X48), x48);
-    c.f[12] = focus.0;
-    gcall(c, WOBBLE_TARGET, [this.wrapping_add(SC_JITTERER)])?;
+    crate::camera::call_camera_wobble_update_target(c, this.wrapping_add(SC_JITTERER), focus.0)?;
     let roll_amount = rdf(c, this.wrapping_add(SC_R6C));
-    c.f[12] = roll_amount.0;
-    gcall(c, WOBBLE_ROLL, [this.wrapping_add(SC_JITTERER)])?;
+    crate::camera::call_camera_wobble_update_roll(
+        c,
+        this.wrapping_add(SC_JITTERER),
+        roll_amount.0,
+    )?;
     Ok(())
 }
 
@@ -671,11 +670,13 @@ pub fn subject_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     };
     let focus = rdf(c, this.wrapping_add(SC_R68));
     wrf(c, this.wrapping_add(SC_X48), x48);
-    c.f[12] = focus.0;
-    gcall(c, WOBBLE_TARGET, [this.wrapping_add(SC_JITTERER)])?;
+    crate::camera::call_camera_wobble_update_target(c, this.wrapping_add(SC_JITTERER), focus.0)?;
     let roll_amount = rdf(c, this.wrapping_add(SC_R6C));
-    c.f[12] = roll_amount.0;
-    gcall(c, WOBBLE_ROLL, [this.wrapping_add(SC_JITTERER)])?;
+    crate::camera::call_camera_wobble_update_roll(
+        c,
+        this.wrapping_add(SC_JITTERER),
+        roll_amount.0,
+    )?;
     Ok(())
 }
 

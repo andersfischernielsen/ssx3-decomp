@@ -41,7 +41,6 @@ const DINTR: u32 = 0x0042_c078;
 const EINTR: u32 = 0x0042_c0c0;
 const SCE_SIF_BIND_RPC: u32 = 0x0042_6b48;
 const SCE_SIF_CALL_RPC: u32 = 0x0042_6d18;
-const SCE_SIF_SEND_CMD_INNER: u32 = 0x0042_6078;
 const MEMCMP: u32 = 0x0041_5fc8;
 
 // --- Guest data and named offsets. -------------------------------------------------------------
@@ -184,11 +183,7 @@ pub fn sce_sif_send_cmd(
     dest: u32,
     size: u32,
 ) -> R<u32> {
-    gcall(
-        c,
-        SCE_SIF_SEND_CMD_INNER,
-        [cid, 0, pkt, pktsize, src, dest, size],
-    )
+    ssx3_game_sys::sif::call_sce_sif_send_cmd_inner_a(c, cid, 0, pkt, pktsize, src, dest, size)
 }
 
 // --- 6. sceSifWriteBackDCache. -----------------------------------------------------------------

@@ -38,10 +38,6 @@
 //! Uncertain: whether the rider vtable slot 0x88 (called with `f12` = impact length) reads its
 //! `a1` (the old body leaves the rider there; it is passed on).
 
-/// `AnimController_PlayAnim(ctrl, anim, flags)` (blend in `f12`), `GetLayerProgress(ctrl, layer)`
-/// (answers `f0`), `IsLayerAnimFinished(ctrl, layer)`, `GetLayerSequence(ctrl, layer)` and
-/// `GetLayerAnimEntry(ctrl, layer)` (a 64-bit answer).
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::{arg, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
@@ -66,9 +62,6 @@ type V4 = [VuF32; 4];
 
 const ANIM_LAYER_FINISHED: u32 = 0x0031_2ae8;
 const ANIM_LAYER_ENTRY: u32 = 0x0031_1ae8;
-/// `Rider_SetSubState(rider, state)`, `Rider_SetMainState(rider, state)`,
-/// `Rider_GetMainState(rider)`.
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 /// `SSXAudioSystem_GetInstance()`, `PlayLandingSound(audio, rider)` (`f12` = 0.0),
 /// `StartWipeoutLoop(audio, sub)`, `StartWipeoutLoop2(audio, sub)`.
@@ -76,7 +69,6 @@ const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_PLAY_LANDING_SOUND: u32 = 0x0029_48d0;
 const AUDIO_START_WIPEOUT_LOOP: u32 = 0x0029_6868;
 const AUDIO_START_WIPEOUT_LOOP2: u32 = 0x0029_6e80;
-const WIPEOUT_STATE_SET_VELOCITY: u32 = 0x0013_6de0;
 #[cfg(test)]
 const WIPEOUT_STATE_ROOT_OVERRIDE: u32 = 0x0013_6d40;
 /// The bump sub-state's callees: `Rider_TryEnterFinishLine(rider)`,
@@ -87,8 +79,6 @@ const RIDER_TRY_ENTER_FINISH_LINE: u32 = 0x0011_6378;
 const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 const RIDER_TRY_START_RAILSLIDE: u32 = 0x0010_6848;
 const RIDER_SET_SLEW0_TARGET: u32 = 0x0011_3e80;
-const RIDER_SET_SLEW5_TARGET: u32 = 0x0011_3f38;
-const RIDER_SET_SLEW3_AND4_TARGETS: u32 = 0x0011_3f88;
 const RIDER_RESET_GRIND_ORIENTATION: u32 = 0x0011_5640;
 /// `Rider_TryAirReverse(rider)`.
 const RIDER_CAN_REVERSE_SPIN: u32 = 0x0011_4db8;
@@ -360,10 +350,11 @@ pub fn rider_wipeout_sub_update_phase0(c: &mut Cpu, this: u32) -> R<()> {
     ssx3_game_base::scratch::lend(c, 0x10, |c, at| {
         wrq(c, at, ang);
         c.lend_whole(&[state], |c| {
-            gcall(
+            crate::wipeoutmotion_2::call_set_velocity(
                 c,
-                WIPEOUT_STATE_SET_VELOCITY,
-                [state, rider.wrapping_add(RIDER_VELOCITY), at],
+                state,
+                rider.wrapping_add(RIDER_VELOCITY),
+                at,
             )
         })
     })?;
@@ -454,8 +445,7 @@ pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
     let owner = read_rider(c, rider, |x| x.rider_handler);
     if wipeout_motion_state(c, owner) == 0 {
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        c.f[12] = MINUS_ONE;
-        gcall(c, ANIM_PLAY_ANIM, [anim, 5, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, 5, 0, MINUS_ONE)?;
         crate::rider_main_state::call_rider_set_sub_state(c, rider, 0)?;
         crate::rider_main_state::call_rider_set_main_state(c, rider, 0)?;
     } else {
@@ -465,8 +455,9 @@ pub fn rider_wipeout_sub_update_recover(c: &mut Cpu, this: u32) -> R<()> {
         let changed = (trick_a ^ trick_b != 0) as u32;
         crate::ridermetrix_4::call_interrupt_trick(c, metrix, changed, 0)?;
         let anim = read_rider(c, rider, |x| x.rider_anim);
-        c.f[12] = MINUS_ONE;
-        gcall(c, ANIM_PLAY_ANIM, [anim, 0x11f, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c, anim, 0x11f, 0, MINUS_ONE,
+        )?;
         crate::rider_main_state::call_rider_set_sub_state(c, rider, 5)?;
         crate::rider_main_state::call_rider_set_main_state(c, rider, 1)?;
     }
@@ -566,8 +557,11 @@ pub fn rider_bump_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
             // Slew 5 follows the axis in bits 21..26.
             let scale = lit(c, LIT_BUMP_AXIS5);
             let axis = ((buttons << 5) as i32) >> 26;
-            c.f[12] = (FpuF32::from_i32(axis) * scale).0;
-            gcall(c, RIDER_SET_SLEW5_TARGET, [rider])?;
+            crate::rider_4::call_rider_set_slew5_target(
+                c,
+                rider,
+                (FpuF32::from_i32(axis) * scale).0,
+            )?;
         } else {
             // Slew 0 follows the axis in bits 15..20, signed by the direction of travel.
             let axis = ((buttons << 11) as i32) >> 26;
@@ -584,9 +578,7 @@ pub fn rider_bump_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         }
     }
     // Slews 3/4 and 1 to zero.
-    c.f[12] = 0;
-    c.f[13] = 0;
-    gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, 0, 0)?;
     let rate = lit(c, LIT_BUMP_SLEW1_RATE);
     with_rider(c, rider, |x| {
         x.slewed[1].target = 0.0;
@@ -608,11 +600,7 @@ pub fn rider_bump_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     }
     gcall(c, RIDER_RESET_GRIND_ORIENTATION, [rider])?;
     let airborne = gcall64(c, RIDER_GET_MAIN_STATE, &[rider])? == 1;
-    gcall(
-        c,
-        RIDER_SET_SUB_STATE,
-        [rider, if airborne { 4 } else { 0 }],
-    )?;
+    crate::rider_main_state::call_rider_set_sub_state(c, rider, if airborne { 4 } else { 0 })?;
     Ok(())
 }
 
@@ -656,7 +644,13 @@ pub fn rider_spin_sub_try_reverse(c: &mut Cpu, this: u32) -> R<u32> {
     });
     c.f[12] = MINUS_ONE;
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, ANIM_PLAY_ANIM, [anim, SPIN_REVERSE_ANIM, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+        c,
+        anim,
+        SPIN_REVERSE_ANIM,
+        0,
+        c.f[12],
+    )?;
     Ok(1)
 }
 

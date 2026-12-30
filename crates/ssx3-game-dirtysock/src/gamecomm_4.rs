@@ -19,9 +19,6 @@
 //! (apart from the lent packet records and popup text), event back-edge delivery, stale argument lanes of
 //! callees that ignore them, and the `v0` leftovers of void functions. Kernel services: none.
 
-const BUDDYMAN_CREATE: u32 = 0x0026_0f80;
-const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
-const C_GAME_COMM_SEND_PACKET: u32 = 0x0025_7e98;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -156,7 +153,7 @@ pub fn c_game_comm_on_race_start(c: &mut Cpu, this: u32) -> R<()> {
     let state = rd32(c, this.wrapping_add(C_STATE));
     if (state as i32 as i64) < 15 {
         if rd32(c, gp_off(c, GP_BUDDY_MAN)) == 0 {
-            gcall(c, BUDDYMAN_CREATE, [this])?;
+            crate::tagsunk_2::call_buddy_man_create(c)?;
         }
         let buddy = rd32(c, gp_off(c, GP_BUDDY_MAN));
         crate::tagsunk_3::call_buddy_man_is_connected(c, buddy)?;
@@ -179,7 +176,7 @@ pub fn c_game_comm_on_race_start(c: &mut Cpu, this: u32) -> R<()> {
         if buddy != 0 {
             let lobby = rd32(c, gp_below(c, GP_LOBBY_MAN));
             let sz1 = rd32(c, lobby.wrapping_add(LOBBY_PRESENCE_FIELD));
-            gcall(c, BUDDY_MAN_SET_PRESENCE, [buddy, 1, 9, sz1, 0, 0])?;
+            crate::tagsunk_23::call_buddy_man_set_presence(c, buddy, 1, 9, sz1, 0, 0)?;
         }
         let app = rd32(c, gp_below(c, GP_APP));
         let hz = rd32(c, app.wrapping_add(APP_TIMER_HZ));
@@ -232,7 +229,7 @@ pub fn c_game_comm_on_race_end(c: &mut Cpu, this: u32) -> R<()> {
 /// the profile, fetch interface 3 and invoke its vtable slot at +0x10 with the adjusted `this`.
 pub fn c_game_comm_quit_race(c: &mut Cpu, this: u32) -> R<()> {
     if rd32(c, gp_off(c, GP_BUDDY_MAN)) == 0 {
-        gcall(c, BUDDYMAN_CREATE, [this])?;
+        crate::tagsunk_2::call_buddy_man_create(c)?;
     }
     let buddy = rd32(c, gp_off(c, GP_BUDDY_MAN));
     crate::tagsunk_3::call_buddy_man_is_connected(c, buddy)?;
@@ -253,7 +250,7 @@ pub fn c_game_comm_quit_race(c: &mut Cpu, this: u32) -> R<()> {
     }
     let buddy = rd32(c, gp_off(c, GP_BUDDY_MAN));
     if buddy != 0 {
-        gcall(c, BUDDY_MAN_SET_PRESENCE, [buddy, 1, 0, 0, 0, 0])?;
+        crate::tagsunk_23::call_buddy_man_set_presence(c, buddy, 1, 0, 0, 0, 0)?;
     }
     call_c_game_comm_send_quit(c, this)?;
     call_c_game_comm_on_race_end(c, this)?;
@@ -314,11 +311,7 @@ pub fn c_game_comm_send_resync(c: &mut Cpu, this: u32) -> R<()> {
 pub fn c_game_comm_send_string(c: &mut Cpu, this: u32, text: u32) -> R<()> {
     if rd32(c, this.wrapping_add(C_ERROR)) == 0 && rd32(c, this) != 0 {
         let len = ssx3_game_lib::memory::call_strlen_a(c, text)?;
-        gcall(
-            c,
-            C_GAME_COMM_SEND_PACKET,
-            [this, 1, text, len.wrapping_add(1)],
-        )?;
+        crate::gamecomm_3::call_c_game_comm_send_packet(c, this, 1, text, len.wrapping_add(1))?;
     }
     Ok(())
 }

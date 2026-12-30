@@ -43,7 +43,6 @@ const ATTACHED_EMITTER_FX_INIT: u32 = 0x002f_18d8;
 const ATTACHED_EMITTER_FX_RESET: u32 = 0x002f_1a00;
 const ATTACHED_EMITTER_FX_FIND_BONES: u32 = 0x002f_22c8;
 const NOISE_FRACTAL1D: u32 = 0x002d_1928;
-const DYNAMIC_EMITTER_SPAWN: u32 = 0x0037_10d0;
 const OPERATOR_DELETE: u32 = 0x0031_7e98;
 const RIDER_MODEL_FIND_BONE: u32 = 0x0031_0c48;
 
@@ -493,8 +492,9 @@ fn attached_emitter_fx_update_one(
         // Real boundary: the spawn reads the position through `a1`.
         lend(c, 0x10, |c, base| -> R<()> {
             c.bus.write128(base, pos.to_bits());
-            c.f[12] = c.bus.read32(gp.wrapping_sub(GP_IDLE_STEP));
-            let _ = gcall(c, DYNAMIC_EMITTER_SPAWN, [em, base])?;
+            let step = c.bus.read32(gp.wrapping_sub(GP_IDLE_STEP));
+            let _ =
+                ssx3_game_render::particle::call_dynamic_emitter_spawn(c, em, base, 0, 0, step)?;
             Ok(())
         })
     } else {
@@ -524,8 +524,15 @@ fn attached_emitter_fx_update_one(
         lend(c, 0x20, |c, base| -> R<()> {
             c.bus.write128(base, pos.to_bits());
             c.bus.write128(base + 0x10, emit_vel.to_bits());
-            c.f[12] = c.bus.read32(gp.wrapping_sub(GP_UPDATE_STEP));
-            let _ = gcall(c, DYNAMIC_EMITTER_SPAWN, [em, base, base + 0x10, 1])?;
+            let step = c.bus.read32(gp.wrapping_sub(GP_UPDATE_STEP));
+            let _ = ssx3_game_render::particle::call_dynamic_emitter_spawn(
+                c,
+                em,
+                base,
+                base + 0x10,
+                1,
+                step,
+            )?;
             Ok(())
         })
     }

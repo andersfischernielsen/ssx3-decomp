@@ -38,8 +38,6 @@ const NO_ARGS: [u32; 0] = [];
 
 /// `Math_Atan(f12)` (the result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `Rider_ResetBoostMeter(rider, mode)`.
-const RESET_BOOST_METER: u32 = 0x0012_0d58;
 /// `Rider_dtor(rider, flags)`.
 #[cfg(test)]
 const RIDER_DTOR: u32 = 0x0011_b978;
@@ -87,7 +85,7 @@ pub fn rider_get_heading(c: &mut Cpu, rider: u32) -> R<FpuF32> {
 /// resets the boost meter (the mode stays in `a1`).
 pub fn rider_set_boost_mode(c: &mut Cpu, rider: u32, mode: u32) -> R<()> {
     with_rider(c, rider, |r| r.boost_mode = mode as i32);
-    gcall(c, RESET_BOOST_METER, [rider, mode])?;
+    crate::rider_accessors::call_reset_boost_meter(c, rider)?;
     Ok(())
 }
 

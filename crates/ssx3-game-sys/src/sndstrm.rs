@@ -2585,6 +2585,7 @@ const LIST_PUSH_FRONT: u32 = 0x003c_6288;
 const SND_SET_PAN: u32 = 0x003b_8c00;
 #[cfg(test)]
 const SND_SET_PITCH: u32 = 0x003b_8790;
+#[cfg(test)]
 const SND_AUTO_VOL: u32 = 0x003b_8530;
 #[cfg(test)]
 const SND_SET_LOWPASS: u32 = 0x003b_8978;
@@ -2596,14 +2597,17 @@ const STREAM_OPEN: u32 = 0x003b_7450;
 const SND_STOP: u32 = 0x003b_89e0;
 #[cfg(test)]
 const RUN_CALLBACKS: u32 = 0x003c_7080;
+#[cfg(test)]
 const STOP_SLOT_UNSUPPORTED: u32 = 0x003c_6ce0;
 #[cfg(test)]
 const SND_MEM_FREE: u32 = 0x003b_5e98;
+#[cfg(test)]
 const START_CHANNEL: u32 = 0x003c_6760;
 #[cfg(test)]
 const APPLY_PARAMS: u32 = 0x003b_8cc8;
 #[cfg(test)]
 const HANDLE_TO_CHANNEL: u32 = 0x003b_a6e8;
+#[cfg(test)]
 const GET_GROUP_VOICE_RANGE: u32 = 0x003c_0c18;
 const ALLOC_VOICES: u32 = 0x003b_a0b0;
 #[cfg(test)]
@@ -2640,6 +2644,7 @@ const CLOSE: u32 = 0x003b_7838;
 const CALC_MEM_SIZE: u32 = 0x003b_7ac8;
 #[cfg(test)]
 const CALC_SLOT_MEM_SIZE: u32 = 0x003c_65f0;
+#[cfg(test)]
 const STREAM_CALC_MEM_SIZE: u32 = 0x003e_06b0;
 
 /// A call with the registers `t0..t3` (the fifth to eighth argument) set too.
@@ -2725,7 +2730,7 @@ pub fn stop_slot(c: &mut Cpu, slot: u32) -> Result<u32, Unwound> {
     let voice = rw(c, q.wrapping_add(PQ_SHANDLE));
     crate::snd_handles::call_stop(c, voice)?;
     call_adapt_run_callbacks(c)?;
-    gcall(c, STOP_SLOT_UNSUPPORTED, [slot, 0, 0x7fff_ffff])?;
+    call_adapt_stop_slot_unsupported(c)?;
     let channels = rb(c, q.wrapping_add(PQ_CHANNELS));
     ww(c, q.wrapping_add(PQ_SHANDLE), u32::MAX);
     if channels != 0 {
@@ -2750,15 +2755,12 @@ pub fn stop_slot(c: &mut Cpu, slot: u32) -> Result<u32, Unwound> {
 /// once), and mark the stream playing (`state` 1). Returns 1 (what the old body left in `v0`).
 pub fn start_playback(c: &mut Cpu, stream: u32) -> Result<u32, Unwound> {
     let packet = rw(c, stream.wrapping_add(ST_PACKET));
-    let handle = gcall(
+    let handle = call_adapt_start_channel(
         c,
-        START_CHANNEL,
-        [
-            packet,
-            stream.wrapping_add(ST_CURSF),
-            stream.wrapping_add(ST_CURSA),
-            stream.wrapping_add(ST_PO),
-        ],
+        packet,
+        stream.wrapping_add(ST_CURSF),
+        stream.wrapping_add(ST_CURSA),
+        stream.wrapping_add(ST_PO),
     )?;
     ww(c, stream.wrapping_add(ST_VOICE), handle);
     if rw(c, stream.wrapping_add(ST_FILTER_FN)) != 0 {
@@ -2802,11 +2804,7 @@ pub fn fade_volume(c: &mut Cpu, id: u32, fade_time: u32, volume: u32) -> Result<
     }
     wb(c, stream.wrapping_add(ST_VOLUME), volume as u8);
     let voice = rw(c, stream.wrapping_add(ST_VOICE));
-    gcall(
-        c,
-        SND_AUTO_VOL,
-        [voice, (fade_time as i32 / 10) as u32, volume],
-    )?;
+    crate::snd::call_fade_volume(c, voice, (fade_time as i32 / 10) as u32, volume)?;
     Ok(0)
 }
 
@@ -2931,11 +2929,7 @@ pub fn calc_mem_size(c: &mut Cpu, max_requests: u32, max_chunks: u32) -> Result<
 /// (`StreamFile_CalcMemSize(maxRequests + 2, 1, 1)`).
 pub fn calc_mem_size_ex(c: &mut Cpu, max_requests: u32, max_chunks: u32) -> Result<u32, Unwound> {
     let streams = call_adapt_calc_mem_size(c, max_requests, max_chunks)?;
-    let files = gcall(
-        c,
-        STREAM_CALC_MEM_SIZE,
-        [max_requests.wrapping_add(2), 1, 1],
-    )?;
+    let files = crate::ealib::call_adapt_calc_mem_size(c, max_requests.wrapping_add(2), 1, 1)?;
     Ok(streams.wrapping_add(files))
 }
 
@@ -3100,10 +3094,11 @@ pub fn start_channel(
             if mode == 0 {
                 break;
             }
-            gcall(
+            crate::snd::call_get_group_voice_range(
                 c,
-                GET_GROUP_VOICE_RANGE,
-                [mode, sp.wrapping_add(0xd0), sp.wrapping_add(0xd4)],
+                mode,
+                sp.wrapping_add(0xd0),
+                sp.wrapping_add(0xd4),
             )?;
             let lowest = rw(c, sp.wrapping_add(0xd0));
             let highest = rw(c, sp.wrapping_add(0xd4));
@@ -3254,7 +3249,9 @@ const STREAM_CANCEL_ALL: u32 = 0x003e_1110;
 const CALC_RING_SIZE: u32 = 0x003c_65e0;
 #[cfg(test)]
 const SLOT_MEM_STUB: u32 = 0x003c_e198;
+#[cfg(test)]
 const ALLOC_SLOT_STUB: u32 = 0x003c_e1a0;
+#[cfg(test)]
 const FREE_SLOT_STUB: u32 = 0x003c_e1a8;
 const ALLOC_SLOT: u32 = 0x003c_6620;
 #[cfg(test)]
@@ -3351,7 +3348,7 @@ pub fn alloc_slot(
         gcall(c, SND_UNLOCK, [])?;
         return Ok(ERR_NO_SLOT);
     }
-    let made = gcall(c, ALLOC_SLOT_STUB, [slot, rec])?;
+    let made = call_adapt_platform_stub_3ce1a0(c)?;
     if (made as i32) < 0 {
         gcall(c, SND_UNLOCK, [])?;
         return Ok(ERR_PLATFORM);
@@ -3377,7 +3374,7 @@ pub fn alloc_slot(
 /// `int SNDSTRM_FreeSlot(int slot)` (0x3c6da0): destroy the platform packet of the slot
 /// (`SNDPLATFORM_packetplaydestroy`) and clear its entry in the instance table. Returns 0.
 pub fn free_slot(c: &mut Cpu, slot: u32) -> Result<u32, Unwound> {
-    gcall(c, FREE_SLOT_STUB, [slot])?;
+    call_adapt_platform_stub_3ce1a8(c)?;
     ww(c, PPS_INSTANCES.wrapping_add(slot << 2), 0);
     Ok(0)
 }

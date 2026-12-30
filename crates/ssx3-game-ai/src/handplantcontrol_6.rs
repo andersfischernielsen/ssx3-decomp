@@ -26,16 +26,6 @@
 //! leftovers, FPU scratch leftovers and the stale argument registers the callees do not read
 //! (`a2`, `a3` of the entry are taken as zero). Kernel services: none.
 
-/// `AI_GetFrameCounter()`.
-const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `BELibrary_GetInstance()` / `BELibrary_GetInterface(be, index)`.
-const BE_INSTANCE: u32 = 0x0014_dc80;
-const BE_INTERFACE: u32 = 0x0014_dd58;
-/// `BECharInt_GetAttrib0Factor` / `Attrib1Factor` / `Attrib3Factor(iface, id, slot)` (a float in
-/// `f0`).
-const ATTRIB0_FACTOR: u32 = 0x0014_94c0;
-const ATTRIB1_FACTOR: u32 = 0x0014_93d8;
-const ATTRIB3_FACTOR: u32 = 0x0014_8d80;
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -169,7 +159,7 @@ pub fn rider_ground_state_exit(c: &mut Cpu, this: u32) -> R<()> {
         }
     });
     let stamp = read_ground_motion(c, this, |g| g.ai_tick_on_lose_focus) as u32;
-    let now = gcall(c, AI_GET_FRAME_COUNTER, [u32::MAX])?;
+    let now = crate::rider_roster::call_frame_counter(c)?;
     let v = if stamp == u32::MAX {
         now.wrapping_sub(tick::ticks_from_frames60(c, 500))
     } else {
@@ -371,10 +361,10 @@ pub fn rider_ground_state_compute_boost_accel(
 
     let mut boost = c.peek_at(&[p + P_BOOST], |c| rdf(c, p + P_BOOST));
     if zero.lt(f20) {
-        let be = gcall(c, BE_INSTANCE, [this, p])?;
-        let iface = gcall(c, BE_INTERFACE, [be, 3])?;
+        let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
         let (id, slot) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
-        gcall(c, ATTRIB1_FACTOR, [iface, id, slot])?;
+        ssx3_game_be::rider_attributes::call_attrib1_factor(c, id, slot)?;
         let anim = read_rider(c, rider, |x| x.rider_anim);
         // `a2` still holds the slot word; the answer is compared as a 64-bit value.
         c.g[A0][0] = sx(anim);
@@ -452,24 +442,24 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
     let spd = rider_f(c, rider, |x| x.slewed[3].cur).abs();
 
     // Attribute 0 (unused answer).
-    let be = gcall(c, BE_INSTANCE, [this, cfg])?;
-    let iface = gcall(c, BE_INTERFACE, [be, 3])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let (id, slot) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
-    gcall(c, ATTRIB0_FACTOR, [iface, id, slot])?;
+    ssx3_game_be::rider_attributes::call_attrib0_factor(c, id, slot)?;
 
     // Attribute 1: k1.
-    let be = gcall(c, BE_INSTANCE, [iface, id, slot])?;
-    let iface2 = gcall(c, BE_INTERFACE, [be, 3, slot])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface2 = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let (id2, slot2) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
-    gcall(c, ATTRIB1_FACTOR, [iface2, id2, slot2])?;
+    ssx3_game_be::rider_attributes::call_attrib1_factor(c, id2, slot2)?;
     let f0 = FpuF32(c.f[0]);
     let k1 = one.div(f0 * lit(c, LIT_DRAG_K1) + one);
 
     // Attribute 3: k2.
-    let be = gcall(c, BE_INSTANCE, [iface2, id2, slot2])?;
-    let iface3 = gcall(c, BE_INTERFACE, [be, 3, slot2])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface3 = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let (id3, slot3) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
-    gcall(c, ATTRIB3_FACTOR, [iface3, id3, slot3])?;
+    ssx3_game_be::rider_attributes::call_attrib3_factor_148d80(c, id3, slot3)?;
     let f0 = FpuF32(c.f[0]);
     let k2 = f0 * lit(c, LIT_DRAG_K2) + one;
 

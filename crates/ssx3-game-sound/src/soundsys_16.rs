@@ -23,14 +23,8 @@
 //! do not read them (`a1` of `SndPlayParams_SetRadiusVanish` and `Audio_PlayPushedSound`,
 //! `a2`/`a3` of `GetSurfaceBank`/`GetChannelGainPtr`/etc.).
 
-const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-const AUDIO_SYSTEM_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const AUDIO_SYSTEM_GET_SURFACE_BANK: u32 = 0x0029_17b8;
-const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
 use crate::abi::arg;
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::guest::Addr;
 use crate::soundsys_10::{bm, bm_mut, set_callback, set_position, table_set};
 use ssx3_ee_rt::Cpu;
@@ -126,7 +120,7 @@ pub fn ssx_audio_system_start_board_surface_loop(
 /// with `memset`, fill its parameter arrays, record the bank and sample, then zero the
 /// root-monitor volume word, clamp it into the entry's first byte and store that byte.
 fn push_entry(c: &mut Cpu, sys: u32, surface: u32, sample: u32) -> R<()> {
-    let bank = gcall(c, AUDIO_SYSTEM_GET_SURFACE_BANK, [sys, surface])?;
+    let bank = crate::soundsys::call_ssx_audio_system_get_surface_bank(c, surface)?;
     let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let sample_index = surface.wrapping_shl(3).wrapping_add(sample);
     let queue = monitor.wrapping_add(PUSH_QUEUE);
@@ -228,12 +222,12 @@ fn push_entry(c: &mut Cpu, sys: u32, surface: u32, sample: u32) -> R<()> {
 /// The local human rider's loop: audio prelude, push entry, then gain/source/key/object,
 /// listener index, radius/vanish, optional replay flag and view, and the play call.
 fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
-    let iface = gcall(c, BELIBRARY_GET_INSTANCE, [sys])?;
-    gcall(c, BELIBRARY_GET_INTERFACE, [iface, 0])?;
+    let _iface = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let mode = c.lb(AUDIO_MODE);
     let mut replay_flag: u32 = 0;
     if mode == 2 {
-        let playing = gcall(c, AUDIO_SYSTEM_IS_REPLAY_PLAYING, [sys])?;
+        let playing = crate::audio_update::call_is_replay_playing(c)?;
         replay_flag = (playing == 0) as u32;
     }
     push_entry(c, sys, surface, 4)?;
@@ -294,7 +288,7 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     let root_radius = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let mon_radius = vbase(c, root_radius);
     let queue_radius = mon_radius.wrapping_add(PUSH_QUEUE);
-    gcall(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, [queue_radius])?;
+    crate::ps2soundman::call_snd_play_params_set_radius_vanish(c, queue_radius, c.f[12], c.f[13])?;
 
     if replay_flag != 0 {
         // table 0x258[count] = 1 and table 0x25c[count] = rider->view.
@@ -361,7 +355,7 @@ fn start_remote_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     let root_radius = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let mon_radius = vbase(c, root_radius);
     let queue_radius = mon_radius.wrapping_add(PUSH_QUEUE);
-    gcall(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, [queue_radius])?;
+    crate::ps2soundman::call_snd_play_params_set_radius_vanish(c, queue_radius, c.f[12], c.f[13])?;
     crate::soundsys_15::call_audio_play_pushed_sound(c, sys)?;
     Ok(())
 }

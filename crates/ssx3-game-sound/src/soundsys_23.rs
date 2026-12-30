@@ -28,16 +28,8 @@
 //! leftovers of void functions, and stale argument registers left for callees that do not read
 //! them. Kernel services: none (all calls are guest calls).
 
-const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const SSX_AUDIO_STOP_WIPEOUT_LOOP: u32 = 0x0029_6e20;
-const SSX_AUDIO_STOP_WIPEOUT_LOOP2: u32 = 0x0029_7438;
-const SSX_AUDIO_FIND_RIDER: u32 = 0x0028_5d98;
-const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const SSX_AUDIO_TRACK_SOUND: u32 = 0x0029_5628;
-const MUSIC_PLAYER_FADE_OUT: u32 = 0x002b_3d48;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::guest::Addr;
 use crate::soundsys_20::{mgr_word, opts_word, set_mgr_word};
 use ssx3_ee_rt::Cpu;
@@ -246,10 +238,11 @@ pub fn ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, self_: u32, ride
 
             let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
             let root = vbase(c, holder);
-            let _ = gcall(
+            let _ = crate::ps2soundman::call_snd_play_params_set_radius_vanish(
                 c,
-                SND_PLAY_PARAMS_SET_RADIUS_VANISH,
-                [root.wrapping_add(MGR_SUB)],
+                root.wrapping_add(MGR_SUB),
+                c.f[12],
+                c.f[13],
             )?;
 
             let holder_l = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
@@ -278,10 +271,14 @@ pub fn ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, self_: u32, ride
             let holder_t = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
             let root_t = vbase(c, holder_t);
             let duration = mgr_word(c, root_t, MGR_DURATION);
-            let _ = gcall(
+            let _ = crate::soundsys_10::call_ssx_audio_system_track_sound(
                 c,
-                SSX_AUDIO_TRACK_SOUND,
-                [self_, 6, handle, duration.wrapping_add(0x32), 0, 0],
+                self_,
+                6,
+                handle,
+                duration.wrapping_add(0x32),
+                0,
+                0,
             )?;
         }
     }
@@ -299,7 +296,7 @@ pub fn ssx_audio_system_on_rider_reset(c: &mut Cpu, self_: u32, rider: u64) -> R
     let rider_low = rider as u32;
     let (human, local) = read_rider(c, rider_low, |x| (x.is_human, x.is_local));
     if human != 0 && local != 0 {
-        let _ = gcall(c, SSX_AUDIO_IS_REPLAY_PLAYING, [self_])?;
+        let _ = crate::audio_update::call_is_replay_playing(c)?;
         if c.g[V0][0] == 0 {
             push_voice_entry(c, self_, 0x7b)?;
 
@@ -310,12 +307,12 @@ pub fn ssx_audio_system_on_rider_reset(c: &mut Cpu, self_: u32, rider: u64) -> R
         }
     }
 
-    let _ = gcall(c, SSX_AUDIO_STOP_WIPEOUT_LOOP, [self_, rider_low])?;
-    let _ = gcall(c, SSX_AUDIO_STOP_WIPEOUT_LOOP2, [self_, rider_low])?;
+    let _ = crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop(c, rider_low)?;
+    let _ = crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop_2(c, rider_low)?;
     if (read_audio(c, self_, |a| a.turbo_ref) as i64) > 0 {
         let _ = crate::audio_update::call_stop_boost_sound(c, self_, rider_low)?;
     }
-    let _ = gcall(c, SSX_AUDIO_FIND_RIDER, [self_, 0xffff_ffff])?;
+    let _ = crate::audio_update::call_find_rider(c, 0xffff_ffff)?;
     let found = c.g[V0][0];
     if rider == found {
         let _ =
@@ -432,7 +429,7 @@ pub fn ssx_audio_system_empty_trigger_update() {}
 ///
 /// The compares of `mode` and the song tag keep the whole 64-bit register value.
 pub fn ssx_audio_on_start_light(c: &mut Cpu, self_: u32, mode: u64) -> R<()> {
-    let _ = gcall(c, SSX_AUDIO_IS_REPLAY_PLAYING, [self_])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
@@ -450,8 +447,9 @@ pub fn ssx_audio_on_start_light(c: &mut Cpu, self_: u32, mode: u64) -> R<()> {
         let tag = c.g[V0][0];
         let known = tag == 201 || tag == 1 || tag == 2 || tag == 3;
         if known && read_audio(c, self_, |a| a.race_music_on) != 0 {
-            c.f[12] = FADE_TWO;
-            let _ = gcall(c, MUSIC_PLAYER_FADE_OUT, [music])?;
+            let _ = ssx3_game_fe::menu_audio_control_support::call_fade_out_adapter(
+                c, music, FADE_TWO,
+            )?;
         }
     }
 

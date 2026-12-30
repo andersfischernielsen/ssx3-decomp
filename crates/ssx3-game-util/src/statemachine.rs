@@ -20,8 +20,6 @@
 //! filled for a mode other than the known ones (the old bodies copied stale stack); the typed
 //! ones copy a zeroed buffer.
 
-/// `operator delete(this, flags)`.
-const DELETE: u32 = 0x0031_7e50;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -45,8 +43,6 @@ const TIME_ADD_SECONDS: u32 = 0x002c_7328;
 /// `Date_IsLeapYear(clock, year)`.
 const DATE_IS_LEAP_YEAR: u32 = 0x002c_71c0;
 const DATE_ADD_DAYS: u32 = 0x002c_7260;
-/// `ConsoleClock_Update` (typed in this unit, called by address).
-const CLOCK_UPDATE: u32 = 0x002c_73c0;
 /// The libscf queries: SPDIF, language, date format, time notation, and libcdvd's clock read,
 /// libscf's local-time conversion.
 const SCF_GET_SPDIF: u32 = 0x0040_baa8;
@@ -246,7 +242,7 @@ pub fn clock_update(c: &mut Cpu, this: u32) -> R<()> {
 /// Update the clock, then copy three of its words to the caller's pointers (`a1`, `a2`, `a3` stay
 /// as they were for the update call).
 fn clock_read3(c: &mut Cpu, this: u32, out: [u32; 3], fields: [u32; 3]) -> R<()> {
-    gcall(c, CLOCK_UPDATE, [this, out[0], out[1], out[2]])?;
+    call_clock_update(c, this)?;
     for k in 0..3 {
         let v = rd32(c, this + fields[k]);
         wr32(c, out[k], v);
@@ -393,7 +389,7 @@ pub fn config_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 pub fn config_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     wr32(c, this + CF_VTABLE, CONFIG_VTABLE);
     if flags & 1 != 0 {
-        return gcall(c, DELETE, [this, 1]);
+        return ssx3_game_mem::delete::call_builtin_delete_a(c, this);
     }
     Ok(CONFIG_VTABLE)
 }

@@ -22,9 +22,6 @@
 //! lent path and ninth argument) and stale argument registers for callees that ignore them. Kernel
 //! services: none.
 
-const SONG_INSTANCE_SET_VOLUME_PERCENT: u32 = 0x002b_23e8;
-const SONG_INSTANCE_PATH_CMD_A: u32 = 0x002b_2120;
-const PATH_SET_VOLUME_PERCENT: u32 = 0x003d_5508;
 use crate::abi::{arg, arg64, mult, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -47,9 +44,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const PATH_UPDATE: u32 = 0x003d_5128;
-const SND_PLAY: u32 = 0x003b_6820;
-const SNDSTRM_QUEUE_MEMORY: u32 = 0x003b_7e10;
-const SNDSTRM_QUEUE_FILE: u32 = 0x003b_78d8;
 const SPEECH_BANK_HAS_ID: u32 = 0x002a_fa58;
 const SPEECH_APPLY_EVENT_CONTEXT: u32 = 0x002b_1520;
 const SPEECH_GET_LANGUAGE: u32 = 0x002b_03b8;
@@ -203,11 +197,7 @@ fn music_player(c: &mut Cpu, this: u32) -> (bool, u32) {
 /// `PATH_SetVolumePercent(0x11000002, percent)`.
 pub fn song_instance_set_volume_percent(c: &mut Cpu, this: u32, percent: i8) -> R<()> {
     if rd32(c, this.wrapping_add(SONG_INSTANCE_PLAYING)) != 0 {
-        gcall(
-            c,
-            PATH_SET_VOLUME_PERCENT,
-            [0x1100_0002, percent as i32 as u32],
-        )?;
+        crate::bankmonitor_5::call_path_set_volume_percent(c, 0x1100_0002, percent as i32 as u32)?;
     }
     Ok(())
 }
@@ -218,7 +208,7 @@ pub fn song_instance_set_volume_percent(c: &mut Cpu, this: u32, percent: i8) -> 
 pub fn music_player_path_cmd_a(c: &mut Cpu, this: u32, value: u32) -> R<()> {
     let (active, song) = music_player(c, this);
     if active && song != 0 {
-        gcall(c, SONG_INSTANCE_PATH_CMD_A, [song, value])?;
+        crate::bankmonitor_2::call_song_instance_path_cmd_a(c, value)?;
     }
     Ok(())
 }
@@ -228,11 +218,7 @@ pub fn music_player_path_cmd_a(c: &mut Cpu, this: u32, value: u32) -> R<()> {
 pub fn music_player_set_volume_percent(c: &mut Cpu, this: u32, percent: i8) -> R<()> {
     let (active, song) = music_player(c, this);
     if active && song != 0 {
-        gcall(
-            c,
-            SONG_INSTANCE_SET_VOLUME_PERCENT,
-            [song, percent as i32 as u32],
-        )?;
+        call_song_instance_set_volume_percent(c, song, percent as i32 as u32)?;
     }
     Ok(())
 }
@@ -367,10 +353,11 @@ pub fn path_plat_queue(
             .wrapping_sub(1);
         with_player(c, slot, |p| p.patch = m_patch);
         ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
-        let play_handle = gcall(
+        let play_handle = ssx3_game_sys::snd::call_play(
             c,
-            SND_PLAY,
-            [bank_handle as u32, m_patch, slot.wrapping_add(PL_VOLUME)],
+            bank_handle as u32,
+            m_patch,
+            slot.wrapping_add(PL_VOLUME),
         )?;
         ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
         let now = crate::path_platform::call_path_plat_get_time_ms(c)?;
@@ -417,17 +404,21 @@ pub fn path_plat_queue(
     let (preload, preload_limit) = read_player(c, slot, |p| (p.preload_data, p.preload_size));
     let handle = if preload != 0 && file_offset < sx(preload_limit) {
         let stream_handle = read_player(c, slot, |p| p.handle);
-        gcall(
+        ssx3_game_sys::sndstrm::call_adapt_queue_file_offset(
             c,
-            SNDSTRM_QUEUE_MEMORY,
-            [stream_handle, hold, preload, file_offset as u32],
+            stream_handle,
+            hold,
+            preload,
+            file_offset as u32,
         )?
     } else {
         let stream_handle = read_player(c, slot, |p| p.handle);
-        gcall(
+        ssx3_game_sys::snd_lookup::call_queue(
             c,
-            SNDSTRM_QUEUE_FILE,
-            [stream_handle, hold, file_name, file_offset as u32],
+            stream_handle,
+            hold,
+            file_name,
+            file_offset as u32,
         )?
     };
     if (handle as i32) >= 0 {

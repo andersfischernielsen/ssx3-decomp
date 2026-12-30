@@ -61,12 +61,6 @@ type V4 = [VuF32; 4];
 const RAND_U: u32 = 0x0031_7810;
 /// `BELibrary_GetInstance()` (0x14dc80).
 const GET_BE_INSTANCE: u32 = 0x0014_dc80;
-/// `BELibrary_GetInterface(be, 6)` (0x14dd58): the BAG trick interface.
-const GET_BE_INTERFACE: u32 = 0x0014_dd58;
-/// `BEBAGTInt_GetTrickField0(iface, kind, index)` (0x1500d8): the trick's animation.
-const BE_TRICK_FIELD0: u32 = 0x0015_00d8;
-/// `Rider_AddBoost(rider, kind, float amount /*f12*/)` (0x10e098).
-const ADD_BOOST: u32 = 0x0010_e098;
 /// `int ComputerActorRider_FindJumpMarker(self, dist, o0 /*a2*/, o1 /*a3*/, o2 /*t0*/, o3 /*t1*/,
 /// o4 /*t2*/)` (0x10b980).
 const FIND_JUMP_MARKER: u32 = 0x0010_b980;
@@ -281,11 +275,11 @@ pub fn computer_actor_rider_pick_random_trick(c: &mut Cpu, this: u32, height: Fp
         f.grab_start_time = height.to_f32();
     });
     let kind = gcall(c, RAND_U, NO_ARGS)? % 15;
-    let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
-    let iface = gcall(c, GET_BE_INTERFACE, [be, 6])?;
+    let _be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 6)?;
     let rider = vbase(c, at(this, AI_RIDER));
-    let motion = gvcall(c, at(rider, R_IFACE), 0, SLOT_INDEX, &[])?;
-    let anim = gcall(c, BE_TRICK_FIELD0, [iface, motion, kind])?;
+    let _motion = gvcall(c, at(rider, R_IFACE), 0, SLOT_INDEX, &[])?;
+    let anim = ssx3_game_be::beintbagt::call_bebagtint_get_trick_field0(c, kind)?;
     let rider = vbase(c, at(this, AI_RIDER));
     crate::rider_16::call_rider_get_trick_skill_factor(c, rider)?;
     let skill = FpuF32(c.f[0]);
@@ -323,8 +317,7 @@ pub fn computer_actor_rider_pick_random_trick(c: &mut Cpu, this: u32, height: Fp
 pub fn rider_add_wipeout_recovery_boost(c: &mut Cpu, rider: u32, flag: u32) -> R<()> {
     let metrix = read_rider(c, rider, |r| r.metrix);
     crate::ridermetrix_5::call_get_recovery_boost(c, metrix, flag)?;
-    c.f[12] = c.f[0];
-    gcall(c, ADD_BOOST, [rider, 1])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     Ok(())
 }
 

@@ -14,9 +14,6 @@
 //! constants are read from their gp offsets at the old body's points, so the values are the
 //! game's.
 
-/// `HUD_DrawSprite(this, texture, pos*, size*, scale*, colour*)`.
-const HUD_DRAW_SPRITE: u32 = 0x001f_1190;
-use crate::call::gcall;
 use crate::festatesskip_2::{at, gp_float};
 use crate::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
@@ -162,13 +159,9 @@ fn with_sprite_vectors<T>(
 }
 
 /// `HUD_DrawSprite(this, texture, pos, size, scale, colour)` with lent vectors.
-fn draw_sprite(c: &mut Cpu, this: u64, texture: u64, buffers: [u32; 4]) -> Res<()> {
+fn draw_sprite(c: &mut Cpu, _this: u64, texture: u64, buffers: [u32; 4]) -> Res<()> {
     let [position, size, scale, colour] = buffers;
-    gcall(
-        c,
-        HUD_DRAW_SPRITE,
-        [this as u32, texture as u32, position, size, scale, colour],
-    )?;
+    crate::hud_elements::call_draw_sprite(c, texture as u32, position, size, scale, colour)?;
     Ok(())
 }
 

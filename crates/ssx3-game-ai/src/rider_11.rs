@@ -67,8 +67,6 @@ const GET_RIDER_DANGER: u32 = 0x0010_1a10;
 const IS_ON_GROUND_WRAPPER: u32 = 0x0012_2cd0;
 /// `int Rider_IsSpinningFast(Rider*)`.
 const IS_SPINNING_FAST: u32 = 0x0012_2c98;
-/// `RiderMetrix_ReturnZero(obj)`: told when the danger level changed.
-const RETURN_ZERO: u32 = 0x0011_a0c0;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -649,9 +647,9 @@ pub fn rider_update_danger_state(c: &mut Cpu, r: u32) -> R<()> {
     {
         with_rider(c, r, |x| x.danger_level = 1);
     }
-    let (now, listener) = read_rider(c, r, |x| (x.danger_level, x.metrix));
+    let (now, _listener) = read_rider(c, r, |x| (x.danger_level, x.metrix));
     if before != now {
-        gcall(c, RETURN_ZERO, [listener])?;
+        crate::ridermetrix_5::call_return_zero(c)?;
     }
     Ok(())
 }

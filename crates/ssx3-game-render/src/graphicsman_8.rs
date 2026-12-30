@@ -208,11 +208,7 @@ pub fn ps2_graphics_man_emit_bloom_composite(
     let handle_word = c.lw(handle);
 
     // SprStream_BeginBlock(stream, *handle, -1, 0) -> packet base.
-    let base = gcall(
-        c,
-        SPR_STREAM_BEGIN_BLOCK,
-        [stream32, handle_word as u32, 0xffff_ffff, 0],
-    )?;
+    let base = crate::scratchpad::call_begin(c, stream32, handle_word as u32, 0xffff_ffff)?;
 
     let n_shift = sx(n_u32.wrapping_shl(2));
     let word0 = sx((n_shift as u32).wrapping_add(0xd)) | 0x1000_0000u64;
@@ -348,7 +344,7 @@ pub fn ps2_graphics_man_emit_bloom_composite(
         }
     }
 
-    let end_ret = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream32, cursor, 4])?;
+    let end_ret = crate::scratchpad::call_end_aligned(c, stream32, cursor, 4)?;
     c.sw(handle, end_ret as u64);
     Ok(())
 }

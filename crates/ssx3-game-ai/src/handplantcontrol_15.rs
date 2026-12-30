@@ -47,14 +47,6 @@ type V4 = [VuF32; 4];
 
 /// `Math_SinCos(&sin, &cos)` with the angle in `f12`.
 const SINCOS: u32 = 0x0031_be50;
-/// `Rider_BuildWorldMatrix(rider)`.
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `AirPredictor_Prime(ap, &pos, &vel, time)` (time in `f12`) and `AirPredictor_Update(ap, &pos,
-/// &vel, dt)` (dt in `f12`).
-const AP_START_LAUNCH: u32 = 0x0011_35b8;
-const AP_UPDATE: u32 = 0x0011_3648;
-/// `Rider_UpdateOrientation(rider, &a, &b, x, y)` (`f12`, `f13`).
-const RIDER_UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -430,7 +422,13 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                 });
                 let ap = read_rider(c, rider, |x| x.air_predictor);
                 c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
-                    gcall(c, AP_START_LAUNCH, [ap, hp + HP_LPOS, hp + HP_LVEL])
+                    crate::airpredictor::call_air_predictor_prime(
+                        c,
+                        ap,
+                        hp + HP_LPOS,
+                        hp + HP_LVEL,
+                        c.f[12],
+                    )
                 })?;
                 let mut i = 0u32;
                 loop {
@@ -440,7 +438,13 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                     }
                     c.f[12] = lit(c, LIT_AP_DT_LAUNCH).0;
                     c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
-                        gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL])
+                        crate::airpredictor::call_air_predictor_update(
+                            c,
+                            ap,
+                            hp + HP_LPOS,
+                            hp + HP_LVEL,
+                            c.f[12],
+                        )
                     })?;
                     i += 1;
                 }
@@ -452,7 +456,13 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                 c.f[12] = lit(c, LIT_AP_DT_STEP).0;
                 // The old body leaves the rider in `a3`.
                 c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
-                    gcall(c, AP_UPDATE, [ap, hp + HP_LPOS, hp + HP_LVEL, rider])
+                    crate::airpredictor::call_air_predictor_update(
+                        c,
+                        ap,
+                        hp + HP_LPOS,
+                        hp + HP_LVEL,
+                        c.f[12],
+                    )
                 })?;
             } else {
                 let ap = read_rider(c, rider, |x| x.air_predictor);
@@ -467,17 +477,20 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                     c.f[13] = (s * k).0;
                     // The landing normal and velocity are fields of the typed predictor.
                     c.peek_at(&[ap + AP_VEC20, ap + AP_VEC10], |c| {
-                        gcall(
+                        crate::rider_14::call_rider_update_orientation(
                             c,
-                            RIDER_UPDATE_ORIENTATION,
-                            [rider, ap + AP_VEC20, ap + AP_VEC10, rider],
+                            rider,
+                            ap + AP_VEC20,
+                            ap + AP_VEC10,
+                            c.f[12],
+                            c.f[13],
                         )
                     })?;
                 }
             }
         }
     }
-    gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 

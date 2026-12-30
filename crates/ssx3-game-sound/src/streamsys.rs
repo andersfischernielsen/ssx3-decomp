@@ -38,17 +38,6 @@
 //! the original pointer), and the event delivery inside `StreamArray_UpdateAll`'s loop. Kernel
 //! services: none (the sound library lock calls stay guest calls).
 
-const STREAM_BUFFER_CTOR: u32 = 0x002a_99d8;
-const APP_LOAD_PROGRESS_INIT: u32 = 0x0031_7530;
-const APP_LOAD_PROGRESS_SET_TARGET: u32 = 0x0031_7550;
-const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-const BOLTS_LOAD_GLOBAL_DB: u32 = 0x0014_bd78;
-const BE_BOLT_INT_RESTORE_ALL_EQUIP_FLAGS: u32 = 0x0014_af10;
-const FE_MODULE_LOAD_ANIM_DATA: u32 = 0x001a_2b00;
-const BOLT_FILE_CACHE_INIT: u32 = 0x0019_ce68;
-const FE_MODULE_SET_RIDER_PREVIEW_INDICES: u32 = 0x001a_0498;
-const FE_UI_CUSTOM_CTOR: u32 = 0x001a_0720;
-const IRRADIANCE_LOAD: u32 = 0x0038_acd0;
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest_call;
@@ -71,8 +60,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions called by address. --------------------------------------------------------
 
 const SNDSTRM_GET_REQUEST_STATUS: u32 = 0x003b_7c40;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const EA_FILE_LOAD_BIG_HEADER: u32 = 0x003e_1ec8;
 
 #[cfg(test)]
 const STREAM_BUFFER_GET_STATUS: u32 = 0x002a_a020;
@@ -247,34 +234,34 @@ fn stream_array_slot(c: &mut Cpu, array: u32, index: u32) -> u32 {
 pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
     c.f[12] = 0x4060_0000;
     let progress = rd32(c, gp.wrapping_add(GP_PROGRESS));
-    gcall(
+    ssx3_game_bx::appman::call_app_load_progress_init(
         c,
-        APP_LOAD_PROGRESS_INIT,
-        [progress.wrapping_add(PROGRESS_HANDLE)],
+        progress.wrapping_add(PROGRESS_HANDLE),
+        c.f[12],
     )?;
 
     c.f[12] = 0x41a0_0000;
     let progress = rd32(c, gp.wrapping_add(GP_PROGRESS));
-    gcall(
+    ssx3_game_bx::appman::call_app_load_progress_set_target(
         c,
-        APP_LOAD_PROGRESS_SET_TARGET,
-        [progress.wrapping_add(PROGRESS_HANDLE)],
+        progress.wrapping_add(PROGRESS_HANDLE),
+        c.f[12],
     )?;
 
-    let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let interface = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, 9])?;
-    gcall(c, BOLTS_LOAD_GLOBAL_DB, [interface])?;
-    gcall(c, BE_BOLT_INT_RESTORE_ALL_EQUIP_FLAGS, [interface])?;
+    let _library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 9)?;
+    ssx3_game_be::belibrary_4::call_bolts_load_global_db(c)?;
+    ssx3_game_be::belibrary_4::call_be_bolt_int_restore_all_equip_flags_2(c)?;
     let engine = rd32(c, gp.wrapping_sub(GP_ENGINE_BASE));
     let fec = rd32(c, engine.wrapping_add(ENGINE_F8C));
     ssx3_game_util::locale::call_load_fe_tables(c, fec)?;
 
     c.f[12] = 0x4248_0000;
     let progress = rd32(c, gp.wrapping_add(GP_PROGRESS));
-    gcall(
+    ssx3_game_bx::appman::call_app_load_progress_set_target(
         c,
-        APP_LOAD_PROGRESS_SET_TARGET,
-        [progress.wrapping_add(PROGRESS_HANDLE)],
+        progress.wrapping_add(PROGRESS_HANDLE),
+        c.f[12],
     )?;
     let locale = rd32(c, gp.wrapping_sub(GP_LOCALE_BASE));
     let locale_methods = rd32(c, locale.wrapping_add(LOCALE_METHODS));
@@ -291,21 +278,16 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
 
     c.f[12] = 0x4296_0000;
     let progress = rd32(c, gp.wrapping_add(GP_PROGRESS));
-    gcall(
+    ssx3_game_bx::appman::call_app_load_progress_set_target(
         c,
-        APP_LOAD_PROGRESS_SET_TARGET,
-        [progress.wrapping_add(PROGRESS_HANDLE)],
+        progress.wrapping_add(PROGRESS_HANDLE),
+        c.f[12],
     )?;
-    gcall(c, FE_MODULE_LOAD_ANIM_DATA, [module])?;
-    gcall(
+    ssx3_game_fe::fereal::call_fe_module_load_anim_data_2_a(c)?;
+    ssx3_game_fe::festates_6::call_bolt_cache_init_a(c, module.wrapping_add(FE_BOLT_CACHE))?;
+    ssx3_game_fe::festatesmisc::call_set_rider_preview_indices_a(
         c,
-        BOLT_FILE_CACHE_INIT,
-        [module.wrapping_add(FE_BOLT_CACHE)],
-    )?;
-    gcall(
-        c,
-        FE_MODULE_SET_RIDER_PREVIEW_INDICES,
-        [module.wrapping_add(FE_RIDER_PREVIEW_INDICES)],
+        module.wrapping_add(FE_RIDER_PREVIEW_INDICES),
     )?;
 
     // The two 16-byte render vectors (the old stack scratch is dead: the stores go straight to
@@ -332,10 +314,10 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
 
     c.f[12] = 0x42c6_0000;
     let progress = rd32(c, gp.wrapping_add(GP_PROGRESS));
-    gcall(
+    ssx3_game_bx::appman::call_app_load_progress_set_target(
         c,
-        APP_LOAD_PROGRESS_SET_TARGET,
-        [progress.wrapping_add(PROGRESS_HANDLE)],
+        progress.wrapping_add(PROGRESS_HANDLE),
+        c.f[12],
     )?;
 
     let object =
@@ -352,7 +334,7 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
     let custom =
         ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x14, FEMODULE_ALLOC_TAG_14, 0, 0)?;
     let owner = rd32(c, module.wrapping_add(FE_UI_OBJECT));
-    let custom = gcall(c, FE_UI_CUSTOM_CTOR, [custom, owner])?;
+    let custom = ssx3_game_fe::fereal_custom::call_feui_custom_ctor_a(c, custom, owner)?;
     let owner = rd32(c, module.wrapping_add(FE_UI_OBJECT));
     wr32(c, owner, custom);
 
@@ -369,7 +351,7 @@ pub fn femodule_load(c: &mut Cpu, module: u32, gp: u32) -> R<u32> {
     let owner = rd32(c, module.wrapping_add(FE_UI_OBJECT));
     wr32(c, owner.wrapping_add(8), value);
 
-    gcall(c, IRRADIANCE_LOAD, [FEMODULE_IRRADIANCE_ID, value, engine])?;
+    ssx3_game_render::irradiance::call_irradiance_load(c, FEMODULE_IRRADIANCE_ID)?;
     let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
     crate::audio_config::call_load_front_end_audio(c, audio)
 }
@@ -411,7 +393,7 @@ pub fn stream_buffer_set_file(c: &mut Cpu, buf: u32, name: u32) -> R<()> {
     let path = buf.wrapping_add(SB_NAME);
     ssx3_game_libc::mem::call_strcpy(c, path, name)?;
     let heap = rd32(c, buf.wrapping_add(SB_HEAP));
-    let header = gcall(c, EA_FILE_LOAD_BIG_HEADER, [path, heap])?;
+    let header = ssx3_game_sys::eafile::call_adapt_load_big_header_ex(c, path, heap)?;
     wr32(c, buf.wrapping_add(SB_HEADER), header);
     Ok(())
 }
@@ -497,10 +479,12 @@ pub fn stream_array_create_stream(
     let slot = stream_array_slot(c, array, idx);
     let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x84, 0x0048_3228, heap, 0)?;
     let parent = vbase(c, array.wrapping_add(SA_PARENT));
-    let stream = gcall(
+    let stream = crate::streamsys_2::call_stream_buffer_ctor(
         c,
-        STREAM_BUFFER_CTOR,
-        [object, parent.wrapping_add(0x1d8), heap, extra],
+        object,
+        parent.wrapping_add(0x1d8),
+        heap,
+        extra,
     )?;
     wr32(c, slot, stream);
     Ok(stream)
@@ -748,7 +732,7 @@ pub fn bank_monitor_instance_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// the instance when bit 0 of `flags` is set.
 pub fn bank_monitor_instance_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this, 1])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -895,11 +879,11 @@ pub fn sound_manager_ref_dtor(c: &mut Cpu, this: u32, flags: u64, gp: u32) -> R<
     let receiver = manager.wrapping_add(delta);
     let low_flags = flags as u32;
     gcall(c, method, [receiver, low_flags, manager])?;
-    gcall(c, BUILTIN_DELETE, [manager, low_flags, manager])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, manager)?;
     let delete_self = flags & 1;
     wr32(c, gp.wrapping_add(GP_SOUND_MANAGER_REF), 0);
     if delete_self != 0 {
-        gcall(c, BUILTIN_DELETE, [this, low_flags, manager])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }

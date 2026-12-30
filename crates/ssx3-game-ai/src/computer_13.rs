@@ -53,18 +53,12 @@ type V4 = [VuF32; 4];
 
 /// `gPaths`, the path data object every path query takes.
 const PATHS: u32 = 0x004d_33a0;
-/// `Rider_Place(rider, const Vec4 *pos, const Vec4 *dir, int mode)` (0x11d660); `f12` = 0.
-const RIDER_PLACE: u32 = 0x0011_d660;
 /// `float Path_GetClosestPointFrom(path, const Vec4 *pos, Vec4 *out_a, float *out_b, t0 = state,
 /// t1 = 1)` (0x26a638): `f0` out.
 const CLOSEST_POINT_FROM: u32 = 0x0026_a638;
-/// `Path_GetPointAtDistance(Vec4 *out, path, 0)` with `f12` the distance (0x26ab20).
-const POINT_AT_DISTANCE_F12: u32 = 0x0026_ab20;
 /// `float Path_GetClosestPoint(path, const Vec4 *pos, Vec4 *out, float *distance, t0 = 1)`
 /// (0x26a428): `f0` out.
 const CLOSEST_POINT: u32 = 0x0026_a428;
-/// `Path_FindMarkerBoundary(Vec4 *out, path, const float *distance)` (0x269f18).
-const POINT_AT_DISTANCE: u32 = 0x0026_9f18;
 
 /// The FX objects' per-frame update calls: (offset in the rider base, callee).
 const UPDATE_FX_CALLS: [(u32, u32); 12] = [
@@ -412,8 +406,7 @@ pub fn rider_init_track_paths(c: &mut Cpu, this: u32, place: u64) -> R<()> {
             let step = vscale(rdq(c, dir), angle);
             let placed = vadd(rdq(c, pos), step);
             wrq(c, pos, placed);
-            c.f[12] = 0;
-            gcall(c, RIDER_PLACE, [this, pos, dir, 5])?;
+            crate::rider_23::call_rider_place(c, this, pos, dir, 5, 0)?;
         }
 
         // Reset both cursors, take the path objects from the marker.
@@ -470,7 +463,7 @@ pub fn rider_init_track_paths(c: &mut Cpu, this: u32, place: u64) -> R<()> {
             r.path_param = param.to_f32();
             r.prev_path_param = param.to_f32();
         });
-        gcall(c, POINT_AT_DISTANCE_F12, [pos, ai_path, 0])?;
+        ssx3_game_bx::bxstringctor_3::call_path_get_point_at_distance(c, pos, ai_path, 0, c.f[12])?;
         let aim = floats(rdq(c, pos));
         with_rider(c, this, |r| r.intersect_pos = aim);
         Ok(())
@@ -540,10 +533,11 @@ pub fn rider_snap_to_nearest_ai_path(c: &mut Cpu, this: u32) -> R<()> {
                 if let Some(ahead_at) = candidate {
                     let path = rd32(c, at(fp, 4 * k));
                     wrf(c, at(fp, SNAP_PARAM), ahead_at);
-                    gcall(
+                    ssx3_game_bx::bxstringctor_2::call_path_find_marker_boundary(
                         c,
-                        POINT_AT_DISTANCE,
-                        [at(fp, SNAP_AHEAD), path, at(fp, SNAP_PARAM)],
+                        at(fp, SNAP_AHEAD),
+                        path,
+                        at(fp, SNAP_PARAM),
                     )?;
                     // The rider's position (typed; the old body loaded `self + 0x110` twice).
                     let pos = lanes(read_rider(c, this, |r| r.position));

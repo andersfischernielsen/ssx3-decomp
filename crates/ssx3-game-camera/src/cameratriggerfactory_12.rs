@@ -44,19 +44,14 @@ macro_rules! setf {
 
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info)` (`f12`..`f19` tuning).
 const GATHER_RIDER_STATE: u32 = 0x0016_2568;
-const UPDATE_AIR_TRANSITIONS: u32 = 0x0016_2a20;
 const APPLY_3_3010: u32 = 0x0016_3010;
 const APPLY_3_3270: u32 = 0x0016_3270;
 const APPLY_3_33B0: u32 = 0x0016_33b0;
 const APPLY_3_3450: u32 = 0x0016_3450;
 const APPLY_3_2B90: u32 = 0x0016_2b90;
-const APPLY_3_35F8: u32 = 0x0016_35f8;
-const APPLY_3_4878: u32 = 0x0016_4878;
 const APPLY_3_46A0: u32 = 0x0016_46a0;
 const APPLY_3_41C0: u32 = 0x0016_41c0;
 const APPLY_3_43A8: u32 = 0x0016_43a8;
-/// `ChaseCameraAlgorithm_ApplyFixedDirection(this)` (angle in `f12`).
-const APPLY_3_5540: u32 = 0x0016_5540;
 /// `ChaseCameraAlgorithm_dtor(this, flags)`.
 const CHASE_CAMERA_ALGORITHM_DTOR: u32 = 0x0016_2458;
 /// `DirectionNeChaseCameraAlgorithm_StaticInit(initialize, priority)`.
@@ -177,7 +172,7 @@ pub fn default_4_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
         let saved = lit(c, 0x6044);
         crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
-        gcall(c, UPDATE_AIR_TRANSITIONS, [this, info])?;
+        crate::chase_transitions::call_update_air_transitions(c, this, info)?;
         crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
         crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
         setf!(
@@ -248,9 +243,11 @@ pub fn default_4_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (15, lit(c, 0x5fd8)),
             ],
         );
-        gcall(c, APPLY_3_35F8, [this, info])?;
+        crate::camera::call_chase_camera_algorithm_apply_jump_curves(
+            c, this, info, c.f[12], c.f[13], c.f[14], c.f[15],
+        )?;
         setf!(c, [(12, lit(c, 0x5fcc))]);
-        gcall(c, APPLY_3_4878, [this, info])?;
+        crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
         setf!(c, [(12, lit(c, 0x5fc8)), (13, lit(c, 0x5fc4))]);
         gcall(c, APPLY_3_46A0, [this, info])?;
         setf!(
@@ -297,7 +294,7 @@ pub fn direction_ne_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<(
         );
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
         crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
-        gcall(c, UPDATE_AIR_TRANSITIONS, [this, info])?;
+        crate::chase_transitions::call_update_air_transitions(c, this, info)?;
         crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
         crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
         setf!(
@@ -354,14 +351,15 @@ pub fn direction_ne_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<(
                 (15, lit(c, 0x5f60)),
             ],
         );
-        gcall(c, APPLY_3_35F8, [this, info])?;
+        crate::camera::call_chase_camera_algorithm_apply_jump_curves(
+            c, this, info, c.f[12], c.f[13], c.f[14], c.f[15],
+        )?;
         setf!(c, [(12, lit(c, 0x5f54))]);
-        gcall(c, APPLY_3_4878, [this, info])?;
+        crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
         setf!(c, [(12, zero), (13, lit(c, 0x5f50))]);
         gcall(c, APPLY_3_46A0, [this, info])?;
         let angle = FpuF32(c.lw(this.wrapping_add(ORBIT_ANGLE)) as u32);
-        c.f[12] = angle.0;
-        gcall(c, APPLY_3_5540, [this])?;
+        crate::camera_6::call_chase_camera_apply_fixed_direction(c, this, angle.0)?;
         Ok(())
     })
 }

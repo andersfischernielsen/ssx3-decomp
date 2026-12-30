@@ -56,8 +56,6 @@ const USB_KB_UPDATE: u32 = 0x003f_63f0;
 const USB_KB_GET_MAX_KEYBOARDS: u32 = 0x003f_6348;
 const USB_KB_IS_CONNECTED: u32 = 0x003f_6520;
 const USB_KB_GET_KEYPAD_ENTRY: u32 = 0x003f_65a0;
-const USB_KB_LOOKUP_KEY_CHAR: u32 = 0x003f_65f8;
-const USB_KB_CONVERT_RAW_CODE: u32 = 0x003f_6670;
 
 /// `UsbKb_Init`'s default callbacks (game addresses).
 const USB_KB_DEFAULT_CONNECT_CB: u32 = 0x003f_6358;
@@ -846,16 +844,8 @@ pub fn usb_kb_translate_key(c: &mut Cpu, data: u32, arrangement: u32, index: u32
         .wrapping_add(USB_KB_DATA_KEYS);
     let keycode = c.lhu(at) as u32;
     let pair = (c.g[GP][0] as u32).wrapping_add(USB_KB_KEY_PAIR_GP);
-    gcall(
-        c,
-        USB_KB_LOOKUP_KEY_CHAR,
-        [pair, data, arrangement, keycode],
-    )?;
-    gcall(
-        c,
-        USB_KB_CONVERT_RAW_CODE,
-        [pair, data, arrangement, keycode],
-    )?;
+    call_usb_kb_lookup_key_char(c, pair, data, arrangement, keycode)?;
+    call_usb_kb_convert_raw_code(c, pair, data, arrangement, keycode)?;
     Ok(pair)
 }
 

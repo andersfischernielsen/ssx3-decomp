@@ -52,10 +52,7 @@ const SSX_AUDIO_SYSTEM_FIND_RIDER: u32 = 0x0028_5d98;
 const SSX_AUDIO_SYSTEM_GET_LISTENER_COUNT: u32 = 0x0028_8ce8;
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 const MONITOR_DESTROY_ALL1: u32 = 0x002a_dde0;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 const SSX_AUDIO_SYSTEM_GET_RACE_MAN: u32 = 0x0028_b1d8;
-const SSX_AUDIO_SYSTEM_START_BOARD_SURFACE_LOOP: u32 = 0x0029_1c88;
-const SSX_AUDIO_SYSTEM_START_BOARD_EDGE_LOOP: u32 = 0x0029_2508;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -787,16 +784,8 @@ pub fn ssx_audio_system_start_rider_board_loops(c: &mut Cpu, this: u32, rider: u
         r.last_snow_type = [surface as i32; 2];
     });
     crate::soundsys_21::call_ssx_audio_system_start_board_base_loop(c, this, rider)?;
-    gcall(
-        c,
-        SSX_AUDIO_SYSTEM_START_BOARD_SURFACE_LOOP,
-        [this, rider, surface],
-    )?;
-    gcall(
-        c,
-        SSX_AUDIO_SYSTEM_START_BOARD_EDGE_LOOP,
-        [this, rider, surface],
-    )?;
+    crate::soundsys_16::call_ssx_audio_system_start_board_surface_loop(c, this, rider, surface)?;
+    crate::soundsys_12::call_ssx_audio_system_start_board_edge_loop(c, this, rider, surface)?;
     Ok(())
 }
 
@@ -880,11 +869,12 @@ pub fn ssx_audio_system_stop_board_loops(c: &mut Cpu, this: u32) -> R<()> {
         let sys = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
         let root = vbase(c, sys);
         let handle = read_audio(c, this, |a| a.turbo_handle) as u32;
-        c.f[12] = 0;
-        gcall(
+        crate::bank_lookup::call_bank_monitor_stop_handle(
             c,
-            BANK_MONITOR_STOP_HANDLE,
-            [root.wrapping_add(BANK_MONITOR_OFFSET), handle, 1],
+            root.wrapping_add(BANK_MONITOR_OFFSET),
+            handle,
+            1,
+            0,
         )?;
         with_audio(c, this, |a| a.turbo_ref = 0);
     }
@@ -953,11 +943,12 @@ pub fn ssx_audio_system_stop_object_loop(c: &mut Cpu, this: u32, id: u64, patch:
             if slot_id == id && slot_patch == patch {
                 let sys = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
                 let root = vbase(c, sys);
-                c.f[12] = 0;
-                gcall(
+                crate::bank_lookup::call_bank_monitor_stop_handle(
                     c,
-                    BANK_MONITOR_STOP_HANDLE,
-                    [root.wrapping_add(BANK_MONITOR_OFFSET), handle, 1],
+                    root.wrapping_add(BANK_MONITOR_OFFSET),
+                    handle,
+                    1,
+                    0,
                 )?;
                 with_audio(c, this, |a| a.attached_sounds[slot].used = 0);
             }

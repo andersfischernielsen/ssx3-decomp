@@ -39,8 +39,10 @@
 //! condition bit `LaunchPendingProcess` latched, and `f12` when no speed is applied).
 
 /// `InSeq_StartSequence(player, data)`: the sequence handle.
+#[cfg(test)]
 const IN_SEQ_START_SEQUENCE: u32 = 0x0027_2938;
 /// `InSeq_Play(player, handle, a, b)`.
+#[cfg(test)]
 const IN_SEQ_PLAY: u32 = 0x0027_2ad0;
 /// `InSeq_ResumeAll(player)` (0x272c70).
 #[cfg(test)]
@@ -69,8 +71,10 @@ type R<T> = Result<T, Unwound>;
 #[cfg(test)]
 const IN_SEQ_STOP: u32 = 0x0027_2b58;
 /// `InSeq_GetInstance(player, handle)` (the first function of this file).
+#[cfg(test)]
 const IN_SEQ_GET_INSTANCE: u32 = 0x0027_2cc0;
 /// `InSeq_InstanceSetSpeed(instance, float speed)`.
+#[cfg(test)]
 const IN_SEQ_INSTANCE_SET_SPEED: u32 = 0x0027_4808;
 /// `InSeq_InstancePause(instance)`.
 const IN_SEQ_INSTANCE_PAUSE: u32 = 0x0027_49e8;
@@ -80,8 +84,10 @@ const IN_SEQ_INSTANCE_RESUME: u32 = 0x0027_4a08;
 #[cfg(test)]
 const IN_SEQ_INSTANCE_UPDATE: u32 = 0x0027_4a30;
 /// `InSeq_InstanceSetUserData(instance, slot)`.
+#[cfg(test)]
 const IN_SEQ_INSTANCE_SET_USER_DATA: u32 = 0x0027_4c10;
 /// `ScriptEngine_KillProcess(engine, index)`.
+#[cfg(test)]
 const KILL_PROCESS: u32 = 0x0028_2540;
 /// `ScriptEngine_StopProcessSeq(engine, index)`.
 #[cfg(test)]
@@ -90,10 +96,13 @@ const STOP_PROCESS_SEQ: u32 = 0x0028_2338;
 #[cfg(test)]
 const LAUNCH_PENDING_PROCESS: u32 = 0x0028_2908;
 /// `ScriptEngine_AllocProcess(engine, kind)`: a free slot.
+#[cfg(test)]
 const ALLOC_PROCESS: u32 = 0x0028_2c38;
 /// `ScriptEngine_ClearProcess(engine, slot)`.
+#[cfg(test)]
 const CLEAR_PROCESS: u32 = 0x0028_2c88;
 /// `ScriptEngine_GetProcess(engine, id)`: the slot of process `id`, or 0.
+#[cfg(test)]
 const GET_PROCESS: u32 = 0x0028_2cb0;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -235,7 +244,7 @@ pub fn script_engine_unregister_script(c: &mut Cpu, engine: u32, index: u32) -> 
 /// `arg` stays in `a2` through every call of the old body, so it is passed on to all of them.
 pub fn script_engine_start_script(c: &mut Cpu, engine: u32, key: u32, arg: u32) -> R<u32> {
     let entry = script_entry(c, engine, key);
-    let proc = gcall(c, ALLOC_PROCESS, [engine, 1, arg])?;
+    let proc = call_alloc_process(c, engine, 1)?;
     if rd32(c, entry) != 0 {
         with_request(c, proc, |p| {
             p.data = key as i32;
@@ -243,10 +252,10 @@ pub fn script_engine_start_script(c: &mut Cpu, engine: u32, key: u32, arg: u32) 
         });
         let player = seq_player(c, engine);
         let data = rd32(c, entry);
-        let handle = gcall(c, IN_SEQ_START_SEQUENCE, [player, data, arg])?;
-        let instance = gcall(c, IN_SEQ_GET_INSTANCE, [player, handle, arg])?;
+        let handle = ssx3_game_replay::replaycache::call_start_sequence(c, player, data)?;
+        let instance = call_in_seq_get_instance(c, player, handle)?;
         with_request(c, proc, |p| p.player = instance);
-        gcall(c, IN_SEQ_INSTANCE_SET_USER_DATA, [instance, proc, arg])?;
+        ssx3_game_replay::replaycache_6::call_instance_set_user_data(c, instance, proc)?;
         let uses = rd16(c, entry.wrapping_add(ENTRY_USES));
         wr16(c, entry.wrapping_add(ENTRY_USES), uses.wrapping_add(1));
         with_request(c, proc, |p| p.user_data = arg);
@@ -261,7 +270,7 @@ pub fn script_engine_start_script(c: &mut Cpu, engine: u32, key: u32, arg: u32) 
             with_request(c, proc, |p| p.user_data = arg);
         } else {
             with_request(c, proc, |p| p.state = STATE_DEAD);
-            gcall(c, CLEAR_PROCESS, [engine, proc, arg])?;
+            call_clear_process(c, engine, proc)?;
             return Ok(0xffff_ffff);
         }
     }
@@ -273,7 +282,7 @@ pub fn script_engine_start_script(c: &mut Cpu, engine: u32, key: u32, arg: u32) 
 /// request's state, 0 when there is no such request. A ready request takes `purge` as its
 /// `purge_after_play`.
 pub fn script_engine_run_process(c: &mut Cpu, engine: u32, id: u32, speed: u32, a: u32) -> R<u32> {
-    let proc = gcall(c, GET_PROCESS, [engine, id, speed, a])?;
+    let proc = call_get_process(c, engine, id)?;
     if proc == 0 {
         return Ok(0);
     }
@@ -291,7 +300,7 @@ pub fn script_engine_run_process(c: &mut Cpu, engine: u32, id: u32, speed: u32, 
         let player = seq_player(c, engine);
         let handle = read_player(c, instance, |p| p.id as u32);
         // `a3` is still the caller's.
-        gcall(c, IN_SEQ_PLAY, [player, handle, a, a])?;
+        ssx3_game_replay::replaycache::call_in_seq_play(c, player, handle, a)?;
     }
     Ok(read_request(c, proc, |p| p.state as u32))
 }
@@ -363,7 +372,7 @@ pub fn script_engine_pause_process(c: &mut Cpu, engine: u32, index: u32) -> R<()
     let offset = process_offset(index);
     let slot = engine.wrapping_add(offset);
     let instance = read_request(c, slot, |p| p.player);
-    gcall(c, IN_SEQ_INSTANCE_PAUSE, [instance, offset])?;
+    ssx3_game_replay::replaycache::call_a5_instance_pause(c, instance)?;
     let instance = read_request(c, slot, |p| p.player);
     if read_player(c, instance, |p| p.num_paused) > 0 {
         with_request(c, slot, |p| p.state = STATE_PAUSED);
@@ -379,7 +388,7 @@ pub fn script_engine_resume_process(c: &mut Cpu, engine: u32, index: u32) -> R<(
     let offset = process_offset(index);
     let slot = engine.wrapping_add(offset);
     let instance = read_request(c, slot, |p| p.player);
-    gcall(c, IN_SEQ_INSTANCE_RESUME, [instance, offset])?;
+    ssx3_game_replay::replaycache::call_a5_instance_resume(c, instance)?;
     let (state, instance) = read_request(c, slot, |p| (p.state, p.player));
     if state != STATE_PAUSED {
         return Ok(());
@@ -471,15 +480,14 @@ pub fn script_engine_launch_pending_process(c: &mut Cpu, engine: u32, proc: u32)
     });
     let player = seq_player(c, engine);
     let data = rd32(c, entry);
-    let handle = gcall(c, IN_SEQ_START_SEQUENCE, [player, data, key])?;
-    let instance = gcall(c, IN_SEQ_GET_INSTANCE, [player, handle, key])?;
+    let handle = ssx3_game_replay::replaycache::call_start_sequence(c, player, data)?;
+    let instance = call_in_seq_get_instance(c, player, handle)?;
     with_request(c, proc, |p| p.player = instance);
-    gcall(c, IN_SEQ_INSTANCE_SET_USER_DATA, [instance, proc, key])?;
+    ssx3_game_replay::replaycache_6::call_instance_set_user_data(c, instance, proc)?;
     let (speed, instance) = read_request(c, proc, |p| (p.play_speed_request.to_bits(), p.player));
     if FpuF32(0).lt(FpuF32(speed)) {
         // The speed travels to the setter in `f12`.
-        c.f[12] = speed;
-        gcall(c, IN_SEQ_INSTANCE_SET_SPEED, [instance, proc, key])?;
+        ssx3_game_replay::replaycache_7::call_instance_set_speed(c, instance, speed)?;
         with_request(c, proc, |p| p.play_speed_request = f32::from_bits(0));
     }
     let uses = rd16(c, entry.wrapping_add(ENTRY_USES));
@@ -513,7 +521,7 @@ pub fn script_engine_seq_listener_on_stop(c: &mut Cpu, engine: u32, msg: u32) ->
         (p.purge_after_play, p.request_handle)
     });
     if purge != 0 {
-        gcall(c, KILL_PROCESS, [engine, index as u32, a, b])?;
+        call_kill_process(c, engine, index as u32)?;
     }
     Ok(())
 }
@@ -687,11 +695,13 @@ fn a_seq_listener_on_destroy(c: &mut Cpu) {
 #[cfg(test)]
 const SCRIPT_BINDING_BIND: u32 = 0x0028_2fb8;
 /// `ScriptObj_Unregister(obj)`.
+#[cfg(test)]
 const SCRIPT_OBJ_UNREGISTER: u32 = 0x0028_32d8;
 /// `cTransitionMan_StopTransition(obj, timer, mode, float...)`.
 #[cfg(test)]
 const STOP_TRANSITION: u32 = 0x0028_2db0;
 /// `ScriptEngine_GetInstance()`: the engine singleton (the old bodies leave their `a0`/`a1` set).
+#[cfg(test)]
 const SCRIPT_ENGINE_GET_INSTANCE: u32 = 0x0027_d2e8;
 /// `ScriptEngine_ActivateBinding(engine, binding, state)`.
 #[cfg(test)]
@@ -700,6 +710,7 @@ const ACTIVATE_BINDING: u32 = 0x0027_d400;
 #[cfg(test)]
 const DEACTIVATE_BINDING: u32 = 0x0027_d4a0;
 /// `ScriptEngine_GetInstanceScript(engine, key)`.
+#[cfg(test)]
 const GET_INSTANCE_SCRIPT: u32 = 0x0027_a668;
 /// `InSeq_ChannelSetListener(channel, listener)`.
 #[cfg(test)]
@@ -928,7 +939,7 @@ pub fn script_binding_clear_listener(c: &mut Cpu, this: u32) -> R<()> {
 /// `a0`/`a1`.
 pub fn script_binding_bind(c: &mut Cpu, this: u32, channel: u32) -> R<()> {
     wr32(c, this.wrapping_add(B_CHANNEL), channel);
-    let engine = gcall(c, SCRIPT_ENGINE_GET_INSTANCE, [this, channel])?;
+    let engine = crate::ssxscriptengine_4::call_get_instance(c)?;
     let owner = read_script_player_entity(c, channel, |e| e.owner);
     let state = read_player(c, owner, |p| p.id as u32);
     crate::ssxscriptengine_4::call_activate_binding(c, engine, this, state)?;
@@ -938,7 +949,7 @@ pub fn script_binding_bind(c: &mut Cpu, this: u32, channel: u32) -> R<()> {
 /// `void ScriptBinding_Unbind(ScriptBinding* binding)` (0x283000): deactivate in the engine, no
 /// channel.
 pub fn script_binding_unbind(c: &mut Cpu, this: u32) -> R<()> {
-    let engine = gcall(c, SCRIPT_ENGINE_GET_INSTANCE, [this])?;
+    let engine = crate::ssxscriptengine_4::call_get_instance(c)?;
     crate::ssxscriptengine_4::call_deactivate_binding(c, engine, this)?;
     wr32(c, this.wrapping_add(B_CHANNEL), 0);
     Ok(())
@@ -1004,7 +1015,7 @@ pub fn script_cam_binding_accept_command(c: &mut Cpu, this: u32, cmd: u32, n: u3
     }
     let engine = script_engine(c);
     let key = read_script_player_entity(c, cmd, |e| e.owner);
-    let script = gcall(c, GET_INSTANCE_SCRIPT, [engine, key, 1])?;
+    let script = crate::ssxscriptengine_7::call_get_instance_script(c, engine, key)?;
     let owner = rd32(c, this.wrapping_add(B_CAM_OWNER));
     let script_owner = rd32(c, script.wrapping_add(SCRIPT_OWNER));
     let owner_key = read_cam_mgr(c, owner, |m| m.view_index as u32);
@@ -1028,7 +1039,7 @@ pub fn script_obj_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(O_VTABLE), SCRIPT_OBJ_VTABLE);
     let id = rd32(c, this.wrapping_add(O_ID));
     if id.wrapping_add(1) >= 2 {
-        gcall(c, SCRIPT_OBJ_UNREGISTER, [this, flags])?;
+        ssx3_game_visualfx::boardwakefx::call_script_obj_unregister(c, this)?;
         wr32(c, this.wrapping_add(O_ID), 0xffff_ffff);
     }
     if flags & 1 != 0 {
@@ -1041,7 +1052,7 @@ pub fn script_obj_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `{ i16 delta; i16; u32 fn }`, with `a2` holding `fn`) registers the object; the id it answers
 /// is stored at `+4`.
 pub fn script_obj_register(c: &mut Cpu, this: u32) -> R<()> {
-    let engine = gcall(c, SCRIPT_ENGINE_GET_INSTANCE, [this])?;
+    let engine = crate::ssxscriptengine_4::call_get_instance(c)?;
     let vt = rd32(c, engine.wrapping_add(LISTENER));
     let at = vt.wrapping_add(SLOT_REGISTER_OBJ * 8);
     let delta = c.lh(at) as i16 as i32 as u32;
@@ -1184,6 +1195,7 @@ const IN_SEQ_DTOR: u32 = 0x0027_28d0;
 #[cfg(test)]
 const IN_SEQ_UPDATE_ALL: u32 = 0x0027_28f8;
 /// `InSeq_FreeSequence(player, handle)`.
+#[cfg(test)]
 const IN_SEQ_FREE_SEQUENCE: u32 = 0x0027_29a8;
 /// `InSeq_PauseAll(player)`.
 #[cfg(test)]
@@ -1195,6 +1207,7 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 #[cfg(test)]
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `EA_MemFree(ptr)`.
+#[cfg(test)]
 const MEM_FREE: u32 = 0x0031_7e98;
 /// `ScriptEngine_StopAllProcessSeqs(engine)`.
 #[cfg(test)]
@@ -1206,6 +1219,7 @@ const KILL_ALL_PROCESSES: u32 = 0x0028_23f0;
 #[cfg(test)]
 const REMOVE_ALL_SCRIPT_OBJS: u32 = 0x0027_d050;
 /// `ScriptEngine_ResetProcessTable(engine)`.
+#[cfg(test)]
 const RESET_PROCESS_TABLE: u32 = 0x0028_28b8;
 /// `cTransitionMan_StartTransition(this, timer, mode, spare, f12..f15)`.
 const START_TRANSITION: u32 = 0x0028_2dd0;
@@ -1366,11 +1380,11 @@ pub fn script_engine_kill_process(c: &mut Cpu, engine: u32, id: u32) -> R<u32> {
     gvcall(c, engine, LISTENER, SLOT_PROCESS_KILLED, &[id, user])?;
     let instance = read_request(c, proc, |p| p.player);
     if instance != 0 {
-        gcall(c, IN_SEQ_INSTANCE_SET_USER_DATA, [instance, 0, user])?;
+        ssx3_game_replay::replaycache_6::call_instance_set_user_data(c, instance, 0)?;
         let instance = read_request(c, proc, |p| p.player);
         let player = seq_player(c, engine);
         let handle = read_player(c, instance, |p| p.id as u32);
-        gcall(c, IN_SEQ_FREE_SEQUENCE, [player, handle, user])?;
+        ssx3_game_replay::replaycache::call_free_sequence(c, player, handle)?;
     }
     let index = read_request(c, proc, |p| p.data);
     if index >= 0 {
@@ -1388,7 +1402,7 @@ pub fn script_engine_kill_process(c: &mut Cpu, engine: u32, id: u32) -> R<u32> {
         }
     }
     with_request(c, proc, |p| p.state = STATE_DEAD);
-    gcall(c, CLEAR_PROCESS, [engine, proc, user])?;
+    call_clear_process(c, engine, proc)?;
     Ok(KILL_RESULT)
 }
 
@@ -1527,20 +1541,20 @@ pub fn script_engine_destroy_script_database(c: &mut Cpu, this: u32) -> R<()> {
         e.script_database_size = 0;
         e.in_seq
     });
-    let mut a1 = 0;
+    let mut _a1 = 0;
     if player != 0 {
         ssx3_game_replay::replaycache::call_in_seq_dtor(c, player, SEQ_DTOR_FREE)?;
-        a1 = SEQ_DTOR_FREE;
+        _a1 = SEQ_DTOR_FREE;
     }
     let buffer = with_script_engine(c, this, |e| {
         e.in_seq = 0;
         e.in_seq_heap
     });
     if buffer != 0 {
-        gcall(c, MEM_FREE, [buffer, a1])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, buffer)?;
     }
     with_script_engine(c, this, |e| e.in_seq_heap = 0);
-    gcall(c, RESET_PROCESS_TABLE, [this, a1])?;
+    call_reset_process_table(c, this)?;
     Ok(())
 }
 
@@ -1598,8 +1612,7 @@ pub fn script_engine_set_process_speed(c: &mut Cpu, engine: u32, id: u32, rate: 
         return Ok(1);
     }
     let instance = read_request(c, proc, |p| p.player);
-    c.f[12] = rate.0;
-    gcall(c, IN_SEQ_INSTANCE_SET_SPEED, [instance, id])?;
+    ssx3_game_replay::replaycache_7::call_instance_set_speed(c, instance, rate.0)?;
     Ok(1)
 }
 
@@ -1612,7 +1625,7 @@ pub fn script_engine_set_process_user_data(
     id: u32,
     value: u32,
 ) -> R<u32> {
-    let proc = gcall(c, GET_PROCESS, [engine, id, value])?;
+    let proc = call_get_process(c, engine, id)?;
     Ok(with_request(c, proc, |p| {
         std::mem::replace(&mut p.user_data, value)
     }))

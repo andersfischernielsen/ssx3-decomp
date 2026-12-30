@@ -73,17 +73,10 @@ const BONUS_SIZE: u32 = 0x10;
 
 /// `RiderMetrix_ShowHUDNumber(m, id, int a2, int a3)` with the scale in `f12`.
 const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
-/// `cHUDFX_Show(slot, id, a2, a3)` with the value in `f12`.
-const HUDFX_SHOW: u32 = 0x0011_7048;
-/// `Trick_BuildName(char *buf, sTrickId *id, 0xff)`.
-const BUILD_NAME: u32 = 0x0011_6950;
-/// `RiderMetrix_ShowHUDText(m, id, text, a3)` with the value in `f12`.
-const SHOW_HUD_TEXT: u32 = 0x0011_7ae8;
 /// `WScriptMan_PostTrickEvent(scriptman, sTrickId *id)`.
 const POST_TRICK_EVENT: u32 = 0x0030_9918;
 /// `int RiderMetrix_BuildTrickDesc(m, sTrickId *out, a2, a3, t0, t1)`.
 const BUILD_TRICK_DESC: u32 = 0x0011_a8c8;
-const LOOKUP_BONUS_TRICK: u32 = 0x0011_b1a8;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SSXAudioSystem_...(audio, rider)`.
 const AUDIO_TRICK_BONUS: u32 = 0x0029_b7e0;
@@ -282,8 +275,7 @@ pub fn show_hud_text(c: &mut Cpu, m: u32, id: u32, text: u32, a3: u32, x: FpuF32
     let slot = crate::ridermetrix::call_find_hud_slot(c, m, id)?;
     let bank = read_metrix(c, m, |x| x.hu_dfx);
     let at = bank.wrapping_add((HUD_SLOT_SIZE as i32).wrapping_mul(slot as i32) as u32);
-    c.f[12] = x.0;
-    gcall(c, HUDFX_SHOW, [at, id, text, a3])?;
+    ssx3_game_visualfx::hud_messages::call_show(c, at, id, text, a3, x.0)?;
     Ok(slot as i32)
 }
 
@@ -299,9 +291,8 @@ fn a_show_hud_text(c: &mut Cpu) {
 /// argument), and the trick is posted to the script manager (`gp + 0xce8`).
 pub fn show_trick_name(c: &mut Cpu, m: u32, id: u32, flag: u32) -> R<()> {
     lend(c, 0x100, |c, buf| {
-        gcall(c, BUILD_NAME, [buf, id, 0xff])?;
-        c.f[12] = F_3_0;
-        gcall(c, SHOW_HUD_TEXT, [m, 0, buf, flag])
+        ssx3_game_seg::seg_14b10::call_trick_build_name(c, buf, id)?;
+        call_show_hud_text(c, m, 0, buf, flag, F_3_0)
     })?;
     let man = rd32(c, GP_BASE.wrapping_add(GP_SCRIPT_MAN));
     gcall(c, POST_TRICK_EVENT, [man, id])?;
@@ -432,7 +423,7 @@ pub fn announce_trick(c: &mut Cpu, m: u32, a1: u32, a2: u32, a3: u32, t0: u32) -
         if has == 0 {
             return Ok(());
         }
-        let bonus = gcall(c, LOOKUP_BONUS_TRICK, [m, buf])? as i32;
+        let bonus = call_lookup_bonus_trick(c, buf)? as i32;
         if bonus > 0 {
             let k = lit(c, LIT_ANNOUNCE_FACTOR);
             let add = FpuF32::from_i32(bonus) * k;

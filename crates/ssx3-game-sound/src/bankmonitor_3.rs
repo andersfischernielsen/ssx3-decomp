@@ -54,9 +54,6 @@ type R<T> = Result<T, Unwound>;
 const SONG_INSTANCE_PICK_RANDOM_LOOP: u32 = 0x002b_24c0;
 const SND_BANK_LOAD_2: u32 = 0x0028_bd10;
 const SND_LOCK: u32 = 0x003b_58a0;
-const EA_FILE_LOAD_FILE_INTO_EX: u32 = 0x003e_1b68;
-const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
-const AUDIO_DEBUG_PRINTF: u32 = 0x002b_9100;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -127,8 +124,6 @@ const BM_INSTANCE_SIZE: u32 = 0xc0;
 /// A `BankMonitor` instance's close state (`+0x58`), for the fixtures.
 #[cfg(test)]
 const BMI_CLOSE_LOCKED: u32 = 0x58;
-/// "Out of BankMonitor instances" warning message (`bxLogPrintf` format string).
-const BM_FULL_MESSAGE: u32 = 0x0048_3250;
 const MINUS_ONE_F32: u32 = 0xbf80_0000;
 
 /// `SPCHI_hooks` callback slot at `0x450000 - 0x70 + 8`.
@@ -448,7 +443,7 @@ pub fn music_player_load_song_data(c: &mut Cpu, this: u32, file: u32, mode: u64)
             ssx3_game_fe::feasyncfile_3::call_async_file_load_into_a(c, file, size_field, 0x6400)?;
         with_audio_base(c, this, MUSIC_SYS, |a| a.music_mpf_file_handle = handle);
     } else {
-        gcall(c, EA_FILE_LOAD_FILE_INTO_EX, [file, size_field, 0x6400])?;
+        ssx3_game_sys::eafile::call_adapt_load_file_into_ex(c, file, size_field, 0x6400)?;
     }
     Ok(())
 }
@@ -570,7 +565,7 @@ fn track_uses(c: &mut Cpu, track: u32, argument: u32) -> bool {
 pub fn path_plat_set_volume(c: &mut Cpu, path: u32, volume: u64) -> R<u32> {
     let slot_addr = path.wrapping_shl(2).wrapping_add(PLAT_PLAYERS);
     let player = rd32(c, slot_addr);
-    gcall(c, SSX_AUDIO_SYSTEM_GET_INSTANCE, [slot_addr])?;
+    crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
     let audio = c.g[V0][0] as u32;
     if read_audio(c, audio, |a| a.pathfinder_can_change_volume) == 0 {
         return Ok(0);
@@ -783,7 +778,7 @@ pub fn bank_monitor_add_instance(
     let free_full = c.g[V0][0];
     let mut instance = 0u32;
     if (free_full as i64) < 0 {
-        gcall(c, AUDIO_DEBUG_PRINTF, [BM_FULL_MESSAGE])?;
+        ssx3_game_bx::seg_1ba100::call_audio_debug_printf(c)?;
         if kind == 1 {
             ssx3_game_sys::snd_handles::call_stop(c, id as u32)?;
         } else if kind == 2 {

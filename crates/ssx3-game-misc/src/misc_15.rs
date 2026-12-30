@@ -28,8 +28,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `int HUFF_DecodeStream(int packBuf, int unpackBuf)` (`HUFF_decompress`, 0x2c76c0).
 const HUFF_DECODE_STREAM: u32 = 0x002c_76c0;
-/// `void HUFF_writebits(HuffEncodeContext*, HUFFMemStruct*, unsigned, unsigned)`.
-const HUFF_WRITEBITS: u32 = 0x002c_8600;
 
 // --- Guest data and named offsets (`util/huff.h`). --------------------------------------------
 
@@ -184,11 +182,7 @@ fn a_huff_delta_encode(c: &mut Cpu) {
 /// recursive writes. Flushes whole bytes into `out->ptr[out->len]`.
 pub fn huff_writebits(c: &mut Cpu, s: u32, out: u32, code: u32, len: u32) -> R<()> {
     if len > 16 {
-        gcall(
-            c,
-            HUFF_WRITEBITS,
-            [s, out, code >> 16, len.wrapping_sub(16)],
-        )?;
+        call_huff_writebits(c, s, out, code >> 16, len.wrapping_sub(16))?;
         call_huff_writebits(c, s, out, code, 16)?;
         return Ok(());
     }
@@ -482,11 +476,7 @@ pub fn huff_writenum(c: &mut Cpu, s: u32, out: u32, num: u32) -> R<()> {
         (18, 0x100000)
     };
     call_huff_writebits(c, s, out, 1, bits.wrapping_add(1))?;
-    gcall(
-        c,
-        HUFF_WRITEBITS,
-        [s, out, num.wrapping_sub(base), bits.wrapping_add(2)],
-    )?;
+    call_huff_writebits(c, s, out, num.wrapping_sub(base), bits.wrapping_add(2))?;
     Ok(())
 }
 

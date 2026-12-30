@@ -45,8 +45,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `operator delete(p)`.
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `GameCamera_InitShakePresets()`.
 const INIT_SHAKE_PRESETS: u32 = 0x0015_e2a8;
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info, eight tuning floats in f12..f19)`.
@@ -57,8 +55,6 @@ const MATH_SIN: u32 = 0x0031_bf60;
 /// `cCSICubicSpline_ctor(spline)`, `_Init(spline, 4)`, `_AddPoint(spline)` (`f12` time, `f13`
 /// value), `_Evaluate(spline)` (`f12` in, `f0` out).
 const SPLINE_CTOR: u32 = 0x0031_d5e8;
-const SPLINE_ADD_POINT: u32 = 0x0031_d7e0;
-const SPLINE_EVALUATE: u32 = 0x0031_dee0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -222,8 +218,7 @@ fn rig_quad(c: &mut Cpu, rig: u32, vt_off: u32) -> R<V4> {
 
 /// `cCSICubicSpline_Evaluate(spline, t)`.
 fn spline_eval(c: &mut Cpu, spline: u32, t: FpuF32) -> R<FpuF32> {
-    c.f[12] = t.0;
-    gcall(c, SPLINE_EVALUATE, [spline])?;
+    ssx3_game_bx::cubicspline::call_c_csi_cubic_spline_evaluate(c, spline, t.0)?;
     Ok(FpuF32(c.f[0]))
 }
 
@@ -285,7 +280,7 @@ pub fn mid_left_chase_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) 
 fn deleting_dtor(c: &mut Cpu, this: u32, flags: u32, vtable: u32, field: u32) -> R<()> {
     wr32(c, this + field, vtable);
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this, 1])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -795,6 +790,9 @@ pub fn matrix_chase_camera_update(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- The spline camera. ------------------------------------------------------------------------
 
+/// The spline camera's four control points (guest addresses of `Vec3`s).
+pub type SplinePoints = [u32; 4];
+
 /// `SplineCameraAlgorithm* SplineCameraAlgorithm_ctor(this, p1, p2, p3, p4, duration, lead,
 /// height, fov)` (0x161060): the spline chase camera's constructor. It builds the chase base,
 /// sets the vtable `0x45b968` and the three cubic splines (x, y, z at `+0x390`, `+0x39c`,
@@ -806,7 +804,7 @@ pub fn matrix_chase_camera_update(c: &mut Cpu, this: u32) -> R<()> {
 pub fn spline_camera_ctor(
     c: &mut Cpu,
     this: u32,
-    points: [u32; 4],
+    points: SplinePoints,
     duration: FpuF32,
     lead: FpuF32,
     height: FpuF32,
@@ -834,9 +832,8 @@ pub fn spline_camera_ctor(
     let times = [FpuF32::ZERO, duration * first, duration * second, duration];
     for (axis, spline) in splines.into_iter().enumerate() {
         for (point, time) in points.into_iter().zip(times) {
-            c.f[12] = time.0;
-            c.f[13] = rd32(c, point + 4 * axis as u32);
-            gcall(c, SPLINE_ADD_POINT, [spline])?;
+            let value = rd32(c, point + 4 * axis as u32);
+            ssx3_game_bx::cubicspline::call_c_csi_cubic_spline_add_point(c, spline, time.0, value)?;
         }
     }
     wrf(c, this + SC_END, duration);

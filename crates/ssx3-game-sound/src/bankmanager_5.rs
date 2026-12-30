@@ -26,7 +26,6 @@
 //! other functions, event delivery inside loops, the scratch registers and void `v0` leftovers,
 //! and stale caller-saved argument registers a callee ignores.
 
-const MUSIC_PLAYER_FADE_OUT: u32 = 0x002b_3d48;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
@@ -746,8 +745,11 @@ pub fn ssxaudio_start_next_song(c: &mut Cpu, this: u32, quiet: u64) -> R<u32> {
     }
     let music = this.wrapping_add(AUDIO_MUSIC_PART);
     if read_audio(c, this, |a| a.dj_speech) == 0 {
-        c.f[12] = MUSIC_FADE_2S_BITS;
-        gcall(c, MUSIC_PLAYER_FADE_OUT, [music])?;
+        ssx3_game_fe::menu_audio_control_support::call_fade_out_adapter(
+            c,
+            music,
+            MUSIC_FADE_2S_BITS,
+        )?;
     }
     let vt = rd(c, this.wrapping_add(AUDIO_MUSIC_VPTR));
     let delta = c.lh(vt.wrapping_add(CTRL_MUSIC_SLOT4_DELTA)) as u32;

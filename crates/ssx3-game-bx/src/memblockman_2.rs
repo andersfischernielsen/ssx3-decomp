@@ -15,12 +15,8 @@
 //! reads only `a0`), incidental dead GPR leftovers, and the MAC/status flags the old `vaddax`
 //! set before the status word is restored. Kernel services: none.
 
-/// `void VU0_SetSignedUnitVector(int flags, float* out)` (0x31a268, same unit: called by
-/// address so the call log matches the old bodies').
-const VU0_SET_SIGNED_UNIT_VECTOR: u32 = 0x0031_a268;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use ssx3_ee_rt::cpu::{Cpu, reg::RA};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::ps2f::{Vec4, VuF32, add4, vu0_scratch};
@@ -93,8 +89,8 @@ pub fn vu0_restore_context(c: &mut Cpu, ctx: u32) -> R<()> {
     let [x, y, z, w] = add4([copy.x, copy.y, copy.z, copy.w], [VuF32::ZERO; 4]);
     vu0_scratch::set_acc(c, 0b1111, Vec4 { x, y, z, w });
     load_vfs(c, ctx, 1..=6);
-    let mac = rd32(c, ctx.wrapping_add(CTX_MAC));
-    gcall(c, VU0_SET_SIGNED_UNIT_VECTOR, [mac])?;
+    let _mac = rd32(c, ctx.wrapping_add(CTX_MAC));
+    crate::memblockman::call_vu0_set_signed_unit_vector(c)?;
     load_vfs(c, ctx, 7..=12);
     let status = rd32(c, ctx.wrapping_add(CTX_STATUS));
     load_vfs(c, ctx, 13..=14);

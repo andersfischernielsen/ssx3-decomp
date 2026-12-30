@@ -17,10 +17,8 @@
 //! delivery at the empty-loop back edges (native code charges no cycles, so the 60 Hz boundary
 //! fixtures never make an event due). Kernel services: none.
 
-const SPR_STREAM_SET_MODE: u32 = 0x0038_f300;
 use crate::abi::arg64;
 use crate::call::Unwound;
-use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -386,11 +384,7 @@ fn renderer_construct_statics(c: &mut Cpu) -> R<()> {
     renderer_write_microcode_records(c);
 
     wr32(c, RENDERER_SPR_STREAM, 0);
-    gcall(
-        c,
-        SPR_STREAM_SET_MODE,
-        [RENDERER_SPR_STREAM, RENDERER_SPR_STREAM_MODE],
-    )?;
+    crate::lightman::call_spr_stream_set_mode(c, RENDERER_SPR_STREAM, RENDERER_SPR_STREAM_MODE)?;
     wr32(c, gp.wrapping_add(RENDERER_GP_STREAM_WORD), 0);
     crate::font::call_renderer_build_sine_table(c, RENDERER_SINE_TABLE)?;
 

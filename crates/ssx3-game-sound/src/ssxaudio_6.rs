@@ -17,7 +17,6 @@
 //! `0x100`-byte stack frame at the same offsets as the old body so the stack copied vtables have
 //! the same addresses. Kernel services: none.
 
-const FILESYS_DELBIGSYNC: u32 = 0x003d_edc0;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -287,7 +286,7 @@ pub fn ssx_audio_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         let big = read_audio(c, this, |a| a.language_big_file) as u32;
 
         let history = if big != 0 {
-            gcall(c, FILESYS_DELBIGSYNC, [big, 0x64])?;
+            ssx3_game_sys::eafile::call_adapt_unmount_big(c, big, 0x64)?;
             read_audio(c, this, |a| a.play_history.array)
         } else {
             read_audio(c, this, |a| a.play_history.array)

@@ -23,8 +23,6 @@
 //! spills (`sp+0x200..0x21c`), stale `a2`/`a3`/`t*` for callees that read only `(this, in_chrg)`.
 //! Kernel services: none.
 
-/// `RiderWipeoutState_dtor(void* this, int)`.
-const WIPEOUT_STATE_DTOR: u32 = 0x0013_6ad0;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -221,10 +219,10 @@ pub fn rider_base_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> {
             let member = this.wrapping_add(s.base);
             build_copies(c, member, o, s.k, s.va, s.vb, da, db);
             if i == WIPEOUT_AFTER {
-                gcall(
+                crate::ai_16::call_rider_wipeout_state_dtor(
                     c,
-                    WIPEOUT_STATE_DTOR,
-                    [this.wrapping_add(WIPEOUT_MEMBER), 0],
+                    this.wrapping_add(WIPEOUT_MEMBER),
+                    0,
                 )?;
             }
             if let Some(n) = STAGES.get(i + 1) {

@@ -67,16 +67,8 @@ type V4 = [VuF32; 4];
 const FIND_NEAREST_RAIL: u32 = 0x0033_4680;
 /// `Rider_ProbeRail(rider, &hit.pos, &hit.normal)`: non-zero when the rail is taken.
 const PROBE_RAIL: u32 = 0x0010_86b8;
-/// `BELibrary_GetInterface(instance, 3)`.
-const BE_INTERFACE: u32 = 0x0014_dd58;
-/// `BECharInt_GetAttrib6Factor(interface, character, context)`: the factor in `f0`.
-const ATTRIB6_FACTOR: u32 = 0x0014_9208;
 /// `Math_SinCos(&sin, &cos)` (the angle in `f12`).
 const SIN_COS: u32 = 0x0031_be50;
-/// `Rider_UpdateOrientation(rider, &target_row, &axis)` (the gain in `f12`, the limit in `f13`).
-const UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
-/// `Rider_BuildWorldMatrix(rider)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -381,7 +373,7 @@ fn update_body(c: &mut Cpu, this: u32, lent: u32) -> R<()> {
         contact(c, this, lent, search)?;
     }
     let rider = rider_of(c, this);
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 
@@ -598,12 +590,12 @@ fn attach(c: &mut Cpu, this: u32, lent: u32, search: &Search, base_gain: FpuF32)
         } else if side.abs().lt(fc(2.5)) {
             gain = gain.min(fc(-1.0));
         }
-        let instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-        let interface = gcall(c, BE_INTERFACE, [instance, 3])?;
+        let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
         let rider = rider_of(c, this);
         let (context, character) =
             read_rider(c, rider, |r| (r.stats_index as u32, r.ai_index as u32));
-        gcall(c, ATTRIB6_FACTOR, [interface, character, context])?;
+        ssx3_game_be::rider_attributes::call_attrib6_factor_149208(c, character, context)?;
         let factor = FpuF32(c.f[0]);
         let scaled = factor * lit(c, LIT_ATTRIB_GAIN);
         let denominator = scaled + one;
@@ -743,11 +735,13 @@ fn attach(c: &mut Cpu, this: u32, lent: u32, search: &Search, base_gain: FpuF32)
     let f = alignment * fc(0.5) + fc(0.5);
     let rest = one - f;
     let gain = (f * fc(15.0) + rest) * time_scale;
-    c.f[12] = gain.0;
-    gcall(
+    crate::rider_14::call_rider_update_orientation(
         c,
-        UPDATE_ORIENTATION,
-        [rider, lent + SP_ORIENT_TARGET, lent + SP_AXIS],
+        rider,
+        lent + SP_ORIENT_TARGET,
+        lent + SP_AXIS,
+        gain.0,
+        c.f[13],
     )?;
     Ok(())
 }

@@ -76,7 +76,6 @@ const SCRIPT_BASE_RESET: u32 = 0x0028_3228;
 /// `void Handler_Delete(h, flags)`, `void Overlay_Delete(o, flags)`, `Rider_dtorFree(o, flags)`,
 /// `FocusMan_RemoveFocusBox(man, box)` and `void Fx_Delete(fx, flags)`.
 const HANDLER_DELETE: u32 = 0x0030_d540;
-const OVERLAY_DELETE: u32 = 0x0032_9970;
 
 // --- Guest struct offsets. ----------------------------------------------------------------------
 
@@ -465,7 +464,7 @@ pub fn rider_dtor(c: &mut Cpu, rider: u32, flags: u32) -> R<()> {
     }
     let obj = read_rider(c, rider, |x| x.sphere_tree);
     if obj != 0 {
-        gcall(c, OVERLAY_DELETE, [obj, 3])?;
+        ssx3_game_intersect::riderspheretree::call_rider_sphere_tree_dtor(c, obj, 3, 0, 0)?;
     }
     let (first, second) = read_rider(c, rider, |x| (x.track_path_hint, x.ai_path_hint));
     for p in [first, second] {

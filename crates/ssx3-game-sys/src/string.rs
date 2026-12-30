@@ -15,7 +15,6 @@
 //! register garbage; `Date_IsLeapYear` and `Time_AddSeconds` read their arguments from `a1`..
 //! as the old bodies do (`a0` is unused).
 
-const LOCALECONV_R: u32 = 0x0041_ec08;
 const THROW_TYPE_MATCH_RTTI_2: u32 = 0x0041_5260;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
@@ -33,7 +32,7 @@ const NO_ARGS: [u32; 0] = [];
 
 /// Word holding the per-thread exception-info getter that `__get_dynamic_handler_chain` calls.
 const EH_INFO_GETTER: u32 = 0x0045_3444;
-/// Word holding the global `struct reent *` (`_impure_ptr`).
+/// Word holding the global `struct _reent *` (`_impure_ptr`).
 const IMPURE_PTR: u32 = 0x0045_4944;
 
 /// `__cplus_type_matcher`: class tag at `descriptor + 4` (a `short`) and the value it must have.
@@ -237,8 +236,8 @@ pub fn strtol(c: &mut Cpu, s: u32, end: u32, base: u32) -> R<u32> {
 
 /// `struct lconv *localeconv(void)` (0x41ec48): `_localeconv_r` on the global reent.
 pub fn localeconv(c: &mut Cpu) -> R<u32> {
-    let reent = c.lw(IMPURE_PTR) as u32;
-    gcall(c, LOCALECONV_R, [reent])
+    let _reent = c.lw(IMPURE_PTR) as u32;
+    crate::stdio::call_localeconv_r(c)
 }
 
 /// `size_t strcspn(s, reject)` (0x41ab08): length of the prefix of `s` with no byte of `reject`.

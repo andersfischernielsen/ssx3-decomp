@@ -34,7 +34,6 @@
 //! current rail, the spin queries' `anim ^ 0x12`) are done on 32 bits; the callers pass sign
 //! extended words.
 
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -58,11 +57,9 @@ type R<T> = Result<T, Unwound>;
 /// `TransitionEffect_AllocData(size)`, `TransitionEffect_ctor(effect)` and
 /// `cTransitionMan_Start(effect, 1, a, b, flag)` (`t0`, `t1`, `f12`..`f14` are set too).
 const GET_TRANSITION_MAN: u32 = 0x0023_0698;
-const TRANSITION_ALLOC_DATA: u32 = 0x002e_4ce8;
 const TRANSITION_START: u32 = 0x002e_4370;
 /// `Math_SinCos(angle in f12, &sin, &cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
 /// `SSXAudioSystem_GetInstance()` and `SSXAudioSystem_PlayRailChangeSound(audio, rider)`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_PLAY_RAIL_CHANGE_SOUND: u32 = 0x0029_9b70;
@@ -208,8 +205,7 @@ fn play_if_changed(c: &mut Cpu, rider: u32, cur: u32, anim: u32) -> R<bool> {
         return Ok(false);
     }
     let model = model_of(c, rider);
-    c.f[12] = MINUS_ONE;
-    gcall(c, ANIM_PLAY_ANIM, [model, anim, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, model, anim, 0, MINUS_ONE)?;
     Ok(true)
 }
 
@@ -309,13 +305,13 @@ pub fn rider_reset_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         ssx3_game_visualfx::angerfx_2::call_transition_stop(c, manager)?;
     }
     let white = FpuF32::ONE.0;
-    let from = gcall(c, TRANSITION_ALLOC_DATA, [0x14])?;
+    let from = ssx3_game_visualfx::transition_pool::call_transition_alloc(c)?;
     ssx3_game_visualfx::boardwakefx_4::call_transition_effect_ctor(c, from)?;
     wr32(c, from, TRANSITION_EFFECT_VTABLE);
     for i in 0..4 {
         wr32(c, from + 4 + 4 * i, white);
     }
-    let to = gcall(c, TRANSITION_ALLOC_DATA, [0x14])?;
+    let to = ssx3_game_visualfx::transition_pool::call_transition_alloc(c)?;
     ssx3_game_visualfx::boardwakefx_4::call_transition_effect_ctor(c, to)?;
     wr32(c, to, TRANSITION_EFFECT_VTABLE);
     for i in 0..4 {
@@ -486,8 +482,7 @@ pub fn rider_board_press_sub_cancel(c: &mut Cpu, this: u32) -> R<()> {
     let (phase, metrix) = read_rider(c, rider, |x| (x.press_mode as u32, x.metrix));
     if phase.wrapping_sub(1) < 2 {
         crate::ridermetrix_3::call_finish_board_press(c, metrix)?;
-        c.f[12] = c.f[0];
-        gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+        crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     }
     Ok(())
 }

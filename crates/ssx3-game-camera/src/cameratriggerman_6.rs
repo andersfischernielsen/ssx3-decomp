@@ -16,11 +16,8 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames, callee-saved spills, VU0 register/accumulator leftovers and FCC leftovers.
 //! Kernel services: none.
 
-/// `Math_SinCos(float* sin, float* cos, float angle in f12)`.
-const SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -168,7 +165,7 @@ fn sincos_call(c: &mut Cpu, angle: FpuF32, f13: Option<FpuF32>) -> R<(FpuF32, Fp
     }
     lend(c, 0x10, |c, sin_at| -> R<(FpuF32, FpuF32)> {
         let cos_at = sin_at.wrapping_add(4);
-        gcall(c, SIN_COS, [sin_at, cos_at])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, sin_at, cos_at, c.f[12])?;
         Ok((rdf(c, sin_at), rdf(c, cos_at)))
     })
 }

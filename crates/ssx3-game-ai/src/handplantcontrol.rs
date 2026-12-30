@@ -32,10 +32,10 @@
 
 /// The rider's position and velocity, whose addresses the air predictor takes (`Rider::position`
 /// and `Rider::velocity`: pointers into the rider handed to a register-level callee).
+#[cfg(test)]
 const R_POS: u32 = 0x110;
+#[cfg(test)]
 const R_VEL: u32 = 0x1e0;
-/// `AirPredictor_ClearAirTime(predictor, pos, vel)`.
-const AIR_PREDICTOR: u32 = 0x0011_3998;
 use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -62,8 +62,6 @@ const RAND_NEXT_GAME: u32 = 0x0031_7810;
 /// `BELibrary_GetInstance()` / `BELibrary_GetInterface(be, index)` /
 /// `BECharInt_GetAttrib6Factor(iface, a, b)` (float in `f0`).
 const BE_INSTANCE: u32 = 0x0014_dc80;
-const BE_INTERFACE: u32 = 0x0014_dd58;
-const ATTRIB6_FACTOR: u32 = 0x0014_9120;
 /// `Rider_StartWipeout(rider, anim, 0, contact, info)` (`info` in `t0`).
 const START_WIPEOUT: u32 = 0x0010_eb30;
 /// `Rider_BankTrickBoost(rider, flag, 0, state, hit)` (`hit` in `t0`, the speed in `f12`).
@@ -71,17 +69,10 @@ const BANK_TRICK_BOOST: u32 = 0x0010_e910;
 /// `Rider_ResetGrindOrientation(rider)` / `Rider_TurnAroundIfBackward(rider)`.
 const RESET_GRIND: u32 = 0x0011_5640;
 const TURN_AROUND: u32 = 0x0011_4cc0;
-/// `RiderAirState_PlayLandAnim(state)` / `_PlayLandAnim2(state)` (the speed in `f12`).
-const PLAY_LAND_ANIM: u32 = 0x0013_a8f8;
-const PLAY_LAND_ANIM2: u32 = 0x0013_a968;
-/// `AnimController_PlayAnim(controller, anim, flags)` (the blend in `f12`).
-const PLAY_ANIM: u32 = 0x0031_28e8;
 /// `WScriptMan_PostAirEvent(manager)`.
 const WSCRIPT_POST_AIR_EVENT: u32 = 0x0030_98b0;
 /// `Rider_UpdateBounds(rider, flag)`.
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
-/// `RiderAirState_CollideWalls(state, &push)`: answers whether a wall pushed.
-const COLLIDE_WALLS: u32 = 0x0013_aa48;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -323,7 +314,7 @@ fn board_contact(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32) -> R<bool> {
     // The predictor sees the position and velocity.
     let rider = rider_of(c, this);
     let predictor = read_rider(c, rider, |r| r.air_predictor);
-    gcall(c, AIR_PREDICTOR, [predictor, rider + R_POS, rider + R_VEL])?;
+    crate::airpredictor::call_air_predictor_clear_air_time(c, predictor)?;
 
     // The material of the hit: a resetting material or surface sends the rider back.
     let game = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
@@ -529,11 +520,11 @@ fn pick_air_anim(c: &mut Cpu, this: u32) -> R<u32> {
     // up axis, scaled by the character's attribute.
     let board_up = read_rider(c, rider, |r| lanes(r.ground_forward));
     let up = fp(vdot(up_axis, board_up));
-    let be = gcall(c, BE_INSTANCE, NO_ARGS)?;
-    let interface = gcall(c, BE_INTERFACE, [be, 3])?;
+    let _be = gcall(c, BE_INSTANCE, NO_ARGS)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let rider = rider_of(c, this);
     let (a, b) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
-    gcall(c, ATTRIB6_FACTOR, [interface, a, b])?;
+    ssx3_game_be::rider_attributes::call_attrib6_factor_149120(c, a, b)?;
     let factor = FpuF32(c.f[0]);
     let scale = lit(c, LIT_ATTRIB_SCALE);
     let k = factor * scale + FpuF32::ONE;
@@ -628,7 +619,7 @@ fn land(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32, speed: FpuF32) -> R<()> {
             c.f[12] = vn.0;
             let hard = lit(c, LIT_HARD_LANDING);
             if vn.lt(hard) {
-                gcall(c, PLAY_LAND_ANIM2, [this])?;
+                crate::handplantcontrol_7::call_rider_air_state_play_land_anim2(c, this, c.f[12])?;
             }
         } else {
             let rider = rider_of(c, this);
@@ -639,7 +630,9 @@ fn land(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32, speed: FpuF32) -> R<()> {
                         read_rider(c, rider, |r| (r.press_mode as u32, r.rider_anim));
                     c.f[12] = fc(-1.0).0;
                     let anim = if trick == 1 { 0x1a } else { 0x22 };
-                    gcall(c, PLAY_ANIM, [controller, anim, 0])?;
+                    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+                        c, controller, anim, 0, c.f[12],
+                    )?;
                     let rider = rider_of(c, this);
                     crate::rider_main_state::call_rider_set_sub_state(c, rider, 1)?;
                 }
@@ -651,9 +644,13 @@ fn land(c: &mut Cpu, this: u32, sp: u32, vn: FpuF32, speed: FpuF32) -> R<()> {
                 let turned = gcall(c, TURN_AROUND, [rider])?;
                 c.f[12] = vn.0;
                 if turned != 0 {
-                    gcall(c, PLAY_LAND_ANIM, [this])?;
+                    crate::handplantcontrol_2::call_rider_air_state_play_land_anim(
+                        c, this, c.f[12],
+                    )?;
                 } else {
-                    gcall(c, PLAY_LAND_ANIM2, [this])?;
+                    crate::handplantcontrol_7::call_rider_air_state_play_land_anim2(
+                        c, this, c.f[12],
+                    )?;
                 }
             }
         }
@@ -683,7 +680,7 @@ fn update_walls_and_camera(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let tag = rd32(c, GP_BASE.wrapping_sub(GP_WALL_TAG));
     let walls = read_rider(c, rider, |r| r.sphere_tree);
     with_sphere_tree(c, walls, |x| x.sph_mask = tag);
-    let pushed = gcall(c, COLLIDE_WALLS, [this, push, tag])?;
+    let pushed = crate::handplantcontrol_8::call_rider_air_state_collide_walls(c, this, push)?;
     let rider = rider_of(c, this);
     let walls = read_rider(c, rider, |r| r.sphere_tree);
     with_sphere_tree(c, walls, |x| x.sph_mask = 0xffff_ffff);

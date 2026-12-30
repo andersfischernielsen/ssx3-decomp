@@ -45,6 +45,7 @@ type V4 = [VuF32; 4];
 /// (`RiderScriptObj_GetAnimBankEntry`): the animation id as a word, the source id as a byte.
 const GET_ANIM_INFO: u32 = 0x0028_0520;
 /// `void cRiderAnimBase_getAIAnimFrame(void* buf, void* anim, int id, tAnimID animId, float t)`.
+#[cfg(test)]
 const SAMPLE_ANIM_POSE: u32 = 0x0031_2660;
 /// `void func_0030ECD8(void* xf, void* model, void* buf, int a3)`: the model's root transform of
 /// a sampled pose (position at `+0`, rotation at `+0x10`).
@@ -56,16 +57,19 @@ const CHANGE_ORIENT_OFFSET: u32 = 0x0031_1bf0;
 /// `void cRiderAnimBase_changeHeadingOffset(void* self, float heading)`.
 const CHANGE_HEADING_OFFSET: u32 = 0x0031_1b48;
 /// `void cRiderAnimBase_playFromAnimID(void* anim, int id, tAnimID animId, float t)`.
+#[cfg(test)]
 const PLAY_FROM_ANIM_ID: u32 = 0x0031_29e0;
 /// `cAnimSequence* cRiderAnimBase_getCurrentAnimSequence(void* anim, int sequence)`.
 #[cfg(test)]
 const GET_CONTROLLER: u32 = 0x0031_1b20;
 /// `void cAnimSequence_setSubAnimTime(void* seq, int sub, float t)`.
+#[cfg(test)]
 const SET_TRACK_TIME: u32 = 0x0031_3cf0;
 /// `void cRiderAnimBase_setupAnimation(void* anim, int a1)`.
 #[cfg(test)]
 const SETUP_ANIMATION: u32 = 0x0031_2598;
 /// `void cRiderAnimBase_play(void* anim, int id, int flags, float blend)`.
+#[cfg(test)]
 const ANIM_PLAY: u32 = 0x0031_28e8;
 /// `int tEventFlags_isSet1(void* flags, int event)`.
 #[cfg(test)]
@@ -83,6 +87,7 @@ const MODEL_EVENT_ON: u32 = 0x0030_e9e0;
 #[cfg(test)]
 const MODEL_EVENT_OFF: u32 = 0x0030_ea80;
 /// `void cRider_updateOrientationImplicit(cRider*)` (`Rider_BuildWorldMatrix`).
+#[cfg(test)]
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `float cRider_getStartGateKneeOffset(cRider*)` (the result in `f0`).
 #[cfg(test)]
@@ -93,6 +98,7 @@ const START_POSE_ANGLE: u32 = 0x0011_5b08;
 /// `void cRider::EulerToQuat(tQuaternion* out, float rx, float ry, float rz)`.
 const QUAT_FROM_EULER: u32 = 0x0012_41c0;
 /// `void cRider_updateAnimation(cRider*, float dt)` (`Rider_TickAnimation`).
+#[cfg(test)]
 const TICK_ANIMATION: u32 = 0x0011_eb60;
 /// `void cRider_updateSkeleton(cRider*)`.
 const UPDATE_SKELETON: u32 = 0x0011_eb98;
@@ -292,8 +298,9 @@ fn root_motion(c: &mut Cpu, rider: u32, s4: u32, t: FpuF32) -> R<()> {
     let (pose_p, pose_q) = lend(c, POSE_BLOCK, |c, buf| {
         let pose = buf.wrapping_add(POSE_BUF);
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        c.f[12] = t.0;
-        gcall(c, SAMPLE_ANIM_POSE, [buf, anim, ANIM_BANK, s4])?;
+        ssx3_game_animation::rideranimbase::call_anim_controller_sample_anim_pose(
+            c, buf, anim, ANIM_BANK, s4, t.0,
+        )?;
         let model = read_rider(c, rider, |r| r.anim_model);
         ssx3_game_animation::animmodel::call_sample_part_transform(c, pose, model, buf, 0)?;
         Ok((rdq(c, pose), rdq(c, pose.wrapping_add(0x10))))
@@ -342,7 +349,7 @@ fn root_motion(c: &mut Cpu, rider: u32, s4: u32, t: FpuF32) -> R<()> {
         r.position = floats(new_p);
         r.rotation = floats(new_q);
     });
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
     // inverse(y) to the orientation offset (position at +0, rotation at +0x10).
     let inv_yq = conjugate(y_q);
@@ -426,7 +433,7 @@ fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()>
         with_rider(c, rider, |r| {
             r.position = floats(vadd(lanes(r.position), push))
         });
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     }
 
     // Flip the animation heading when the flag changed.
@@ -454,12 +461,18 @@ fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()>
     let start_step = lit(c, LIT_START_STEP);
     c.f[12] = (blend_f * start_step).0;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, PLAY_FROM_ANIM_ID, [anim, ANIM_BANK, s4])?;
+    ssx3_game_animation::rideranimbase::call_anim_controller_play_anim_direct_2(
+        c, anim, ANIM_BANK, s4, c.f[12],
+    )?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
     let sequence =
         ssx3_game_animation::anim_layers::call_anim_get_layer_sequence(c, anim, SEQUENCE)?;
-    c.f[12] = start_time.0;
-    gcall(c, SET_TRACK_TIME, [sequence, 0])?;
+    ssx3_game_animation::anim_play::call_anim_sequence_set_track_time(
+        c,
+        sequence,
+        0,
+        start_time.0,
+    )?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
     ssx3_game_animation::anim_pose::call_anim_controller_evaluate_pose(c, anim, 0)?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
@@ -529,14 +542,13 @@ fn follow_track(c: &mut Cpu, rider: u32, frame: u32, dt: FpuF32) -> R<()> {
     with_rider(c, rider, |r| {
         r.rotation = floats(q_mul(turn, lanes(r.rotation)))
     });
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
     // The board-root bone before the animation tick.
     let (model, board) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_root as u32));
     let before = bone_position(c, model, board);
     // The animation tick and the skeleton update use the typed skeleton.
-    c.f[12] = dt.0;
-    gcall(c, TICK_ANIMATION, [rider])?;
+    crate::rider_motion::call_tick_animation(c, rider, dt.0)?;
     gcall(c, UPDATE_SKELETON, [rider])?;
     if read_rider(c, rider, |r| r.nis_show_board_visual_fx) != 0 {
         let now = bone_position(c, model, board);
@@ -636,7 +648,9 @@ pub fn rider_apply_script_track(
     } else if events & 2 != 0 && rd32(c, frame.wrapping_add(F_NUM_MAIN)) == 0 {
         c.f[12] = MINUS_ONE;
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, ANIM_PLAY, [anim, ANIM_END, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c, anim, ANIM_END, 0, c.f[12],
+        )?;
     }
 
     follow_track(c, rider, frame, dt)?;

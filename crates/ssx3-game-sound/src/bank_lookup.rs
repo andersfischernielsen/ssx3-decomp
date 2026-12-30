@@ -22,7 +22,6 @@ type R<T> = Result<T, Unwound>;
 
 // Callees that stay register-level (called by address).
 const BANK_POLL_FREE: u32 = 0x002a_bb80;
-const BANK_FADE_VOLUME: u32 = 0x002a_cb80;
 
 /// The bank monitor's array of 64 instances of 0xc0 bytes (`bank_monitor_instance`).
 const INSTANCE_SIZE: u32 = 0xc0;
@@ -71,8 +70,13 @@ pub fn bank_monitor_stop_handle(c: &mut Cpu, bm: u32, id: u64, kind: u64, fade: 
     if fade.eq_s(FpuF32::ZERO) {
         crate::streamsys::call_bank_monitor_instance_reset(c, instance)?;
     } else {
-        c.f[12] = fade.0;
-        gcall(c, BANK_FADE_VOLUME, [instance, SIGNED_MINUS_ONE, 1])?;
+        crate::streamsys_2::call_bank_monitor_instance_fade_volume(
+            c,
+            instance,
+            SIGNED_MINUS_ONE,
+            1,
+            fade.0,
+        )?;
     }
     Ok(())
 }

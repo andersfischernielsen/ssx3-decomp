@@ -34,7 +34,6 @@
 //! Uncertain: the 64-bit compares of the old body (the `busy` answer, `-1` for the trick) are done
 //! on 32 bits.
 
-const RIDER_TRY_START_HANDPLANT: u32 = 0x0010_7578;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -55,23 +54,10 @@ type R<T> = Result<T, Unwound>;
 /// `f13` = spin).
 const UPDATE_TRICK: u32 = 0x0013_52a8;
 const SET_SPIN_DIRECTION: u32 = 0x0013_5b30;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Input_QuantizeStickDirection(rider, &flip, &spin)` (`f12`, `f13` = the angle and zero).
 const INPUT_QUANTIZE_STICK_DIRECTION: u32 = 0x0011_58b8;
-/// `RiderMetrix_StartSpinTrick(metrix, switched)`, `SetSpinAmount(metrix)` and
-/// `SetFlipAmount(metrix)` (`f12` = amount): each answers a boost in `f0`;
-/// `Rider_AddBoost(rider, 1)` takes it in `f12`.
-const METRIX_START_SPIN_TRICK: u32 = 0x0011_9c98;
-const METRIX_SET_SPIN_AMOUNT: u32 = 0x0011_9898;
-const METRIX_SET_FLIP_AMOUNT: u32 = 0x0011_98d8;
-const RIDER_ADD_BOOST: u32 = 0x0010_e098;
 /// `Math_Atan(f12)` (answers in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, 3)`,
-/// `BECharInt_GetAttrib4Factor(iface, player, character)` (answers a float in `f0`).
-const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_CHAR_INT_GET_ATTRIB4_FACTOR: u32 = 0x0014_95a8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -346,15 +332,11 @@ fn stick(word: u32, shl: u32, shr: u32, k: FpuF32) -> FpuF32 {
 
 /// `BECharInt_GetAttrib4Factor` of the rider's character (through the behaviour engine).
 fn attrib4(c: &mut Cpu, rider: u32) -> R<FpuF32> {
-    let lib = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
-    let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [lib, 3])?;
+    let _lib = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let character = character_of(c, rider);
     let player = player_of(c, rider);
-    gcall(
-        c,
-        BE_CHAR_INT_GET_ATTRIB4_FACTOR,
-        [iface, player, character],
-    )?;
+    ssx3_game_be::rider_attributes::call_attrib4_factor(c, player, character)?;
     Ok(FpuF32(c.f[0]))
 }
 
@@ -990,8 +972,8 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     if (rd32(c, pad + PAD_BUTTONS) & 0x2000) != 0 && geti(c, this, G_PHASE) == 3 {
         let sticks = rd32(c, pad + PAD_STICKS);
         let k = lit(c, L_PAD_SCALE_HANDPLANT);
-        let lean = stick(sticks, 20, 26, k);
-        if gcall(c, RIDER_TRY_START_HANDPLANT, [rider, HALF.lt(lean) as u32])? != 0 {
+        let _lean = stick(sticks, 20, 26, k);
+        if crate::rider_17::call_rider_try_start_handplant(c, rider)? != 0 {
             return Ok(());
         }
     }
@@ -1112,13 +1094,8 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         let stance = stance(c, rider);
         let takeoff = stance_takeoff(c, rider);
         let metrix = metrix_of(c, rider);
-        gcall(
-            c,
-            METRIX_START_SPIN_TRICK,
-            [metrix, (stance != takeoff) as u32],
-        )?;
-        c.f[12] = c.f[0];
-        gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+        crate::ridermetrix_3::call_start_spin_trick(c, metrix, (stance != takeoff) as u32)?;
+        crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     }
 
     // The phases.
@@ -1233,15 +1210,12 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         amount = -amount;
     }
     let metrix = metrix_of(c, rider);
-    c.f[12] = amount.0;
-    gcall(c, METRIX_SET_SPIN_AMOUNT, [metrix])?;
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::ridermetrix_3::call_set_spin_amount(c, metrix, amount.0)?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
     c.f[12] = getf(c, this, G_FLIP_AMOUNT).0;
     let metrix = metrix_of(c, rider);
-    gcall(c, METRIX_SET_FLIP_AMOUNT, [metrix])?;
-    c.f[12] = c.f[0];
-    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    crate::ridermetrix_3::call_set_flip_amount(c, metrix, c.f[12])?;
+    crate::computer_3::call_rider_add_boost(c, rider, 1, c.f[0])?;
 
     // The animation channels follow the velocities, then the trick layer picks its animation.
     let cur = layer_anim_id(c, rider)?;
@@ -1261,8 +1235,13 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     }
     if anim != cur {
         let model = anim_model(c, rider);
-        c.f[12] = MINUS_ONE.0;
-        gcall(c, ANIM_PLAY_ANIM, [model, anim, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            model,
+            anim,
+            0,
+            MINUS_ONE.0,
+        )?;
         let model = anim_model(c, rider);
         set_frame_rate(c, model, ONE);
     }

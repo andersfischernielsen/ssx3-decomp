@@ -16,6 +16,7 @@
 //! to `sceSifSetDma` in the old frame size (`0x150`). Kernel services: none. No function is
 //! held out of `TYPED`.
 
+#[cfg(test)]
 const STREAM_FILE_PARSE_CHUNKS: u32 = 0x003d_fed0;
 #[cfg(test)]
 const EA_MUTEX_LOCK: u32 = 0x003e_5700;
@@ -40,7 +41,9 @@ const STREAM_FILE_ISSUE_READ: u32 = 0x003e_03d0;
 const STREAM_FILE_START_NEXT_REQUEST: u32 = 0x003e_0270;
 #[cfg(test)]
 const EA_FILE_RELEASE_REQUEST: u32 = 0x003d_d310;
+#[cfg(test)]
 const EA_FILE_QUEUE_OPEN: u32 = 0x003d_d4e8;
+#[cfg(test)]
 const EA_FILE_QUEUE_CLOSE: u32 = 0x003d_d5a0;
 const EA_FILE_SET_REQUEST_CALLBACK: u32 = 0x003d_cf70;
 #[cfg(test)]
@@ -52,6 +55,7 @@ const STR_CPY: u32 = 0x0041_66f4;
 const SCE_SIF_DMA_STAT: u32 = 0x0042_4140;
 #[cfg(test)]
 const SCE_SIF_SET_DMA: u32 = 0x0042_4160;
+#[cfg(test)]
 const SYNC_DCACHE: u32 = 0x0042_4698;
 const SCE_PRINTF: u32 = 0x0042_5c60;
 #[cfg(test)]
@@ -574,7 +578,7 @@ pub fn stream_file_on_read(c: &mut Cpu, file: u32) -> R<()> {
     let new_fill = fill.wrapping_add(arrived);
     wr32(c, file.wrapping_add(SFR_BYTES_READ), new_read);
     wr32(c, file.wrapping_add(SFR_FILL), new_fill);
-    let _ = gcall(c, STREAM_FILE_PARSE_CHUNKS, [file])?;
+    let _ = call_stream_file_parse_chunks(c, file)?;
     let parsed = c.g[V0][0];
     let closing = rd32(c, header.wrapping_add(SFR_HDR_STATE)) == SFR_STATE_CLOSING;
     if closing {
@@ -684,10 +688,11 @@ pub fn stream_file_start_next_request(c: &mut Cpu, this: u32, priority: u32) -> 
             ssx3_game_libc::mem::call_strcpy(c, this_name, req_name)?;
             let file = rd32(c, this.wrapping_add(SNR_FILE));
             let (queued_full, callback) = if file == 0 {
-                let _ = gcall(c, EA_FILE_QUEUE_OPEN, [this_name, 1, priority, this])?;
+                let _ =
+                    ssx3_game_sys::eafile::call_adapt_queue_open(c, this_name, 1, priority, this)?;
                 (c.g[V0][0], SNR_ON_OPEN)
             } else {
-                let _ = gcall(c, EA_FILE_QUEUE_CLOSE, [file, priority, this])?;
+                let _ = ssx3_game_sys::eafile::call_adapt_queue_close(c, file, priority, this)?;
                 (c.g[V0][0], SNR_ON_CLOSE)
             };
             wr32(c, this.wrapping_add(SNR_FILE_REQUEST), queued_full as u32);
@@ -754,9 +759,9 @@ pub fn libpad_send_act_dma(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
         let dest_base = rd32(c, slot_entry.wrapping_add(PAD_IOP_DEST));
         let half = (counter & 1) << 5;
         let dest = dest_base.wrapping_add(half);
-        let buf_end = act.wrapping_add(0x1f);
+        let _buf_end = act.wrapping_add(0x1f);
         wr32(c, act, counter);
-        gcall(c, SYNC_DCACHE, [act, buf_end])?;
+        ssx3_game_sys::kernel::call_dcache_guarded_a_424698(c)?;
         let (id_low, id_full) = lend(c, PAD_DMA_RECORD, |c, base| -> R<(u32, u64)> {
             wr32(c, base, act);
             wr32(c, base.wrapping_add(4), dest);

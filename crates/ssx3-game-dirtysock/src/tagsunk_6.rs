@@ -17,7 +17,6 @@
 //! stale argument registers for callees that ignore them, and event delivery (none of these
 //! functions loop). Kernel services: none.
 
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -32,9 +31,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const STRCASECMP: u32 = 0x0041_aa88;
-const LOBBY_MAN_SEND_PRIVATE_MESSAGE: u32 = 0x0025_fb80;
-const VOIP_RPC_GET_STATUS_BIT0: u32 = 0x003f_6b80;
-const VOIP_RPC_GET_STATUS_WORD: u32 = 0x003f_6c40;
 const PS2_MEMCARD_START_SEEK_FILE: u32 = 0x002c_6a60;
 
 // --- Guest data, tables and offsets. -----------------------------------------------------------
@@ -139,11 +135,7 @@ fn gp(c: &Cpu, off: i32) -> u32 {
 /// `NetEventE2* NetEventE2_Clone(NetEventE2* self)` (0x2681b0): allocate 0xc bytes, set the type
 /// and vtable, construct the string at +8 from `self+8`, and return the clone.
 pub fn net_event_e2_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0xc, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0xc, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let s = rd32(c, this.wrapping_add(0x8));
@@ -170,11 +162,7 @@ pub fn net_event102_tooy_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEvent102Tooy* NetEvent102Tooy_Clone(NetEvent102Tooy* self)` (0x268240): allocate 0x10
 /// bytes, fill type/vtable/tag and copy `self+0xc`.
 pub fn net_event102_tooy_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f0c = rd32(c, this.wrapping_add(0xc));
@@ -200,11 +188,7 @@ pub fn net_event102_lock_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEvent102Lock* NetEvent102Lock_Clone(NetEvent102Lock* self)` (0x268308): allocate 0x14
 /// bytes, fill type/vtable/tag, construct the strings at +0xc and +0x10 from `self+0xc/+0x10`.
 pub fn net_event102_lock_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x14, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x14, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f10 = rd32(c, this.wrapping_add(0x10));
@@ -231,11 +215,7 @@ pub fn net_event102_down_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEvent102Down* NetEvent102Down_Clone(NetEvent102Down* self)` (0x2683f0): allocate 0x10
 /// bytes, fill type/vtable/tag and construct the string at +0xc from `self+0xc`.
 pub fn net_event102_down_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f0c = rd32(c, this.wrapping_add(0xc));
@@ -262,11 +242,7 @@ pub fn net_event_e3_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// type/vtable, construct the strings at +8 and +0xc from `self+8/+0xc`, copy +0x10/+0x14 and
 /// copy the two unaligned qwords at +0x18/+0x20 and the word at +0x28.
 pub fn net_event_e3_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x2c, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x2c, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f8 = rd32(c, this.wrapping_add(0x8));
@@ -302,11 +278,7 @@ pub fn net_event_e5_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEventE5* NetEventE5_Clone(NetEventE5* self)` (0x2685e0): allocate 0x10 bytes, fill
 /// type/vtable, construct the string at +8 from `self+8`, copy `self+0xc`.
 pub fn net_event_e5_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f0c = rd32(c, this.wrapping_add(0xc));
@@ -331,11 +303,7 @@ pub fn net_event_fb_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEventFB* NetEventFB_Clone(NetEventFB* self)` (0x268688): allocate 0x10 bytes, fill
 /// type/vtable and copy the two words at `self+8/+0xc`.
 pub fn net_event_fb_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x10, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f0c = rd32(c, this.wrapping_add(0xc));
@@ -360,11 +328,7 @@ pub fn net_event_fc_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// `NetEventFC* NetEventFC_Clone(NetEventFC* self)` (0x268720): allocate 0x14 bytes, fill
 /// type/vtable and copy the three words at `self+8/+0xc/+0x10`.
 pub fn net_event_fc_clone(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(
-        c,
-        EA_MEM_ALLOC_NAMED,
-        [0x14, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
-    )?;
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, 0x14, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0)?;
     let clone_full = c.g[V0][0];
     let clone = clone_full as u32;
     let f10 = rd32(c, this.wrapping_add(0x10));
@@ -419,10 +383,12 @@ pub fn lobby_man_on_recv_debug(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
 /// `LobbyMan* LobbyMan_Create(void)` (0x25b650): allocate 0x300 bytes tagged "LobbyMan",
 /// construct it, store the result in the lobby singleton global, and return the ctor's `v0`.
 pub fn lobby_man_create(c: &mut Cpu) -> R<u64> {
-    let object = gcall(
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [0x300, ALLOC_TAG_LOBBY_MAN, ALLOC_FLAGS, 0],
+        0x300,
+        ALLOC_TAG_LOBBY_MAN,
+        ALLOC_FLAGS,
+        0,
     )?;
     crate::tagsunk_13::call_lobby_man_ctor(c, object)?;
     let result = c.g[V0][0];
@@ -461,7 +427,7 @@ pub fn lobby_man_on_mesg_reply(_c: &mut Cpu) -> R<()> {
 /// `int LobbyMan_SendDecline(LobbyMan* self, int to)` (0x25fc28): send the decline text
 /// `0x4a3270` through `LobbyMan_SendPrivateMessage`; returns the callee's whole `v0`.
 pub fn lobby_man_send_decline(c: &mut Cpu, this: u32, to: u32) -> R<u64> {
-    gcall(c, LOBBY_MAN_SEND_PRIVATE_MESSAGE, [this, to, STR_DECLINE])?;
+    crate::tagsunk_2::call_lobby_man_send_private_message(c, this, to, STR_DECLINE)?;
     Ok(c.g[V0][0])
 }
 
@@ -469,11 +435,7 @@ pub fn lobby_man_send_decline(c: &mut Cpu, this: u32, to: u32) -> R<u64> {
 /// `0x4807f8` to the opponent at `self+0x98`; returns the callee's whole `v0`.
 pub fn lobby_man_send_abort_chal(c: &mut Cpu, this: u32) -> R<u64> {
     let opponent = rd32(c, this.wrapping_add(LOBBY_MAN_OPPONENT));
-    gcall(
-        c,
-        LOBBY_MAN_SEND_PRIVATE_MESSAGE,
-        [this, opponent, STR_ABORT_CHAL],
-    )?;
+    crate::tagsunk_2::call_lobby_man_send_private_message(c, this, opponent, STR_ABORT_CHAL)?;
     Ok(c.g[V0][0])
 }
 
@@ -554,10 +516,12 @@ pub fn fe_net_hook2_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// "cSharedLoginMan", construct it, store it in `SharedLoginMan` (gp+0x2e0) and return the ctor's
 /// whole `v0`.
 pub fn c_shared_login_man_create(c: &mut Cpu) -> R<u64> {
-    let object = gcall(
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [0x8, ALLOC_TAG_SHARED_LOGIN, ALLOC_FLAGS, 0],
+        0x8,
+        ALLOC_TAG_SHARED_LOGIN,
+        ALLOC_FLAGS,
+        0,
     )?;
     call_c_shared_login_man_ctor(c, object)?;
     let result = c.g[V0][0];
@@ -631,10 +595,12 @@ pub fn c_shared_login_man_mc_seek(c: &mut Cpu, offset: u32, origin: u64) -> R<u3
 /// `cUsbKeyboard* cUsbKeyboard_Create(void)` (0x266788): allocate 0x464 bytes tagged
 /// "cUsbKeyboard", construct it, store it at gp+0x300 and return the ctor's whole `v0`.
 pub fn c_usb_keyboard_create(c: &mut Cpu) -> R<u64> {
-    let object = gcall(
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [0x464, ALLOC_TAG_USB_KEYBOARD, ALLOC_FLAGS, 0],
+        0x464,
+        ALLOC_TAG_USB_KEYBOARD,
+        ALLOC_FLAGS,
+        0,
     )?;
     crate::tagsunk_5::call_c_usb_keyboard_ctor(c, object)?;
     let result = c.g[V0][0];
@@ -670,14 +636,14 @@ pub fn c_voip_man_query_state(c: &mut Cpu, this: u32) -> R<u64> {
     if rd32(c, this) == 0 {
         return Ok(0);
     }
-    gcall(c, VOIP_RPC_GET_STATUS_BIT0, [this])?;
+    crate::buddyapi_7::call_voip_rpc_is_active(c)?;
     Ok(c.g[V0][0])
 }
 
 /// `int cVoipMan_GetSharedStatus(void)` (0x266f38): forward to `voipRpc_getStatusWord` and return
 /// its whole `v0`.
-pub fn c_voip_man_get_shared_status(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(c, VOIP_RPC_GET_STATUS_WORD, [this])?;
+pub fn c_voip_man_get_shared_status(c: &mut Cpu, _this: u32) -> R<u64> {
+    crate::buddyapi_7::call_voip_rpc_get_shared_status(c)?;
     Ok(c.g[V0][0])
 }
 
@@ -704,10 +670,12 @@ pub fn net_update_connect(c: &mut Cpu, this: u32) -> R<()> {
         if comm_state == COMM_STATE_CONNECTED {
             wr32(c, this, CONN_STATE_CONNECTED);
             let lobby = rd32(c, gp(c, NET_LOBBY_MAN_GP));
-            gcall(
+            ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
                 c,
-                EA_MEM_ALLOC_NAMED,
-                [0x8, ALLOC_TAG_EVENT, ALLOC_FLAGS, 0],
+                0x8,
+                ALLOC_TAG_EVENT,
+                ALLOC_FLAGS,
+                0,
             )?;
             let msg = c.g[V0][0] as u32;
             wr32(c, msg, NET_EVENT_TYPE_105);

@@ -51,9 +51,6 @@ const PATH_SELECT_MAP: u32 = 0x003d_5450;
 const PATH_FIND_TRACK: u32 = 0x003d_5290;
 const PATH_FIND_MAP: u32 = 0x003d_4bb0;
 const PATH_DEBUG_PRINTF: u32 = 0x003d_1658;
-const PATH_TRACK_UNLOAD_BANK: u32 = 0x003d_3140;
-const PATH_PLAT_UNLOCK: u32 = 0x002a_e3a8;
-const PATH_PLAT_FINISH: u32 = 0x002a_e298;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -98,6 +95,7 @@ const DATA_NODE_COUNT: u32 = 0x12;
 /// The name at `+0x5c` (the start pointer the finisher gets) stays guest bytes.
 #[cfg(test)]
 const TRACK_HANDLE: u32 = 0x54;
+#[cfg(test)]
 const TRACK_START: u32 = 0x5c;
 #[cfg(test)]
 const TRACK_COUNTER_F104: u32 = 0x104;
@@ -606,16 +604,7 @@ fn path_cleanup(c: &mut Cpu) {
 
 fn path_track_finish(c: &mut Cpu, track: u32, idx: u64, user_handle: u32) -> R<u32> {
     let handle = read_track(c, track, |t| t.handle);
-    let result = gcall(
-        c,
-        PATH_PLAT_FINISH,
-        [
-            handle,
-            track.wrapping_add(TRACK_START),
-            idx as u32,
-            user_handle,
-        ],
-    )?;
+    let result = crate::bankmonitor::call_path_plat_add_bank(c, handle, idx as u32, user_handle)?;
     path_cleanup(c);
     Ok(result)
 }
@@ -635,7 +624,7 @@ pub fn path_track_prepare(c: &mut Cpu, path_id: u32, idx: u64, user_handle: u32)
     if c.lw(PATH_BUSY) != 0 {
         return Ok(0xffff_ffee);
     }
-    let selected = gcall(c, PATH_SELECT_MAP, [0xffff_ffff, idx as u32, user_handle])?;
+    let selected = crate::path_events::call_select_map(c, 0xffff_ffff)?;
     if selected == 0 {
         return Ok(0xffff_ffee);
     }
@@ -675,7 +664,7 @@ pub fn path_track_prepare(c: &mut Cpu, path_id: u32, idx: u64, user_handle: u32)
         if table_type != 0 {
             return path_track_finish(c, track, idx, user_handle);
         }
-        gcall(c, PATH_PLAT_UNLOCK, [path_id, 0, entry, 0x7fff_0000])?;
+        crate::bankmonitor::call_path_plat_remove_oldest_bank(c, path_id)?;
         return path_track_finish(c, track, idx, user_handle);
     }
     let count = c.lhu(info.wrapping_add(INFO_COUNT));
@@ -708,11 +697,7 @@ pub fn path_track_prepare(c: &mut Cpu, path_id: u32, idx: u64, user_handle: u32)
     if best_idx == idx {
         return Ok(0);
     }
-    gcall(
-        c,
-        PATH_TRACK_UNLOAD_BANK,
-        [path_id, best_idx as u32, a2, best_val as u32],
-    )?;
+    crate::bankmonitor_16::call_path_track_unload_bank(c, path_id, best_idx as u32)?;
     path_track_finish(c, track, idx, user_handle)
 }
 

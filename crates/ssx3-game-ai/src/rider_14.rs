@@ -62,12 +62,8 @@ const MATH_ASIN: u32 = 0x0031_c128;
 const MATH_SIN: u32 = 0x0031_bf60;
 /// `void Math_SinCos(float x /*f12*/, float* sin, float* cos)`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `void Rider_BuildWorldMatrix(Rider*)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `BoaderShadow_ComputeProjection(shadow, centre, up, light_dir, bones /*t0*/, 0 /*t1*/)`.
 const SHADOW_COMPUTE_PROJECTION: u32 = 0x0037_4d00;
-/// `RiderModel_RenderShadow(model, 3, &colour_a, &colour_b)`.
-const RIDER_MODEL_RENDER_SHADOW: u32 = 0x0031_0948;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -403,7 +399,7 @@ pub fn rider_update_orientation(
     let cur = rider_rotation(c, rider);
     let new = qmul(step_quat, cur);
     with_rider(c, rider, |r| r.rotation = floats(new));
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 
@@ -590,15 +586,12 @@ fn draw_shadow_setup(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
             colour_b[i as usize].0,
         );
     }
-    gcall(
+    ssx3_game_animation::animmodel::call_render_shadow(
         c,
-        RIDER_MODEL_RENDER_SHADOW,
-        [
-            model,
-            3,
-            buf.wrapping_add(FR_COLOUR_A),
-            buf.wrapping_add(FR_COLOUR_B),
-        ],
+        model,
+        3,
+        buf.wrapping_add(FR_COLOUR_A),
+        buf.wrapping_add(FR_COLOUR_B),
     )?;
 
     gm_call(c, VT_AFTER_MODEL, &[])?;

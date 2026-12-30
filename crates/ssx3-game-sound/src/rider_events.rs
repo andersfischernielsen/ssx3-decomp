@@ -35,19 +35,13 @@ use ssx3_game_base::vbase::vbase;
 type R<T> = Result<T, Unwound>;
 
 // Callees that stay register-level (called by address).
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
 const IS_ANY_VIEW_IN_RANGE: u32 = 0x0028_8c08;
 const IS_SOUND_MODE_2: u32 = 0x0028_99e8;
 const IS_GAME_MUSIC_ENABLED: u32 = 0x0028_d960;
-const EVAL_CURVE5: u32 = 0x0029_0b58;
-const EVAL_CURVE_TABLE: u32 = 0x0029_0c10;
 const IS_TRACKED_SOUND_PLAYING: u32 = 0x0029_5028;
 const TRACK_SOUND: u32 = 0x0029_5628;
-const SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const AUDIO_RAND: u32 = 0x002a_df60;
 
 // Game globals.
 const GP_BASE: u32 = 0x004a_30f0;
@@ -437,7 +431,7 @@ fn curve_volume(c: &mut Cpu, rider: u32) -> R<u32> {
             let w = rd32(c, CURVE_TEMPLATE + 4 * i);
             wr32(c, buf + 4 * i, w);
         }
-        gcall(c, EVAL_CURVE5, [buf])
+        crate::soundsys::call_audio_eval_curve5(c, buf, c.f[12])
     })?;
     Ok(FpuF32(c.f[0]).to_i32().clamp(0, 127) as u32)
 }
@@ -448,8 +442,8 @@ fn replay_flag(c: &mut Cpu, this: u32, rider: u32) -> R<bool> {
     if !has_listener(c, rider) {
         return Ok(false);
     }
-    let be = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
-    gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     if c.lb(REPLAY_MODE_BYTE) != 2 {
         return Ok(false);
     }
@@ -472,8 +466,8 @@ pub fn play_wipeout_impact(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
         // `Audio_Rand` gets the sound system the viewer side's play options name
         // (`cSndPlayOpts::_vb$9cSoundSys`, the vbase word at `M_PARAMS`).
         let vs = viewer_side(c, this);
-        let sound_sys = vbase(c, vs.wrapping_add(M_PARAMS));
-        let rand = gcall(c, AUDIO_RAND, [sound_sys])? & 0x7fff;
+        let _sound_sys = vbase(c, vs.wrapping_add(M_PARAMS));
+        let rand = crate::bankmonitor::call_audio_rand(c)? & 0x7fff;
         (0, rand.wrapping_mul(3) / 0x7fff + 0x30)
     };
     let flag = replay_flag(c, this, rider)?;
@@ -609,15 +603,19 @@ pub fn play_rider_collision_sound(c: &mut Cpu, this: u32, a: u32, b: u32) -> R<(
     let sum = [0, 1, 2, 3].map(|i| qa[i] + qb[i]);
     let length = VuF32::sqrt(dot4(sum, sum));
     let rounded = FpuF32(length.0).to_i32();
-    c.f[12] = FpuF32::from_i32(rounded).0;
-    gcall(c, EVAL_CURVE_TABLE, [1])?;
+    crate::soundsys_14::call_audio_eval_curve_table(c, 1, FpuF32::from_i32(rounded).0)?;
     let vol = FpuF32(c.f[0]).to_i32() as u32;
     sfx_begin(c, this, 0, 0x36, vol)?;
 
     c.f[12] = VIEW_RANGE;
     c.f[13] = MINUS_ONE;
     let vs = viewer_side(c, this);
-    gcall(c, SET_RADIUS_VANISH, [vs.wrapping_add(M_PARAMS)])?;
+    crate::ps2soundman::call_snd_play_params_set_radius_vanish(
+        c,
+        vs.wrapping_add(M_PARAMS),
+        c.f[12],
+        c.f[13],
+    )?;
     view_of(c, this, a)?;
     store_pos(c, this, a.wrapping_add(RIDER_POS));
     let handle = crate::soundsys_15::call_audio_play_pushed_sound(c, this)?;

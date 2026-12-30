@@ -89,9 +89,6 @@ const STACK_TOP_GAP: u32 = 0x2a0;
 
 const VU0_SAVE_CONTEXT: u32 = 0x0031_a308;
 const VU0_RESTORE_CONTEXT: u32 = 0x0031_a3c0;
-const APP_GET_EXEC_MAN: u32 = 0x0031_7520;
-const APP_VSYNC_CALLBACK: u32 = 0x0031_7500;
-const INVOKE_CALLBACK: u32 = 0x0031_74a8;
 
 /// The four semaphores' counts.
 #[derive(Default)]
@@ -238,7 +235,7 @@ pub fn ps2_exec_man_v10(c: &mut Cpu, this: u32) -> bool {
 /// `void PS2ExecMan_VBlankSignal(void)` (0x31abd0), the VBlank-end handler: wake the VSync thread
 /// unless a callback runs synchronously (`+0x4038`).
 pub fn ps2_exec_man_vblank_signal(c: &mut Cpu) -> Flow {
-    let exec = gcall(c, APP_GET_EXEC_MAN, [])?;
+    let exec = crate::appsync::call_get_exec_man_adapter(c)?;
     if c.lw(exec + VSYNC_BUSY) as u32 == 0 {
         give(c, vsync);
     }
@@ -271,7 +268,7 @@ pub fn ps2_exec_man_wait_sema(c: &mut Cpu, _this: u32) {
 pub fn ps2exec_run_callback_sync(c: &mut Cpu, this: u32) -> Flow {
     c.sw(this + VSYNC_BUSY, 1);
     if MAIN_THREAD_ID == c.lw(this + MAIN_THREAD) as u32 {
-        gcall(c, INVOKE_CALLBACK, [this, 0])?;
+        crate::appsync::call_invoke_callback_adapter(c, this, 0)?;
     } else {
         gvcall(c, this, VT, SLOT_CALLBACK, &[])?;
         callback_wait(c, 0x0031_ab30);
@@ -336,7 +333,7 @@ pub async fn vsync_thread(cx: &mut Ctx, this: u32) {
         if c.lw(this + SHUTDOWN) != 0 {
             return;
         }
-        let result = gcall(c, APP_VSYNC_CALLBACK, [this]);
+        let result = crate::appsync::call_vsync_callback_adapter(c);
         if result.is_err() {
             let pc = c.pc;
             (c.hooks.fatal)(c, pc, "VSync application callback unwound");

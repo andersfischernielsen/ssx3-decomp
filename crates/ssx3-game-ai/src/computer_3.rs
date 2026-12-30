@@ -41,30 +41,17 @@ const NO_ARGS: [u32; 0] = [];
 
 /// `BELibrary_GetInstance()` (0x14dc80).
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-/// `BELibrary_GetInterface(instance, id)` (0x14dd58).
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `BECharInt_GetAttribFactor(iface, char, comp)` (0x149690): the answer is not used.
-const BE_ATTRIB_FACTOR: u32 = 0x0014_9690;
 /// `SSXAudioSystem_GetInstance()` (0x28b180).
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `SSXAudioSystem_ResetBoostTickPitch(audio, rider, float meter in f12, float amount in f13)`.
 const AUDIO_RESET_BOOST_PITCH: u32 = 0x0029_ab08;
 /// `SSXAudioSystem_PlayMultiplierSfx(audio, kind, rider, float value in f12)`.
 const AUDIO_PLAY_MULTIPLIER: u32 = 0x0029_ced8;
-/// `Rider_SetTimedEvent(rider, kind, float in f12)` (0x10e028).
-const SET_TIMED_EVENT: u32 = 0x0010_e028;
-/// `Rider_AddBoost(rider, mask, float amount in f12)` (0x10e098): in this file.
-const ADD_BOOST: u32 = 0x0010_e098;
-/// `float RiderMetrix_RecordBestJump(metrix, float height in f12)` (0x119448): answers in `f0`.
-const RECORD_BEST_JUMP: u32 = 0x0011_9448;
 /// `AI_ResetRiderRelations(ai)` (0x10f3b8).
 #[cfg(test)]
 const AI_RESET_RIDER_RELATIONS: u32 = 0x0010_f3b8;
 /// `AI_CountRidersOnPath(ai, path)` (0x10fc30).
 const AI_COUNT_RIDERS_ON_PATH: u32 = 0x0010_fc30;
-/// `BENewRaceInt_GetTrackInfo()` (0x144bc0): a pointer to the track info (its first word is the
-/// race mode).
-const GET_TRACK_INFO: u32 = 0x0014_4bc0;
 /// `Rider_OnFinishRace(rider)` (0x125108).
 #[cfg(test)]
 const ON_FINISH_RACE: u32 = 0x0012_5108;
@@ -135,10 +122,10 @@ pub fn rider_add_boost(c: &mut Cpu, this: u32, mask: u32, amount: FpuF32) -> R<(
     }
     let adding = zero.lt(amount);
     if adding {
-        let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-        let iface = gcall(c, BE_GET_INTERFACE, [be, 3])?;
+        let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+        let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
         let (id, comp) = read_rider(c, this, |x| (x.ai_index as u32, x.stats_index as u32));
-        gcall(c, BE_ATTRIB_FACTOR, [iface, id, comp])?;
+        ssx3_game_be::rider_attributes::call_attrib2_factor(c, id, comp)?;
         if mask & read_rider(c, this, |x| x.boost_source_mask) as u32 == 0 {
             return Ok(());
         }
@@ -162,7 +149,7 @@ pub fn rider_add_boost(c: &mut Cpu, this: u32, mask: u32, amount: FpuF32) -> R<(
         let timer = FpuF32::from_f32(read_rider(c, this, |x| x.uber_timer));
         c.f[12] = zero.0;
         if timer.eq_s(zero) {
-            gcall(c, SET_TIMED_EVENT, [this, 5])?;
+            crate::computer_2::call_rider_set_timed_event(c, this, 5, c.f[12])?;
         }
         let count = read_rider(c, this, |x| x.uber_level) as u32;
         let left = if (count as i32) > 0 {
@@ -196,8 +183,8 @@ pub fn rider_on_split_marker(c: &mut Cpu, this: u32, marker: u32) -> R<()> {
     if (rd32(c, GAME_OPTIONS) as i32 >> 9) & 1 != 0 {
         return Ok(());
     }
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     if c.lb(METRICS_MODE) as i8 == 1 {
         let metrix = read_rider(c, this, |x| x.metrix);
         let id = rd32(c, marker);
@@ -250,11 +237,11 @@ fn event_word(c: &mut Cpu, this: u32, event: u32, word: u32) -> u32 {
 }
 
 fn handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let mgr = rd32(c, AI_MANAGER_PTR);
     let race_state = rd32(c, mgr + AIM_RACE_STATE);
-    let track = gcall(c, GET_TRACK_INFO, [iface])?;
+    let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let mode = rd32(c, track);
     let rule = c.lb(RACE_RULES + RULE_KIND) as i8;
     let allowed = race_event_allowed(c, rule, mode, race_state);
@@ -290,10 +277,8 @@ pub fn rider_v15(c: &mut Cpu, this: u32, height: FpuF32) -> R<()> {
         }
     }
     let metrix = read_rider(c, this, |x| x.metrix);
-    c.f[12] = height.0;
-    gcall(c, RECORD_BEST_JUMP, [metrix])?;
-    c.f[12] = c.f[0];
-    gcall(c, ADD_BOOST, [this, 4])?;
+    crate::ridermetrix_3::call_record_best_jump(c, metrix, height.0)?;
+    call_rider_add_boost(c, this, 4, c.f[0])?;
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
     c.f[12] = height.0;
     gcall(c, AUDIO_PLAY_MULTIPLIER, [audio, 2, this])?;
@@ -309,8 +294,7 @@ pub fn rider_v15(c: &mut Cpu, this: u32, height: FpuF32) -> R<()> {
 pub fn rider_award_bonus_boost(c: &mut Cpu, this: u32, a1: u32) -> R<()> {
     let metrix = read_rider(c, this, |x| x.metrix);
     crate::ridermetrix_6::call_award_bonus_points(c, metrix, a1)?;
-    c.f[12] = c.f[0];
-    gcall(c, ADD_BOOST, [this, 0x10])?;
+    call_rider_add_boost(c, this, 0x10, c.f[0])?;
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
     c.f[12] = FpuF32::ONE.0;
     gcall(c, AUDIO_PLAY_MULTIPLIER, [audio, 3, this])?;
@@ -325,8 +309,8 @@ pub fn rider_award_bonus_boost(c: &mut Cpu, this: u32, a1: u32) -> R<()> {
 pub fn rider_on_mission_completed(c: &mut Cpu, this: u32, what: u32, result: u32) -> R<()> {
     let metrix = read_rider(c, this, |x| x.metrix);
     crate::ridermetrix_3::call_on_mission_completed(c, metrix, result)?;
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 0xd])?;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let iface = ssx3_game_be::library::call_be_library_get_interface(c, 0xd)?;
     let id = read_rider(c, this, |x| x.ai_index as u32);
     ssx3_game_be::beintreward_2::call_be_reward_int_on_mission_completed(c, iface, id, what)?;
     Ok(())
@@ -338,8 +322,8 @@ pub fn rider_on_mission_completed(c: &mut Cpu, this: u32, what: u32, result: u32
 pub fn rider_on_item_collected(c: &mut Cpu, this: u32, item: u32, a2: u32) -> R<()> {
     let metrix = read_rider(c, this, |x| x.metrix);
     crate::ridermetrix_7::call_award_points(c, metrix, 3, a2, 0)?;
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 0xd])?;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let iface = ssx3_game_be::library::call_be_library_get_interface(c, 0xd)?;
     let id = read_rider(c, this, |x| x.ai_index as u32);
     ssx3_game_be::beintreward_2::call_be_reward_int_on_collectible_collected(c, iface, id, item)?;
     Ok(())

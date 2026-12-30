@@ -28,7 +28,6 @@
 //! due), stale argument registers for callees that ignore them, and the dead `v0` leftovers of
 //! the void functions. Kernel services: none (all callees are guest functions).
 
-const LOBBY_HASH_MEMORY_RANGES: u32 = 0x003e_fd30;
 use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::tags::{TagRecord, write_text};
@@ -49,7 +48,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const C_BX_STRING_ASSIGN: u32 = 0x0031_8448;
-const LOBBY_MAN_QUERY_OWN_STATS: u32 = 0x0025_cfe0;
 const LOBBY_MAN_REQUEST_NEWS: u32 = 0x0025_e0c8;
 
 // --- Guest constants, field names and tags. ----------------------------------------------------
@@ -151,7 +149,7 @@ pub fn lobby_man_on_select_persona_reply(c: &mut Cpu, self_: u32, msg: u32) -> R
     let status = c.lw(msg.wrapping_add(8)) as u32;
     let (event, head) = if status == 0 {
         // The twin leaves `a1 = RODATA_PAGE` from the shared branch setup at the call.
-        gcall(c, LOBBY_MAN_QUERY_OWN_STATS, [self_, RODATA_PAGE])?;
+        crate::tagsunk_2::call_lobby_man_query_own_stats(c, self_)?;
         let event = alloc_named(c, 8, NET_EVENT_TAG)?;
         let head = c.lw(self_.wrapping_add(LOBBY_EVENT_HEAD)) as u32;
         c.sw(event, EVENT_PERSONA_SELECTED as u64);
@@ -276,7 +274,7 @@ fn login_accepted(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
             let at = sp.wrapping_add(CPAT_AT);
             write_text(c, at, cpat.text());
             c.g[V0][0] = len.into();
-            gcall(c, LOBBY_HASH_MEMORY_RANGES, [at, len, token, CPAT_SIZE])
+            crate::lobbyutil_3::call_lobby_hash_memory_ranges(c, at, len, token, CPAT_SIZE)
         })?;
     }
     wr32(c, this.wrapping_add(LOBBY_HAVE_CPAT), (cpat != 0).into());

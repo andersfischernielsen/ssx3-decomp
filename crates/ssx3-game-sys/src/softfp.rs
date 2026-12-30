@@ -34,7 +34,6 @@
 //! (the remainder routines left their result below `sp`), the scratch registers they left
 //! behind (`v1`, `a0`-`a3`, `t0`-`t9`, the `s` register saves).
 
-use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -1404,8 +1403,6 @@ fn ps2(bits: u32) -> FpuF32 {
 
 /// The coefficients `T[0..12]` of newlib's `__kernel_tanf`.
 const TANF_T: u32 = 0x0049_9648;
-/// `fabsf`.
-const FABSF: u32 = 0x0040_f8a0;
 
 /// `float __kernel_tanf(float x, float y, int iy)` (newlib): tan(x + y) on [-pi/4, pi/4]
 /// (`iy == 1`) or -1/tan (`iy == -1`). |x| below 2^-28 gives `x` (or `1/|x|` for zero `x` with
@@ -1424,8 +1421,7 @@ pub fn kernel_tanf(c: &mut Cpu, x: u32, y: u32, iy: i32) -> R<u32> {
         // |x| < 2^-28
         if (iy as u32).wrapping_add(1) | ix == 0 {
             // x == 0 and iy == -1: 1/|x|
-            c.f[12] = x;
-            gcall(c, FABSF, [])?;
+            crate::float_bits::call_fabsf(c, x)?;
             let ax = ps2(c.f[0]);
             return Ok(one.div(ax).0);
         }

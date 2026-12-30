@@ -28,17 +28,6 @@
 //! registers the old bodies leave behind, and the scratch copies of the velocity vectors the old
 //! bodies bounce through their stack frames.
 
-/// `AIrand()` (`Rand_NextGame`).
-const AI_RAND: u32 = 0x0031_7810;
-/// `Rider_ResetBoostMeter(rider)`, `Rider_SetBoostEnabled(rider, on)`,
-/// `BEOptionInt_GetComputerHandicap()`.
-const RIDER_RESET_BOOST_METER: u32 = 0x0012_0d58;
-/// The animation controller: `PlayAnim(ctrl, anim, flag, f12 = blend)`, `GetLayerAnimId(ctrl,
-/// layer)`, `GetLayerProgress(ctrl, layer)` (result in `f0`), `IsLayerAnimFinished(ctrl, layer)`,
-/// `GetLayerAnimEntry(ctrl, layer)`.
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-/// `Rider_SetSlew3And4Targets(rider, f12, f13)`, `Rider_SetSlew0Target(rider, f12)`.
-const RIDER_SET_SLEW3_AND4_TARGETS: u32 = 0x0011_3f88;
 use crate::abi::{arg, ret, set_ret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
@@ -62,8 +51,6 @@ type V4 = [VuF32; 4];
 
 const RIDER_SET_SLEW0_TARGET: u32 = 0x0011_3e80;
 const RIDER_TURN_AROUND_IF_BACKWARD: u32 = 0x0011_4cc0;
-const RIDER_SET_TIMED_EVENT: u32 = 0x0010_e028;
-const RIDER_SET_SUB_STATE: u32 = 0x0011_fec8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -299,7 +286,7 @@ pub fn ai_force_finish_riders(c: &mut Cpu, ai: u32) -> R<()> {
 /// `int AI_GetSyncChecksum(cAI *ai)` (0x12b420): the AI's random value plus the sync checksum
 /// of each rider of the roster.
 pub fn ai_get_sync_checksum(c: &mut Cpu, ai: u32) -> R<u32> {
-    let mut sum = gcall(c, AI_RAND, [ai])?;
+    let mut sum = ssx3_game_bx::bxrandom::call_rand_next_game(c)?;
     let mut i = 0u32;
     while (i as i32) < list_count(c, ai, RiderList::Roster) {
         let rider = list_get(c, ai, RiderList::Roster, i);
@@ -329,7 +316,7 @@ pub fn ai_apply_computer_rider_settings(c: &mut Cpu, _ai: u32, ctrl: u32) -> R<(
     }
     let rider = vbase(c, ctrl + CTRL_RIDER);
     with_rider(c, rider, |r| r.boost_mode = setting as i32);
-    gcall(c, RIDER_RESET_BOOST_METER, [rider, setting])?;
+    crate::rider_accessors::call_reset_boost_meter(c, rider)?;
     // The meter test reads the per-player word (`+0`), not the global one.
     let player = rd32(c, OPTIONS + OPT_PLAYER_BITS);
     if player >> 3 & 1 != 0 {
@@ -430,7 +417,7 @@ pub fn rider_gate_sub_update_wait_push(c: &mut Cpu, gate: u32, bits: u32) -> R<(
         let rider = vbase(c, gate + GATE_RIDER);
         set_f12(c, MINUS_ONE_BITS);
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, ANIM_PLAY_ANIM, [anim, 2, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, 2, 0, c.f[12])?;
         with_gate_control(c, gate, |g| g.gate_state = 3);
     }
     Ok(())
@@ -439,11 +426,7 @@ pub fn rider_gate_sub_update_wait_push(c: &mut Cpu, gate: u32, bits: u32) -> R<(
 /// The sub-state `Rider_SetSubState` takes after a gate animation: 4 from main state 1, else 0.
 fn leave_sub_state(c: &mut Cpu, rider: u32) -> R<()> {
     let main = crate::rider_accessors::call_get_main_state(c, rider)?;
-    gcall(
-        c,
-        RIDER_SET_SUB_STATE,
-        [rider, if main == 1 { 4 } else { 0 }],
-    )?;
+    crate::rider_main_state::call_rider_set_sub_state(c, rider, if main == 1 { 4 } else { 0 })?;
     Ok(())
 }
 
@@ -455,7 +438,7 @@ pub fn rider_gate_sub_update_push(c: &mut Cpu, gate: u32) -> R<()> {
     set_f12(c, ONE_BITS);
     set_f13(c, 0);
     let rider = vbase(c, gate + GATE_RIDER);
-    gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, c.f[12], c.f[13])?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
     let id = ssx3_game_animation::track_blend::call_get_layer_anim_id(c, anim, 2)?;
     if id != 2 {
@@ -510,7 +493,7 @@ pub fn rider_gate_sub_update_launch(c: &mut Cpu, gate: u32) -> R<()> {
     set_f12(c, ONE_BITS);
     set_f13(c, 0);
     with_gate_control(c, gate, |g| g.gate_anticipate = next.to_f32());
-    gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, c.f[12], c.f[13])?;
     let main = crate::rider_accessors::call_get_main_state(c, rider)?;
     let mut charge = FpuF32::from_f32(read_gate_control(c, gate, |g| g.gate_anticipate));
     if main == 3 {
@@ -525,7 +508,7 @@ pub fn rider_gate_sub_update_launch(c: &mut Cpu, gate: u32) -> R<()> {
     if charge.eq_s(FpuF32::ONE) {
         set_f12(c, MINUS_ONE_BITS);
         let anim = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, ANIM_PLAY_ANIM, [anim, 6, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, 6, 0, c.f[12])?;
         leave_sub_state(c, rider)?;
     }
     Ok(())
@@ -599,7 +582,7 @@ fn finish_line_brake(c: &mut Cpu, this: u32, rider: u32, mut id: u32) -> R<u32> 
         id = 0x15;
         let f12 = c.f[12];
         set_f13(c, f12);
-        gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
+        crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, c.f[12], c.f[13])?;
         return Ok(id);
     }
     if crate::rider_accessors::call_get_main_state(c, rider)? != 0 {
@@ -622,7 +605,7 @@ fn finish_line_brake(c: &mut Cpu, this: u32, rider: u32, mut id: u32) -> R<u32> 
     if component.lt(component_min) {
         let f12 = c.f[12];
         set_f13(c, f12);
-        gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
+        crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, c.f[12], c.f[13])?;
         return Ok(id);
     }
     // Apply the velocity decay, then test the brake and the speed before settling.
@@ -640,7 +623,7 @@ fn finish_line_brake(c: &mut Cpu, this: u32, rider: u32, mut id: u32) -> R<u32> 
     if stopped {
         with_finish_line_control(c, this, |f| f.finish_state = 1);
     } else {
-        gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
+        crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, c.f[12], c.f[13])?;
     }
     Ok(id)
 }
@@ -651,7 +634,7 @@ fn finish_line_brake(c: &mut Cpu, this: u32, rider: u32, mut id: u32) -> R<u32> 
 fn finish_line_settle(c: &mut Cpu, this: u32, rider: u32, state: u32, mut id: u32) -> R<u32> {
     set_f12(c, 0);
     set_f13(c, 0);
-    gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
+    crate::rider_13::call_rider_set_slew3_and4_targets(c, rider, c.f[12], c.f[13])?;
     gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
     let retention = gp_word(c, LIT_SETTLE_RETENTION);
     scale_velocity(c, rider, retention);
@@ -667,10 +650,11 @@ fn finish_line_settle(c: &mut Cpu, this: u32, rider: u32, state: u32, mut id: u3
     with_finish_line_control(c, this, |f| f.finish_state = 2);
     let selector = read_rider(c, rider, |r| r.should_celebrate_at_finish) as u32;
     id = 4;
-    gcall(
+    crate::computer_2::call_rider_set_timed_event(
         c,
-        RIDER_SET_TIMED_EVENT,
-        [rider, if selector == state { 1 } else { 4 }],
+        rider,
+        if selector == state { 1 } else { 4 },
+        c.f[12],
     )?;
     Ok(id)
 }
@@ -726,7 +710,7 @@ pub fn rider_finish_line_sub_handle_input(c: &mut Cpu, this: u32) -> R<()> {
     if id != before {
         set_f12(c, MINUS_ONE_BITS);
         let ctrl = read_rider(c, rider, |r| r.rider_anim);
-        gcall(c, ANIM_PLAY_ANIM, [ctrl, id, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, ctrl, id, 0, c.f[12])?;
     }
     Ok(())
 }

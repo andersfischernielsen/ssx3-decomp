@@ -23,13 +23,6 @@
 //! callee-saved `f20` copy of the landing speed argument. Kernel services: none (all
 //! calls are game functions).
 
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
-const AUDIO_EVAL_CURVE5: u32 = 0x0029_0b58;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const SND_PLAY_PARAMS_SET_RADIUS_VANISH: u32 = 0x002a_9988;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -235,7 +228,7 @@ pub fn ssx_audio_system_play_landing_sound(
     rider: u32,
     speed: FpuF32,
 ) -> R<()> {
-    let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     let mut view: u32 = u32::MAX;
     if c.g[V0][0] == 0 {
         let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
@@ -247,7 +240,7 @@ pub fn ssx_audio_system_play_landing_sound(
     }
 
     // FindRider(sys, view) == rider?
-    let _ = gcall(c, FIND_RIDER, [sys, view])?;
+    let _ = crate::audio_update::call_find_rider(c, view)?;
     if c.g[V0][0] == sx(rider) {
         if speed.le(FpuF32::ZERO) {
             let _ = crate::soundsys_7::call_crowd_audio_stop_anticipate(c, sys, view)?;
@@ -284,8 +277,7 @@ pub fn ssx_audio_system_play_landing_sound(
         let target_pos = rd32(c, vt_pos.wrapping_add(VT_POSITION + 4));
         let _ = gcall(c, target_pos, [ctrl_obj.wrapping_add(delta_pos)])?;
         let pos = c.g[V0][0] as u32;
-        c.f[12] = 0x42c8_0000;
-        let _ = gcall(c, FIND_VIEW_IN_RANGE, [sys, pos])?;
+        let _ = crate::ssxaudio_3::call_ssx_audio_find_view_in_range(c, sys, pos, 0x42c8_0000)?;
         if (c.g[V0][0] as i64) < 0 {
             return Ok(());
         }
@@ -301,7 +293,7 @@ pub fn ssx_audio_system_play_landing_sound(
             let w = Addr(src).read_u64_unaligned(c);
             Addr(base.wrapping_add(8 * i)).write_u64_unaligned(c, w);
         }
-        let _ = gcall(c, AUDIO_EVAL_CURVE5, [base])?;
+        let _ = crate::soundsys::call_audio_eval_curve5(c, base, c.f[12])?;
         Ok(())
     })?;
     let mut vol = FpuF32(c.f[0]).to_i32() as i64;
@@ -329,8 +321,7 @@ pub fn ssx_audio_system_play_landing_sound(
         let root = vbase(c, holder);
         let queue = root.wrapping_add(MON_QUEUE);
         let handle2 = read_audio(c, sys, |a| a.char_land_handle as u32);
-        c.f[12] = 0;
-        let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [queue, handle2, 1])?;
+        let _ = crate::bank_lookup::call_bank_monitor_stop_handle(c, queue, handle2, 1, 0)?;
     }
 
     // Replay flag: human local rider in mode 2 outside replays.
@@ -341,10 +332,10 @@ pub fn ssx_audio_system_play_landing_sound(
         monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     } else {
         let _ = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-        let be = c.g[V0][0] as u32;
-        let _ = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+        let _be = c.g[V0][0] as u32;
+        let _ = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
         if c.lb(GAME_MODE_BYTE) == 2 {
-            let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+            let _ = crate::audio_update::call_is_replay_playing(c)?;
             fp = c.g[V0][0] == 0;
             monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
         } else {
@@ -368,7 +359,7 @@ pub fn ssx_audio_system_play_landing_sound(
     let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let root = vbase(c, holder);
     let queue = root.wrapping_add(MON_QUEUE);
-    let _ = gcall(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, [queue])?;
+    let _ = crate::ps2soundman::call_snd_play_params_set_radius_vanish(c, queue, c.f[12], c.f[13])?;
     let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let root = vbase(c, holder);
     let count = bm(c, root, |a| a.opts_inst as u32);
@@ -408,7 +399,7 @@ pub fn ssx_audio_system_play_landing_sound(
 /// rider; local players in mode 2 outside replays get the replay flag/listener) and
 /// play it, keeping the handle at `self + 0x5fbc`; then update the air state.
 pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
-    let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     let mut view: u32 = u32::MAX;
     if c.g[V0][0] == 0 {
         let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
@@ -419,7 +410,7 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
         view = 0;
     }
 
-    let _ = gcall(c, FIND_RIDER, [sys, view])?;
+    let _ = crate::audio_update::call_find_rider(c, view)?;
     let found = c.g[V0][0] == sx(rider);
     if found {
         // Volume: speed * 127, truncated, clamped 64..127.
@@ -444,8 +435,7 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
             let root = vbase(c, holder);
             let queue = root.wrapping_add(MON_QUEUE);
             let handle2 = read_audio(c, sys, |a| a.char_lift_handle as u32);
-            c.f[12] = 0;
-            let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [queue, handle2, 1])?;
+            let _ = crate::bank_lookup::call_bank_monitor_stop_handle(c, queue, handle2, 1, 0)?;
         }
 
         // Replay flag: human local rider in mode 2 outside replays.
@@ -453,10 +443,10 @@ pub fn ssxaudio_play_takeoff_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
         let mut fp = false;
         if local {
             let _ = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-            let be = c.g[V0][0] as u32;
-            let _ = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+            let _be = c.g[V0][0] as u32;
+            let _ = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
             if c.lb(GAME_MODE_BYTE) == 2 {
-                let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+                let _ = crate::audio_update::call_is_replay_playing(c)?;
                 fp = c.g[V0][0] == 0;
             }
         }

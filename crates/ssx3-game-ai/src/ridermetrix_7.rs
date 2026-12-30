@@ -22,8 +22,6 @@
 //!
 //! Tick rate: nothing here depends on the game rate.
 
-/// `RiderMetrix_ShowHUDText(m, id, text, a3)` with the scale in `f12`.
-const SHOW_HUD_TEXT: u32 = 0x0011_7ae8;
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -38,6 +36,7 @@ type R<T> = Result<T, Unwound>;
 
 /// The value of `gp` the game runs with: `.lit4` constants are at `gp - off`.
 const GP_BASE: u32 = 0x004a_30f0;
+const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
 // --- The rider's id slot. -----------------------------------------------------------------------
 
@@ -73,17 +72,6 @@ const TERMINAL_TABLE: u32 = 0x004a_6310;
 const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
 /// `float RiderMetrix_FinishTrick(m, a1, a2, a3, t0, t1)`.
 const FINISH_TRICK: u32 = 0x0011_a228;
-const RESET: u32 = 0x0011_7540;
-/// `BELibrary_GetInstance()`, `BELibrary_GetInterface(be, 13)`.
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `MessageCenter_CheckCashMessages(id, cash)`, `BERewardInt_AddPointsForRider(stats, id, cash)`.
-const CHECK_CASH_MESSAGES: u32 = 0x001e_3760;
-const ADD_POINTS_FOR_RIDER: u32 = 0x0015_97b0;
-const BUILD_NAME: u32 = 0x0011_6950;
-const EA_MEMSET: u32 = 0x003e_6448;
-const EA_MEMFREE: u32 = 0x0031_7e98;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
 // --- Memory helpers. ----------------------------------------------------------------------------
 
@@ -182,12 +170,12 @@ pub fn award_points(c: &mut Cpu, m: u32, kind: u64, cash: u32, a3: u32) -> R<Fpu
     if players != 0 && players < 10 {
         return Ok(FpuF32::ZERO);
     }
-    let be = gcall(c, BE_GET_INSTANCE, [players as u32, 0, cash, a3])?;
+    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     let stats = gcall(c, BE_GET_INTERFACE, [be, 13, cash, a3])?;
     let id = rider_id(c, m, cash, a3)?;
-    gcall(c, CHECK_CASH_MESSAGES, [id, cash, cash, a3])?;
+    ssx3_game_fe::fepopups_4::call_check_cash_messages_a(c, id, cash)?;
     let id = rider_id(c, m, cash, a3)?;
-    gcall(c, ADD_POINTS_FOR_RIDER, [stats, id, cash, a3])?;
+    ssx3_game_be::beintreward_5::call_be_reward_int_add_points_for_rider(c, stats, id, cash)?;
     c.f[12] = lit(c, LIT_CASH_SCALE);
     gcall(c, SHOW_HUD_NUMBER, [m, 0x18, cash, 0])?;
     match kind {
@@ -231,8 +219,7 @@ fn a_award_points(c: &mut Cpu) {
 /// `float RiderMetrix_ShowWrongWay(m)` (0x11a088): the "wrong way" text is shown as HUD message
 /// 0x33 at scale 1.5. 0.0.
 pub fn show_wrong_way(c: &mut Cpu, m: u32) -> R<FpuF32> {
-    c.f[12] = F_1_5;
-    gcall(c, SHOW_HUD_TEXT, [m, 0x33, WRONG_WAY_TEXT, 0])?;
+    crate::ridermetrix_5::call_show_hud_text(c, m, 0x33, WRONG_WAY_TEXT, 0, F_1_5)?;
     Ok(FpuF32::ZERO)
 }
 
@@ -290,7 +277,7 @@ fn a_fill_table_4a6310(c: &mut Cpu) {
 /// `b9 & 0xf` at 12, `b10 & 7` at 16, `b11 & 7` at 19, `b12 & 0xf` at 28, `b13 & 0x7f` at 35,
 /// `b14 & 0x7f` at 43), bit 42 when the last field is not zero, and `Trick_BuildName(buf, id,
 /// size)` writes its name into `buf`. No entry: `buf[0] = 0`.
-pub fn get_bonus_trick_name(c: &mut Cpu, buf: u32, trick: u64, size: u32, a3: u32) -> R<()> {
+pub fn get_bonus_trick_name(c: &mut Cpu, buf: u32, trick: u64, _size: u32, _a3: u32) -> R<()> {
     for i in 0..MONSTER_COUNT {
         let e = MONSTER_TABLE + MONSTER_SIZE * i;
         let word = rd32(c, e) as i32 as i64 as u64;
@@ -298,7 +285,7 @@ pub fn get_bonus_trick_name(c: &mut Cpu, buf: u32, trick: u64, size: u32, a3: u3
             continue;
         }
         return lend(c, 0x10, |c, id| {
-            gcall(c, EA_MEMSET, [id, 0, 8, a3])?;
+            ssx3_game_libc::mem::call_ea_mem_set(c, id, 0, 8)?;
             let b = |c: &mut Cpu, k: u32| c.lbu(e + k);
             let mut v = c.ld(id);
             v = (v & !(0x3 << 10)) | ((b(c, 8) & 3) << 10);
@@ -312,7 +299,7 @@ pub fn get_bonus_trick_name(c: &mut Cpu, buf: u32, trick: u64, size: u32, a3: u3
                 v |= 1 << 42;
             }
             c.sd(id, v);
-            gcall(c, BUILD_NAME, [buf, id, size, a3])?;
+            ssx3_game_seg::seg_14b10::call_trick_build_name(c, buf, id)?;
             Ok(())
         });
     }
@@ -329,7 +316,7 @@ fn a_get_bonus_trick_name(c: &mut Cpu) {
 /// `cRiderMetrix *RiderMetrix_ctor(m)` (0x117248): the rider (+0x1ac), the HUD bank (+0x1b0),
 /// +0x1b4 and +0x1c8 are cleared, +0x1c4 is 1.0, then `RiderMetrix_Reset(m)` (with the caller's
 /// `a1`..`a3`, as the old body leaves them). Returns `m`.
-pub fn ctor(c: &mut Cpu, m: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn ctor(c: &mut Cpu, m: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
     with_metrix(c, m, |x| {
         x.rider = 0;
         x.hu_dfx = 0;
@@ -337,7 +324,7 @@ pub fn ctor(c: &mut Cpu, m: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
         x.points_total_initial = 0;
         x.points_multiplier = 1.0;
     });
-    gcall(c, RESET, [m, a1, a2, a3])?;
+    crate::ridermetrix::call_reset(c, m)?;
     Ok(m)
 }
 
@@ -350,13 +337,13 @@ fn a_ctor(c: &mut Cpu) {
 /// `void RiderMetrix_dtor(m, flags)` (0x117290): the HUD bank (+0x1b0), when there is one, is
 /// freed; with bit 0 of `flags` the object is deleted too. Both calls get the caller's
 /// `a1`..`a3` as the old body leaves them.
-pub fn dtor(c: &mut Cpu, m: u32, flags: u32, a2: u32, a3: u32) -> R<()> {
+pub fn dtor(c: &mut Cpu, m: u32, flags: u32, _a2: u32, _a3: u32) -> R<()> {
     let hud = read_metrix(c, m, |x| x.hu_dfx);
     if hud != 0 {
-        gcall(c, EA_MEMFREE, [hud, flags, a2, a3])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, hud)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [m, flags, a2, a3])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, m)?;
     }
     Ok(())
 }

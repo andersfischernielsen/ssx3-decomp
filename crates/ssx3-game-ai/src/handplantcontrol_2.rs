@@ -32,15 +32,6 @@
 //! value the old body had loaded there before the overlap query; a real callee clobbers it).
 //! Kernel services: none.
 
-/// `AirPredictor_Update(predictor, &pos, &vel)` (the step in `f12`).
-const PREDICTOR_UPDATE: u32 = 0x0011_3648;
-/// `Rider_UpdateOrientation(rider, &target_row, &up_vector)` (the turn gain in `f12`, the turn
-/// amount in `f13`).
-const UPDATE_ORIENTATION: u32 = 0x0012_1aa0;
-/// `Rider_BuildWorldMatrix(rider)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
-/// `AnimController_PlayAnim(controller, anim, flags)` (the blend in `f12`).
-const PLAY_ANIM: u32 = 0x0031_28e8;
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{self, FpuF32, VuF32};
@@ -219,12 +210,13 @@ fn last_turn_gain(c: &mut Cpu, time_scale: FpuF32) -> FpuF32 {
 /// turn amount in `f13`.
 fn orient(c: &mut Cpu, rider: u32, up: u32, gain: FpuF32, amount: FpuF32) -> R<()> {
     let predictor = read_rider(c, rider, |r| r.air_predictor);
-    c.f[12] = gain.0;
-    c.f[13] = amount.0;
-    gcall(
+    crate::rider_14::call_rider_update_orientation(
         c,
-        UPDATE_ORIENTATION,
-        [rider, predictor.wrapping_add(PD_ORIENT_TARGET), up],
+        rider,
+        predictor.wrapping_add(PD_ORIENT_TARGET),
+        up,
+        gain.0,
+        amount.0,
     )?;
     Ok(())
 }
@@ -241,11 +233,12 @@ pub fn rider_air_state_update(c: &mut Cpu, this: u32) -> R<()> {
         (FpuF32::from_f32(r.time_scale), r.air_predictor)
     });
     let step = time_scale * lit(c, LIT_PREDICT_STEP);
-    c.f[12] = step.0;
-    gcall(
+    crate::airpredictor::call_air_predictor_update(
         c,
-        PREDICTOR_UPDATE,
-        [predictor, rider + R_POS, rider + R_VEL],
+        predictor,
+        rider + R_POS,
+        rider + R_VEL,
+        step.0,
     )?;
 
     // The up vector for the physics step, then the constant gravity step.
@@ -263,7 +256,7 @@ pub fn rider_air_state_update(c: &mut Cpu, this: u32) -> R<()> {
         steer(c, this)?;
     }
     let rider = rider_of(c, this);
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 
@@ -442,11 +435,23 @@ pub fn rider_air_state_play_land_anim(c: &mut Cpu, this: u32, speed: FpuF32) -> 
     let controller = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = FpuF32::from_f32(-1.0).0;
     if hard {
-        gcall(c, PLAY_ANIM, [controller, ANIM_HARD_LANDING, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            controller,
+            ANIM_HARD_LANDING,
+            0,
+            c.f[12],
+        )?;
         let rider = rider_of(c, this);
         with_rider(c, rider, |r| r.spin_rate = 0.0);
     } else {
-        gcall(c, PLAY_ANIM, [controller, ANIM_SOFT_LANDING, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            controller,
+            ANIM_SOFT_LANDING,
+            0,
+            c.f[12],
+        )?;
     }
     Ok(())
 }
@@ -470,7 +475,7 @@ pub fn rider_railslide_state_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = vbase(c, this + RS_RIDER);
     crate::rider_8::call_rider_update_board_lean(c, rider, rider + R_POS)?;
     let rider = vbase(c, this + RS_RIDER);
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
     // The slew step is 0.05 per 60 Hz tick: scaled off 60 Hz.
     let mut slew = lit(c, LIT_RAIL_SLEW);

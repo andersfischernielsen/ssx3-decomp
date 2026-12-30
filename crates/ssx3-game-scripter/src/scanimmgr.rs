@@ -19,9 +19,9 @@
 //! saved registers, the scratch values the old bodies left in registers.
 
 /// `operator new(size, tag, flags, 0)` (`operator_new_named`).
+#[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 use crate::abi::{arg, ret, set_ret};
-use crate::call::gcall;
 use crate::call::{Unwound, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -94,12 +94,6 @@ const ADF_DTOR: u32 = 0x0031_12c8;
 /// `AnimDataBase_FreeChanCaches(table)`.
 #[cfg(test)]
 const ANIM_DB_FREE_CHAN_CACHES: u32 = 0x0031_1110;
-/// `ScriptAnimBankMan_RemoveAll(self)`.
-const REMOVE_ALL: u32 = 0x0027_5698;
-/// `ScriptAnimBankMan_FindBank(self, id)`.
-const FIND_BANK: u32 = 0x0027_5718;
-/// `ScriptAnimBankMan_FindFreeEntry(self)`.
-const FIND_FREE_ENTRY: u32 = 0x0027_57f0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -200,7 +194,7 @@ pub fn script_anim_bank_man_remove_all(c: &mut Cpu, this: u32) -> R<()> {
 /// flag bit is set.
 pub fn script_anim_bank_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
-    gcall(c, REMOVE_ALL, [this, flags])?;
+    call_remove_all(c, this)?;
     let entries = read_bank_manager(c, this, |m| m.bank_info);
     if entries != 0 {
         ssx3_game_mem::delete::call_ea_mem_free_a(c, entries)?;
@@ -253,11 +247,11 @@ fn item_set(c: &mut Cpu, bank: u32, i: u32) -> bool {
 /// non-empty items and (when there are any) the table of their indices, and is entered in the
 /// animation database at the entry's bank number.
 pub fn script_anim_bank_man_add_bank(c: &mut Cpu, this: u32, id: u32, data: u32) -> R<u32> {
-    let found = gcall(c, FIND_BANK, [this, id, data])?;
+    let found = call_find_bank(c, this, id)?;
     if found != 0 {
         return Ok(rd32(c, found.wrapping_add(E_BANK_NUM)));
     }
-    let entry = gcall(c, FIND_FREE_ENTRY, [this, id])?;
+    let entry = call_find_free_entry(c, this)?;
     wr32(c, entry.wrapping_add(E_ID), id);
     wr32(c, entry.wrapping_add(E_DATA), data);
     let flags = read_bank_manager(c, this, |m| m.mem_flags) as u32;
@@ -279,10 +273,12 @@ pub fn script_anim_bank_man_add_bank(c: &mut Cpu, this: u32, id: u32, data: u32)
     let used = rd32(c, entry.wrapping_add(E_USED));
     if used != 0 {
         let flags = read_bank_manager(c, this, |m| m.mem_flags) as u32;
-        let map = gcall(
+        let map = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [used << 2, STR_TABLE_ANIM_ID, flags, 0],
+            used << 2,
+            STR_TABLE_ANIM_ID,
+            flags,
+            0,
         )?;
         wr32(c, entry.wrapping_add(E_MAP), map);
         if n > 0 {

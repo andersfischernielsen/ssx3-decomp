@@ -14,9 +14,12 @@ ports were installed (a test fake, a plugin) is still called through the slot.
 
 Each `gcall(c, CONST, [args])` of production code whose callee has such a function in the same
 crate or in a dependency becomes `call_<name>(c, args...)`: the arguments the callee does not
-declare are dropped (only a literal 0 in a0..a3, so the argument registers the function writes for
-register-level code below the callee are the ones `gcall` wrote), a missing a0..a3 is 0, a missing
-t0..t3 keeps the site as it is. Without `--write` it only counts. `--pairs FILE` writes the
+declare are dropped when they are 0 or an expression with no effect (no `?`, macro or `&mut`,
+and the machine only read; in a lane the callee hands on to register-level code, `p`, only a 0),
+a missing a0..a3 is 0, a missing t0..t3 keeps the site as it is. Float
+lanes come from the `c.f[12..15] = value;` lines right above the call (`--fold-only`: only such
+sites), or else the register as it is. `--hold FILE` leaves the callees listed in FILE (hex
+addresses) on `gcall`. Without `--write` it only counts. `--pairs FILE` writes the
 calls skipped because the callee's crate is not a dependency: caller crate, callee crate, calls.
 Adapters built by macros are read through `tools/rust_macros.py`; call sites inside
 `#[cfg(test)] mod` items are left alone. `--check` fails when a wrapper's parameters are not its
@@ -77,13 +80,19 @@ HOLD = set()
 ZERO = re.compile(r"^(0x0+|0)(u32)?$")
 
 
+# The a0..a3 lanes each callee hands on as they are to a register-level call (`p` in the table):
+# no parameter of its wrapper, which puts 0 there as `gcall` does, so a site may drop only a 0.
+PASSED = {}
+
+
 def signatures():
     out = {}
     for line in SIG.read_text().splitlines():
         if line.startswith("#") or not line:
             continue
         start, ints, floats = line.split("\t")
-        out[int(start, 16)] = (ints, floats)
+        PASSED[int(start, 16)] = {i for i, k in enumerate(ints) if k == "p"}
+        out[int(start, 16)] = (ints.replace("p", "-"), floats)
     return out
 
 
@@ -356,6 +365,9 @@ def main():
             dropped = [(i, x) for i, x in enumerate(items) if i >= 8 or ints[i] == "-"]
             if any(not (ZERO.match(x) or pure(x)) for i, x in dropped):
                 stats["drops an argument with an effect"] += 1
+                continue
+            if any(i in PASSED[start] and not ZERO.match(x) for i, x in dropped):
+                stats["drops an argument the callee hands on"] += 1
                 continue
             # Float lanes: the `c.f[..] = bits;` lines right above the call fold into it, when
             # nothing between them and the callee's own reads could change their value; the

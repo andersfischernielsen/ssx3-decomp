@@ -24,9 +24,8 @@
 //! `a0` of the callbacks), the `f0`/`f1` leftovers of `CreateCard`.
 
 /// `cPS2MemCard_Create()`: the new card object.
+#[cfg(test)]
 const PS2_MEMCARD_CREATE: u32 = 0x002c_22c8;
-/// `MCManager_FormatSlotName(self, dst, n)`.
-const FORMAT_SLOT_NAME: u32 = 0x0024_1dc8;
 /// `cUStr_FromAscii(dst, ascii)` (wide string from an ASCII literal).
 #[cfg(test)]
 const USTR_FROM_ASCII: u32 = 0x002c_2540;
@@ -85,6 +84,7 @@ const RETURN_TO_SLOT_STATE: u32 = 0x0024_2050;
 #[cfg(test)]
 const SET_SLOT: u32 = 0x0023_fb18;
 /// `MCManager_RefreshSlot(self)`.
+#[cfg(test)]
 const REFRESH_SLOT: u32 = 0x0023_fae0;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -241,7 +241,7 @@ pub fn card_set_state18(c: &mut Cpu, this: u32) -> R<()> {
 /// `void MCManager_CreateCard(this)` (0x23d5a8): create the card object and reset the download
 /// state (`+0x104` 0, `+0x110` 1.0, `+0x114` the timer step).
 pub fn create_card(c: &mut Cpu, this: u32) -> R<()> {
-    let card = gcall(c, PS2_MEMCARD_CREATE, [this])?;
+    let card = ssx3_game_worldpainter::quadtree::call_c_ps2_mem_card_create(c)?;
     let step = rd32(c, TIMER_STEP);
     wr32(c, this + mgr::CARD, card);
     wr32(c, this + mgr::DOWNLOAD_STEP, step);
@@ -1268,17 +1268,22 @@ use ssx3_game_base::scratch::lend;
 /// `cUStr_Sprintf(dst, fmt, ...)`.
 const USTR_SPRINTF: u32 = 0x002c_26d0;
 /// `MCManager_WriteSaveByNameW(self, name, a, b)`.
+#[cfg(test)]
 const WRITE_SAVE_BY_NAME_W: u32 = 0x0024_1000;
 /// `MCManager_GetSaveTypeTag(self, mode, buf, n)`.
+#[cfg(test)]
 const GET_SAVE_TYPE_TAG: u32 = 0x0024_1d40;
 /// `MCManager_GetProductCode(buf, n)`.
+#[cfg(test)]
 const GET_PRODUCT_CODE: u32 = 0x0024_1aa0;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(be, 5)`, `BESaveInt_BuildSystemSave(iface)`,
 /// `BESaveInt_GetSystemSaveSize(iface, 5)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+#[cfg(test)]
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 #[cfg(test)]
 const BE_BUILD_SYSTEM_SAVE: u32 = 0x0015_2758;
+#[cfg(test)]
 const BE_SYSTEM_SAVE_SIZE: u32 = 0x0015_2948;
 /// `MCManager_ReadCardStatus(self)`: the status flags.
 #[cfg(test)]
@@ -1296,6 +1301,7 @@ const QSORT: u32 = 0x0041_8ef8;
 /// `OcclusionMan_BuildVisible`, named when it stops the machine.
 const BUILD_VISIBLE: u32 = 0x0024_25c0;
 const COMPARE_BY_DISTANCE: u32 = 0x0024_2978;
+#[cfg(test)]
 const BUILD_OCCLUDER_PLANES: u32 = 0x0024_29b0;
 const UPLOAD_OCCLUDER: u32 = 0x0022_9f88;
 
@@ -1527,24 +1533,20 @@ pub fn begin_slot_select(c: &mut Cpu, this: u32) -> R<()> {
 /// (+1) and start the write of the system save under that name.
 pub fn begin_replay_write(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, SAVE_ACTIVE, 1);
-    let be = gcall(c, BE_GET_INSTANCE, [this])?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 5])?;
+    let _be = gcall(c, BE_GET_INSTANCE, [this])?;
+    let iface = ssx3_game_be::library::call_be_library_get_interface(c, 5)?;
     let system_save = ssx3_game_be::beintsavefile::call_be_save_int_build_system_save(c, iface)?;
-    let save_size = gcall(c, BE_SYSTEM_SAVE_SIZE, [iface, 5])?;
+    let save_size = ssx3_game_be::beintsavefile::call_be_save_int_get_system_save_size(c)?;
     lend(c, 0x520, |c, base| {
         let (text, name, desc, fmt) = (base, base + 0x90, base + 0x120, base + 0x320);
         ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, fmt, STR_REPLAY_FMT)?;
-        gcall(c, GET_SAVE_TYPE_TAG, [this, 2, name, 0x82])?;
-        gcall(c, GET_PRODUCT_CODE, [desc, 0x200])?;
+        call_get_save_type_tag(c, 2, name)?;
+        call_get_product_code(c, desc)?;
         let cursor = rd32(c, this + mgr_4::FILE_CURSOR);
         // The fifth argument of the variadic formatter.
         c.g[T0][0] = sx(cursor.wrapping_add(1));
         gcall(c, USTR_SPRINTF, [text, fmt, desc, name])?;
-        gcall(
-            c,
-            WRITE_SAVE_BY_NAME_W,
-            [this, text, system_save, save_size],
-        )?;
+        call_write_save_by_name_w(c, this, text, system_save, save_size)?;
         Ok(())
     })
 }
@@ -1840,7 +1842,7 @@ pub fn occlusion_man_build_visible(c: &mut Cpu, this: u32, bbox: u32) -> R<()> {
         man.active = active as i32;
         man.mask = (1 << active) - 1;
         for (i, curtain_at) in (0..active).zip(nearest) {
-            gcall(c, BUILD_OCCLUDER_PLANES, [this, eye_at, curtain_at])?;
+            call_occlusion_man_build_occluder_planes(c, eye_at, curtain_at)?;
             gcall(
                 c,
                 UPLOAD_OCCLUDER,
@@ -1974,12 +1976,11 @@ const PREV_SLOT: u32 = 0x0024_1540;
 /// `MCManager_ReadDirInfo(self, slot)`.
 #[cfg(test)]
 const READ_DIR_INFO: u32 = 0x0024_20c8;
-/// `EA_MemSet(dst, byte, n)`.
-const MEM_FILL: u32 = 0x003e_6448;
 /// `MCManager_FormatSaveDesc(self, n, dst)`.
 #[cfg(test)]
 const FORMAT_SAVE_DESC: u32 = 0x0023_cc78;
 /// `BESaveInt_GetProfileSaveSize(iface)`.
+#[cfg(test)]
 const BE_PROFILE_SAVE_SIZE: u32 = 0x0015_2ba8;
 /// `BENewPlayerInt_GetName(iface, id)`.
 const BE_NEW_PLAYER_NAME: u32 = 0x0014_7170;
@@ -2186,15 +2187,15 @@ fn begin_card_op(c: &mut Cpu, this: u32, mode: u32, last_file: u32, save: bool) 
         }
         1 => {
             wr32(c, this + mgr_5::MAX_FILES, 6);
-            let be = gcall(c, BE_GET_INSTANCE, [this])?;
-            gcall(c, BE_GET_INTERFACE, [be, 5])?;
-            gcall(c, BE_PROFILE_SAVE_SIZE, [be, 5])?
+            let _be = gcall(c, BE_GET_INSTANCE, [this])?;
+            ssx3_game_be::library::call_be_library_get_interface(c, 5)?;
+            ssx3_game_be::beintsavefile::call_be_save_int_get_profile_save_size(c)?
         }
         _ => {
             wr32(c, this + mgr_5::MAX_FILES, 1);
-            let be = gcall(c, BE_GET_INSTANCE, [this])?;
-            gcall(c, BE_GET_INTERFACE, [be, 5])?;
-            gcall(c, BE_SYSTEM_SAVE_SIZE, [be, 5])?
+            let _be = gcall(c, BE_GET_INSTANCE, [this])?;
+            ssx3_game_be::library::call_be_library_get_interface(c, 5)?;
+            ssx3_game_be::beintsavefile::call_be_save_int_get_system_save_size(c)?
         }
     };
     let card = rd32(c, this + mgr::CARD);
@@ -2202,9 +2203,9 @@ fn begin_card_op(c: &mut Cpu, this: u32, mode: u32, last_file: u32, save: bool) 
     lend(c, 0x600, |c, base| {
         let (desc, tag, fmt) = (base, base + 0x200, base + 0x400);
         ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, fmt, STR_MATCH_FMT)?;
-        gcall(c, GET_PRODUCT_CODE, [desc, 0x200])?;
+        call_get_product_code(c, desc)?;
         let mode = rd32(c, this + mgr_5::SAVE_MODE);
-        gcall(c, GET_SAVE_TYPE_TAG, [this, mode, tag, 0x100])?;
+        call_get_save_type_tag(c, mode, tag)?;
         gcall(c, USTR_SPRINTF, [this + mgr_5::REQUEST, fmt, desc, tag])?;
         Ok(())
     })
@@ -2244,7 +2245,7 @@ pub fn format_save_desc(c: &mut Cpu, this: u32, n: u32, dst: u32) -> R<()> {
             let (tag, fmt) = (base, base + 0x100);
             ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, fmt, STR_TITLE_FMT)?;
             let mode = rd32(c, this + mgr_5::SAVE_MODE);
-            gcall(c, GET_SAVE_TYPE_TAG, [this, mode, tag, 0x80])?;
+            call_get_save_type_tag(c, mode, tag)?;
             gcall(c, USTR_SPRINTF, [dst, fmt, tag, n.wrapping_add(1)])?;
             Ok(())
         }),
@@ -2272,8 +2273,8 @@ pub fn build_save_title(c: &mut Cpu, this: u32, n: u32) -> R<()> {
                 gcall(c, USTR_SPRINTF, [title, tmp, n])?;
             }
             1 => {
-                let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-                let iface = gcall(c, BE_GET_INTERFACE, [be, 1])?;
+                let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+                let iface = ssx3_game_be::library::call_be_library_get_interface(c, 1)?;
                 let id = rd32(c, this + mgr_4::FILE_LAST);
                 let player = gcall(c, BE_NEW_PLAYER_NAME, [iface, id])?;
                 ssx3_game_worldpainter::quadtree::call_ustr_from_ascii_2(c, name, player)?;
@@ -2947,7 +2948,7 @@ fn slot_has_file(c: &mut Cpu, this: u32, s: i32) -> R<bool> {
 fn finish_slot_step(c: &mut Cpu, this: u32, s: i32) -> R<()> {
     if rd32(c, this + mgr::SLOT) as i32 != s {
         call_set_slot(c, this, s as u32)?;
-        gcall(c, REFRESH_SLOT, [this, s as u32])?;
+        call_refresh_slot(c, this)?;
     }
     wr32(c, this + mgr_6::CLEARED, 0);
     Ok(())
@@ -3370,13 +3371,13 @@ pub fn get_status_text(c: &mut Cpu, this: u32, out: u32, _n: u32) -> R<()> {
     lend(c, 0x400, |c, base| {
         let (num, num2) = (base, base + 0x200);
         let slot = rd32(c, this + mgr::SLOT);
-        gcall(c, FORMAT_SLOT_NAME, [this, num, slot])?;
+        call_format_slot_name(c, num, slot)?;
         let state = rd32(c, this + mgr::STATE);
         let (key, arg) = match state {
             0 | 2 | 3 | 6 | 7 | 0xd | 0x1d | 0x31..=0x36 => (text::CHECKING, num),
             4 => {
                 let slot = rd32(c, this + mgr::SLOT);
-                gcall(c, FORMAT_SLOT_NAME, [this, num2, slot])?;
+                call_format_slot_name(c, num2, slot)?;
                 (text::NO_CARD, num2)
             }
             0xa | 0xb | 0x27 | 0x28 => (text::FORMATTING, num),
@@ -3483,7 +3484,7 @@ fn card_error_text(c: &mut Cpu, this: u32, idx: u32, dst: Option<u32>) -> R<Opti
             }
             (None, true)
         };
-        gcall(c, FORMAT_SLOT_NAME, [this, buf, idx])?;
+        call_format_slot_name(c, buf, idx)?;
         if copy_name {
             let name = this
                 .wrapping_add(idx.wrapping_mul(dev_rec::SIZE))
@@ -3584,7 +3585,7 @@ pub fn read_dir_info(c: &mut Cpu, this: u32, i: u32) -> R<()> {
     }
     let name = dev.wrapping_add(DEV_NAME);
     // The fourth argument is the 1 the old body left in `a3`.
-    gcall(c, MEM_FILL, [name, 0, 0xc8, 1])?;
+    ssx3_game_libc::mem::call_ea_mem_set(c, name, 0, 0xc8)?;
     if card_call_1(c, this, card_8::SLOT_V48, i)? != 0
         || card_call_1(c, this, card_8::SLOT_V50, i)? != 0
         || card_call_1(c, this, card_8::SLOT_V60, i)? != 0

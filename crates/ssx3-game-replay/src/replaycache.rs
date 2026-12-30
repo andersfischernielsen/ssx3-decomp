@@ -28,10 +28,13 @@
 //! table in the image holds only those), and the register leftovers.
 
 /// `EA_MemAllocNamed(size, tag, 0, 0)` (`operator new`), as `Player_AllocReplayCache` calls it.
+#[cfg(test)]
 const OPERATOR_NEW_TAGGED: u32 = 0x0031_7d70;
 /// `InSeq_HeapAlloc(heap, size)`.
+#[cfg(test)]
 const IN_SEQ_HEAP_ALLOC: u32 = 0x0027_2308;
 /// `Replay_HighlightSlotClear(slot, index)`.
+#[cfg(test)]
 const HIGHLIGHT_SLOT_CLEAR: u32 = 0x0026_e800;
 #[cfg(test)]
 const IN_SEQ_CHANNEL_GET_LENGTH: u32 = 0x0027_4348;
@@ -83,6 +86,9 @@ const REPLAY_RECYCLE_OLDEST_SNAPSHOT: u32 = 0x0027_01a0;
 const SNAPSHOT_LIST_POP_FRONT: u32 = 0x0026_e670;
 /// `Replay_FindSnapshot(replay, frame_limit)`.
 const REPLAY_FIND_SNAPSHOT: u32 = 0x0026_e448;
+
+/// The frame limit `Replay_SeekToEnd` looks the oldest snapshot up with.
+const FRAME_LIMIT: u32 = 100_000_000;
 /// `RunList_Seek(run_list, position)`.
 #[cfg(test)]
 const RUN_LIST_SEEK: u32 = 0x0026_d4d8;
@@ -106,6 +112,7 @@ const REPLAY_FIND_RIDER_INDEX: u32 = 0x0027_0730;
 #[cfg(test)]
 const REPLAY_BEGIN_HIGHLIGHT: u32 = 0x0027_0b88;
 /// `Replay_EmptyRiderHook(replay, data)`.
+#[cfg(test)]
 const REPLAY_EMPTY_RIDER_HOOK: u32 = 0x0027_05a8;
 /// `Replay_EndHighlight(replay, slot, data, flag)`.
 #[cfg(test)]
@@ -136,8 +143,6 @@ const ID_GETTER_SLOT: u32 = 0x38;
 /// The allocation tag and the size of a replay cache.
 const REPLAY_CACHE_TAG: u32 = 0x0048_17b0;
 const REPLAY_CACHE_SIZE: u32 = 0x10;
-/// The frame limit `Replay_SeekToEnd` looks the oldest snapshot up with.
-const FRAME_LIMIT: u32 = 100_000_000;
 /// Instant replays only count after this many ms of recording.
 const INSTANT_REPLAY_MIN: i32 = 1000;
 
@@ -291,10 +296,12 @@ pub fn player_alloc_replay_cache(c: &mut Cpu, player: u32) -> R<u32> {
     let slots = read_replay(c, player, |r| r.input_cache);
     for (i, slot) in slots.into_iter().enumerate() {
         if slot == 0 {
-            let memory = gcall(
+            let memory = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
                 c,
-                OPERATOR_NEW_TAGGED,
-                [REPLAY_CACHE_SIZE, REPLAY_CACHE_TAG, 0, 0],
+                REPLAY_CACHE_SIZE,
+                REPLAY_CACHE_TAG,
+                0,
+                0,
             )?;
             let cache = crate::playbackman::call_cache_ctor(c, memory)?;
             with_replay(c, player, |r| r.input_cache[i] = cache);
@@ -516,7 +523,7 @@ pub fn replay_on_rider_launch(c: &mut Cpu, replay: u32, rider_id: u32, data: u32
     let index = call_find_rider_index(c, rider_id)?;
     if (index as i32) >= 0 {
         call_a5_begin_highlight(c, replay, index, data)?;
-        gcall(c, REPLAY_EMPTY_RIDER_HOOK, [replay, data])?;
+        call_empty_rider_hook(c)?;
     }
     Ok(())
 }
@@ -614,8 +621,10 @@ const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
 /// `BELibrary_GetSaveDataSize(library)`.
 const BELIBRARY_GET_SAVE_DATA_SIZE: u32 = 0x0014_e048;
 /// `operator_new_named(size, tag, flags, 0)`.
+#[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `__builtin_delete(ptr)`.
+#[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `EA_MemFree(ptr)`.
 #[cfg(test)]
@@ -624,6 +633,7 @@ const EA_MEM_FREE: u32 = 0x0031_7e98;
 #[cfg(test)]
 const EA_MEM_SET: u32 = 0x003e_6448;
 /// `EA_MemCopy(dst, src, size)`.
+#[cfg(test)]
 const EA_MEM_COPY: u32 = 0x003e_6574;
 
 /// The tags of the two save buffers (`D_00481800`, `D_00481810`) and the allocation flags.
@@ -728,7 +738,7 @@ pub fn replay_end_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32, mode
     }
     let score = crate::replay::call_highlight_slot_score(c, slot_ptr, data, mode)?;
     if score == 0 {
-        gcall(c, HIGHLIGHT_SLOT_CLEAR, [slot_ptr, slot])?;
+        crate::replay::call_highlight_slot_clear(c, slot_ptr)?;
     } else {
         let count = call_count_highlights(c, replay, slot, mode)? as i32;
         let max = call_get_max_highlights(c, replay, mode)? as i32;
@@ -797,16 +807,20 @@ pub fn replay_begin_save(c: &mut Cpu, this: u32) -> R<()> {
 /// `void Replay_AllocSaveBuffers(replay)` (0x270f20): the 16 KB output block (`+0x63c`) and the
 /// 0xc800 byte header buffer (`+0x640`).
 pub fn replay_alloc_save_buffers(c: &mut Cpu, this: u32) -> R<()> {
-    let block = gcall(
+    let block = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        OPERATOR_NEW_TAGGED,
-        [SAVE_BLOCK_SIZE, SAVE_TAG_BLOCK, SAVE_ALLOC_FLAGS, 0],
+        SAVE_BLOCK_SIZE,
+        SAVE_TAG_BLOCK,
+        SAVE_ALLOC_FLAGS,
+        0,
     )?;
     with_replay(c, this, |r| r.write_block = block);
-    let header = gcall(
+    let header = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [SAVE_HEADER_SIZE, SAVE_TAG_HEADER, SAVE_ALLOC_FLAGS, 0],
+        SAVE_HEADER_SIZE,
+        SAVE_TAG_HEADER,
+        SAVE_ALLOC_FLAGS,
+        0,
     )?;
     with_replay(c, this, |r| r.write_tmp = header);
     Ok(())
@@ -1014,11 +1028,7 @@ pub fn replay_save_write_footer(c: &mut Cpu, this: u32) -> R<()> {
     let header = read_replay(c, this, |r| r.write_tmp);
     // The copy reads the two typed words by address.
     c.peek_span(this.wrapping_add(WRITE_CHECK_SUM_AT), 8, |c| {
-        gcall(
-            c,
-            EA_MEM_COPY,
-            [header, this.wrapping_add(WRITE_CHECK_SUM_AT), 8],
-        )
+        ssx3_game_libc::mem::call_ea_mem_copy(c, header, this.wrapping_add(WRITE_CHECK_SUM_AT), 8)
     })?;
     let header = read_replay(c, this, |r| r.write_tmp);
     call_save_emit(c, this, header, 8)?;
@@ -1067,10 +1077,12 @@ use crate::ps2f::FpuF32;
 #[cfg(test)]
 const IN_SEQ_HEAP_FREE: u32 = 0x0027_23a8;
 /// `InSeq_HeapDelete(block)`.
+#[cfg(test)]
 const IN_SEQ_HEAP_DELETE: u32 = 0x0027_24e8;
 /// `InSeq_GetInstance(inseq, slot)`.
 const IN_SEQ_GET_INSTANCE: u32 = 0x0027_2cc0;
 /// `InSeq_InstanceStart(instance, owner)`.
+#[cfg(test)]
 const IN_SEQ_INSTANCE_START: u32 = 0x0027_4830;
 /// `InSeq_InstanceStop(instance)`.
 const IN_SEQ_INSTANCE_STOP: u32 = 0x0027_4918;
@@ -1078,8 +1090,10 @@ const IN_SEQ_INSTANCE_STOP: u32 = 0x0027_4918;
 #[cfg(test)]
 const IN_SEQ_INSTANCE_UPDATE: u32 = 0x0027_4a30;
 /// `InSeq_InstanceSetup(instance, src, inseq, id)`.
+#[cfg(test)]
 const IN_SEQ_INSTANCE_SETUP: u32 = 0x0027_45c0;
 /// `InSeq_InstanceRelease(instance)`.
+#[cfg(test)]
 const IN_SEQ_INSTANCE_RELEASE: u32 = 0x0027_46f8;
 /// `Math_EvalCubic(coeffs, t)` (`t` in f12, the result in f0).
 const MATH_EVAL_CUBIC: u32 = 0x0027_2570;
@@ -1089,8 +1103,10 @@ const IN_SEQ_STOP: u32 = 0x0027_2b58;
 /// `InSeq_SpanTrackStop(track)`.
 const IN_SEQ_SPAN_TRACK_STOP: u32 = 0x0027_2ec0;
 /// `InSeq_SpanTrackActivateKey(track, key)`.
+#[cfg(test)]
 const IN_SEQ_SPAN_TRACK_ACTIVATE_KEY: u32 = 0x0027_30c0;
 /// `InSeq_SpanTrackNextKey(track)`.
+#[cfg(test)]
 const IN_SEQ_SPAN_TRACK_NEXT_KEY: u32 = 0x0027_3140;
 
 // The old field names the fixtures still write raw (the objects' guest layout).
@@ -1462,7 +1478,7 @@ pub fn in_seq_curve_track_update(c: &mut Cpu, this: u32, t: FpuF32) -> R<u32> {
 pub fn in_seq_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let flags = flags & 1;
     if flags != 0 {
-        gcall(c, BUILTIN_DELETE, [this, flags])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -1491,10 +1507,12 @@ pub fn in_seq_start_sequence(c: &mut Cpu, this: u32, src: u32) -> R<u32> {
     if next != 0 {
         with_script_main_node(c, next, |n| n.prev = 0);
     }
-    gcall(
+    crate::replaycache_6::call_instance_setup(
         c,
-        IN_SEQ_INSTANCE_SETUP,
-        [slot.wrapping_add(NODE_PLAYER), src, this, id as u32],
+        slot.wrapping_add(NODE_PLAYER),
+        src,
+        this,
+        id as u32,
     )?;
     let live = read_in_seq(c, this, |s| s.script_used);
     with_script_main_node(c, slot, |n| n.next = live);
@@ -1511,11 +1529,7 @@ pub fn in_seq_free_sequence(c: &mut Cpu, this: u32, index: u32) -> R<()> {
     call_in_seq_stop(c, this, index)?;
     let base = read_in_seq(c, this, |s| s.script_heap);
     let slot = base.wrapping_add(index.wrapping_mul(ScriptMainNode::SIZE));
-    gcall(
-        c,
-        IN_SEQ_INSTANCE_RELEASE,
-        [slot.wrapping_add(NODE_PLAYER), index],
-    )?;
+    crate::replaycache_6::call_instance_release(c, slot.wrapping_add(NODE_PLAYER))?;
     let (prev, next) = read_script_main_node(c, slot, |n| (n.prev, n.next));
     if prev == 0 {
         with_in_seq(c, this, |s| s.script_used = next);
@@ -1546,14 +1560,14 @@ pub fn in_seq_free_sequence(c: &mut Cpu, this: u32, index: u32) -> R<()> {
 /// `owner` (the compiled body leaves `a2` set for the callee).
 pub fn in_seq_play(c: &mut Cpu, this: u32, index: u32, owner: u32) -> R<()> {
     let instance = gcall(c, IN_SEQ_GET_INSTANCE, [this, index, owner])?;
-    gcall(c, IN_SEQ_INSTANCE_START, [instance, owner, owner])?;
+    call_a5_instance_start(c, instance, owner)?;
     Ok(())
 }
 
 /// `void InSeq_Stop(this, index)` (0x272b58): stop the instance of slot `index`.
 pub fn in_seq_stop(c: &mut Cpu, this: u32, index: u32) -> R<()> {
     let instance = gcall(c, IN_SEQ_GET_INSTANCE, [this, index])?;
-    gcall(c, IN_SEQ_INSTANCE_STOP, [instance, index])?;
+    crate::replaycache_6::call_instance_stop(c, instance)?;
     Ok(())
 }
 
@@ -1584,11 +1598,7 @@ pub fn in_seq_span_track_start(
     if rd16(c, data) != 0 {
         let slots = rd16(c, data.wrapping_add(2));
         let heap = owner_heap(c, owner);
-        let memory = gcall(
-            c,
-            IN_SEQ_HEAP_ALLOC,
-            [heap, slots.wrapping_mul(BlockEntry::SIZE), owner, flags],
-        )?;
+        let memory = call_a5_heap_alloc(c, heap, slots.wrapping_mul(BlockEntry::SIZE))?;
         adopt_entries::<BlockEntry>(c, memory, slots, BlockEntry::SIZE);
         let base = with_channel_block(c, this, |t| {
             t.block_array = memory;
@@ -1602,8 +1612,8 @@ pub fn in_seq_span_track_start(
                 let f = rd32(c, flags);
                 wr32(c, flags, f | 4);
                 let key = read_channel_block(c, this, |t| t.next_key);
-                gcall(c, IN_SEQ_SPAN_TRACK_ACTIVATE_KEY, [this, key, owner, flags])?;
-                gcall(c, IN_SEQ_SPAN_TRACK_NEXT_KEY, [this, key, owner, flags])?;
+                call_span_track_activate_key(c, this, key)?;
+                call_span_track_next_key(c, this)?;
                 let key = read_channel_block(c, this, |t| t.next_key);
                 if key == 0 || rd16(c, key.wrapping_add(4)) != 0 {
                     break;
@@ -1707,12 +1717,15 @@ pub fn in_seq_span_track_next_key(c: &mut Cpu, this: u32) {
 /// destructors and of the channel release, called by address.
 const IN_SEQ_EVENT_TRACK_STOP: u32 = 0x0027_32c8;
 const IN_SEQ_RAMP_TRACK_STOP: u32 = 0x0027_3630;
+#[cfg(test)]
 const IN_SEQ_CHANNEL_RELEASE: u32 = 0x0027_3a00;
 /// `InSeq_ChannelStop` (0x273dc0).
 #[cfg(test)]
 const IN_SEQ_CHANNEL_STOP: u32 = 0x0027_3dc0;
 /// `InSeq_EventTrackFireKey` / `InSeq_EventTrackNextKey`, as `InSeq_EventTrackStart` calls them.
+#[cfg(test)]
 const IN_SEQ_EVENT_TRACK_FIRE_KEY: u32 = 0x0027_3418;
+#[cfg(test)]
 const IN_SEQ_EVENT_TRACK_NEXT_KEY: u32 = 0x0027_3468;
 
 /// Event track: the element array, its count and the remembered event frame (guest offsets, for
@@ -1764,7 +1777,7 @@ fn track_dtor(c: &mut Cpu, this: u32, vtable: u32, stop: u32, flags: u32) -> R<(
     wr32(c, this.wrapping_add(CHANNEL_VPTR), vtable);
     gcall(c, stop, [this, flags])?;
     if flags & 1 != 0 {
-        gcall(c, IN_SEQ_HEAP_DELETE, [this, flags])?;
+        crate::replaycache_6::call_heap_delete(c, this)?;
     }
     Ok(())
 }
@@ -1843,11 +1856,7 @@ pub fn in_seq_event_track_start(
     if rd16(c, data) != 0 {
         let slots = rd16(c, data.wrapping_add(2));
         let heap = owner_heap(c, owner);
-        let memory = gcall(
-            c,
-            IN_SEQ_HEAP_ALLOC,
-            [heap, slots.wrapping_mul(EventEntry::SIZE), owner, flags],
-        )?;
+        let memory = call_a5_heap_alloc(c, heap, slots.wrapping_mul(EventEntry::SIZE))?;
         adopt_entries::<EventEntry>(c, memory, slots, EventEntry::SIZE);
         let base = with_channel_event(c, this, |t| {
             t.event_array = memory;
@@ -1857,14 +1866,12 @@ pub fn in_seq_event_track_start(
         });
         let cursor = base.wrapping_add(4);
         if cursor != 0 && rd16(c, base.wrapping_add(6)) == 0 {
-            let mut a2 = owner;
             loop {
                 let f = rd32(c, flags);
                 wr32(c, flags, f | 0x10);
                 let key = read_channel_event(c, this, |t| t.next_key);
-                gcall(c, IN_SEQ_EVENT_TRACK_FIRE_KEY, [this, key, a2, flags])?;
-                a2 = this;
-                gcall(c, IN_SEQ_EVENT_TRACK_NEXT_KEY, [this, key, a2, flags])?;
+                call_event_track_fire_key(c, this, key)?;
+                call_event_track_next_key(c, this)?;
                 let key = with_channel_event(c, this, |t| {
                     t.event_frame = 0.0;
                     t.next_key
@@ -2009,9 +2016,9 @@ pub fn in_seq_channel_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// `void InSeq_Channel_dtor(this, flags)` (0x273970): release the channel, then delete it from
 /// the heap when bit 0 of `flags` is set (`a1` still holds `flags` for both callees).
 pub fn in_seq_channel_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    gcall(c, IN_SEQ_CHANNEL_RELEASE, [this, flags])?;
+    call_channel_release(c, this)?;
     if flags & 1 != 0 {
-        gcall(c, IN_SEQ_HEAP_DELETE, [this, flags])?;
+        crate::replaycache_6::call_heap_delete(c, this)?;
     }
     Ok(())
 }
@@ -2592,6 +2599,7 @@ const IN_SEQ_CHANNEL_ADVANCE: u32 = 0x0027_4100;
 const IN_SEQ_CHANNEL_UPDATE_TRACKS: u32 = 0x0027_43e8;
 const IN_SEQ_RAMP_TRACK_ACTIVATE_KEY: u32 = 0x0027_3860;
 const IN_SEQ_RAMP_TRACK_NEXT_KEY: u32 = 0x0027_38f8;
+#[cfg(test)]
 const REPLAY_HIGHLIGHT_SLOT_BEGIN: u32 = 0x0026_e6e0;
 
 // The instance's guest offsets, for the fixtures.
@@ -3193,11 +3201,7 @@ pub fn replay_begin_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32) ->
         return Ok(());
     }
     let snapshot = read_frame_list(c, replay.wrapping_add(FRAME_LIST_AT), |l| l.head);
-    gcall(
-        c,
-        REPLAY_HIGHLIGHT_SLOT_BEGIN,
-        [slot_ptr, snapshot, data, replay],
-    )?;
+    crate::replay::call_highlight_slot_begin(c, slot_ptr, snapshot, data)?;
     Ok(())
 }
 

@@ -42,8 +42,6 @@ type V4 = [VuF32; 4];
 /// `int Rider_GetSubState(Rider*)`.
 /// The spin sub-state's pose record (`RiderSpinSub_ApplyPoseRotation`'s first argument).
 const SPIN_SUB_POSE: u32 = 0x230;
-/// `void RiderSpinSub_ApplyPoseRotation(SpinSub*, Xform* root)`.
-const SPIN_SUB_APPLY_POSE_ROTATION: u32 = 0x0013_4dd0;
 /// `float Math_Asin(float)` (`f12` in, `f0` out).
 const MATH_ASIN: u32 = 0x0031_c128;
 /// `void Math_SinCos(float angle /*f12*/, float* sin, float* cos)`.
@@ -320,10 +318,10 @@ pub fn rider_update_skeleton(c: &mut Cpu, r: u32) -> R<()> {
         let sub = crate::rider_accessors::call_get_sub_state(c, r)?;
         if sub == SUB_STATE_SPIN {
             let spin_sub = read_rider(c, r, |x| x.rider_handler);
-            gcall(
+            crate::ai_6::call_rider_spin_sub_apply_pose_rotation(
                 c,
-                SPIN_SUB_APPLY_POSE_ROTATION,
-                [spin_sub.wrapping_add(SPIN_SUB_POSE), xf],
+                spin_sub.wrapping_add(SPIN_SUB_POSE),
+                xf,
             )?;
         }
         crate::rider_8::call_rider_update_board_lean(c, r, xf)?;

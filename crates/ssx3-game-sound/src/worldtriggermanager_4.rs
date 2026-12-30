@@ -24,7 +24,6 @@
 //! registers the old bodies leave for callees that do not read them, and the `v0` leftovers of
 //! void functions. Kernel services: none (the sound lock calls are guest calls).
 
-const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -46,7 +45,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const CROWD_AUDIO_REMOVE_SOURCE: u32 = 0x002a_72d8;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -619,7 +617,7 @@ pub fn world_trigger_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
     if crowd {
         let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
         if handle != WTI_NO_HANDLE {
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [this])?;
+            let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
             let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
             c.f[12] = FADE_QUARTER;
             gcall(c, CROWD_AUDIO_REMOVE_SOURCE, [audio, handle])?;
@@ -627,15 +625,16 @@ pub fn world_trigger_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
         if handle != WTI_NO_HANDLE {
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [this])?;
+            let audio = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
             let root = vbase(c, audio.wrapping_add(AUDIO_CHANNELS));
             let monitor = vbase(c, root);
             let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
-            c.f[12] = FADE_QUARTER;
-            gcall(
+            crate::bank_lookup::call_bank_monitor_stop_handle(
                 c,
-                BANK_MONITOR_STOP_HANDLE,
-                [monitor.wrapping_add(BM_QUEUE), handle, 1],
+                monitor.wrapping_add(BM_QUEUE),
+                handle,
+                1,
+                FADE_QUARTER,
             )?;
         }
     }

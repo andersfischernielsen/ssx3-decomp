@@ -29,8 +29,10 @@
 //! The list walks are unbounded, as the old ones (a cyclic list never ends in either).
 
 /// `EA_MemAllocNamed(size, name, flags, align)`.
+#[cfg(test)]
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `operator delete` (`__builtin_delete`).
+#[cfg(test)]
 const DELETE: u32 = 0x0031_7e50;
 use crate::abi::{arg, farg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
@@ -51,13 +53,16 @@ type R<T> = Result<T, Unwound>;
 #[cfg(test)]
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 /// `AnimSequence_ctor(seq, type)`.
+#[cfg(test)]
 const ANIM_SEQUENCE_CTOR: u32 = 0x0031_3508;
 /// `AnimSequence_FadeOut(seq, float time)`.
+#[cfg(test)]
 const ANIM_SEQUENCE_FADE_OUT: u32 = 0x0031_3a20;
 /// `AnimSequence_SetTrackAnim(seq, track, anim)`.
 #[cfg(test)]
 const SET_TRACK_ANIM: u32 = 0x0031_3c50;
 /// `AnimSequence_SetTrackTime(seq, track, float time)`.
+#[cfg(test)]
 const SET_TRACK_TIME: u32 = 0x0031_3cf0;
 /// `AnimSequence_SetTrackLoop(seq, track, loop)`.
 #[cfg(test)]
@@ -66,10 +71,13 @@ const SET_TRACK_LOOP: u32 = 0x0031_3d40;
 #[cfg(test)]
 const GET_TRACK_BLEND_WEIGHT: u32 = 0x0031_3d70;
 /// `AnimSequence_Save(seq, stream)`.
+#[cfg(test)]
 const ANIM_SEQUENCE_SAVE: u32 = 0x0031_3dd0;
 /// `AnimSeqList_PushNew(list, type)`.
+#[cfg(test)]
 const ANIM_SEQ_LIST_PUSH_NEW: u32 = 0x0031_42f8;
 /// `MdfFile_Free(file)`.
+#[cfg(test)]
 const MDF_FILE_FREE: u32 = 0x0031_49d0;
 /// `MdfFile_CreateModel(file, index)`.
 #[cfg(test)]
@@ -258,10 +266,12 @@ pub fn set_track_loop(c: &mut Cpu, seq: u32, track: u32, looping: u32) {
 /// `void AnimSequence_AddTrigger(AnimSequence* seq, int key, float time)` (0x313a70): a new node
 /// `{ key, 0, time, old head }` at the head of the trigger list. `time` is the float's bits.
 pub fn add_trigger(c: &mut Cpu, seq: u32, key: u32, time: u32) -> R<()> {
-    let node = gcall(
+    let node = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [TRIG_SIZE, TRIGGER_ALLOC_NAME, ALLOC_FLAGS, 0],
+        TRIG_SIZE,
+        TRIGGER_ALLOC_NAME,
+        ALLOC_FLAGS,
+        0,
     )?;
     let head = triggers_of(c, seq);
     set_triggers(c, seq, node);
@@ -275,10 +285,12 @@ pub fn add_trigger(c: &mut Cpu, seq: u32, key: u32, time: u32) -> R<()> {
 /// `void AnimSequence_AddEventTrigger(AnimSequence* seq, int key)` (0x313ad8): a new node
 /// `{ key, 1, 0, old head }` at the head of the trigger list.
 pub fn add_event_trigger(c: &mut Cpu, seq: u32, key: u32) -> R<()> {
-    let node = gcall(
+    let node = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [TRIG_SIZE, TRIGGER_ALLOC_NAME, ALLOC_FLAGS, 0],
+        TRIG_SIZE,
+        TRIGGER_ALLOC_NAME,
+        ALLOC_FLAGS,
+        0,
     )?;
     let head = triggers_of(c, seq);
     set_triggers(c, seq, node);
@@ -302,7 +314,7 @@ pub fn remove_event_trigger(c: &mut Cpu, seq: u32, key: u32) -> R<()> {
         if rd32(c, node + TRIG_KEY) == key && rd32(c, node + TRIG_ACTIVE) != 0 {
             link_wr(c, seq, link, next);
             // `a1` is still the key and `a2` the link address here.
-            gcall(c, DELETE, [node, key, link])?;
+            ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
             return Ok(());
         }
         link = node.wrapping_add(TRIG_NEXT);
@@ -363,13 +375,15 @@ pub fn list_append(c: &mut Cpu, list: u32, seq: u32) {
 /// `AnimSequence* AnimSeqList_PushNew(AnimSeqList* list, int type)` (0x3142f8): allocate and
 /// construct a sequence of `type`, link it at the head of the list, count it; the sequence.
 pub fn list_push_new(c: &mut Cpu, list: u32, ty: u32) -> R<u32> {
-    let mem = gcall(
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [SEQ_SIZE, SEQ_ALLOC_NAME, ALLOC_FLAGS, 0],
+        SEQ_SIZE,
+        SEQ_ALLOC_NAME,
+        ALLOC_FLAGS,
+        0,
     )?;
     // The allocator's flags and zero are still in `a2` and `a3`.
-    let seq = gcall(c, ANIM_SEQUENCE_CTOR, [mem, ty, ALLOC_FLAGS, 0])?;
+    let seq = crate::rideranimbase::call_anim_sequence_ctor(c, mem, ty)?;
     let head = first(c, list);
     set_next(c, seq, head);
     set_first(c, list, seq);
@@ -382,11 +396,11 @@ pub fn list_push_new(c: &mut Cpu, list: u32, ty: u32) -> R<u32> {
 /// `time` (the float's bits), looping or not; the sequence.
 fn push_track0(c: &mut Cpu, list: u32, arg1: u32, anim: u32, time: u32, looping: u32) -> R<u32> {
     // `a2` (the animation) goes to `PushNew` untouched.
-    let seq = gcall(c, ANIM_SEQ_LIST_PUSH_NEW, [list, arg1, anim])?;
+    let seq = call_list_push_new(c, list, arg1)?;
     crate::track_blend::call_set_track_anim(c, seq, 0, anim)?;
     c.f[12] = time;
     // `a2` is still the animation here.
-    gcall(c, SET_TRACK_TIME, [seq, 0, anim])?;
+    crate::anim_play::call_anim_sequence_set_track_time(c, seq, 0, c.f[12])?;
     call_set_track_loop(c, seq, 0, looping)?;
     Ok(seq)
 }
@@ -408,8 +422,7 @@ pub fn list_push_looping_anim(c: &mut Cpu, list: u32, arg1: u32, anim: u32, time
 pub fn list_fade_out_all(c: &mut Cpu, list: u32, time: u32) -> R<()> {
     let mut seq = first(c, list);
     while seq != 0 {
-        c.f[12] = time;
-        gcall(c, ANIM_SEQUENCE_FADE_OUT, [seq])?;
+        crate::track_blend::call_fade_out(c, seq, time)?;
         seq = next_of(c, seq);
     }
     Ok(())
@@ -508,7 +521,7 @@ pub fn list_save(c: &mut Cpu, list: u32, stream: u32) -> R<()> {
         let mut i: i32 = 0;
         loop {
             // `a2` still holds the 4 of the `Write` call.
-            gcall(c, ANIM_SEQUENCE_SAVE, [seq, stream, 4])?;
+            call_sequence_save(c, seq, stream)?;
             i = i.wrapping_add(1);
             let count = count_of(c, list) as i32;
             seq = next_of(c, seq);
@@ -532,9 +545,9 @@ pub fn mdf_file_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// `flags` is set, delete the object.
 pub fn mdf_file_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     // `a1` is the flags for both calls (the old body never overwrote it).
-    gcall(c, MDF_FILE_FREE, [this, flags])?;
+    call_mdf_file_free(c, this)?;
     if flags & 1 != 0 {
-        gcall(c, DELETE, [this, flags])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -655,7 +668,7 @@ pub fn sequence_remove_trigger(c: &mut Cpu, seq: u32, key: u32, time: u32) -> R<
             if FpuF32(t).eq_s(FpuF32(time)) && rd32(c, node.wrapping_add(TRIG_ACTIVE)) == 0 {
                 link_wr(c, seq, link, next);
                 // `a1` is still the key and `a2` the link address here.
-                gcall(c, DELETE, [node, key, link])?;
+                ssx3_game_mem::delete::call_builtin_delete_a(c, node)?;
                 return Ok(());
             }
         }
@@ -748,10 +761,12 @@ pub fn sequence_load(c: &mut Cpu, seq: u32, stream: u32) -> R<()> {
     }
     let mut i: i32 = 0;
     loop {
-        let node = gcall(
+        let node = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
             c,
-            EA_MEM_ALLOC_NAMED,
-            [TRIG_SIZE, TRIGGER_ALLOC_NAME, ALLOC_FLAGS, 0],
+            TRIG_SIZE,
+            TRIGGER_ALLOC_NAME,
+            ALLOC_FLAGS,
+            0,
         )?;
         stream_read(c, stream, node, TRIG_SIZE)?;
         if triggers_of(c, seq) == 0 {
@@ -786,10 +801,12 @@ pub fn list_load(c: &mut Cpu, list: u32, stream: u32) -> R<()> {
     }
     let mut i: i32 = 0;
     loop {
-        let mem = gcall(
+        let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
             c,
-            EA_MEM_ALLOC_NAMED,
-            [SEQ_SIZE, SEQ_ALLOC_NAME, ALLOC_FLAGS, 0],
+            SEQ_SIZE,
+            SEQ_ALLOC_NAME,
+            ALLOC_FLAGS,
+            0,
         )?;
         i = i.wrapping_add(1);
         ssx3_game_libc::mem::call_ea_mem_set(c, mem, 0, SEQ_SIZE)?;

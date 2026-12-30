@@ -34,12 +34,9 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const EA_MEMSET: u32 = 0x003e_6448;
 const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const BE_NETWORK_INT_GET_SYNC_DATA_SIZE: u32 = 0x0014_e2c0;
-const C_GAME_COMM_SET_TIMEOUT_TIMER: u32 = 0x0025_8870;
 const C_GAME_COMM_CTOR: u32 = 0x0025_6c78;
-const C_GAME_COMM_FREE_PACKET: u32 = 0x0025_81b8;
 
 // --- Guest data, tables and offsets. -----------------------------------------------------------
 
@@ -465,36 +462,27 @@ pub fn c_game_comm_ctor(c: &mut Cpu, this: u64, channel: u32, is_server: u32) ->
     }
     wr32(c, base.wrapping_add(C_WRITE_QUEUE + C_QUEUE_HEAD), 0);
     wr32(c, base.wrapping_add(C_WRITE_QUEUE + C_QUEUE_TAIL), 0);
-    gcall(
+    ssx3_game_libc::mem::call_ea_mem_set(
         c,
-        EA_MEMSET,
-        [
-            base.wrapping_add(C_WRITE_QUEUE + C_QUEUE_SLOTS),
-            0,
-            C_QUEUE_SLOTS_BYTES,
-        ],
+        base.wrapping_add(C_WRITE_QUEUE + C_QUEUE_SLOTS),
+        0,
+        C_QUEUE_SLOTS_BYTES,
     )?;
     wr32(c, base.wrapping_add(C_CHECKSUM_SENT), 0);
     wr32(c, base.wrapping_add(C_CHECKSUM_RECEIVED), 0);
     wr32(c, base.wrapping_add(C_AI_TICK), 0xffff_ffff);
     wr32(c, base.wrapping_add(C_AI_TICK + 4), 0xffff_ffff);
-    gcall(
+    ssx3_game_libc::mem::call_ea_mem_set(
         c,
-        EA_MEMSET,
-        [
-            base.wrapping_add(C_CHECKSUM_BUFFER),
-            0,
-            C_CHECKSUM_BUFFER_BYTES,
-        ],
+        base.wrapping_add(C_CHECKSUM_BUFFER),
+        0,
+        C_CHECKSUM_BUFFER_BYTES,
     )?;
-    gcall(
+    ssx3_game_libc::mem::call_ea_mem_set(
         c,
-        EA_MEMSET,
-        [
-            base.wrapping_add(C_CHECKSUM_BUFFER + C_CHECKSUM_BUFFER_BYTES),
-            0,
-            C_CHECKSUM_BUFFER_BYTES,
-        ],
+        base.wrapping_add(C_CHECKSUM_BUFFER + C_CHECKSUM_BUFFER_BYTES),
+        0,
+        C_CHECKSUM_BUFFER_BYTES,
     )?;
     let ping = crate::lobbyapi_2::call_proto_ping_create(c)?;
     wr32(c, base.wrapping_add(C_PING_SOCKET), ping);
@@ -528,7 +516,7 @@ pub fn c_game_comm_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     }
     let packet_cache = rd32(c, this.wrapping_add(C_PACKET_CACHE));
     if packet_cache != 0 {
-        gcall(c, C_GAME_COMM_FREE_PACKET, [this, packet_cache])?;
+        crate::gamecomm_3::call_c_game_comm_free_packet(c, packet_cache)?;
     }
     for i in 0..C_QUEUE_COUNT {
         let queue = this.wrapping_add(C_READ_QUEUE + i * C_QUEUE_SIZE);
@@ -548,7 +536,7 @@ pub fn c_game_comm_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             let next_tail = sx((old_tail as u32).wrapping_add(1));
             wr32(c, queue.wrapping_add(C_QUEUE_TAIL), next_tail as u32);
             let packet = queue_slot_ptr(c, queue, old_tail);
-            gcall(c, C_GAME_COMM_FREE_PACKET, [this, packet])?;
+            crate::gamecomm_3::call_c_game_comm_free_packet(c, packet)?;
         }
     }
     let ping = rd32(c, this.wrapping_add(C_PING_SOCKET));
@@ -575,11 +563,7 @@ pub fn c_game_comm_set_state(c: &mut Cpu, this: u32, mode: u32) -> R<()> {
         match entry {
             STATE_LABEL_GAME_ACTIVE => {
                 call_c_game_comm_update_max_latency(c, this)?;
-                gcall(
-                    c,
-                    C_GAME_COMM_SET_TIMEOUT_TIMER,
-                    [this, LINK_TIMEOUT_GAME_ACTIVE, 0],
-                )?;
+                call_c_game_comm_set_timeout_timer(c, this, LINK_TIMEOUT_GAME_ACTIVE, 0)?;
                 ssx3_game_bx::memblockman::call_ssx_clear_tray_opened(c)?;
                 wr32(c, this.wrapping_add(C_STATE), mode);
                 return Ok(());
@@ -589,11 +573,7 @@ pub fn c_game_comm_set_state(c: &mut Cpu, this: u32, mode: u32) -> R<()> {
                 wr32(c, this.wrapping_add(C_PAUSE_MENU + 4), 0);
             }
             STATE_LABEL_ARM => {
-                gcall(
-                    c,
-                    C_GAME_COMM_SET_TIMEOUT_TIMER,
-                    [this, LINK_TIMEOUT_HANDSHAKE, 0],
-                )?;
+                call_c_game_comm_set_timeout_timer(c, this, LINK_TIMEOUT_HANDSHAKE, 0)?;
             }
             STATE_LABEL_STORE => {}
             _ => {

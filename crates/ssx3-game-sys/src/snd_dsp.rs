@@ -16,24 +16,6 @@
 //! callee-saved spills, the scratch registers (`f1`..`f19`, VU0 `vf` registers, `at`, `v1`, ...)
 //! the old bodies left behind, and the `FCC` bit the compares left.
 
-/// `SND_Sinf(x)` and `SND_Cosf(x)` (argument in `f12`, result in `f0`).
-const SND_SINF: u32 = 0x003b_c770;
-const SND_COSF: u32 = 0x003b_c840;
-/// `SND_MemAlloc(bytes)` and `SND_MemFree(block)`.
-const SND_MEM_ALLOC: u32 = 0x003b_5c60;
-const SND_MEM_FREE: u32 = 0x003b_5e98;
-/// `SND_ReadBigEndian(bytes, count)`.
-const SND_READ_BIG_ENDIAN: u32 = 0x003c_72f8;
-/// `SNDSTRM_GetBufferedBytes(handle)`, `SNDSTRM_FindByChannel(channel)` and
-/// `SND_EeVoiceGetMasterChannel(voice)`.
-const SNDSTRM_GET_BUFFERED_BYTES: u32 = 0x003c_6c98;
-const SNDSTRM_FIND_BY_CHANNEL: u32 = 0x003c_e378;
-const EE_VOICE_GET_MASTER_CHANNEL: u32 = 0x003c_e0e0;
-/// `memset(dst, value, bytes)`.
-const MEMSET: u32 = 0x0041_6210;
-/// `SND_DspStretch_CalcInput(self, n)` and `SND_DspStretch_Run(self, cnt, buf, dst)`.
-const STRETCH_CALC_INPUT: u32 = 0x003c_aea0;
-const SQRT1P_SERIES: u32 = 0x003c_fa98;
 use crate::abi::{arg, div, farg, mult, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, madd4, mul4, sub4};
@@ -1039,16 +1021,10 @@ fn a_sinf(c: &mut Cpu) {
 
 /// `sceSifAllocIopHeap(size)`.
 const SIF_ALLOC_IOP_HEAP: u32 = 0x0042_aba0;
-/// `Util_MemCpy(dst, src, bytes)`.
-const UTIL_MEMCPY: u32 = 0x003c_51e8;
-/// `SND_FirProcess(state, n, a2, a3)`, `SND_FirReset(state)`, `SND_FirDesign(state, kind)`.
-const FIR_PROCESS: u32 = 0x003c_ebe8;
-const FIR_DESIGN: u32 = 0x003c_e7c0;
 /// The soft-float `fptodp` (float in `f12`, double in `v0`) and `dpcmp(a, b)` (sign of `a - b`).
 const FPTODP: u32 = 0x0041_3af8;
 const DPCMP: u32 = 0x0041_2500;
 const STRETCH_CROSSFADE: u32 = 0x003c_aa28;
-const STRETCH_CHOOSE_SPLICE: u32 = 0x003c_ab28;
 /// Entry points written into the DSP stage objects as their process method.
 const LOWPASS_PROCESS: u32 = 0x003c_a7b8;
 const FIR_HIGHPASS_PROCESS: u32 = 0x003c_a900;
@@ -1422,11 +1398,7 @@ pub fn dsp_fir_highpass_process(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32
     } else {
         n
     };
-    gcall(
-        c,
-        FIR_PROCESS,
-        [this.wrapping_add(FIR_STATE), count, a2, a3],
-    )?;
+    call_fir_process(c, this.wrapping_add(FIR_STATE), count, a2, a3)?;
     Ok(count)
 }
 
@@ -1453,7 +1425,7 @@ pub fn dsp_fir_highpass_set_cutoff(c: &mut Cpu, this: u32, params: u32) -> R<()>
     let p0 = (lw(c, params) as i32) >> 7;
     let cut = FpuF32::from_i32(p0).div(FpuF32::from_i32(p1));
     wf(c, this.wrapping_add(FIR_CUT_LOW), cut);
-    gcall(c, FIR_DESIGN, [this.wrapping_add(FIR_STATE), 3, this])?;
+    call_fir_design(c, this.wrapping_add(FIR_STATE), 3)?;
     Ok(())
 }
 
@@ -1676,10 +1648,12 @@ pub fn stretch_calc_input(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
                 shift = 0;
                 if !(avail < ws.wrapping_mul(2)) {
                     c.f[12] = c.bus.read32(at(TS_RATIO));
-                    shift = gcall(
+                    shift = call_stretch_choose_splice(
                         c,
-                        STRETCH_CHOOSE_SPLICE,
-                        [ws as u32, sim, sim.wrapping_add(4)],
+                        ws as u32,
+                        sim,
+                        sim.wrapping_add(4),
+                        c.f[12],
                     )? as i32;
                 }
                 let ws = lw(c, at(TS_WINDOW)) as i32;
@@ -1736,10 +1710,12 @@ pub fn stretch_run(c: &mut Cpu, this: u32, cnt: u32, buf: u32, dst: u32) -> R<u3
             shift = 0;
             if !(left < ws.wrapping_mul(2)) {
                 c.f[12] = c.bus.read32(at(TS_RATIO));
-                shift = gcall(
+                shift = call_stretch_choose_splice(
                     c,
-                    STRETCH_CHOOSE_SPLICE,
-                    [ws as u32, at(TS_SIDEBAND), at(TS_ERROR)],
+                    ws as u32,
+                    at(TS_SIDEBAND),
+                    at(TS_ERROR),
+                    c.f[12],
                 )? as i32;
             }
             call_stretch_splice(c, this, buf_p, shift as u32)?;
@@ -2024,10 +2000,10 @@ fn put_quad(c: &mut Cpu, a: u32, v: [u32; 4]) {
 /// frames (`in` is its input, `out` its output) and what it did not produce is zeroed. Returns
 /// `n`. An absent upstream stage is skipped (the old body would call through address 0).
 pub fn dsp_stretch_process(c: &mut Cpu, this: u32, n: u32, buf: u32, dst: u32) -> R<u32> {
-    let need = gcall(c, STRETCH_CALC_INPUT, [this, n, buf, dst])?;
+    let need = call_stretch_calc_input(c, this, n)?;
     let handle = lw(c, this.wrapping_add(TS_PACKET_HANDLE));
     if (handle as i32) >= 0 {
-        let have = gcall(c, SNDSTRM_GET_BUFFERED_BYTES, [handle, n, buf, dst])?;
+        let have = crate::sndstrm::call_adapt_get_buffered_bytes(c, handle)?;
         if (have as i32) < (need as i32) {
             return Ok(0);
         }
@@ -2039,10 +2015,11 @@ pub fn dsp_stretch_process(c: &mut Cpu, this: u32, n: u32, buf: u32, dst: u32) -
     }
     let got = call_stretch_run(c, this, n, buf, dst)?;
     if (got as i32) < (n as i32) {
-        gcall(
+        ssx3_game_libc::mem::call_memset(
             c,
-            MEMSET,
-            [dst.wrapping_add(got << 2), 0, n.wrapping_sub(got) << 2, dst],
+            dst.wrapping_add(got << 2),
+            0,
+            n.wrapping_sub(got) << 2,
         )?;
     }
     Ok(n)
@@ -2060,8 +2037,8 @@ pub fn dsp_stretch_init(c: &mut Cpu, this: u32, header: u32, voice: u32) -> R<u3
     let handle = if (voice as i32) < 0 {
         u32::MAX
     } else {
-        let channel = gcall(c, EE_VOICE_GET_MASTER_CHANNEL, [voice, header, voice])?;
-        gcall(c, SNDSTRM_FIND_BY_CHANNEL, [channel, header, voice])?
+        let channel = crate::snd_ee::call_voice_get_master_channel(c, voice)?;
+        crate::sndstrm::call_adapt_find_by_channel(c, channel)?
     };
     sw(c, this.wrapping_add(TS_PACKET_HANDLE), handle);
     sw(c, this.wrapping_add(TS_SIDEBAND), header.wrapping_add(6));
@@ -2069,7 +2046,7 @@ pub fn dsp_stretch_init(c: &mut Cpu, this: u32, header: u32, voice: u32) -> R<u3
     sw(c, this.wrapping_add(TS_ERROR), 0);
     let window = (c.lbu(header.wrapping_add(1)) as u32) << 1;
     sw(c, this.wrapping_add(TS_WINDOW), window);
-    let frames = gcall(c, SND_READ_BIG_ENDIAN, [header.wrapping_add(2), 4, voice])?;
+    let frames = crate::snd::call_read_big_endian(c, header.wrapping_add(2), 4)?;
     sw(c, this.wrapping_add(TS_FRAMES_LEFT), frames);
     sw(c, this.wrapping_add(TS_OUTPUT_START), 0);
     sw(c, this.wrapping_add(TS_INPUT_SAMPLES), 0);
@@ -2101,13 +2078,11 @@ pub fn fir_design(c: &mut Cpu, state: u32, kind: u32) -> R<()> {
     let pi = FpuF32(0x4049_0fdb);
     let half = FpuF32(0x3f00_0000);
     let sine = |c: &mut Cpu, x: FpuF32| -> R<FpuF32> {
-        c.f[12] = x.0;
-        gcall(c, SND_SINF, [state, kind])?;
+        call_sinf(c, x.0)?;
         Ok(FpuF32(c.f[0]))
     };
     let cosine = |c: &mut Cpu, x: FpuF32| -> R<FpuF32> {
-        c.f[12] = x.0;
-        gcall(c, SND_COSF, [state, kind])?;
+        call_cosf(c, x.0)?;
         Ok(FpuF32(c.f[0]))
     };
     match kind {
@@ -2295,7 +2270,7 @@ pub fn dsp_fir_lowpass_set_cutoff(c: &mut Cpu, this: u32, params: u32) -> R<()> 
     let span = FpuF32::from_i32(p1);
     let cutoff = (high + high).div(span);
     wf(c, this.wrapping_add(FIR_CUT_HIGH), cutoff);
-    gcall(c, FIR_DESIGN, [this.wrapping_add(FIR_STATE), 2, this])?;
+    call_fir_design(c, this.wrapping_add(FIR_STATE), 2)?;
     Ok(())
 }
 
@@ -2333,11 +2308,7 @@ pub fn dsp_fir_bandpass_set_range(c: &mut Cpu, this: u32, params: u32) -> R<()> 
     wf(c, this.wrapping_add(FIR_CUT_LOW), low);
     let high = FpuF32::from_i32(v1).div(divisor);
     wf(c, this.wrapping_add(FIR_CUT_HIGH), high);
-    gcall(
-        c,
-        FIR_DESIGN,
-        [this.wrapping_add(FIR_STATE), 4, a2 as u32, a3 as u32],
-    )?;
+    call_fir_design(c, this.wrapping_add(FIR_STATE), 4)?;
     Ok(())
 }
 
@@ -2419,10 +2390,10 @@ pub fn dsp_sum_process(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32) -> R<u3
     if (lw(c, this.wrapping_add(SUM_BUFFER_FRAMES)) as i32) < (n as i32) {
         let old = lw(c, this.wrapping_add(SUM_BUFFER));
         if old != 0 {
-            gcall(c, SND_MEM_FREE, [old, n, a2, a3])?;
+            crate::snd_memory::call_mem_free(c, old)?;
         }
         sw(c, this.wrapping_add(SUM_BUFFER_FRAMES), n);
-        let block = gcall(c, SND_MEM_ALLOC, [n << 2, n, a2, a3])?;
+        let block = crate::snd_memory::call_mem_alloc(c, n << 2)?;
         sw(c, this.wrapping_add(SUM_BUFFER), block);
     }
     let first = lw(c, this.wrapping_add(NODE_NEXT));
@@ -2564,8 +2535,7 @@ pub fn dsp_resonator_set_params(c: &mut Cpu, this: u32, params: u32) -> R<()> {
     let a_sq = a * a;
     wf(c, this.wrapping_add(RESON_A0), a);
     c.f[0] = a.0;
-    c.f[12] = angle.0;
-    gcall(c, SND_COSF, [this, params, rate_raw as u32])?;
+    call_cosf(c, angle.0)?;
     let cosine = FpuF32(c.f[0]);
     let a = rf(c, this.wrapping_add(RESON_A0));
     let x = ((a + a).div(a_sq + one)) * cosine;
@@ -2573,8 +2543,7 @@ pub fn dsp_resonator_set_params(c: &mut Cpu, this: u32, params: u32) -> R<()> {
     wf(c, this.wrapping_add(RESON_COS), x);
     let arg = neg_x * x;
     c.f[0] = neg_x.0;
-    c.f[12] = arg.0;
-    gcall(c, SQRT1P_SERIES, [this, params, rate_raw as u32])?;
+    call_sqrt_1p_series(c, arg.0)?;
     let series = FpuF32(c.f[0]);
     let gain = ((one - a_sq) * gain_scaled) * series;
     wf(c, this.wrapping_add(RESON_GAIN), gain);
@@ -2710,8 +2679,6 @@ const BLOCK_DELAY_FREE: u32 = 0x003c_f6d0;
 const BUFFER_SOURCE_PROCESS: u32 = 0x003c_f740;
 const ALLPASS_PROCESS: u32 = 0x003c_f7d0;
 const ALLPASS_FREE: u32 = 0x003c_f958;
-/// `SND_CalcPrimeDelay(rate, delayMs)`.
-const CALC_PRIME_DELAY: u32 = 0x003c_fb38;
 
 /// The block delay node (`BDELAY`): the delay buffer (`+0x1c`) and its size in samples (`+0x20`),
 /// the `half` flag word (`+0x24`, a `u16`) and the `pending` one (`+0x26`, a `u16`).
@@ -2752,15 +2719,15 @@ pub fn dsp_block_delay_process(c: &mut Cpu, node: u32, n: u32, a2: u32, a3: u32)
     if (lw(c, node.wrapping_add(BD_FRAMES)) as i32) < (n as i32) {
         let old = lw(c, node.wrapping_add(BD_BUFFER));
         if old != 0 {
-            gcall(c, SND_MEM_FREE, [old, n, a2, a3])?;
+            crate::snd_memory::call_mem_free(c, old)?;
         }
-        let block = gcall(c, SND_MEM_ALLOC, [bytes, n, a2, a3])?;
+        let block = crate::snd_memory::call_mem_alloc(c, bytes)?;
         sw(c, node.wrapping_add(BD_BUFFER), block);
         sw(c, node.wrapping_add(BD_FRAMES), n);
     }
     if lhu(c, node.wrapping_add(BD_PENDING)) == 0 {
         let delay = lw(c, node.wrapping_add(BD_BUFFER));
-        gcall(c, UTIL_MEMCPY, [a3, delay, bytes, a3])?;
+        crate::snd_memory::call_mem_copy(c, a3, delay, bytes)?;
         sh(c, node.wrapping_add(BD_STATE), 1);
     } else {
         let stage = lw(c, node.wrapping_add(DSP_UPSTREAM));
@@ -2770,9 +2737,9 @@ pub fn dsp_block_delay_process(c: &mut Cpu, node: u32, n: u32, a2: u32, a3: u32)
         if (r as i32) <= 0 {
             return Ok(r);
         }
-        gcall(c, UTIL_MEMCPY, [a3, a2, bytes, a2])?;
+        crate::snd_memory::call_mem_copy(c, a3, a2, bytes)?;
         let delay = lw(c, node.wrapping_add(BD_BUFFER));
-        gcall(c, UTIL_MEMCPY, [delay, a2, bytes, a2])?;
+        crate::snd_memory::call_mem_copy(c, delay, a2, bytes)?;
         sh(c, node.wrapping_add(BD_PENDING), 0);
     }
     Ok(n)
@@ -2807,7 +2774,7 @@ pub fn dsp_block_delay_init(c: &mut Cpu, node: u32) -> u32 {
 pub fn dsp_buffer_source_process(c: &mut Cpu, e: u32, n: u32, dst: u32) -> R<u32> {
     let bytes = n << 2;
     let source = lw(c, e.wrapping_add(FX_DELAY));
-    gcall(c, UTIL_MEMCPY, [dst, source, bytes, dst])?;
+    crate::snd_memory::call_mem_copy(c, dst, source, bytes)?;
     let source = lw(c, e.wrapping_add(FX_DELAY));
     sw(c, e.wrapping_add(FX_DELAY), source.wrapping_add(bytes));
     Ok(n)
@@ -2959,22 +2926,20 @@ pub fn dsp_allpass_set_params(c: &mut Cpu, e: u32, params: u32) -> R<()> {
     let delay_ms = (lw(c, params.wrapping_add(8)) as i32) >> 8;
     let gain = (lw(c, params) as i32) >> 1;
     let rate = (lw(c, params.wrapping_add(4)) as i32) >> 8;
-    gcall(c, ALLPASS_FREE, [e, params])?;
+    call_dsp_allpass_free(c, e)?;
     let k = FpuF32(0x3c01_0204);
     let level = FpuF32::from_i32(gain) * k;
     let neg_level = FpuF32(level.0 ^ 0x8000_0000);
     wf(c, e.wrapping_add(FX_LEVEL), level);
     wf(c, e.wrapping_add(FX_NEG_LEVEL), neg_level);
-    let (a2, a3) = (arg(c, 2), arg(c, 3));
-    let samples = gcall(c, CALC_PRIME_DELAY, [rate as u32, delay_ms as u32, a2, a3])?;
-    let (a1, a2, a3) = (arg(c, 1), arg(c, 2), arg(c, 3));
+    let samples = crate::snd_util::call_calc_prime_delay(c, rate as u32, delay_ms as u32)?;
     let bytes = samples << 2;
     sw(c, e.wrapping_add(FX_SIZE), samples);
-    let raw = gcall(c, SND_MEM_ALLOC, [bytes.wrapping_add(0x10), a1, a2, a3])?;
+    let raw = crate::snd_memory::call_mem_alloc(c, bytes.wrapping_add(0x10))?;
     let aligned = raw.wrapping_add(0xf) & !0xf;
     sw(c, e.wrapping_add(FX_RAW), raw);
     sw(c, e.wrapping_add(FX_DELAY), aligned);
-    gcall(c, MEMSET, [aligned, 0, bytes, a3])?;
+    ssx3_game_libc::mem::call_memset(c, aligned, 0, bytes)?;
     sw(c, e.wrapping_add(FX_INDEX), 0);
     Ok(())
 }

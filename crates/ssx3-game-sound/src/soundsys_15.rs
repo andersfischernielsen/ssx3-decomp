@@ -21,18 +21,6 @@
 //! stale argument registers for callees that do not read them, and register leftovers of void
 //! functions. Kernel services: none (the SND lock/unlock calls remain guest calls by address).
 
-const SND_PLAY: u32 = 0x003b_6820;
-/// `cCrowdInstance_RequestAnticipation` (0x002a_67f0).
-const CROWD_INSTANCE_START_ANTICIPATE: u32 = 0x002a_67f0;
-/// `cBankMonitor_BANKMONITOR_Create` / `cBankMonitorInstance_SetBank`.
-const BANK_MONITOR_ADD_INSTANCE: u32 = 0x002a_cfe0;
-const SOUND_REQUEST_SET_BANK_SAMPLE: u32 = 0x002a_bce8;
-/// `cAudioInterface_getAI` (0x0028_b1d8, `SSXAudioSystem_GetInstance` in the old notes).
-const AUDIO_GET_AI: u32 = 0x0028_b1d8;
-/// `cBEAggressionInterface_getAggression` (0x0015_5b50).
-const BE_GET_AGGRESSION: u32 = 0x0015_5b50;
-/// `cBEAggressionInterface_getState` (0x0015_5ab0).
-const BE_GET_STATE: u32 = 0x0015_5ab0;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
@@ -309,12 +297,12 @@ fn pushed_echoes(
 /// the aggression state 0/1 (2 for any other state).
 pub fn ssx_audio_system_get_rider_rivalry(
     c: &mut Cpu,
-    this: u32,
+    _this: u32,
     rider_a: u32,
     rider_b: u32,
 ) -> R<u32> {
-    let ai = gcall(c, AUDIO_GET_AI, [this, rider_a, rider_b])?;
-    let track_mode = c.read_object::<Ai, _>(ai as u32, |a| a.riders_allocated) as u32 as i64;
+    let ai = crate::audio_update::call_get_race_man(c)?;
+    let track_mode = c.read_object::<Ai, _>(ai, |a| a.riders_allocated) as u32 as i64;
     if track_mode == 2 {
         return Ok(2);
     }
@@ -323,24 +311,25 @@ pub fn ssx_audio_system_get_rider_rivalry(
         return Ok(2);
     }
     // a against b.
-    let this1 = ssx3_game_be::singletons::call_aggression(c)?;
+    let _this1 = ssx3_game_be::singletons::call_aggression(c)?;
     let a_idx1 = rider_v07(c, rider_a)?;
     let b_idx1 = rider_v07(c, rider_b)?;
-    let _ = gcall(c, BE_GET_AGGRESSION, [this1, a_idx1, b_idx1])?;
+    let _ = ssx3_game_be::player_queries::call_rival_level(c, a_idx1, b_idx1)?;
     let level1 = c.g[V0][0];
     // b against a.
-    let this2 = ssx3_game_be::singletons::call_aggression(c)?;
+    let _this2 = ssx3_game_be::singletons::call_aggression(c)?;
     let b_idx2 = rider_v07(c, rider_b)?;
     let a_idx2 = rider_v07(c, rider_a)?;
-    let _ = gcall(c, BE_GET_AGGRESSION, [this2, b_idx2, a_idx2])?;
+    let _ = ssx3_game_be::player_queries::call_rival_level(c, b_idx2, a_idx2)?;
     let level2 = c.g[V0][0];
     if !((level1 as i64) < 2) || !((level2 as i64) < 2) {
         return Ok(2);
     }
-    let this3 = ssx3_game_be::singletons::call_aggression(c)?;
+    let _this3 = ssx3_game_be::singletons::call_aggression(c)?;
     let a_idx3 = rider_v07(c, rider_a)?;
     let b_idx3 = rider_v07(c, rider_b)?;
-    let _ = gcall(c, BE_GET_STATE, [this3, a_idx3, b_idx3])?;
+    let _ =
+        ssx3_game_be::beintaggression::call_be_aggression_int_get_rival_state(c, a_idx3, b_idx3)?;
     let state = c.g[V0][0];
     Ok(if state == 0 {
         0
@@ -395,7 +384,7 @@ pub fn crowd_audio_start_anticipate(c: &mut Cpu, this: u32, index: u32) -> R<()>
     let instances = read_audio(c, this, |a| a.crowd_instances);
     if instances != 0 {
         let addr = instances.wrapping_add(index.wrapping_mul(CROWD_INSTANCE_SIZE));
-        let _ = gcall(c, CROWD_INSTANCE_START_ANTICIPATE, [addr, index])?;
+        let _ = crate::soundsys_7::call_crowd_audio_instance_start_anticipate(c, addr)?;
     }
     Ok(())
 }
@@ -487,7 +476,7 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
     let params_base = bm(c, sys_play, |a| a.opts_current);
     let sample = rd32(c, samples_ptr.wrapping_add(depth4_before));
     let params = params_base.wrapping_add(depth_after.wrapping_mul(PUSHED_PARAM_STRIDE));
-    let _ = gcall(c, SND_PLAY, [bank, sample, params, params_base])?;
+    let _ = ssx3_game_sys::snd::call_play(c, bank, sample, params)?;
     let handle = c.g[V0][0];
     let _ = ssx3_game_fe::audio_lock_support::call_unlock_adapter(c)?;
     // 0x2909b0: register the instance with the bank monitor.
@@ -495,10 +484,12 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
     let inst;
     if (handle as i64) >= 0 {
         let mon_a = sys_after_unlock.wrapping_add(PUSHED_MONITOR);
-        let _ = gcall(
+        let _ = crate::bankmonitor_3::call_bank_monitor_add_instance(
             c,
-            BANK_MONITOR_ADD_INSTANCE,
-            [mon_a, handle as u32, entry_volume, 1],
+            mon_a,
+            handle as u32,
+            entry_volume,
+            1,
         )?;
         inst = c.g[V0][0];
         if inst == 0 {
@@ -515,10 +506,12 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
             return Ok(pop_pushed_level(c, sys_b, handle));
         }
         let mon_a = sys_b.wrapping_add(PUSHED_MONITOR);
-        let _ = gcall(
+        let _ = crate::bankmonitor_3::call_bank_monitor_add_instance(
             c,
-            BANK_MONITOR_ADD_INSTANCE,
-            [mon_a, handle as u32, entry_volume, 1],
+            mon_a,
+            handle as u32,
+            entry_volume,
+            1,
         )?;
         inst = c.g[V0][0];
         if inst == 0 {
@@ -539,11 +532,7 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
     };
     let samples_ptr = read_audio(c, p, |a| a.bank_sys_patch);
     let sample = rd32(c, samples_ptr.wrapping_add(depth4_before));
-    let _ = gcall(
-        c,
-        SOUND_REQUEST_SET_BANK_SAMPLE,
-        [inst as u32, bank, sample, inst as u32],
-    )?;
+    let _ = crate::streamsys::call_sound_request_set_bank_sample(c, inst as u32, bank, sample)?;
     let sys_e = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
     pushed_echoes(c, p, sys_e, entry_volume, depth4_before, handle)
 }

@@ -67,7 +67,7 @@ pub(crate) async fn ai_init(cx: &mut Ctx, this: u32) -> Flow {
         a.mission_rider = 0;
         a.computers = [0; 5];
     }
-    gcall(c, 0x0012_b280, [this])?; // cAI_loadAnims
+    ssx3_game_ai::ai_15::call_ai_load_anim_data_sources(c)?; // cAI_loadAnims
     // `vt[6]`: cAI::initPlayers.
     let vt = c.lw(this + 0xcc) as u32;
     let delta = c.lh(vt + 0x30) as u32;
@@ -89,23 +89,25 @@ pub(crate) async fn ai_init(cx: &mut Ctx, this: u32) -> Flow {
 pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
     let c = cx.cpu();
     c.object::<Ai>(this).players = [0; 2];
-    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let rm = gcall(c, 0x0014_dd58, [be, 0])?; // the race manager (BE interface 0)
-    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let iface = gcall(c, 0x0014_dd58, [be, 1])?; // BE interface 1: the player slots
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let rm = ssx3_game_be::library::call_be_library_get_interface(c, 0)?; // the race manager (BE interface 0)
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 1)?; // BE interface 1: the player slots
     let gp = c.g[28][0] as u32;
     let app = c.lw(gp.wrapping_sub(0x848)) as u32;
-    let app_be = c.lw(app + 0x78) as u32;
-    gcall(c, 0x0014_dd58, [app_be, 7])?;
+    let _app_be = c.lw(app + 0x78) as u32;
+    ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
     let humans = c.lw(RACE_SETTINGS + 0x34) as i32;
     let (mut id, mut num) = (0u32, 0u32);
     for i in 0..humans.max(0) as u32 {
         let c = cx.cpu();
-        let ch = gcall(c, 0x0014_7290, [iface, i])?;
-        let mem = gcall(
+        let ch = ssx3_game_be::player_queries::call_pad_index(c, i)?;
+        let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
             c,
-            0x0031_7d70,
-            [0x1950, 0x004a_0000 + 0x1108, 0x8000_0000, 0],
+            0x1950,
+            0x004a_0000 + 0x1108,
+            0x8000_0000,
+            0,
         )?;
         let obj = ssx3_game_ai::rider_25::call_player_ctor(c, mem, 1)?; // Player_ctor
         let rider = if obj == 0 { 0 } else { vbase(c, obj + 0x18) };
@@ -115,7 +117,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
             r.ai_index = id as i32;
             r.view_index = id as i32;
         });
-        let t = gcall(c, 0x0014_7618, [iface, id])?;
+        let t = ssx3_game_be::beintplayer::call_be_new_player_int_get_control_map(c, id)?;
         let gp = c.g[28][0] as u32;
         let app = c.lw(gp.wrapping_sub(0x848)) as u32;
         let pads = c.lw(gp.wrapping_sub(0x850)) as u32;
@@ -173,7 +175,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
         #[cfg(not(test))]
         rider_load(cx, slot_rider, false).await?;
         let c = cx.cpu();
-        gcall(c, 0x0014_4d70, [rm, id, id])?;
+        ssx3_game_be::beintnewrace::call_be_new_race_int_set_rider_slot(c, id, id)?;
         id += 1;
         let pslot = ai_slot(c, num as usize, 2)?;
         c.object::<Ai>(this).players[pslot] = obj;

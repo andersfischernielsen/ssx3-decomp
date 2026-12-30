@@ -24,18 +24,6 @@
 //! leftovers of void functions, and stale argument registers left for callees that do not read
 //! them. No kernel services are used (all calls are guest calls).
 
-const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const SSX_AUDIO_GET_GRUNT_BANK_ID: u32 = 0x0029_f620;
-const AUDIO_RAND: u32 = 0x002a_df60;
-const SSX_AUDIO_GET_GRUNT_VOICE: u32 = 0x0029_f378;
-const CBE_GET_BE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const SSX_AUDIO_GET_RIDER_SPEED_VOLUME: u32 = 0x0029_0c40;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const SSX_AUDIO_GET_BE_LIBRARY: u32 = 0x0028_b1e8;
-const GET_TRACK_INFO: u32 = 0x0014_4bc0;
-const SSX_AUDIO_TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
-const SPEECH_SET_EVENT_CONTEXT: u32 = 0x002b_1458;
 use crate::abi::divu;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -145,8 +133,8 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 fn pgr_rand_third(c: &mut Cpu, self_: u32) -> R<u32> {
     let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
     let mgr = vbase(c, holder);
-    let rng = vbase(c, mgr.wrapping_add(MGR_SUB).wrapping_add(SUB_RNG));
-    let _ = gcall(c, AUDIO_RAND, [rng])?;
+    let _rng = vbase(c, mgr.wrapping_add(MGR_SUB).wrapping_add(SUB_RNG));
+    let _ = crate::bankmonitor::call_audio_rand(c)?;
     let r = (c.g[V0][0] & 0x7fff) as u32;
     let three = r.wrapping_shl(1).wrapping_add(r);
     Ok(divu(c, three, 0x7fff).0)
@@ -171,7 +159,7 @@ pub fn ssx_audio_system_play_rider_grunt(
     if c.g[V0][0] == 0 {
         return Ok(());
     }
-    let _ = gcall(c, SSX_AUDIO_IS_REPLAY_PLAYING, [self_])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
@@ -194,7 +182,7 @@ pub fn ssx_audio_system_play_rider_grunt(
     }
     let character = ssx3_game_ai::rider_16::call_rider_get_character(c, rider)?;
     let _ = crate::soundsys_14::call_ssx_audio_system_stop_character_speech(c, self_, character)?;
-    let _ = gcall(c, SSX_AUDIO_GET_GRUNT_BANK_ID, [self_, rider])?;
+    let _ = crate::soundsys_14::call_ssx_audio_system_get_grunt_bank_id(c, rider)?;
     let bank_reg = c.g[V0][0];
     let bank_id = bank_reg as u32;
     let voice: u32;
@@ -214,7 +202,7 @@ pub fn ssx_audio_system_play_rider_grunt(
             voice = q.wrapping_add(3);
         }
     } else {
-        let v = gcall(c, SSX_AUDIO_GET_GRUNT_VOICE, [self_, rider])?;
+        let v = crate::soundsys_14::call_ssx_audio_system_get_grunt_voice(c, rider)?;
         if kind == 1 {
             voice = v.wrapping_shl(1).wrapping_add(1);
         } else {
@@ -226,16 +214,16 @@ pub fn ssx_audio_system_play_rider_grunt(
     let local2 = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0) as u32;
     let mut fp = 0u32;
     if local2 != 0 {
-        let _ = gcall(c, CBE_GET_BE, [self_])?;
-        let be = c.g[V0][0] as u32;
-        let _ = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+        let _ = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        let _be = c.g[V0][0] as u32;
+        let _ = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
         if c.lb(GAME_MODE_BYTE) == 2 {
-            let _ = gcall(c, SSX_AUDIO_IS_REPLAY_PLAYING, [self_])?;
+            let _ = crate::audio_update::call_is_replay_playing(c)?;
             fp = (c.g[V0][0] < 1) as u32;
         }
     }
 
-    let speed_volume = gcall(c, SSX_AUDIO_GET_RIDER_SPEED_VOLUME, [self_, rider])?;
+    let speed_volume = crate::soundsys_14::call_ssx_audio_system_get_rider_speed_volume(c, rider)?;
 
     // Push the play-parameter slot on the manager's stack.
     let mgr = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
@@ -397,7 +385,7 @@ pub fn ssxaudio_rider_say_2083(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let _ = gcall(c, SSX_AUDIO_IS_REPLAY_PLAYING, [self_])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
@@ -428,7 +416,7 @@ pub fn ssxaudio_rider_say_2083(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
         s2 = 1;
     }
     if s2 != 0 {
-        let found = gcall(c, FIND_RIDER, [self_, u32::MAX])?;
+        let found = crate::audio_update::call_find_rider(c, u32::MAX)?;
         if found != rider {
             return Ok(());
         }
@@ -460,42 +448,33 @@ pub fn ssxaudio_rider_say_2083(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
         return Ok(());
     }
 
-    let be = gcall(c, SSX_AUDIO_GET_BE_LIBRARY, [self_])?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let track_info = gcall(c, GET_TRACK_INFO, [iface])?;
+    let _be = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let track_info = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let track_word = rd32(c, track_info);
-    let _ = gcall(c, SSX_AUDIO_TRACK_TO_CATEGORY, [self_, track_word])?;
+    let _ = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, track_word)?;
     let category = c.g[V0][0];
 
     let event: u32;
     let ok: bool;
     if category == 1 {
         let character = ssx3_game_ai::rider_16::call_rider_get_character(c, rider)?;
-        c.f[12] = 0;
-        let _ = gcall(
-            c,
-            SPEECH_SET_EVENT_CONTEXT,
-            [speech, 0, 0x2084, rider, character, 0, 0],
+        let _ = crate::bankmonitor_2::call_speech_system_set_event_context(
+            c, speech, 0, 0x2084, rider, character, 0, 0, 0,
         )?;
         ok = c.g[V0][0] != 0;
         event = 0x2084;
     } else if category == 2 {
         let character = ssx3_game_ai::rider_16::call_rider_get_character(c, rider)?;
-        c.f[12] = 0;
-        let _ = gcall(
-            c,
-            SPEECH_SET_EVENT_CONTEXT,
-            [speech, 0, 0x2083, rider, character, 0, 0],
+        let _ = crate::bankmonitor_2::call_speech_system_set_event_context(
+            c, speech, 0, 0x2083, rider, character, 0, 0, 0,
         )?;
         ok = c.g[V0][0] != 0;
         event = 0x2083;
     } else {
         let character = ssx3_game_ai::rider_16::call_rider_get_character(c, rider)?;
-        c.f[12] = 0;
-        let _ = gcall(
-            c,
-            SPEECH_SET_EVENT_CONTEXT,
-            [speech, 0, 0x2091, rider, character, 0, 0],
+        let _ = crate::bankmonitor_2::call_speech_system_set_event_context(
+            c, speech, 0, 0x2091, rider, character, 0, 0, 0,
         )?;
         ok = c.g[V0][0] != 0;
         event = 0x2091;

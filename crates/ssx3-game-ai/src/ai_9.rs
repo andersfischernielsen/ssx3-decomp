@@ -51,13 +51,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `Math_Atan(f12)` (answers in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-/// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, 3)`,
-/// `BECharInt_GetAttrib4Factor(iface, player, character)` (answers a float in `f0`).
-const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_LIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_CHAR_INT_GET_ATTRIB4_FACTOR: u32 = 0x0014_95a8;
-const RIDER_CHECK_RESET_PATH: u32 = 0x0011_6120;
 /// `SSXAudioSystem_GetInstance()`, `PlayWipeoutSlideSfx(audio, rider)` and
 /// `PlayWipeoutImpactSfx(audio, rider)` (`f12` = the slide amount).
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
@@ -253,8 +246,9 @@ pub fn rider_prewind_sub_play_directional_anim(c: &mut Cpu, sub: u32, table: u32
     let want = rd32(c, (column << 2).wrapping_add(table).wrapping_add(row));
     if want != current {
         let ctl = read_rider(c, rider, |r| r.rider_anim);
-        c.f[12] = PLAY_BLEND;
-        gcall(c, ANIM_PLAY_ANIM, [ctl, want, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c, ctl, want, 0, PLAY_BLEND,
+        )?;
     }
     Ok(())
 }
@@ -362,14 +356,10 @@ pub fn rider_spin_sub_get_spin_factor(c: &mut Cpu, sub: u32) -> R<FpuF32> {
 
 /// `BECharInt_GetAttrib4Factor` of the rider's character (through the behaviour engine).
 fn attrib4(c: &mut Cpu, rider: u32) -> R<FpuF32> {
-    let lib = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
-    let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [lib, 3])?;
+    let _lib = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let (player, character) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
-    gcall(
-        c,
-        BE_CHAR_INT_GET_ATTRIB4_FACTOR,
-        [iface, player, character],
-    )?;
+    ssx3_game_be::rider_attributes::call_attrib4_factor(c, player, character)?;
     Ok(FpuF32(c.f[0]))
 }
 
@@ -491,10 +481,11 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
     let rider = vbase(c, sub + WIPE_RIDER);
     crate::rider_13::call_rider_handle_boost_input(c, rider, 0, 0)?;
     let word = rd32(c, pad);
-    let reset = gcall(
+    let reset = crate::race_state::call_rider_check_reset_path(
         c,
-        RIDER_CHECK_RESET_PATH,
-        [rider, ((word as i32) >> 12) as u32 & 1, 0],
+        rider,
+        ((word as i32) >> 12) as u32 & 1,
+        0,
     )?;
     if reset != 0 {
         return Ok(());

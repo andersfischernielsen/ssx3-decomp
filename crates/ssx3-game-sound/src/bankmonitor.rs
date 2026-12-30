@@ -17,10 +17,8 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, event delivery at
 //! loop back edges, and stale caller-saved argument registers a callee does not read.
 
-const BANK_MONITOR_INSTANCE_FADE: u32 = 0x002a_cb80;
 use crate::abi::{self, arg, arg64, farg, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
@@ -299,8 +297,13 @@ pub fn bank_monitor_stop_by_bank(c: &mut Cpu, self_: u32, id: u32, fade_time: Fp
         if fade_zero {
             crate::streamsys::call_bank_monitor_instance_reset(c, inst)?;
         } else {
-            c.f[12] = fade_time.0;
-            gcall(c, BANK_MONITOR_INSTANCE_FADE, [inst, 0xffff_ffff, 1])?;
+            crate::streamsys_2::call_bank_monitor_instance_fade_volume(
+                c,
+                inst,
+                0xffff_ffff,
+                1,
+                fade_time.0,
+            )?;
         }
     }
     Ok(())

@@ -24,12 +24,13 @@
 //! for callees that ignore them. Kernel services: none.
 
 /// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x0038f460).
+#[cfg(test)]
 const SPR_STREAM_BEGIN_BLOCK: u32 = 0x0038_f460;
 /// `SprStream_EndBlockAligned(stream, end, quads)` (0x0038f668).
+#[cfg(test)]
 const SPR_STREAM_END_BLOCK_ALIGNED: u32 = 0x0038_f668;
 use crate::abi::{arg, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
@@ -182,7 +183,7 @@ pub fn ps2_bezier_man_draw_patch_fx(
 
     let buf = c.lw(handle) as u32;
     let stream = c.lw(gp.wrapping_add(GP_STREAM)) as u32;
-    let p = gcall(c, SPR_STREAM_BEGIN_BLOCK, [stream, buf, 0xffff_ffff, 0])?;
+    let p = crate::scratchpad::call_begin(c, stream, buf, 0xffff_ffff)?;
 
     c.sd(p, FX_CMD_HEADER);
     c.sd(p.wrapping_add(0x08), 0);
@@ -214,7 +215,7 @@ pub fn ps2_bezier_man_draw_patch_fx(
 
     let stream = c.lw(gp.wrapping_add(GP_STREAM)) as u32;
     let end = p.wrapping_add(FX_END_OFFSET);
-    let next = gcall(c, SPR_STREAM_END_BLOCK_ALIGNED, [stream, end, FX_END_QUADS])?;
+    let next = crate::scratchpad::call_end_aligned(c, stream, end, FX_END_QUADS)?;
     c.sw(handle, next as u64);
 
     let ring = c.lw(gfx.wrapping_add(GFX_RING)) as u32;

@@ -17,6 +17,7 @@
 //! not read them. Kernel services: none.
 
 /// `ActiveCameraTriggerList_Clear(list)` (`cActiveTriggerList::purge`).
+#[cfg(test)]
 const ACTIVE_TRIGGER_LIST_CLEAR: u32 = 0x0016_c628;
 use crate::abi::{arg, arg64, ret, set_reg, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
@@ -86,25 +87,21 @@ fn call_regs(c: &mut Cpu, target: u32, args: [u64; 4]) -> R<()> {
 /// list/stack pointers are its low word plus the member offsets.
 pub fn camera_trigger_man_unload(c: &mut Cpu, man: u64) -> R<()> {
     let m = man as u32;
-    gcall(
+    crate::triggeralgorithms::call_active_camera_trigger_list_clear(
         c,
-        ACTIVE_TRIGGER_LIST_CLEAR,
-        [m.wrapping_add(ACTIVE_TRIGGER_LIST)],
+        m.wrapping_add(ACTIVE_TRIGGER_LIST),
     )?;
-    gcall(
+    crate::triggeralgorithms::call_active_camera_trigger_list_clear(
         c,
-        ACTIVE_TRIGGER_LIST_CLEAR,
-        [m.wrapping_add(ACTIVE_TRIGGER_LIST_1)],
+        m.wrapping_add(ACTIVE_TRIGGER_LIST_1),
     )?;
-    gcall(
+    crate::cameratriggerman_4::call_camera_trigger_stack_clear(
         c,
-        TRIGGER_STACK_CLEAR,
-        [m.wrapping_add(CAMERA_TRIGGER_STACK)],
+        m.wrapping_add(CAMERA_TRIGGER_STACK),
     )?;
-    gcall(
+    crate::cameratriggerman_4::call_camera_trigger_stack_clear(
         c,
-        TRIGGER_STACK_CLEAR,
-        [m.wrapping_add(CAMERA_TRIGGER_STACK_1)],
+        m.wrapping_add(CAMERA_TRIGGER_STACK_1),
     )?;
     call_regs(c, REMOVE_ALL_TRIGGERS, [man, 0, 0, 0])?;
     call_regs(c, CLEAR_DATA, [man, 0, 0, 0])?;

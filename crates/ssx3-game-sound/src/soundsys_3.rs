@@ -13,9 +13,6 @@
 //! `0`); no FPU arithmetic. Not reproduced on purpose: cycle charges, stack frames and saved registers,
 //! and stale argument registers for callees that do not read them. Kernel services: none.
 
-const SET_EVENT_CONTEXT: u32 = 0x002b_1458;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const GET_TRACK_INFO: u32 = 0x0014_4bc0;
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
@@ -77,15 +74,18 @@ fn dj_say_line(c: &mut Cpu, this: u32, event: u32) -> R<()> {
     }
     let speech = this.wrapping_add(SYS_SPEECH);
     c.f[12] = 0;
-    if gcall(c, SET_EVENT_CONTEXT, [speech, 0, event, 0, 0xa, 0, 0])? == 0 {
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, event, 0, 0xa, 0, 0, c.f[12],
+    )? == 0
+    {
         return Ok(());
     }
     let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
-    let be = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
-    let interface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let info = gcall(c, GET_TRACK_INFO, [interface])?;
+    let _be = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let info = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let track = rd32(c, info);
-    let category = gcall(c, TRACK_TO_CATEGORY, [this, track])?;
+    let category = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, track)?;
     let id = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, event)?;
     let post = post_hook(c);
     gcall(c, post, [id, 2, language, category])?;
@@ -100,18 +100,21 @@ fn dj_say_voice_line(c: &mut Cpu, this: u32, event: u32) -> R<()> {
     }
     let speech = this.wrapping_add(SYS_SPEECH);
     c.f[12] = 0;
-    if gcall(c, SET_EVENT_CONTEXT, [speech, 0, event, 0, 0xa, 0, 0])? == 0 {
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, event, 0, 0xa, 0, 0, c.f[12],
+    )? == 0
+    {
         return Ok(());
     }
     let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
     let race = crate::audio_update::call_get_race_man(c)?;
     let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     let voice = crate::soundsys_15::call_ssx_audio_system_get_rider_voice_mask(c, this, rider)?;
-    let be = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
-    let interface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let info = gcall(c, GET_TRACK_INFO, [interface])?;
+    let _be = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let info = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let track = rd32(c, info);
-    let category = gcall(c, TRACK_TO_CATEGORY, [this, track])?;
+    let category = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, track)?;
     let id = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, event)?;
     let post = post_hook(c);
     gcall(c, post, [id, 3, language, voice, category])?;
@@ -164,18 +167,21 @@ pub fn ssx_audio_system_dj_say_20e9(c: &mut Cpu, this: u32, track: u64) -> R<()>
     }
     let speech = this.wrapping_add(SYS_SPEECH);
     c.f[12] = 0;
-    if gcall(c, SET_EVENT_CONTEXT, [speech, 0, 0x20e9, 0, 0xa, 0, 0])? == 0 {
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x20e9, 0, 0xa, 0, 0, c.f[12],
+    )? == 0
+    {
         return Ok(());
     }
     let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
     let category = if track != u64::MAX {
         gcall_full(c, TRACK_TO_CATEGORY, [sx(this), track, 0, 0, 0, 0, 0, 0])?
     } else {
-        let be = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
-        let interface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-        let info = gcall(c, GET_TRACK_INFO, [interface])?;
+        let _be = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+        let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+        let info = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
         let value = rd32(c, info);
-        gcall(c, TRACK_TO_CATEGORY, [this, value])?
+        crate::soundsys_25::call_ssx_audio_system_track_to_category(c, value)?
     };
     let id = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, 0x20e9)?;
     let post = post_hook(c);
@@ -191,7 +197,10 @@ pub fn ssx_audio_system_dj_say_212c(c: &mut Cpu, this: u32) -> R<()> {
     }
     let speech = this.wrapping_add(SYS_SPEECH);
     c.f[12] = 0;
-    if gcall(c, SET_EVENT_CONTEXT, [speech, 0, 0x212c, 0, 0xa, 0, 0])? != 0 {
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x212c, 0, 0xa, 0, 0, c.f[12],
+    )? != 0
+    {
         let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
         let played = read_audio(c, this, |a| a.line_8492_played) as u32;
         let id = ssx3_game_sys::snd_lookup::call_make_id(c, 1, 0, 0x212c)?;
@@ -210,7 +219,10 @@ pub fn ssx_audio_system_dj_say_20cc(c: &mut Cpu, this: u32, context: u64) -> R<(
     }
     let speech = this.wrapping_add(SYS_SPEECH);
     c.f[12] = 0;
-    if gcall(c, SET_EVENT_CONTEXT, [speech, 0, 0x20cc, 0, 0xa, 0, 0])? == 0 {
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x20cc, 0, 0xa, 0, 0, c.f[12],
+    )? == 0
+    {
         return Ok(());
     }
     let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
@@ -233,13 +245,16 @@ pub fn ssx_audio_system_dj_say_20cc_2(c: &mut Cpu, this: u32, context: u64) -> R
     }
     let speech = this.wrapping_add(SYS_SPEECH);
     c.f[12] = 0;
-    if gcall(c, SET_EVENT_CONTEXT, [speech, 0, 0x20cc, 0, 0xa, 0, 0])? == 0 {
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x20cc, 0, 0xa, 0, 0, c.f[12],
+    )? == 0
+    {
         return Ok(());
     }
     let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
-    let be = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
-    let interface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-    let info = gcall(c, GET_TRACK_INFO, [interface])?;
+    let _be = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let info = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let track = rd32(c, info);
     let mask = gcall_full(
         c,
@@ -264,7 +279,10 @@ pub fn ssx_audio_system_dj_say20e5(c: &mut Cpu, this: u32, choice: u64, language
     let speech = this.wrapping_add(SYS_SPEECH);
     ssx3_game_fe::menu_audio_support::call_stop_speech_adapter(c, speech, 0)?;
     c.f[12] = 0;
-    if gcall(c, SET_EVENT_CONTEXT, [speech, 0, 0x20e5, 0, 0xa, 0, 0])? == 0 {
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x20e5, 0, 0xa, 0, 0, c.f[12],
+    )? == 0
+    {
         return Ok(());
     }
     let language_mask = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
@@ -288,7 +306,10 @@ pub fn ssxaudiosystem_djsay20e6(c: &mut Cpu, this: u32) -> R<()> {
     }
     let speech = this.wrapping_add(SYS_SPEECH);
     c.f[12] = 0;
-    if gcall(c, SET_EVENT_CONTEXT, [speech, 0, 0x20e6, 0, 0xa, 0, 0])? == 0 {
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x20e6, 0, 0xa, 0, 0, c.f[12],
+    )? == 0
+    {
         return Ok(());
     }
     let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;
@@ -307,7 +328,10 @@ pub fn ssx_audio_system_dj_say_20cf(c: &mut Cpu, this: u32, key: u64) -> R<()> {
     }
     let speech = this.wrapping_add(SYS_SPEECH);
     c.f[12] = 0;
-    if gcall(c, SET_EVENT_CONTEXT, [speech, 0, 0x20cf, 0, 0xa, 0, 0])? == 0 {
+    if crate::bankmonitor_2::call_speech_system_set_event_context(
+        c, speech, 0, 0x20cf, 0, 0xa, 0, 0, c.f[12],
+    )? == 0
+    {
         return Ok(());
     }
     let language = crate::soundsys_24::call_ssx_audio_get_language_mask(c, this)?;

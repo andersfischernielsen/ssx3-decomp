@@ -27,10 +27,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `MenuSysPage_ctor(this)` (0x2caa58).
 const PAGE_CTOR: u32 = 0x002c_aa58;
-/// The title/null item constructor `(item, name)` (0x2cd2a0).
-const TITLE_ITEM_CTOR: u32 = 0x002c_d2a0;
-/// `cSpaceMenuItem_ctor(item, height)` (0x2cd350).
-const SPACER_ITEM_CTOR: u32 = 0x002c_d350;
 /// `cFloatMenuItem_ctor(item, index, &gp[var], name)` with bounds in `f12`/`f13` (0x2cdce8).
 const FLOAT_ITEM_CTOR: u32 = 0x002c_dce8;
 /// `MenuSysPage_InsertItem(this, item, -1)` (0x2cbcc8).
@@ -273,16 +269,8 @@ pub fn path_arrow_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
     call_full(c, PAGE_CTOR, [this, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(PATH_VTBL), PATH_VTABLE_VALUE as u64);
-    gcall(
-        c,
-        TITLE_ITEM_CTOR,
-        [item_at(me, PATH_TITLE), PATH_TITLE_TEXT],
-    )?;
-    gcall(
-        c,
-        SPACER_ITEM_CTOR,
-        [item_at(me, PATH_SPACE), SPACER_HEIGHT],
-    )?;
+    ssx3_game_util::menu::call_label_item_ctor(c, item_at(me, PATH_TITLE), PATH_TITLE_TEXT)?;
+    ssx3_game_util::menu::call_spacer_item_ctor(c, item_at(me, PATH_SPACE), SPACER_HEIGHT)?;
 
     int_item(
         c,

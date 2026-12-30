@@ -219,6 +219,9 @@ fn env_flag(cell: &'static std::sync::OnceLock<bool>, name: &str) -> bool {
 /// No translated code at `target` (hook for `call_indirect`).
 pub fn miss(c: &mut Cpu, target: u32) {
     *m!(c).sched.misses.entry(target).or_default() += 1;
+    if std::env::var_os("SSX3_MISS_BT").is_some() && m!(c).kernel.halted.is_none() {
+        eprintln!("{}", std::backtrace::Backtrace::force_capture());
+    }
     fatal(c, target, "no translated code at target");
 }
 

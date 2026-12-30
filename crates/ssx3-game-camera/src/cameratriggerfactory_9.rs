@@ -42,8 +42,6 @@ type V4 = [VuF32; 4];
 
 /// `Math_Atan(x in f12)` (the result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `Math_SinCos(sin*, cos*, angle in f12)`.
-const MATH_SIN_COS: u32 = 0x0031_be50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -282,7 +280,7 @@ fn axis_angle_rows(axis: [FpuF32; 3], sin: FpuF32, cos: FpuF32) -> Rotation {
 fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
     c.f[12] = angle.0;
     lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at + 4, c.f[12])?;
         Ok((rdf(c, at), rdf(c, at + 4)))
     })
 }

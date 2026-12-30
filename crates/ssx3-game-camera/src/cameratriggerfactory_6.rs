@@ -41,14 +41,11 @@ type V4 = [VuF32; 4];
 
 /// `Rider_getMotionState(rider)`: the rider's motion state.
 const RIDER_GET_MOTION_STATE: u32 = 0x0011_fe98;
-const UPDATE_AIR_TRANSITIONS: u32 = 0x0016_2a20;
 const APPLY_3_3010: u32 = 0x0016_3010;
 const APPLY_3_3270: u32 = 0x0016_3270;
 const APPLY_3_33B0: u32 = 0x0016_33b0;
 const APPLY_3_3450: u32 = 0x0016_3450;
 const APPLY_3_2B90: u32 = 0x0016_2b90;
-const APPLY_3_35F8: u32 = 0x0016_35f8;
-const APPLY_3_4878: u32 = 0x0016_4878;
 const APPLY_3_46A0: u32 = 0x0016_46a0;
 const APPLY_3_41C0: u32 = 0x0016_41c0;
 const APPLY_3_43A8: u32 = 0x0016_43a8;
@@ -399,7 +396,7 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
 
         crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
         let f21 = lit(c, 0x6100);
-        gcall(c, UPDATE_AIR_TRANSITIONS, [this, info])?;
+        crate::chase_transitions::call_update_air_transitions(c, this, info)?;
         crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
         crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
 
@@ -476,10 +473,12 @@ pub fn default_3_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (12, lit(c, 0x608c)),
             ],
         );
-        gcall(c, APPLY_3_35F8, [this, info])?;
+        crate::camera::call_chase_camera_algorithm_apply_jump_curves(
+            c, this, info, c.f[12], c.f[13], c.f[14], c.f[15],
+        )?;
 
         setf!(c, [(12, lit(c, 0x6088))]);
-        gcall(c, APPLY_3_4878, [this, info])?;
+        crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
 
         setf!(c, [(12, lit(c, 0x6084)), (13, lit(c, 0x6080))]);
         gcall(c, APPLY_3_46A0, [this, info])?;

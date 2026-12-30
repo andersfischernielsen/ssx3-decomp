@@ -18,8 +18,6 @@
 //! event due), stale argument lanes of callees that ignore them, and the `v0` leftovers of void
 //! functions. Kernel services: none.
 
-const BUDDY_MAN_CONNECT: u32 = 0x0026_1248;
-const BUDDY_MAN_SET_PRESENCE: u32 = 0x0026_2768;
 use crate::abi::{arg, arg64, set_ret};
 use crate::buddyapi::{ENTRY_PRODUCT_TEXT, guest_text};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
@@ -42,9 +40,6 @@ const LOBBY_LIST_GET_AT: u32 = 0x003e_e560;
 const STRCMP: u32 = 0x0041_65a8;
 const STRCASECMP: u32 = 0x0041_aa88;
 const COMM_SYSTEM_CONNECT: u32 = 0x0025_5f50;
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const EA_MEMSET: u32 = 0x003e_6448;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
@@ -163,17 +158,14 @@ pub fn buddy_man_reconnect(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let resource = rd32(c, this.wrapping_add(BM_M_RESOURCE));
-    gcall(
+    crate::tagsunk_22::call_buddy_man_connect(
         c,
-        BUDDY_MAN_CONNECT,
-        [
-            this,
-            this,
-            port,
-            this.wrapping_add(BM_M_USER_NAME),
-            this.wrapping_add(BM_M_PASSWORD),
-            resource,
-        ],
+        this,
+        this,
+        port,
+        this.wrapping_add(BM_M_USER_NAME),
+        this.wrapping_add(BM_M_PASSWORD),
+        resource,
     )?;
     Ok(())
 }
@@ -181,7 +173,7 @@ pub fn buddy_man_reconnect(c: &mut Cpu, this: u32) -> R<()> {
 /// `void BuddyMan::disconnect()` (0x261408): clear the presence, destroy the buddy API and clear
 /// the state/error/roster words.
 pub fn buddy_man_disconnect(c: &mut Cpu, this: u32) -> R<()> {
-    gcall(c, BUDDY_MAN_SET_PRESENCE, [this, 0, 1, 0, 0, 0])?;
+    crate::tagsunk_23::call_buddy_man_set_presence(c, this, 0, 1, 0, 0, 0)?;
     call_buddy_man_destroy_api(c, this)?;
     wr32(c, this.wrapping_add(BM_MB_ROSTER_DONE), 0);
     wr32(c, this.wrapping_add(BM_M_STATE), 0);
@@ -694,10 +686,12 @@ pub fn net_start_connect(c: &mut Cpu, this: u32, a1: u64) -> R<u32> {
 /// `cSetupMan* cSetupMan_createInstance(int channel, int isHost, int ranked)` (0x264030):
 /// allocate the object, construct it and store the singleton pointer at `gp+0x2dc`; returns it.
 pub fn c_setup_man_create(c: &mut Cpu, a0: u32, a1: u32, a2: u32) -> R<u32> {
-    let mem = gcall(
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [SM_CTOR_SIZE, SETUP_MAN_ALLOC_TAG, ALLOC_FLAGS, 0],
+        SM_CTOR_SIZE,
+        SETUP_MAN_ALLOC_TAG,
+        ALLOC_FLAGS,
+        0,
     )?;
     let this = call_c_setup_man_ctor(c, mem, a0, a1, a2)?;
     let slot = gp_add(c, GP_SETUP_MAN);
@@ -731,47 +725,38 @@ pub fn c_setup_man_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<
     wr32(c, this.wrapping_add(SM_READ_TAIL), 0);
     wr32(c, this.wrapping_add(SM_M_RANKED), a3);
     wr32(c, this.wrapping_add(SM_M_STATE), 1);
-    gcall(
+    ssx3_game_libc::mem::call_ea_mem_set(
         c,
-        EA_MEMSET,
-        [
-            this.wrapping_add(SM_QUEUE_CLEAR_DST0),
-            0,
-            SM_QUEUE_CLEAR_BYTES,
-        ],
+        this.wrapping_add(SM_QUEUE_CLEAR_DST0),
+        0,
+        SM_QUEUE_CLEAR_BYTES,
     )?;
     wr32(c, this.wrapping_add(SM_WRITE_HEAD), 0);
     wr32(c, this.wrapping_add(SM_WRITE_TAIL), 0);
-    gcall(
+    ssx3_game_libc::mem::call_ea_mem_set(
         c,
-        EA_MEMSET,
-        [
-            this.wrapping_add(SM_QUEUE_CLEAR_DST1),
-            0,
-            SM_QUEUE_CLEAR_BYTES,
-        ],
+        this.wrapping_add(SM_QUEUE_CLEAR_DST1),
+        0,
+        SM_QUEUE_CLEAR_BYTES,
     )?;
     Ok(this)
 }
 
 /// `tGameCommPacket* cSetupMan_allocPacket()` (0x264960): allocate one 0xf0-byte packet.
 pub fn c_setup_man_alloc_packet(c: &mut Cpu) -> R<u32> {
-    gcall(
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [
-            SETUP_MAN_PACKET_SIZE,
-            SETUP_MAN_PACKET_ALLOC_TAG,
-            ALLOC_FLAGS,
-            0,
-        ],
+        SETUP_MAN_PACKET_SIZE,
+        SETUP_MAN_PACKET_ALLOC_TAG,
+        ALLOC_FLAGS,
+        0,
     )
 }
 
 /// `void cSetupMan_freePacket(tGameCommPacket* packet)` (0x264990): free the packet passed in
 /// the second argument lane (`a1`, as the old wrapper moves `a1` into `a0`).
 pub fn c_setup_man_free_packet(c: &mut Cpu, packet: u32) -> R<()> {
-    gcall(c, BUILTIN_DELETE, [packet, packet])?;
+    ssx3_game_mem::delete::call_builtin_delete_a(c, packet)?;
     Ok(())
 }
 

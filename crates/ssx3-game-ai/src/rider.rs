@@ -21,8 +21,6 @@
 //! read them. The three words of the impact record (`+0x34..+0x3f`) that the old body never wrote
 //! (stack garbage) are zeroed. Kernel services: none.
 
-/// `Rider_Place(Rider*, Vec4* pos, Vec4* dir, int type)`, the snap radius in `f12`.
-const PLACE: u32 = 0x0011_d660;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -48,12 +46,6 @@ type V4 = [VuF32; 4];
 const OVERLAP_LIST_FIND_NEAREST_RAIL: u32 = 0x0033_4680;
 /// `int Rider_FindRail(Rider*, RailRecord* out)`.
 const FIND_RAIL: u32 = 0x0010_8a48;
-/// `int Rider_IsOnGround(Rider*)`.
-const IS_ON_GROUND: u32 = 0x0012_31a8;
-/// `void Rider_DeflectAlongWall(Rider*, Contact*, int mesh)`.
-const DEFLECT_ALONG_WALL: u32 = 0x0010_65b0;
-/// `void Rider_BuildWorldMatrix(Rider*)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 /// `void Rider_HandleImpact(Rider*, CollideInfo*, int mesh)`.
 const HANDLE_IMPACT: u32 = 0x0010_5d98;
 
@@ -297,16 +289,13 @@ pub fn rider_place_at_start(c: &mut Cpu, this: u32) -> R<()> {
     lend(c, START_BLOCK, |c, buf| {
         wrq(c, buf + FR_START_DIR, dir);
         wrq(c, buf + FR_START_POS, pos);
-        c.f[12] = snap.0;
-        gcall(
+        crate::rider_23::call_rider_place(
             c,
-            PLACE,
-            [
-                this,
-                buf + FR_START_POS,
-                buf + FR_START_DIR,
-                PLACE_TYPE_START,
-            ],
+            this,
+            buf + FR_START_POS,
+            buf + FR_START_DIR,
+            PLACE_TYPE_START,
+            snap.0,
         )?;
         Ok(())
     })
@@ -466,7 +455,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, contact: u32) -> R<u32> {
     let to_bone = vsub(bone_at, pos);
     let along_normal = vscale(normal, vdot(to_bone, normal));
     let mut push = vsub(to_bone, along_normal);
-    if gcall(c, IS_ON_GROUND, [r])? != 0 {
+    if crate::rider_transitions::call_rider_is_on_ground(c, r)? != 0 {
         let up = read_rider(c, r, |x| lanes(x.ground_normal));
         let along_up = vscale(up, vdot(push, up));
         push = vsub(push, along_up);
@@ -518,10 +507,10 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, contact: u32) -> R<u32> {
     // rebuild the matrix.
     let state = crate::rider_accessors::call_get_main_state(c, r)?;
     if state == 0 {
-        let mesh = rd32(c, contact + CONTACT_MESH);
+        let _mesh = rd32(c, contact + CONTACT_MESH);
         wrq(c, contact + CONTACT_NORMAL, push);
-        gcall(c, DEFLECT_ALONG_WALL, [r, contact, mesh])?;
-        gcall(c, BUILD_WORLD_MATRIX, [r])?;
+        crate::rider_motion::call_deflect_along_wall(c, r, contact)?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, r)?;
     }
     let mesh = rd32(c, contact + CONTACT_MESH);
     lend(c, IMPACT_RECORD, |c, impact| {

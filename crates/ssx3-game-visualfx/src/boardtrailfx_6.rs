@@ -30,9 +30,9 @@
 //! callees that ignore them, and incidental `v0` leftovers on the void dtor paths. Kernel
 //! services: none.
 
+#[cfg(test)]
 const DRAW_RECT: u32 = 0x002e_b938;
 use crate::abi::{arg, arg64};
-use crate::call::gcall;
 use crate::call::{Unwound, call_ptr, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -355,16 +355,12 @@ fn draw_rect(c: &mut Cpu, this: u32, pos: [FpuF32; 4], rect: [FpuF32; 4]) -> R<(
         for (i, v) in pos.iter().chain(rect.iter()).enumerate() {
             c.bus.write32(buf.wrapping_add(4 * i as u32), v.0);
         }
-        c.f[12] = F_ZERO.0;
-        gcall(
+        crate::boardtrailfx_5::call_transition_effect_draw_rect(
             c,
-            DRAW_RECT,
-            [
-                buf,
-                buf.wrapping_add(0x10),
-                this.wrapping_add(CIRCLE_COLOR),
-                0,
-            ],
+            buf,
+            buf.wrapping_add(0x10),
+            this.wrapping_add(CIRCLE_COLOR),
+            F_ZERO.0,
         )?;
         Ok(())
     })

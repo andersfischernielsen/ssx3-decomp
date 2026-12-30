@@ -53,7 +53,6 @@ type R<T> = Result<T, Unwound>;
 pub const GRAPH_PARAM: u32 = 0x0045_1550;
 
 // Callees that are still register-level (by address).
-const SCE_GS_GET_GPARAM: u32 = 0x003f_daa0;
 const SET_GS_CRT: u32 = 0x0042_39a0;
 const SCE_PRINTF: u32 = 0x0042_5c60;
 
@@ -607,7 +606,7 @@ pub fn sce_gs_reset_graph(c: &mut Cpu, mode: i32, dx: i32, dy: i32, inter: i32) 
     };
     let interlaced = (inter != 0) as u64;
     if mode == 5 {
-        let p = gcall(c, SCE_GS_GET_GPARAM, [0u32; 0])?;
+        let p = crate::frame_state::call_get_gparam(c)?;
         let csr = c.ld(GS_CSR);
         c.sh(p.wrapping_add(4), interlaced);
         c.sh(p, dx as u64);
@@ -616,7 +615,7 @@ pub fn sce_gs_reset_graph(c: &mut Cpu, mode: i32, dx: i32, dy: i32, inter: i32) 
         return set_crt(c);
     }
     if mode == 0 {
-        let p = gcall(c, SCE_GS_GET_GPARAM, [0u32; 0])?;
+        let p = crate::frame_state::call_get_gparam(c)?;
         c.sd(GS_CSR, 0x200);
         c.sh(p, dx as u64);
         let csr = c.ld(GS_CSR);

@@ -114,7 +114,7 @@ fn quad_query(c: &mut Cpu, f: u32, this: u32) -> R<V4> {
 fn sin_cos(c: &mut Cpu, x: FpuF32) -> R<(FpuF32, FpuF32)> {
     c.f[12] = x.0;
     lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at.wrapping_add(4), c.f[12])?;
         Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
     })
 }
@@ -369,7 +369,6 @@ fn volume_contains(c: &mut Cpu, vol: u32, p: V4) -> R<u64> {
 // --- BoundedCameraAlgorithmBase_ResetForRider (0x1732e8). --------------------------------------
 
 const MATH_ATAN: u32 = 0x0031_c228;
-const MATH_SIN_COS: u32 = 0x0031_be50;
 const WORLD_UP: u32 = 0x004f_f160;
 
 const SELF_TARGET: u32 = 0x30;

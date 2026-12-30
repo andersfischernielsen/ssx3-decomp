@@ -34,8 +34,6 @@
 //!
 //! Tick rate: nothing here depends on the game rate.
 
-/// `EA_MemSet(dst, value, size)`.
-const EA_MEMSET: u32 = 0x003e_6448;
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -89,9 +87,6 @@ const GAME_SETTINGS: u32 = 0x0053_5bc8;
 
 /// `RiderMetrix_ShowHUDNumber(m, id, int value, int a3)` with the scale in `f12`.
 const SHOW_HUD_NUMBER: u32 = 0x0011_7b88;
-/// `BELibrary_GetInstance()` and `BELibrary_GetInterface(be, kind)`.
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 
 // --- Memory and float helpers. ------------------------------------------------------------------
 
@@ -396,7 +391,7 @@ pub fn build_trick_desc(
         let special = c.lbu(at) as u32 & 0x3f;
         set_bits(c, id, 0xf03f_ffff, special << 22);
     } else {
-        gcall(c, EA_MEMSET, [id, 0, 8, spins as u32])?;
+        ssx3_game_libc::mem::call_ea_mem_set(c, id, 0, 8)?;
         set_bits(c, id, 0xf03f_ffff, 1 << 22);
         return Ok(1);
     }
@@ -550,8 +545,8 @@ fn a_init_hudfx(c: &mut Cpu) {
 pub fn award_bonus_points(c: &mut Cpu, m: u32, pts: i32) -> R<FpuF32> {
     let scale = FpuF32::from_f32(read_metrix(c, m, |x| x.points_multiplier));
     let v = (FpuF32::from_i32(pts) * scale + FpuF32(F_HALF)).to_i32();
-    let be = gcall(c, BE_GET_INSTANCE, [m, pts as u32])?;
-    gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let career = c.lb(GAME_SETTINGS + 0x48) == 4 && c.lb(GAME_SETTINGS + 0x49) == 0;
     if !career {
         c.f[12] = F_2_5;

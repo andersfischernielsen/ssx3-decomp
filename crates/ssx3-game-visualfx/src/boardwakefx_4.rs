@@ -48,7 +48,6 @@ const TRANSITION_MAN_START: u32 = 0x002e_4370;
 const TRANSITION_MAN_START_CAPTURED: u32 = 0x002e_4540;
 const TRANSITION_MAN_STOP: u32 = 0x002e_4578;
 const WORLD_PAINTER_QUERY_RESET_ALL: u32 = 0x002c_03e8;
-const BXRAND: u32 = 0x0031_77f0;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
@@ -819,7 +818,7 @@ pub fn snow_box_ctor(
     }
 
     for i in 0..3 {
-        let r = gcall(c, BXRAND, [obj])?;
+        let r = ssx3_game_bx::bxrandom::call_rand_next_main(c)?;
         c.object::<SnowBox>(obj).seeds[i] = r as u32;
     }
 

@@ -26,10 +26,8 @@
 //! `PATH_ClearEventMarkBits`, `PATH_TrackCallStream`, `PATH_SetMapCallbacks`). Kernel services:
 //! none (the sound lock/unlock wrappers are still called by address).
 
-const SND_LOCK: u32 = 0x003b_58a0;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::bankmonitor_17::beat_pos;
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
@@ -154,7 +152,7 @@ pub fn music_player_loop_bank_idle_callback(c: &mut Cpu, this: u32) -> R<u32> {
     let loop_index = rd32(c, song.wrapping_add(SONG_LOOP_INDEX));
     let bank_manager = rd32(c, holder);
 
-    gcall(c, SND_LOCK, [this])?;
+    ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
 
     let table = rd32(c, bank_manager.wrapping_add(BANK_TABLE));
     let state = rd32(
@@ -200,7 +198,7 @@ pub fn music_player_get_sed_value(c: &mut Cpu, this: u32) -> R<i32> {
 pub fn path_plat_stop_track_sound(c: &mut Cpu, index: u32) -> R<i32> {
     let slot = PLAT_TRACKS.wrapping_add(index.wrapping_shl(2));
     let track = rd32(c, slot);
-    gcall(c, SND_LOCK, [slot])?;
+    ssx3_game_fe::audio_lock_support::call_lock_adapter(c)?;
     if read_player(c, track, |p| p.is_bank) != 0 {
         let sound = read_player(c, track, |p| p.requests);
         let handle = read_request(c, sound, |r| r.handle);

@@ -15,6 +15,7 @@
 //! Kernel services: none. No function is held out of `TYPED`.
 
 /// `NetConnDisconnect` (`0x003f_40b8`).
+#[cfg(test)]
 const NET_CONN_DISCONNECT: u32 = 0x003f_40b8;
 /// `NetConnQuery` (`0x003f_3bc8`).
 #[cfg(test)]
@@ -271,7 +272,7 @@ pub fn c_comm_system_disconnect(c: &mut Cpu, comm: u32) -> R<u32> {
     let index = c.lw(comm.wrapping_add(COMM_CONFIG_INDEX));
     if (index as i64) >= 0 {
         c.sw(comm.wrapping_add(COMM_CONFIG_INDEX), 0xffff_ffff);
-        gcall(c, NET_CONN_DISCONNECT, [comm])?;
+        ssx3_game_dirtysock::lobbyutil_6::call_net_conn_disconnect(c)?;
     }
     c.sw(comm.wrapping_add(COMM_ERROR), 0);
     c.sw(comm.wrapping_add(COMM_STATE), STATE_IDLE as u64);
@@ -293,7 +294,7 @@ pub fn c_comm_system_set_error(c: &mut Cpu, comm: u32, reason: u32) -> R<u32> {
     let index = c.lw(comm.wrapping_add(COMM_CONFIG_INDEX));
     if (index as i64) >= 0 {
         c.sw(comm.wrapping_add(COMM_CONFIG_INDEX), 0xffff_ffff);
-        gcall(c, NET_CONN_DISCONNECT, [comm, reason])?;
+        ssx3_game_dirtysock::lobbyutil_6::call_net_conn_disconnect(c)?;
     }
     c.sw(comm.wrapping_add(COMM_ERROR), reason as u64);
     c.sw(comm.wrapping_add(COMM_STATE), STATE_ERROR as u64);

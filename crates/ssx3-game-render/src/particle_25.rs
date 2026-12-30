@@ -22,10 +22,7 @@
 //! event back-edge delivery timing (native code charges no cycles; the 60 Hz fixtures never make
 //! an event due). Kernel services: none.
 
-/// `SprStream_BeginBlock(stream, buf, -1, 0)` (0x0038_f460).
-const SPR_STREAM_BEGIN: u32 = 0x0038_f460;
 use crate::abi::{arg, arg64};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -508,11 +505,7 @@ pub fn draw_transition(c: &mut Cpu, gm: u32, tex: u32) -> R<u64> {
     let s1 = sx(((s1 as u32 as i32) >> 5) as u32);
     let s2 = c.lw(gm.wrapping_add(GM_DISPLAY_WIDTH_PAGES));
     let s0_zbuf = c.lw(gm.wrapping_add(GM_ZBUF_PAGE));
-    let v0 = gcall(
-        c,
-        SPR_STREAM_BEGIN,
-        [stream as u32, buf as u32, 0xffff_ffff, 0],
-    )?;
+    let v0 = crate::scratchpad::call_begin(c, stream as u32, buf as u32, 0xffff_ffff)?;
 
     let dst = v0;
     let a0_pair = 0x5000_0012u64 << 32;

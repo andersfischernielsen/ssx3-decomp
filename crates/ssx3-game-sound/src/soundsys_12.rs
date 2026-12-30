@@ -21,12 +21,6 @@
 //! `cMusicSys::_vb$10cStreamSys` at `+0x118` and the stream system's `_vb$12cBankManager`) are
 //! read with `audio_vbase`/`vbase`: the typed words once the creator adopted them.
 
-const GET_INTERFACE: u32 = 0x0014_dd58;
-const GET_TRACK_RECORD: u32 = 0x0014_4bc0;
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const GET_SURFACE_BANK: u32 = 0x0029_17b8;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const SET_RADIUS_VANISH: u32 = 0x002a_9988;
 use crate::abi::{arg, arg64, set_fcc, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -244,13 +238,13 @@ pub fn ssx_audio_system_start_board_edge_loop(
     }
     let mut s7: u32 = 0;
     ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let be = c.g[V0][0] as u32;
-    gcall(c, GET_INTERFACE, [be, 0])?;
+    let _be = c.g[V0][0] as u32;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     if c.lb(MODE_BYTE) == 2 {
-        gcall(c, IS_REPLAY_PLAYING, [sys])?;
+        crate::audio_update::call_is_replay_playing(c)?;
         s7 = (c.g[V0][0] < 1) as u32;
     }
-    let bank = gcall(c, GET_SURFACE_BANK, [sys, surface])?;
+    let bank = crate::soundsys::call_ssx_audio_system_get_surface_bank(c, surface)?;
     let sample = surface.wrapping_shl(3).wrapping_add(3);
     let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     push_new_entry(c, sys, monitor, bank, sample)?;
@@ -338,9 +332,12 @@ pub fn ssx_audio_system_start_board_edge_loop(
     let root_ptr5 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let root_mon6 = vbase(c, root_ptr5);
     let queue_srv = root_mon6.wrapping_add(MON_QUEUE);
-    c.f[12] = RADIUS_100;
-    c.f[13] = MINUS_ONE_F32;
-    gcall(c, SET_RADIUS_VANISH, [queue_srv])?;
+    crate::ps2soundman::call_snd_play_params_set_radius_vanish(
+        c,
+        queue_srv,
+        RADIUS_100,
+        MINUS_ONE_F32,
+    )?;
     if s7 != 0 {
         // Replay-listener marking: root tables 0x258[count] = 1 and 0x25c[count] =
         // rider->listener.
@@ -394,10 +391,10 @@ pub fn ssx_audio_system_start_object_loop(
     }
     if sound == 0x66 {
         ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-        let be = c.g[V0][0] as u32;
-        gcall(c, GET_INTERFACE, [be, 0])?;
-        let iface = c.g[V0][0] as u32;
-        let record_ptr = gcall(c, GET_TRACK_RECORD, [iface])?;
+        let _be = c.g[V0][0] as u32;
+        ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+        let _iface = c.g[V0][0] as u32;
+        let record_ptr = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
         let record = c.lw(record_ptr);
         if record == 0 {
             return Ok(());
@@ -428,11 +425,12 @@ pub fn ssx_audio_system_start_object_loop(
         if active == 1 && sx(slot_obj) == obj && sx(slot_sound as u32) == sound {
             let root_ptr = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
             let root_mon = vbase(c, root_ptr);
-            c.f[12] = 0;
-            gcall(
+            crate::bank_lookup::call_bank_monitor_stop_handle(
                 c,
-                BANK_MONITOR_STOP_HANDLE,
-                [root_mon.wrapping_add(MON_QUEUE), handle as u32, 1],
+                root_mon.wrapping_add(MON_QUEUE),
+                handle as u32,
+                1,
+                0,
             )?;
             with_audio(c, sys, |a| a.attached_sounds[i].used = 0);
             break 'search;
@@ -515,10 +513,10 @@ pub fn ssx_audio_system_start_object_loop(
     });
     if sound == 0xc9 {
         crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
-        let lib = c.g[V0][0] as u32;
-        gcall(c, GET_INTERFACE, [lib, 0])?;
-        let iface = c.g[V0][0] as u32;
-        let record_ptr = gcall(c, GET_TRACK_RECORD, [iface])?;
+        let _lib = c.g[V0][0] as u32;
+        ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+        let _iface = c.g[V0][0] as u32;
+        let record_ptr = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
         let record = c.lw(record_ptr);
         if record == 8 {
             radius = RADIUS_400;
@@ -544,9 +542,12 @@ pub fn ssx_audio_system_start_object_loop(
     let root_ptr3 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let root_mon3 = vbase(c, root_ptr3);
     let queue_srv = root_mon3.wrapping_add(MON_QUEUE);
-    c.f[12] = radius;
-    c.f[13] = MINUS_ONE_F32;
-    gcall(c, SET_RADIUS_VANISH, [queue_srv])?;
+    crate::ps2soundman::call_snd_play_params_set_radius_vanish(
+        c,
+        queue_srv,
+        radius,
+        MINUS_ONE_F32,
+    )?;
     let root_ptr4 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let root_mon4 = vbase(c, root_ptr4);
     let count_p = bm(c, root_mon4, |a| a.opts_inst as u32);

@@ -51,10 +51,6 @@ const NO_ARGS: [u32; 0] = [];
 
 /// `int AI_GetFrameCounter()`.
 const FRAME_COUNTER: u32 = 0x0012_98c8;
-/// `int RiderSphereTree_Intersect(tree, other, Vec4* push, Vec4* point)`.
-const SPHERE_TREE_INTERSECT: u32 = 0x0032_9f98;
-/// `int Rider_IsOnGround(Rider*)`.
-const IS_ON_GROUND: u32 = 0x0012_31a8;
 /// `void Rider_ResolveRiderCollision(Rider*, Rider* other, Vec4* dir, int knock)`, the impulse in
 /// `f12`.
 const RESOLVE_RIDER_COLLISION: u32 = 0x0010_7e70;
@@ -64,8 +60,6 @@ const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 /// `float BECharInt_GetAttrib5Factor(iface, int rider_index, int attrib)` (`f0`).
 const BE_ATTRIB5_FACTOR: u32 = 0x0014_9038;
-/// `void AnimController_PlayAnim(AnimController*, int anim, int)`, the blend in `f12`.
-const PLAY_ANIM: u32 = 0x0031_28e8;
 /// `Audio* SSXAudioSystem_GetInstance()`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `void SSXAudioSystem_RiderSay(Audio*, Rider*, int which)`.
@@ -352,10 +346,12 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     let tree = read_rider(c, r, |x| x.sphere_tree);
     let other_tree = read_rider(c, other, |x| x.sphere_tree);
     let (hit, push) = lend(c, 0x20, |c, at| {
-        let hit = gcall(
+        let hit = ssx3_game_intersect::riderspheretree::call_rider_sphere_tree_intersect(
             c,
-            SPHERE_TREE_INTERSECT,
-            [tree, other_tree, at + ISECT_PUSH, at + ISECT_POINT],
+            tree,
+            other_tree,
+            at + ISECT_PUSH,
+            at + ISECT_POINT,
         )?;
         Ok::<_, Unwound>((hit, rdq(c, at + ISECT_PUSH)))
     })?;
@@ -369,12 +365,12 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     let strength_other = FpuF32(c.f[0]);
     let mut self_shift = vscale(push, vu(factor_self));
     let mut other_shift = vscale(push, vu(factor_other));
-    if gcall(c, IS_ON_GROUND, [r])? != 0 {
+    if crate::rider_transitions::call_rider_is_on_ground(c, r)? != 0 {
         let up = quad(read_rider(c, r, |x| x.ground_normal));
         let along = fp(vdot(self_shift, up));
         self_shift = vsub(self_shift, vscale(up, vu(along)));
     }
-    if gcall(c, IS_ON_GROUND, [other])? != 0 {
+    if crate::rider_transitions::call_rider_is_on_ground(c, other)? != 0 {
         let up = quad(read_rider(c, other, |x| x.ground_normal));
         let along = fp(vdot(other_shift, up));
         other_shift = vsub(other_shift, vscale(up, vu(along)));
@@ -402,10 +398,22 @@ fn pair_bump(c: &mut Cpu, p: Pair) -> R<()> {
     // Both resolve calls read the one direction vector.
     lend(c, 0x10, |c, at| {
         wrq(c, at, normal);
-        c.f[12] = (strength_other * impulse).0;
-        gcall(c, RESOLVE_RIDER_COLLISION, [r, other, at, 0])?;
-        c.f[12] = ((-strength_self) * impulse).0;
-        gcall(c, RESOLVE_RIDER_COLLISION, [other, r, at, 0])
+        crate::rider_17::call_rider_resolve_rider_collision(
+            c,
+            r,
+            other,
+            at,
+            0,
+            (strength_other * impulse).0,
+        )?;
+        crate::rider_17::call_rider_resolve_rider_collision(
+            c,
+            other,
+            r,
+            at,
+            0,
+            ((-strength_self) * impulse).0,
+        )
     })?;
     let t = gcall(c, FRAME_COUNTER, NO_ARGS)?;
     with_rider(c, r, |x| x.relations[ours].collide_tick = t as i32);
@@ -536,7 +544,9 @@ fn play_landing(c: &mut Cpu, rider: u32, anim: u32) -> R<()> {
     c.f[12] = MINUS_ONE_BITS;
     with_anim(c, controller, |a| a.graft_mask = source);
     let controller = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, PLAY_ANIM, [controller, anim, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+        c, controller, anim, 0, c.f[12],
+    )?;
     let controller = read_rider(c, rider, |x| x.rider_anim);
     with_anim(c, controller, |a| a.graft_mask = u64::MAX);
     Ok(())
@@ -561,8 +571,13 @@ fn land_soft(c: &mut Cpu, rider: u32) -> R<()> {
         return Ok(());
     }
     let controller = read_rider(c, rider, |x| x.rider_anim);
-    c.f[12] = MINUS_ONE_BITS;
-    gcall(c, PLAY_ANIM, [controller, ANIM_LAND_SOFT, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+        c,
+        controller,
+        ANIM_LAND_SOFT,
+        0,
+        MINUS_ONE_BITS,
+    )?;
     Ok(())
 }
 

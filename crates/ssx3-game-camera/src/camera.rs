@@ -33,9 +33,6 @@
 //! above), VU0 register and accumulator leftovers, FCC leftovers and the scratch values the old
 //! bodies left in registers.
 
-/// `CameraBase_ctor(this, a1)`, `Default_3ChaseCameraAlgorithm_ctor(this)`,
-/// `EA_MemAllocNamed(size, name, 0, 0)`, the controllers' constructors.
-const CAMERA_BASE_CTOR: u32 = 0x0015_d698;
 use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::chase_post::{ChaseTuning, store_tuning};
@@ -70,8 +67,6 @@ type V4 = [VuF32; 4];
 
 /// `Default_3ChaseCameraAlgorithm_dtor(algorithm, 2)`.
 const DEFAULT3_DTOR: u32 = 0x0017_6da8;
-/// `CameraAlgorithm_DefaultFov()`: the default field of view, in `f0`.
-const DEFAULT_FOV: u32 = 0x0016_7e30;
 /// `ManualCamAlgoBase_ctor(this)` and `ChaseCameraAlgorithm_ctor(this)`.
 const MANUAL_BASE_CTOR: u32 = 0x0015_f938;
 const CHASE_ALGORITHM_CTOR: u32 = 0x0016_2318;
@@ -80,13 +75,6 @@ const RAND: u32 = 0x0031_77f0;
 /// `Math_Cos(x)` / `Math_Sin(x)` (`f12` in, `f0` out).
 const MATH_COS: u32 = 0x0031_c040;
 const MATH_SIN: u32 = 0x0031_bf60;
-/// `CollSegment_ctor(seg, from, to, 2)` with the radius in `f12`, and
-/// `Nash_FindClosestContact(world, seg, hit, ignore)` (the contact's fraction in `f0`).
-const SEGMENT_CTOR: u32 = 0x0032_e100;
-const SPLINE_ADD_POINT: u32 = 0x0031_d7e0;
-const SPLINE_EVALUATE: u32 = 0x0031_dee0;
-/// `ChaseCameraAlgorithm_CheckDistanceReset(algorithm)`.
-const CHECK_DISTANCE: u32 = 0x0016_8150;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -498,8 +486,14 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     // Build the segment and sweep it.
     wrq(c, fb + 0x100, vadd(hi, side));
     wrq(c, fb + 0x1c0, vadd(lo, side));
-    c.f[12] = half.0;
-    gcall(c, SEGMENT_CTOR, [fb + 0x110, fb + 0x100, fb + 0x1c0, 2])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_segment_ctor(
+        c,
+        fb + 0x110,
+        fb + 0x100,
+        fb + 0x1c0,
+        2,
+        half.0,
+    )?;
     // The camera's intersect hint, a typed object from its first sweep on.
     let hint = cam + GameCamera::HINT;
     c.object::<IntHint>(hint);
@@ -579,8 +573,14 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
     let from = vadd(target, vscale(up, vu(fc(100.0))));
     wrq(c, fb + 0x1c0, from);
     wrq(c, fb + 0x1d0, eye);
-    c.f[12] = half.0;
-    gcall(c, SEGMENT_CTOR, [fb + 0x1f0, fb + 0x1c0, fb + 0x1d0, 2])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_segment_ctor(
+        c,
+        fb + 0x1f0,
+        fb + 0x1c0,
+        fb + 0x1d0,
+        2,
+        half.0,
+    )?;
     let world = game_world(c);
     ssx3_game_intersect::worldsphtree_10::call_nash_find_closest_contact(
         c,
@@ -735,7 +735,7 @@ pub fn rider_camera_target_is_landing_predicted(c: &mut Cpu, target: u32) -> boo
 /// vtable, the axis quad (`0x4ff130`) and the zeroed state words. Returns `this`.
 pub fn manual_cam_algo_base_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     wr32(c, this + 0x10, 0x0045_bde0);
-    gcall(c, DEFAULT_FOV, [this])?;
+    call_camera_algorithm_default_fov(c)?;
     let fov = c.f[0];
     let third = lit(c, 0x6c48);
     algorithm_base(c, this, |b| {
@@ -870,16 +870,13 @@ fn spline_init(c: &mut Cpu, spline: u32) -> R<()> {
 
 /// `cCSICubicSpline_AddPoint(spline)` with the value in `f12` and the tangent in `f13`.
 fn add_point(c: &mut Cpu, spline: u32, x: FpuF32, y: FpuF32) -> R<()> {
-    c.f[12] = x.0;
-    c.f[13] = y.0;
-    gcall(c, SPLINE_ADD_POINT, [spline])?;
+    ssx3_game_bx::cubicspline::call_c_csi_cubic_spline_add_point(c, spline, x.0, y.0)?;
     Ok(())
 }
 
 /// `cCSICubicSpline_Evaluate(spline)` at `x` (`f12`); its result (`f0`).
 fn evaluate(c: &mut Cpu, spline: u32, x: FpuF32) -> R<FpuF32> {
-    c.f[12] = x.0;
-    gcall(c, SPLINE_EVALUATE, [spline])?;
+    ssx3_game_bx::cubicspline::call_c_csi_cubic_spline_evaluate(c, spline, x.0)?;
     Ok(FpuF32(c.f[0]))
 }
 
@@ -1297,7 +1294,7 @@ pub fn chase_camera_algorithm_apply_jump_curves(
     let step = vscale(world_up, vu(f1));
     let look = vadd(chase_q(c, algo, |a| a.position), step);
     with_chase(c, algo, |a| a.position = q_lanes(look));
-    gcall(c, CHECK_DISTANCE, [algo])?;
+    crate::chase_view::call_check_distance(c, algo)?;
     let (eye, look) = read_chase(c, algo, |a| (lanes_q(a.target_pos), lanes_q(a.position)));
     let diff = vsub(eye, look);
     // The eye keeps at least 50 from the target: a distance, not a step.
@@ -1455,8 +1452,6 @@ const GATHER_RIDER_STATE: u32 = 0x0016_2568;
 const CHASE_SET_ALGORITHM: u32 = 0x0015_d078;
 /// `GameCamera_SetCollisionFlag4a4()`.
 const SET_COLLISION_FLAG: u32 = 0x0015_dac0;
-/// `AlgorithmList_Push(list, algorithm, 1)` (weight in `f12`) and `AlgorithmList_Clear(list)`.
-const LIST_PUSH: u32 = 0x0015_c988;
 /// `Rider_GetMainState(rider)`.
 const RIDER_MAIN_STATE: u32 = 0x0011_fe98;
 
@@ -1540,9 +1535,7 @@ fn chase_reset_for_rider(c: &mut Cpu, this: u32, id: u32, relative: bool) -> R<(
         return Ok(());
     }
     call_chase_camera_algorithm_reset_for_rider(c, this, id)?;
-    c.f[12] = 0x42c8_0000;
-    c.f[13] = 0x42c8_0000;
-    gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
+    crate::chase_view::call_init_from_rider(c, this, 0x42c8_0000, 0x42c8_0000)?;
     if relative {
         wr32(c, this + RC_INITIALIZED, 0);
     }
@@ -1765,11 +1758,9 @@ pub fn chase_cam_controller_push_algorithm(
             crate::cameraalgolist::call_algorithm_list_clear(c, list)?;
         }
         let list = rd32(c, this + CC_LIST);
-        c.f[12] = weight.0;
-        gcall(c, LIST_PUSH, [list, algorithm, 1])?;
+        crate::cameraalgolist::call_algorithm_list_push(c, list, algorithm, 1, weight.0)?;
     } else {
-        c.f[12] = FpuF32::ONE.0;
-        gcall(c, LIST_PUSH, [list, algorithm, 1])?;
+        crate::cameraalgolist::call_algorithm_list_push(c, list, algorithm, 1, FpuF32::ONE.0)?;
     }
     Ok(())
 }
@@ -2039,7 +2030,7 @@ const DEFAULT_LOOK_AT: u32 = 0x004f_f120;
 /// `gp - 0x6b0c` constant at `+8`, the tag 0x53 and the final vtable. Returns `this`.
 pub fn rider_camera_algorithm_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     wr32(c, this + 0x10, 0x0045_bde0);
-    gcall(c, DEFAULT_FOV, [this])?;
+    call_camera_algorithm_default_fov(c)?;
     let fov = c.f[0];
     let third = lit(c, 0x6b0c);
     algorithm_base(c, this, |b| {
@@ -2209,7 +2200,7 @@ pub fn chase_camera_algorithm_smooth_pitch(
     let t = fp(vdot(off, v2)).div(fp(vdot(v2, v2)));
     let focus = vadd(eye, vscale(v2, vu(t)));
     with_chase(c, this, |a| a.target_pos = q_lanes(focus));
-    gcall(c, CHECK_DISTANCE, [this])?;
+    crate::chase_view::call_check_distance(c, this)?;
     Ok(())
 }
 
@@ -2461,8 +2452,6 @@ const BUILD_OUTPUT_VIEW: u32 = 0x0016_6f90;
 const GET_VIEW: u32 = 0x0016_73a0;
 const WORLD_PAINTER_UPDATE_VIEW: u32 = 0x002e_d490;
 const WORLD_PAINTER_GET_CAMERA: u32 = 0x002e_e3b8;
-/// `Math_SinCos(angle, &sin, &cos)` (angle in `f12`) and `Mat4_ToPosQuat(out, matrix)`.
-const SINCOS: u32 = 0x0031_be50;
 /// The identity-like base matrix (`0x4ff1a0`), the pitch axis (`0x4ff150`) and the view matrix
 /// the camera's orientation is multiplied into (`0x4c53a0`).
 const ROT_BASE: u32 = 0x004f_f1a0;
@@ -2507,7 +2496,7 @@ pub fn mid_left_chase_camera_reset_for_rider(c: &mut Cpu, this: u32, id: u32) ->
 /// `ChaseCameraAlgorithm_CheckDistanceReset_Wrapper(this)` (0x166530): `CheckDistanceReset`,
 /// whose result it returns.
 pub fn chase_camera_check_distance_reset_wrapper(c: &mut Cpu, this: u32) -> R<u32> {
-    gcall(c, CHECK_DISTANCE, [this])
+    crate::chase_view::call_check_distance(c, this)
 }
 
 /// `ChaseCameraAlgorithm::~ChaseCameraAlgorithm(this, flags)` (0x162458): the construction
@@ -2690,7 +2679,7 @@ pub fn rider_camera_target_v23(c: &mut Cpu, this: u32) -> R<FpuF32> {
 /// (`+0x450..+0x460`, `+0x4a0`) are cleared, the contact normal (`+0x470`) is world up, the
 /// safe eye (`+0x490`) the manual axis and `+0x4a4` is 1. Returns `this`.
 pub fn game_camera_ctor(c: &mut Cpu, this: u32, a1: u32) -> R<u32> {
-    gcall(c, CAMERA_BASE_CTOR, [this, a1])?;
+    crate::camera_base::call_construct(c, this)?;
     wr32(c, this + CAM_VTABLE, CAM_VTABLE_DESTROYING);
     // The register-level constructors below get the camera's address.
     c.release_object(this);
@@ -2893,7 +2882,7 @@ fn axis_angle_rows(axis: [FpuF32; 3], sin: FpuF32, cos: FpuF32) -> Rotation {
 fn sincos_call(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
     c.f[12] = angle.0;
     lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, SINCOS, [at, at + 4])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at + 4, c.f[12])?;
         Ok((rdf(c, at), rdf(c, at + 4)))
     })
 }
@@ -3659,7 +3648,7 @@ pub fn game_camera_compute_view(c: &mut Cpu, this: u32) -> R<()> {
             // The collision avoidance and the shake update read the typed camera.
             call_game_camera_avoid_collision(c, this)?;
             crate::chase_view::call_update_shake(c, this)?;
-            gcall(c, COMPUTE_ANGLES, [default, 0])?;
+            crate::chase_view::call_compute_angles(c, default)?;
             call_chase_camera_build_output_view(c, default)?;
             let [position, orientation] = get_view_call(c, default)?;
             let g = c.object::<GameCamera>(this);

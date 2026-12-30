@@ -40,10 +40,7 @@
 //! body does) and a spatial-hash root that grows more than `MAX_GROWTH` times (the old body loops
 //! forever on a cell its levels can never contain). No kernel service is used.
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -245,10 +242,12 @@ fn call_raw(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
 /// A new node's block, adopted as a typed cell (the list heads and the children are cleared by
 /// the callers, in the order the old body does).
 fn new_node(c: &mut Cpu) -> R<u32> {
-    let n = gcall(
+    let n = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [NashCell::SIZE, NAME_NODE, 0x2000_0000, 0],
+        NashCell::SIZE,
+        NAME_NODE,
+        0x2000_0000,
+        0,
     )?;
     c.object::<NashCell>(n);
     Ok(n)
@@ -354,10 +353,11 @@ fn chunk_resolve_parse_header(c: &mut Cpu, this_reg: u64, buf_reg: u64, ctx: u32
     })?;
     for (dst, src, len) in HEADER_COPIES {
         let blk = rd32(c, this.wrapping_add(TREE_BLOCK));
-        gcall(
+        ssx3_game_libc::mem::call_ea_mem_copy(
             c,
-            EA_MEM_COPY,
-            [blk.wrapping_add(dst), buf.wrapping_add(src), len],
+            blk.wrapping_add(dst),
+            buf.wrapping_add(src),
+            len,
         )?;
     }
     let levels = buf.wrapping_add(0x70);
@@ -445,10 +445,12 @@ fn cache_init(c: &mut Cpu, this: u32, n_reg: u64) -> R<()> {
         x.hash_size = buckets;
         x.age_queue = first;
     });
-    let table = gcall(
+    let table = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [buckets << 2, NAME_CACHE_BUCKETS, 0x8000_0000, 0],
+        buckets << 2,
+        NAME_CACHE_BUCKETS,
+        0x8000_0000,
+        0,
     )?;
     with_fwd_diff_cache(c, this, |x| x.patch_hash = table);
     Ok(())

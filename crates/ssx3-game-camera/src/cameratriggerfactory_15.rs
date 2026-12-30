@@ -24,8 +24,6 @@
 //! argument registers the old bodies leave for callees that do not read them. Kernel services:
 //! none.
 
-/// `cBackgroundMan`'s freeing helper with its flag argument.
-const FREE_BACKGROUNDS: u32 = 0x0017_abe0;
 use crate::abi::{arg, arg64, ret, set_reg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -214,10 +212,10 @@ pub fn camera_consts_global_ctor_9fa8(c: &mut Cpu) -> R<()> {
 /// with bit 0 of the flags set delete `this`. Returns the delete helper's whole 64-bit `v0`
 /// when it is called, else the sign-extended vtable word.
 pub fn debug_menu_v01(c: &mut Cpu, this: u32, flags: u32) -> R<u64> {
-    gcall(
+    crate::cameratriggerfactory_5::call_debug_menu_free_backgrounds(
         c,
-        FREE_BACKGROUNDS,
-        [this.wrapping_add(SCREEN_BACKGROUNDS), 2],
+        this.wrapping_add(SCREEN_BACKGROUNDS),
+        2,
     )?;
     wr32(c, this, DEBUG_SCREEN_VTABLE);
     if flags & 1 == 0 {

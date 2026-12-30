@@ -53,16 +53,10 @@ const WSCRIPT_MAN_CREATE_LOCAL_TABLE: u32 = 0x0030_8b58;
 const SCRIPT_ENGINE_CLEAR_SKIP_DELAY: u32 = 0x0027_8710;
 
 // GameModule_LoadWorld.
-const BE_RACE_RECORD: u32 = 0x0014_4bc0;
 const SECTION_MAN_IS_LOADED: u32 = 0x0022_d278;
-const CAMERA_TRIGGER_MAN_EMPTY_HOOK: u32 = 0x0016_ca10;
 
 // GameModule_Unload.
-const BELIBRARY_SET_PHASE: u32 = 0x0014_de68;
-const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
 const SCRIPT_ENGINE_STOP_ALL: u32 = 0x0027_8a98;
-const SURF_PROP_CACHE_PURGE: u32 = 0x002c_3fa0;
-const PROCESS_LIST_MERGE_PENDING: u32 = 0x0035_4c98;
 const SCRIPT_ENGINE_SHUTDOWN: u32 = 0x0027_8590;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
@@ -445,10 +439,10 @@ pub fn game_module_enter(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
     let process_list = gp_at(c, GP_PROCESS_LIST);
 
-    gcall(c, BELIBRARY_SET_PHASE, [0])?;
+    ssx3_game_fe::menu_network_support::call_phase_adapter(c, 0)?;
     let app = lw(c, gp_minus(c, GP_APP));
-    let be = lw(c, app.wrapping_add(APP_BE));
-    let iface = gcall(c, BELIBRARY_GET_INTERFACE, [be, 7])?;
+    let _be = lw(c, app.wrapping_add(APP_BE));
+    let iface = ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
 
     if c.lw(NETWORK_OPT.wrapping_add(NETWORK_OPT_ACTIVE)) != 0
         && c.lw(NETWORK_OPT.wrapping_add(NETWORK_OPT_F4)) != 0
@@ -522,8 +516,8 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
 
     let cutscene = c.read_object::<GameModule, _>(this, |g| g.cut_scene_transition_man);
     ssx3_game_fe::ui_runtime_support::call_force_off_a(c, cutscene)?;
-    let surf_props = c.read_object::<GameModule, _>(this, |g| g.surf_prop_cache);
-    gcall(c, SURF_PROP_CACHE_PURGE, [surf_props])?;
+    let _surf_props = c.read_object::<GameModule, _>(this, |g| g.surf_prop_cache);
+    ssx3_game_worldpainter::quadtree_9::call_game_module_unload_stub(c)?;
     let surf_props = c.read_object::<GameModule, _>(this, |g| g.surf_prop_cache);
     ssx3_game_mem::delete::call_builtin_delete_a(c, surf_props)?;
 
@@ -550,7 +544,7 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
         ssx3_game_util::menu::call_sys_dtor(c, menu, 3)?;
     }
 
-    gcall(c, PROCESS_LIST_MERGE_PENDING, [process_list, 1])?;
+    ssx3_game_object::process_passes::call_merge_pending(c, process_list, 1)?;
     ssx3_game_object::bucketman::call_process_list_shutdown(c, process_list)?;
 
     let script_man = c.read_object::<GameModule, _>(this, |g| g.wscript_man);
@@ -728,8 +722,8 @@ fn alloc(c: &mut Cpu, size: u32, tag: u32) -> R<u32> {
 
 /// `target = "data/worlds/" + cBXString(record(iface) + offset)`: the location-name temporary and
 /// the sum are dropped again. Answers the text `target` has afterwards.
-fn assign_world_path(c: &mut Cpu, iface: u32, offset: u32, target: u32) -> R<u32> {
-    let record = gcall(c, BE_RACE_RECORD, [iface])?;
+fn assign_world_path(c: &mut Cpu, _iface: u32, offset: u32, target: u32) -> R<u32> {
+    let record = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let location = bx::bx_string_ctor_cstr_value(c, sx(record.wrapping_add(offset)))?;
     let sum = bx::bx_string_op_plus_cstr_str_value(c, sx(STR_DATA_WORLDS), location)?;
     let target = bx::bx_string_assign_value(c, target, sum)?;
@@ -748,8 +742,8 @@ fn assign_world_path(c: &mut Cpu, iface: u32, offset: u32, target: u32) -> R<u32
 /// manager (+0x18, 0x3010 bytes), the lens effects (+0x1c) and the view queries. The old body's
 /// `v0` is the last `cBXString_dtor` call's (nothing reads it).
 pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
-    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let iface = gcall(c, BELIBRARY_GET_INTERFACE, [be, 0])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let mut name = lw(c, gp_at(c, GP_EMPTY_STRING));
     let flag = lw(c, gp_minus(c, GP_LOCATION_FLAG));
     let offset = if flag == 0 {
@@ -797,7 +791,7 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     dir = assign_world_path(c, iface, RECORD_NAME_SHORT, dir)?;
 
     // Request the race's first section and wait for it.
-    let record = gcall(c, BE_RACE_RECORD, [iface])?;
+    let record = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let section_id = lw(c, record);
     let section_man = c.read_object::<GameModule, _>(this, |g| g.section_man);
     crate::game_2::call_section_man_load_event(c, section_man, section_id, 0)?;
@@ -831,11 +825,7 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     // The camera triggers: `|<dir>` + ".cam".
     let prefixed = bx::bx_string_op_plus_cstr_str_value(c, sx(STR_CAM_PREFIX), dir)?;
     let cam_path = bx::bx_string_op_plus_str_cstr_value(c, prefixed, sx(STR_CAM_EXT))?;
-    gcall(
-        c,
-        CAMERA_TRIGGER_MAN_EMPTY_HOOK,
-        [CAMERA_TRIGGER_MAN, cam_path],
-    )?;
+    ssx3_game_camera::cameratriggerman_4::call_camera_trigger_man_empty_hook(c)?;
     bx::bx_string_dtor_value(c, cam_path)?;
     bx::bx_string_dtor_value(c, prefixed)?;
 

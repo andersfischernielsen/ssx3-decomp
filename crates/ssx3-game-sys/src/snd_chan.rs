@@ -45,7 +45,6 @@ const NO_ARGS: [u32; 0] = [];
 
 const SINF: u32 = 0x003b_c770;
 const COSF: u32 = 0x003b_c840;
-const NOTE_OFF: u32 = 0x003b_9140;
 const IS_INITIALIZED: u32 = 0x003b_5440;
 const SET_FX: u32 = 0x003b_82b8;
 const FREE_PAN_TABLES: u32 = 0x003b_c530;
@@ -559,7 +558,7 @@ pub fn midi_process_event(c: &mut Cpu, seq: u32) -> R<()> {
         let mut next = delta;
         match status & 0xf0 {
             0x80 => {
-                gcall(c, NOTE_OFF, [seq, channel, data, data])?;
+                crate::ealib::call_adapt_midi_note_off(c, seq, channel, data)?;
             }
             0x90 => {
                 crate::ealib::call_adapt_midi_note_on(c, seq, slot, channel, data)?;

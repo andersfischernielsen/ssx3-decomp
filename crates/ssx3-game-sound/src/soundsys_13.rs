@@ -29,16 +29,10 @@
 //! functions and the stack-local key copy of `StartAmbienceLoop` (the same unaligned 8-byte copy
 //! goes straight from `.data` to the queue slot). Kernel services: none (all calls are game functions).
 
+#[cfg(test)]
 const CROWD_UPDATE_PITCH_BEND: u32 = 0x002a_68b0;
-const GET_VIEW_POS: u32 = 0x0028_8ac0;
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const FIND_RIDER: u32 = 0x0028_5d98;
-const IS_EVENT_MODE4: u32 = 0x002a_4040;
 #[cfg(test)]
 const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const RACE_GET_TRACK: u32 = 0x0014_4bc0;
-const TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 use crate::abi::{arg, arg64, mult, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
@@ -59,7 +53,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const SET_EVENT_CONTEXT: u32 = 0x002b_1458;
-const GET_RACE_CLOCK_OWNER: u32 = 0x0028_b1c8;
 
 // --- Guest state. ------------------------------------------------------------------------------
 
@@ -187,7 +180,7 @@ pub fn crowd_audio_instance_set_source_param(c: &mut Cpu, inst: u32, source: u64
 /// `f12` are not read beyond the forwarded voice and float.
 pub fn crowd_audio_pitch_bend_callback(c: &mut Cpu, voice: u32) -> R<()> {
     let owner = c.read_object::<BankMonitorInstance, _>(voice, |i| i.owner);
-    let _ = gcall(c, CROWD_UPDATE_PITCH_BEND, [owner, voice])?;
+    let _ = crate::soundsys_14::call_crowd_audio_update_pitch_bend(c, owner, voice, c.f[12])?;
     Ok(())
 }
 
@@ -205,13 +198,13 @@ pub fn ssx_audio_is_closer_to_second_view(c: &mut Cpu, this: u32, pos: u32) -> R
     if (c.g[V0][0] as i64) < 2 {
         return Ok(0);
     }
-    let _ = gcall(c, GET_VIEW_POS, [this, 0])?;
+    let _ = crate::ssxaudio_3::call_ssx_audio_get_view_pos(c, 0)?;
     let p0 = c.g[V0][0] as u32;
     let first = eye_offset(c, p0, pos);
     vu0_scratch::set_vf(c, 3, 0b1111, vec4(first.eye));
     vu0_scratch::set_vf(c, 4, 0b1111, vec4(first.pos));
     vu0_scratch::set_vf(c, 5, 0b1111, vec4(first.diff));
-    let _ = gcall(c, GET_VIEW_POS, [this, 1])?;
+    let _ = crate::ssxaudio_3::call_ssx_audio_get_view_pos(c, 1)?;
     let p1 = c.g[V0][0] as u32;
     let second = eye_offset(c, p1, pos);
     let dot0 = squared_length(first.diff);
@@ -443,7 +436,7 @@ pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<
     if c.g[V0][0] == 0 {
         return Ok(());
     }
-    let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
@@ -464,7 +457,7 @@ pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<
         }
     }
     if ai_or_nonlocal {
-        let _ = gcall(c, FIND_RIDER, [sys, u32::MAX])?;
+        let _ = crate::audio_update::call_find_rider(c, u32::MAX)?;
         if c.g[V0][0] != sx(rider) {
             return Ok(());
         }
@@ -479,7 +472,7 @@ pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<
     let _ = crate::bankmanager_2::call_ssx_audio_system_is_track_group5(c, sys)?;
     let mut priority = 1u64;
     if c.g[V0][0] == 0 {
-        let _ = gcall(c, IS_EVENT_MODE4, [sys])?;
+        let _ = crate::soundsys_4::call_ssx_audio_system_is_event_mode4(c)?;
         if c.g[V0][0] == 0 {
             priority = 3;
         }
@@ -497,13 +490,13 @@ pub fn ssx_audio_speech_wipeout_recover(c: &mut Cpu, sys: u32, rider: u32) -> R<
     }
     // Track category picks the line.
     let _ = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
-    let lib = c.g[V0][0] as u32;
-    let _ = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
-    let iface = c.g[V0][0] as u32;
-    let _ = gcall(c, RACE_GET_TRACK, [iface])?;
+    let _lib = c.g[V0][0] as u32;
+    let _ = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let _iface = c.g[V0][0] as u32;
+    let _ = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let track_ptr = c.g[V0][0] as u32;
     let track_id = rd32(c, track_ptr);
-    let _ = gcall(c, TRACK_TO_CATEGORY, [sys, track_id])?;
+    let _ = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, track_id)?;
     let category = c.g[V0][0];
     if category == 1 {
         if !speech_set_context(c, speech, rider, LINE_CAT1)? {
@@ -611,7 +604,7 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     if read_script_engine(c, engine, |e| e.playing_nis_list) != 2 {
         return Ok(());
     }
-    let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
@@ -623,7 +616,7 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let _ = gcall(c, GET_RACE_CLOCK_OWNER, [b])?;
+    let _ = crate::audio_update::call_get_game_module(c)?;
     let clock = c.g[V0][0] as u32;
     let time_ptr = c.read_object::<GameModule, _>(clock, |g| g.ai);
     let last = read_audio(c, sys, |a| a.grunt_cycle) as u32;
@@ -640,7 +633,7 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     }
     let a_self = is_ai_or_nonlocal(c, a)?;
     let b_self = is_ai_or_nonlocal(c, b)?;
-    let _ = gcall(c, FIND_RIDER, [sys, u32::MAX])?;
+    let _ = crate::audio_update::call_find_rider(c, u32::MAX)?;
     let followed = c.g[V0][0];
     if a_self && b_self && sx(a) != followed && sx(b) != followed {
         return Ok(());

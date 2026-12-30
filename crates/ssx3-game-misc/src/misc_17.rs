@@ -60,8 +60,6 @@ const EXTENDSFDF2: u32 = 0x0041_3af8;
 const MATHERR: u32 = 0x0040_f878;
 const GETREENT: u32 = 0x0041_5fb8;
 const TRUNCDFSF2: u32 = 0x0041_27a8;
-/// `copysignf` (`0x0040fb58`).
-const COPYSIGNF: u32 = 0x0040_fb58;
 /// `__cmpdf2` (`0x00412500`).
 const CMPDF2: u32 = 0x0041_2500;
 #[cfg(test)]
@@ -760,9 +758,7 @@ pub fn scalbnf(c: &mut Cpu, x: FpuF32, n: u64) -> R<FpuF32> {
 
 /// `copysignf(k, x) * k` with `f12 = k`, `f13 = x` as the old tail passes them.
 fn copysign_mul(c: &mut Cpu, xbits: u32, k: u32) -> R<FpuF32> {
-    c.f[12] = k;
-    c.f[13] = xbits;
-    gcall(c, COPYSIGNF, [0u32; 0])?;
+    ssx3_game_sys::float_bits::call_copysignf(c, k, xbits)?;
     let signed = FpuF32(c.f[0]);
     Ok(signed * FpuF32(k))
 }

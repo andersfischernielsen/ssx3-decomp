@@ -51,7 +51,6 @@ const SNDPLAY_RADIUS_VANISH: u32 = 0x002a_9988;
 const GET_CLOSEST_CAMERA: u32 = 0x0028_8a20;
 const PLAY_PUSHED: u32 = 0x0029_06b8;
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
-const MEMSET: u32 = 0x0041_6210;
 pub(crate) const GET_RACE_MAN: u32 = 0x0028_b1d8;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -208,7 +207,7 @@ fn push_common_entry(c: &mut Cpu, monitor: u32) -> R<()> {
     // memset(&queue->slots[count] (8 bytes at queue+0x40), 0, 8): the callback slot.
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     let slot = queue.wrapping_add(count.wrapping_shl(3)).wrapping_add(0x40);
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8, dst38]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
     queue_store(c, monitor, |a| a.opts_ptr, 2, 0, 0);
     queue_store(c, monitor, |a| a.opts_viewport, 2, 0, 0);
     queue_store(c, monitor, |a| a.opts_vanish, 2, 0, 0);
@@ -249,12 +248,12 @@ fn push_voice_and_play(c: &mut Cpu, this: u32, sample: u32) -> R<()> {
     // The holder cell is read before the gain call; the gain call returns the pointer stored in
     // the root monitor's handle array.
     let holder = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
-    let gain = gcall(c, GET_CHANNEL_GAIN, [this, 9, 0, push_sample_tbl])?;
+    let gain = crate::audio_update::call_get_channel_gain_ptr(c, this, 9, 0)?;
     let owner = vbase(c, holder);
     let count = bm(c, owner, |a| a.opts_inst as u32);
     let handles = bm(c, owner, |a| a.opts_vol_control);
     wr32(c, handles.wrapping_add(count.wrapping_shl(2)), gain);
-    gcall(c, PLAY_PUSHED, [this, owner, handles, push_sample_tbl])?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, this)?;
     Ok(())
 }
 

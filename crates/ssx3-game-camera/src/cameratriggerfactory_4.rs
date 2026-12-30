@@ -48,7 +48,6 @@ const NO_ARGS: [u32; 0] = [];
 
 /// `ChaseCameraAlgorithm_ResetForRider(this, id)`, `..._InitFromRider(this)`.
 const CHASE_RESET_FOR_RIDER: u32 = 0x0016_6c60;
-const CHASE_INIT_FROM_RIDER: u32 = 0x0016_6550;
 
 // --- Guest object layouts. ---------------------------------------------------------------------
 
@@ -328,9 +327,7 @@ fn chase_reset_for_rider(c: &mut Cpu, this: u32, id: u64, f12_off: u32) -> R<()>
     }
     algorithm_reset_for_rider(c, this, id)?;
     let f12 = gp_float(c, -(f12_off as i32));
-    c.f[12] = f12.0;
-    c.f[13] = INIT_HEIGHT_300;
-    gcall(c, CHASE_INIT_FROM_RIDER, [this])?;
+    crate::chase_view::call_init_from_rider(c, this, f12.0, INIT_HEIGHT_300)?;
     gvcall(c, this, ALGORITHM_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
     Ok(())
 }
@@ -648,9 +645,7 @@ pub fn spoke_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: 
     with_chase(c, this, |a| a.target_pos = bits_of(focus));
     algorithm_reset_for_rider(c, this, id)?;
     let f12 = gp_float(c, -0x5dc4);
-    c.f[12] = f12.0;
-    c.f[13] = INIT_HEIGHT_300;
-    gcall(c, CHASE_INIT_FROM_RIDER, [this])?;
+    crate::chase_view::call_init_from_rider(c, this, f12.0, INIT_HEIGHT_300)?;
     gvcall(c, this, ALGORITHM_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
     Ok(())
 }

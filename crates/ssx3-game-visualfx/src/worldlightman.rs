@@ -19,11 +19,9 @@
 //! services: none.
 
 /// `operator new(size, type, flags, alignment)` at `0x0031_7d70`.
+#[cfg(test)]
 const OPERATOR_NEW: u32 = 0x0031_7d70;
-/// `Avalanche_FreeHistories()` at `0x002d_9a80`.
-const AVALANCHE_FREE_HISTORIES: u32 = 0x002d_9a80;
 use crate::abi::{arg, arg64, ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, Vec4};
 use crate::worldlightman_2::light_contribution_at;
@@ -152,10 +150,12 @@ pub fn world_light_man_alloc_overlap_list(c: &mut Cpu, this: u32) -> R<()> {
             n.rid = u32::MAX;
             n.tick = 0;
         });
-        let buf = gcall(
+        let buf = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
             c,
-            OPERATOR_NEW,
-            [OverlapList::SIZE, 0x0048_7cd8, 0x2000_0000, 0],
+            OverlapList::SIZE,
+            0x0048_7cd8,
+            0x2000_0000,
+            0,
         )?;
         // The owner word is read after the allocation call, as the old body does.
         let owner = read_world_light_man(c, this, |w| w.nash);
@@ -243,7 +243,7 @@ pub fn world_light_man_evict_oldest_instance(c: &mut Cpu, this: u32, threshold: 
 /// clear the manager tables and release the optional buffer pair at `gp+0x9c4`/`gp+0x9c8`.
 pub fn avalanche_destroy_all(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    let _ = gcall(c, AVALANCHE_FREE_HISTORIES, [0u32; 0])?;
+    let _ = crate::avalanche::call_avalanche_free_histories(c)?;
 
     let mut head = c.lw(gp.wrapping_add(GP_AVALANCHE_LIST)) as u32;
     if head != 0 {

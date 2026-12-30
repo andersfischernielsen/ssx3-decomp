@@ -164,8 +164,8 @@ fn state_call(c: &mut Cpu, state: u32, slot: u32, extra: &[u32]) -> R<()> {
 /// flag 0x20 at `gp-0x6a0`).
 pub fn game_module_process_state_change(c: &mut Cpu, m: u32) -> R<()> {
     let world = rd32(c, gp_off(c, GP_WORLD));
-    let iface_arg = rd32(c, world.wrapping_add(0x78));
-    gcall(c, 0x0014_dd58, [iface_arg, 7])?;
+    let _iface_arg = rd32(c, world.wrapping_add(0x78));
+    ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
 
     let running = rd32(c, 0x0053_4b30) != 0;
     if !running && c.read_object::<GameModule, _>(m, |g| g.controller_unplugged) as u32 != 0 {
@@ -369,8 +369,13 @@ fn gmu_event_overlay(c: &mut Cpu) -> R<()> {
     wr32(c, STATE_STACK.wrapping_add(depth.wrapping_shl(2)), 3);
     wr32(c, gp_off(c, GP_STATE_DEPTH), depth);
     let screen = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
-    c.f[12] = 0x3f80_0000;
-    gcall(c, 0x0029_ced8, [screen, 4, 0])?;
+    ssx3_game_sound::soundsys_24::call_ssx_audio_system_play_multiplier_sfx(
+        c,
+        screen,
+        4,
+        0,
+        0x3f80_0000,
+    )?;
     Ok(())
 }
 
@@ -413,10 +418,9 @@ fn gmu_mission_event(c: &mut Cpu, m_full: u64, mission_id: u32, being: u32) -> R
     let found = gcall(c, 0x0039_f9d8, [ui, name])? != 0;
     let wscript_global = rd32(c, gp_off(c, GP_WSCRIPT));
     if found {
-        gcall(
+        ssx3_game_wscript::event_ring::call_event_queue_pop(
             c,
-            0x0030_c820,
-            [wscript_global.wrapping_add(WScriptMan::MENU_QUEUE)],
+            wscript_global.wrapping_add(WScriptMan::MENU_QUEUE),
         )?;
     } else {
         ssx3_game_fe::menu_ui_support::call_open_screen_adapter(c, 0x1e)?;
@@ -738,7 +742,7 @@ fn gmu_frame(c: &mut Cpu, m_full: u64) -> R<bool> {
         sync = c.read_object::<GameModule, _>(m, |g| g.input_sync);
     }
     if sync != 0 {
-        gcall(c, 0x0023_7948, [sync])?;
+        crate::gamestate_4::call_input_sync_empty_hook(c)?;
     }
     Ok(rd32(c, gp_off(c, GP_NET_CONN)) != 0)
 }

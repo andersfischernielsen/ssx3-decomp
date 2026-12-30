@@ -23,8 +23,6 @@
 //! Not reproduced on purpose: cycle charges, event delivery, stack frames, callee-saved spills, and the stale argument registers the
 //! old bodies leave for callees that do not read them. Kernel services: none.
 
-/// `EA_MemAllocNamed(size, name, flags, 0)`.
-const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 use crate::abi::{arg, arg64, ret, set_reg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -124,11 +122,7 @@ fn read_type_word(c: &mut Cpu, reader: u32) -> R<(u32, u32)> {
 /// `EA_MemAllocNamed(size, name, 0, 0)`, where the name is the image string at
 /// `TABLE_BASE - back`.
 fn alloc_block(c: &mut Cpu, size: u32, back: u32) -> R<u32> {
-    gcall(
-        c,
-        MEM_ALLOC_NAMED,
-        [size, TABLE_BASE.wrapping_sub(back), 0, 0],
-    )
+    ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(c, size, TABLE_BASE.wrapping_sub(back), 0, 0)
 }
 
 /// Copy the three default words at `DEFAULT_VECTOR` into `dst`.

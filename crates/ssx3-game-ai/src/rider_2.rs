@@ -47,20 +47,10 @@ const FIND_RAIL: u32 = 0x0010_8a48;
 const BANK_TRICK_BOOST: u32 = 0x0010_e910;
 /// `float RiderMetrix_LandTrick(trick, differs, 0, stance, side)`, the boost in `f0`.
 const LAND_TRICK: u32 = 0x0011_9d40;
-/// `void Rider_AddBoost(Rider*, int)`, the amount in `f12`.
-const ADD_BOOST: u32 = 0x0010_e098;
 /// `float Math_Atan(float)` (`f12` in, `f0` out).
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `void Math_SinCos(float angle, float* sin, float* cos)`, the angle in `f12`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
-/// `AnimController_PlayAnim(anim, id, 0)`, the blend in `f12`.
-const ANIM_PLAY_ANIM: u32 = 0x0031_28e8;
-/// `AnimController_RotateRoots(anim)`, the angle in `f12`.
-const ANIM_ROTATE_ROOTS: u32 = 0x0031_1b48;
-/// `RiderRailslideSub_PlayEnterAnim(state + 0x2b0, from_trick)`.
-const PLAY_ENTER_ANIM: u32 = 0x0013_26c8;
-/// `RiderRailslideState_ComputeEntryAngle(state + 0xb0, &rail_dir)`.
-const COMPUTE_ENTRY_ANGLE: u32 = 0x0013_adc0;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
@@ -450,8 +440,7 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
             LAND_TRICK,
             [trick, (kind ^ dir_flag != 0) as u32, 0, stance],
         )?;
-        c.f[12] = c.f[0];
-        gcall(c, ADD_BOOST, [r, 1])?;
+        crate::computer_3::call_rider_add_boost(c, r, 1, c.f[0])?;
     }
     // audio->rail_material = material; Rider_SetMainState(r, 4)
     let gp = c.g[GP][0] as u32;
@@ -484,10 +473,10 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
         let side = read_rider(c, r, |x| x.press_mode as u32);
         if side == 0 {
             let state = read_rider(c, r, |x| x.rider_handler);
-            gcall(
+            crate::ai_14::call_rider_railslide_sub_play_enter_anim(
                 c,
-                PLAY_ENTER_ANIM,
-                [state.wrapping_add(STATE_ENTER_ANIM), from_trick],
+                state.wrapping_add(STATE_ENTER_ANIM),
+                from_trick,
             )?;
             crate::rider_main_state::call_rider_set_sub_state(c, r, SUB_CENTRED)?;
         } else {
@@ -497,8 +486,13 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
             } else {
                 ANIM_SIDE_RIGHT
             };
-            c.f[12] = MINUS_ONE.0;
-            gcall(c, ANIM_PLAY_ANIM, [anim, id, 0])?;
+            ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+                c,
+                anim,
+                id,
+                0,
+                MINUS_ONE.0,
+            )?;
             crate::rider_main_state::call_rider_set_sub_state(c, r, SUB_SIDE)?;
         }
     } else {
@@ -508,10 +502,10 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
 
     // RiderRailslideState_ComputeEntryAngle(r->state + 0xb0, &rail_dir)
     let state = read_rider(c, r, |x| x.rider_handler);
-    gcall(
+    crate::handplantcontrol_8::call_rider_railslide_state_compute_entry_angle(
         c,
-        COMPUTE_ENTRY_ANGLE,
-        [state.wrapping_add(STATE_ENTRY), buf + RR_DIR],
+        state.wrapping_add(STATE_ENTRY),
+        buf + RR_DIR,
     )?;
     Ok(())
 }
@@ -544,8 +538,7 @@ fn turn(c: &mut Cpu, r: u32, angle: FpuF32) -> R<()> {
         crate::rider_orientation::call_rider_rotate_around_axis(c, r, at, c.f[12])
     })?;
     let anim = read_rider(c, r, |x| x.rider_anim);
-    c.f[12] = angle.0;
-    gcall(c, ANIM_ROTATE_ROOTS, [anim])?;
+    ssx3_game_animation::root_rotation::call_rotate_roots(c, anim, angle.0)?;
     // The old body negates a zero here: the sine and cosine are asked for -0.0.
     c.f[12] = (-FpuF32::ZERO).0;
     let anim = read_rider(c, r, |x| x.rider_anim);

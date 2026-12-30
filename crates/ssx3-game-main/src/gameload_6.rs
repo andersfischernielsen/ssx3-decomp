@@ -26,8 +26,6 @@
 //! generated body; the typed adapter is the entry body. Kernel services: none. No function is
 //! held out of `TYPED`.
 
-const PROCESS_LIST_MERGE_PENDING: u32 = 0x0035_4c98;
-const WORLD_RESET_SECTIONS: u32 = 0x003a_6800;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
@@ -253,7 +251,7 @@ pub fn game_module_reset_race(c: &mut Cpu, this: u32) -> R<()> {
     ssx3_game_replay::playbackman::call_reset(c, arg)?;
     let arg = c.read_object::<GameModule, _>(this, |g| g.wscript_man);
     ssx3_game_wscript::wscriptprocess::call_man_restart(c, arg)?;
-    gcall(c, PROCESS_LIST_MERGE_PENDING, [bm, 1])?;
+    ssx3_game_object::process_passes::call_merge_pending(c, bm, 1)?;
     ssx3_game_object::bucketman::call_process_list_delete_priority(c, bm, 1)?;
     ssx3_game_object::bucketman::call_process_list_delete_priority(c, bm, 8)?;
 
@@ -264,7 +262,7 @@ pub fn game_module_reset_race(c: &mut Cpu, this: u32) -> R<()> {
     let arg = c.read_object::<GameModule, _>(this, |g| g.view_man);
     crate::gamerender::call_game_view_man_reset_cameras(c, arg)?;
     let arg = c.read_object::<GameModule, _>(this, |g| g.world);
-    gcall(c, WORLD_RESET_SECTIONS, [arg])?;
+    ssx3_game_world::world::call_world_reset_sections(c, arg)?;
     let replay = c.read_object::<GameModule, _>(this, |g| g.replay);
     ssx3_game_replay::frameptr::call_reset(c, replay)?;
     let script_engine = rd32(c, gp.wrapping_sub(GP_SCRIPT_ENGINE));

@@ -33,7 +33,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions called by address. --------------------------------------------------------
 
 const BE_STATIC_INIT_CTOR: u32 = 0x0031_82d8;
-const BE_CHAR_PROFILE_DTOR: u32 = 0x0015_1368;
 const BE_STATIC_INIT_DTOR: u32 = 0x0031_8260;
 const C_BX_STRING_ASSIGN_CSTR: u32 = 0x0031_84e8;
 const C_BX_STRING_COPY: u32 = 0x0031_7fe8;
@@ -448,11 +447,7 @@ fn be_static_init_init(c: &mut Cpu) -> R<()> {
 
 fn be_static_init_destroy_path(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    gcall(
-        c,
-        BE_CHAR_PROFILE_DTOR,
-        [OPTION_TABLE_CALL_OBJ, PROFILE_DTOR_FLAGS],
-    )?;
+    crate::beintecon::call_be_char_profile_dtor(c, OPTION_TABLE_CALL_OBJ, PROFILE_DTOR_FLAGS)?;
     crate::beintreward_3::call_rewards_file_dtor(c, REWARDS_FILE, PROFILE_DTOR_FLAGS)?;
 
     // The old body walks the three profiles backwards from 0x4ba348 down to 0x4a6ca8 in

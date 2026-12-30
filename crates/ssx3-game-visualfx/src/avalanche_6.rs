@@ -30,7 +30,6 @@
 
 use crate::abi::{arg, arg64, farg, ret};
 use crate::avalanche_3::{sample_history_value, words_quad};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
@@ -49,11 +48,9 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7d70;
 const OPERATOR_NEW_TAG: u32 = 0x0031_7e30;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 const FILESYS_WRITESYNC: u32 = 0x003d_ec80;
-const AVALANCHE_APPLY_HISTORY: u32 = 0x002d_a028;
+#[cfg(test)]
 const AVALANCHE_COMPUTE_FADE: u32 = 0x002d_7c00;
-const AVALANCHE_FREE_HISTORIES: u32 = 0x002d_9a80;
-const AVALANCHE_EXPORT_HISTORY_FILES: u32 = 0x002d_8258;
-const AVALANCHE_LOAD_HISTORY_FILE: u32 = 0x002d_87d0;
+#[cfg(test)]
 const DYNAMIC_EMITTER_SETUP: u32 = 0x0037_0dc8;
 #[cfg(test)]
 const WEATHER_COLOUR_R: u32 = 0x002e_e7c8;
@@ -61,6 +58,7 @@ const WEATHER_COLOUR_R: u32 = 0x002e_e7c8;
 const WEATHER_COLOUR_G: u32 = 0x002e_e810;
 #[cfg(test)]
 const WEATHER_COLOUR_B: u32 = 0x002e_e858;
+#[cfg(test)]
 const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_AVALANCHE: u32 = 0x0029_def0;
@@ -496,15 +494,15 @@ pub fn avalanche_set_node_emitter(c: &mut Cpu, id: u64, params: u32) {
 /// `gp+0x9c0` list through `Avalanche_BakeGroup` (`+0x8` next links, re-read after each call),
 /// then export and reload the history files.
 pub fn avalanche_bake_all(c: &mut Cpu) -> R<()> {
-    let _ = gcall(c, AVALANCHE_FREE_HISTORIES, [0u32; 0])?;
+    let _ = crate::avalanche::call_avalanche_free_histories(c)?;
     let gp = c.g[GP][0] as u32;
     let mut group = rd32(c, gp.wrapping_add(GP_AVALANCHE_LIST));
     while group != 0 {
         let _ = crate::avalanche::call_avalanche_bake_group(c, group)?;
         group = rd32(c, group.wrapping_add(GROUP_NEXT));
     }
-    let _ = gcall(c, AVALANCHE_EXPORT_HISTORY_FILES, [0u32; 0])?;
-    let _ = gcall(c, AVALANCHE_LOAD_HISTORY_FILE, [0u32; 0])?;
+    let _ = crate::avalanche_5::call_avalanche_export_history_files(c)?;
+    let _ = crate::avalanche_5::call_avalanche_load_history_file(c)?;
     Ok(())
 }
 
@@ -535,14 +533,17 @@ fn avalanche_start_init_node(c: &mut Cpu, slot: u32, avnode: u32, act: u32) -> R
     );
     copy_matrix(c, IDENTITY_MATRIX, act.wrapping_add(ACTIVE_ROTATION));
     c.bus.write128(act.wrapping_add(ACTIVE_COLOUR), WHITE_QUAD);
-    c.f[12] = 0;
-    let _ = gcall(c, AVALANCHE_COMPUTE_FADE, [act])?;
+    let _ = crate::avalanche::call_avalanche_compute_instance_fade(c, act, 0)?;
     let has_emitter = c.lbu(avnode.wrapping_add(NODE_HAS_EMITTER)) != 0;
     let emitter = act.wrapping_add(ACTIVE_EMITTER);
     if has_emitter {
         let _ = ssx3_game_render::particle::call_memitter_reset_particles(c, emitter)?;
-        c.f[12] = 0x4000_0000;
-        let _ = gcall(c, DYNAMIC_EMITTER_SETUP, [emitter, avnode])?;
+        let _ = ssx3_game_render::particle_11::call_dynamic_emitter_setup(
+            c,
+            emitter,
+            avnode,
+            0x4000_0000,
+        )?;
         with_colour_emitter(c, emitter, |k| k.is_avalanche = 1);
         let _ = crate::view_colours::call_weather68(c, 0u32)?;
         let r = c.f[0];
@@ -568,7 +569,7 @@ fn avalanche_start_init_node(c: &mut Cpu, slot: u32, avnode: u32, act: u32) -> R
 /// manager's active-avalanche counter and return the slot index (old magic-multiply quotient,
 /// sign-extended in `v0`).
 pub fn avalanche_start(c: &mut Cpu, id: u64) -> R<u64> {
-    let _ = gcall(c, AVALANCHE_APPLY_HISTORY, [0u32; 0])?;
+    let _ = crate::avalanche_2::call_avalanche_apply_history_data(c)?;
     let gp = c.g[GP][0] as u32;
     let mut av = rd32(c, gp.wrapping_add(GP_AVALANCHE_LIST));
     loop {
@@ -914,16 +915,14 @@ pub fn avalanche_update_instance(c: &mut Cpu, node: u32, t: FpuF32) -> R<u32> {
     let before_end = scaled.lt(rdf(c, data.wrapping_add(DATA_LENGTH)));
     let gp = c.g[GP][0] as u32;
     c.f[12] = rd32(c, gp.wrapping_sub(GP_EMITTER_UPDATE_DT));
-    let _ = gcall(
+    let _ = ssx3_game_render::particle::call_dynamic_emitter_spawn_at(
         c,
-        DYNAMIC_EMITTER_SPAWN_AT,
-        [
-            node.wrapping_add(ACTIVE_EMITTER),
-            node.wrapping_add(ACTIVE_POSITION),
-            T4VECT_ZERO,
-            node.wrapping_add(ACTIVE_COLOUR),
-            before_end as u32,
-        ],
+        node.wrapping_add(ACTIVE_EMITTER),
+        node.wrapping_add(ACTIVE_POSITION),
+        T4VECT_ZERO,
+        node.wrapping_add(ACTIVE_COLOUR),
+        before_end as u32,
+        c.f[12],
     )?;
     Ok(1)
 }
@@ -976,8 +975,7 @@ pub fn avalanche_load_state(c: &mut Cpu, stream: u32) -> R<()> {
             if c.lbu(data.wrapping_add(NODE_HAS_EMITTER)) != 0 {
                 c.sw(act.wrapping_add(ACTIVE_UPDATE_EMITTERS), 1);
             }
-            c.f[12] = time_bits;
-            let _ = gcall(c, AVALANCHE_COMPUTE_FADE, [act])?;
+            let _ = crate::avalanche::call_avalanche_compute_instance_fade(c, act, time_bits)?;
             let _ = sample_history_value(c, sx(act), time)?;
             act = rd32(c, act.wrapping_add(ACTIVE_NEXT));
         }

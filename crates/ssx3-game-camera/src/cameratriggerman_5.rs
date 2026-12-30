@@ -16,9 +16,9 @@
 //! values the old bodies left in `f13` at the `fSinCos` calls (the callee reads only `f12`).
 
 /// `fSinCos(float* sin, float* cos, float x)` (`x` in `f12`).
+#[cfg(test)]
 const SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, arg64};
-use crate::call::gcall;
 use crate::call::{Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -190,7 +190,7 @@ fn rotate_matrix(m: &[V4; 4], rot: &[V4; 4]) -> [V4; 4] {
 fn rotation(c: &mut Cpu, axis: u32, angle: FpuF32) -> R<[V4; 4]> {
     c.f[12] = angle.0;
     let (sin, cos) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, SIN_COS, [at, at + 4])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at + 4, c.f[12])?;
         Ok((rdf(c, at), rdf(c, at + 4)))
     })?;
     let ax = rdf(c, axis);

@@ -21,8 +21,6 @@
 //! Not reproduced on purpose: cycle charges, the old frames and register saves, FPR/VU leftovers,
 //! the stack scratch (`sq v0, sp`). Kernel services: none.
 
-const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
-const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -52,9 +50,7 @@ const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_START_BOOST_SOUND: u32 = 0x0029_8d90;
 const AUDIO_PLAY_BOOST_EMPTY_SOUND: u32 = 0x0029_9368;
 const AUDIO_STOP_BOOST_SOUND: u32 = 0x0029_92d8;
-const PLAY_ANIM: u32 = 0x0031_28e8;
 const FADE_OUT_LAYER: u32 = 0x0031_1e88;
-const SET_WEIGHT_FADE: u32 = 0x0031_3a10;
 
 // --- Offsets and constants. --------------------------------------------------------------------
 
@@ -388,7 +384,7 @@ fn play_stamped(c: &mut Cpu, r: u32, id: u32, flags: u32) -> R<()> {
     with_anim(c, ctrl, |a| a.graft_mask = owner);
     c.f[12] = MINUS_ONE;
     let a = anim(c, r);
-    gcall(c, PLAY_ANIM, [a, id, flags])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, a, id, flags, c.f[12])?;
     Ok(())
 }
 
@@ -439,9 +435,7 @@ fn layer_both(c: &mut Cpu, r: u32, left: bool, right: bool) -> R<()> {
     });
     if !fade.eq_s(FpuF32::ZERO) {
         let seq0 = layer_seq(c, r, 0)?;
-        c.f[12] = target.0;
-        c.f[13] = fade.0;
-        gcall(c, SET_WEIGHT_FADE, [seq0])?;
+        ssx3_game_animation::track_blend::call_set_weight_fade(c, seq0, target.0, fade.0)?;
     }
     clear_owner(c, r);
     Ok(())
@@ -474,7 +468,7 @@ fn layer_one(c: &mut Cpu, r: u32, left: bool, right: bool) -> R<()> {
         };
         c.f[12] = MINUS_ONE;
         let a = anim(c, r);
-        gcall(c, PLAY_ANIM, [a, out, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, a, out, 0, c.f[12])?;
         clear_owner(c, r);
     }
     // Layer 0 also one-handed: step the blend towards 1 and copy it to layer 0's weight/target.
@@ -594,7 +588,7 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
         x.in_tunnel = 0;
         x.shadow_rendered = 0;
     });
-    let counter = gcall(c, AI_GET_FRAME_COUNTER, [0u32; 0])? as i32;
+    let counter = crate::rider_roster::call_frame_counter(c)? as i32;
     let index = read_rider(c, r, |x| x.ai_index);
     let gather = if counter.wrapping_rem(3) == index.wrapping_rem(3) {
         true
@@ -620,7 +614,7 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
     if gather {
         let list = read_rider(c, r, |x| x.overlap_list);
         ssx3_game_intersect::overlap_gather::call_overlap_list_gather_all(c, list, r + BOUNDS)?;
-        gcall(c, FIND_NEARBY_LIGHTS, [r])?;
+        crate::rider_frame::call_rider_find_nearby_lights(c, r)?;
     }
     // A scripted scene: probe the ground, from the rider's position or the board root bone (by
     // value: the probe's core reads no pointer).

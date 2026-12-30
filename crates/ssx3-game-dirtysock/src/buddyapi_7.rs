@@ -216,16 +216,13 @@ pub fn voip_rpc_init(c: &mut Cpu) -> R<()> {
     let status = (VOIP_RPC_SHARED_STATUS & VOIP_RPC_KSEG_MASK) | VOIP_RPC_UNCACHED;
     let status_at = gp_add(c, VOIP_RPC_SHARED_STATUS_GP);
     c.sw(status_at, status as u64);
-    let _ = gcall(
+    let _ = call_voip_rpc_call(
         c,
-        VOIP_RPC_CALL,
-        [
-            VOIP_RPC_CMD_INIT,
-            status,
-            0,
-            VOIP_RPC_RECV_BUF,
-            VOIP_RPC_BUF_SIZE,
-        ],
+        VOIP_RPC_CMD_INIT,
+        status,
+        0,
+        VOIP_RPC_RECV_BUF,
+        VOIP_RPC_BUF_SIZE,
     )?;
     Ok(())
 }
@@ -254,11 +251,7 @@ pub fn voip_rpc_start(c: &mut Cpu, arg: u64, lo: u32, hi: u32) -> R<()> {
 }
 
 fn voip_rpc_command(c: &mut Cpu, cmd: u32) -> R<()> {
-    gcall(
-        c,
-        VOIP_RPC_CALL,
-        [cmd, 0, 0, VOIP_RPC_RECV_BUF, VOIP_RPC_BUF_SIZE],
-    )?;
+    call_voip_rpc_call(c, cmd, 0, 0, VOIP_RPC_RECV_BUF, VOIP_RPC_BUF_SIZE)?;
     Ok(())
 }
 
@@ -287,16 +280,13 @@ pub fn voip_rpc_is_active(c: &mut Cpu) -> R<u32> {
 /// then copy its first two words to `*out0` and `*out1` in that order (re-reading the second word
 /// after the first store, as the old body did); returns the first word as `v0`.
 pub fn voip_rpc_get_status(c: &mut Cpu, out0: u32, out1: u32) -> R<u64> {
-    let _ = gcall(
+    let _ = call_voip_rpc_call(
         c,
-        VOIP_RPC_CALL,
-        [
-            VOIP_RPC_CMD_GET_STATUS,
-            0,
-            0,
-            VOIP_RPC_RECV_BUF,
-            VOIP_RPC_BUF_SIZE,
-        ],
+        VOIP_RPC_CMD_GET_STATUS,
+        0,
+        0,
+        VOIP_RPC_RECV_BUF,
+        VOIP_RPC_BUF_SIZE,
     )?;
     let first = c.lw(VOIP_RPC_RECV_BUF);
     c.sw(out0, first);

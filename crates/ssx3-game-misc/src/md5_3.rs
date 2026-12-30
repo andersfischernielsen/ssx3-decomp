@@ -16,11 +16,8 @@
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due). Kernel services: none. No function is held out of `TYPED`.
 
-/// `memcpy` (`0x0041_605c`).
-const MEMCPY: u32 = 0x0041_605c;
 use crate::abi::arg;
 use crate::call::Unwound;
-use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
@@ -84,14 +81,11 @@ pub fn md5_update(c: &mut Cpu, ctx: u32, data: u32, nbytes: i32) -> R<()> {
         } else {
             (MD5_BLOCK as u32).wrapping_sub(offset)
         };
-        gcall(
+        ssx3_game_lib::memory::call_memcpy_a(
             c,
-            MEMCPY,
-            [
-                ctx.wrapping_add(offset).wrapping_add(MD5_CTX_BUF),
-                data,
-                copy,
-            ],
+            ctx.wrapping_add(offset).wrapping_add(MD5_CTX_BUF),
+            data,
+            copy,
         )?;
         if (offset.wrapping_add(copy) as i32) < MD5_BLOCK {
             return Ok(());

@@ -33,6 +33,7 @@
 //! the old bodies left in registers (and `v0` of the void functions).
 
 /// `ScriptEngine_DestroyScriptDatabase(engine, flags)` / `ScriptEngine_ObjTableDtor(engine, flags)`.
+#[cfg(test)]
 const DESTROY_SCRIPT_DATABASE: u32 = 0x0028_2020;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
@@ -64,10 +65,12 @@ const OBJ_TABLE_DTOR: u32 = 0x0027_ce58;
 /// `SSXAudioSystem_GetInstance()`.
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `BankMonitor_StopHandle(bm, id, kind, fade /* f12 */)` / `BankMonitor_FindInstance(bm, id, kind)`.
+#[cfg(test)]
 const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 #[cfg(test)]
 const BANK_MONITOR_FIND_INSTANCE: u32 = 0x002a_d550;
 /// `SpeechSystem_IsInstanceReady(speech, index)`.
+#[cfg(test)]
 const SPEECH_IS_INSTANCE_READY: u32 = 0x002b_0e28;
 /// `ScriptEngine_ListSkip(engine, list, a2, a3)`.
 #[cfg(test)]
@@ -180,7 +183,9 @@ const GET_INSTANCE_SCRIPT: u32 = 0x0027_a668;
 const PATH_DATA_FIND_MARKER: u32 = 0x0026_b5e0;
 /// `cBE_getBE()`, `cBE_getInterface(be, 0)`, `cBENewRaceInterface_getLocation(interface)`.
 const BE_GET_BE: u32 = 0x0014_dc80;
+#[cfg(test)]
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+#[cfg(test)]
 const BE_GET_LOCATION: u32 = 0x0014_4bc0;
 /// `ScriptEngine_BindingHasProcess(engine, index, process)`.
 #[cfg(test)]
@@ -467,7 +472,7 @@ fn lend32(c: &mut Cpu, at: u32, v: u32) {
 pub fn script_engine_script_db_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(E_VTABLE_B), DB_VTABLE_B);
     wr32(c, this.wrapping_add(E_VTABLE_A), DB_VTABLE_A);
-    gcall(c, DESTROY_SCRIPT_DATABASE, [this, flags])?;
+    crate::bxscriptengine::call_destroy_script_database(c, this)?;
     let at = gp(c).wrapping_add(GP_DATABASE_LIVE);
     wr32(c, at, 0);
     crate::ssxscriptengine_4::call_obj_table_dtor(c, this, flags)?;
@@ -502,8 +507,9 @@ pub fn script_audio_obj_update_sounds(c: &mut Cpu, this: u32) -> R<()> {
         let handle = s.sound_handle as u32;
         let bm = bank_monitor(c, audio);
         if s.end_sound != 0 {
-            c.f[12] = 0;
-            gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle, KIND_SND])?;
+            ssx3_game_sound::bank_lookup::call_bank_monitor_stop_handle(
+                c, bm, handle, KIND_SND, 0,
+            )?;
             cleared[k] = true;
         } else if ssx3_game_sound::bank_lookup::call_bank_monitor_find_instance(
             c, bm, handle, KIND_SND,
@@ -525,10 +531,10 @@ pub fn script_audio_obj_update_sounds(c: &mut Cpu, this: u32) -> R<()> {
         });
     }
     if pending != 0 {
-        let ready = gcall(
+        let ready = ssx3_game_sound::bankmonitor_5::call_speech_system_is_instance_ready(
             c,
-            SPEECH_IS_INSTANCE_READY,
-            [audio.wrapping_add(AUDIO_SPEECH), 0],
+            audio.wrapping_add(AUDIO_SPEECH),
+            0,
         )?;
         if ready != 0 {
             let engine = script_engine(c);
@@ -935,9 +941,9 @@ pub fn script_engine_get_locator_pose(
 ) -> R<()> {
     let mut cat = cat;
     if cat == 0x32 {
-        let be = gcall(c, BE_GET_BE, NO_ARGS)?;
-        let interface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-        let location = gcall(c, BE_GET_LOCATION, [interface])?;
+        let _be = gcall(c, BE_GET_BE, NO_ARGS)?;
+        let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+        let location = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
         let id = rd32(c, location);
         cat = rd32(c, LOCATION_SECTIONS.wrapping_add(id << 2));
     }

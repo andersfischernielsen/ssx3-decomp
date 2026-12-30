@@ -60,7 +60,6 @@ const MOD_OBJ_CTOR: u32 = 0x0035_5280;
 const FLOATING_ALLOC_BOUND_BOX: u32 = 0x0034_eeb8;
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const MOD_OBJ_CTOR_2: u32 = 0x0035_52d8;
-const INTERSECT_INFO_EVAL_DERIVATIVE: u32 = 0x0035_1660;
 const MATH_SIN_COS: u32 = 0x0031_be50;
 
 // --- Guest data, constants and field offsets. -------------------------------------------------
@@ -513,10 +512,12 @@ fn node_velocity(c: &mut Cpu, this: u32, entry: u32, i: u32, active_index: &mut 
     // The derivative's two out-vectors (`+0`, `+0x10`) and the two sine/cosine pairs
     // (`+0x20..0x2f`) are lent to their callees and read back once.
     let (vel, rot, sin1, cos1, sin2, cos2) = lend(c, 0x30, |c, buf| -> R<SpinFrame> {
-        gcall(
+        crate::instanceman::call_intersect_info_eval_derivative(
             c,
-            INTERSECT_INFO_EVAL_DERIVATIVE,
-            [info, buf, buf.wrapping_add(0x10)],
+            info,
+            buf,
+            buf.wrapping_add(0x10),
+            c.f[12],
         )?;
         let (ay, az) = read_frame(c, info, |f| (f.vals[4].to_bits(), f.vals[5].to_bits()));
         let ay = -FpuF32(ay);

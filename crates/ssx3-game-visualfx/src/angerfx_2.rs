@@ -24,9 +24,6 @@
 //! reproduced. The vertex padding word of the effect quads is not written (the old body left it
 //! alone as well).
 
-/// `BEOverlay_Set(be, 7)`-style call of the cheat code update (`be` is `world + 0x78`).
-const BE_CALL: u32 = 0x0014_dd58;
-const ANGER_PICK: u32 = 0x0015_5b50;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
@@ -398,8 +395,8 @@ pub fn rider_base_update_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
         crate::worldlightman_3::call_rider_base_match_cheat_code(c, this)
     })?;
     let world = gp_rd(c, -0x848);
-    let be = rd32(c, world.wrapping_add(0x78));
-    gcall(c, BE_CALL, [be, 7])?;
+    let _be = rd32(c, world.wrapping_add(0x78));
+    ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
     if rd32(c, 0x0053_0000 + 0x4b30) != 0 {
         with_cheat_fx(c, this, |x| x.m_cheat_state.m_state = 0);
     }
@@ -557,10 +554,10 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
         with_anger_slots(c, buf, |a| a.slots[index].level = 0.0);
         return Ok(true);
     }
-    let source = ssx3_game_be::singletons::call_aggression(c)?;
+    let _source = ssx3_game_be::singletons::call_aggression(c)?;
     let own = gvcall(c, rider.wrapping_add(RIDER_SUB), 0, 7, &[])?;
     let rival = gvcall(c, other.wrapping_add(RIDER_SUB), 0, 7, &[])?;
-    let now = gcall(c, ANGER_PICK, [source, own, rival])?;
+    let now = ssx3_game_be::player_queries::call_rival_level(c, own, rival)?;
     let mut s = read_anger_slots(c, buf, |a| a.slots[index]);
     let old = s.aggression as u32;
     s.aggression = now as i32;
@@ -895,8 +892,8 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
             }
         }
         let world = gp_rd(c, -0x848);
-        let be = rd32(c, world.wrapping_add(0x78));
-        gcall(c, BE_CALL, [be, 7])?;
+        let _be = rd32(c, world.wrapping_add(0x78));
+        ssx3_game_be::library::call_be_library_get_interface(c, 7)?;
         if rd32(c, 0x0053_0000 + 0x4b30) != 0 {
             let rider = vbase(c, this);
             show = read_rider(c, rider, |r| r.is_local) == 0;
@@ -904,8 +901,8 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         let rider = vbase(c, this);
         if !vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
-            let be = gcall(c, BE_GET, [])?;
-            gcall(c, BE_CALL, [be, 0])?;
+            let _be = gcall(c, BE_GET, [])?;
+            ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
             let mode = c.lb(0x0053_0000 + 0x5c12) as u32;
             if mode.wrapping_sub(4) < 2 {
                 let game = world_game(c);

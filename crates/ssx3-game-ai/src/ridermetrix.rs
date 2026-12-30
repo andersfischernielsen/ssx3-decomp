@@ -444,8 +444,7 @@ fn timed_milestone(
         *timer(x) = t.to_f32();
         x.cur_trick_power = (power + inc).to_f32();
     });
-    c.f[12] = t.0;
-    let bonus = gcall(c, CHECK_SCORE_MILESTONE, [m, m + slot, table, kind])?;
+    let bonus = crate::ridermetrix_3::call_check_score_milestone(c, m, m + slot, table, kind, t.0)?;
     add_bonus(c, m, bonus);
     Ok(())
 }
@@ -489,16 +488,13 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
     if zero.le(air) {
         let air = air + dt;
         set_mf(c, m, |x| &mut x.cur_trick_air_sec, air);
-        c.f[12] = air.0;
-        let bonus = gcall(
+        let bonus = crate::ridermetrix_3::call_check_score_milestone(
             c,
-            CHECK_SCORE_MILESTONE,
-            [
-                m,
-                m + RM_CUR_BIG_AIR_BONUS_LEVEL,
-                TABLE_BIG_AIR,
-                KIND_BIG_AIR,
-            ],
+            m,
+            m + RM_CUR_BIG_AIR_BONUS_LEVEL,
+            TABLE_BIG_AIR,
+            KIND_BIG_AIR,
+            air.0,
         )?;
         add_bonus(c, m, bonus);
     }
@@ -518,16 +514,13 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
             x.cur_grab_hold_sec = t.to_f32();
             x.cur_trick_power = (power + per_tick).to_f32();
         });
-        c.f[12] = t.0;
-        let bonus = gcall(
+        let bonus = crate::ridermetrix_3::call_check_score_milestone(
             c,
-            CHECK_SCORE_MILESTONE,
-            [
-                m,
-                m + RM_CUR_LONG_GRAB_BONUS_LEVEL,
-                TABLE_LONG_GRAB,
-                KIND_LONG_GRAB,
-            ],
+            m,
+            m + RM_CUR_LONG_GRAB_BONUS_LEVEL,
+            TABLE_LONG_GRAB,
+            KIND_LONG_GRAB,
+            t.0,
         )?;
         add_bonus(c, m, bonus);
     }
@@ -555,16 +548,13 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
             set_mf(c, m, |x| &mut x.cur_trick_style_power, style + style_inc);
         }
         let dist = mf(c, m, |x| x.cur_trick_railslide_dist);
-        c.f[12] = dist.0;
-        let bonus = gcall(
+        let bonus = crate::ridermetrix_3::call_check_score_milestone(
             c,
-            CHECK_SCORE_MILESTONE,
-            [
-                m,
-                m + RM_CUR_LONG_RAIL_BONUS_LEVEL,
-                TABLE_LONG_RAIL,
-                KIND_LONG_RAIL,
-            ],
+            m,
+            m + RM_CUR_LONG_RAIL_BONUS_LEVEL,
+            TABLE_LONG_RAIL,
+            KIND_LONG_RAIL,
+            dist.0,
         )?;
         add_bonus(c, m, bonus);
     }
@@ -653,7 +643,7 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
         loop {
             let bank = read_metrix(c, m, |x| x.hu_dfx);
             i = i.wrapping_add(1);
-            gcall(c, HUDFX_UPDATE, [bank.wrapping_add(off)])?;
+            ssx3_game_visualfx::effect_state::call_hud_update(c, bank.wrapping_add(off))?;
             let n = read_metrix(c, m, |x| x.num_hu_dfx);
             off = off.wrapping_add(HUDFX_SIZE);
             if i >= n {

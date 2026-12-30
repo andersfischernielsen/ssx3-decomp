@@ -24,6 +24,7 @@
 //! saved registers, the scratch values the old bodies left in registers.
 
 /// `SSXAudioSystem_GetInstance()`.
+#[cfg(test)]
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// `EA_MemFree(ptr)`.
 #[cfg(test)]
@@ -35,7 +36,6 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 #[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 use crate::abi::{arg, ret, set_ret};
-use crate::call::gcall;
 use crate::call::{Unwound, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -82,13 +82,8 @@ const LOAD_BANK_FROM_MEMORY: u32 = 0x0028_be60;
 /// `SndBankMan_UnloadMemoryBank(banks, number)`.
 #[cfg(test)]
 const UNLOAD_MEMORY_BANK: u32 = 0x0028_be90;
-/// `ScriptSoundBankMan_RemoveAll(self)`.
-const REMOVE_ALL: u32 = 0x0028_3658;
-/// `ScriptSoundBankMan_FindBank(self, id)`.
-const FIND_BANK: u32 = 0x0028_36d8;
-/// `ScriptSoundBankMan_FindFreeEntry(self)`.
-const FIND_FREE_ENTRY: u32 = 0x0028_3760;
 /// `ScriptMovie_Stop(self)`.
+#[cfg(test)]
 const MOVIE_STOP: u32 = 0x0028_3818;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -182,7 +177,7 @@ pub fn script_sound_bank_man_ctor(
 /// flag bit is set.
 pub fn script_sound_bank_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
-    gcall(c, REMOVE_ALL, [this, flags])?;
+    call_remove_all(c, this)?;
     let entries = read_bank_manager(c, this, |m| m.bank_info);
     if entries != 0 {
         ssx3_game_mem::delete::call_ea_mem_free_a(c, entries)?;
@@ -204,14 +199,14 @@ pub fn script_sound_bank_man_add_bank(
     data: u32,
     a3: u32,
 ) -> R<u32> {
-    let found = gcall(c, FIND_BANK, [this, id, data, a3])?;
+    let found = call_find_bank(c, this, id)?;
     if found != 0 {
         return Ok(rd32(c, found.wrapping_add(E_BANK_NUM)));
     }
-    let entry = gcall(c, FIND_FREE_ENTRY, [this, id])?;
+    let entry = call_find_free_entry(c, this)?;
     wr32(c, entry.wrapping_add(E_ID), id);
     wr32(c, entry.wrapping_add(E_DATA), data);
-    let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
+    let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
     let banks_ptr = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
     let banks = vbase(c, banks_ptr);
     let number = rd32(c, entry.wrapping_add(E_BANK_NUM));
@@ -254,8 +249,8 @@ pub fn script_sound_bank_man_remove_all(c: &mut Cpu, this: u32) -> R<()> {
 /// `void ScriptSoundBankMan_FreeEntry(ScriptSoundBankMan* self, Entry* e)` (0x283720): unload the
 /// entry's sound bank from the audio system's sound bank manager and reset the entry (id -1, no
 /// data).
-pub fn script_sound_bank_man_free_entry(c: &mut Cpu, this: u32, entry: u32) -> R<()> {
-    let audio = gcall(c, AUDIO_GET_INSTANCE, [this, entry])?;
+pub fn script_sound_bank_man_free_entry(c: &mut Cpu, _this: u32, entry: u32) -> R<()> {
+    let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
     let banks_ptr = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
     let number = rd32(c, entry.wrapping_add(E_BANK_NUM));
     let banks = vbase(c, banks_ptr);
@@ -285,7 +280,7 @@ pub fn script_movie_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// class's own, stop the movie and delete the object when the low flag bit is set.
 pub fn script_movie_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(MOVIE_VTABLE_FIELD), MOVIE_VTABLE);
-    gcall(c, MOVIE_STOP, [this, flags])?;
+    crate::datamanager::call_script_movie_stop(c, this, 0, 0)?;
     if flags & 1 != 0 {
         ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }

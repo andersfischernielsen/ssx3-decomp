@@ -40,6 +40,7 @@ const NO_ARGS: [u32; 0] = [];
 /// `__builtin_delete(ptr)` (`operator_delete`).
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `EA_MemAllocNamed(size, name, flags, align)`.
+#[cfg(test)]
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `CameraTriggerList_ctor(list)`.
 const CAMERA_TRIGGER_LIST_CTOR: u32 = 0x0016_bee8;
@@ -48,6 +49,7 @@ const CAMERA_TRIGGER_LIST_DTOR: u32 = 0x0016_bef8;
 /// `CameraTriggerMan_ClearData(man)` (`cCameraTriggerList::init`).
 const CLEAR_DATA: u32 = 0x0016_bf20;
 /// `ActiveCameraTriggerList_ctor(list)`.
+#[cfg(test)]
 const ACTIVE_LIST_CTOR: u32 = 0x0016_c5d0;
 /// `ActiveCameraTriggerList_dtor(list, flags)`.
 #[cfg(test)]
@@ -58,8 +60,10 @@ const ACTIVE_LIST_CLEAR: u32 = 0x0016_c628;
 /// `CameraTriggerMan_RemoveAllTriggers(man)` (`cCameraTriggerMan::purge`).
 const REMOVE_ALL_TRIGGERS: u32 = 0x0016_cbe0;
 /// `CameraTriggerStack_Clear(stack)` (`cCameraTriggerStack::init`).
+#[cfg(test)]
 const TRIGGER_STACK_CLEAR: u32 = 0x0016_d200;
 /// `CameraTriggerStack_ctor(stack)`.
+#[cfg(test)]
 const TRIGGER_STACK_CTOR: u32 = 0x0016_d210;
 /// `Camera_resetChaseControllerSwitches()` (also `GameCamera_ResetAllChaseControllers`).
 const RESET_CHASE_CONTROLLER_SWITCHES: u32 = 0x0015_dc18;
@@ -205,10 +209,12 @@ pub fn active_camera_trigger_list_find_by_id(c: &mut Cpu, list: u32, id: u64) ->
 /// a 0x10-byte node, push it at the head, set key/pad to `item`, next to the old head (read after
 /// the allocation) and both flags to 1, and return the node.
 pub fn active_camera_trigger_list_add(c: &mut Cpu, list: u32, item: u32) -> R<u32> {
-    let new = gcall(
+    let new = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        EA_MEM_ALLOC_NAMED,
-        [ALLOC_SIZE, ALLOC_NAME, ALLOC_FLAGS, 0],
+        ALLOC_SIZE,
+        ALLOC_NAME,
+        ALLOC_FLAGS,
+        0,
     )?;
     let old_head = rd32(c, list.wrapping_add(LIST_HEAD));
     wr32(c, list.wrapping_add(LIST_HEAD), new);
@@ -263,17 +269,15 @@ pub fn camera_trigger_man_ctor(c: &mut Cpu, this: u64) -> R<u64> {
     let m = this as u32;
     call_regs(c, CAMERA_TRIGGER_LIST_CTOR, [this, 0, 0, 0])?;
     for i in 0..2u32 {
-        gcall(
+        crate::cameratriggervolumes::call_active_camera_trigger_list_ctor(
             c,
-            ACTIVE_LIST_CTOR,
-            [m.wrapping_add(MAN_ACTIVE_LIST_0).wrapping_add(i * 4)],
+            m.wrapping_add(MAN_ACTIVE_LIST_0).wrapping_add(i * 4),
         )?;
     }
     for i in 0..2u32 {
-        gcall(
+        crate::cameratriggerman::call_camera_trigger_stack_ctor(
             c,
-            TRIGGER_STACK_CTOR,
-            [m.wrapping_add(MAN_TRIGGER_STACK_0).wrapping_add(i * 0x20)],
+            m.wrapping_add(MAN_TRIGGER_STACK_0).wrapping_add(i * 0x20),
         )?;
     }
     Ok(this)
@@ -326,15 +330,13 @@ pub fn camera_trigger_man_reset(c: &mut Cpu, man: u64) -> R<()> {
     call_regs(c, CLEAR_DATA, [man, 0, 0, 0])?;
     call_active_camera_trigger_list_clear(c, m.wrapping_add(MAN_ACTIVE_LIST_0))?;
     call_active_camera_trigger_list_clear(c, m.wrapping_add(MAN_ACTIVE_LIST_1))?;
-    gcall(
+    crate::cameratriggerman_4::call_camera_trigger_stack_clear(
         c,
-        TRIGGER_STACK_CLEAR,
-        [m.wrapping_add(MAN_TRIGGER_STACK_0)],
+        m.wrapping_add(MAN_TRIGGER_STACK_0),
     )?;
-    gcall(
+    crate::cameratriggerman_4::call_camera_trigger_stack_clear(
         c,
-        TRIGGER_STACK_CLEAR,
-        [m.wrapping_add(MAN_TRIGGER_STACK_1)],
+        m.wrapping_add(MAN_TRIGGER_STACK_1),
     )?;
     gcall(c, RESET_CHASE_CONTROLLER_SWITCHES, NO_ARGS)?;
     Ok(())
@@ -348,15 +350,13 @@ pub fn camera_trigger_man_reset_active(c: &mut Cpu, man: u32) -> R<()> {
     let m = man;
     call_active_camera_trigger_list_clear(c, m.wrapping_add(MAN_ACTIVE_LIST_0))?;
     call_active_camera_trigger_list_clear(c, m.wrapping_add(MAN_ACTIVE_LIST_1))?;
-    gcall(
+    crate::cameratriggerman_4::call_camera_trigger_stack_clear(
         c,
-        TRIGGER_STACK_CLEAR,
-        [m.wrapping_add(MAN_TRIGGER_STACK_0)],
+        m.wrapping_add(MAN_TRIGGER_STACK_0),
     )?;
-    gcall(
+    crate::cameratriggerman_4::call_camera_trigger_stack_clear(
         c,
-        TRIGGER_STACK_CLEAR,
-        [m.wrapping_add(MAN_TRIGGER_STACK_1)],
+        m.wrapping_add(MAN_TRIGGER_STACK_1),
     )?;
     gcall(c, RESET_CHASE_CONTROLLER_SWITCHES, NO_ARGS)?;
     Ok(())

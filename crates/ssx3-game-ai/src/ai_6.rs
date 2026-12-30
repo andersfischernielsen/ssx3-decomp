@@ -56,7 +56,6 @@ const MATH_SIN_COS: u32 = 0x0031_be50;
 const RIDER_PREPARE_LIGHTING: u32 = 0x0012_25c0;
 const RIDER_RENDER_MODEL: u32 = 0x0012_2448;
 const RIDER_RENDER_SHADOW: u32 = 0x0012_25f0;
-const RIDER_RENDER_ATTACHED_FX: u32 = 0x0012_2638;
 /// The FX renderers called with `owner + offset` for every rider (`cPlayerPulseFX_Render`,
 /// `RiderBase_RenderCheatCode`, `cBoardWakeFX_Render`, `cAirStreamerFX_Render`,
 /// `cSpeedBoostStreamerFX_Render`, `RiderBase_RenderPowerUpTrail`), in call order.
@@ -557,7 +556,7 @@ pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     for i in 0..n {
-        gcall(c, RIDER_RENDER_ATTACHED_FX, [riders[i]])?;
+        crate::rider_frame::call_rider_render_attached_fx(c, riders[i])?;
     }
     Ok(())
 }

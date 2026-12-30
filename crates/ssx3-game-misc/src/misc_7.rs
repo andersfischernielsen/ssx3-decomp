@@ -55,8 +55,6 @@ type R<T> = Result<T, Unwound>;
 const CROWD_BIND: u32 = 0x0022_9820;
 const CROWD_ADD: u32 = 0x0022_9788;
 const CROWD_REMOVE: u32 = 0x0022_97d8;
-const RGO_ROTATE_ROOTS: u32 = 0x0031_1b48;
-const RGO_PLAY: u32 = 0x0031_28e8;
 
 // --- Guest data and layouts. --------------------------------------------------------------------
 
@@ -344,8 +342,7 @@ fn rgo_turn_sideways(c: &mut Cpu, rider: u32, lit_gp: u32) -> R<(FpuF32, FpuF32)
         ssx3_game_ai::rider_orientation::call_rider_rotate_around_axis(c, rider, at, angle.0)
     })?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    c.f[12] = angle.0;
-    gcall(c, RGO_ROTATE_ROOTS, [anim])?;
+    ssx3_game_animation::root_rotation::call_rotate_roots(c, anim, angle.0)?;
     Ok(rgo_reset_root(c, rider))
 }
 
@@ -375,8 +372,13 @@ pub fn rider_reset_grind_orientation(c: &mut Cpu, rider: u32) -> R<u64> {
         } else {
             0x10c
         };
-        c.f[12] = RGO_PLAY_BLEND;
-        gcall(c, RGO_PLAY, [anim, id, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+            c,
+            anim,
+            id,
+            0,
+            RGO_PLAY_BLEND,
+        )?;
         with_rider(c, rider, |r| r.railslide_mode = 0);
     } else {
         let state2 = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
@@ -390,8 +392,13 @@ pub fn rider_reset_grind_orientation(c: &mut Cpu, rider: u32) -> R<u64> {
                 rgo_store_heading(c, rider, sin, cos);
             }
             let anim = read_rider(c, rider, |r| r.rider_anim);
-            c.f[12] = RGO_PLAY_BLEND;
-            gcall(c, RGO_PLAY, [anim, 5, 0])?;
+            ssx3_game_animation::anim_play::call_anim_controller_play_anim(
+                c,
+                anim,
+                5,
+                0,
+                RGO_PLAY_BLEND,
+            )?;
         }
         with_rider(c, rider, |r| r.railslide_mode = 0);
     }

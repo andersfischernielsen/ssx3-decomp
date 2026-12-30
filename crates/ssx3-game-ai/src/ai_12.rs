@@ -36,9 +36,6 @@
 //! Uncertain: the collect buffer holds at most 16 riders (the old frame's 8); a manager with
 //! more than 8 would have overrun the old body's own frame.
 
-const RIDER_REFRESH_POSE: u32 = 0x0012_0ed8;
-/// `Camera_AddShake(camera, 4, amount in f12, 0.0 in f13)`.
-const CAMERA_ADD_SHAKE: u32 = 0x0015_e360;
 use crate::abi::arg;
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gcall, gvcall};
@@ -78,8 +75,6 @@ const RIDER_STAGES: [u32; 12] = [
     0x0012_18d0,
     0x0012_1950,
 ];
-/// `Rider_UpdateAttachedFX(rider)`, the last pass.
-const RIDER_UPDATE_ATTACHED_FX: u32 = 0x0012_0e88;
 /// The model sub-systems, in order: (field of the model, update function of the sub-system).
 const MODEL_STAGES: [(u32, u32); 11] = [
     (0x3b0, 0x002d_d0b8),
@@ -269,7 +264,7 @@ pub fn ai_update(c: &mut Cpu, ai: u32) -> R<()> {
 
     if gp_word(c, G_FLAGS) & 1 != 0 {
         for &rider in riders {
-            gcall(c, RIDER_REFRESH_POSE, [rider])?;
+            crate::rider_frame::call_rider_refresh_pose(c, rider)?;
         }
     } else {
         let mut models = [0u32; 16];
@@ -288,7 +283,7 @@ pub fn ai_update(c: &mut Cpu, ai: u32) -> R<()> {
             }
         }
         for &rider in riders {
-            gcall(c, RIDER_UPDATE_ATTACHED_FX, [rider])?;
+            crate::rider_frame::call_rider_update_attached_fx(c, rider)?;
         }
     }
 
@@ -438,8 +433,7 @@ pub fn rider_wipeout_sub_update_phase2(c: &mut Cpu, this: u32) -> R<()> {
             let section = rd32(c, world + WORLD_SECTION);
             let view_man = c.read_object::<GameModule, _>(section, |g| g.view_man);
             let cam = view_camera(c, view_man, camera);
-            c.f[13] = 0;
-            gcall(c, CAMERA_ADD_SHAKE, [cam, 4])?;
+            ssx3_game_camera::camera_shake::call_add_shake(c, cam, 4, c.f[12], 0)?;
         }
     }
 

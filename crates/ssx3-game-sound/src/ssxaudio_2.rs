@@ -20,13 +20,7 @@
 //! immediate-apply loop beyond the old `event_due` back-edge check (cycles are no longer
 //! charged). Kernel services: none.
 
-const SSX_AUDIO_SYSTEM_GET_APP: u32 = 0x0028_b1c0;
-const SSX_AUDIO_SYSTEM_GET_VIEW_COUNT: u32 = 0x0028_b1f8;
-const SSX_AUDIO_EMPTY_CROWD_HANDLER: u32 = 0x0028_9680;
-const SSX_AUDIO_SYSTEM_SET_FADE_GAIN: u32 = 0x0028_7a10;
-const SSX_AUDIO_SYSTEM_SET_GAIN_TARGET: u32 = 0x0028_87a8;
 use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -249,14 +243,14 @@ fn a_set_gain_target(c: &mut Cpu) {
 
 /// `int cSSXAudio_GetNumViews()` (0x288ce8): the view count of the audio system's app, or 1 when
 /// the world has no audio app. Returns the callee's whole 64-bit `v0`.
-pub fn ssx_audio_system_get_listener_count(c: &mut Cpu, this: u32) -> R<u64> {
-    gcall(c, SSX_AUDIO_SYSTEM_GET_APP, [this])?;
+pub fn ssx_audio_system_get_listener_count(c: &mut Cpu, _this: u32) -> R<u64> {
+    crate::asyncsys::call_ssx_audio_system_get_app(c)?;
     let world = c.g[V0][0] as u32;
     let app = c.lw(world.wrapping_add(WORLD_AUDIO));
     if app == 0 {
         return Ok(1);
     }
-    gcall(c, SSX_AUDIO_SYSTEM_GET_VIEW_COUNT, [this])?;
+    crate::asyncsys::call_ssx_audio_system_get_view_count(c)?;
     Ok(c.g[V0][0])
 }
 
@@ -271,8 +265,8 @@ fn a_get_listener_count(c: &mut Cpu) {
 pub fn ssx_audio_system_crowd_state_callback(c: &mut Cpu, state: u32) -> R<()> {
     if c.lw(state) == 3 {
         let g = gp(c);
-        let obj = c.lw(g.wrapping_add(GP_SSX_AUDIO as u32)) as u32;
-        gcall(c, SSX_AUDIO_EMPTY_CROWD_HANDLER, [obj])?;
+        let _obj = c.lw(g.wrapping_add(GP_SSX_AUDIO as u32)) as u32;
+        crate::ssxaudio_7::call_ssx_audio_system_empty_crowd_handler(c)?;
     }
     Ok(())
 }
@@ -288,9 +282,7 @@ fn a_crowd_state_callback(c: &mut Cpu) {
 pub fn ssx_audio_system_set_duck_gain(c: &mut Cpu, this: u32, v: FpuF32) -> R<()> {
     let cur = fpu(read_audio(c, this, |a| a.last_rms_duck_level));
     if !cur.eq_s(v) {
-        c.f[12] = v.0;
-        c.f[13] = 0;
-        gcall(c, SSX_AUDIO_SYSTEM_SET_FADE_GAIN, [this, 1])?;
+        crate::ssxaudio::call_ssx_audio_system_set_fade_gain(c, this, 1, v.0, 0)?;
         with_audio(c, this, |a| a.last_rms_duck_level = field_f32(v));
     }
     Ok(())
@@ -645,9 +637,7 @@ pub fn ssx_audio_system_set_mix_preset(c: &mut Cpu, this: u32, id: u64) -> R<()>
         for (i, &ch) in PRESET_CHANNELS.iter().enumerate() {
             let field = mix_word(c, this, preset, i as u32);
             let smooth = (field != u32::MAX) as u32;
-            c.f[12] = gains[i].0;
-            c.f[13] = fade.0;
-            gcall(c, SSX_AUDIO_SYSTEM_SET_GAIN_TARGET, [this, ch, smooth])?;
+            call_set_gain_target(c, this, ch, smooth, gains[i].0, fade.0)?;
         }
         with_audio(c, this, |a| a.mixing = 1);
     }

@@ -33,7 +33,6 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::scratch::lend;
 
-const READ_HEADER: u32 = 0x0016_c3d0;
 /// `CameraTriggerMan_FreeTriggers(this)`.
 #[cfg(test)]
 const FREE_TRIGGERS: u32 = 0x0016_bf40;
@@ -60,6 +59,7 @@ const TRIGGER_DTOR: u32 = 0x0016_c5a8;
 /// `Serialize_ReadU32_2(void** cursor, u32* out)` (`get_uint`).
 const READ_U32: u32 = 0x002d_2558;
 /// `operator_new__FUi(size, tag, flags, align)`.
+#[cfg(test)]
 const OPERATOR_NEW: u32 = 0x0031_7e30;
 /// `__builtin_delete(ptr)` (`operator_delete`).
 #[cfg(test)]
@@ -73,6 +73,7 @@ const BXFILE_EXISTS: u32 = 0x0031_7f38;
 #[cfg(test)]
 const FILE_SIZE: u32 = 0x0031_7f98;
 /// `FILE_loadpackat(name, buffer, size)`.
+#[cfg(test)]
 const FILE_LOADPACKAT: u32 = 0x003e_2470;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -211,12 +212,14 @@ pub fn camera_trigger_man_load_file(c: &mut Cpu, this: u32, name: u32) -> R<u32>
     }
     call_camera_trigger_man_free_triggers(c, this)?;
     let size = ssx3_game_sys::eafile::call_adapt_get_path_size(c, name)?;
-    let buf = gcall(
+    let buf = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW,
-        [size, LOAD_BUFFER_TAG, LOAD_BUFFER_FLAGS, 0],
+        size,
+        LOAD_BUFFER_TAG,
+        LOAD_BUFFER_FLAGS,
+        0,
     )?;
-    gcall(c, FILE_LOADPACKAT, [name, buf, size])?;
+    ssx3_game_sys::eafile::call_adapt_load_decompressed_into_thunk(c, name, buf, size)?;
     if buf != 0 {
         let status = call_camera_trigger_man_parse(c, this, buf)?;
         ssx3_game_mem::delete::call_ea_mem_free_a(c, buf)?;
@@ -305,7 +308,7 @@ pub fn camera_trigger_man_parse(c: &mut Cpu, this: u32, buffer: u32) -> R<u64> {
             wr32(c, this.wrapping_add(LIST_COOKIE), FILE_VERSION);
             return Ok(3);
         }
-        gcall(c, READ_HEADER, [this, cursor, FILE_VERSION])?;
+        call_camera_trigger_man_read_header(c, this, cursor)?;
         let status = c.g[V0][0];
         if status != 0 {
             return Ok(status);

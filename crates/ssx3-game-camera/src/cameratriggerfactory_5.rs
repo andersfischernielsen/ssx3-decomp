@@ -51,7 +51,6 @@ const SUPERPIPE_COMPUTE_DESIRED_EYE: u32 = 0x0017_85f0;
 const SUPERPIPE_COMPUTE_LOOK_AT: u32 = 0x0017_8758;
 /// `Math_Cos(x)` (`f12` in, `f0` out) and `Math_SinCos(float* sin, float* cos, float x)`.
 const MATH_COS: u32 = 0x0031_c040;
-const MATH_SIN_COS: u32 = 0x0031_be50;
 /// `BELibrary_getInstance()`, `_getInterface(be, 0)` and
 /// `BENewRaceInt_isStationTrackByIndex(iface, id)`.
 const BELIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
@@ -381,7 +380,7 @@ pub fn post_race_1_chase_camera_update(c: &mut Cpu, this: u32) -> R<u64> {
     // Math_SinCos(half, &sin, &cos) and the quaternion rotation about world up.
     c.f[12] = half.0;
     let (sin, cos_half) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at.wrapping_add(4), c.f[12])?;
         Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
     })?;
     let up1 = rdq(c, WORLD_UP);

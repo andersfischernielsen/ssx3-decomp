@@ -15,7 +15,6 @@
 //! do not read it, and the stale argument lanes the old inline push sequence leaves in `t1`
 //! (`0x18`) and `a3` (`0x64`). No kernel services are used (the sound calls are guest calls).
 
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 use crate::abi::{arg, arg64, div};
 use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -283,8 +282,7 @@ pub fn ssx_audio_system_track_sound(
         } else {
             u32::MAX
         };
-        c.f[12] = FpuF32::ZERO.0;
-        gcall(c, BANK_MONITOR_STOP_HANDLE, [monitor, handle, 1])?;
+        crate::bank_lookup::call_bank_monitor_stop_handle(c, monitor, handle, 1, FpuF32::ZERO.0)?;
         ring_drop(c, this);
         ring_drop(c, this);
         ring_drop(c, this);

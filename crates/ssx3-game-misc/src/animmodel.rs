@@ -23,12 +23,8 @@
 //! registers/stack frames (apart from the callee out-buffer frame), VU0/FPU register leftovers,
 //! and stale argument registers of callees that ignore them. Kernel services: none.
 
-/// `AnimDataBase_SampleChannel(db, out, anim, channel, first, max)` (`0x0031_1318`,
-/// `cAdfDataSource_getFramePartData`).
-const SAMPLE_CHANNEL: u32 = 0x0031_1318;
 use crate::abi::arg;
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -750,11 +746,7 @@ fn blend_body(
                                         let remap = rd_i32(c, layer.wrapping_add(L_REMAP));
                                         if remap != 0 {
                                             let bp = bank_of(c, banks, layer);
-                                            let _ = gcall(
-                                                c,
-                                                SAMPLE_CHANNEL,
-                                                [bp, remap_buf, layer, k, 0, cnt as u32],
-                                            )?;
+                                            let _ = ssx3_game_animation::animmodel::call_sample_channel(c, bp, remap_buf, layer, k, 0, cnt as u32)?;
                                             if cnt > 0 {
                                                 let mut j = 0u32;
                                                 while j < cnt as u32 {
@@ -779,11 +771,7 @@ fn blend_body(
                                             }
                                         } else {
                                             let bp = bank_of(c, banks, layer);
-                                            let _ = gcall(
-                                                c,
-                                                SAMPLE_CHANNEL,
-                                                [bp, dst, layer, k, 0, cnt as u32],
-                                            )?;
+                                            let _ = ssx3_game_animation::animmodel::call_sample_channel(c, bp, dst, layer, k, 0, cnt as u32)?;
                                         }
                                         if w_one {
                                             if morph_idx < 0 || (morph_idx as usize) >= MAX_MORPHS {
@@ -814,11 +802,10 @@ fn blend_body(
                                     // Bone channels.
                                     if pv.num_bones > 0 {
                                         let bp = bank_of(c, banks, layer);
-                                        let _ = gcall(
-                                            c,
-                                            SAMPLE_CHANNEL,
-                                            [bp, data_buf, layer, k, 0, 0x80],
-                                        )?;
+                                        let _ =
+                                            ssx3_game_animation::animmodel::call_sample_channel(
+                                                c, bp, data_buf, layer, k, 0, 0x80,
+                                            )?;
                                     }
                                     let first_bone = pv.first_bone;
                                     let mut info_ptr = pv.bone_names;

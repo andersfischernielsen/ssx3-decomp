@@ -19,12 +19,6 @@
 //! 60 Hz boundary fixtures), and the stale argument registers for callees that ignore them.
 //! Kernel services: none.
 
-const PATH_PLAT_FIND_FREE_TRACK_SLOT: u32 = 0x002a_e1b8;
-const PATH_PLAT_TRACK_INIT: u32 = 0x002a_e138;
-const PATH_PLAT_CLEAR_BANK: u32 = 0x002a_e1f0;
-const PATH_PLAT_FORGET_PLAYER: u32 = 0x002a_e188;
-const SND_PLAY_SET_DEF: u32 = 0x003b_a020;
-const SNDSTRM_CREATE: u32 = 0x003b_7818;
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -42,10 +36,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const LIBC_SPRINTF: u32 = 0x0041_7828;
-const SPCH_START_NEXT_REQUEST: u32 = 0x003d_7ec8;
-const C_SOUNDSYS_CTOR: u32 = 0x002a_de88;
-const C_STREAMSYS_CTOR: u32 = 0x002a_a490;
-const C_SPEECHSYS_CLEAR_REQUESTS: u32 = 0x002b_1428;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -155,11 +145,7 @@ pub fn path_plat_add_track(
     mem: u32,
     size: u32,
 ) -> R<u32> {
-    gcall(
-        c,
-        PATH_PLAT_FIND_FREE_TRACK_SLOT,
-        [name, desc, count as u32, max_chunks as u32, mem, size],
-    )?;
+    crate::bankmonitor::call_path_plat_find_free_track_slot(c)?;
     let slot = c.g[V0][0];
     if (slot as i64) < 0 {
         return Ok(0xffff_fff3);
@@ -167,11 +153,7 @@ pub fn path_plat_add_track(
     let slot_at = PATH_PLAT_PLAYERS.wrapping_add((slot as u32).wrapping_shl(2));
     wr32(c, slot_at, mem);
     let mut mem_cur = mem.wrapping_add(PLAT_PLAYER_SIZE);
-    gcall(
-        c,
-        PATH_PLAT_TRACK_INIT,
-        [mem, desc, count as u32, max_chunks as u32, mem, size],
-    )?;
+    crate::bankmonitor::call_path_plat_track_init(c, mem)?;
     let player = rd32(c, slot_at);
     let count_lo = count as u32;
     // The player: from here on its fields live in the typed object (each request from the
@@ -220,19 +202,8 @@ pub fn path_plat_add_track(
         Addr(player.wrapping_add(PLAT_OPTS + 8)).write_u64_unaligned(c, q1);
         Addr(player.wrapping_add(PLAT_OPTS + 16)).write_u64_unaligned(c, q2);
     } else {
-        let a1_lane = if (count as i64) > 0 { u32::MAX } else { a1 };
-        gcall(
-            c,
-            SND_PLAY_SET_DEF,
-            [
-                player.wrapping_add(PLAT_OPTS),
-                a1_lane,
-                count as u32,
-                max_chunks as u32,
-                mem,
-                size,
-            ],
-        )?;
+        let _a1_lane = if (count as i64) > 0 { u32::MAX } else { a1 };
+        ssx3_game_sys::snd_handles::call_init_play_params(c, player.wrapping_add(PLAT_OPTS))?;
     }
     c.sb(player.wrapping_add(PLAT_OPTS_FX0), 0);
     // The name text is guest bytes; a long name would run on into the typed fields behind it.
@@ -246,16 +217,13 @@ pub fn path_plat_add_track(
     if (max_chunks as i64) <= 0 {
         with_player(c, player, |p| p.is_bank = 1);
     } else {
-        let handle = gcall(
+        let handle = ssx3_game_sys::sndstrm::call_adapt_create(
             c,
-            SNDSTRM_CREATE,
-            [
-                player.wrapping_add(PLAT_OPTS),
-                count as u32,
-                max_chunks as u32,
-                mem_cur,
-                size_rem,
-            ],
+            player.wrapping_add(PLAT_OPTS),
+            count as u32,
+            max_chunks as u32,
+            mem_cur,
+            size_rem,
         )?;
         with_player(c, player, |p| p.handle = handle);
     }
@@ -293,7 +261,7 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
                         gcall(c, hook_full as u32, [memory_full as u32, 0xffff_ffff])?;
                     }
                 }
-                gcall(c, PATH_PLAT_CLEAR_BANK, [record, 0xffff_ffff])?;
+                crate::bankmonitor::call_path_plat_bank_slot_init(c, record)?;
                 crate::bankmonitor::call_path_plat_find_bank_slot(c, idx, 0xffff_ffff)?;
                 let next = c.g[V0][0];
                 if (next as i64) < 0 {
@@ -305,7 +273,7 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
                 }
             }
         }
-        gcall(c, PATH_PLAT_FORGET_PLAYER, [player, 0xffff_ffff])?;
+        crate::bankmonitor::call_path_plat_remove_track_slot(c, player)?;
     } else {
         let handle = read_player(c, player, |p| p.handle);
         ssx3_game_sys::sndstrm::call_adapt_close(c, handle)?;
@@ -320,7 +288,7 @@ pub fn path_plat_stop_track(c: &mut Cpu, idx: u32) -> R<()> {
 /// next speech request (`SPCH_startNextRequest(channel)`) and clear the instance's ready flag at
 /// `+0x900` when it returns nonzero; returns the callee's whole `v0`.
 pub fn speech_instance_cancel_pending(c: &mut Cpu, this: u32, channel: u32) -> R<u64> {
-    gcall(c, SPCH_START_NEXT_REQUEST, [channel, channel])?;
+    ssx3_game_sys::speech::call_dequeue_channel(c, channel)?;
     let result = c.g[V0][0];
     if result != 0 {
         wr32(c, this.wrapping_add(SPEECH_INSTANCE_READY), 0);
@@ -350,15 +318,11 @@ pub fn speech_system_ctor(
             set_vbase(c, this.wrapping_add(SPEECH_STREAMSYS_BASE), vbank);
             set_vbase(c, this, vstream);
             set_vbase(c, this.wrapping_add(SPEECH_SOUNDSYS_PTR), vsound);
-            gcall(c, C_SOUNDSYS_CTOR, [vsound, heap, vstream, max_streams])?;
+            crate::streamsys::call_sound_manager_ref_ctor(c, vsound, heap)?;
             let bank = vbase(c, this.wrapping_add(SPEECH_STREAMSYS_BASE));
             crate::bankmanager_3::call_snd_bank_man_ctor(c, bank, 0, max_banks, heap)?;
             let stream = vbase(c, this);
-            gcall(
-                c,
-                C_STREAMSYS_CTOR,
-                [stream, 0, max_banks, max_streams, heap],
-            )?;
+            crate::streamsys_3::call_stream_array_ctor(c, stream, 0, max_banks, max_streams, heap)?;
         }
         let stream = vbase(c, this);
         let bank = vbase(c, stream);
@@ -421,7 +385,7 @@ pub fn speech_system_ctor(
             let array = read_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance);
             wr32(c, i.wrapping_shl(2).wrapping_add(array), 0);
         }
-        gcall(c, C_SPEECHSYS_CLEAR_REQUESTS, [this, 2])?;
+        crate::bankmonitor_9::call_speech_system_clear_event_contexts(c, this)?;
         copy_big_name(
             c,
             this.wrapping_add(SPEECH_BIG_NAMES),

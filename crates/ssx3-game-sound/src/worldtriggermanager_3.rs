@@ -24,10 +24,6 @@
 //! them, FPU scratch residue (the `cfc2`/`mtc1` copies of the lengths in `v1` and `f0`), the VU0
 //! MAC/status flags and the `v0` leftovers of void functions. Kernel services: none.
 
-const SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE: u32 = 0x0029_b960;
-const WORLD_TRIGGER_INSTANCE_UPDATE: u32 = 0x002b_4c38;
-const WORLD_SOUND_COMPUTE_FALLOFF: u32 = 0x002b_82b8;
-const MATH_ASIN: u32 = 0x0031_c128;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, sub4, vu0_scratch};
@@ -322,7 +318,7 @@ fn process_sphere(
 
 fn process_ellipsoid(
     c: &mut Cpu,
-    self_: u32,
+    _self_: u32,
     listener: [u32; 4],
     source: u32,
     index: u32,
@@ -378,8 +374,7 @@ fn process_ellipsoid(
         return Ok(());
     }
     c.f[12] = rd32(c, rec.wrapping_add(EMITTER_ELL_CURVE));
-    c.f[13] = total.0;
-    gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
+    crate::worldtriggermanager_4::call_world_sound_compute_falloff(c, c.f[12], total.0)?;
     c.f[12] = c.f[0];
     let id = rd32(c, rec.wrapping_add(EMITTER_ID));
     add_trigger(c, source, index, a2, id, 1, pos)
@@ -387,7 +382,7 @@ fn process_ellipsoid(
 
 fn process_cone(
     c: &mut Cpu,
-    self_: u32,
+    _self_: u32,
     listener: [u32; 4],
     source: u32,
     index: u32,
@@ -428,12 +423,14 @@ fn process_cone(
     let arg0 = rd32(c, rec.wrapping_add(EMITTER_CONE_COS_LIMIT));
     ssx3_game_util::math_arc::call_asin(c, arg0)?;
     let limit_angle = half_pi - FpuF32(c.f[0]);
-    c.f[12] = cos.0;
-    gcall(c, MATH_ASIN, [])?;
+    ssx3_game_util::math_arc::call_asin(c, cos.0)?;
     let angle = half_pi - FpuF32(c.f[0]);
     c.f[12] = rd32(c, rec.wrapping_add(EMITTER_CONE_ANGLE_CURVE));
-    c.f[13] = angle.div(limit_angle).0;
-    gcall(c, WORLD_SOUND_COMPUTE_FALLOFF, [self_])?;
+    crate::worldtriggermanager_4::call_world_sound_compute_falloff(
+        c,
+        c.f[12],
+        angle.div(limit_angle).0,
+    )?;
     c.f[12] = (dist_falloff * FpuF32(c.f[0])).0;
     let id = rd32(c, rec.wrapping_add(EMITTER_ID));
     add_trigger(c, source, index, a2, id, 1, pos)
@@ -648,14 +645,14 @@ pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
             continue;
         }
         if c.read_object::<WorldTriggerInstance, _>(inst, |x| x.touch) != 0 {
-            gcall(c, WORLD_TRIGGER_INSTANCE_UPDATE, [inst])?;
+            crate::worldtriggermanager_5::call_world_trigger_instance_update(c, inst)?;
         } else {
             // `strcmp` of the swap name against the empty name, in Rust.
             if crate::sound_state::world_trigger_name_cmp(c, inst, EMPTY_TRIGGER_NAME) != 0 {
                 let _app = crate::asyncsys::call_ssx_audio_system_get_instance(c)?;
                 let list = c.read_object::<WorldTriggerManager, _>(self_, |m| m.instances);
-                let name = list.wrapping_add(off).wrapping_add(TRIGGER_NAME);
-                gcall(c, SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE, [app, name])?;
+                let _name = list.wrapping_add(off).wrapping_add(TRIGGER_NAME);
+                crate::soundsys_23::call_ssx_audio_system_empty_trigger_update(c)?;
             }
             let list = c.read_object::<WorldTriggerManager, _>(self_, |m| m.instances);
             let inst = list.wrapping_add(off);

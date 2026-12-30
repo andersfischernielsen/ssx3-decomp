@@ -20,10 +20,7 @@
 //! destructor's vtable frame), stale argument registers left for callees that do not read
 //! them, and `v0` leftovers of void functions. Kernel services: none.
 
-const LIBC_MEMSET: u32 = 0x0041_6210;
-const FREE_SPU_BLOCK: u32 = 0x002a_92f8;
 use crate::abi::{arg, arg64, ret, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::back_edge_unwinds;
 use ssx3_ee_rt::Cpu;
@@ -606,7 +603,7 @@ pub fn ps2_sound_manager_release_spu_block(c: &mut Cpu, this: u32, block: u32) -
     let e4 = sx(node_get(c, this, entry, SPU_ENTRY_WORD4));
     let boundary = boundary_word(c, this);
     if e4 == boundary {
-        gcall(c, FREE_SPU_BLOCK, [this, entry, 0x18])?;
+        crate::soundsys_8::call_ps2_sound_manager_free_spu_block(c, this, entry)?;
         let head = free_head(c, this);
         if head < 0 {
             return Ok(());
@@ -621,7 +618,7 @@ pub fn ps2_sound_manager_release_spu_block(c: &mut Cpu, this: u32, block: u32) -
             }
             let next = node_get(c, this, cur, SPU_ENTRY_NEXT);
             set_free_head(c, this, next);
-            gcall(c, FREE_SPU_BLOCK, [this, cur, 0x18])?;
+            crate::soundsys_8::call_ps2_sound_manager_free_spu_block(c, this, cur)?;
             let head2 = free_head(c, this);
             let next_scaled = (head2 as u32).wrapping_mul(SPU_ENTRY_STRIDE);
             if head2 < 0 {
@@ -742,9 +739,7 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
         .wrapping_add(count.wrapping_shl(3))
         .wrapping_add(Q_SLOTS);
     let _records = bm(c, monitor, |a| a.opts_current);
-    c.lend_at(&[slot], |c| {
-        gcall(c, LIBC_MEMSET, [slot, 0, 8, t38_entry, records, 0x18])
-    })?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
 
     store_param(c, monitor, |a| a.opts_ptr, 2, 0, 0);
     store_param(c, monitor, |a| a.opts_viewport, 2, 0, 0);

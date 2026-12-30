@@ -17,19 +17,6 @@
 //! the old bodies leave behind (only the adapter writes `v0`/`f12` where the old body does), and
 //! stale caller-saved argument registers a callee has already clobbered.
 
-const SSX_AUDIO_SYSTEM_PLAY_MUSIC: u32 = 0x0028_cf98;
-const SND_BANK_FREE_MEMORY: u32 = 0x0028_b650;
-const SND_BANK_UNLOAD_MEMORY: u32 = 0x0028_b7e0;
-const SND_BANK_RELEASE: u32 = 0x0028_b878;
-const SND_BANK_IS_LOADED_WITH_NAME: u32 = 0x0028_b830;
-const SND_BANK_MAN_INIT_LOAD_REQUEST: u32 = 0x0028_b930;
-const SND_BANK_GET_BUFFER: u32 = 0x0028_b8d8;
-const SND_BANK_GET_BUFFER_SIZE: u32 = 0x0028_b928;
-const MUSIC_PLAYER_GET_SONG_TAG: u32 = 0x002b_49e0;
-const MUSIC_PLAYER_STOP_SONG: u32 = 0x002b_3ac0;
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_RACE_GET_TRACK_INFO: u32 = 0x0014_4bc0;
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
@@ -46,8 +33,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. -------------------------------------------------
 
 const SSX_AUDIO_SYSTEM_STOP_LOADING_SCREEN_LOOP: u32 = 0x0028_fa98;
-const SSX_AUDIO_SYSTEM_RESUME_SFX: u32 = 0x0029_ce70;
-const SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
 
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
 
@@ -253,7 +238,7 @@ pub fn snd_bank_unlink(c: &mut Cpu, bank: u32) {
 
 /// `void SndBank_LoadFromMemory(SndBank* bank, u32 ptr, u32 len)` (0x28b788).
 pub fn snd_bank_load_from_memory(c: &mut Cpu, bank: u32, ptr: u32, len: u32) -> R<()> {
-    gcall(c, SND_BANK_UNLOAD_MEMORY, [bank, ptr, len])?;
+    call_snd_bank_unload_memory(c, bank)?;
     wr(c, bank.wrapping_add(BANK_SIZE), len);
     wr(c, bank.wrapping_add(BANK_MEM), ptr);
     ssx3_game_sys::snd::call_bank_add(c, bank.wrapping_add(4), ptr)?;
@@ -338,7 +323,7 @@ pub fn snd_bank_man_load_bank_async(
     let off = bank.wrapping_mul(BANK_STRIDE);
     let base = bank_array(c, self_);
     let ptr = base.wrapping_add(off);
-    let loaded = gcall(c, SND_BANK_IS_LOADED_WITH_NAME, [ptr, name, name, id])?;
+    let loaded = call_snd_bank_is_loaded_with_name(c, ptr, name)?;
     if loaded != 0 {
         return Ok(());
     }
@@ -366,25 +351,25 @@ pub fn snd_bank_man_set_bank_memory(
 
 /// `void SndBankMan_FreeBankMemory(self, bank)` (0x28bde0).
 pub fn snd_bank_man_free_bank_memory(c: &mut Cpu, self_: u32, bank: u32) -> R<()> {
-    let off = bank.wrapping_mul(BANK_STRIDE);
+    let _off = bank.wrapping_mul(BANK_STRIDE);
     let ptr = bank_at(c, self_, bank);
-    gcall(c, SND_BANK_FREE_MEMORY, [ptr, off])?;
+    call_snd_bank_free_memory(c, ptr)?;
     Ok(())
 }
 
 /// `void SndBankMan_UnloadMemoryBank(self, bank)` (0x28be90).
 pub fn snd_bank_man_unload_memory_bank(c: &mut Cpu, self_: u32, bank: u32) -> R<()> {
-    let off = bank.wrapping_mul(BANK_STRIDE);
+    let _off = bank.wrapping_mul(BANK_STRIDE);
     let ptr = bank_at(c, self_, bank);
-    gcall(c, SND_BANK_UNLOAD_MEMORY, [ptr, off])?;
+    call_snd_bank_unload_memory(c, ptr)?;
     Ok(())
 }
 
 /// `void SndBankMan_ReleaseBank(self, bank)` (0x28beb8).
 pub fn snd_bank_man_release_bank(c: &mut Cpu, self_: u32, bank: u32) -> R<()> {
-    let off = bank.wrapping_mul(BANK_STRIDE);
+    let _off = bank.wrapping_mul(BANK_STRIDE);
     let ptr = bank_at(c, self_, bank);
-    gcall(c, SND_BANK_RELEASE, [ptr, off])?;
+    call_snd_bank_release(c, ptr)?;
     Ok(())
 }
 
@@ -397,14 +382,14 @@ pub fn snd_bank_man_get_bank_buffer(
     a3: u32,
 ) -> R<u32> {
     let ptr = bank_at(c, self_, bank);
-    gcall(c, SND_BANK_GET_BUFFER, [ptr, a2, a3, a3])
+    crate::bankmanager_3::call_snd_bank_get_buffer(c, ptr, a2, a3)
 }
 
 /// `int SndBankMan_GetBankBufferSize(self, bank)` (0x28bf10).
 pub fn snd_bank_man_get_bank_buffer_size(c: &mut Cpu, self_: u32, bank: u32) -> R<u32> {
-    let off = bank.wrapping_mul(BANK_STRIDE);
+    let _off = bank.wrapping_mul(BANK_STRIDE);
     let ptr = bank_at(c, self_, bank);
-    gcall(c, SND_BANK_GET_BUFFER_SIZE, [ptr, off])
+    crate::bankmanager_4::call_snd_bank_get_buffer_size(c, ptr)
 }
 
 /// `void SndBankMan_InitBankRequest(self, bank, a2, a3, t0, t1, t2)` (0x28bf38): forward to the
@@ -416,11 +401,11 @@ pub fn snd_bank_man_init_bank_request(
     a2: u32,
     a3: u32,
     t0: u32,
-    t1: u32,
-    t2: u32,
+    _t1: u32,
+    _t2: u32,
 ) -> R<()> {
     let ptr = bank_at(c, self_, bank);
-    gcall(c, SND_BANK_MAN_INIT_LOAD_REQUEST, [ptr, a2, a3, t0, t1, t2])?;
+    call_snd_bank_man_init_load_request(c, ptr, a2, a3, t0)?;
     Ok(())
 }
 
@@ -449,12 +434,9 @@ pub fn ssx_audio_system_update_music_tier(c: &mut Cpu, self_: u32, tier: u32) ->
     if read_audio(c, self_, |a| a.transport_track) == 0x17 {
         return Ok(());
     }
-    let tag = gcall(
-        c,
-        MUSIC_PLAYER_GET_SONG_TAG,
-        [self_.wrapping_add(AUDIO_PLAYER), tier],
-    )?;
-    let cat = gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [self_, tier])?;
+    let tag =
+        crate::bankmonitor_3::call_music_player_get_song_tag(c, self_.wrapping_add(AUDIO_PLAYER))?;
+    let cat = crate::soundsys_25::call_ssx_audio_system_track_to_category(c, tier)?;
     let target = if cat == 1 {
         0x65
     } else if (cat ^ 2) == 0 {
@@ -582,10 +564,9 @@ pub fn ssx_audio_system_on_replay_begin(c: &mut Cpu, self_: u32) -> R<()> {
 /// `void SSXAudioSystem_OnReplayEnd(self)` (0x28f2c0).
 pub fn ssx_audio_system_on_replay_end(c: &mut Cpu, self_: u32) -> R<()> {
     if read_audio(c, self_, |a| a.replay_music_started) != 0 {
-        gcall(
+        ssx3_game_fe::menu_audio_control_support::call_stop_song_adapter(
             c,
-            MUSIC_PLAYER_STOP_SONG,
-            [self_.wrapping_add(AUDIO_PLAYER)],
+            self_.wrapping_add(AUDIO_PLAYER),
         )?;
         with_audio(c, self_, |a| {
             a.replay_song_playing = 0;
@@ -636,10 +617,9 @@ pub fn ssx_audio_system_on_music_post_event(c: &mut Cpu, self_: u32, event: u64)
 pub fn ssx_audio_system_stop_fe_music(c: &mut Cpu, self_: u32) -> R<()> {
     let enabled = call_ssx_audio_system_is_game_music_enabled(c, self_)?;
     if enabled != 0 {
-        gcall(
+        ssx3_game_fe::menu_audio_control_support::call_stop_song_adapter(
             c,
-            MUSIC_PLAYER_STOP_SONG,
-            [self_.wrapping_add(AUDIO_PLAYER)],
+            self_.wrapping_add(AUDIO_PLAYER),
         )?;
     }
     Ok(())
@@ -648,12 +628,12 @@ pub fn ssx_audio_system_stop_fe_music(c: &mut Cpu, self_: u32) -> R<()> {
 /// `void SSXAudioSystem_SetSelectedPeak(self, int id)` (0x28f558).
 pub fn ssx_audio_system_set_selected_peak(c: &mut Cpu, self_: u32, id: u32) -> R<()> {
     with_audio(c, self_, |a| a.transport_track = id as i32);
-    let be = gcall(c, BE_GET_INSTANCE, [self_, id])?;
-    let iface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
+    let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     if iface == 0 {
         return Ok(());
     }
-    let track = gcall(c, BE_RACE_GET_TRACK_INFO, [iface])?;
+    let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let track_id = rd(c, track);
     let selected = read_audio(c, self_, |a| a.transport_track) as u32;
     if track_id == selected {
@@ -666,7 +646,7 @@ pub fn ssx_audio_system_set_selected_peak(c: &mut Cpu, self_: u32, id: u32) -> R
 pub fn ssx_audio_system_on_event_select_exit(c: &mut Cpu, self_: u32, resume: u32) -> R<()> {
     let mut resumed = false;
     if read_audio(c, self_, |a| a.paused_sfx_for_map_screen) != 0 {
-        gcall(c, SSX_AUDIO_SYSTEM_RESUME_SFX, [self_, resume])?;
+        ssx3_game_fe::menu_audio_support::call_resume_sfx_adapter(c, self_)?;
         with_audio(c, self_, |a| a.paused_sfx_for_map_screen = 0);
         resumed = true;
     }
@@ -691,18 +671,15 @@ pub fn ssx_audio_system_on_event_select_exit(c: &mut Cpu, self_: u32, resume: u3
     if group5 == 0 {
         return Ok(());
     }
-    gcall(
-        c,
-        SSX_AUDIO_SYSTEM_PLAY_MUSIC,
-        [self_, 0, 0, 0xffff_ffff, 0],
-    )?;
+    crate::bankmanager_4::call_ssx_audio_system_play_music(c, self_, 0, 0, 0xffff_ffff, 0)?;
     Ok(())
 }
 
 /// `void SSXAudioSystem_UnloadLoadingScreenBank(self)` (0x28f730).
 pub fn ssx_audio_system_unload_loading_screen_bank(c: &mut Cpu, self_: u32) -> R<()> {
-    c.f[12] = 0;
-    gcall(c, SSX_AUDIO_SYSTEM_STOP_LOADING_SCREEN_LOOP, [self_])?;
+    ssx3_game_fe::festateloadscreen::call_ssx_audio_system_stop_loading_screen_loop_adapter(
+        c, self_, 0,
+    )?;
     let player = music_stream_sys(c, self_);
     let bank_man = vbase(c, player);
     ssx3_game_fe::menu_audio_control_support::call_unload_bank_adapter(c, bank_man, 0)?;

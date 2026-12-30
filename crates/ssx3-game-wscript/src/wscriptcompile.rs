@@ -24,14 +24,16 @@
 //! body does; nothing guards it there either.
 
 /// `operator new[]` with a name tag (`operator_new_named(size, name, flags, 0)`).
+#[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 /// `__builtin_delete(ptr)`.
+#[cfg(test)]
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// The array delete (`__builtin_vec_delete(ptr)`, the engine's free).
+#[cfg(test)]
 const BUILTIN_VEC_DELETE: u32 = 0x0031_7e98;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -148,10 +150,10 @@ pub fn instances_man_free(c: &mut Cpu, man: u32, inst: u32) {
 pub fn instances_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let table = rd32(c, this.wrapping_add(MAN_TABLE));
     if table != 0 {
-        gcall(c, BUILTIN_VEC_DELETE, [table, flags])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, table)?;
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this, flags])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -196,10 +198,12 @@ pub fn instances_man_ctor(c: &mut Cpu, this: u32, section_id: u32, count: u32) -
     wr32(c, this.wrapping_add(MAN_TYPE), section_id);
     wr32(c, this.wrapping_add(MAN_COUNT), count);
     let size = count.wrapping_mul(INST_SIZE);
-    let table = gcall(
+    let table = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [size, TABLE_ALLOC_NAME, ALLOC_FLAGS, 0],
+        size,
+        TABLE_ALLOC_NAME,
+        ALLOC_FLAGS,
+        0,
     )?;
     if count != 0 {
         let mut inst = table;

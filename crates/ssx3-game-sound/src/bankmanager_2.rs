@@ -13,24 +13,6 @@
 //! argument registers the old bodies leave behind for callees that do not read them, and the
 //! leftover values the old bodies leave in `v0`/`v1` and `s0`..`s5`.
 
-/// `BELibrary_GetInterface(instance, which)` (`0x14dd58`).
-const BELIBRARY_GET_INTERFACE: u32 = 0x0014_dd58;
-/// `BENewRaceInt_GetTrackInfo(interface)` (`0x144bc0`).
-const BENEWRACEINT_GET_TRACK_INFO: u32 = 0x0014_4bc0;
-/// `SSXAudioSystem_IsTrackIdGroup5(this, id)` (`0x2a3fd8`).
-const SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP5: u32 = 0x002a_3fd8;
-/// `SSXAudioSystem_IsTrackIdGroup4(this, id)` (`0x2a4030`).
-const SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP4: u32 = 0x002a_4030;
-/// `SSXAudioSystem_TrackToCategory(this, track)` (`0x2a1e20`).
-const SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY: u32 = 0x002a_1e20;
-/// `SSXAudioSystem_PlayMusic(this, path, mode, arg, arg4)` (`0x28cf98`).
-const SSX_AUDIO_SYSTEM_PLAY_MUSIC: u32 = 0x0028_cf98;
-/// `SSXAudioSystem_FindRider(this, index)` (`0x285d98`).
-const SSX_AUDIO_SYSTEM_FIND_RIDER: u32 = 0x0028_5d98;
-/// `MusicPlayer_GetDuckToLoops(player)` (`0x2b4878`).
-const MUSIC_PLAYER_GET_DUCK_TO_LOOPS: u32 = 0x002b_4878;
-/// `SSXAudioSystem_IsReplayPlaying(this)` (`0x288ae0`).
-const SSX_AUDIO_SYSTEM_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -162,29 +144,29 @@ pub fn ssx_audio_system_is_track_id_group3(id: u32) -> bool {
 /// `bool SSXAudioSystem_IsTrackGroup5(SSXAudioSystem* s)` (0x2a3f90): is the current race's
 /// track id in the group-5 range (0x11..0x15)? Looks it up through the BE library's interface 0
 /// and asks `SSXAudioSystem_IsTrackIdGroup5`.
-pub fn ssx_audio_system_is_track_group5(c: &mut Cpu, this: u32) -> R<u32> {
-    let instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let interface = gcall(c, BELIBRARY_GET_INTERFACE, [instance, 0])?;
-    let track = gcall(c, BENEWRACEINT_GET_TRACK_INFO, [interface])?;
+pub fn ssx_audio_system_is_track_group5(c: &mut Cpu, _this: u32) -> R<u32> {
+    let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let id = rd32(c, track);
-    gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP5, [this, id])
+    crate::soundsys_4::call_ssx_audio_system_is_track_id_group5(c, id)
 }
 
 /// `bool SSXAudioSystem_IsTrackGroup4(SSXAudioSystem* self)` (0x2a3fe8): is the current race's
 /// track id in the group 0xe..0x10?
-pub fn ssx_audio_system_is_track_group4(c: &mut Cpu, this: u32) -> R<u32> {
-    let instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let interface = gcall(c, BELIBRARY_GET_INTERFACE, [instance, 0])?;
-    let track = gcall(c, BENEWRACEINT_GET_TRACK_INFO, [interface])?;
+pub fn ssx_audio_system_is_track_group4(c: &mut Cpu, _this: u32) -> R<u32> {
+    let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+    let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
     let id = rd32(c, track);
-    gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP4, [this, id])
+    call_ssx_audio_system_is_track_id_group4(c, id)
 }
 
 /// `bool SSXAudioSystem_IsRaceType6to11(void)` (0x2a42c8): is the race type (the signed byte at
 /// `0x535c12`) inside `[6, 12)`? The BE library lookups are made for their side effects.
 pub fn ssx_audio_system_is_race_type6_to11(c: &mut Cpu) -> R<u32> {
-    let instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    gcall(c, BELIBRARY_GET_INTERFACE, [instance, 0])?;
+    let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     let race = c.lb(0x0053_5c12) as i64;
     Ok((6..12).contains(&race) as u32)
 }
@@ -267,13 +249,14 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
             }
             let pending = read_audio(c, this, |a| a.transport_track) as u32;
             let category = if pending == NO_TRACK {
-                let lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
-                let interface = gcall(c, BELIBRARY_GET_INTERFACE, [lib, 0])?;
-                let track = gcall(c, BENEWRACEINT_GET_TRACK_INFO, [interface])?;
+                let _lib = crate::asyncsys::call_ssx_audio_system_get_be_library(c)?;
+                let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+                let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
                 let id = rd32(c, track);
-                gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, id])?
+                crate::soundsys_25::call_ssx_audio_system_track_to_category(c, id)?
             } else {
-                let category = gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, pending])?;
+                let category =
+                    crate::soundsys_25::call_ssx_audio_system_track_to_category(c, pending)?;
                 with_audio(c, this, |a| a.transport_track = NO_TRACK as i32);
                 category
             };
@@ -296,16 +279,20 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
                 with_audio(c, this, |a| a.music_request_pending = 0);
                 return Ok(());
             }
-            if gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP4, [this, pending])? != 0 {
+            if call_ssx_audio_system_is_track_id_group4(c, pending)? != 0 {
                 crate::bankmanager_4::call_ssx_audio_system_select_random_song(c, this)?;
-                gcall(
+                crate::bankmanager_4::call_ssx_audio_system_play_music(
                     c,
-                    SSX_AUDIO_SYSTEM_PLAY_MUSIC,
-                    [this, 0x24, 1, 0xffff_ffff, 0],
+                    this,
+                    0x24,
+                    1,
+                    0xffff_ffff,
+                    0,
                 )?;
             } else {
                 let track = read_audio(c, this, |a| a.transport_track) as u32;
-                let category = gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, track])?;
+                let category =
+                    crate::soundsys_25::call_ssx_audio_system_track_to_category(c, track)?;
                 match category {
                     1 => peak_bank_gain(c, this, 1)?,
                     2 => peak_bank_gain(c, this, 2)?,
@@ -329,10 +316,13 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
             }
             let state = read_audio(c, this, |a| a.music_request) as u32;
             let path = if state != 3 { 0 } else { 0x24 };
-            gcall(
+            crate::bankmanager_4::call_ssx_audio_system_play_music(
                 c,
-                SSX_AUDIO_SYSTEM_PLAY_MUSIC,
-                [this, path, 0, 0xffff_ffff, 0],
+                this,
+                path,
+                0,
+                0xffff_ffff,
+                0,
             )?;
             with_audio(c, this, |a| a.music_request_pending = 0);
             Ok(())
@@ -384,7 +374,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
     }
 
     // The speed driving the intensity: the take-off speed while in a jump, 0 otherwise.
-    let rider = gcall(c, SSX_AUDIO_SYSTEM_FIND_RIDER, [sys, 0xffff_ffff])?;
+    let rider = crate::audio_update::call_find_rider(c, 0xffff_ffff)?;
     let motion = ssx3_game_ai::rider_accessors::call_get_main_state(c, rider)?;
     let mut speed = FpuF32::ZERO;
     if motion == 1 {
@@ -418,11 +408,8 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
     wr32(c, GP_IN_AIR, 0);
     let mut play = false;
     if fast {
-        let duck = gcall(
-            c,
-            MUSIC_PLAYER_GET_DUCK_TO_LOOPS,
-            [sys.wrapping_add(PLAYER)],
-        )?;
+        let duck =
+            crate::bankmonitor_3::call_music_player_get_duck_to_loops(c, sys.wrapping_add(PLAYER))?;
         if duck == 1
             && crate::soundsys_4::call_ssx_audio_system_is_track_group2_event(c, sys)? == 0
             && crate::soundsys_4::call_ssx_audio_system_is_track_group3_event(c, sys)? == 0
@@ -432,7 +419,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
         }
     }
 
-    let replay = gcall(c, SSX_AUDIO_SYSTEM_IS_REPLAY_PLAYING, [sys])? != 0;
+    let replay = crate::audio_update::call_is_replay_playing(c)? != 0;
     let was_in_air = rd32(c, GP_WAS_IN_AIR);
     if !replay {
         let moving = FpuF32(0x4000_0000).lt(speed);

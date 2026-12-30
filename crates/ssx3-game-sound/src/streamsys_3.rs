@@ -66,13 +66,7 @@ type R<T> = Result<T, Unwound>;
 
 const SNDSTRM_QUEUE_FILE: u32 = 0x003b_78d8;
 const SNDSTRM_MODIFY_HOLD: u32 = 0x003b_7d80;
-const MEM_MAN_ALLOC: u32 = 0x0031_7d70;
-const CROWD_AUDIO_CTOR: u32 = 0x002a_69a0;
 const MUSIC_SYS_CTOR: u32 = 0x002b_28c0;
-const SPEECH_SYS_CTOR: u32 = 0x002b_07f8;
-const STREAM_ARRAY_CTOR: u32 = 0x002a_a490;
-const STREAM_ARRAY_CREATE_STREAM: u32 = 0x002a_a7f0;
-const STREAM_BUFFER_CTOR_2: u32 = 0x002a_9c00;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -407,11 +401,7 @@ pub fn stream_array_create_stream_default_params(
     let ptr = opts(c, st2, |a| a.opts_vol_control);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), vol_control);
 
-    gcall(
-        c,
-        STREAM_ARRAY_CREATE_STREAM,
-        [this, stream_index, mem_type, buff_space],
-    )?;
+    crate::streamsys::call_stream_array_create_stream(c, this, stream_index, mem_type, buff_space)?;
 
     // mInst-- (the bank manager pointer is reloaded after the call).
     let bank3 = vbase(c, this);
@@ -451,18 +441,10 @@ pub fn ssx_audio_system_base_ctor(
         let bank = vbase(c, t.wrapping_add(CTRL_STREAM_SYS_AT));
         crate::bankmanager_3::call_snd_bank_man_ctor(c, bank, 0, max_banks, audio_mode)?;
         let stream = vbase(c, t.wrapping_add(CTRL_SPEECH_PART));
-        gcall(
-            c,
-            STREAM_ARRAY_CTOR,
-            [stream, 0, max_banks, max_streams, audio_mode],
-        )?;
+        call_stream_array_ctor(c, stream, 0, max_banks, max_streams, audio_mode)?;
     }
 
-    gcall(
-        c,
-        CROWD_AUDIO_CTOR,
-        [t, 0, max_banks, max_streams, audio_mode],
-    )?;
+    crate::soundsys_25::call_crowd_audio_ctor(c, t, 0, max_banks, max_streams, audio_mode)?;
     gcall(
         c,
         MUSIC_SYS_CTOR,
@@ -474,16 +456,13 @@ pub fn ssx_audio_system_base_ctor(
             audio_mode,
         ],
     )?;
-    gcall(
+    crate::bankmonitor_8::call_speech_system_ctor(
         c,
-        SPEECH_SYS_CTOR,
-        [
-            t.wrapping_add(CTRL_SPEECH_PART),
-            0,
-            max_banks,
-            max_streams,
-            audio_mode,
-        ],
+        t.wrapping_add(CTRL_SPEECH_PART),
+        0,
+        max_banks,
+        max_streams,
+        audio_mode,
     )?;
 
     // Patch the sound-system, bank-monitor and bank-manager vptrs.
@@ -755,18 +734,16 @@ pub fn stream_array_create_stream_ex(
 ) -> R<u64> {
     let table = stream_table(c, this);
     let slot = table.wrapping_add(idx.wrapping_shl(2));
-    let object = gcall(
+    let object = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        MEM_MAN_ALLOC,
-        [STREAM_BUFFER_SIZE, STREAM_BUFFER_TAG, heap, 0],
+        STREAM_BUFFER_SIZE,
+        STREAM_BUFFER_TAG,
+        heap,
+        0,
     )?;
     let bank = vbase(c, this);
     let player = bank.wrapping_add(BM_SOUND_SYS_PTR);
-    gcall(
-        c,
-        STREAM_BUFFER_CTOR_2,
-        [object, player, mem, size, n, max_chunks],
-    )?;
+    call_stream_buffer_ctor_2(c, object, player, mem, size, n, max_chunks)?;
     let result = c.g[V0][0];
     wr32(c, slot, result as u32);
     Ok(result)

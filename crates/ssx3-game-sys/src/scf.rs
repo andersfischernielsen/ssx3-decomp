@@ -275,7 +275,7 @@ const CLOCK_FIELDS: [u32; 6] = [
 pub fn clock_bcd_to_bin(c: &mut Cpu, clock: u32) -> R<()> {
     for off in CLOCK_FIELDS {
         let v = c.lbu(clock + off) as u32;
-        let r = gcall(c, BCD_TO_BIN, [v])?;
+        let r = call_bcd_to_bin(c, v)?;
         c.sb(clock + off, r as u64);
     }
     Ok(())
@@ -285,7 +285,7 @@ pub fn clock_bcd_to_bin(c: &mut Cpu, clock: u32) -> R<()> {
 pub fn clock_bin_to_bcd(c: &mut Cpu, clock: u32) -> R<()> {
     for off in CLOCK_FIELDS {
         let v = c.lbu(clock + off) as u32;
-        let r = gcall(c, BIN_TO_BCD, [v])?;
+        let r = call_bin_to_bcd(c, v)?;
         c.sb(clock + off, r as u64);
     }
     Ok(())
@@ -359,7 +359,7 @@ pub fn clock_inc_hour(c: &mut Cpu, clock: u32) -> R<()> {
     let hour = (c.lbu(clock + CLOCK_HOUR) as u8).wrapping_add(1);
     if hour == 24 {
         c.sb(clock + CLOCK_HOUR, 0);
-        gcall(c, CLOCK_INC_DAY, [clock])?;
+        call_clock_inc_day(c, clock)?;
     } else {
         c.sb(clock + CLOCK_HOUR, hour as u64);
     }
@@ -372,7 +372,7 @@ pub fn clock_dec_hour(c: &mut Cpu, clock: u32) -> R<()> {
     let hour = c.lbu(clock + CLOCK_HOUR) as u8;
     if hour == 0 {
         c.sb(clock + CLOCK_HOUR, 23);
-        gcall(c, CLOCK_DEC_DAY, [clock])?;
+        call_clock_dec_day(c, clock)?;
     } else {
         c.sb(clock + CLOCK_HOUR, (hour - 1) as u64);
     }
@@ -384,12 +384,12 @@ pub fn clock_dec_hour(c: &mut Cpu, clock: u32) -> R<()> {
 /// `libscf_ClockIncHour` / `libscf_ClockDecHour` (which carry days), re-encode to BCD. A minute
 /// value up to 60 inclusive is stored as it is (the guest's `< 61` test).
 pub fn clock_add_minutes(c: &mut Cpu, clock: u32, minutes: i32) -> R<()> {
-    gcall(c, CLOCK_BCD_TO_BIN, [clock])?;
+    call_clock_bcd_to_bin(c, clock)?;
     let mut m = (c.lbu(clock + CLOCK_MIN) as i32).wrapping_add(minutes);
     if m < 0 {
         m = m.wrapping_add(60);
         loop {
-            gcall(c, CLOCK_DEC_HOUR, [clock])?;
+            call_clock_dec_hour(c, clock)?;
             if m < 0 {
                 m = m.wrapping_add(60);
             } else {
@@ -402,20 +402,20 @@ pub fn clock_add_minutes(c: &mut Cpu, clock: u32, minutes: i32) -> R<()> {
     } else {
         loop {
             m = m.wrapping_sub(60);
-            gcall(c, CLOCK_INC_HOUR, [clock])?;
+            call_clock_inc_hour(c, clock)?;
             if m < 61 {
                 c.sb(clock + CLOCK_MIN, m as u64);
                 break;
             }
         }
     }
-    gcall(c, CLOCK_BIN_TO_BCD, [clock])?;
+    call_clock_bin_to_bcd(c, clock)?;
     Ok(())
 }
 
 /// `void sceScfGetGMTfromRTC(clock)` (0x40bfd8): the clock minus 540 minutes.
 pub fn get_gmt_from_rtc(c: &mut Cpu, clock: u32) -> R<()> {
-    gcall(c, CLOCK_ADD_MINUTES, [clock, (-540i32) as u32])?;
+    call_clock_add_minutes(c, clock, (-540i32) as u32)?;
     Ok(())
 }
 
@@ -425,7 +425,7 @@ pub fn get_local_time_from_rtc(c: &mut Cpu, clock: u32) -> R<()> {
     let tz = gcall(c, GET_TIME_ZONE, NO_ARGS)? as i32;
     let dst = gcall(c, GET_SUMMER_TIME, NO_ARGS)? as i32;
     let minutes = tz.wrapping_add(dst.wrapping_mul(60).wrapping_sub(540));
-    gcall(c, CLOCK_ADD_MINUTES, [clock, minutes as u32])?;
+    call_clock_add_minutes(c, clock, minutes as u32)?;
     Ok(())
 }
 

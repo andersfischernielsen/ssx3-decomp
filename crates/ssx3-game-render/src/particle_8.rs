@@ -23,10 +23,7 @@
 //! and stale argument registers for callees that ignore them (only the lanes the callees read
 //! are passed). Kernel services: none.
 
-/// `PS2GraphicsMan_SetScissorClamped(g, x, y, w, h)` (0x0037_6938; x/y/w/h in f12..f15).
-const SET_SCISSOR_CLAMPED: u32 = 0x0037_6938;
 use crate::abi::{arg, arg64, ret};
-use crate::call::gcall;
 use crate::call::{Unwound, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -324,11 +321,7 @@ pub fn ps2_graphics_man_set_ortho(
     c.sw(g.wrapping_add(CLIP_MAX + 0x0c), 0);
 
     // Registers at the call: SetScissorClamped(g, vx, vy, vw, vh).
-    c.f[12] = vx.0;
-    c.f[13] = vy.0;
-    c.f[14] = vw.0;
-    c.f[15] = vh.0;
-    gcall(c, SET_SCISSOR_CLAMPED, [gfx])?;
+    crate::viewport_rect::call_set_scissor(c, gfx, vx.0, vy.0, vw.0, vh.0)?;
 
     let gp = c.g[GP][0] as u32;
     let k5910 = rdf(c, gp.wrapping_sub(GP_5910));

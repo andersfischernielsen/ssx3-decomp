@@ -24,11 +24,8 @@
 //! and the stale argument registers (`a2` / `a3`) the callee does not read. Kernel services:
 //! none.
 
-/// `Math_SinCos(float* sin, float* cos, float angle)` (angle in `f12`).
-const MATH_SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
@@ -160,7 +157,7 @@ fn rotate_axis(c: &mut Cpu, m: &mut [V4; 4], bound: u32, angle_off: u32, axis_ad
     let angle = rdf(c, bound + angle_off);
     c.f[12] = angle.0;
     let (sin, cos) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at + 4, c.f[12])?;
         Ok((rdf(c, at), rdf(c, at + 4)))
     })?;
     let axis = [

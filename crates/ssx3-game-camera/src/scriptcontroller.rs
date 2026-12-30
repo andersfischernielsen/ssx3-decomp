@@ -39,15 +39,12 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `operator new(size, tag, flags, 0)`, `EA_MemAllocNamed(...)`, `operator delete[]`.
-const OPERATOR_NEW: u32 = 0x0031_7e30;
 #[cfg(test)]
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// The script object constructor, register and unregister.
 const SCRIPT_OBJ_CTOR: u32 = 0x0027_d5e8;
 const SCRIPT_OBJ_REGISTER: u32 = 0x0028_3298;
 const SCRIPT_OBJ_UNREGISTER: u32 = 0x0028_32d8;
-const ALGORITHM_LIST_INSERT: u32 = 0x0015_c988;
 /// `CameraAlgorithm_DefaultFov()`, `ScriptCameraAlgo_ctor(this)`, `CameraWobble_Init(this)`.
 const DEFAULT_FOV: u32 = 0x0016_7e30;
 /// The manual track and key block queries.
@@ -55,13 +52,6 @@ const SCRIPT_CAM_KEY: u32 = 0x0027_c098;
 const SCRIPT_CAM_TRACK: u32 = 0x0027_c0f0;
 /// `Math_Atan(x)` (`f12` in, `f0` out).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// The camera wobble's per-frame jitter updates (`this` in `a0`, amount in `f12`).
-const WOBBLE_JITTER_POS: u32 = 0x0016_0028;
-const WOBBLE_JITTER_ROLL: u32 = 0x0016_0130;
-/// `CameraWobble_GetOffset(out, wobble)` (`f12`, `f13` angles) and `_Phase(wobble)`.
-const WOBBLE_GET_OFFSET: u32 = 0x0016_0228;
-/// `fSinCos(sin_out, cos_out, angle)` and `Mat4_ToPosQuat(out, matrix)`.
-const SIN_COS: u32 = 0x0031_be50;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -272,7 +262,7 @@ fn axis_rotation(
 /// lent guest words, read once. Returns (sin, cos).
 pub(crate) fn sin_cos(c: &mut Cpu) -> R<(FpuF32, FpuF32)> {
     lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, SIN_COS, [at, at + 4])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at + 4, c.f[12])?;
         Ok((rdf(c, at), rdf(c, at + 4)))
     })
 }
@@ -281,7 +271,7 @@ pub(crate) fn sin_cos(c: &mut Cpu) -> R<(FpuF32, FpuF32)> {
 /// and read once.
 pub(crate) fn wobble_offset(c: &mut Cpu, wobble: u32) -> R<V4> {
     lend(c, 0x10, |c, at| -> R<V4> {
-        gcall(c, WOBBLE_GET_OFFSET, [at, wobble])?;
+        crate::camera::call_camera_wobble_get_offset(c, at, wobble, c.f[12], c.f[13])?;
         Ok(rdq(c, at))
     })
 }
@@ -354,10 +344,12 @@ pub fn script_cam_controller_ctor(c: &mut Cpu, this: u32, info: u32, script: u32
     crate::cameracontroller::call_cam_controller_ctor(c, this, script)?;
     wr32(c, this + CTRL_VTABLE, SCRIPT_CONTROLLER_VTABLE);
     wr32(c, this, 3);
-    let array = gcall(
+    let array = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW,
-        [ScriptCameras::SIZE, ARRAY_ALLOC_TAG, 0, 0],
+        ScriptCameras::SIZE,
+        ARRAY_ALLOC_TAG,
+        0,
+        0,
     )?;
     wr32(c, this + CTRL_SCRIPT_OBJECTS, array);
     // On allocation failure the original still accesses the two words at zero.
@@ -441,8 +433,7 @@ pub fn script_cam_controller_stop_script_camera(c: &mut Cpu, this: u32, cam: u32
 /// `arg` (the caller passes 1) and the blend in `f12`.
 pub fn script_cam_controller_push_algorithm(c: &mut Cpu, this: u32, algo: u32, arg2: u32) -> R<()> {
     let list = rd32(c, this + CTRL_LIST);
-    c.f[12] = FpuF32::ONE.0;
-    gcall(c, ALGORITHM_LIST_INSERT, [list, algo, arg2])?;
+    crate::cameraalgolist::call_algorithm_list_push(c, list, algo, arg2, FpuF32::ONE.0)?;
     Ok(())
 }
 
@@ -568,9 +559,9 @@ pub fn manual_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     let angle2 = atan2_ps2(c, dz, h, LIT_ATAN_E, LIT_ATAN_F, LIT_ATAN_G, LIT_ATAN_H)?;
     c.f[12] = rdf(c, this + ALGO_JITTER_POS).0;
     wrf(c, this + ALGO_ANGLE_Z, angle2);
-    gcall(c, WOBBLE_JITTER_POS, [this + ALGO_WOBBLE])?;
-    c.f[12] = rdf(c, this + ALGO_JITTER_ROLL).0;
-    gcall(c, WOBBLE_JITTER_ROLL, [this + ALGO_WOBBLE])?;
+    crate::camera::call_camera_wobble_update_target(c, this + ALGO_WOBBLE, c.f[12])?;
+    let roll = rdf(c, this + ALGO_JITTER_ROLL).0;
+    crate::camera::call_camera_wobble_update_roll(c, this + ALGO_WOBBLE, roll)?;
     Ok(())
 }
 

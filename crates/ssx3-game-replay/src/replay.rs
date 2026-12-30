@@ -56,8 +56,6 @@ const REPLAY_SNAP_TO_SNAPSHOT: u32 = 0x0026_e4b8;
 const REPLAY_FIND_NEXT_SNAPSHOT: u32 = 0x0026_e468;
 #[cfg(test)]
 const REPLAY_FIND_PREV_SNAPSHOT: u32 = 0x0026_e490;
-/// `Replay_SnapshotSetHighlightValue(rider, index, value)`.
-const SET_HIGHLIGHT_VALUE: u32 = 0x0026_d730;
 #[cfg(test)]
 const WORLD_STATE_READ_OBJECTS: u32 = 0x0026_ddc0;
 #[cfg(test)]
@@ -425,11 +423,7 @@ pub fn replay_highlight_slot_score(c: &mut Cpu, slot: u32, data: u32, mode: u32)
     if diff == 0 {
         return Ok(0);
     }
-    gcall(
-        c,
-        SET_HIGHLIGHT_VALUE,
-        [frame, player, 0u32.wrapping_sub(diff)],
-    )?;
+    crate::playbackman::call_set_highlight_value(c, frame, player, 0u32.wrapping_sub(diff))?;
     Ok(1)
 }
 

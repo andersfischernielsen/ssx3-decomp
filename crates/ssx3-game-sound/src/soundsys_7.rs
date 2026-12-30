@@ -24,9 +24,6 @@
 //! delivery in the list loops, and stale argument registers for callees that ignore them.
 //! Kernel services: none.
 
-const INI_READ_FLOAT: u32 = 0x002a_7e60;
-const INI_READ_INT: u32 = 0x002a_7ea8;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
@@ -45,7 +42,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const CROWD_INSTANCE_REMOVE_SOURCE: u32 = 0x002a_62f0;
-const CROWD_INSTANCE_STOP_ANTICIPATE: u32 = 0x002a_6808;
 const CROWD_INSTANCE_PLAY_TRICK: u32 = 0x002a_64a0;
 const CROWD_INSTANCE_PLAY_FALL: u32 = 0x002a_6648;
 
@@ -309,8 +305,7 @@ pub fn crowd_audio_instance_stop_sound(c: &mut Cpu, instance: u32) -> R<()> {
     });
     if (handle as i32) >= 0 {
         let a0 = stop_handle_arg(c);
-        c.f[12] = 0;
-        gcall(c, BANK_MONITOR_STOP_HANDLE, [a0, handle, 2])?;
+        crate::bank_lookup::call_bank_monitor_stop_handle(c, a0, handle, 2, 0)?;
         change_crowd(c, instance, |i| i.cheer_handle = u32::MAX);
     }
     Ok(())
@@ -438,7 +433,7 @@ pub fn crowd_audio_stop_anticipate(c: &mut Cpu, this: u32, voice: u32) -> R<()> 
         return Ok(());
     }
     let voice_ptr = voices.wrapping_add(voice.wrapping_mul(CROWD_VOICE_SIZE));
-    gcall(c, CROWD_INSTANCE_STOP_ANTICIPATE, [voice_ptr, voice])?;
+    call_crowd_audio_instance_stop_anticipate(c, voice_ptr)?;
     Ok(())
 }
 
@@ -698,7 +693,7 @@ pub fn ini_parser_get_float(c: &mut Cpu, parser: u32, name: u32, out: u32) -> R<
     if bad != 0 {
         return Ok(0);
     }
-    gcall(c, INI_READ_FLOAT, [parser])?;
+    crate::ini_parser::call_ini_parser_read_float(c, parser)?;
     c.swc1(0, out);
     Ok(1)
 }
@@ -716,7 +711,7 @@ pub fn ini_parser_get_int(c: &mut Cpu, parser: u32, name: u32, out: u32) -> R<i3
     if bad != 0 {
         return Ok(0);
     }
-    let value = gcall(c, INI_READ_INT, [parser])?;
+    let value = crate::ini_parser::call_ini_parser_read_int(c, parser)?;
     c.sw(out, value as u64);
     Ok(1)
 }

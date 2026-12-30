@@ -34,6 +34,7 @@
 //! functions).
 
 /// `ScriptEngine_RemoveAllScriptObjs(engine)`.
+#[cfg(test)]
 const REMOVE_ALL_SCRIPT_OBJS: u32 = 0x0027_d050;
 /// `InSeq_ChannelGetTrack(channel, index)`.
 #[cfg(test)]
@@ -91,10 +92,12 @@ const SET_BINDING_FILTER: u32 = 0x0027_d540;
 #[cfg(test)]
 const CLEAR_BINDING_FILTER: u32 = 0x0027_d558;
 /// `ScriptEngine_GetInstance()` / `ScriptEngine_GetBindingProcess(engine, entity)`.
+#[cfg(test)]
 const GET_INSTANCE: u32 = 0x0027_d2e8;
 #[cfg(test)]
 const GET_BINDING_PROCESS: u32 = 0x0027_d2f0;
 /// `ScriptBinding_ClearListener(entity, 1)`.
+#[cfg(test)]
 const BINDING_CLEAR_LISTENER: u32 = 0x0028_2f90;
 /// `ScriptObj_ctor(obj, handle)`.
 #[cfg(test)]
@@ -297,7 +300,7 @@ pub fn script_engine_obj_table_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// `flags` is set.
 pub fn script_engine_obj_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(E_LISTENER), ENGINE_VTABLE);
-    gcall(c, REMOVE_ALL_SCRIPT_OBJS, [this, flags])?;
+    crate::bxscriptengine::call_remove_all_script_objs(c, this)?;
     let gp = c.g[GP][0] as u32;
     wr32(c, gp.wrapping_add(GP_DATABASE), 0);
     if flags & 1 != 0 {
@@ -416,7 +419,7 @@ pub fn script_engine_get_script_obj(c: &mut Cpu, this: u32, index: u32) -> u32 {
 pub fn script_engine_remove_binding(c: &mut Cpu, this: u32, entity: u32) -> R<u32> {
     let index = entity_index(c, entity);
     if get_record(c, this, index).relation == STATE_PROCESS {
-        gcall(c, BINDING_CLEAR_LISTENER, [entity, 1])?;
+        crate::bxscriptengine::call_binding_clear_listener(c, entity)?;
     }
     let held = get_record(c, this, index).entity;
     wr32(c, held.wrapping_add(ENTITY_INDEX), u32::MAX);
@@ -560,7 +563,7 @@ pub fn script_obj_cam_ctor(c: &mut Cpu, this: u32, view: u32) -> R<u32> {
 /// rotations reset, its use ends (slot 5) and the binding is cleared (player -1).
 pub fn script_obj_cam_set_binding(c: &mut Cpu, this: u32, anim: u32) -> R<()> {
     if anim != 0 {
-        let instance = gcall(c, GET_INSTANCE, [this, anim])?;
+        let instance = call_get_instance(c)?;
         let player = call_get_binding_process(c, instance, anim)?;
         let (bound, old) = read_script_obj_camera(c, this, |m| (m.camera_entity, m.player_id));
         if bound != 0 {

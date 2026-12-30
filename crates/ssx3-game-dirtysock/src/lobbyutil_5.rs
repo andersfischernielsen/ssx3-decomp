@@ -23,7 +23,6 @@
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags_2::poll;
@@ -38,9 +37,7 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const CRYPT_MD5_TRANSFORM: u32 = 0x003f_2220;
-const LOBBY_CIPHER_INIT: u32 = 0x003f_33b0;
 const SOCKET_LOOKUP_CREATE: u32 = 0x003f_39c8;
-const DIRTY_RPC_INIT_REQUEST: u32 = 0x003f_4c98;
 const DIRTY_RPC_CALL: u32 = 0x003f_4c68;
 const NET_RPC_ALLOC: u32 = 0x0025_6bb0;
 const NET_RPC_FREE: u32 = 0x0025_6bd8;
@@ -454,15 +451,12 @@ fn cipher_init(c: &mut Cpu, state: &mut impl State, key: u32, key_len: u64, roun
     let gp = c.g[GP][0] as u32;
     if rd32(c, gp.wrapping_add(LOBBY_CIPHER_INITIALIZED_GP)) == 0 {
         c.sw(gp.wrapping_add(LOBBY_CIPHER_INITIALIZED_GP), 1);
-        gcall(
+        call_lobby_cipher_init(
             c,
-            LOBBY_CIPHER_INIT,
-            [
-                LOBBY_CIPHER_STATIC_STATE,
-                LOBBY_CIPHER_STATIC_KEY,
-                0xffff_ffff,
-                LOBBY_CIPHER_STATIC_ROUNDS,
-            ],
+            LOBBY_CIPHER_STATIC_STATE,
+            LOBBY_CIPHER_STATIC_KEY,
+            0xffff_ffff,
+            LOBBY_CIPHER_STATIC_ROUNDS,
         )?;
     }
 
@@ -723,10 +717,11 @@ pub fn lobby_decrypt_string(
 /// `name.addr` with the object's address field as the reply output; return the status word.
 pub fn socket_lookup_done(c: &mut Cpu, lookup: u32) -> R<u64> {
     let remote = c.lw(lookup.wrapping_add(LOOKUP_REMOTE_HANDLE));
-    gcall(
+    crate::buddyapi_4::call_dirty_rpc_init_request(
         c,
-        DIRTY_RPC_INIT_REQUEST,
-        [LOOKUP_RPC_DONE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_DONE],
+        LOOKUP_RPC_DONE_DESC,
+        RPC_SERVICE_NAME,
+        RPC_LOOKUP_DONE,
     )?;
     dirty_rpc_call(
         c,
@@ -735,10 +730,11 @@ pub fn socket_lookup_done(c: &mut Cpu, lookup: u32) -> R<u64> {
     )?;
     let status = c.lw(lookup.wrapping_add(LOOKUP_STATUS));
     if (status as i64) > 0 {
-        gcall(
+        crate::buddyapi_4::call_dirty_rpc_init_request(
             c,
-            DIRTY_RPC_INIT_REQUEST,
-            [LOOKUP_RPC_DONE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_ADDRESS],
+            LOOKUP_RPC_DONE_DESC,
+            RPC_SERVICE_NAME,
+            RPC_LOOKUP_ADDRESS,
         )?;
         let reply = lookup.wrapping_add(LOOKUP_ADDRESS);
         dirty_rpc_call(
@@ -757,10 +753,11 @@ pub fn socket_lookup_done(c: &mut Cpu, lookup: u32) -> R<u64> {
 pub fn socket_lookup_free(c: &mut Cpu, lookup: u64) -> R<()> {
     let lookup_addr = lookup as u32;
     let remote = c.lw(lookup_addr.wrapping_add(LOOKUP_REMOTE_HANDLE));
-    gcall(
+    crate::buddyapi_4::call_dirty_rpc_init_request(
         c,
-        DIRTY_RPC_INIT_REQUEST,
-        [LOOKUP_RPC_FREE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_FREE],
+        LOOKUP_RPC_FREE_DESC,
+        RPC_SERVICE_NAME,
+        RPC_LOOKUP_FREE,
     )?;
     dirty_rpc_call(
         c,
@@ -802,10 +799,11 @@ pub fn socket_lookup_create(c: &mut Cpu, host: u64, service: u64) -> R<u64> {
         lookup_addr.wrapping_add(LOOKUP_FREE_CALLBACK),
         u64::from(LOOKUP_FREE_ADDR),
     );
-    gcall(
+    crate::buddyapi_4::call_dirty_rpc_init_request(
         c,
-        DIRTY_RPC_INIT_REQUEST,
-        [LOOKUP_RPC_CREATE_DESC, RPC_SERVICE_NAME, RPC_LOOKUP_CREATE],
+        LOOKUP_RPC_CREATE_DESC,
+        RPC_SERVICE_NAME,
+        RPC_LOOKUP_CREATE,
     )?;
     dirty_rpc_call(
         c,

@@ -20,16 +20,8 @@
 //! argument registers for callees that ignore them. Kernel services: none (no semaphore, thread,
 //! alarm or handler calls in these functions).
 
-const INI_GET_CHAR: u32 = 0x002a_78e0;
-const INI_SKIP_WHITESPACE: u32 = 0x002a_78f8;
-const SOUND_MANAGER_REF_CTOR: u32 = 0x002a_de88;
-const MEMSET: u32 = 0x0041_6210;
-const GET_CHANNEL_GAIN_PTR: u32 = 0x0028_7968;
-const GET_RIDER_LISTENER_INDEX: u32 = 0x0028_8a20;
-const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::soundsys_20::{mgr_word, opts_word, set_mgr_word};
@@ -150,7 +142,7 @@ fn div_rem_hi(n: i32, d: i32) -> i32 {
 /// the input cursor against `text` character by character; mismatch returns 1, otherwise the
 /// character of `text` at the stop position (0 at the end).
 pub fn ini_parser_expect_2(c: &mut Cpu, p: u32, text: u32) -> R<u32> {
-    gcall(c, INI_SKIP_WHITESPACE, [p, text])?;
+    crate::soundsys_20::call_ini_parser_skip_whitespace(c, p)?;
     let ptr = rd32(c, p.wrapping_add(INI_MPTR));
     let head = c.lb(ptr);
     let mut v1 = text;
@@ -163,7 +155,7 @@ pub fn ini_parser_expect_2(c: &mut Cpu, p: u32, text: u32) -> R<u32> {
     let mut s2: u32 = 0;
     let mut s0 = text;
     loop {
-        gcall(c, INI_GET_CHAR, [p, text])?;
+        crate::soundsys_7::call_ini_parser_get_char(c, p)?;
         let got = c.g[V0][0];
         let want = c.lb(s0);
         if got != want {
@@ -297,7 +289,7 @@ pub fn midi_banks_base_ctor(
             // -> the sound-manager reference.
             set_vbase(c, this, bank_mgr);
             set_vbase(c, this.wrapping_add(0x1f0), sound_ref);
-            gcall(c, SOUND_MANAGER_REF_CTOR, [sound_ref, heap, banks, heap])?;
+            crate::streamsys::call_sound_manager_ref_ctor(c, sound_ref, heap)?;
             let bank_mgr = vbase(c, this);
             crate::bankmanager_3::call_snd_bank_man_ctor(c, bank_mgr, 0, banks, heap)?;
         }
@@ -637,7 +629,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
         .wrapping_add(count.wrapping_shl(3))
         .wrapping_add(Q_SLOTS);
     // The slot is a play-option callback (a named field): lent to the memset.
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8, table38_entry]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
 
     let count = mgr_word(c, player, MON_PUSH_COUNT);
     let ptr = opts_word(c, queue, Q_TABLE60);
@@ -706,7 +698,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     wr32(c, push_sample.wrapping_add(count.wrapping_shl(2)), 0x5a);
 
     let holder = audio_vbase(c, snd, SsxAudio::MUSIC_SYS_VBASE);
-    gcall(c, GET_CHANNEL_GAIN_PTR, [snd, 5, 0, push_sample])?;
+    crate::audio_update::call_get_channel_gain_ptr(c, snd, 5, 0)?;
     let gain = c.g[V0][0] as u32;
 
     let player_gain = vbase(c, holder);
@@ -726,11 +718,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     );
 
     let holder3 = audio_vbase(c, snd, SsxAudio::MUSIC_SYS_VBASE);
-    gcall(
-        c,
-        GET_RIDER_LISTENER_INDEX,
-        [snd, rider_a, holder2, player_gain],
-    )?;
+    crate::ssxaudio_3::call_ssx_audio_system_get_rider_listener_index(c, snd, rider_a)?;
     let listener = c.g[V0][0] as u32;
 
     let player_list = vbase(c, holder3);
@@ -738,11 +726,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     let listeners = mgr_word(c, player_list, MON_LISTENERS);
     wr32(c, listeners.wrapping_add(count.wrapping_shl(2)), listener);
 
-    gcall(
-        c,
-        AUDIO_PLAY_PUSHED_SOUND,
-        [snd, player_list, listeners, player_gain],
-    )?;
+    crate::soundsys_15::call_audio_play_pushed_sound(c, snd)?;
     let pushed = c.g[V0][0] as u32;
 
     let holder4 = audio_vbase(c, snd, SsxAudio::MUSIC_SYS_VBASE);

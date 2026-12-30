@@ -23,11 +23,8 @@
 //! (with the original load points so table aliases behave the same). Kernel services: none (all
 //! calls are guest calls).
 
-const SSX_AUDIO_IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const BANK_MONITOR_STOP_HANDLE: u32 = 0x002a_d5f0;
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{
@@ -220,7 +217,7 @@ fn push_voice_entry(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
 /// pushes sound 0x66 (kind 9) onto the push queue with its channel-9 gain and plays it
 /// (`Audio_PlayPushedSound`), keeping the returned handle at `self+0x5fdc`.
 pub fn ssx_audio_system_start_trick_meter_sound(c: &mut Cpu, self_: u32, rider: u32) -> R<()> {
-    let _ = gcall(c, SSX_AUDIO_IS_REPLAY_PLAYING, [self_])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
@@ -238,8 +235,7 @@ pub fn ssx_audio_system_start_trick_meter_sound(c: &mut Cpu, self_: u32, rider: 
         let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
         let root = vbase(c, holder);
         let queue = root.wrapping_add(MGR_SUB);
-        c.f[12] = 0;
-        let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [queue, previous, 1])?;
+        let _ = crate::bank_lookup::call_bank_monitor_stop_handle(c, queue, previous, 1, 0)?;
     }
 
     push_voice_entry(c, self_, 0x66)?;
@@ -270,7 +266,7 @@ pub fn ssx_audio_system_on_trick_landed(
     run_ubers: u32,
     ubers: u64,
 ) -> R<()> {
-    let _ = gcall(c, SSX_AUDIO_IS_REPLAY_PLAYING, [self_])?;
+    let _ = crate::audio_update::call_is_replay_playing(c)?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }

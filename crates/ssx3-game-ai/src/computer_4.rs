@@ -26,12 +26,6 @@
 //! them (`Path_GetLength`, `Path_GetPointAtDistance`, `Rider_SelectRacePath`,
 //! `Rider_SelectAIPath`, `Rider_OnSplitMarker`, `AirPredictor_Reset`, `Math_Atan`, `RandU`).
 
-/// `Rider_HandleRacePathEvent(rider, entry, found, 1)` (0x10e5d8).
-const HANDLE_RACE_PATH_EVENT: u32 = 0x0010_e5d8;
-/// `Rider_SaveAIPathLookAhead(rider)` (0x1125a8).
-const SAVE_AI_LOOK_AHEAD: u32 = 0x0011_25a8;
-/// `Rider_ReturnZero_25b8(rider)` (0x1125b8).
-const RETURN_ZERO: u32 = 0x0011_25b8;
 use crate::abi::{arg, arg64, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::guest::Addr;
@@ -59,16 +53,12 @@ const NO_ARGS: [u32; 0] = [];
 const PATH_GET_CLOSEST_FROM: u32 = 0x0026_a638;
 /// `Path_GetClosestPoint(path, pos, out, search, hint)` (0x26a428): `f0` out.
 const PATH_GET_CLOSEST: u32 = 0x0026_a428;
-/// `Path_GetPointAtDistance(out, path, clamped, distance in f12)` (0x26ab20).
-const PATH_GET_POINT_AT_DISTANCE: u32 = 0x0026_ab20;
 /// `Math_Atan(x in f12)` (0x31c228): `f0` out.
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `int AI_GetFrameCounter()` (0x1298c8).
 const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 /// `u32 Rand_NextGame()` (0x317810).
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
-/// `__builtin_delete(ptr)` (0x317e50).
-const DELETE: u32 = 0x0031_7e50;
 
 // --- Guest data. ---------------------------------------------------------------------------------
 
@@ -288,7 +278,7 @@ pub fn rider_dtor_free(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     let free = flags & 1;
     if free != 0 {
         // The old body leaves `a1 = flags & 1` set for the call.
-        gcall(c, DELETE, [this, free])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -475,11 +465,11 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
                     }
                 }
             }
-            let found = (j < s3) as u32;
-            gcall(
+            let _found = (j < s3) as u32;
+            crate::computer_3::call_rider_handle_race_path_event(
                 c,
-                HANDLE_RACE_PATH_EVENT,
-                [rider, entries.wrapping_add(off), found, 1],
+                rider,
+                entries.wrapping_add(off),
             )?;
             i += 1;
             let n = read_rider(c, rider, |x| x.num_path_events_cur);
@@ -496,7 +486,7 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
         loop {
             let key = rd32(c, shared);
             if key != 0 {
-                gcall(c, HANDLE_RACE_PATH_EVENT, [rider, shared, 1, 0])?;
+                crate::computer_3::call_rider_handle_race_path_event(c, rider, shared)?;
             }
             left = left.wrapping_sub(1);
             shared = shared.wrapping_add(0x10);
@@ -531,7 +521,7 @@ fn ai_path_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let at = |off: u32| rider.wrapping_add(off);
 
     with_rider(c, rider, |x| x.prev_path_param = x.path_param);
-    let zero = gcall(c, RETURN_ZERO, [rider])?;
+    let zero = call_rider_return_zero_25b8(c)?;
     let search = zero ^ 1;
 
     let (path, cursor) = read_rider(c, rider, |x| (x.ai_path, x.ai_path_hint));
@@ -568,11 +558,16 @@ fn ai_path_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     call_rider_get_ai_path_look_ahead_dist(c, rider, search)?;
     let look_ahead = FpuF32(c.f[0]);
     let (progress, path) = read_rider(c, rider, |x| (x.path_param, x.ai_path));
-    c.f[12] = (FpuF32::from_f32(progress) + look_ahead).0;
-    gcall(c, PATH_GET_POINT_AT_DISTANCE, [buf, path, 0])?;
+    ssx3_game_bx::bxstringctor_3::call_path_get_point_at_distance(
+        c,
+        buf,
+        path,
+        0,
+        (FpuF32::from_f32(progress) + look_ahead).0,
+    )?;
     let point = Addr(buf).read_vec4(c).to_f32s();
     with_rider(c, rider, |x| x.intersect_pos = point);
-    gcall(c, SAVE_AI_LOOK_AHEAD, [rider, search])?;
+    call_rider_save_ai_path_look_ahead(c, rider)?;
 
     let remaining = dist_prev(c, rider);
     if FpuF32::ZERO.lt(remaining) {
@@ -770,14 +765,13 @@ fn find_jump_marker(
         let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let now = FpuF32::from_f32(read_rider(c, rider, |x| x.path_param));
         outs.set_below(c, start.le(now) as u32);
-        gcall(c, PATH_GET_POINT_AT_DISTANCE, [point, track, 0])?;
+        ssx3_game_bx::bxstringctor_3::call_path_get_point_at_distance(c, point, track, 0, c.f[12])?;
         let from = read_quad(c, point);
         with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| {
             f.start_jump_pos = from
         });
         let end = rdf(c, record.wrapping_add(0xc));
-        c.f[12] = end.0;
-        gcall(c, PATH_GET_POINT_AT_DISTANCE, [point, track, 0])?;
+        ssx3_game_bx::bxstringctor_3::call_path_get_point_at_distance(c, point, track, 0, end.0)?;
         let to = read_quad(c, point);
         with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.end_jump_pos = to);
         return Ok(1);

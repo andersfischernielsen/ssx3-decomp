@@ -32,8 +32,6 @@
 //! the FPU scratch registers and the condition bit.
 //! Kernel services: none.
 
-/// `int RiderMetrix_GetScoreTier(m, points)`.
-const GET_SCORE_TIER: u32 = 0x0011_9310;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
@@ -161,8 +159,6 @@ const AUDIO_METER_FULL: u32 = 0x0029_97b8;
 /// `BELibrary_GetInstance()`, `BELibrary_GetInterface(be, kind)`, `BEEconInt_GetRiderMoney(itf,
 /// rider_money)`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_GET_MONEY: u32 = 0x0015_0960;
 
 /// The banner texts (the `.rodata` strings at 0x457820, 0x457830, ...).
 const TEXT_KIND_1: u32 = 0x0045_7820;
@@ -652,7 +648,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     // The pending trick's points and the score tier.
     let pts = crate::ridermetrix::call_get_rounded_trick_points(c, m)?;
     if (pts as i32) > 0 {
-        let tier = gcall(c, GET_SCORE_TIER, [m, pts])?;
+        let tier = crate::rider_accessors::call_get_score_tier(c, pts)?;
         set_f12(c, NEG_ONE);
         gcall(c, SHOW_HUD_NUMBER, [m, 1, pts, tier])?;
         let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
@@ -877,11 +873,11 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
 
     // Slot 25: the rider's money (the BE interface's answer for the board's value); slot 4: the
     // fraction stays.
-    let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
-    let itf = gcall(c, BE_GET_INTERFACE, [be, 0xb])?;
+    let _be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    let _itf = ssx3_game_be::library::call_be_library_get_interface(c, 0xb)?;
     let rider = rider_of(c, m);
     let value = gvcall(c, rider.wrapping_add(R_BOARD), 0, 7, &[])?;
-    let money = gcall(c, BE_GET_MONEY, [itf, value])?;
+    let money = ssx3_game_be::beintecon::call_be_econ_int_get_rider_money(c, value)?;
     let slots = bank(c, m);
     set_f12(c, FpuF32::ZERO);
     show_delayed(c, slot_ptr(slots, 25), 0x19, money, 0, FpuF32::ZERO)?;

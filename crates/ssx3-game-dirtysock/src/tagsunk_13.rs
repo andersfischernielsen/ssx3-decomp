@@ -23,7 +23,6 @@
 //! fixtures never make an event due), and stale argument lanes of callees that ignore them.
 //! Kernel services: none (all callees are guest functions).
 
-const C_BX_STRING_CTOR_CSTR: u32 = 0x0031_82d8;
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
@@ -35,7 +34,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const LOBBY_MAN_INIT_STRING_FIELDS: u32 = 0x0026_8890;
 const LOBBY_MAN_RESET_ACCOUNT_INFO: u32 = 0x0026_0f10;
 const LOBBY_MAN_DISCONNECT: u32 = 0x0025_b800;
 const STD_LIST_CLEAR: u32 = 0x001d_b718;
@@ -189,10 +187,10 @@ pub fn lobby_man_ctor(c: &mut Cpu, self_: u64) -> R<u64> {
     ] {
         c.sw(s.wrapping_add(off), empty);
     }
-    gcall(
+    ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(
         c,
-        C_BX_STRING_CTOR_CSTR,
-        [s.wrapping_add(SERVER_NAME), LOBBY_SERVER_HOST],
+        s.wrapping_add(SERVER_NAME),
+        LOBBY_SERVER_HOST,
     )?;
     let alloc = call_full(
         c,
@@ -208,11 +206,7 @@ pub fn lobby_man_ctor(c: &mut Cpu, self_: u64) -> R<u64> {
     for off in [CONFIG, RANK_SLOT, UNK_0FC, SLOT_TAG] {
         c.sw(s.wrapping_add(off), 0);
     }
-    gcall(
-        c,
-        LOBBY_MAN_INIT_STRING_FIELDS,
-        [s.wrapping_add(NEW_ACCOUNT)],
-    )?;
+    crate::tagsunk_24::call_lobby_man_init_string_fields(c, s.wrapping_add(NEW_ACCOUNT))?;
     crate::tagsunk_24::call_lobby_man_init_string_fields(c, s.wrapping_add(ACCOUNT))?;
     for i in 0..RANK_SNAPSHOT_COUNT {
         c.sw(s.wrapping_add(RANK_SNAPSHOT_LAST).wrapping_sub(4 * i), 0);

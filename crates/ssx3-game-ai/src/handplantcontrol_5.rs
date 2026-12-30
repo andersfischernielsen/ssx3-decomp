@@ -41,9 +41,6 @@
 //! register/accumulator, FCC and HI/LO leftovers, the VU spill scratch, and stale argument
 //! registers the callees do not read. Kernel services: none.
 
-/// `RiderGroundState_ComputeFrictionAccel(gs, surface, normal_gap, speed_up, dt)` (`f12`-`f14`):
-/// the normal force.
-const NORMAL_FORCE: u32 = 0x0013_c878;
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -67,15 +64,6 @@ type V4 = [VuF32; 4];
 
 /// `RiderGroundState_ComputeBoostAccel(gs, surface)`: the lateral force.
 const LATERAL_FORCE: u32 = 0x0013_c948;
-/// `RiderGroundState_ComputeDrag(gs, surface, side_speed, normal_force / gravity)`: the side
-/// force.
-const SIDE_FORCE: u32 = 0x0013_ccf0;
-/// `RiderGroundState_ComputeCarveAccel(gs, surface, fwd_speed, side_speed, lean)`: the drag.
-const DRAG_FORCE: u32 = 0x0013_d028;
-/// `BELibrary_GetInterface(instance, 3)`.
-const BE_INTERFACE: u32 = 0x0014_dd58;
-/// `BECharInt_GetAttrib3Factor_2(interface, character, context)`: the factor in `f0`.
-const ATTRIB3_FACTOR: u32 = 0x0014_8e68;
 /// `Math_SinCos(&sin, &cos)` (the angle in `f12`).
 const SIN_COS: u32 = 0x0031_be50;
 /// `Math_Asin(x)` (the argument in `f12`, the result in `f0`).
@@ -84,8 +72,6 @@ const MATH_ASIN: u32 = 0x0031_c128;
 const MATH_ATAN: u32 = 0x0031_c228;
 /// `Math_Cos(x)`.
 const MATH_COS: u32 = 0x0031_c040;
-/// `Rider_BuildWorldMatrix(rider)`.
-const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -461,19 +447,29 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
     c.f[13] = v_up.0;
     let lean = -lean_channel;
 
-    c.lend_at(&[gs], |c| gcall(c, NORMAL_FORCE, [gs, surf]))?;
+    c.lend_at(&[gs], |c| {
+        crate::handplantcontrol_4::call_rider_ground_state_compute_friction_accel(
+            c, gs, surf, c.f[12], c.f[13],
+        )
+    })?;
     let mut n = FpuF32(c.f[0]);
     c.lend_at(&[gs], |c| gcall(c, LATERAL_FORCE, [gs, surf]))?;
     let lateral = FpuF32(c.f[0]);
     let gravity = FpuF32::from_f32(row.gravity);
     c.f[12] = v_side.0;
     c.f[13] = n.div(gravity).0;
-    c.lend_at(&[gs], |c| gcall(c, SIDE_FORCE, [gs, surf]))?;
+    c.lend_at(&[gs], |c| {
+        crate::handplantcontrol_6::call_rider_ground_state_compute_drag(c, gs, surf, c.f[12])
+    })?;
     let side = FpuF32(c.f[0]);
     c.f[12] = v_fwd.0;
     c.f[13] = v_side.0;
     c.f[14] = lean.0;
-    c.lend_at(&[gs], |c| gcall(c, DRAG_FORCE, [gs, surf]))?;
+    c.lend_at(&[gs], |c| {
+        crate::handplantcontrol_4::call_rider_ground_state_compute_carve_accel(
+            c, gs, surf, c.f[12], c.f[13], c.f[14],
+        )
+    })?;
     let drag = FpuF32(c.f[0]);
     if FpuF32::from_f32(read_rider(c, rider, |x| x.ground_normal[2])).lt(zero) && n.lt(zero) {
         n = zero;
@@ -488,11 +484,11 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
     let p = rd32(c, GP_BASE - CURVE_LEAN_B);
     let curve_b = curve(c, p, x);
 
-    let instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-    let interface = gcall(c, BE_INTERFACE, [instance, 3])?;
+    let _instance = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let character = read_rider(c, rider, |x| x.ai_index as u32);
     let context = read_rider(c, rider, |x| x.stats_index as u32);
-    gcall(c, ATTRIB3_FACTOR, [interface, character, context])?;
+    ssx3_game_be::rider_attributes::call_attrib3_factor_148e68(c, character, context)?;
     let factor = FpuF32(c.f[0]);
     let span = curve_b - curve_a;
     let blended = curve_a + (factor * span + span);
@@ -933,7 +929,7 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
         if read_rider(c, rider, |x| x.allow_natural_air as u32) != 0 || lost {
             with_ground_motion(c, gs, |m| m.force_natural_air = 1);
         }
-        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+        crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
         return Ok(());
     }
 
@@ -1011,7 +1007,7 @@ pub fn rider_ground_state_update(c: &mut Cpu, gs: u32) -> R<()> {
         x.chatter_mag = (amplitude * (cosine * fc(7.5))).to_f32()
     });
 
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 

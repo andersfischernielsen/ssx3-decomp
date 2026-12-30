@@ -51,8 +51,6 @@ const NO_ARGS: [u32; 0] = [];
 /// `strcasecmp` (the lookups compare natively now; the tests drop the old bodies' calls).
 #[cfg(test)]
 const STRCASECMP: u32 = 0x0041_aa88;
-/// `InputParser_FindIdentifier`.
-const FIND_IDENTIFIER: u32 = 0x0032_1a40;
 /// `InputParser_Error(parser, fmt, ...)`.
 const PARSER_ERROR: u32 = 0x0032_1500;
 /// `InputParser_EmitNode`: compiles an identifier's operand, returns the number of words.
@@ -73,7 +71,6 @@ const MATH_SIN: u32 = 0x0031_bf60;
 const MATH_COS: u32 = 0x0031_c040;
 const LOGF: u32 = 0x0040_da10;
 const EXPF: u32 = 0x0040_d758;
-const PREPROC_EMPTY_STUB: u32 = 0x0032_6a20;
 const SPRINTF: u32 = 0x0041_7828;
 
 // --- Guest data. ----------------------------------------------------------------------------------
@@ -324,7 +321,7 @@ pub fn compile_identifier(
     room: u32,
     ctx: u32,
 ) -> R<u32> {
-    let entry = gcall(c, FIND_IDENTIFIER, [parser, name, out, room])?;
+    let entry = call_find_identifier(c, parser, name)?;
     if entry == 0 {
         gcall(c, PARSER_ERROR, [parser, ERR_UNKNOWN_IDENTIFIER, name])?;
         return Ok(u32::MAX);
@@ -723,7 +720,7 @@ pub fn preproc_next_char(c: &mut Cpu, p: u32, cur: u32) -> u32 {
 /// `void InputPreproc_SkipLineComment(InputPreproc* p, Cursor* cur, void* a, void* b)`
 /// (0x3265c0): skip characters up to the newline; there count the line, write the newline and
 /// step past it. At the end of the input the stub is called with the message (and `a`, `b`).
-pub fn preproc_skip_line_comment(c: &mut Cpu, p: u32, cur: u32, a: u32, b: u32) -> R<()> {
+pub fn preproc_skip_line_comment(c: &mut Cpu, p: u32, cur: u32, _a: u32, _b: u32) -> R<()> {
     let mut ch = rd32(c, p + PP_CHAR);
     loop {
         if ch == NEWLINE {
@@ -736,7 +733,7 @@ pub fn preproc_skip_line_comment(c: &mut Cpu, p: u32, cur: u32, a: u32, b: u32) 
         }
         if (ch as i32) < 0 {
             c.g[T0][0] = sx(EOF_MESSAGE);
-            gcall(c, PREPROC_EMPTY_STUB, [p, cur, a, b])?;
+            call_empty_stub(c)?;
             return Ok(());
         }
         call_preproc_next_char(c, p, cur)?;
@@ -1006,16 +1003,12 @@ const SCE_PAD_INFO_PRESS_MODE: u32 = 0x0040_0490;
 const SCE_PAD_ENTER_PRESS_MODE: u32 = 0x0040_04f0;
 #[cfg(test)]
 const PARSER_FREE_NODE: u32 = 0x0032_1638;
-const PARSER_LOOKUP_MODIFIER: u32 = 0x0032_17d0;
-const PARSER_LOOKUP_BUILTIN_NAME: u32 = 0x0032_1880;
 const PARSER_PARSE_MULTIPLICATIVE: u32 = 0x0032_3a68;
 const PARSER_PARSE_UNARY: u32 = 0x0032_3bd8;
 const PARSER_PARSE_FUNCTION2: u32 = 0x0032_4138;
 const PARSER_PARSE_FUNCTION1: u32 = 0x0032_4398;
 const PARSER_EMIT_BINARY_OP: u32 = 0x0032_4ec8;
 const PARSER_EMIT_UNARY_OP: u32 = 0x0032_50d8;
-const PARSER_PAD_CHANNEL_OPERAND: u32 = 0x0032_1ad8;
-const PARSER_BUILTIN_OPERAND: u32 = 0x0032_1ad0;
 
 // The pad (`PS2Pad`).
 const PD_VTABLE_PAD: u32 = 0x0048_e488;
@@ -2248,7 +2241,7 @@ pub fn input_parser_parse_statement(c: &mut Cpu, p: u32) -> R<()> {
         gcall(c, PARSER_ERROR, [p, MSG_STMT_BUTTON_NAME, name])?;
         return skip(c);
     }
-    if (gcall(c, PARSER_LOOKUP_BUILTIN_NAME, [p, name])? as i32) >= 0 {
+    if (call_lookup_builtin_name(c, name)? as i32) >= 0 {
         gcall(c, PARSER_ERROR, [p, MSG_STMT_CONFIG_NAME, name])?;
         return skip(c);
     }
@@ -2473,7 +2466,7 @@ fn unary_modifier(c: &mut Cpu, p: u32, text: u32, bad_msg: u32) -> R<Result<u32,
         gcall(c, PARSER_ERROR, [p, MSG_UNARY_EXPECTED_MODIFIER])?;
         return Ok(Err(()));
     }
-    let modifier = gcall(c, PARSER_LOOKUP_MODIFIER, [p, text])?;
+    let modifier = call_lookup_modifier(c, text)?;
     if modifier == MOD_BAD {
         gcall(c, PARSER_ERROR, [p, bad_msg, text])?;
         return Ok(Err(()));
@@ -2529,7 +2522,7 @@ fn unary_name(c: &mut Cpu, p: u32) -> R<u32> {
         });
         return Ok(new);
     }
-    let config = gcall(c, PARSER_LOOKUP_BUILTIN_NAME, [p, text])?;
+    let config = call_lookup_builtin_name(c, text)?;
     if (config as i32) >= 0 {
         call_next_token(c, p)?;
         let new = crate::inputmap::call_alloc_node(c, p)?;
@@ -2740,12 +2733,12 @@ pub fn input_parser_emit_node(
             }
             2 => {
                 let m = if n.b == MOD_NONE { modifier } else { n.b };
-                let operand = gcall(c, PARSER_PAD_CHANNEL_OPERAND, [p, n.a, m])?;
+                let operand = call_pad_channel_operand(c, n.a, m)?;
                 return emit_move(c, p, dst, code, cap, operand);
             }
             3 => {
                 if rd32(c, dst) == u32::MAX {
-                    let operand = gcall(c, PARSER_BUILTIN_OPERAND, [p, n.a])?;
+                    let operand = call_builtin_operand(c, n.a)?;
                     wr32(c, dst, operand);
                     return Ok(0);
                 }
@@ -2758,7 +2751,7 @@ pub fn input_parser_emit_node(
                 let dst_field = (rd32(c, dst) & 0x3f) << 6;
                 set_op_word(c, code, word | dst_field);
                 let index = node(c, at).a;
-                let operand = gcall(c, PARSER_BUILTIN_OPERAND, [p, index])?;
+                let operand = call_builtin_operand(c, index)?;
                 let word = op_word(c, code);
                 let src_field = (operand & 0x3ff) << 12;
                 set_op_word(c, code, ((word & 0xffc0_0fff) | src_field) & 0x003f_ffff);
@@ -3708,9 +3701,9 @@ pub fn input_preproc_process_file(c: &mut Cpu, p: u32, path: u32, name: u32) -> 
 }
 
 /// Report a preprocessor error through the (empty) stub: `stub(p, cur, path, name, msg)`.
-fn directive_error(c: &mut Cpu, p: u32, cur: u32, path: u32, name: u32, msg: u32) -> R<()> {
+fn directive_error(c: &mut Cpu, _p: u32, _cur: u32, _path: u32, _name: u32, msg: u32) -> R<()> {
     c.g[T0][0] = sx(msg);
-    gcall(c, PREPROC_EMPTY_STUB, [p, cur, path, name])?;
+    call_empty_stub(c)?;
     Ok(())
 }
 
@@ -3798,7 +3791,13 @@ pub fn input_preproc_directive(c: &mut Cpu, p: u32, cur: u32, path: u32, fname: 
 /// in `cur`'s line, and a comment with a newline writes nothing for its end); the closing `*/`
 /// ends it, writing one space when no newline was seen. The end of the input first is reported
 /// through the stub.
-pub fn input_preproc_skip_block_comment(c: &mut Cpu, p: u32, cur: u32, a2: u32, a3: u32) -> R<()> {
+pub fn input_preproc_skip_block_comment(
+    c: &mut Cpu,
+    p: u32,
+    cur: u32,
+    _a2: u32,
+    _a3: u32,
+) -> R<()> {
     let mut single = true;
     let mut ch = rd32(c, p + PP_CHAR);
     loop {
@@ -3821,7 +3820,7 @@ pub fn input_preproc_skip_block_comment(c: &mut Cpu, p: u32, cur: u32, a2: u32, 
             return Ok(());
         } else if (ch as i32) < 0 {
             c.g[T0][0] = sx(EOF_MESSAGE);
-            gcall(c, PREPROC_EMPTY_STUB, [p, cur, a2, a3])?;
+            call_empty_stub(c)?;
             return Ok(());
         }
         call_preproc_next_char(c, p, cur)?;

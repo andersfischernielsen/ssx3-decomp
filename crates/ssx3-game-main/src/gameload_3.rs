@@ -20,10 +20,7 @@
 //! body's callee-saved float temporaries (`f20`/`f21`), stale argument registers for callees that
 //! ignore them, and the FPU leftovers of the calls. Kernel services: none.
 
-/// `Math_Cos(angle)` (0x31c040), called through the function table with the angle in `f12`.
-const MATH_COS: u32 = 0x0031_c040;
 use crate::abi::set_ret;
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -224,8 +221,7 @@ pub fn load_indicator_render(c: &mut Cpu, this: u32) -> R<u32> {
     // sin(phase * 2*pi), then the pulsing sprite width (sin + 1) * 9.
     let phase = FpuF32(rd32(c, this.wrapping_add(LOAD_INDICATOR_PHASE)));
     let two_pi = FpuF32(rd32(c, gp.wrapping_sub(GP_TWO_PI)));
-    c.f[12] = (phase * two_pi).0;
-    gcall(c, MATH_COS, [])?;
+    ssx3_game_util::math_sincos::call_cos(c, (phase * two_pi).0)?;
     let pulse = FpuF32(c.f[0]);
     let plus_one = pulse + FpuF32::ONE;
     let size_x = plus_one * FpuF32(F_9);

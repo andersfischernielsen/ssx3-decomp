@@ -42,7 +42,6 @@
 //! stale argument registers the callees do not read (`GetSubState`'s `a1`, ...). Kernel
 //! services: none.
 
-const RIDER_BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
@@ -70,8 +69,6 @@ const RIDER_HANDLE_IMPACT: u32 = 0x0010_5d98;
 const SINCOS: u32 = 0x0031_be50;
 /// `Math_Atan(x)` (`x` in `f12`, the result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
-/// `cRider::cRider(this, inChrg)`.
-const RIDER_CTOR: u32 = 0x0011_b698;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -382,7 +379,7 @@ fn air_hit(c: &mut Cpu, rider: u32, normal_out: u32, buf: u32) -> R<u32> {
     let impulse = vscale(normal, vu(total));
     let vel = rider_v(c, rider, |x| x.velocity);
     with_rider(c, rider, |x| x.velocity = floats(vadd(vel, impulse)));
-    gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
     // Rider_HandleImpact(rider, { pos, dir, normal, into }, material); *normal_out = normal
     let pos = rdq(c, buf + F_HIT);
@@ -454,7 +451,7 @@ fn rs_hit(c: &mut Cpu, this: u32, rider: u32, buf: u32) -> R<()> {
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let out = vscale(vscale(normal, vu(push_out)), vu(depth));
     translate(c, rider, out)?;
-    gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
 
     // Back to the rail: how far did the push move the rider?
     let pos = rider_v(c, rider, |x| x.position);
@@ -652,7 +649,7 @@ pub fn rider_ground_state_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32>
     if in_charge != 0 {
         let rider = this.wrapping_add(GS_RIDER_AT);
         set_vbase(c, this + GS_RIDER_LINK, rider);
-        gcall(c, RIDER_CTOR, [rider, in_charge])?;
+        crate::rider_24::call_rider_ctor(c, rider)?;
     }
     let rider = vbase(c, this + GS_RIDER_LINK);
     wr32(c, rider.wrapping_add(R_SCRIPT_VT), SCRIPT_VT);

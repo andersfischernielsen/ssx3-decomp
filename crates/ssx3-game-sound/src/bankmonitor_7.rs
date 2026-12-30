@@ -26,13 +26,9 @@
 //! saved registers (apart from the two vtable-copy scratch frames), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
-const SOUND_MANAGER_CTOR: u32 = 0x002a_de88;
-const SND_PLAY_PARAMS_CTOR: u32 = 0x002a_9350;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 use crate::abi::{arg, arg64, divu, ret, set_ret};
 use crate::bankmonitor_17::{BeatPos, beat_pos, repeat_count};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest_call::{call_words, put_bytes};
 use ssx3_ee_rt::Cpu;
@@ -127,9 +123,9 @@ pub fn bank_monitor_base_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) ->
         if inchrg != 0 {
             let sound_sys = this.wrapping_add(BASE_VBASE);
             set_vbase(c, this, sound_sys);
-            gcall(c, SOUND_MANAGER_CTOR, [sound_sys, heap, heap])?;
+            crate::streamsys::call_sound_manager_ref_ctor(c, sound_sys, heap)?;
         }
-        gcall(c, SND_PLAY_PARAMS_CTOR, [this, 0, heap])?;
+        crate::ps2soundman::call_snd_play_params_ctor(c, this, 0, heap)?;
         let obj = vbase(c, this);
         wr32(c, obj.wrapping_add(4), VT_MONITOR_SOUND_SYS);
         if inchrg == 0 {
@@ -167,7 +163,7 @@ pub fn bank_monitor_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u3
         if inchrg != 0 {
             let sound_sys = this.wrapping_add(BANK_VBASE);
             set_vbase(c, this, sound_sys);
-            gcall(c, SOUND_MANAGER_CTOR, [sound_sys, heap, heap])?;
+            crate::streamsys::call_sound_manager_ref_ctor(c, sound_sys, heap)?;
         }
         call_bank_monitor_base_ctor(c, this, 0, heap)?;
         let obj = vbase(c, this);
@@ -181,10 +177,12 @@ pub fn bank_monitor_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u3
             a.bank_monitor_doppler_enable = 1;
         });
         wr32(c, this.wrapping_add(BASE_VTABLE), VT_MONITOR_BASE);
-        let alloc = gcall(
+        let alloc = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [OPERATOR_NEW_SIZE, STR_BANK_MONITOR_INSTANCE],
+            OPERATOR_NEW_SIZE,
+            STR_BANK_MONITOR_INSTANCE,
+            0,
+            0,
         )?;
         wr32(c, alloc, BANK_INSTANCE_COUNT_HEADER);
         let base = alloc.wrapping_add(0x10);

@@ -41,26 +41,47 @@
 //! `DataInstanceMan_AddBigEntries`, which are lent guest memory, `scratch::lend`), and the scratch
 //! values the old bodies left in registers (`v0` of the void functions, `v1`, `s*`).
 
+#[cfg(test)]
 const QUEUE_IS_FULL: u32 = 0x0028_3c58;
+#[cfg(test)]
 const QUEUE_PUSH: u32 = 0x0028_3c80;
+#[cfg(test)]
 const QUEUE_IS_EMPTY: u32 = 0x0028_3da0;
+#[cfg(test)]
 const QUEUE_POP: u32 = 0x0028_3dc0;
-const PROCESS_SCRIPT_ID: u32 = 0x0028_27f8;
+#[cfg(test)]
 const QUEUE_COUNT: u32 = 0x0028_3d28;
-const ENGINE_KILL_PROCESS: u32 = 0x0028_2540;
+#[cfg(test)]
 const QUEUE_AT: u32 = 0x0028_3d70;
-const ENGINE_GET_PROCESS_IN_SEQ: u32 = 0x0028_2bf0;
-const ENGINE_GET_PROCESS_STATE: u32 = 0x0028_2798;
-const ENGINE_RESUME_PROCESS: u32 = 0x0028_2720;
+#[cfg(test)]
+const PROCESS_SCRIPT_ID: u32 = 0x0028_27f8;
+#[cfg(test)]
 const MOVIE_SET_PAUSED: u32 = 0x0028_3b78;
-const CUTSCENE_SET_PAUSED: u32 = 0x002e_a8b8;
-const TRANSITION_SET_PAUSED: u32 = 0x002e_4638;
-const TRANSITION_START_OUT: u32 = 0x002e_44f0;
+#[cfg(test)]
+const ENGINE_KILL_PROCESS: u32 = 0x0028_2540;
+#[cfg(test)]
+const ENGINE_GET_PROCESS_IN_SEQ: u32 = 0x0028_2bf0;
+#[cfg(test)]
+const ENGINE_GET_PROCESS_STATE: u32 = 0x0028_2798;
+#[cfg(test)]
+const ENGINE_RESUME_PROCESS: u32 = 0x0028_2720;
+#[cfg(test)]
 const ENGINE_PAUSE_PROCESS: u32 = 0x0028_26d8;
+#[cfg(test)]
 const ENGINE_IS_PROCESS_FINISHED: u32 = 0x0028_2838;
+#[cfg(test)]
 const MOVIE_START: u32 = 0x0028_39a8;
+#[cfg(test)]
 const MOVIE_GET_ID: u32 = 0x0028_3bb8;
+#[cfg(test)]
 const LIST_START_TRANSITION: u32 = 0x0027_7980;
+#[cfg(test)]
+const CUTSCENE_SET_PAUSED: u32 = 0x002e_a8b8;
+#[cfg(test)]
+const TRANSITION_SET_PAUSED: u32 = 0x002e_4638;
+#[cfg(test)]
+const TRANSITION_START_OUT: u32 = 0x002e_44f0;
+#[cfg(test)]
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 #[cfg(test)]
@@ -93,6 +114,7 @@ type R<T> = Result<T, Unwound>;
 
 #[cfg(test)]
 const LIST_TRY_ADVANCE: u32 = 0x0027_7800;
+#[cfg(test)]
 const LIST_NEXT_ENTRY: u32 = 0x0027_7838;
 #[cfg(test)]
 const LIST_SET_PAUSED: u32 = 0x0027_7c08;
@@ -100,26 +122,42 @@ const LIST_SET_PAUSED: u32 = 0x0027_7c08;
 const LIST_START: u32 = 0x0027_6388;
 #[cfg(test)]
 const LIST_PREPARE_ENTRY: u32 = 0x0027_7450;
+#[cfg(test)]
 const LIST_CHECK_NEXT_READY: u32 = 0x0027_76e0;
+#[cfg(test)]
 const LIST_POLL_LOADING: u32 = 0x0027_7778;
+#[cfg(test)]
 const LIST_IS_MOVIE_ENTRY: u32 = 0x0027_7dd8;
+#[cfg(test)]
 const LIST_IS_PLAYING_SCRIPT: u32 = 0x0027_71c8;
 #[cfg(test)]
 const LIST_STOP: u32 = 0x0027_6868;
+#[cfg(test)]
 const SCRIPT_DATA_GET_INFO: u32 = 0x0027_c070;
+#[cfg(test)]
 const IN_SEQ_REMAINING_STEPS: u32 = 0x0027_4d08;
 #[cfg(test)]
 const INSTANCE_REMOVE_DATA: u32 = 0x0027_5a20;
+#[cfg(test)]
 const INSTANCE_FREE_INFO: u32 = 0x0027_5cd0;
+#[cfg(test)]
 const INSTANCE_ALLOC_INFO: u32 = 0x0027_5cf8;
+#[cfg(test)]
 const INSTANCE_ADD_BIG_ENTRIES: u32 = 0x0027_5b98;
+#[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
+#[cfg(test)]
 const MEM_FREE: u32 = 0x0031_7e98;
+#[cfg(test)]
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
+#[cfg(test)]
 const MESSAGE_CENTER_MESSAGE: u32 = 0x002e_f378;
+#[cfg(test)]
 const TRANSITION_STOP: u32 = 0x002e_4578;
+#[cfg(test)]
 const GET_TRANSITION_MAN: u32 = 0x0023_0698;
 const BIG_LOCATE_ENTRY: u32 = 0x003e_2768;
+#[cfg(test)]
 const BIG_SIZEOF_HEADER: u32 = 0x003e_2580;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -197,46 +235,78 @@ const MESSAGE_TARGET: u32 = 0x004a_34a8;
 
 #[cfg(test)]
 const LIST_GET_MOVIE_INFO: u32 = 0x0027_7de8;
+#[cfg(test)]
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
+#[cfg(test)]
 const MOVIE_STOP: u32 = 0x0028_3818;
+#[cfg(test)]
 const VID_PLAYER_DTOR: u32 = 0x0025_3418;
+#[cfg(test)]
 const AUDIO_RESUME_SFX: u32 = 0x0029_ce70;
+#[cfg(test)]
 const CUTSCENE_FORCE_ON: u32 = 0x002e_a860;
+#[cfg(test)]
 const CUTSCENE_FORCE_OFF: u32 = 0x002e_a820;
+#[cfg(test)]
 const CUTSCENE_START_IN: u32 = 0x002e_a6b8;
+#[cfg(test)]
 const CUTSCENE_START_OUT: u32 = 0x002e_a780;
+#[cfg(test)]
 const STR_HASH: u32 = 0x0031_7670;
 const UI_FIND_STATE: u32 = 0x0039_f9d8;
 const PLAY_SCRIPT_INSTANCE: u32 = 0x0027_9720;
+#[cfg(test)]
 const MAKE_TRANSITION: u32 = 0x0027_a4a0;
 const TRANSITION_START: u32 = 0x002e_4370;
 const TRANSITION_SCREEN_GRAB: u32 = 0x002e_4540;
+#[cfg(test)]
 const TRANSITION_TIME_LEFT: u32 = 0x002e_4678;
+#[cfg(test)]
 const MOVIE_UPDATE: u32 = 0x0028_3aa0;
+#[cfg(test)]
 const MOVIE_OPEN: u32 = 0x0028_38e8;
 const SPAWN_SCRIPT: u32 = 0x0027_95d0;
 const SPAWN_CHOSEN_SCRIPT: u32 = 0x0027_9528;
 const FIND_SCRIPT_INDEX: u32 = 0x0027_97a0;
+#[cfg(test)]
 const SCRIPT_DB_CTOR: u32 = 0x0028_1e80;
+#[cfg(test)]
 const MOVIE_CTOR: u32 = 0x0028_3798;
+#[cfg(test)]
 const INSTANCE_CTOR: u32 = 0x0027_5828;
+#[cfg(test)]
 const VIEW_CTOR: u32 = 0x0028_1018;
+#[cfg(test)]
 const DUMMY_CTOR: u32 = 0x0027_bfd0;
+#[cfg(test)]
 const AUDIO_OBJ_CTOR: u32 = 0x0028_05b8;
+#[cfg(test)]
 const ANIM_BANK_CTOR: u32 = 0x0027_53b8;
+#[cfg(test)]
 const SOUND_BANK_CTOR: u32 = 0x0028_3450;
+#[cfg(test)]
 const BANK_SLOT_CLEAR: u32 = 0x0027_7f08;
+#[cfg(test)]
 const VIEW_SET_INDEX: u32 = 0x0028_1160;
+#[cfg(test)]
 const FILE_LOAD: u32 = 0x003e_1908;
 #[cfg(test)]
 const CREATE_SCRIPT_DB: u32 = 0x0028_1f30;
+#[cfg(test)]
 const DESTROY_SCRIPT_DB: u32 = 0x0028_2020;
+#[cfg(test)]
 const MEMORY_FREE: u32 = 0x0025_23a8;
+#[cfg(test)]
 const SOUND_BANK_DTOR: u32 = 0x0028_3518;
+#[cfg(test)]
 const ANIM_BANK_DTOR: u32 = 0x0027_5498;
+#[cfg(test)]
 const OBJECT_DTOR: u32 = 0x0028_3228;
+#[cfg(test)]
 const INSTANCE_DTOR: u32 = 0x0027_58c0;
+#[cfg(test)]
 const MOVIE_DTOR: u32 = 0x0028_37c8;
+#[cfg(test)]
 const SCRIPT_DB_DTOR: u32 = 0x0028_1ed8;
 #[cfg(test)]
 const UNLOAD_MASTER: u32 = 0x0027_8308;
@@ -349,10 +419,12 @@ fn countdown60(c: &mut Cpu, field: u32) -> Option<u32> {
 pub fn data_instance_man_ctor(c: &mut Cpu, this: u32, mem_flags: u32, count: u32) -> R<u32> {
     adopt_data_manager(c, this).max_data_instances = count as i32;
     wr32(c, this + DM_VTABLE, DM_VTABLE_VALUE);
-    let heap = gcall(
+    let heap = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        OPERATOR_NEW_NAMED,
-        [count.wrapping_mul(INFO_SIZE), INFO_TAG, mem_flags, 0],
+        count.wrapping_mul(INFO_SIZE),
+        INFO_TAG,
+        mem_flags,
+        0,
     )?;
     with_data_manager(c, this, |m| {
         m.data_instance_heap = heap;
@@ -364,11 +436,7 @@ pub fn data_instance_man_ctor(c: &mut Cpu, this: u32, mem_flags: u32, count: u32
         loop {
             left = left.wrapping_sub(1);
             // `a2` is still the memory flags here.
-            gcall(
-                c,
-                INSTANCE_FREE_INFO,
-                [this, heap.wrapping_add(off), mem_flags, 0],
-            )?;
+            call_data_instance_man_free_info(c, this, heap.wrapping_add(off))?;
             off = off.wrapping_add(INFO_SIZE);
             if left == 0 {
                 break;
@@ -385,10 +453,10 @@ pub fn data_instance_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + DM_VTABLE, DM_VTABLE_VALUE);
     let heap = read_data_manager(c, this, |m| m.data_instance_heap);
     if heap != 0 {
-        gcall(c, MEM_FREE, [heap, flags])?;
+        ssx3_game_mem::delete::call_ea_mem_free_a(c, heap)?;
     }
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this, flags])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -436,18 +504,18 @@ pub fn data_instance_man_add_big_entries(c: &mut Cpu, this: u32, big: u32, prev:
         c.g[T0][0] = sx(buf | 4);
         let mut name = gcall(c, BIG_LOCATE_ENTRY, [big, 0, 0, buf])?;
         let mut index = 1u32;
-        let mut last = 0u32;
+        let mut _last = 0u32;
         while name != 0 {
             let off = rd32(c, buf);
             let sub = big.wrapping_add(off);
             let saved = rd32(c, REAL_ABORT_FLAG);
             wr32(c, REAL_ABORT_FLAG, 0);
-            let header = gcall(c, BIG_SIZEOF_HEADER, [sub, 0, last, buf])?;
+            let header = ssx3_game_bx::bigfile::call_big_file_get_header_size(c, sub)?;
             wr32(c, REAL_ABORT_FLAG, saved);
             if header != 0 {
-                prev = gcall(c, INSTANCE_ADD_BIG_ENTRIES, [this, sub, prev, buf])?;
+                prev = call_data_instance_man_add_big_entries(c, this, sub, prev)?;
             } else {
-                let node = gcall(c, INSTANCE_ALLOC_INFO, [this, 0, last, buf])?;
+                let node = call_data_instance_man_alloc_info(c, this)?;
                 let size = rd32(c, buf + 4);
                 wr32(c, node + INFO_DATA, sub);
                 wr32(c, node + INFO_DATA_SIZE, size);
@@ -460,7 +528,7 @@ pub fn data_instance_man_add_big_entries(c: &mut Cpu, this: u32, big: u32, prev:
             }
             c.g[T0][0] = 0;
             name = gcall(c, BIG_LOCATE_ENTRY, [big, 0, index, buf])?;
-            last = index;
+            _last = index;
             index = index.wrapping_add(1);
         }
         Ok(prev)
@@ -515,7 +583,7 @@ pub fn script_list_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     call_script_list_stop(c, this, 1, 0, 0)?;
     wr32(c, this + NL_ENGINE, 0);
     if flags & 1 != 0 {
-        gcall(c, OPERATOR_DELETE, [this, 1])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -527,7 +595,7 @@ pub fn script_list_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// (process state 4) then checks whether to wait. Always 1 then.
 pub fn script_list_add(c: &mut Cpu, this: u32, category: u32, control: u32) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
-    if gcall(c, QUEUE_IS_FULL, [queue, category, control])? != 0 {
+    if crate::videngine::call_queue_is_full(c, queue)? != 0 {
         return Ok(0);
     }
     // The entry `Queue_Push` copies (and the stale `a1` after it): guest memory.
@@ -539,14 +607,14 @@ pub fn script_list_add(c: &mut Cpu, this: u32, category: u32, control: u32) -> R
         wr32(c, buf + 0x10, 0xffff_ffff);
         wr32(c, buf + 0x14, 0xffff_ffff);
         wr32(c, buf + 0x18, 0xffff_ffff);
-        gcall(c, QUEUE_PUSH, [queue, buf, control])?;
+        crate::videngine::call_queue_push(c, queue, buf)?;
         if rd32(c, this + NL_STATE) == 0 {
             return Ok(1);
         }
         if (rd32(c, this + NL_NEXT_PENDING) as i32) >= 0 {
             return Ok(1);
         }
-        let count = gcall(c, QUEUE_COUNT, [queue, buf, control])?;
+        let count = crate::videngine::call_queue_count(c, queue)?;
         let pending = call_script_list_prepare_entry(c, this, count.wrapping_sub(1), 0, 0)?;
         wr32(c, this + NL_NEXT_PENDING, pending);
         if rd32(c, this + NL_STATE) == STATE_PLAYING {
@@ -555,7 +623,7 @@ pub fn script_list_add(c: &mut Cpu, this: u32, category: u32, control: u32) -> R
             let engine = rd32(c, this + NL_ENGINE);
             let proc = crate::bxscriptengine::call_get_process_in_seq(c, engine, handle)?;
             if play_state(c, proc) == PROC_ENDING {
-                gcall(c, LIST_CHECK_NEXT_READY, [this, handle, 0])?;
+                call_script_list_check_next_ready(c, this, 0, 0)?;
             }
         }
         Ok(1)
@@ -566,7 +634,7 @@ pub fn script_list_add(c: &mut Cpu, this: u32, category: u32, control: u32) -> R
 /// of entry `i` when it is in range and a script (below 28), else 0x1c.
 pub fn script_list_get_entry_type(c: &mut Cpu, this: u32, i: u32) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
-    let count = gcall(c, QUEUE_COUNT, [queue, i])? as i32;
+    let count = crate::videngine::call_queue_count(c, queue)? as i32;
     if (i as i32) < count {
         let entry = crate::videngine::call_queue_at(c, queue, i)?;
         if (rd32(c, entry) as i32) < SCRIPT_CATEGORY_NUM {
@@ -637,11 +705,11 @@ pub fn script_list_update(c: &mut Cpu, this: u32) -> R<()> {
                 call_script_list_try_advance(c, this, a1, 0, 0)?;
                 return Ok(());
             }
-            let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, item])?;
+            let movie = call_script_list_is_movie_entry(c, item)?;
             a1 = item;
             let engine = rd32(c, this + NL_ENGINE);
             if movie != 0 {
-                gcall(c, MOVIE_START, [engine.wrapping_add(ENGINE_MOVIE), item])?;
+                crate::videngine::call_start(c, engine.wrapping_add(ENGINE_MOVIE))?;
             } else {
                 let handle = rd32(c, item + ENTRY_HANDLE);
                 a1 = handle;
@@ -658,7 +726,7 @@ pub fn script_list_update(c: &mut Cpu, this: u32) -> R<()> {
         // script when its process is in state 2).
         let pending = rd32(c, this + NL_NEXT_PENDING);
         let entry = crate::videngine::call_queue_at(c, queue, pending)?;
-        let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry])?;
+        let movie = call_script_list_is_movie_entry(c, entry)?;
         let ready = if movie != 0 {
             (rd32(c, entry + ENTRY_HANDLE) as i32) >= 0
         } else {
@@ -692,14 +760,14 @@ pub fn script_list_update(c: &mut Cpu, this: u32) -> R<()> {
     }
     // The head: advance once its script finished or its movie has an id.
     let item = crate::videngine::call_queue_at(c, queue, 0)?;
-    let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, item])?;
+    let movie = call_script_list_is_movie_entry(c, item)?;
     a1 = item;
     let engine = rd32(c, this + NL_ENGINE);
     let mut advance = false;
     if movie != 0 {
-        if gcall(c, MOVIE_GET_ID, [engine.wrapping_add(ENGINE_MOVIE), item])? != 0 {
+        if crate::videngine::call_get_id(c, engine.wrapping_add(ENGINE_MOVIE))? != 0 {
             advance = true;
-            gcall(c, LIST_START_TRANSITION, [this, item])?;
+            call_script_list_start_transition(c, this, 0, 0)?;
         }
     } else {
         let handle = rd32(c, item + ENTRY_HANDLE);
@@ -753,7 +821,7 @@ pub fn scriptlist_is_playing_script(c: &mut Cpu, this: u32, proc: u32) -> R<u32>
         return Ok(0);
     }
     let head = crate::videngine::call_queue_at(c, this.wrapping_add(NL_QUEUE), 0)?;
-    if gcall(c, LIST_IS_MOVIE_ENTRY, [this, head])? != 0 {
+    if call_script_list_is_movie_entry(c, head)? != 0 {
         return Ok(0);
     }
     let handle = rd32(c, head + ENTRY_HANDLE);
@@ -777,12 +845,15 @@ pub fn script_list_is_paused(c: &mut Cpu, this: u32) -> u32 {
 /// when `obj` is the playing script and its script data is named (byte `+0`), the message
 /// center is told (`0x4a34a8`). `a1` / `a2` are `obj` for all three calls.
 pub fn script_list_on_seq_start(c: &mut Cpu, this: u32, obj: u32) -> R<()> {
-    if gcall(c, LIST_IS_PLAYING_SCRIPT, [this, obj, obj])? == 0 {
+    if call_scriptlist_is_playing_script(c, this, obj)? == 0 {
         return Ok(());
     }
-    let info = gcall(c, SCRIPT_DATA_GET_INFO, [obj, obj, obj])?;
+    let info = crate::ssxscriptengine_7::call_data_get_info(c, obj)?;
     if c.lb(info.wrapping_add(INFO_NAMED)) != 0 {
-        gcall(c, MESSAGE_CENTER_MESSAGE, [MESSAGE_TARGET, obj, obj])?;
+        ssx3_game_visualfx::renderstateman::call_world_painter_set_irradiance_override(
+            c,
+            MESSAGE_TARGET,
+        )?;
     }
     Ok(())
 }
@@ -792,7 +863,7 @@ pub fn script_list_on_seq_start(c: &mut Cpu, this: u32, obj: u32) -> R<()> {
 /// handler (`+4`) and `obj` does not loop (`mLoopScript`), its remaining steps (plus one) not
 /// above the step count of its data start the transition to the next entry.
 pub fn script_list_on_seq_advance(c: &mut Cpu, this: u32, obj: u32) -> R<()> {
-    if gcall(c, LIST_IS_PLAYING_SCRIPT, [this, obj, obj])? == 0 {
+    if call_scriptlist_is_playing_script(c, this, obj)? == 0 {
         return Ok(());
     }
     if rd32(c, this + NL_IS_CUT_SCENE_HANDLER) == 0 {
@@ -801,12 +872,12 @@ pub fn script_list_on_seq_advance(c: &mut Cpu, this: u32, obj: u32) -> R<()> {
     if read_script_player(c, obj, |p| p.loop_script) != 0 {
         return Ok(());
     }
-    let info = gcall(c, SCRIPT_DATA_GET_INFO, [obj, obj, obj])?;
-    let remaining = gcall(c, IN_SEQ_REMAINING_STEPS, [obj, obj, obj])?;
+    let info = crate::ssxscriptengine_7::call_data_get_info(c, obj)?;
+    let remaining = ssx3_game_replay::replaycache::call_a5_instance_get_remaining_steps(c, obj)?;
     let steps = c.lh(info.wrapping_add(INFO_STEPS)) as i32;
     let next = (remaining as i32).wrapping_add(1);
     if steps >= next {
-        gcall(c, LIST_START_TRANSITION, [this, obj, obj])?;
+        call_script_list_start_transition(c, this, obj, 0)?;
     }
     Ok(())
 }
@@ -816,16 +887,16 @@ pub fn script_list_on_seq_advance(c: &mut Cpu, this: u32, obj: u32) -> R<()> {
 /// progress (`+0xb8`) pauses the engine's process `a1`, then the next entry is checked
 /// (`ScriptList_CheckNextReady`; its `a1` is `obj`, or `a1` after the pause call).
 pub fn script_list_on_seq_end(c: &mut Cpu, this: u32, a1: u32, obj: u32) -> R<()> {
-    if gcall(c, LIST_IS_PLAYING_SCRIPT, [this, obj, obj])? == 0 {
+    if call_scriptlist_is_playing_script(c, this, obj)? == 0 {
         return Ok(());
     }
-    let mut second = obj;
+    let mut _second = obj;
     if rd32(c, this + NL_WAIT_FRAMES) != 0 {
         let engine = rd32(c, this + NL_ENGINE);
-        gcall(c, ENGINE_PAUSE_PROCESS, [engine, a1, obj])?;
-        second = a1;
+        crate::bxscriptengine::call_pause_process(c, engine, a1)?;
+        _second = a1;
     }
-    gcall(c, LIST_CHECK_NEXT_READY, [this, second, obj])?;
+    call_script_list_check_next_ready(c, this, obj, 0)?;
     Ok(())
 }
 
@@ -833,12 +904,12 @@ pub fn script_list_on_seq_end(c: &mut Cpu, this: u32, a1: u32, obj: u32) -> R<()
 /// `ScriptList_OnSeqStopped`): when `obj` is the playing script and its script data is named
 /// (byte `+0`), the message center is told 0 (`0x2ef378`). `a1` / `a2` are `obj` for all calls.
 pub fn script_list_on_seq_stopped(c: &mut Cpu, this: u32, obj: u32) -> R<()> {
-    if gcall(c, LIST_IS_PLAYING_SCRIPT, [this, obj, obj])? == 0 {
+    if call_scriptlist_is_playing_script(c, this, obj)? == 0 {
         return Ok(());
     }
-    let info = gcall(c, SCRIPT_DATA_GET_INFO, [obj, obj, obj])?;
+    let info = crate::ssxscriptengine_7::call_data_get_info(c, obj)?;
     if c.lb(info.wrapping_add(INFO_NAMED)) != 0 {
-        gcall(c, MESSAGE_CENTER_MESSAGE, [0, obj, obj])?;
+        ssx3_game_visualfx::renderstateman::call_world_painter_set_irradiance_override(c, 0)?;
     }
     Ok(())
 }
@@ -872,11 +943,11 @@ fn game(c: &mut Cpu) -> u32 {
 /// The HUD UI state: `cUIStateStack_findState(&Game->UI->mStateStack, GetHashValue32("hud"))`,
 /// with the argument registers `a1`..`a3` the old bodies have set at that point (0 when the
 /// state is not up).
-fn find_hud(c: &mut Cpu, a1: u32, a2: u32, a3: u32) -> R<u32> {
+fn find_hud(c: &mut Cpu, _a1: u32, a2: u32, a3: u32) -> R<u32> {
     let g = game(c);
     let ui = c.read_object::<GameModule, _>(g, |m| m.ui_engine);
     let stack = ui.wrapping_add(UI_STATE_STACK);
-    let hash = gcall(c, STR_HASH, [STR_HUD, a1, a2, a3])?;
+    let hash = ssx3_game_fe::ui_boundaries::call_str_hash_a(c, STR_HUD)?;
     gcall(c, UI_FIND_STATE, [stack, hash, a2, a3])
 }
 
@@ -886,22 +957,22 @@ fn find_hud(c: &mut Cpu, a1: u32, a2: u32, a3: u32) -> R<u32> {
 /// entry pending (`+0xbc` not negative), the list is paused on loading (`ScriptList_SetPaused(this,
 /// 1, 1)`) while that entry is still loading: a movie with no handle, a script whose process is
 /// in state 1. `a2` / `a3` are passed on to every callee.
-pub fn script_list_check_next_ready(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
+pub fn script_list_check_next_ready(c: &mut Cpu, this: u32, _a2: u32, a3: u32) -> R<()> {
     let pending = rd(c, this, NL_NEXT_PENDING);
     if (pending as i32) < 0 {
         return Ok(());
     }
     let queue = this.wrapping_add(NL_QUEUE);
-    let entry = gcall(c, QUEUE_AT, [queue, pending, a2, a3])?;
-    let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry, a2, a3])?;
+    let entry = crate::videngine::call_queue_at(c, queue, pending)?;
+    let movie = call_script_list_is_movie_entry(c, entry)?;
     let loading = if movie != 0 {
         (rd(c, entry, ENTRY_HANDLE) as i32) < 0
     } else {
         let pending = rd(c, this, NL_NEXT_PENDING);
-        let entry = gcall(c, QUEUE_AT, [queue, pending, a2, a3])?;
+        let entry = crate::videngine::call_queue_at(c, queue, pending)?;
         let handle = rd(c, entry, ENTRY_HANDLE);
         let engine = rd(c, this, NL_ENGINE);
-        gcall(c, ENGINE_GET_PROCESS_STATE, [engine, handle, a2, a3])? == 1
+        crate::bxscriptengine::call_get_process_state(c, engine, handle)? == 1
     };
     if loading {
         call_script_list_set_paused(c, this, 1, 1, a3)?;
@@ -912,20 +983,20 @@ pub fn script_list_check_next_ready(c: &mut Cpu, this: u32, a2: u32, a3: u32) ->
 /// `void tNISList::CheckOnLoading()` (0x277778, `ScriptList_PollLoading`): a loading list (state 1)
 /// becomes ready (2) once its head is a movie or its script's process is in state 2.
 /// `a2` / `a3` are passed on to every callee.
-pub fn script_list_poll_loading(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
+pub fn script_list_poll_loading(c: &mut Cpu, this: u32, _a2: u32, _a3: u32) -> R<()> {
     if rd(c, this, NL_STATE) != STATE_LOADING {
         return Ok(());
     }
     let queue = this.wrapping_add(NL_QUEUE);
-    let item = gcall(c, QUEUE_AT, [queue, 0, a2, a3])?;
-    let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, item, a2, a3])?;
+    let item = crate::videngine::call_queue_at(c, queue, 0)?;
+    let movie = call_script_list_is_movie_entry(c, item)?;
     if movie != 0 {
         wr(c, this, NL_STATE, STATE_READY);
         return Ok(());
     }
     let handle = rd(c, item, ENTRY_HANDLE);
     let engine = rd(c, this, NL_ENGINE);
-    if gcall(c, ENGINE_GET_PROCESS_STATE, [engine, handle, a2, a3])? == 2 {
+    if crate::bxscriptengine::call_get_process_state(c, engine, handle)? == 2 {
         wr(c, this, NL_STATE, STATE_READY);
     }
     Ok(())
@@ -953,7 +1024,7 @@ pub fn script_bank_slot_clear(c: &mut Cpu, slot: u32) {
 /// (loop) while no transition runs or more than one wait frame is left, any other head is 1 while
 /// its process has not finished; else 4, or 5 with no entry pending (`+0xbc` negative).
 /// `a2` / `a3` are passed on to every callee.
-pub fn script_list_get_play_status(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn script_list_get_play_status(c: &mut Cpu, this: u32, _a2: u32, _a3: u32) -> R<u32> {
     if rd(c, this, NL_STATE) != STATE_PLAYING {
         return Ok(0);
     }
@@ -962,7 +1033,7 @@ pub fn script_list_get_play_status(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> 
     }
     if rd(c, this, NL_DO_SKIP) == 0 {
         let queue = this.wrapping_add(NL_QUEUE);
-        let head = gcall(c, QUEUE_AT, [queue, 0, a2, a3])?;
+        let head = crate::videngine::call_queue_at(c, queue, 0)?;
         if rd(c, head, ENTRY_CONTROL) & 8 != 0 {
             if rd(c, this, NL_IN_TRANSITION) == 0 {
                 return Ok(2);
@@ -971,10 +1042,10 @@ pub fn script_list_get_play_status(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> 
                 return Ok(2);
             }
         } else {
-            let head = gcall(c, QUEUE_AT, [queue, 0, a2, a3])?;
+            let head = crate::videngine::call_queue_at(c, queue, 0)?;
             let handle = rd(c, head, ENTRY_HANDLE);
             let engine = rd(c, this, NL_ENGINE);
-            if gcall(c, ENGINE_IS_PROCESS_FINISHED, [engine, handle, a2, a3])? == 0 {
+            if crate::bxscriptengine::call_is_process_finished(c, engine, handle)? == 0 {
                 return Ok(1);
             }
         }
@@ -1004,42 +1075,34 @@ pub fn script_list_get_play_status(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> 
 pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32) -> R<u32> {
     let mut state = rd(c, this, NL_STATE);
     if state == STATE_LOADING {
-        gcall(c, LIST_POLL_LOADING, [this, fade, notify, a3])?;
+        call_script_list_poll_loading(c, this, notify, a3)?;
         state = rd(c, this, NL_STATE);
     }
     if state != STATE_READY {
         return Ok(state);
     }
     let queue = this.wrapping_add(NL_QUEUE);
-    let item = gcall(c, QUEUE_AT, [queue, 0, notify, a3])?;
+    let item = crate::videngine::call_queue_at(c, queue, 0)?;
     wr(c, this, NL_STATE, STATE_PLAYING);
     let hud = find_hud(c, 0, notify, a3)?;
-    let mut a2 = notify;
+    let mut _a2 = notify;
     if hud != 0 {
         gvcall(c, hud, HUD_VTABLE, VSLOT_HUD_EVENT, &[0, 0, hud])?;
-        a2 = 0;
+        _a2 = 0;
     }
-    let a3 = hud;
-    let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, item, a2, a3])?;
+    let _a3 = hud;
+    let movie = call_script_list_is_movie_entry(c, item)?;
     if movie != 0 {
         if rd(c, this, NL_IS_CUT_SCENE_HANDLER) != 0 {
             let g = game(c);
             let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
-            gcall(c, CUTSCENE_FORCE_ON, [cut, item, a2, a3])?;
+            ssx3_game_visualfx::boardtrailfx_3::call_c_cut_scene_transition_man_force_on(c, cut)?;
         }
         let engine = rd(c, this, NL_ENGINE);
-        gcall(
-            c,
-            MOVIE_START,
-            [engine.wrapping_add(ENGINE_MOVIE), item, a2, a3],
-        )?;
+        crate::videngine::call_start(c, engine.wrapping_add(ENGINE_MOVIE))?;
         if notify != 0 {
             let engine = rd(c, this, NL_ENGINE);
-            gcall(
-                c,
-                MOVIE_UPDATE,
-                [engine.wrapping_add(ENGINE_MOVIE), item, a2, a3],
-            )?;
+            crate::videngine::call_update(c, engine.wrapping_add(ENGINE_MOVIE))?;
         }
         return Ok(rd(c, this, NL_STATE));
     }
@@ -1050,19 +1113,19 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
     let control = rd(c, item, ENTRY_CONTROL);
     c.g[T0][0] = ((control >> 3) & 1) as u64;
     gcall(c, PLAY_SCRIPT_INSTANCE, [engine, view, handle, 0])?;
-    let (mut a1, mut a2, mut a3) = (view, handle, 0u32);
+    let (mut a1, mut _a2, mut a3) = (view, handle, 0u32);
     let mut notify = notify;
     if rd(c, this, NL_IS_CUT_SCENE_HANDLER) != 0 {
         let g = game(c);
-        let tm = gcall(c, GET_TRANSITION_MAN, [g, 0, a2, a3])?;
+        let tm = ssx3_game_main::gameload::call_game_module_get_transition_man(c, g, 0)?;
         if rd(c, tm, TM_PLAYING) != 0 {
-            gcall(c, TRANSITION_STOP, [tm, 0, a2, a3])?;
+            ssx3_game_visualfx::angerfx_2::call_transition_stop(c, tm)?;
         }
         let engine = rd(c, this, NL_ENGINE);
         let handle = rd(c, item, ENTRY_HANDLE);
         a1 = handle;
-        let proc = gcall(c, ENGINE_GET_PROCESS_IN_SEQ, [engine, handle, a2, a3])?;
-        let info = gcall(c, SCRIPT_DATA_GET_INFO, [proc, handle, a2, a3])?;
+        let proc = crate::bxscriptengine::call_get_process_in_seq(c, engine, handle)?;
+        let info = crate::ssxscriptengine_7::call_data_get_info(c, proc)?;
         let (mut t_in, mut t_hold) = (0u32, 0u32);
         if fade != 0 {
             t_in = rdh(c, info, INFO_TRANS_IN);
@@ -1078,13 +1141,15 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
             if kind != TRANS_CROSS_FADE {
                 a1 = kind;
                 let engine = rd(c, this, NL_ENGINE);
-                a2 = rdb(c, info, INFO_TRANS_COLOUR);
-                let first = gcall(c, MAKE_TRANSITION, [engine, kind, a2, a3])?;
+                _a2 = rdb(c, info, INFO_TRANS_COLOUR);
+                let first =
+                    crate::ssxscriptengine_7::call_get_transition_target(c, engine, kind, _a2)?;
                 if first != 0 {
                     let engine = rd(c, this, NL_ENGINE);
                     a1 = rdb(c, info, INFO_TRANS_TYPE);
-                    a2 = rdb(c, info, INFO_TRANS_COLOUR);
-                    let second = gcall(c, MAKE_TRANSITION, [engine, a1, a2, a3])?;
+                    _a2 = rdb(c, info, INFO_TRANS_COLOUR);
+                    let second =
+                        crate::ssxscriptengine_7::call_get_transition_target(c, engine, a1, _a2)?;
                     let step = FpuF32(rd32(c, GAME_GP_ADDR.wrapping_sub(0x4804)));
                     let secs_in = FpuF32::from_i32(t_in as i32) * step;
                     let secs_hold = FpuF32::from_i32(t_hold as i32) * step;
@@ -1094,7 +1159,7 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
                     c.f[14] = secs_out.0;
                     cut_time = secs_in;
                     a1 = 2;
-                    a2 = first;
+                    _a2 = first;
                     a3 = second;
                     c.g[T0][0] = 0;
                     c.g[T1][0] = 0;
@@ -1104,15 +1169,20 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
             } else {
                 a1 = TRANS_CROSS_FADE;
                 if t_in != 0 {
-                    a2 = rdb(c, info, INFO_TRANS_COLOUR);
+                    _a2 = rdb(c, info, INFO_TRANS_COLOUR);
                     let engine = rd32(c, ENGINE_GLOBAL);
-                    let grab = gcall(c, MAKE_TRANSITION, [engine, TRANS_CROSS_FADE, a2, a3])?;
+                    let grab = crate::ssxscriptengine_7::call_get_transition_target(
+                        c,
+                        engine,
+                        TRANS_CROSS_FADE,
+                        _a2,
+                    )?;
                     let step = FpuF32(rd32(c, GAME_GP_ADDR.wrapping_sub(0x4800)));
                     let secs_in = FpuF32::from_i32(t_in as i32) * step;
                     c.f[12] = secs_in.0;
                     cut_time = secs_in;
                     a1 = 2;
-                    a2 = grab;
+                    _a2 = grab;
                     a3 = 0;
                     gcall(c, TRANSITION_SCREEN_GRAB, [tm, 2, grab, 0])?;
                 }
@@ -1120,7 +1190,7 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
             if (rd(c, this, NL_WAIT_FRAMES) as i32) > 0 {
                 notify = 0;
                 a1 = handle;
-                gcall(c, ENGINE_PAUSE_PROCESS, [engine, handle, a2, a3])?;
+                crate::bxscriptengine::call_pause_process(c, engine, handle)?;
                 wr(c, this, NL_IN_TRANSITION, 1);
                 wr(c, this, NL_START_TRANSITION, 1);
             }
@@ -1130,8 +1200,9 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
         }
         let g = game(c);
         let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
-        c.f[12] = cut_time.0;
-        gcall(c, CUTSCENE_START_IN, [cut, a1, a2, a3])?;
+        ssx3_game_visualfx::boardtrailfx_3::call_c_cut_scene_transition_man_start_in(
+            c, cut, cut_time.0,
+        )?;
     }
     if notify != 0 {
         let engine = rd(c, this, NL_ENGINE);
@@ -1158,19 +1229,19 @@ pub fn script_list_start(c: &mut Cpu, this: u32, fade: u32, notify: u32, a3: u32
 pub fn script_list_prepare_entry(c: &mut Cpu, this: u32, start: u32, skip: u32, a3: u32) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
     let (mut a2, mut a3) = (skip, a3);
-    let count = gcall(c, QUEUE_COUNT, [queue, start, a2, a3])? as i32;
+    let count = crate::videngine::call_queue_count(c, queue)? as i32;
     let mut i = start as i32;
     if i >= count {
         return Ok(0xffff_ffff);
     }
     loop {
-        let entry = gcall(c, QUEUE_AT, [queue, i as u32, a2, a3])?;
+        let entry = crate::videngine::call_queue_at(c, queue, i as u32)?;
         let skipped = skip != 0 && rd(c, entry, ENTRY_CONTROL) & 2 != 0;
         if !skipped {
             if (rd(c, entry, ENTRY_HANDLE) as i32) >= 0 {
                 return Ok(i as u32);
             }
-            let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry, a2, a3])?;
+            let movie = call_script_list_is_movie_entry(c, entry)?;
             if movie != 0 {
                 let engine = rd(c, this, NL_ENGINE);
                 let vid = engine.wrapping_add(ENGINE_MOVIE);
@@ -1180,11 +1251,8 @@ pub fn script_list_prepare_entry(c: &mut Cpu, this: u32, start: u32, skip: u32, 
                 let info = call_script_list_get_movie_info(c, this, entry, a2, a3)?;
                 let name = rd32(c, info);
                 let engine = rd(c, this, NL_ENGINE);
-                let opened = gcall(
-                    c,
-                    MOVIE_OPEN,
-                    [engine.wrapping_add(ENGINE_MOVIE), name, a2, a3],
-                )?;
+                let opened =
+                    crate::videngine::call_open(c, engine.wrapping_add(ENGINE_MOVIE), name)?;
                 if opened != 0 {
                     wr(c, entry, ENTRY_HANDLE, 0);
                 }
@@ -1229,39 +1297,36 @@ pub fn script_list_pop_entries(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32)
         return Ok(());
     }
     let queue = this.wrapping_add(NL_QUEUE);
-    let (mut left, mut a1, mut a2) = (n, n, a2);
+    let (mut left, mut _a1, mut _a2) = (n, n, a2);
     loop {
-        if gcall(c, QUEUE_IS_EMPTY, [queue, a1, a2, a3])? != 0 {
+        if crate::videngine::call_queue_is_empty(c, queue)? != 0 {
             return Ok(());
         }
-        let entry = gcall(c, QUEUE_AT, [queue, 0, a2, a3])?;
+        let entry = crate::videngine::call_queue_at(c, queue, 0)?;
         let mut words = [0u32; 7];
         for (i, w) in words.iter_mut().enumerate() {
             *w = rd(c, entry, 4 * i as u32);
         }
         // The entry's copy the movie calls read: guest memory.
-        a2 = lend(c, 0x20, |c, buf| -> R<u32> {
+        _a2 = lend(c, 0x20, |c, buf| -> R<u32> {
             for (i, w) in words.iter().enumerate() {
                 wr(c, buf, 4 * i as u32, *w);
             }
-            let mut a2 = words[6];
+            let mut _a2 = words[6];
             let handle = words[3];
             if (handle as i32) >= 0 {
-                if gcall(c, LIST_IS_MOVIE_ENTRY, [this, buf, a2, a3])? == 0 {
+                if call_script_list_is_movie_entry(c, buf)? == 0 {
                     let engine = rd(c, this, NL_ENGINE);
-                    gcall(c, ENGINE_KILL_PROCESS, [engine, handle, a2, a3])?;
+                    crate::bxscriptengine::call_kill_process(c, engine, handle)?;
                 } else {
-                    let mut a1 = buf;
+                    let mut _a1 = buf;
                     let engine = rd(c, this, NL_ENGINE);
                     let vid = engine.wrapping_add(ENGINE_MOVIE);
                     if read_vid_engine(c, vid, |v| v.is_playing) != 0 {
-                        let record = call_script_list_get_movie_info(c, this, buf, a2, a3)?;
+                        let record = call_script_list_get_movie_info(c, this, buf, _a2, a3)?;
                         let engine = rd(c, this, NL_ENGINE);
-                        let last = gcall(
-                            c,
-                            MOVIE_GET_ID,
-                            [engine.wrapping_add(ENGINE_MOVIE), buf, a2, a3],
-                        )?;
+                        let last =
+                            crate::videngine::call_get_id(c, engine.wrapping_add(ENGINE_MOVIE))?;
                         let event = if last == 0 {
                             VIDEO_MUSIC_SKIP
                         } else {
@@ -1269,32 +1334,25 @@ pub fn script_list_pop_entries(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32)
                         };
                         let music = rd(c, record, event);
                         if (music as i32) >= 0 {
-                            let audio = gcall(
-                                c,
-                                AUDIO_GET_INSTANCE,
-                                [engine.wrapping_add(ENGINE_MOVIE), buf, a2, a3],
-                            )?;
+                            let audio =
+                                ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
                             let vtable = rd(c, audio, AUDIO_VTABLE);
                             let delta = rdh(c, vtable, 0x20);
                             let f = rd(c, vtable, 0x24);
-                            a1 = music;
-                            a2 = f;
+                            _a1 = music;
+                            _a2 = f;
                             let obj = audio.wrapping_add(AUDIO_THIS).wrapping_add(delta);
                             gcall(c, f, [obj, music, f, a3])?;
                         }
                     }
                     let engine = rd(c, this, NL_ENGINE);
-                    gcall(
-                        c,
-                        MOVIE_STOP,
-                        [engine.wrapping_add(ENGINE_MOVIE), a1, a2, a3],
-                    )?;
+                    call_script_movie_stop(c, engine.wrapping_add(ENGINE_MOVIE), _a2, a3)?;
                 }
             }
-            Ok(a2)
+            Ok(_a2)
         })?;
-        a1 = 0;
-        gcall(c, QUEUE_POP, [queue, 0, a2, a3])?;
+        _a1 = 0;
+        crate::videngine::call_queue_pop(c, queue, 0)?;
         left = left.wrapping_sub(1);
         if left == 0 {
             return Ok(());
@@ -1314,19 +1372,19 @@ pub fn data_instance_man_add_data(
     data: u32,
     size: u32,
 ) -> R<u32> {
-    let node = gcall(c, INSTANCE_ALLOC_INFO, [this, name, data, size])?;
+    let node = call_data_instance_man_alloc_info(c, this)?;
     let saved = rd32(c, REAL_ABORT_FLAG);
     wr(c, node, INFO_DATA, data);
     wr(c, node, INFO_ROOT, 1);
     wr(c, node, INFO_DATA_SIZE, size);
     wr32(c, REAL_ABORT_FLAG, 0);
-    let big = gcall(c, BIG_SIZEOF_HEADER, [data, name, data, size])?;
+    let big = ssx3_game_bx::bigfile::call_big_file_get_header_size(c, data)?;
     wr32(c, REAL_ABORT_FLAG, saved);
     c.g[T0][0] = sx(node.wrapping_add(INFO_USER1));
     c.g[T1][0] = sx(node.wrapping_add(INFO_USER2));
     if big != 0 {
         gvcall(c, this, DM_VTABLE, VSLOT_ON_ATTACH_BIG, &[name, data, size])?;
-        gcall(c, INSTANCE_ADD_BIG_ENTRIES, [this, data, node, size])?;
+        call_data_instance_man_add_big_entries(c, this, data, node)?;
     } else {
         gvcall(c, this, DM_VTABLE, VSLOT_ON_ATTACH, &[name, data, size])?;
     }
@@ -1355,7 +1413,7 @@ pub fn script_list_add_choice(
     ai_support1: u32,
 ) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
-    if gcall(c, QUEUE_IS_FULL, [queue, category, control, lookup])? != 0 {
+    if crate::videngine::call_queue_is_full(c, queue)? != 0 {
         return Ok(0);
     }
     // The entry `Queue_Push` copies (and the stale `a1` after it): guest memory.
@@ -1367,7 +1425,7 @@ pub fn script_list_add_choice(
         wr(c, buf, ENTRY_AI_MAIN, ai_main);
         wr(c, buf, ENTRY_AI_SUPPORT0, ai_support0);
         wr(c, buf, ENTRY_AI_SUPPORT1, ai_support1);
-        let (mut a2, mut a3) = (control, lookup);
+        let (mut _a2, mut a3) = (control, lookup);
         if lookup != 0 {
             let engine = rd(c, this, NL_ENGINE);
             c.g[T0][0] = sx(ai_support1);
@@ -1376,45 +1434,41 @@ pub fn script_list_add_choice(
                 FIND_SCRIPT_INDEX,
                 [engine, category, ai_main, ai_support0],
             )?;
-            a2 = ai_main;
+            _a2 = ai_main;
             a3 = ai_support0;
             if (index as i32) < 0 {
                 return Ok(0);
             }
             wr(c, buf, ENTRY_SCRIPT_INDEX, index);
         }
-        gcall(c, QUEUE_PUSH, [queue, buf, a2, a3])?;
+        crate::videngine::call_queue_push(c, queue, buf)?;
         if rd(c, this, NL_STATE) == 0 {
             return Ok(1);
         }
         if (rd(c, this, NL_NEXT_PENDING) as i32) >= 0 {
             return Ok(1);
         }
-        let count = gcall(c, QUEUE_COUNT, [queue, buf, a2, a3])?;
+        let count = crate::videngine::call_queue_count(c, queue)?;
         let pending = call_script_list_prepare_entry(c, this, count.wrapping_sub(1), 0, a3)?;
         wr(c, this, NL_NEXT_PENDING, pending);
         if rd(c, this, NL_STATE) != STATE_PLAYING {
             return Ok(1);
         }
-        let head = gcall(c, QUEUE_AT, [queue, 0, 0, a3])?;
-        let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, head, 0, a3])?;
-        let (ending, a1) = if movie != 0 {
+        let head = crate::videngine::call_queue_at(c, queue, 0)?;
+        let movie = call_script_list_is_movie_entry(c, head)?;
+        let (ending, _a1) = if movie != 0 {
             let engine = rd(c, this, NL_ENGINE);
-            let id = gcall(
-                c,
-                MOVIE_GET_ID,
-                [engine.wrapping_add(ENGINE_MOVIE), head, 0, a3],
-            )?;
+            let id = crate::videngine::call_get_id(c, engine.wrapping_add(ENGINE_MOVIE))?;
             (id != 0, head)
         } else {
-            let head = gcall(c, QUEUE_AT, [queue, 0, 0, a3])?;
+            let head = crate::videngine::call_queue_at(c, queue, 0)?;
             let handle = rd(c, head, ENTRY_HANDLE);
             let engine = rd(c, this, NL_ENGINE);
-            let proc = gcall(c, ENGINE_GET_PROCESS_IN_SEQ, [engine, handle, 0, a3])?;
+            let proc = crate::bxscriptengine::call_get_process_in_seq(c, engine, handle)?;
             (play_state(c, proc) == PROC_ENDING, handle)
         };
         if ending {
-            gcall(c, LIST_CHECK_NEXT_READY, [this, a1, 0, a3])?;
+            call_script_list_check_next_ready(c, this, 0, a3)?;
         }
         Ok(1)
     })
@@ -1443,12 +1497,12 @@ pub fn script_list_stop(c: &mut Cpu, this: u32, reset: u32, a2: u32, a3: u32) ->
         let g = game(c);
         let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
         if reset != 0 {
-            gcall(c, CUTSCENE_FORCE_OFF, [cut, a1, a2, a3])?;
+            ssx3_game_fe::ui_runtime_support::call_force_off_a(c, cut)?;
             if rd(c, this, NL_IN_TRANSITION) != 0 {
                 let g = game(c);
                 a1 = 0;
-                let tm = gcall(c, GET_TRANSITION_MAN, [g, 0, a2, a3])?;
-                gcall(c, TRANSITION_STOP, [tm, 0, a2, a3])?;
+                let tm = ssx3_game_main::gameload::call_game_module_get_transition_man(c, g, 0)?;
+                ssx3_game_visualfx::angerfx_2::call_transition_stop(c, tm)?;
             }
         }
         let hud = find_hud(c, a1, a2, a3)?;
@@ -1482,7 +1536,7 @@ pub fn script_list_stop(c: &mut Cpu, this: u32, reset: u32, a2: u32, a3: u32) ->
 pub fn script_list_prepare(c: &mut Cpu, this: u32, play_on_ready: u32, a2: u32, a3: u32) -> R<u32> {
     let mut state = rd(c, this, NL_STATE);
     if state == STATE_LOADING {
-        gcall(c, LIST_POLL_LOADING, [this, play_on_ready, a2, a3])?;
+        call_script_list_poll_loading(c, this, a2, a3)?;
         state = rd(c, this, NL_STATE);
     }
     if state != 0 {
@@ -1490,7 +1544,7 @@ pub fn script_list_prepare(c: &mut Cpu, this: u32, play_on_ready: u32, a2: u32, 
     }
     wr(c, this, NL_PLAY_ON_READY, play_on_ready);
     let queue = this.wrapping_add(NL_QUEUE);
-    let count = gcall(c, QUEUE_COUNT, [queue, play_on_ready, a2, a3])?;
+    let count = crate::videngine::call_queue_count(c, queue)?;
     if count == 0 {
         return Ok(0);
     }
@@ -1500,8 +1554,8 @@ pub fn script_list_prepare(c: &mut Cpu, this: u32, play_on_ready: u32, a2: u32, 
         return Ok(rd(c, this, NL_STATE));
     }
     call_script_list_pop_entries(c, this, index, 0, a3)?;
-    let item = gcall(c, QUEUE_AT, [queue, 0, 0, a3])?;
-    let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, item, 0, a3])?;
+    let item = crate::videngine::call_queue_at(c, queue, 0)?;
+    let movie = call_script_list_is_movie_entry(c, item)?;
     let new_state = if movie != 0 {
         if (rd(c, item, ENTRY_HANDLE) as i32) >= 0 {
             STATE_READY
@@ -1511,7 +1565,7 @@ pub fn script_list_prepare(c: &mut Cpu, this: u32, play_on_ready: u32, a2: u32, 
     } else {
         let handle = rd(c, item, ENTRY_HANDLE);
         let engine = rd(c, this, NL_ENGINE);
-        if gcall(c, ENGINE_GET_PROCESS_STATE, [engine, handle, 0, a3])? == 1 {
+        if crate::bxscriptengine::call_get_process_state(c, engine, handle)? == 1 {
             STATE_LOADING
         } else {
             STATE_READY
@@ -1530,7 +1584,7 @@ pub fn script_list_prepare(c: &mut Cpu, this: u32, play_on_ready: u32, a2: u32, 
 /// released (a script: `KillProcess`, handle -1; a movie with a handle: `ScriptMovie_Stop`) and
 /// the new index stored; a new pending entry then advances (`ScriptList_TryAdvance`). `a2` is 1
 /// from the first prepare call on; `a1` of the last call is as the old body leaves it.
-pub fn script_list_skip_current(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
+pub fn script_list_skip_current(c: &mut Cpu, this: u32, _a2: u32, a3: u32) -> R<()> {
     if rd(c, this, NL_STATE) != STATE_PLAYING {
         return Ok(());
     }
@@ -1538,7 +1592,7 @@ pub fn script_list_skip_current(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<(
         return Ok(());
     }
     let queue = this.wrapping_add(NL_QUEUE);
-    let head = gcall(c, QUEUE_AT, [queue, 0, a2, a3])?;
+    let head = crate::videngine::call_queue_at(c, queue, 0)?;
     if (rd(c, head, ENTRY_CONTROL) ^ 1) & 1 != 0 {
         return Ok(());
     }
@@ -1551,22 +1605,18 @@ pub fn script_list_skip_current(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<(
     let new_pending = call_script_list_prepare_entry(c, this, pending, 1, a3)?;
     let mut a1 = rd(c, this, NL_NEXT_PENDING);
     if new_pending != a1 {
-        let entry = gcall(c, QUEUE_AT, [queue, a1, 1, a3])?;
-        let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry, 1, a3])?;
+        let entry = crate::videngine::call_queue_at(c, queue, a1)?;
+        let movie = call_script_list_is_movie_entry(c, entry)?;
         a1 = entry;
         if movie == 0 {
             let engine = rd(c, this, NL_ENGINE);
             let handle = rd(c, entry, ENTRY_HANDLE);
             a1 = handle;
-            gcall(c, ENGINE_KILL_PROCESS, [engine, handle, 1, a3])?;
+            crate::bxscriptengine::call_kill_process(c, engine, handle)?;
             wr(c, entry, ENTRY_HANDLE, 0xffff_ffff);
         } else if (rd(c, entry, ENTRY_HANDLE) as i32) >= 0 {
             let engine = rd(c, this, NL_ENGINE);
-            gcall(
-                c,
-                MOVIE_STOP,
-                [engine.wrapping_add(ENGINE_MOVIE), entry, 1, a3],
-            )?;
+            call_script_movie_stop(c, engine.wrapping_add(ENGINE_MOVIE), 1, a3)?;
         }
         wr(c, this, NL_NEXT_PENDING, new_pending);
     }
@@ -1593,8 +1643,8 @@ pub fn script_list_next_entry(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()>
         call_script_list_pop_entries(c, this, pending, a2, a3)?;
         wr(c, this, NL_SKIP_POS, 0);
         wr(c, this, NL_NEXT_PENDING, 0xffff_ffff);
-        let item = gcall(c, QUEUE_AT, [queue, 0, a2, a3])?;
-        let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, item, a2, a3])?;
+        let item = crate::videngine::call_queue_at(c, queue, 0)?;
+        let movie = call_script_list_is_movie_entry(c, item)?;
         let mut a3 = a3;
         if movie == 0 {
             let engine = rd(c, this, NL_ENGINE);
@@ -1615,11 +1665,7 @@ pub fn script_list_next_entry(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()>
             )?;
         } else {
             let engine = rd(c, this, NL_ENGINE);
-            gcall(
-                c,
-                MOVIE_START,
-                [engine.wrapping_add(ENGINE_MOVIE), item, a2, a3],
-            )?;
+            crate::videngine::call_start(c, engine.wrapping_add(ENGINE_MOVIE))?;
         }
         if rd(c, this, NL_IN_TRANSITION) != 0 {
             wr(c, this, NL_START_TRANSITION, 1);
@@ -1635,14 +1681,14 @@ pub fn script_list_next_entry(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()>
     }
     let g = game(c);
     let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
-    let tm = gcall(c, GET_TRANSITION_MAN, [g, 0, a2, a3])?;
+    let tm = ssx3_game_main::gameload::call_game_module_get_transition_man(c, g, 0)?;
     if was_on != 0 && rd(c, tm, TM_PLAYING) != 0 {
-        gcall(c, TRANSITION_TIME_LEFT, [tm, 0, a2, a3])?;
+        ssx3_game_visualfx::boardwakefx_4::call_c_transition_man_get_time_remaining(c, tm)?;
         c.f[12] = c.f[0];
     } else {
         c.f[12] = 0x3f00_0000;
     }
-    gcall(c, CUTSCENE_START_OUT, [cut, 0, a2, a3])?;
+    ssx3_game_visualfx::boardtrailfx_3::call_c_cut_scene_transition_man_start_out(c, cut, c.f[12])?;
     Ok(())
 }
 
@@ -1668,8 +1714,8 @@ pub fn data_instance_man_remove_data(c: &mut Cpu, this: u32, entry: u32) -> R<u3
     let mut node = first;
     while node != 0 {
         let next = rd(c, node, INFO_NEXT);
-        let (size, user1) = detach(c, VSLOT_ON_DETACH, node)?;
-        gcall(c, INSTANCE_FREE_INFO, [this, node, size, user1])?;
+        let (_size, _user1) = detach(c, VSLOT_ON_DETACH, node)?;
+        call_data_instance_man_free_info(c, this, node)?;
         node = next;
     }
     let slot = if first != 0 {
@@ -1677,9 +1723,9 @@ pub fn data_instance_man_remove_data(c: &mut Cpu, this: u32, entry: u32) -> R<u3
     } else {
         VSLOT_ON_DETACH
     };
-    let (size, user1) = detach(c, slot, entry)?;
+    let (_size, _user1) = detach(c, slot, entry)?;
     let data = rd(c, entry, INFO_DATA);
-    gcall(c, INSTANCE_FREE_INFO, [this, entry, size, user1])?;
+    call_data_instance_man_free_info(c, this, entry)?;
     Ok(data)
 }
 
@@ -1692,22 +1738,18 @@ pub fn data_instance_man_remove_data(c: &mut Cpu, this: u32, entry: u32) -> R<u3
 /// The pause count is cleared and the player, playing and frame-updated words zeroed. The
 /// fields are read where the old body reads them (after the calls before them). `a2` / `a3`
 /// are passed on to every callee (`a2` is the audio object from the slot call on).
-pub fn script_movie_stop(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
+pub fn script_movie_stop(c: &mut Cpu, this: u32, _a2: u32, a3: u32) -> R<()> {
     let player = read_vid_engine(c, this, |v| v.player);
     if player != 0 {
-        gcall(c, VID_PLAYER_DTOR, [player, 3, a2, a3])?;
+        ssx3_game_mem::memstd::call_vid_engine_player_dtor(c, player, 3)?;
         if read_vid_engine(c, this, |v| v.is_playing) != 0 {
             let depth = rd32(c, MOVIE_STACK_DEPTH).wrapping_sub(1);
             wr32(c, MOVIE_STACK_DEPTH, depth);
             let index = rd(c, MOVIE_STACK_BASE, depth << 2);
             let slot = rd(c, MOVIE_SLOT_TABLE, index << 2);
             wr32(c, MOVIE_STACK_SLOT, slot);
-            let audio = gcall(
-                c,
-                AUDIO_GET_INSTANCE,
-                [MOVIE_STACK_BASE, MOVIE_SLOT_TABLE, a2, a3],
-            )?;
-            gcall(c, AUDIO_RESUME_SFX, [audio, MOVIE_SLOT_TABLE, a2, a3])?;
+            let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
+            ssx3_game_fe::menu_audio_support::call_resume_sfx_adapter(c, audio)?;
             let object = rd32(c, AUDIO_OBJECT_PTR);
             let arg = read_vid_engine(c, this, |v| v.saved_display_format) as u32;
             gvcall(
@@ -1723,7 +1765,9 @@ pub fn script_movie_stop(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
             if restore {
                 let g = game(c);
                 let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
-                gcall(c, CUTSCENE_FORCE_ON, [cut, arg, object, a3])?;
+                ssx3_game_visualfx::boardtrailfx_3::call_c_cut_scene_transition_man_force_on(
+                    c, cut,
+                )?;
             }
         }
     }
@@ -1747,44 +1791,24 @@ pub fn script_movie_stop(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
 ///
 /// The engine is adopted first, then its requests and bank slots; each member constructor
 /// adopts its own object.
-pub fn script_engine_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn script_engine_ctor(c: &mut Cpu, this: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
     adopt_script_engine(c, this);
     adopt_slots(c, this);
-    gcall(c, SCRIPT_DB_CTOR, [this, a1, a2, a3])?;
-    gcall(c, MOVIE_CTOR, [this.wrapping_add(ENGINE_MOVIE), a1, a2, a3])?;
-    gcall(
-        c,
-        INSTANCE_CTOR,
-        [this.wrapping_add(SE_DATA_MANAGER), 0, 0x100, a3],
-    )?;
+    crate::ssxscriptengine_5::call_script_db_ctor(c, this)?;
+    crate::scsndmgr::call_movie_ctor(c, this.wrapping_add(ENGINE_MOVIE))?;
+    call_data_instance_man_ctor(c, this.wrapping_add(SE_DATA_MANAGER), 0, 0x100)?;
     wr(c, this, 0x2ac, 0x0048_2100);
     wr(c, this, 0x518, 0x0048_21a0);
     wr(c, this, 0x528, 0x0048_2168);
     wr(c, this, 0x2a8, 0x0048_21b8);
     for view in 0..2u32 {
         let at = this.wrapping_add(SE_VIEW0 + SE_VIEW_SIZE * view);
-        gcall(c, VIEW_CTOR, [at, 0x0048_21b8, 0x100, a3])?;
+        crate::ssxscriptengine_7::call_view_obj_ctor(c, at)?;
     }
-    gcall(
-        c,
-        DUMMY_CTOR,
-        [this.wrapping_add(SE_DUMMY), 0x0048_21b8, 0x100, a3],
-    )?;
-    gcall(
-        c,
-        AUDIO_OBJ_CTOR,
-        [this.wrapping_add(SE_AUDIO_OBJ), 0x0048_21b8, 0x100, a3],
-    )?;
-    gcall(
-        c,
-        ANIM_BANK_CTOR,
-        [this.wrapping_add(SE_ANIM_BANKS), 0, 0xa, 0xf0],
-    )?;
-    gcall(
-        c,
-        SOUND_BANK_CTOR,
-        [this.wrapping_add(SE_SOUND_BANKS), 0, 0xa, 0x11],
-    )?;
+    crate::ssxscriptengine_3::call_dummy_obj_ctor(c, this.wrapping_add(SE_DUMMY))?;
+    crate::ssxscriptengine_5::call_audio_ctor(c, this.wrapping_add(SE_AUDIO_OBJ))?;
+    crate::scanimmgr::call_ctor(c, this.wrapping_add(SE_ANIM_BANKS), 0, 0xa, 0xf0)?;
+    crate::scsndmgr::call_ctor(c, this.wrapping_add(SE_SOUND_BANKS), 0, 0xa, 0x11)?;
     with_script_engine(c, this, |e| {
         e.master_table_header = 0;
         e.master_table = 0;
@@ -1804,11 +1828,11 @@ pub fn script_engine_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> 
     });
     wr32(c, GAME_GP_ADDR + 0x3c0, this);
     for slot in 0..BANK_SLOT_COUNT {
-        gcall(c, BANK_SLOT_CLEAR, [bank_slot_at(this, slot), 0, 0xa, 0x11])?;
+        call_script_bank_slot_clear(c, bank_slot_at(this, slot))?;
     }
     for view in 0..2u32 {
         let at = this.wrapping_add(SE_VIEW0 + SE_VIEW_SIZE * view);
-        gcall(c, VIEW_SET_INDEX, [at, view, 0xa, 0x11])?;
+        crate::ssxscriptengine_8::call_view_set_view_index(c, at, view)?;
     }
     Ok(this)
 }
@@ -1819,16 +1843,16 @@ pub fn script_engine_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> 
 /// debug table; every entry's name word (`+8`) is rebased on the debug file, or cleared without
 /// one. The no-skip frame count and the async count are cleared and the script database created
 /// (`(this, count, 10, 0x4000)`). `a2` / `a3` are passed on to the file loads.
-pub fn script_engine_load_master(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
+pub fn script_engine_load_master(c: &mut Cpu, this: u32, _a2: u32, _a3: u32) -> R<()> {
     let name = rd32(c, GAME_GP_ADDR + 0x3a4);
-    let header = gcall(c, FILE_LOAD, [name, 0, a2, a3])?;
+    let header = ssx3_game_sys::eafile::call_adapt_load_file(c, name, 0)?;
     let table = header.wrapping_add(4);
     with_script_engine(c, this, |e| {
         e.master_table_header = header;
         e.master_table = table;
     });
     let debug_name = rd32(c, GAME_GP_ADDR + 0x3a8);
-    let debug = gcall(c, FILE_LOAD, [debug_name, 0, a2, a3])?;
+    let debug = ssx3_game_sys::eafile::call_adapt_load_file(c, debug_name, 0)?;
     with_script_engine(c, this, |e| e.master_table_debug = debug);
     let count = rd32(c, header) as i32;
     for i in 0..count {
@@ -1853,13 +1877,13 @@ pub fn script_engine_load_master(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<
 /// header block freed and the debug block when there is one, the no-skip frame count and the
 /// three table words cleared. `a1`..`a3` are passed on to every callee. The two blocks are read
 /// once after the database is gone (freeing file blocks does not touch the engine).
-pub fn script_engine_unload_master(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
-    gcall(c, DESTROY_SCRIPT_DB, [this, a1, a2, a3])?;
+pub fn script_engine_unload_master(c: &mut Cpu, this: u32, _a1: u32, _a2: u32, _a3: u32) -> R<()> {
+    crate::bxscriptengine::call_destroy_script_database(c, this)?;
     let (header, debug) =
         read_script_engine(c, this, |e| (e.master_table_header, e.master_table_debug));
-    gcall(c, MEMORY_FREE, [header, a1, a2, a3])?;
+    ssx3_game_mem::block_alloc::call_free(c, header)?;
     if debug != 0 {
-        gcall(c, MEMORY_FREE, [debug, a1, a2, a3])?;
+        ssx3_game_mem::block_alloc::call_free(c, debug)?;
     }
     with_script_engine(c, this, |e| {
         e.num_frames_no_skip = 0;
@@ -1888,22 +1912,14 @@ pub fn script_engine_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         call_script_engine_unload_master(c, this, flags, a2, a3)?;
     }
     wr32(c, GAME_GP_ADDR + 0x3c0, 0);
-    gcall(
-        c,
-        SOUND_BANK_DTOR,
-        [this.wrapping_add(SE_SOUND_BANKS), 2, a2, a3],
-    )?;
-    gcall(
-        c,
-        ANIM_BANK_DTOR,
-        [this.wrapping_add(SE_ANIM_BANKS), 2, a2, a3],
-    )?;
+    crate::scsndmgr::call_dtor(c, this.wrapping_add(SE_SOUND_BANKS), 2)?;
+    crate::scanimmgr::call_dtor(c, this.wrapping_add(SE_ANIM_BANKS), 2)?;
     wr(c, this, 0x944, 0x0048_2298);
     wr(c, this, SE_AUDIO_OBJ, 0x0048_2260);
-    gcall(c, OBJECT_DTOR, [this.wrapping_add(0x938), 0, a2, a3])?;
+    crate::bxscriptengine::call_script_obj_dtor(c, this.wrapping_add(0x938), 0)?;
     wr(c, this, 0x928, 0x0048_2318);
     wr(c, this, SE_DUMMY, 0x0048_22e0);
-    gcall(c, OBJECT_DTOR, [this.wrapping_add(0x91c), 0, a2, a3])?;
+    crate::bxscriptengine::call_script_obj_dtor(c, this.wrapping_add(0x91c), 0)?;
     let first = this.wrapping_add(SE_VIEW0);
     let mut view = this.wrapping_add(SE_DUMMY);
     if first != 0 && first != view {
@@ -1917,13 +1933,9 @@ pub fn script_engine_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             }
         }
     }
-    gcall(
-        c,
-        INSTANCE_DTOR,
-        [this.wrapping_add(SE_DATA_MANAGER), 0, a2, a3],
-    )?;
-    gcall(c, MOVIE_DTOR, [this.wrapping_add(ENGINE_MOVIE), 0, a2, a3])?;
-    gcall(c, SCRIPT_DB_DTOR, [this, flags, a2, a3])?;
+    call_data_instance_man_dtor(c, this.wrapping_add(SE_DATA_MANAGER), 0)?;
+    crate::scsndmgr::call_movie_dtor(c, this.wrapping_add(ENGINE_MOVIE), 0)?;
+    crate::ssxscriptengine_6::call_script_db_dtor(c, this, flags)?;
     Ok(())
 }
 
@@ -1964,10 +1976,10 @@ pub fn script_list_get_field_b0(c: &mut Cpu, this: u32) -> u32 {
 /// `void tNISList_PlayNextScriptOnAvailable()` (0x277800, `ScriptList_TryAdvance`): the next
 /// entry is checked (`ScriptList_CheckNextReady`); unless the list is paused on loading
 /// (`+0xa8`) it moves on (`ScriptList_NextEntry`). `a1`..`a3` are passed on to both.
-pub fn script_list_try_advance(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
-    gcall(c, LIST_CHECK_NEXT_READY, [this, a1, a2, a3])?;
+pub fn script_list_try_advance(c: &mut Cpu, this: u32, _a1: u32, a2: u32, a3: u32) -> R<()> {
+    call_script_list_check_next_ready(c, this, a2, a3)?;
     if rd(c, this, NL_PAUSED_ON_LOADING) == 0 {
-        gcall(c, LIST_NEXT_ENTRY, [this, a1, a2, a3])?;
+        call_script_list_next_entry(c, this, a2, a3)?;
     }
     Ok(())
 }
@@ -1988,7 +2000,7 @@ pub fn script_list_add_movie(
     t1: u32,
 ) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
-    if gcall(c, QUEUE_IS_FULL, [queue, a1, a2, a3])? != 0 {
+    if crate::videngine::call_queue_is_full(c, queue)? != 0 {
         return Ok(0);
     }
     // The entry `Queue_Push` copies (and the stale `a1` after it): guest memory.
@@ -2000,38 +2012,34 @@ pub fn script_list_add_movie(
         wr32(c, buf + 0x10, a3);
         wr32(c, buf + 0x14, t0);
         wr32(c, buf + 0x18, t1);
-        gcall(c, QUEUE_PUSH, [queue, buf, a2, a3])?;
+        crate::videngine::call_queue_push(c, queue, buf)?;
         if rd(c, this, NL_STATE) == 0 {
             return Ok(1);
         }
         if (rd(c, this, NL_NEXT_PENDING) as i32) >= 0 {
             return Ok(1);
         }
-        let count = gcall(c, QUEUE_COUNT, [queue, buf, a2, a3])?;
+        let count = crate::videngine::call_queue_count(c, queue)?;
         let pending = call_script_list_prepare_entry(c, this, count.wrapping_sub(1), 0, a3)?;
         wr(c, this, NL_NEXT_PENDING, pending);
         if rd(c, this, NL_STATE) != STATE_PLAYING {
             return Ok(1);
         }
-        let head = gcall(c, QUEUE_AT, [queue, 0, 0, a3])?;
-        let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, head, 0, a3])?;
-        let (waiting, a1) = if movie != 0 {
+        let head = crate::videngine::call_queue_at(c, queue, 0)?;
+        let movie = call_script_list_is_movie_entry(c, head)?;
+        let (waiting, _a1) = if movie != 0 {
             let engine = rd(c, this, NL_ENGINE);
-            let id = gcall(
-                c,
-                MOVIE_GET_ID,
-                [engine.wrapping_add(ENGINE_MOVIE), head, 0, a3],
-            )?;
+            let id = crate::videngine::call_get_id(c, engine.wrapping_add(ENGINE_MOVIE))?;
             (id != 0, head)
         } else {
-            let head = gcall(c, QUEUE_AT, [queue, 0, 0, a3])?;
+            let head = crate::videngine::call_queue_at(c, queue, 0)?;
             let handle = rd(c, head, ENTRY_HANDLE);
             let engine = rd(c, this, NL_ENGINE);
-            let proc = gcall(c, ENGINE_GET_PROCESS_IN_SEQ, [engine, handle, 0, a3])?;
+            let proc = crate::bxscriptengine::call_get_process_in_seq(c, engine, handle)?;
             (play_state(c, proc) == PROC_ENDING, handle)
         };
         if waiting {
-            gcall(c, LIST_CHECK_NEXT_READY, [this, a1, 0, a3])?;
+            call_script_list_check_next_ready(c, this, 0, a3)?;
         }
         Ok(1)
     })
@@ -2044,18 +2052,18 @@ pub fn script_list_add_movie(
 /// (`PrepareEntry(this, old count, 0)`). 1 then. `a2` / `a3` are passed on.
 pub fn script_list_take_from(c: &mut Cpu, this: u32, from: u32, a2: u32, a3: u32) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
-    let count = gcall(c, QUEUE_COUNT, [queue, from, a2, a3])?;
+    let count = crate::videngine::call_queue_count(c, queue)?;
     if rd(c, from, NL_STATE) == STATE_PLAYING {
         return Ok(0);
     }
     let from_queue = from.wrapping_add(NL_QUEUE);
-    if gcall(c, QUEUE_COUNT, [from_queue, from, a2, a3])? == 0 {
+    if crate::videngine::call_queue_count(c, from_queue)? == 0 {
         return Ok(1);
     }
     // The entry `Queue_Pop` fills and `Queue_Push` copies: guest memory.
     lend(c, 0x20, |c, buf| -> R<u32> {
-        while gcall(c, QUEUE_POP, [from_queue, buf, a2, a3])? != 0 {
-            gcall(c, QUEUE_PUSH, [queue, buf, a2, a3])?;
+        while crate::videngine::call_queue_pop(c, from_queue, buf)? != 0 {
+            crate::videngine::call_queue_push(c, queue, buf)?;
         }
         call_script_list_stop(c, from, 1, a2, a3)?;
         if rd(c, this, NL_STATE) == 0 {
@@ -2079,13 +2087,19 @@ pub fn script_list_set_paused_nested(c: &mut Cpu, this: u32, on: u32, a3: u32) -
 
 /// `int tNISList::GetVideoCategory(int i)` (0x276a08, `ScriptList_GetEntryExtType`): the category
 /// of entry `i` when it is in range and a video (29 or more), else 0x20.
-pub fn script_list_get_entry_ext_type(c: &mut Cpu, this: u32, i: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn script_list_get_entry_ext_type(
+    c: &mut Cpu,
+    this: u32,
+    i: u32,
+    _a2: u32,
+    _a3: u32,
+) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
-    let count = gcall(c, QUEUE_COUNT, [queue, i, a2, a3])? as i32;
+    let count = crate::videngine::call_queue_count(c, queue)? as i32;
     if (i as i32) < count {
-        let entry = gcall(c, QUEUE_AT, [queue, i, a2, a3])?;
+        let entry = crate::videngine::call_queue_at(c, queue, i)?;
         if (rd32(c, entry) as i32) >= 29 {
-            let entry = gcall(c, QUEUE_AT, [queue, i, a2, a3])?;
+            let entry = crate::videngine::call_queue_at(c, queue, i)?;
             return Ok(rd32(c, entry));
         }
     }
@@ -2100,16 +2114,16 @@ pub fn script_list_get_entry_script_index(
     c: &mut Cpu,
     this: u32,
     i: u32,
-    a2: u32,
-    a3: u32,
+    _a2: u32,
+    _a3: u32,
 ) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
-    let count = gcall(c, QUEUE_COUNT, [queue, i, a2, a3])? as i32;
+    let count = crate::videngine::call_queue_count(c, queue)? as i32;
     if (i as i32) >= count {
         return Ok(0xffff_ffff);
     }
-    let entry = gcall(c, QUEUE_AT, [queue, i, a2, a3])?;
-    if gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry, a2, a3])? != 0 {
+    let entry = crate::videngine::call_queue_at(c, queue, i)?;
+    if call_script_list_is_movie_entry(c, entry)? != 0 {
         return Ok(0xffff_ffff);
     }
     let index = rd(c, entry, ENTRY_SCRIPT_INDEX);
@@ -2121,20 +2135,20 @@ pub fn script_list_get_entry_script_index(
         return Ok(0xffff_ffff);
     }
     let engine = rd(c, this, NL_ENGINE);
-    gcall(c, PROCESS_SCRIPT_ID, [engine, handle, a2, a3])
+    crate::bxscriptengine::call_get_process_script_id(c, engine, handle)
 }
 
 /// `cScriptPlayerMain* tNISList::GetScriptPlayer(int i)` (0x276b08, `ScriptList_GetEntryScript`):
 /// the process of entry `i` (`ScriptEngine_GetProcessInSeq` of its handle) when `i` is in range,
 /// the entry is not a movie and has a handle (`+0xc` not negative); else 0.
-pub fn script_list_get_entry_script(c: &mut Cpu, this: u32, i: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn script_list_get_entry_script(c: &mut Cpu, this: u32, i: u32, _a2: u32, _a3: u32) -> R<u32> {
     let queue = this.wrapping_add(NL_QUEUE);
-    let count = gcall(c, QUEUE_COUNT, [queue, i, a2, a3])? as i32;
+    let count = crate::videngine::call_queue_count(c, queue)? as i32;
     if (i as i32) >= count {
         return Ok(0);
     }
-    let entry = gcall(c, QUEUE_AT, [queue, i, a2, a3])?;
-    if gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry, a2, a3])? != 0 {
+    let entry = crate::videngine::call_queue_at(c, queue, i)?;
+    if call_script_list_is_movie_entry(c, entry)? != 0 {
         return Ok(0);
     }
     let handle = rd(c, entry, ENTRY_HANDLE);
@@ -2142,19 +2156,19 @@ pub fn script_list_get_entry_script(c: &mut Cpu, this: u32, i: u32, a2: u32, a3:
         return Ok(0);
     }
     let engine = rd(c, this, NL_ENGINE);
-    gcall(c, ENGINE_GET_PROCESS_IN_SEQ, [engine, handle, a2, a3])
+    crate::bxscriptengine::call_get_process_in_seq(c, engine, handle)
 }
 
 /// `int tNISList::GetLength()` (0x276ca8, `ScriptList_Count`): the queue's count.
-pub fn script_list_count(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, QUEUE_COUNT, [this.wrapping_add(NL_QUEUE), a1, a2, a3])
+pub fn script_list_count(c: &mut Cpu, this: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    crate::videngine::call_queue_count(c, this.wrapping_add(NL_QUEUE))
 }
 
 /// `bool tNISList::IsPendingScriptReady()` (0x277100, `ScriptList_IsNextReady`): 0 while the list
 /// is loading (state 1), 1 without a pending entry (`+0xbc` negative); else the pending entry:
 /// a movie is ready with a handle (`+0xc` not negative), a script when its process is in state 2.
 /// `a2` / `a3` are passed on (`a1` is the pending index for the first queue lookup).
-pub fn script_list_is_next_ready(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn script_list_is_next_ready(c: &mut Cpu, this: u32, _a2: u32, _a3: u32) -> R<u32> {
     if rd(c, this, NL_STATE) == STATE_LOADING {
         return Ok(0);
     }
@@ -2163,31 +2177,31 @@ pub fn script_list_is_next_ready(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<
         return Ok(1);
     }
     let queue = this.wrapping_add(NL_QUEUE);
-    let entry = gcall(c, QUEUE_AT, [queue, pending, a2, a3])?;
-    if gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry, a2, a3])? != 0 {
+    let entry = crate::videngine::call_queue_at(c, queue, pending)?;
+    if call_script_list_is_movie_entry(c, entry)? != 0 {
         return Ok(((rd(c, entry, ENTRY_HANDLE) as i32) >= 0) as u32);
     }
     let pending = rd(c, this, NL_NEXT_PENDING);
-    let entry = gcall(c, QUEUE_AT, [queue, pending, a2, a3])?;
+    let entry = crate::videngine::call_queue_at(c, queue, pending)?;
     let engine = rd(c, this, NL_ENGINE);
     let handle = rd(c, entry, ENTRY_HANDLE);
-    let state = gcall(c, ENGINE_GET_PROCESS_STATE, [engine, handle, a2, a3])?;
+    let state = crate::bxscriptengine::call_get_process_state(c, engine, handle)?;
     Ok((state == 2) as u32)
 }
 
 /// `bool tNISList::IsListFull()` (0x2771a8, `ScriptList_IsFull`): the queue's full test.
-pub fn script_list_is_full(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, QUEUE_IS_FULL, [this.wrapping_add(NL_QUEUE), a1, a2, a3])
+pub fn script_list_is_full(c: &mut Cpu, this: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    crate::videngine::call_queue_is_full(c, this.wrapping_add(NL_QUEUE))
 }
 
 /// `bool tNISList::IsPlayingVideo()` (0x277248, `ScriptList_IsPlayingMovie`): 0 unless the list is
 /// playing; then whether its head is a movie entry.
-pub fn script_list_is_playing_movie(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn script_list_is_playing_movie(c: &mut Cpu, this: u32, _a2: u32, _a3: u32) -> R<u32> {
     if rd(c, this, NL_STATE) != STATE_PLAYING {
         return Ok(0);
     }
-    let head = gcall(c, QUEUE_AT, [this.wrapping_add(NL_QUEUE), 0, a2, a3])?;
-    gcall(c, LIST_IS_MOVIE_ENTRY, [this, head, a2, a3])
+    let head = crate::videngine::call_queue_at(c, this.wrapping_add(NL_QUEUE), 0)?;
+    call_script_list_is_movie_entry(c, head)
 }
 
 /// `void tNISList::DoTransitionToNext()` (0x277980, `ScriptList_StartTransition`): in a transition
@@ -2201,13 +2215,13 @@ pub fn script_list_start_transition(c: &mut Cpu, this: u32, a2: u32, a3: u32) ->
             return Ok(1);
         }
         let g = game(c);
-        let tm = gcall(c, GET_TRANSITION_MAN, [g, 0, a2, a3])?;
-        gcall(c, TRANSITION_STOP, [tm, 0, a2, a3])?;
+        let tm = ssx3_game_main::gameload::call_game_module_get_transition_man(c, g, 0)?;
+        ssx3_game_visualfx::angerfx_2::call_transition_stop(c, tm)?;
         return Ok(0);
     }
     let queue = this.wrapping_add(NL_QUEUE);
-    let entry = gcall(c, QUEUE_AT, [queue, 0, a2, a3])?;
-    let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry, a2, a3])?;
+    let entry = crate::videngine::call_queue_at(c, queue, 0)?;
+    let movie = call_script_list_is_movie_entry(c, entry)?;
     let finished = if movie != 0 {
         start_transition_movie(c, this, entry, a2, a3)?;
         true
@@ -2226,9 +2240,9 @@ pub fn script_list_start_transition(c: &mut Cpu, this: u32, a2: u32, a3: u32) ->
 fn start_transition_movie(c: &mut Cpu, this: u32, entry: u32, a2: u32, a3: u32) -> R<()> {
     let info = call_script_list_get_movie_info(c, this, entry, a2, a3)?;
     let g = game(c);
-    let tm = gcall(c, GET_TRANSITION_MAN, [g, 0, a2, a3])?;
+    let tm = ssx3_game_main::gameload::call_game_module_get_transition_man(c, g, 0)?;
     if rd(c, tm, TM_PLAYING) != 0 {
-        gcall(c, TRANSITION_STOP, [tm, 0, a2, a3])?;
+        ssx3_game_visualfx::angerfx_2::call_transition_stop(c, tm)?;
     }
     c.f[1] = rd(c, info, MOVIE_INFO_DURATION);
     c.f[0] = 0;
@@ -2239,14 +2253,17 @@ fn start_transition_movie(c: &mut Cpu, this: u32, entry: u32, a2: u32, a3: u32) 
     let target = rd(c, info, MOVIE_INFO_TARGET);
     if kind == KIND_CAPTURED {
         let engine = rd32(c, ENGINE_GLOBAL);
-        let made = gcall(c, MAKE_TRANSITION, [engine, KIND_CAPTURED, target, a3])?;
-        c.f[12] = rd(c, info, MOVIE_INFO_DURATION);
-        gcall(c, TRANSITION_SCREEN_GRAB, [tm, 2, made, 0])?;
+        let made =
+            crate::ssxscriptengine_7::call_get_transition_target(c, engine, KIND_CAPTURED, target)?;
+        let arg1 = rd(c, info, MOVIE_INFO_DURATION);
+        ssx3_game_visualfx::boardwakefx_4::call_c_transition_man_start_captured(
+            c, tm, 2, made, 0, arg1,
+        )?;
     } else {
         let engine = rd(c, this, NL_ENGINE);
-        let made = gcall(c, MAKE_TRANSITION, [engine, kind, target, a3])?;
-        c.f[12] = rd(c, info, MOVIE_INFO_DURATION);
-        gcall(c, TRANSITION_START_OUT, [tm, 2, made, a3])?;
+        let made = crate::ssxscriptengine_7::call_get_transition_target(c, engine, kind, target)?;
+        let arg0 = rd(c, info, MOVIE_INFO_DURATION);
+        ssx3_game_visualfx::boardwakefx_4::call_c_transition_man_start_out(c, tm, 2, made, arg0)?;
     }
     wr(c, this, NL_WAIT_FRAMES, 0);
     Ok(())
@@ -2258,15 +2275,15 @@ fn start_transition_movie(c: &mut Cpu, this: u32, entry: u32, a2: u32, a3: u32) 
 /// captured kind makes a screen grab over the in frames; any other kind a transition over all
 /// three (`false` when its target cannot be made). The list then waits (`+0xb8`) for it and
 /// flags the transition when the wait is above 0.
-fn start_transition_script(c: &mut Cpu, this: u32, entry: u32, a2: u32, a3: u32) -> R<bool> {
+fn start_transition_script(c: &mut Cpu, this: u32, entry: u32, _a2: u32, _a3: u32) -> R<bool> {
     let handle = rd(c, entry, ENTRY_HANDLE);
     let engine = rd32(c, ENGINE_GLOBAL);
-    let proc = gcall(c, ENGINE_GET_PROCESS_IN_SEQ, [engine, handle, a2, a3])?;
-    let info = gcall(c, SCRIPT_DATA_GET_INFO, [proc, handle, a2, a3])?;
+    let proc = crate::bxscriptengine::call_get_process_in_seq(c, engine, handle)?;
+    let info = crate::ssxscriptengine_7::call_data_get_info(c, proc)?;
     let g = game(c);
-    let tm = gcall(c, GET_TRANSITION_MAN, [g, 0, a2, a3])?;
+    let tm = ssx3_game_main::gameload::call_game_module_get_transition_man(c, g, 0)?;
     if rd(c, tm, TM_PLAYING) != 0 {
-        gcall(c, TRANSITION_STOP, [tm, 0, a2, a3])?;
+        ssx3_game_visualfx::angerfx_2::call_transition_stop(c, tm)?;
     }
     let frames = (rdh(c, info, TI_IN) as i32)
         .wrapping_add(rdh(c, info, TI_HOLD) as i32)
@@ -2278,23 +2295,32 @@ fn start_transition_script(c: &mut Cpu, this: u32, entry: u32, a2: u32, a3: u32)
     let engine = rd32(c, ENGINE_GLOBAL);
     if kind == KIND_CAPTURED {
         let target = rdb(c, info, TI_TARGET);
-        let made = gcall(c, MAKE_TRANSITION, [engine, KIND_CAPTURED, target, a3])?;
+        let made =
+            crate::ssxscriptengine_7::call_get_transition_target(c, engine, KIND_CAPTURED, target)?;
         let frames_in = rdh(c, info, TI_IN) as i32;
         c.f[0] = rd32(c, STEP_CAPTURED);
-        c.f[12] = (FpuF32::from_i32(frames_in) * FpuF32(c.f[0])).0;
-        gcall(c, TRANSITION_SCREEN_GRAB, [tm, 2, made, 0])?;
+        ssx3_game_visualfx::boardwakefx_4::call_c_transition_man_start_captured(
+            c,
+            tm,
+            2,
+            made,
+            0,
+            (FpuF32::from_i32(frames_in) * FpuF32(c.f[0])).0,
+        )?;
         wr(c, this, NL_WAIT_FRAMES, 0);
     } else {
         let target = rdb(c, info, TI_TARGET);
         let list_engine = rd(c, this, NL_ENGINE);
-        let probe = gcall(c, MAKE_TRANSITION, [list_engine, kind, target, a3])?;
+        let probe =
+            crate::ssxscriptengine_7::call_get_transition_target(c, list_engine, kind, target)?;
         if probe == 0 {
             return Ok(false);
         }
         let kind = rdb(c, info, TI_KIND);
         let target = rdb(c, info, TI_TARGET);
         let list_engine = rd(c, this, NL_ENGINE);
-        let made = gcall(c, MAKE_TRANSITION, [list_engine, kind, target, a3])?;
+        let made =
+            crate::ssxscriptengine_7::call_get_transition_target(c, list_engine, kind, target)?;
         let frames_in = rdh(c, info, TI_IN) as i32;
         let frames_hold = rdh(c, info, TI_HOLD) as i32;
         let frames_out = rdh(c, info, TI_OUT) as i32;
@@ -2323,7 +2349,7 @@ fn start_transition_script(c: &mut Cpu, this: u32, entry: u32, a2: u32, a3: u32)
 /// (`on`) or resumed: a movie through `ScriptMovie_SetPaused`, a script's process through the
 /// engine (paused in states 3 to 5, resumed in state 5); a cut-scene list pauses its transition
 /// manager too. `hard` stays in `a2` for the callees.
-pub fn script_list_set_paused(c: &mut Cpu, this: u32, on: u32, hard: u32, a3: u32) -> R<()> {
+pub fn script_list_set_paused(c: &mut Cpu, this: u32, on: u32, hard: u32, _a3: u32) -> R<()> {
     if rd(c, this, NL_STATE) != STATE_PLAYING {
         return Ok(());
     }
@@ -2357,28 +2383,24 @@ pub fn script_list_set_paused(c: &mut Cpu, this: u32, on: u32, hard: u32, a3: u3
     }
     let flag = (on != 0) as u32;
     let queue = this.wrapping_add(NL_QUEUE);
-    let entry = gcall(c, QUEUE_AT, [queue, 0, hard, a3])?;
-    let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry, hard, a3])?;
+    let entry = crate::videngine::call_queue_at(c, queue, 0)?;
+    let movie = call_script_list_is_movie_entry(c, entry)?;
     let engine = rd(c, this, NL_ENGINE);
     if movie != 0 {
-        gcall(
-            c,
-            MOVIE_SET_PAUSED,
-            [engine.wrapping_add(ENGINE_MOVIE), flag, hard, a3],
-        )?;
+        crate::videngine::call_set_paused(c, engine.wrapping_add(ENGINE_MOVIE), flag)?;
     } else {
         let handle = rd(c, entry, ENTRY_HANDLE);
-        let state = gcall(c, ENGINE_GET_PROCESS_STATE, [engine, handle, hard, a3])?;
+        let state = crate::bxscriptengine::call_get_process_state(c, engine, handle)?;
         if flag != 0 {
             if state.wrapping_sub(3) < 3 {
                 let handle = rd(c, entry, ENTRY_HANDLE);
                 let engine = rd(c, this, NL_ENGINE);
-                gcall(c, ENGINE_PAUSE_PROCESS, [engine, handle, hard, a3])?;
+                crate::bxscriptengine::call_pause_process(c, engine, handle)?;
             }
         } else if state == 5 {
             let handle = rd(c, entry, ENTRY_HANDLE);
             let engine = rd(c, this, NL_ENGINE);
-            gcall(c, ENGINE_RESUME_PROCESS, [engine, handle, hard, a3])?;
+            crate::bxscriptengine::call_resume_process(c, engine, handle)?;
         }
     }
     if rd(c, this, NL_IS_CUT_SCENE_HANDLER) == 0 {
@@ -2386,11 +2408,11 @@ pub fn script_list_set_paused(c: &mut Cpu, this: u32, on: u32, hard: u32, a3: u3
     }
     let g = game(c);
     let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
-    gcall(c, CUTSCENE_SET_PAUSED, [cut, flag, hard, a3])?;
+    ssx3_game_visualfx::boardtrailfx_3::call_c_cut_scene_transition_man_set_paused(c, cut, flag)?;
     let g = game(c);
-    let tm = gcall(c, GET_TRANSITION_MAN, [g, 0, hard, a3])?;
+    let tm = ssx3_game_main::gameload::call_game_module_get_transition_man(c, g, 0)?;
     if rd(c, tm, TM_PLAYING) != 0 {
-        gcall(c, TRANSITION_SET_PAUSED, [tm, flag, hard, a3])?;
+        ssx3_game_visualfx::boardwakefx_4::call_c_transition_man_set_paused(c, tm, flag)?;
     }
     Ok(())
 }
@@ -2400,8 +2422,8 @@ pub fn script_list_set_paused(c: &mut Cpu, this: u32, on: u32, hard: u32, a3: u3
 /// 0x535610 selects (its first word masked with 0x300000 equal to 0x200000: the second array,
 /// else the first); 0x1c bytes per record. The BE library's interface (whose result is not
 /// used) is fetched first, as the old body does.
-pub fn script_list_get_movie_info(c: &mut Cpu, this: u32, key: u32, a2: u32, a3: u32) -> R<u32> {
-    let be = gcall(c, BE_GET_INSTANCE, [this, key, a2, a3])?;
+pub fn script_list_get_movie_info(c: &mut Cpu, _this: u32, key: u32, a2: u32, a3: u32) -> R<u32> {
+    let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
     gcall(c, BE_GET_INTERFACE, [be, 4, a2, a3])?;
     let base = if rd32(c, MOVIE_TABLE) & 0x0030_0000 != 0x0020_0000 {
         MOVIE_RECORDS_A
@@ -2435,7 +2457,7 @@ pub fn script_list_skip_2(c: &mut Cpu, this: u32, delta: u32, force: u32, a3: u3
     if (target as i32) < (pending as i32) {
         target = pending;
     }
-    let count = gcall(c, QUEUE_COUNT, [queue, delta, force, a3])?;
+    let count = crate::videngine::call_queue_count(c, queue)?;
     if rd(c, this, NL_STATE) != STATE_PLAYING {
         wr(c, this, NL_SKIP_POS, 0);
         if (target as i32) >= (count as i32) {
@@ -2456,19 +2478,15 @@ pub fn script_list_skip_2(c: &mut Cpu, this: u32, delta: u32, force: u32, a3: u3
     wr(c, this, NL_SKIP_POS, target);
     let (mut a1, mut a2) = (pending, force);
     if (pending as i32) > 0 && (pending as i32) < (target as i32) {
-        let entry = gcall(c, QUEUE_AT, [queue, pending, a2, a3])?;
-        let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry, a2, a3])?;
+        let entry = crate::videngine::call_queue_at(c, queue, pending)?;
+        let movie = call_script_list_is_movie_entry(c, entry)?;
         if movie == 0 {
             let engine = rd(c, this, NL_ENGINE);
             let handle = rd(c, entry, ENTRY_HANDLE);
-            gcall(c, ENGINE_KILL_PROCESS, [engine, handle, a2, a3])?;
+            crate::bxscriptengine::call_kill_process(c, engine, handle)?;
         } else if rd(c, entry, ENTRY_HANDLE) != 0 {
             let engine = rd(c, this, NL_ENGINE);
-            gcall(
-                c,
-                MOVIE_STOP,
-                [engine.wrapping_add(ENGINE_MOVIE), a1, a2, a3],
-            )?;
+            call_script_movie_stop(c, engine.wrapping_add(ENGINE_MOVIE), a2, a3)?;
         }
         wr(c, entry, ENTRY_HANDLE, 0xffff_ffff);
         wr(c, this, NL_NEXT_PENDING, 0xffff_ffff);
@@ -2486,7 +2504,7 @@ pub fn script_list_skip_2(c: &mut Cpu, this: u32, delta: u32, force: u32, a3: u3
     let next = if force == 0 {
         rd(c, this, NL_NEXT_PENDING)
     } else {
-        if gcall(c, LIST_START_TRANSITION, [this, a1, a2, a3])? != 0 {
+        if call_script_list_start_transition(c, this, a2, a3)? != 0 {
             return Ok(rd(c, this, NL_STATE));
         }
         rd(c, this, NL_NEXT_PENDING)

@@ -64,8 +64,6 @@ const NO_ARGS: [u32; 0] = [];
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
 /// `Rider_LaunchIntoAir(rider)` (the slew step in `f12`).
 const LAUNCH_INTO_AIR: u32 = 0x0011_4298;
-/// `RiderRailslideState_CollideWalls(state)` (the old body leaves `a1 = 3`).
-const RAIL_COLLIDE_WALLS: u32 = 0x0013_c140;
 /// `SSXAudioSystem_PlayTakeoffSound(audio, rider)`.
 const PLAY_TAKEOFF_SOUND: u32 = 0x0029_4170;
 /// `AI_GetFrameCounter()`.
@@ -73,12 +71,6 @@ const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 /// `BELibrary_GetInstance()` / `BELibrary_GetInterface(be, index)` /
 /// `BECharInt_GetAttrib3Factor_2(iface, a, b)` (float in `f0`, unused by the caller).
 const BE_INSTANCE: u32 = 0x0014_dc80;
-const BE_INTERFACE: u32 = 0x0014_dd58;
-const ATTRIB3_FACTOR: u32 = 0x0014_8e68;
-/// `CollSegment_ctor(seg, a, b, 2)` (the radius in `f12`) and
-/// `OverlapList_CollideVolume(list, seg, out, 64, hint)`.
-const COLL_SEGMENT_CTOR: u32 = 0x0032_e100;
-const OVERLAP_COLLIDE_VOLUME: u32 = 0x0033_3ef8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -298,7 +290,7 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     let rider = vbase(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, hull, |x| x.sph_mask = 3);
-    gcall(c, RAIL_COLLIDE_WALLS, [this, 3])?;
+    crate::handplantcontrol_8::call_rider_railslide_state_collide_walls(c, this)?;
     let rider = vbase(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, hull, |x| x.sph_mask = 0xffff_ffff);
@@ -535,11 +527,11 @@ pub fn rider_ground_state_compute_carve_accel(
     r = r * (-v2);
 
     // The back-end's attribute query (the answer is dropped).
-    let be = gcall(c, BE_INSTANCE, NO_ARGS)?;
-    let iface = gcall(c, BE_INTERFACE, [be, 3])?;
+    let _be = gcall(c, BE_INSTANCE, NO_ARGS)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 3)?;
     let rider = vbase(c, gs + GS_RIDER);
     let (attrib_a, attrib_b) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
-    gcall(c, ATTRIB3_FACTOR, [iface, attrib_a, attrib_b])?;
+    ssx3_game_be::rider_attributes::call_attrib3_factor_148e68(c, attrib_a, attrib_b)?;
 
     // The speed factor's damping.
     let rider = vbase(c, gs + GS_RIDER);
@@ -681,15 +673,24 @@ fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, lent: u32) -> R<boo
     let b = vadd(start, vscale(up, VuF32::from_f32(200.0)));
     wrq(c, end_a, a);
     wrq(c, end_b, b);
-    c.f[12] = 0.5f32.to_bits();
-    gcall(c, COLL_SEGMENT_CTOR, [seg, end_a, end_b, 2])?;
+    ssx3_game_intersect::riderspheretree_3::call_coll_segment_ctor(
+        c,
+        seg,
+        end_a,
+        end_b,
+        2,
+        0.5f32.to_bits(),
+    )?;
 
     let rider = vbase(c, this + GS_RIDER);
     let (list, hint) = read_rider(c, rider, |x| (x.overlap_list, x.line_hint));
-    let n = gcall(
+    let n = ssx3_game_intersect::worldsphtree::call_overlap_list_collide_volume(
         c,
-        OVERLAP_COLLIDE_VOLUME,
-        [list, seg, contacts, PROBE_CONTACT_COUNT, hint],
+        list,
+        seg,
+        contacts,
+        PROBE_CONTACT_COUNT,
+        hint,
     )? as i32;
 
     let rider = vbase(c, this + GS_RIDER);

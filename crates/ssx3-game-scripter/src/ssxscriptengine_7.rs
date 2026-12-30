@@ -35,6 +35,7 @@
 //! void functions), and the stack words `ScriptEngine_GetTransitionTarget` reads for a mode
 //! other than 0 and 1 (the colour is then the stack's previous contents; here it is zero).
 
+#[cfg(test)]
 const GET_BINDING_PROCESS: u32 = 0x0027_d2f0;
 /// `ScriptEngine_GetInstance()` / `ScriptEngine_GetBindingProcess(engine, binding)`.
 #[cfg(test)]
@@ -119,8 +120,10 @@ fn zero_floats(c: &mut Cpu) {
 /// `f12..f15`.
 #[cfg(test)]
 const STOP_TRANSITION: u32 = 0x0028_2db0;
+#[cfg(test)]
 const START_TRANSITION: u32 = 0x0028_2dd0;
 /// `ScriptObjCam_SetWeight(cam)` (`f12` the weight).
+#[cfg(test)]
 const CAM_SET_WEIGHT: u32 = 0x0027_d788;
 /// `ScriptViewObj_BindCamSlot(this, slot, value)` / `ScriptViewObj_GetSlotCam(this, slot)`.
 #[cfg(test)]
@@ -133,6 +136,7 @@ const VIEW_READ_FIELDS: u32 = 0x0027_c8e0;
 #[cfg(test)]
 const VIEW_GET_PARAMS: u32 = 0x0027_c888;
 /// `ScriptViewObj_CutToShot(this, frame)` (`f12` the current frame).
+#[cfg(test)]
 const CUT_TO_SHOT: u32 = 0x0028_1c68;
 /// `ScriptEngine_ClearObjBindingFilter(engine, slot)` / `ScriptObjCam_SetBinding(cam, anim)`.
 #[cfg(test)]
@@ -146,6 +150,7 @@ const REMOVE_BOX: u32 = 0x0010_33f8;
 #[cfg(test)]
 const VIEW_RESET: u32 = 0x0028_1a50;
 /// `ScriptObj_Deactivate(obj, player)`.
+#[cfg(test)]
 const OBJ_DEACTIVATE: u32 = 0x0028_3440;
 /// `ScriptObj_ctor(obj, handle)`, `ScriptBinding_ctor(binding)`, `ScriptCamBinding_ctor(binding)`.
 #[cfg(test)]
@@ -162,20 +167,25 @@ const SOUND_BANK_FIND: u32 = 0x0028_36d8;
 /// `InSeq_GetHeaderExtra(data)` / `ScriptEngine_GetSeqProcessScript(engine, instance)`.
 #[cfg(test)]
 const HEADER_EXTRA: u32 = 0x0027_4c38;
+#[cfg(test)]
 const SEQ_PROCESS_SCRIPT: u32 = 0x0028_2bb0;
 /// `operator_new_named(size, name, a2, a3)`.
+#[cfg(test)]
 const NEW_NAMED: u32 = 0x0031_7e30;
 /// `ScriptEngine_LoadBankSync(...)` and `ScriptEngine_LoadBankAsync(...)`.
 const LOAD_BANK_SYNC: u32 = 0x0027_b268;
 const LOAD_BANK_ASYNC: u32 = 0x0027_b370;
 /// `ScriptObj_Register(obj)`, `ScriptList_ctor(list)`.
+#[cfg(test)]
 const OBJ_REGISTER: u32 = 0x0028_3298;
 #[cfg(test)]
 const LIST_CTOR: u32 = 0x0027_5d10;
 /// `BE_GetInstance()`, `BE_GetInterface(be, 0)`, the race interface's track info.
 #[cfg(test)]
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
+#[cfg(test)]
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
+#[cfg(test)]
 const TRACK_INFO: u32 = 0x0014_4bc0;
 /// The `cBXString` functions: `String(str, cstr)`, `str = prefix + string`, `str = string + cstr`,
 /// `~String(str, 2)`, `str = string`.
@@ -198,8 +208,11 @@ const LIST_STOP: u32 = 0x0027_6868;
 #[cfg(test)]
 const EXIT_SCRIPT_MODE: u32 = 0x0027_bf90;
 /// The synchronous file reads: `FILE_loadatz(name, mem, 0)`, `FILE_loadz(name)`, `BXFILE_size(name)`.
+#[cfg(test)]
 const FILE_LOAD_INTO: u32 = 0x003e_1bb8;
+#[cfg(test)]
 const FILE_LOADZ: u32 = 0x003e_1908;
+#[cfg(test)]
 const FILE_SIZE: u32 = 0x0031_7f98;
 /// `ScriptBankSlot_Clear(slot)` / `DataInstanceMan_AddData(manager, name, data, size)`.
 #[cfg(test)]
@@ -207,6 +220,7 @@ const CLEAR_SLOT: u32 = 0x0027_7f08;
 #[cfg(test)]
 const ADD_DATA: u32 = 0x0027_5920;
 /// `ScriptEngine_EvalChoiceParams(engine, flags)`, `Rand_NextMain()`, `free(ptr)`.
+#[cfg(test)]
 const EVAL_CHOICE_PARAMS: u32 = 0x0027_bdb8;
 #[cfg(test)]
 const RAND_NEXT: u32 = 0x0031_77f0;
@@ -214,6 +228,7 @@ const RAND_NEXT: u32 = 0x0031_77f0;
 const MEM_FREE: u32 = 0x0031_7e98;
 /// The transition objects: `operator_new(size)`, the fade constructor, the wipe constructor
 /// `(obj, colour, dx, dy)` and the random wipe's `(obj, colour)`.
+#[cfg(test)]
 const TRANSITION_NEW: u32 = 0x002e_4ce8;
 #[cfg(test)]
 const TRANSITION_CTOR: u32 = 0x002e_4d70;
@@ -228,7 +243,9 @@ const RUN_FUNC: u32 = 0x0030_9e50;
 /// `StopHandle(monitor, handle, 1)` (`f12` the fade), `ScriptAudio_ReadFields(audio, out)`.
 #[cfg(test)]
 const AUDIO_INSTANCE: u32 = 0x0028_b180;
+#[cfg(test)]
 const SPEECH_STOP: u32 = 0x002a_1bd0;
+#[cfg(test)]
 const STOP_HANDLE: u32 = 0x002a_d5f0;
 #[cfg(test)]
 const AUDIO_READ_FIELDS: u32 = 0x0027_cc28;
@@ -347,11 +364,8 @@ const TRANSITION_WIPE_DOWN: u32 = 0x0027_a5b0;
 const TRANSITION_WIPE_RANDOM: u32 = 0x0027_a5d4;
 const TRANSITION_WHITE_FADE: u32 = 0x0027_a5f0;
 const TRANSITION_NONE: u32 = 0x0027_a654;
-/// The fade object (0x14 bytes: the vtable, then the colour) and the wipe objects (0x1c).
-const FADE_SIZE: u32 = 0x14;
 const FADE_VTABLE: u32 = 0x0048_80c0;
 const FADE_COLOUR: u32 = 0x4;
-const WIPE_SIZE: u32 = 0x1c;
 const ONE: u32 = 0x3f80_0000;
 
 // --- Accessors and forwarders. -----------------------------------------------------------------
@@ -387,8 +401,8 @@ pub fn script_data_get_bank_list(c: &mut Cpu, data: u32) -> R<u32> {
 
 /// `ScriptEngine_GetInstanceScript(engine, inst)` (0x27a668):
 /// `ScriptEngine_GetSeqProcessScript(engine, inst)`.
-pub fn script_engine_get_instance_script(c: &mut Cpu, this: u32, instance: u32) -> R<u32> {
-    gcall(c, SEQ_PROCESS_SCRIPT, [this, instance])
+pub fn script_engine_get_instance_script(c: &mut Cpu, _this: u32, instance: u32) -> R<u32> {
+    crate::bxscriptengine::call_get_seq_process_script(c, instance)
 }
 
 /// `ScriptEngine_FindAnimBank(engine, id)` (0x279ed8): `ScriptAnimBankMan_FindBank(engine + 0xa28,
@@ -497,7 +511,7 @@ pub fn script_view_obj_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 /// engine's binding filter of the object's id, release the (up to two) attached camera objects,
 /// stop the transition object (kind 9, all float arguments 0), remove the focus box when it is
 /// in use, reset the camera manager and deactivate it as a script object.
-pub fn script_view_obj_deactivate(c: &mut Cpu, this: u32, player: u32) -> R<()> {
+pub fn script_view_obj_deactivate(c: &mut Cpu, this: u32, _player: u32) -> R<()> {
     let engine = crate::ssxscriptengine_4::call_get_instance(c)?;
     let owner = rd32(c, this.wrapping_add(V_ENTITY));
     crate::ssxscriptengine_4::call_clear_obj_binding_filter(c, engine, owner)?;
@@ -525,7 +539,7 @@ pub fn script_view_obj_deactivate(c: &mut Cpu, this: u32, player: u32) -> R<()> 
         with_cam_mgr(c, this, |m| m.use_focus_box = 0);
     }
     crate::ssxscriptengine_5::call_view_reset(c, this)?;
-    gcall(c, OBJ_DEACTIVATE, [this, player])?;
+    crate::bxscriptengine::call_script_obj_deactivate(c, this)?;
     Ok(())
 }
 
@@ -558,8 +572,7 @@ pub fn script_view_obj_cut_to_shot(c: &mut Cpu, this: u32, frame: u32, curr: Fpu
         if kind < KIND_SHORT {
             let cam = crate::ssxscriptengine_5::call_view_get_slot_cam(c, this, slot)?;
             if cam != 0 {
-                c.f[12] = 0;
-                gcall(c, CAM_SET_WEIGHT, [cam])?;
+                crate::ssxscriptengine_9::call_obj_cam_set_weight(c, cam, 0)?;
             }
         } else {
             crate::ssxscriptengine_6::call_bind_cam_slot(c, this, slot, SLOT_FREE)?;
@@ -581,10 +594,10 @@ pub fn script_view_obj_cut_to_shot(c: &mut Cpu, this: u32, frame: u32, curr: Fpu
     }
     set_in_transition(c, this, 1);
     let engine = crate::ssxscriptengine_4::call_get_instance(c)?;
-    let process = gcall(
+    let process = crate::ssxscriptengine_4::call_get_binding_process(
         c,
-        GET_BINDING_PROCESS,
-        [engine, this.wrapping_add(V_BINDING)],
+        engine,
+        this.wrapping_add(V_BINDING),
     )?;
     let start = FpuF32::from_i32(start);
     let frames = curr - start;
@@ -599,11 +612,17 @@ pub fn script_view_obj_cut_to_shot(c: &mut Cpu, this: u32, frame: u32, curr: Fpu
         let out = c.lh(custom.wrapping_add(C_OUT)) as u32 as i32;
         let colour = c.lb(custom.wrapping_add(C_COLOUR)) as u32;
         let hold = c.lh(custom.wrapping_add(C_HOLD)) as u32 as i32;
-        c.f[12] = frames.0;
-        c.f[13] = FpuF32::from_i32(out).0;
-        c.f[14] = cvt_unsigned(overlap).0;
-        c.f[15] = FpuF32::from_i32(hold).0;
-        gcall(c, START_TRANSITION, [fade, process, kind, colour])?;
+        crate::bxscriptengine::call_start_transition(
+            c,
+            fade,
+            process,
+            kind,
+            colour,
+            frames.0,
+            FpuF32::from_i32(out).0,
+            cvt_unsigned(overlap).0,
+            FpuF32::from_i32(hold).0,
+        )?;
     }
     Ok(())
 }
@@ -637,8 +656,7 @@ pub fn script_view_obj_apply(c: &mut Cpu, this: u32, view: u32, flags: u32, curr
                 }
             }
             if cut {
-                c.f[12] = curr.0;
-                gcall(c, CUT_TO_SHOT, [this, frame])?;
+                call_cut_to_shot(c, this, frame, curr.0)?;
             }
         }
         if flags & 8 != 0 {
@@ -654,8 +672,7 @@ pub fn script_view_obj_apply(c: &mut Cpu, this: u32, view: u32, flags: u32, curr
                 return Ok(());
             }
             if read_cam_mgr(c, this, |m| m.cut_on_beat) != 0 {
-                c.f[12] = curr.0;
-                gcall(c, CUT_TO_SHOT, [this, frame])?;
+                call_cut_to_shot(c, this, frame, curr.0)?;
                 with_cam_mgr(c, this, |m| m.cut_on_beat = 0);
             }
             let mut mask = 0u32;
@@ -697,8 +714,8 @@ fn abort_record(c: &mut Cpu, this: u32, i: u32) -> (u32, u32) {
 /// speech when it was triggered, stop the sound slots that hold a handle and reset all four
 /// (handle -1, end flag 0, sound id -1), clear the global at `gp + 0xa70` when the audio fields
 /// reader reports so, and clear the object's counters.
-pub fn script_audio_obj_deactivate(c: &mut Cpu, this: u32, player: u32) -> R<()> {
-    gcall(c, OBJ_DEACTIVATE, [this.wrapping_add(EV_BASE), player])?;
+pub fn script_audio_obj_deactivate(c: &mut Cpu, this: u32, _player: u32) -> R<()> {
+    crate::bxscriptengine::call_script_obj_deactivate(c, this.wrapping_add(EV_BASE))?;
     let gp = c.g[GP][0] as u32;
     if read_obj_event(c, this, |e| e.num_abort_world_scripts) > 0 {
         let mut ran = 0u32;
@@ -715,8 +732,8 @@ pub fn script_audio_obj_deactivate(c: &mut Cpu, this: u32, player: u32) -> R<()>
         }
     }
     if read_obj_event(c, this, |e| e.has_triggered_speech_events) != 0 {
-        let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
-        gcall(c, SPEECH_STOP, [audio])?;
+        let _audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
+        ssx3_game_sound::soundsys_33::call_ssx_audio_system_return_true_1bd0(c)?;
     }
     for k in 0..4 {
         let handle = read_obj_event(c, this, |e| e.sounds[k].sound_handle);
@@ -724,8 +741,13 @@ pub fn script_audio_obj_deactivate(c: &mut Cpu, this: u32, player: u32) -> R<()>
             let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
             let monitor = rd32(c, audio.wrapping_add(AUDIO_MONITOR));
             let bank = rd32(c, monitor).wrapping_add(MONITOR_BANK);
-            c.f[12] = 0;
-            gcall(c, STOP_HANDLE, [bank, handle as u32, 1])?;
+            ssx3_game_sound::bank_lookup::call_bank_monitor_stop_handle(
+                c,
+                bank,
+                handle as u32,
+                1,
+                0,
+            )?;
         }
         with_obj_event(c, this, |e| {
             let sound = &mut e.sounds[k];
@@ -786,7 +808,7 @@ pub fn script_engine_get_transition_target(
                 } else {
                     [ONE; 4]
                 };
-                let obj = gcall(c, TRANSITION_NEW, [FADE_SIZE])?;
+                let obj = ssx3_game_visualfx::transition_pool::call_transition_alloc(c)?;
                 ssx3_game_visualfx::boardwakefx_4::call_transition_effect_ctor(c, obj)?;
                 wr32(c, obj, FADE_VTABLE);
                 for (i, w) in colour.iter().enumerate() {
@@ -800,7 +822,7 @@ pub fn script_engine_get_transition_target(
                 } else {
                     1
                 };
-                let obj = gcall(c, TRANSITION_NEW, [WIPE_SIZE])?;
+                let obj = ssx3_game_visualfx::transition_pool::call_transition_alloc(c)?;
                 ssx3_game_visualfx::boardtrailfx_4::call_transition_wipe_ctor(c, obj, buf, dir, 0)
             }
             TRANSITION_WIPE_UP | TRANSITION_WIPE_DOWN => {
@@ -809,11 +831,11 @@ pub fn script_engine_get_transition_target(
                 } else {
                     1
                 };
-                let obj = gcall(c, TRANSITION_NEW, [WIPE_SIZE])?;
+                let obj = ssx3_game_visualfx::transition_pool::call_transition_alloc(c)?;
                 ssx3_game_visualfx::boardtrailfx_4::call_transition_wipe_ctor(c, obj, buf, 0, dir)
             }
             TRANSITION_WIPE_RANDOM => {
-                let obj = gcall(c, TRANSITION_NEW, [WIPE_SIZE])?;
+                let obj = ssx3_game_visualfx::transition_pool::call_transition_alloc(c)?;
                 ssx3_game_visualfx::boardtrailfx_4::call_transition_effect_ctor_random2(c, obj, buf)
             }
             TRANSITION_NONE => Ok(0),
@@ -869,7 +891,7 @@ pub fn script_engine_choose_script(
         |c, at| -> R<[u32; CHOICE_FLAGS as usize]> {
             // The old body leaves the three indices in `a2`, `a3` and `t0` (the `jal` at 0x27b108).
             // `gcall` would keep the caller's `t0` if the last one were left out, so name all five.
-            gcall(c, EVAL_CHOICE_PARAMS, [this, at, main, support0, support1])?;
+            crate::ssxscriptengine_10::call_eval_choice_params(c, at, main, support0, support1)?;
             let mut flags = [0u32; CHOICE_FLAGS as usize];
             for (k, f) in flags.iter_mut().enumerate() {
                 *f = rd32(c, at.wrapping_add(4 * k as u32));
@@ -879,10 +901,12 @@ pub fn script_engine_choose_script(
     )?;
     let mut best = BEST_NONE;
     let mut candidates = 0u32;
-    let list = gcall(
+    let list = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,
-        NEW_NAMED,
-        [CHOICE_LIST_SIZE, NAME_CHOICES, CHOICE_LIST_ALIGN, 0],
+        CHOICE_LIST_SIZE,
+        NAME_CHOICES,
+        CHOICE_LIST_ALIGN,
+        0,
     )?;
     let count = rd32(c, entry) as i32;
     let scripts = rd32(c, entry.wrapping_add(4));
@@ -953,12 +977,12 @@ pub fn script_engine_load_bank_sync(
     let mut size = 0;
     let data;
     if mem != 0 {
-        let read = gcall(c, FILE_LOAD_INTO, [name, mem, 0])?;
+        let read = ssx3_game_sys::eafile::call_adapt_load_file_into(c, name, mem, 0)?;
         data = if read != 0 { mem } else { 0 };
     } else {
-        data = gcall(c, FILE_LOADZ, [name, a3])?;
+        data = ssx3_game_sys::eafile::call_adapt_load_file(c, name, a3)?;
         if data != 0 {
-            size = gcall(c, FILE_SIZE, [name, a3])?;
+            size = ssx3_game_sys::eafile::call_adapt_get_path_size(c, name)?;
         }
     }
     if data == 0 {
@@ -990,9 +1014,9 @@ pub fn script_engine_load_world_scripts(c: &mut Cpu, this: u32) -> R<()> {
         let path = base.wrapping_add(STR_PATH);
         let tmp = base.wrapping_add(STR_TMP);
         let tmp2 = base.wrapping_add(STR_TMP2);
-        let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
-        let interface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
-        let track = gcall(c, TRACK_INFO, [interface])?;
+        let _be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
+        let track = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
         ssx3_game_bx::bxstring::call_bx_string_ctor_cstr(c, name, track.wrapping_add(TRACK_NAME))?;
         ssx3_game_bx::bxstring::call_bx_string_op_plus_cstr_str(c, tmp, FILTER_PREFIX, name)?;
         ssx3_game_bx::bxstring::call_bx_string_op_plus_str_cstr(c, path, tmp, EXT_DAT)?;
@@ -1057,15 +1081,13 @@ pub fn script_engine_load_main_scripts(c: &mut Cpu, this: u32) -> R<()> {
     for at in ScriptEngine::CAM_MGR {
         crate::bxscriptengine::call_script_obj_register(c, this.wrapping_add(at))?;
     }
-    gcall(
+    crate::bxscriptengine::call_script_obj_register(
         c,
-        OBJ_REGISTER,
-        [this.wrapping_add(ScriptEngine::OBJ_GS_OBJECT)],
+        this.wrapping_add(ScriptEngine::OBJ_GS_OBJECT),
     )?;
-    gcall(
+    crate::bxscriptengine::call_script_obj_register(
         c,
-        OBJ_REGISTER,
-        [this.wrapping_add(ScriptEngine::OBJ_EVENT_OBJECT)],
+        this.wrapping_add(ScriptEngine::OBJ_EVENT_OBJECT),
     )?;
     let block = ssx3_game_mem::allocate::call_operator_new_named_a(
         c,

@@ -37,8 +37,6 @@ const DO_GLOBAL_CTORS: u32 = 0x0040_fbe0;
 const TERMINATE: u32 = 0x0041_03b0;
 /// `_cleanup_r(struct _reent *)`.
 const CLEANUP_R: u32 = 0x0041_6fc0;
-/// `_exit(int status)`, the crt0 stub.
-const EXIT: u32 = 0x0010_01c8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -152,13 +150,13 @@ pub fn cleanup_r(c: &mut Cpu, ptr: u32) -> R<u32> {
 /// `void _cleanup(void)` (0x416fe0): `_cleanup_r(_REENT)`; the result is `_fwalk`'s.
 pub fn cleanup(c: &mut Cpu) -> R<u32> {
     let reent = rd32(c, REENT_PTR);
-    gcall(c, CLEANUP_R, [reent])
+    call_cleanup_r(c, reent)
 }
 
 /// `void abort(void)` (0x418790): `_exit(1)`. `_exit` never returns; if it does, halt (the old
 /// body fell into `atof`, which is dead code here).
 pub fn abort(c: &mut Cpu) -> R<()> {
-    gcall(c, EXIT, [1])?;
+    crate::kernel::call_crt_exit_a(c)?;
     let pc = c.pc;
     (c.hooks.fatal)(c, pc, "abort: _exit returned");
     Ok(())

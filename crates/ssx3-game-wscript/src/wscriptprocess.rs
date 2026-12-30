@@ -690,17 +690,8 @@ fn a_man_free_local_tables(c: &mut Cpu) {
 // event dispatch. -------------------------------------------------------------------------------
 
 const MAN_CREATE_LOCAL_TABLE: u32 = 0x0030_8b78;
-const PLAYBACK_INIT_LOCATION: u32 = 0x0026_c6e8;
-/// `BELibrary_GetInstance()`, `BELibrary_GetInterface(lib, 0)`, `BENewRaceInt_GetTrackInfo(it)`.
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_TRACK_INFO: u32 = 0x0014_4bc0;
-/// `EA_MemAllocNamed(size, name, flags, 0)`, `operator_new_named(size, name, flags, 0)`.
-const ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `cLunoTable_ctor(mem, buckets)`.
 const LUNO_TABLE_CTOR: u32 = 0x0022_4da0;
-/// The audio system and the replay/playback hooks of a pending request.
-const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 /// The old `WScriptMan_Update` frame: the event list copy at its base (`EVENT_LIST_BYTES`).
 const MAN_UPDATE_FRAME: u32 = 0x220;
 
@@ -885,7 +876,7 @@ pub fn man_process_pending_request(c: &mut Cpu, this: u32) -> R<()> {
         1 => {
             call_man_run_mission_setup_scripts(c, this)?;
             mission_command(c, this, 1, 0)?;
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
+            let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
             let id = read_wscript_man(c, this, |m| m.local_mission_id);
             ssx3_game_sound::soundsys_30::call_ssx_audio_system_on_mission_end(c, audio, id)?;
             let replay = {
@@ -900,7 +891,7 @@ pub fn man_process_pending_request(c: &mut Cpu, this: u32) -> R<()> {
         kind @ (3 | 4) => {
             mission_command(c, this, if kind == 3 { 0x12 } else { 5 }, 0)?;
             call_man_run_mission_setup_scripts(c, this)?;
-            let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
+            let audio = ssx3_game_sound::asyncsys::call_ssx_audio_system_get_instance(c)?;
             ssx3_game_sound::soundsys_2::call_on_mission_abort(c, audio, 1)?;
         }
         5 => {
@@ -1041,8 +1032,8 @@ pub fn man_spawn_missions(c: &mut Cpu, this: u32) -> R<()> {
         c.read_object::<GameModule, _>(g, |m| m.playback_man)
     };
     ssx3_game_replay::playbackman::call_free_data(c, playback)?;
-    let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
-    let interface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
+    let _lib = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _interface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
     if (c.lb(GAME_MODE) as i8) == 4 {
         let ai = {
             let g = game_module(c);
@@ -1070,12 +1061,8 @@ pub fn man_spawn_missions(c: &mut Cpu, this: u32) -> R<()> {
                 let g = game_module(c);
                 c.read_object::<GameModule, _>(g, |m| m.playback_man)
             };
-            let info = gcall(c, BE_TRACK_INFO, [interface])?;
-            gcall(
-                c,
-                PLAYBACK_INIT_LOCATION,
-                [playback, info.wrapping_add(0x34)],
-            )?;
+            let info = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
+            ssx3_game_replay::playbackman::call_init(c, playback, info.wrapping_add(0x34))?;
         }
     }
     call_man_run_mission_setup_scripts(c, this)?;
@@ -1629,10 +1616,12 @@ pub fn process_load_state(c: &mut Cpu, this: u32, stream: u32, a3: u32) -> R<()>
         Ok(rd32(c, buf))
     })?;
     if has != 0 {
-        let mem = gcall(
+        let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
             c,
-            ALLOC_NAMED,
-            [4, NAME_PROCESS_LOCAL_TABLE, 0x2000_0000, 0],
+            4,
+            NAME_PROCESS_LOCAL_TABLE,
+            0x2000_0000,
+            0,
         )?;
         let table = gcall(c, LUNO_TABLE_CTOR, [mem, 8])?;
         with_process(c, this, |p| p.local = table);
@@ -1661,10 +1650,12 @@ pub fn process_v04(c: &mut Cpu, this: u32) -> R<()> {
     if old != 0 {
         gcall(c, LUNO_TABLE_DTOR, [old, 3])?;
     }
-    let mem = gcall(
+    let mem = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
         c,
-        ALLOC_NAMED,
-        [4, NAME_PROCESS_LOCAL_TABLE, 0x2000_0000, 0],
+        4,
+        NAME_PROCESS_LOCAL_TABLE,
+        0x2000_0000,
+        0,
     )?;
     let table = gcall(c, LUNO_TABLE_CTOR, [mem, 8])?;
     let (script, man) = with_process(c, this, |p| {

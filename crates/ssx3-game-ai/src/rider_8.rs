@@ -53,8 +53,6 @@ const QUAT_SLERP: u32 = 0x0031_bcb0;
 const MATH_SIN_COS: u32 = 0x0031_be50;
 /// `float Math_Asin(float)` (`f12` in, `f0` out).
 const MATH_ASIN: u32 = 0x0031_c128;
-/// `char* RiderBase_GetMainStateName(RiderBase*)`.
-const BASE_GET_MAIN_STATE_NAME: u32 = 0x0011_1830;
 /// `BELibrary* BELibrary_GetInstance()`.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 /// `void* BELibrary_GetInterface(BELibrary*, int which)`.
@@ -654,9 +652,9 @@ fn a_rider_update_board_lean(c: &mut Cpu) {
 
 /// `char* Rider_GetMainStateName(Rider* r)` (0x11fea8): the base object's
 /// `RiderBase_GetMainStateName`. A forwarding wrapper: the callee gets `a1..a3` as they came.
-pub fn rider_get_main_state_name(c: &mut Cpu, r: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
+pub fn rider_get_main_state_name(c: &mut Cpu, r: u32, _a1: u32, _a2: u32, _a3: u32) -> R<u32> {
     let base = read_rider(c, r, |x| x.rider_handler);
-    gcall(c, BASE_GET_MAIN_STATE_NAME, [base, a1, a2, a3])
+    ssx3_game_visualfx::worldlightman::call_rider_base_get_main_state_name(c, base)
 }
 
 fn a_rider_get_main_state_name(c: &mut Cpu) {

@@ -17,7 +17,6 @@
 //! argument registers the old bodies leave behind for callees that do not read them, the `v0`
 //! leftovers of void functions, and the FPU scratch registers (`f1`/`f20`).
 
-const STOP_HANDLE: u32 = 0x002a_d5f0;
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -38,9 +37,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const ADD_TIMER: u32 = 0x002a_dca0;
-const IS_REPLAY_PLAYING: u32 = 0x0028_8ae0;
-const STOP_WIPEOUT_LOOP: u32 = 0x0029_6e20;
-const STOP_WIPEOUT_LOOP2: u32 = 0x0029_7438;
 const RIDER_SAY_20B9: u32 = 0x002a_1400;
 const SPEECH_SET_EVENT_CONTEXT: u32 = 0x002b_1458;
 const CHARACTER_TO_SPEECH_MASK: u32 = 0x0029_f2b0;
@@ -263,8 +259,7 @@ pub fn stop_all_object_loops(c: &mut Cpu, this: u32) -> R<()> {
             let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
             let handle = read_audio(c, this, |a| a.attached_sounds[slot].handle) as u32;
             let monitor = vbase(c, root).wrapping_add(MONITOR_OFFSET);
-            c.f[12] = 0;
-            gcall(c, STOP_HANDLE, [monitor, handle, 1])?;
+            crate::bank_lookup::call_bank_monitor_stop_handle(c, monitor, handle, 1, 0)?;
             with_audio(c, this, |a| a.attached_sounds[slot].used = 0);
         }
         slot += 1;
@@ -304,7 +299,7 @@ pub fn play_hit_boost_sound(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
 /// outside replays, for a human local rider, push sample 0x6c of bank 0 with volume/pan
 /// 100/90/50/127 through channel 9 and play it.
 pub fn play_rail_change_sound(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
-    if gcall(c, IS_REPLAY_PLAYING, [this])? != 0 {
+    if crate::audio_update::call_is_replay_playing(c)? != 0 {
         return Ok(());
     }
     let (human, local) = read_rider(c, rider, |x| (x.is_human != 0, x.is_local != 0));
@@ -375,10 +370,10 @@ pub fn on_mission_abort(c: &mut Cpu, this: u32, flag: u64) -> R<()> {
     }
     let race = crate::audio_update::call_get_race_man(c)?;
     let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
-    gcall(c, STOP_WIPEOUT_LOOP, [this, rider])?;
+    crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop(c, rider)?;
     let race = crate::audio_update::call_get_race_man(c)?;
     let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
-    gcall(c, STOP_WIPEOUT_LOOP2, [this, rider])?;
+    crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop_2(c, rider)?;
     crate::rider_events::call_stop_trick_meter_sound(c, this, 0)?;
     let vt = rd32(c, this.wrapping_add(AUDIO_MUSIC_VPTR));
     let obj = this.wrapping_add(AUDIO_SND_ROOT);
@@ -418,18 +413,17 @@ pub fn reset_wipeout_sfx(c: &mut Cpu, this: u32, rider: u32) {
 pub fn stop_rider_loops(c: &mut Cpu, this: u32) -> R<()> {
     let race = crate::audio_update::call_get_race_man(c)?;
     let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
-    gcall(c, STOP_WIPEOUT_LOOP, [this, rider])?;
+    crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop(c, rider)?;
     let race = crate::audio_update::call_get_race_man(c)?;
     let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
-    gcall(c, STOP_WIPEOUT_LOOP2, [this, rider])?;
+    crate::soundsys_14::call_ssx_audio_system_stop_wipeout_loop_2(c, rider)?;
     crate::rider_events::call_stop_trick_meter_sound(c, this, 0)?;
     let count = read_audio(c, this, |a| a.turbo_ref) as u32;
     if (count as i32) > 0 {
         let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
         let handle = read_audio(c, this, |a| a.turbo_handle) as u32;
         let monitor = vbase(c, root).wrapping_add(MONITOR_OFFSET);
-        c.f[12] = 0;
-        gcall(c, STOP_HANDLE, [monitor, handle, 1])?;
+        crate::bank_lookup::call_bank_monitor_stop_handle(c, monitor, handle, 1, 0)?;
         with_audio(c, this, |a| a.turbo_ref = 0);
     }
     Ok(())
@@ -448,7 +442,7 @@ pub fn get_current_speech_category(c: &mut Cpu, this: u32, flag: u64) -> u32 {
 /// `int SSXAudioSystem_IsDJSpeechOn(SSXAudioSystem* self)` (0x29f0d8): 0 during replays or
 /// when channel 2's volume is zero, else 1.
 pub fn is_dj_speech_on(c: &mut Cpu, this: u32) -> R<u32> {
-    if gcall(c, IS_REPLAY_PLAYING, [this])? != 0 {
+    if crate::audio_update::call_is_replay_playing(c)? != 0 {
         return Ok(0);
     }
     let _ = crate::soundsys::call_ssx_audio_system_get_channel_volume(c, this, 2)?;

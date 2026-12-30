@@ -19,14 +19,8 @@
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due),
 //! and stale argument registers for callees that ignore them. Kernel services: none.
 
-const USB_KB_SHUTDOWN: u32 = 0x003f_62f8;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
-const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
-const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-const EA_MEM_FREE: u32 = 0x0031_7e98;
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::cpu::{Cpu, reg::*};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -212,11 +206,11 @@ pub fn c_shared_login_man_mc_map_error(c: &mut Cpu, err: u64) -> R<u32> {
 /// the delete callee's `v0` when it does.
 pub fn c_usb_keyboard_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     if rd32(c, this.wrapping_add(USB_KEYBOARD_ACTIVE)) != 0 {
-        gcall(c, USB_KB_SHUTDOWN, [this, flags])?;
+        crate::buddyapi_6::call_usb_kb_shutdown(c)?;
         c.sw(this.wrapping_add(USB_KEYBOARD_ACTIVE), 0);
     }
     if flags & 1 != 0 {
-        gcall(c, BUILTIN_DELETE, [this, flags])
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)
     } else {
         Ok(flags & 1)
     }
@@ -290,17 +284,21 @@ fn buddy_vector_insert(c: &mut Cpu, this: u32, pos: u32, xref: u32) -> R<u32> {
     let need_grow = grow != 1;
     let alloc_size = grow.wrapping_shl(2);
     let (newbuf, newcap) = if need_grow {
-        let p = gcall(
+        let p = ssx3_game_mem::allocate::call_operator_new_named_a(
             c,
-            OPERATOR_NEW_NAMED,
-            [alloc_size, BUDDY_ALLOC_TAG, BUDDY_ALLOC_FLAGS, 0],
+            alloc_size,
+            BUDDY_ALLOC_TAG,
+            BUDDY_ALLOC_FLAGS,
+            0,
         )?;
         (p, alloc_size)
     } else {
-        let p = gcall(
+        let p = ssx3_game_mem::allocate::call_ea_mem_alloc_named_a(
             c,
-            EA_MEM_ALLOC_NAMED,
-            [4, BUDDY_ALLOC_TAG, BUDDY_ALLOC_FLAGS, 0],
+            4,
+            BUDDY_ALLOC_TAG,
+            BUDDY_ALLOC_FLAGS,
+            0,
         )?;
         (p, 4u32)
     };
@@ -324,9 +322,9 @@ fn buddy_vector_insert(c: &mut Cpu, this: u32, pos: u32, xref: u32) -> R<u32> {
     let cap_count = ((old_cap.wrapping_sub(old_first) as i32) >> 2) as u32;
     if old_first != 0 {
         if cap_count != 1 {
-            let _ = gcall(c, EA_MEM_FREE, [old_first, pos, tail_a2])?;
+            let _ = ssx3_game_mem::delete::call_ea_mem_free_a(c, old_first)?;
         } else {
-            let _ = gcall(c, BUILTIN_DELETE, [old_first, pos, tail_a2])?;
+            let _ = ssx3_game_mem::delete::call_builtin_delete_a(c, old_first)?;
         }
     }
     let new_cap = newbuf.wrapping_add(newcap);

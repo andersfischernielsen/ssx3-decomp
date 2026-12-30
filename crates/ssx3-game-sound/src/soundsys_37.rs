@@ -23,10 +23,8 @@
 //! the `v0` leftovers of void functions, and stale argument registers left for callees that
 //! do not read them. Kernel services: none (all calls are guest calls).
 
-const MEMSET: u32 = 0x0041_6210;
 use crate::abi::arg;
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
@@ -169,7 +167,7 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
     let slot = queue
         .wrapping_add(count.wrapping_shl(3))
         .wrapping_add(Q_SLOTS);
-    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8, t38_entry]))?;
+    c.lend_at(&[slot], |c| ssx3_game_libc::mem::call_memset(c, slot, 0, 8))?;
 
     store_param(c, monitor, |a| a.opts_ptr, 2, 0, 0);
     store_param(c, monitor, |a| a.opts_viewport, 2, 0, 0);

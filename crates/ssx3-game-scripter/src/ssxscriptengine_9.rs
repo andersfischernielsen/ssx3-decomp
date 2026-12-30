@@ -42,10 +42,13 @@
 //! (and `v0` of the void functions).
 
 /// `InSeq_FindChannelData(self, entity)`.
+#[cfg(test)]
 const FIND_CHANNEL_DATA: u32 = 0x0027_4d90;
 /// `InSeq_GetBlockPayload(channel, variation)`.
+#[cfg(test)]
 const GET_BLOCK_PAYLOAD: u32 = 0x0027_4318;
 /// `InSeq_ChannelGetBlockPayload(self)`.
+#[cfg(test)]
 const CHANNEL_GET_BLOCK_PAYLOAD: u32 = 0x0027_42e0;
 /// `ScriptEngine_ListGetEntryType(list, 1, 0)`.
 #[cfg(test)]
@@ -113,15 +116,19 @@ const MATH_ATAN: u32 = 0x0031_c228;
 const READ_FIELDS: u32 = 0x0027_cc28;
 /// `cBE_getBE()`, `cBE_getInterface(be, 0)`.
 const GET_BE: u32 = 0x0014_dc80;
+#[cfg(test)]
 const GET_INTERFACE: u32 = 0x0014_dd58;
 /// `GetSSXScriptHeader(owner)` (a pointer to the header; its first byte is the transport flag).
 #[cfg(test)]
 const SCRIPT_DATA_INFO: u32 = 0x0027_c070;
 /// `cSSXScriptEngine::GetTransportWorldSectionID(engine)`.
+#[cfg(test)]
 const ENGINE_WORLD_SECTION: u32 = 0x0027_a688;
 /// `cBENewRaceInterface::getLocation(iface)`: a pointer whose first word is the location id.
+#[cfg(test)]
 const BE_TRACK_INFO: u32 = 0x0014_4bc0;
 /// `cSectionMan::getWorldSectionIDFromBELocationID(manager, location)`.
+#[cfg(test)]
 const SECTION_OWNER: u32 = 0x0022_e098;
 /// `cWScriptMan::runFunc(man, owner, event)`.
 #[cfg(test)]
@@ -135,11 +142,13 @@ const MUSIC_EVENT: u32 = 0x0028_e8c0;
 #[cfg(test)]
 const SPEECH_EVENT: u32 = 0x002a_19d8;
 /// `BANKMONITOR_StopHandle(monitor, handle, 1, f12 = 0.0)`.
+#[cfg(test)]
 const BANK_MONITOR_STOP: u32 = 0x002a_d5f0;
 /// `memset(dst, 0, 8)`.
 #[cfg(test)]
 const MEMSET: u32 = 0x0041_6210;
 /// `ScriptAudioObj_GetSoundBankEntry(self, id, &index, &bank)`.
+#[cfg(test)]
 const SOUND_BANK_ENTRY: u32 = 0x0028_1000;
 /// `cSSXAudio::GetCurrAppliedVolumePtr(snd, 4, 0)`.
 #[cfg(test)]
@@ -400,8 +409,8 @@ pub fn script_engine_get_rider_pose(
 
 /// `void* Script*_GetKeyBlock(self)` (0x27c0a0, 0x27c2b0, 0x27c4c0, 0x27c6a8, 0x27c890,
 /// 0x27c960): `InSeq_ChannelGetBlockPayload(self)`. `a1`..`a3` go on as the entry left them.
-pub fn script_get_key_block(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, CHANNEL_GET_BLOCK_PAYLOAD, [this, a1, a2, a3])
+pub fn script_get_key_block(c: &mut Cpu, this: u32, a1: u32, _a2: u32, _a3: u32) -> R<u32> {
+    crate::ssxscriptengine::call_inseq_channel_get_block_payload(c, this, a1)
 }
 
 /// `void* Script*_GetTrackBlock(self, entity, variation)` (0x27c0c0, 0x27c2d0, 0x27c4e0,
@@ -413,10 +422,10 @@ pub fn script_get_track_block(
     this: u32,
     entity: u32,
     variation: u32,
-    a3: u32,
+    _a3: u32,
 ) -> R<u32> {
-    let channel = gcall(c, FIND_CHANNEL_DATA, [this, entity, variation, a3])?;
-    gcall(c, GET_BLOCK_PAYLOAD, [channel, variation, variation, a3])
+    let channel = ssx3_game_replay::replaycache_8::call_find_channel_data(c, this, entity)?;
+    ssx3_game_replay::replaycache_7::call_get_block_payload(c, channel, variation)
 }
 
 /// `void* ScriptCam_GetSubjectParams(self)` / `ScriptCam_GetAlgorithmicParams(self)` (0x27c4b8,
@@ -764,21 +773,21 @@ pub fn script_audio_obj_apply(
 ) -> R<()> {
     lend(c, INFO_SIZE, |c, info| -> R<()> {
         crate::ssxscriptengine_4::call_audio_read_fields(c, obj, info)?;
-        let be = gcall(c, GET_BE, NO_ARGS)?;
-        let iface = gcall(c, GET_INTERFACE, [be, 0])?;
+        let _be = gcall(c, GET_BE, NO_ARGS)?;
+        let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 0)?;
         let source = read_script_player_entity(c, obj, |e| e.owner);
         let header = crate::ssxscriptengine_7::call_data_get_info(c, source)?;
         let transport = c.lb(header) != 0;
         let world = rd32(c, GP_BASE.wrapping_sub(GP_WORLD));
         let owner = if transport {
-            let engine = script_engine(c);
-            gcall(c, ENGINE_WORLD_SECTION, [engine])?
+            let _engine = script_engine(c);
+            crate::ssxscriptengine::call_get_world_section2b(c, 0, 0)?
         } else {
             let manager = rd32(c, world.wrapping_add(WORLD_SECTION_MAN));
-            let name = c.read_object::<GameModule, _>(manager, |g| g.section_man);
-            let location = gcall(c, BE_TRACK_INFO, [iface, 0])?;
+            let _name = c.read_object::<GameModule, _>(manager, |g| g.section_man);
+            let location = ssx3_game_fe::profile_support::call_get_track_info_adapter(c)?;
             let location_id = rd32(c, location);
-            gcall(c, SECTION_OWNER, [name, location_id])?
+            ssx3_game_main::game::call_section_man_get_event_world_section(c, location_id)?
         };
 
         // The world script events and their abort pairs.
@@ -892,20 +901,18 @@ pub fn script_audio_obj_apply(
                 } else {
                     // Another sound holds the trigger: stop it first.
                     let monitor = volume_push(c, snd).wrapping_add(PS_SUB);
-                    c.f[12] = 0;
-                    gcall(c, BANK_MONITOR_STOP, [monitor, handle, 1])?;
+                    ssx3_game_sound::bank_lookup::call_bank_monitor_stop_handle(
+                        c, monitor, handle, 1, 0,
+                    )?;
                     true
                 };
                 if play {
-                    gcall(
+                    call_audio_sound_bank_entry(
                         c,
-                        SOUND_BANK_ENTRY,
-                        [
-                            this,
-                            s.id,
-                            info.wrapping_add(INFO_SOUND_INDEX),
-                            info.wrapping_add(INFO_SOUND_BANK),
-                        ],
+                        this,
+                        s.id,
+                        info.wrapping_add(INFO_SOUND_INDEX),
+                        info.wrapping_add(INFO_SOUND_BANK),
                     )?;
                     let bank = rd32(c, info.wrapping_add(INFO_SOUND_BANK));
                     let index = rd32(c, info.wrapping_add(INFO_SOUND_INDEX));

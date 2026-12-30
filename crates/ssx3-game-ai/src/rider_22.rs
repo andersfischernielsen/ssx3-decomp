@@ -64,14 +64,7 @@ const MODEL_SETUP: u32 = 0x0030_dbd0;
 /// `EAC_GetUnpackedSize(name)`, `MEM_AllocNamed128(entry, size, 0x100)`, `RefPack_Unpack(name,
 /// dst)`, `MEM_Free(p)`.
 const UNPACKED_SIZE: u32 = 0x003b_4818;
-const UNPACK: u32 = 0x003b_47f8;
 const FIND_BONE: u32 = 0x0031_0ce8;
-const PLAY_ANIM: u32 = 0x0031_28e8;
-const BE_GET_INSTANCE: u32 = 0x0014_dc80;
-const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const BE_GET_SCALE: u32 = 0x0014_efa8;
-/// `RiderModel_SetColorScale(x /*f12*/, y /*f13*/, model)`.
-const SET_COLOR_SCALE: u32 = 0x0030_dba0;
 /// `BoaderShadow_SetParams(shadow, a1, a2, a3, t0, t1, t2)`.
 const SHADOW_SET_PARAMS: u32 = 0x0037_4ce0;
 /// `Math_SinCos(&sin, &cos)` (`f12` = angle).
@@ -81,7 +74,6 @@ const SIN_COS: u32 = 0x0031_be50;
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
 #[cfg(test)]
 const GATHER_ALL: u32 = 0x0033_2db8;
-const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 const PHYS_INIT: u32 = 0x0032_99c8;
 
 // --- Guest data. -------------------------------------------------------------------------------
@@ -456,7 +448,7 @@ fn load_poll(c: &mut Cpu, rider: u32) -> R<()> {
                                 0x100,
                             )?;
                             let name = rd32(c, e.wrapping_add(ENT_NAME));
-                            gcall(c, UNPACK, [name, mem])?;
+                            ssx3_game_sys::ealib::call_adapt_eac_unpack(c, name, mem, 0, 0)?;
                             let name = rd32(c, e.wrapping_add(ENT_NAME));
                             ssx3_game_mem::block_alloc::call_free(c, name)?;
                             wr32(c, e.wrapping_add(ENT_NAME), mem);
@@ -626,14 +618,12 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
     with_rider(c, rider, |x| x.anim_filter = mask);
 
     // The rider's scale from the back end.
-    let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
-    let iface = gcall(c, BE_GET_INTERFACE, [lib, 2])?;
+    let _lib = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    let _iface = ssx3_game_be::library::call_be_library_get_interface(c, 2)?;
     let ai = read_rider(c, rider, |x| x.ai_index) as u32;
-    gcall(c, BE_GET_SCALE, [iface, ai])?;
+    ssx3_game_be::beintcharacter::call_be_get_rider_size_scale(c, ai)?;
     let scale = FpuF32(c.f[0]);
-    c.f[13] = scale.0;
-    c.f[12] = scale.0;
-    gcall(c, SET_COLOR_SCALE, [skel])?;
+    ssx3_game_animation::animmodel::call_set_color_scale(c, skel, scale.0, scale.0)?;
 
     let args = [
         read_rider(c, rider, |x| x.shadow),
@@ -652,7 +642,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
     // Play animation 5 once (blend -1.0) and evaluate the pose.
     c.f[12] = MINUS_ONE;
     let anim = read_rider(c, rider, |x| x.rider_anim);
-    gcall(c, PLAY_ANIM, [anim, 5, 0])?;
+    ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, 5, 0, c.f[12])?;
     ssx3_game_animation::anim_pose::call_anim_controller_evaluate_pose(c, anim, 0)?;
 
     // The pose matrix (lent, 0x40 bytes) handed to both pose applications.
@@ -737,7 +727,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         with_anim(c, anim, |a| a.orientation_offset[1] = rot);
         let anim = read_rider(c, rider, |x| x.rider_anim);
         with_anim(c, anim, |a| a.is_flipped = 1);
-        gcall(c, PLAY_ANIM, [anim, 5, 0])?;
+        ssx3_game_animation::anim_play::call_anim_controller_play_anim(c, anim, 5, 0, c.f[12])?;
         ssx3_game_animation::anim_pose::call_anim_controller_evaluate_pose(c, anim, 0)?;
         release_bones(c, skel);
         ssx3_game_animation::skeleton::call_apply_pose(c, skel, mat)?;
@@ -770,7 +760,7 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
         read_rider(c, rider, |x| (x.overlap_list, x.bounds_min, x.bounds_max));
     let corner = |v: [f32; 4]| [v[0], v[1], v[2]].map(FpuF32::from_f32);
     overlap_list_gather_all_box(c, overlaps, corner(min), corner(max))?;
-    gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
+    crate::rider_frame::call_rider_find_nearby_lights(c, rider)?;
 
     // The physics object's ten node indices (`+0`) and ten weights (`+0x30`), lent.
     lend(c, 0x60, |c, buf| {

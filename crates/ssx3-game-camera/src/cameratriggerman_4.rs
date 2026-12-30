@@ -38,10 +38,7 @@
 //! registers.
 //!
 
-/// `Math_SinCos(float* sin, float* cos, float angle)` (angle in `f12`).
-const MATH_SIN_COS: u32 = 0x0031_be50;
 use crate::abi::{arg, arg64, ret};
-use crate::call::gcall;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::cameratriggerfactory::camera_trigger_get_bounds_value;
 use crate::ps2f::{FpuF32, VuF32};
@@ -73,7 +70,6 @@ const CTM_UPDATE_TRIGGERS: u32 = 0x0016_cf48;
 const REMOVE_ALL_TRIGGERS: u32 = 0x0016_cbe0;
 /// `CameraTriggerMan_UpdateTriggersMask2(man)`.
 const CTM_UPDATE_TRIGGERS_MASK2: u32 = 0x0016_d1b8;
-const RESET_CHASE_SWITCHES: u32 = 0x0015_dc18;
 /// The manager's two trigger stacks and two active lists.
 const CTM_STACK_A: u32 = 0x1c;
 const CTM_STACK_B: u32 = 0x3c;
@@ -235,7 +231,7 @@ fn rotate_axis(c: &mut Cpu, m: &mut [V4; 4], bound: u32, angle_off: u32, axis_ad
     let angle = rdf(c, bound.wrapping_add(angle_off));
     c.f[12] = angle.0;
     let (sin, cos) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at.wrapping_add(4), c.f[12])?;
         Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
     })?;
     let axis = [
@@ -479,7 +475,7 @@ pub fn camera_trigger_man_remove_all_triggers(c: &mut Cpu, man: u32) -> R<()> {
         man.wrapping_add(CTM_ACTIVE_B),
     )?;
     // The old body leaves the second list's address in `a0` for this argument-less callee.
-    gcall(c, RESET_CHASE_SWITCHES, [man.wrapping_add(CTM_ACTIVE_B)])?;
+    crate::camera::call_game_camera_reset_all_chase_controllers(c)?;
     Ok(())
 }
 

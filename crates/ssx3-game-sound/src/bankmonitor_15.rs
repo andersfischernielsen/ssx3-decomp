@@ -25,8 +25,6 @@
 //! for ignored argument lanes, void `v0` leftovers, and FPU scratch (`f1`/`f2`/`f20`/`f21`, the
 //! `f0` residue). Kernel services: none.
 
-const STREAM_ARRAY_CREATE_STREAM_EX: u32 = 0x002a_a870;
-const AUDIO_RAND: u32 = 0x002a_df60;
 use crate::abi::{arg, arg64, div, divu, farg, mult, reg, set_fret, set_ret};
 use crate::bankmonitor_2::{REQUEST_PLAYING, song_request_status};
 use crate::bankmonitor_20::path_track_status;
@@ -56,10 +54,10 @@ const SONG_INSTANCE_GET_STREAM_HANDLE: u32 = 0x002b_2488;
 const SNDSTRM_GET_STATUS: u32 = 0x003b_7b48;
 const SONG_INSTANCE_GET_BEAT_MS: u32 = 0x002b_2690;
 const SONG_INSTANCE_GET_PHRASE_MS: u32 = 0x002b_26b8;
+#[cfg(test)]
 const SONG_INSTANCE_PATH_CMD_B: u32 = 0x002b_2140;
 const BANK_MONITOR_ADD_TIMER: u32 = 0x002a_dca0;
 const BANK_MONITOR_KILL_TIMERS: u32 = 0x002a_dde0;
-const MUSIC_PLAYER_SCHEDULE_LOOP: u32 = 0x002b_4568;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -338,10 +336,8 @@ pub fn music_player_create_stream(
 
     let music = rd32(c, gp(c, GP_MUSIC_SYS));
     let stream = vbase(c, music);
-    gcall(
-        c,
-        STREAM_ARRAY_CREATE_STREAM_EX,
-        [stream, 2, 0, mem, size, n, max_chunks],
+    crate::streamsys_3::call_stream_array_create_stream_ex(
+        c, stream, 2, 0, mem, size, n, max_chunks,
     )?;
 
     let music = rd32(c, gp(c, GP_MUSIC_SYS));
@@ -501,8 +497,8 @@ pub fn song_instance_path_cmd_b(c: &mut Cpu, position: u32) -> R<u32> {
 /// `int SongInstance_PickRandomPhraseOffset(SongInstance* self)` (0x2b2500): a random phrase
 /// index (`Audio_Rand % (phrasesPerBank - 1)`) times the configuration's phrase alignment.
 pub fn song_instance_pick_random_phrase_offset(c: &mut Cpu, this: u32) -> R<u32> {
-    let rng = rd32(c, gp(c, GP_SOUND_RAND));
-    let rand = gcall(c, AUDIO_RAND, [rng])?;
+    let _rng = rd32(c, gp(c, GP_SOUND_RAND));
+    let rand = crate::bankmonitor::call_audio_rand(c)?;
     let config = rd32(c, this.wrapping_add(SONG_CONFIG_PTR));
     let divisor = rd32(c, config.wrapping_add(CFG_PHRASES_PER_BANK)).wrapping_sub(1);
     let (_, remainder) = divu(c, rand, divisor);
@@ -615,7 +611,7 @@ pub fn music_player_path_cmd_b(c: &mut Cpu, this: u32, position: u32) -> R<()> {
     if mu(c, this, |a| a.music_song_playing as u32) != 0 {
         let song = mu(c, this, |a| a.music_song_instance);
         if song != 0 {
-            gcall(c, SONG_INSTANCE_PATH_CMD_B, [song, position])?;
+            call_song_instance_path_cmd_b(c, position)?;
         }
     }
     Ok(())
@@ -838,7 +834,7 @@ pub fn music_player_loop_timer_callback(c: &mut Cpu, this: u32) -> R<u32> {
         table.wrapping_add(index.wrapping_mul(BANK_INSTANCE_SIZE)),
     ) as i32;
     if status == 1 {
-        gcall(c, MUSIC_PLAYER_SCHEDULE_LOOP, [this, song])?;
+        call_music_player_schedule_loop(c, this, song)?;
         return Ok(1);
     }
     Ok(if status == 2 { 0 } else { 1 })

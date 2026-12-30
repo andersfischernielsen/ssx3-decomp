@@ -34,10 +34,8 @@
 
 /// `SNDENC_DmaToSpr`/`FromSpr` flag: wait for the transfer. The copies are complete when they
 /// return, so only the callers that still pass it to the register-level ABI use it.
+#[cfg(test)]
 const WAIT: u32 = 0x1_0000;
-const LFE_DECIMATE: u32 = 0x003c_06b0;
-const DMA_TO_SPR: u32 = 0x003b_c968;
-const DMA_FROM_SPR: u32 = 0x003b_ca28;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
@@ -785,11 +783,7 @@ pub fn sndenc_analysis_filterbank(c: &mut Cpu, pcm: u32, bands: u32, history: u3
     }
     if dma {
         let (spr, n4) = (samples(c), frame(c));
-        gcall(
-            c,
-            DMA_FROM_SPR,
-            [spr.wrapping_add(0x800), history, n4 >> 2, WAIT],
-        )?;
+        call_dma_from_spr(c, spr.wrapping_add(0x800), history, n4 >> 2)?;
     } else {
         let (spr, n4) = (samples(c), frame(c));
         call_copy_block(c, spr, history, n4)?;
@@ -843,7 +837,7 @@ pub fn sndenc_encode_frame(c: &mut Cpu, data: u32, out: u32, buf: u32) -> R<u32>
         c.sw(w + W_TAB3, t.wrapping_add(0x30) as u64);
         c.sw(w + W_TAB4, t.wrapping_add(0x60) as u64);
         c.sw(w + W_TAB1, t as u64);
-        gcall(c, DMA_TO_SPR, [STAGE_TAB1, t, 0x12, WAIT])?;
+        call_dma_to_spr(c, STAGE_TAB1, t, 0x12)?;
     } else {
         c.sw(w + W_SAMPLES, buf.wrapping_add(0xa40) as u64);
         let st = state(c);
@@ -1643,11 +1637,7 @@ pub fn sndenc_encode_lfe(c: &mut Cpu, input: u32, idx: u32, out: u32) -> R<()> {
 
 fn encode_lfe(c: &mut Cpu, input: u32, idx: u32, out: u32, buf: u32) -> R<()> {
     let st = state(c);
-    gcall(
-        c,
-        LFE_DECIMATE,
-        [input, buf, st.wrapping_add(0x6c), LFE_COEF],
-    )?;
+    call_lfe_decimate(c, input, buf, st.wrapping_add(0x6c), LFE_COEF)?;
     let samples: [FpuF32; 8] =
         std::array::from_fn(|k| FpuF32(c.lw(buf.wrapping_add(4 * k as u32)) as u32));
     let (mut max, mut min) = (FpuF32::ZERO, FpuF32::ZERO);

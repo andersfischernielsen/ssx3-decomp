@@ -103,7 +103,6 @@ const SUN_GREEN: u32 = 0x002e_e148;
 const SUN_BLUE: u32 = 0x002e_e190;
 const SUN_INTENSITY: u32 = 0x002e_e1d8;
 const SUN_SIZE: u32 = 0x002e_e2b0;
-const DRAW_FLARE_SET: u32 = 0x002f_4690;
 
 /// Renderer fields (`*(gp + 0x2a90)`).
 const RENDERER_GP: u32 = 0x2a90;
@@ -289,7 +288,7 @@ pub fn lens_fx_draw_sun(c: &mut Cpu, fx: u32, vp: u32, second_view: u64) -> R<()
             Ok(())
         })?;
 
-        gcall(c, DRAW_FLARE_SET, [fx, vp])?;
+        ssx3_game_visualfx::boardwakefx_11::call_lens_fx_draw_flare_set(c, fx)?;
 
         // Pop the state; PopMatrix (slot 0x100), PopView (slot 0xb0).
         let st = rd32(c, rend.wrapping_add(RENDER_STATE));
@@ -648,8 +647,6 @@ const SPD_GP_LABEL_OFFSET: u32 = 0x5310;
 /// Callees still register-level.
 const BE_GET_INSTANCE: u32 = 0x0014_dc80;
 const BE_GET_INTERFACE: u32 = 0x0014_dd58;
-const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
-const FONT_DRAW_TEXT_CENTERED: u32 = 0x0039_2908;
 
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 
@@ -746,9 +743,7 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
         align_y,
     )?;
     let text = hud_font(c, hud);
-    c.f[12] = label_pos[0].0;
-    c.f[13] = label_pos[1].0;
-    gcall(c, FONT_DRAW_TEXT, [text, label])?;
+    ssx3_game_render::text_draw::call_draw_text(c, text, label, label_pos[0].0, label_pos[1].0)?;
 
     // The number: sprintf("%d", (int)(speed + 0.5)), smaller from three digits.
     let number = (speed + HALF).to_i32();
@@ -781,9 +776,13 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
         for (i, b) in digits.iter().chain(&[0u8]).enumerate() {
             c.sb(buf.wrapping_add(i as u32), *b as u64);
         }
-        c.f[12] = label_pos[0].0;
-        c.f[13] = label_pos[1].0;
-        gcall(c, FONT_DRAW_TEXT_CENTERED, [text, buf])
+        ssx3_game_render::text_draw::call_draw_text_centered(
+            c,
+            text,
+            buf,
+            label_pos[0].0,
+            label_pos[1].0,
+        )
     })?;
 
     // The font's scale goes back to its base scale.

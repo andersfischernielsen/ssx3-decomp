@@ -67,14 +67,13 @@ macro_rules! setf {
 const MATH_COS: u32 = 0x0031_c040;
 const MATH_SIN: u32 = 0x0031_bf60;
 /// `fSinCos(float* sin, float* cos, float x)` (`x` in `f12`).
+#[cfg(test)]
 const SIN_COS: u32 = 0x0031_be50;
 /// `Mat4_ToPosQuat(out, matrix)` (`tPose::tPose`).
 #[cfg(test)]
 const MAT4_TO_POS_QUAT: u32 = 0x0031_b748;
 /// `ChaseCameraAlgorithm_GatherRiderState(this, info)` (`f12`..`f19` tuning).
 const GATHER_RIDER_STATE: u32 = 0x0016_2568;
-/// `ChaseCameraAlgorithm_CheckDistanceReset(algorithm)`.
-const CHECK_DISTANCE: u32 = 0x0016_8150;
 /// `ChaseCameraAlgorithm_ResetForRider(this, id)` (`id` is 64 bits) and
 /// `ChaseCameraAlgorithm_InitFromRider(this, f12, f13)`.
 const ALGORITHM_RESET_FOR_RIDER: u32 = 0x0016_6c60;
@@ -254,7 +253,7 @@ fn vecmat(rows: &[V4; 4], v: V4) -> V4 {
 fn sin_cos(c: &mut Cpu, x: FpuF32) -> R<(FpuF32, FpuF32)> {
     c.f[12] = x.0;
     lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
-        gcall(c, SIN_COS, [at, at + 4])?;
+        ssx3_game_util::math_sincos::call_sin_cos(c, at, at + 4, c.f[12])?;
         Ok((rdf(c, at), rdf(c, at + 4)))
     })
 }
@@ -413,7 +412,7 @@ pub fn chase_camera_apply_fixed_direction(c: &mut Cpu, this: u32, ang: FpuF32) -
         let eye = uq(vsub(target, r));
         with_chase(c, this, |a| a.position = eye);
     }
-    gcall(c, CHECK_DISTANCE, [this])?;
+    crate::chase_view::call_check_distance(c, this)?;
     Ok(())
 }
 
@@ -653,9 +652,7 @@ pub fn manual_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
 pub fn manual_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
     if rider_is(c, this, id)? {
         algorithm_reset_for_rider(c, this, id)?;
-        c.f[12] = 0x42c8_0000;
-        c.f[13] = 0x42c8_0000;
-        gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
+        crate::chase_view::call_init_from_rider(c, this, 0x42c8_0000, 0x42c8_0000)?;
         gvcall(c, this, CA_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
     }
     Ok(())
@@ -803,9 +800,7 @@ pub fn lazy_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u
         let eye = vsub(raised, back);
         with_chase(c, this, |a| a.position = uq(eye));
         algorithm_reset_for_rider(c, this, id)?;
-        c.f[12] = hundred.0;
-        c.f[13] = hundred.0;
-        gcall(c, ALGORITHM_INIT_FROM_RIDER, [this])?;
+        crate::chase_view::call_init_from_rider(c, this, hundred.0, hundred.0)?;
         gvcall(c, this, CA_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
     }
     Ok(())
@@ -835,7 +830,7 @@ pub fn look_back_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
             ],
         );
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
-        gcall(c, 0x0016_2a20, [this, info])?;
+        crate::chase_transitions::call_update_air_transitions(c, this, info)?;
         crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
         crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
         setf!(
@@ -940,7 +935,7 @@ pub fn mid_right_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
         );
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
         crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
-        gcall(c, 0x0016_2a20, [this, info])?;
+        crate::chase_transitions::call_update_air_transitions(c, this, info)?;
         crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
         crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
         setf!(
@@ -1011,9 +1006,11 @@ pub fn mid_right_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
                 (15, lit(c, 0x6630)),
             ],
         );
-        gcall(c, 0x0016_35f8, [this, info])?;
+        crate::camera::call_chase_camera_algorithm_apply_jump_curves(
+            c, this, info, c.f[12], c.f[13], c.f[14], c.f[15],
+        )?;
         setf!(c, [(12, lit(c, 0x6624))]);
-        gcall(c, 0x0016_4878, [this, info])?;
+        crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
         setf!(c, [(12, lit(c, 0x6620)), (13, lit(c, 0x661c))]);
         gcall(c, 0x0016_46a0, [this, info])?;
         setf!(
@@ -1061,7 +1058,7 @@ pub fn mid_left_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
         );
         gcall(c, GATHER_RIDER_STATE, [this, info])?;
         crate::chase_transitions::call_update_handplant_fade(c, this, info)?;
-        gcall(c, 0x0016_2a20, [this, info])?;
+        crate::chase_transitions::call_update_air_transitions(c, this, info)?;
         crate::camera_fields::call_set_look_at_from_rider(c, this, info)?;
         crate::camera::call_chase_camera_update_chase_heading(c, this, info)?;
         setf!(
@@ -1132,9 +1129,11 @@ pub fn mid_left_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
                 (15, lit(c, 0x656c)),
             ],
         );
-        gcall(c, 0x0016_35f8, [this, info])?;
+        crate::camera::call_chase_camera_algorithm_apply_jump_curves(
+            c, this, info, c.f[12], c.f[13], c.f[14], c.f[15],
+        )?;
         setf!(c, [(12, lit(c, 0x6560))]);
-        gcall(c, 0x0016_4878, [this, info])?;
+        crate::camera_7::call_chase_camera_algorithm_apply_air_swing(c, this, info, c.f[12])?;
         setf!(c, [(12, lit(c, 0x655c)), (13, lit(c, 0x6558))]);
         gcall(c, 0x0016_46a0, [this, info])?;
         setf!(

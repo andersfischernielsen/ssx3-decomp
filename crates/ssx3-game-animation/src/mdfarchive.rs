@@ -30,8 +30,6 @@
 //! low byte is ever used; the argument registers a callee left behind, which the next call of
 //! the old body saw, are zero in the typed calls).
 
-/// `FindHash(map, hash)`.
-const FIND_HASH: u32 = 0x0031_4e88;
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
@@ -50,8 +48,6 @@ type R<T> = Result<T, Unwound>;
 
 /// `StrHash(string)`.
 const STR_HASH: u32 = 0x0031_7670;
-/// `operator delete` (`__builtin_delete`).
-const DELETE: u32 = 0x0031_7e50;
 /// `EAC_Unpack(source, dest)`.
 const EAC_UNPACK: u32 = 0x003b_47f8;
 /// `sprintf(buf, format, ...)`.
@@ -125,7 +121,7 @@ pub fn game_anim_map_ctor(c: &mut Cpu, this: u32) -> u32 {
 pub fn game_anim_map_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, GAME_ANIM_MAP, 0);
     if flags & 1 != 0 {
-        gcall(c, DELETE, [this, flags & 1])?;
+        ssx3_game_mem::delete::call_builtin_delete_a(c, this)?;
     }
     Ok(())
 }
@@ -200,8 +196,8 @@ pub fn game_anim_map_find_hash(c: &mut Cpu, this: u32, hash: u32) -> i32 {
 /// `void GameAnimMap_SetHandle(GameAnimMap* this, u32 hash, void* value)` (0x314ef0): store
 /// `value` in the handle of the animation named `hash`, when there is one. `a3` is the entry
 /// `a3` (the lookup is called with the registers as they stand).
-pub fn game_anim_map_set_handle(c: &mut Cpu, this: u32, hash: u32, value: u32, a3: u32) -> R<()> {
-    let index = gcall(c, FIND_HASH, [this, hash, value, a3])? as i32;
+pub fn game_anim_map_set_handle(c: &mut Cpu, this: u32, hash: u32, value: u32, _a3: u32) -> R<()> {
+    let index = call_find_hash(c, this, hash)? as i32;
     if index >= 0 {
         let stored = with_game_anim_map(c, this, |m| match m.map.get_mut(index as usize) {
             Some(slot) => {

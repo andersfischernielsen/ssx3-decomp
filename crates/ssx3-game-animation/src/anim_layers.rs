@@ -11,13 +11,8 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, the argument
 //! registers the old bodies left stale and the `LO` / `HI` of the index multiplies.
 
-/// `AnimSeqList_GetAt(list, index)`, `_Clear(list)`, `_FadeOutAll(list)` (time in `f12`) and
-/// `_RemoveEventTrigger(list, event)`.
-const SEQ_LIST_GET_AT: u32 = 0x0031_4760;
-const SEQ_LIST_FADE_OUT_ALL: u32 = 0x0031_46d0;
 use crate::abi::{arg, farg, set_ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -61,7 +56,7 @@ fn set_layer_anim(c: &mut Cpu, this: u32, layer: u32, id: u32) {
 /// the first sequence of the layer's list.
 pub fn anim_get_layer_sequence(c: &mut Cpu, this: u32, layer: u32) -> R<u32> {
     let list = layer_list(c, this, layer);
-    gcall(c, SEQ_LIST_GET_AT, [list, 0])
+    crate::skeleton::call_get_at(c, list, 0)
 }
 
 /// `void AnimController_Reset(AnimController* this)` (0x311a50): clear the six layer lists, mark
@@ -91,8 +86,7 @@ pub fn anim_fade_out_layer(c: &mut Cpu, this: u32, layer: u32, fade: FpuF32) -> 
     let list = layer_list(c, this, layer);
     crate::animsequencer::call_list_remove_event_trigger(c, list, 0x3f)?;
     let list = layer_list(c, this, layer);
-    c.f[12] = fade.0;
-    gcall(c, SEQ_LIST_FADE_OUT_ALL, [list])?;
+    crate::animsequencer::call_list_fade_out_all(c, list, fade.0)?;
     set_layer_anim(c, this, layer, NO_ANIM);
     Ok(())
 }

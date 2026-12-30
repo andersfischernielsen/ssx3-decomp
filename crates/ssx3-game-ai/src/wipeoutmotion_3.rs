@@ -276,7 +276,14 @@ fn ground_step(c: &mut Cpu, state: u32) -> R<()> {
     c.f[13] = (rate * align).0;
     lend(c, 0x10, |c, at| {
         wrq(c, at, direction);
-        gcall(c, ALIGN_AXIS, [rider, rider + R_GROUND_NORMAL, at])
+        crate::rider_14::call_rider_update_orientation(
+            c,
+            rider,
+            rider + R_GROUND_NORMAL,
+            at,
+            c.f[12],
+            c.f[13],
+        )
     })?;
 
     // The ground ray, into a lent hit record.
@@ -300,7 +307,7 @@ fn ground_step(c: &mut Cpu, state: u32) -> R<()> {
             launch(c, state, rider, max_speed)
         }
     })?;
-    gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    crate::rider_orientation::call_rider_build_world_matrix(c, rider)?;
     Ok(())
 }
 

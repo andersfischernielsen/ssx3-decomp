@@ -41,13 +41,8 @@
 //! after each rotation), and the stale argument registers the old bodies leave for callees
 //! that do not read them. Kernel services: none.
 
-/// `CameraTriggerStack_Clear(stack)`.
-const CAMERA_TRIGGER_STACK_CLEAR: u32 = 0x0016_d200;
-/// `cCamera_resetChaseControllerSwitches()`.
-const RESET_CHASE_SWITCHES: u32 = 0x0015_dc18;
 use crate::abi::{arg, ret};
 use crate::call::Unwound;
-use crate::call::gcall;
 use crate::cameratriggerman_4::{rd32, remove_from_hash};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -281,18 +276,10 @@ pub fn camera_trigger_man_remove_trigger_regions(c: &mut Cpu, man: u32) -> R<()>
         )?;
         i = i.wrapping_add(1);
     }
-    gcall(
-        c,
-        CAMERA_TRIGGER_STACK_CLEAR,
-        [man.wrapping_add(MAN_STACK_A)],
-    )?;
-    gcall(
-        c,
-        CAMERA_TRIGGER_STACK_CLEAR,
-        [man.wrapping_add(MAN_STACK_B)],
-    )?;
+    crate::cameratriggerman_4::call_camera_trigger_stack_clear(c, man.wrapping_add(MAN_STACK_A))?;
+    crate::cameratriggerman_4::call_camera_trigger_stack_clear(c, man.wrapping_add(MAN_STACK_B))?;
     crate::cameratriggerlist::call_camera_trigger_man_free_triggers(c, man)?;
-    gcall(c, RESET_CHASE_SWITCHES, [man])?;
+    crate::camera::call_game_camera_reset_all_chase_controllers(c)?;
     Ok(())
 }
 
