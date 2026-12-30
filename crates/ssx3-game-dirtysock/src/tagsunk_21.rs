@@ -12,7 +12,6 @@
 //! argument lanes for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::tags::{TagRecord, write_text};
 use crate::tagsunk_2::{call_wide, send_direct};
@@ -23,7 +22,11 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+#[cfg(test)]
+use ssx3_game_base::abi::arg64;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -624,76 +627,91 @@ pub fn lobby_man_on_user_stats_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64>
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
-    if let Ok(v) = r {
-        if let Some(v) = v {
-            c.g[V0][0] = v;
-        }
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_lobby_man_get_rank_list_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_get_rank_list_count(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_get_rank_list_count)
+}
+
+fn e_lobby_man_get_rank_list_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_get_rank_list_count(c, a.d(0))?))
 }
 
 fn a_lobby_man_challenge_room_user(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_challenge_room_user(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_challenge_room_user)
+}
+
+fn e_lobby_man_challenge_room_user(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_challenge_room_user(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_lobby_man_cancel_challenge(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_cancel_challenge(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_opt_u64(c, ra, r);
+    adapt(c, e_lobby_man_cancel_challenge)
+}
+
+fn e_lobby_man_cancel_challenge(c: &mut Cpu, a: &Args) -> Done {
+    Ok(lobby_man_cancel_challenge(c, a.d(0), a.d(1), a.d(2))?.map_or(Out::VOID, Out::raw))
 }
 
 fn a_lobby_man_clear_challenge_lock(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_clear_challenge_lock(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_clear_challenge_lock)
+}
+
+fn e_lobby_man_clear_challenge_lock(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_clear_challenge_lock(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_cancel_quick_play(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_cancel_quick_play(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_cancel_quick_play)
+}
+
+fn e_lobby_man_cancel_quick_play(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_cancel_quick_play(c, a.d(0))?))
 }
 
 fn a_lobby_man_send_challenge(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_send_challenge(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_send_challenge)
+}
+
+fn e_lobby_man_send_challenge(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_send_challenge(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_lobby_man_get_room_user_stats(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_get_room_user_stats(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_get_room_user_stats)
+}
+
+fn e_lobby_man_get_room_user_stats(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_get_room_user_stats(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_lobby_man_on_chal_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_chal_reply(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_chal_reply)
+}
+
+fn e_lobby_man_on_chal_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_chal_reply(c, a.d(0), a.w(1))?))
 }
 
 fn a_lobby_man_on_user_stats_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_user_stats_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_user_stats_reply)
+}
+
+fn e_lobby_man_on_user_stats_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_user_stats_reply(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

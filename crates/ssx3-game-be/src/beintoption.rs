@@ -25,13 +25,13 @@
 //! `SwapPlayerSettings` swap returns the original first record's first eight bytes that the old
 //! stack-temp reload left in `$v0`. Kernel services: none.
 
-use crate::abi::{arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -445,19 +445,6 @@ fn finish(c: &mut Cpu, ra: u64) {
     c.pc = ra as u32;
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        finish(c, ra);
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        finish(c, ra);
-    }
-}
-
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
@@ -466,118 +453,154 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_be_option_int_commit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_option_int_commit(c);
-    c.g[V0][0] = v;
-    finish(c, ra);
+    adapt(c, e_be_option_int_commit)
+}
+
+fn e_be_option_int_commit(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_option_int_commit(c)))
 }
 
 fn a_be_option_int_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_option_int_reset(c);
-    c.g[V0][0] = v;
-    finish(c, ra);
+    adapt(c, e_be_option_int_reset)
+}
+
+fn e_be_option_int_reset(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_option_int_reset(c)))
 }
 
 fn a_be_option_int_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_full = arg64(c, 0);
-    let v = be_option_int_ctor(c, self_full);
-    done_u64(c, ra, v);
+    adapt(c, e_be_option_int_ctor)
+}
+
+fn e_be_option_int_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let self_full = a.d(0);
+    Ok(Out::raw(be_option_int_ctor(c, self_full)?))
 }
 
 fn a_be_option_int_set_sound_defaults(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_option_int_set_sound_defaults(c);
-    done_void(c, ra, v);
+    adapt(c, e_be_option_int_set_sound_defaults)
+}
+
+fn e_be_option_int_set_sound_defaults(c: &mut Cpu, _: &Args) -> Done {
+    be_option_int_set_sound_defaults(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_option_int_set_game_defaults(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_option_int_set_game_defaults(c);
-    done_void(c, ra, v);
+    adapt(c, e_be_option_int_set_game_defaults)
+}
+
+fn e_be_option_int_set_game_defaults(c: &mut Cpu, _: &Args) -> Done {
+    be_option_int_set_game_defaults(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_option_int_set_hud_defaults(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_option_int_set_hud_defaults(c);
-    done_void(c, ra, v);
+    adapt(c, e_be_option_int_set_hud_defaults)
+}
+
+fn e_be_option_int_set_hud_defaults(c: &mut Cpu, _: &Args) -> Done {
+    be_option_int_set_hud_defaults(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_beoption_int_reset_singleton(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = beoption_int_reset_singleton(c);
-    done_void(c, ra, v);
+    adapt(c, e_beoption_int_reset_singleton)
+}
+
+fn e_beoption_int_reset_singleton(c: &mut Cpu, _: &Args) -> Done {
+    beoption_int_reset_singleton(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_option_int_get_quick_message_key(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_option_int_get_quick_message_key(arg64(c, 1));
+    adapt(c, e_be_option_int_get_quick_message_key)
+}
+
+fn e_be_option_int_get_quick_message_key(c: &mut Cpu, a: &Args) -> Done {
+    let v = be_option_int_get_quick_message_key(a.d(1));
     set_ret(c, v);
-    finish(c, ra);
+    Ok(Out::VOID)
 }
 
 fn a_be_option_int_get_quick_message(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let index = arg64(c, 1);
-    let v = be_option_int_get_quick_message(c, index);
-    done_u64(c, ra, v);
+    adapt(c, e_be_option_int_get_quick_message)
+}
+
+fn e_be_option_int_get_quick_message(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(1);
+    Ok(Out::raw(be_option_int_get_quick_message(c, index)?))
 }
 
 fn a_be_option_int_reset_quick_message(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_full = arg64(c, 0);
-    let index_full = arg64(c, 1);
-    let v = be_option_int_reset_quick_message(c, self_full, index_full);
-    done_void(c, ra, v);
+    adapt(c, e_be_option_int_reset_quick_message)
+}
+
+fn e_be_option_int_reset_quick_message(c: &mut Cpu, a: &Args) -> Done {
+    let self_full = a.d(0);
+    let index_full = a.d(1);
+    be_option_int_reset_quick_message(c, self_full, index_full)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_option_int_reset_quick_messages(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_full = arg64(c, 0);
-    let v = be_option_int_reset_quick_messages(c, self_full);
-    done_u32(c, ra, v);
+    adapt(c, e_be_option_int_reset_quick_messages)
+}
+
+fn e_be_option_int_reset_quick_messages(c: &mut Cpu, a: &Args) -> Done {
+    let self_full = a.d(0);
+    Ok(Out::word(be_option_int_reset_quick_messages(c, self_full)?))
 }
 
 fn a_be_option_int_get_player_handicap(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let index = arg64(c, 0);
-    let v = be_option_int_get_player_handicap(c, index);
-    done_u32(c, ra, v);
+    adapt(c, e_be_option_int_get_player_handicap)
+}
+
+fn e_be_option_int_get_player_handicap(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(0);
+    Ok(Out::word(be_option_int_get_player_handicap(c, index)?))
 }
 
 fn a_be_option_int_get_computer_handicap(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_option_int_get_computer_handicap(c);
-    done_u32(c, ra, v);
+    adapt(c, e_be_option_int_get_computer_handicap)
+}
+
+fn e_be_option_int_get_computer_handicap(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_option_int_get_computer_handicap(c)?))
 }
 
 fn a_be_option_int_is_any_handicap_set(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let index = arg64(c, 0);
-    let v = be_option_int_is_any_handicap_set(c, index);
-    set_ret(c, v);
-    finish(c, ra);
+    adapt(c, e_be_option_int_is_any_handicap_set)
+}
+
+fn e_be_option_int_is_any_handicap_set(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(0);
+    Ok(Out::word(be_option_int_is_any_handicap_set(c, index)))
 }
 
 fn a_be_option_int_get_max_handicap(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_option_int_get_max_handicap(c);
-    set_ret(c, v);
-    finish(c, ra);
+    adapt(c, e_be_option_int_get_max_handicap)
+}
+
+fn e_be_option_int_get_max_handicap(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_option_int_get_max_handicap(c)))
 }
 
 fn a_be_option_int_swap_player_settings(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_option_int_swap_player_settings(c);
-    c.g[V0][0] = v;
-    finish(c, ra);
+    adapt(c, e_be_option_int_swap_player_settings)
+}
+
+fn e_be_option_int_swap_player_settings(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_option_int_swap_player_settings(c)))
 }
 
 fn a_be_option_int_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_option_int_destroy_instance(c);
-    done_void(c, ra, v);
+    adapt(c, e_be_option_int_destroy_instance)
+}
+
+fn e_be_option_int_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    be_option_int_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

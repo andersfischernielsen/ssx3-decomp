@@ -28,13 +28,14 @@
 //! `SNDMIDI_ProcessEvent` the stores to the cursor and the counter that a later store
 //! overwrites are dropped.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use crate::snd_state::{voices_iop, voices_spu};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -791,128 +792,169 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_set_channel_param6a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_channel_param6a(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_set_channel_param6a)
+}
+
+fn e_set_channel_param6a(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_channel_param6a(c, a.w(0), a.w(1))?))
 }
 
 fn a_apply_channel_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = apply_channel_params(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_apply_channel_params)
+}
+
+fn e_apply_channel_params(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(apply_channel_params(c, a.w(0), a.w(1))?))
 }
 
 fn a_remove_dsp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = remove_dsp(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_remove_dsp)
+}
+
+fn e_remove_dsp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(remove_dsp(c, a.w(0), a.w(1))?))
 }
 
 fn a_set_pitch_bend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_pitch_bend(c, arg(c, 0), arg(c, 1) as i32);
-    done(c, ra, r);
+    adapt(c, e_set_pitch_bend)
+}
+
+fn e_set_pitch_bend(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_pitch_bend(c, a.w(0), a.w(1) as i32)?))
 }
 
 fn a_channel_get_position(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_get_position(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_channel_get_position)
+}
+
+fn e_channel_get_position(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(channel_get_position(c, a.w(0))?))
 }
 
 fn a_channel_add_dsp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_add_dsp(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_channel_add_dsp)
+}
+
+fn e_channel_add_dsp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(channel_add_dsp(c, a.w(0), a.w(1))?))
 }
 
 fn a_channel_remove_dsp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_remove_dsp(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_channel_remove_dsp)
+}
+
+fn e_channel_remove_dsp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(channel_remove_dsp(c, a.w(0), a.w(1))?))
 }
 
 fn a_spu_mem_get_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spu_mem_get_free(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_spu_mem_get_free)
+}
+
+fn e_spu_mem_get_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(spu_mem_get_free(c, a.w(0))?))
 }
 
 fn a_calc_pan_gains(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = calc_pan_gains(
-        c,
-        arg(c, 0),
-        arg(c, 1) as i32,
-        arg(c, 2) as i32,
-        arg(c, 3) as i32,
-    );
-    done_void(c, ra, r);
+    adapt(c, e_calc_pan_gains)
+}
+
+fn e_calc_pan_gains(c: &mut Cpu, a: &Args) -> Done {
+    calc_pan_gains(c, a.w(0), a.w(1) as i32, a.w(2) as i32, a.w(3) as i32)?;
+    Ok(Out::VOID)
 }
 
 fn a_free_pan_tables(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = free_pan_tables(c);
-    done_void(c, ra, r);
+    adapt(c, e_free_pan_tables)
+}
+
+fn e_free_pan_tables(c: &mut Cpu, _: &Args) -> Done {
+    free_pan_tables(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_midi_process_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = midi_process_event(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_midi_process_event)
+}
+
+fn e_midi_process_event(c: &mut Cpu, a: &Args) -> Done {
+    midi_process_event(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_parse_pt_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parse_pt_header(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_parse_pt_header)
+}
+
+fn e_parse_pt_header(c: &mut Cpu, a: &Args) -> Done {
+    parse_pt_header(c, a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shutdown(c);
-    done(c, ra, r);
+    adapt(c, e_shutdown)
+}
+
+fn e_shutdown(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(shutdown(c)?))
 }
 
 fn a_mem_check_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_check_free(c);
-    done(c, ra, r);
+    adapt(c, e_mem_check_free)
+}
+
+fn e_mem_check_free(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(mem_check_free(c)?))
 }
 
 fn a_get_output_latency(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_output_latency(c);
-    done(c, ra, r);
+    adapt(c, e_get_output_latency)
+}
+
+fn e_get_output_latency(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(get_output_latency(c)?))
 }
 
 fn a_get_output_latency_impl_return_zero(c: &mut Cpu) {
+    adapt(c, e_get_output_latency_impl_return_zero)
+}
+
+fn e_get_output_latency_impl_return_zero(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, get_output_latency_impl_return_zero());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_timer_shutdown_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = timer_shutdown_callback(c);
-    done_void(c, ra, r);
+    adapt(c, e_timer_shutdown_callback)
+}
+
+fn e_timer_shutdown_callback(c: &mut Cpu, _: &Args) -> Done {
+    timer_shutdown_callback(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_set_config28(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_config28(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_set_config28)
+}
+
+fn e_set_config28(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config28(c, a.w(0))?))
 }
 
 fn a_get_config28(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_config28(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_get_config28)
+}
+
+fn e_get_config28(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_config28(c, a.w(0))?))
 }
 
 fn a_set_config46(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_config46(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_set_config46)
+}
+
+fn e_set_config46(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config46(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

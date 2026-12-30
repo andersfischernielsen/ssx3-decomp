@@ -26,13 +26,13 @@
 //! scalars (kept in Rust values), and event delivery inside those empty loops. Event checks are
 //! kept at the section and draw loop back edges. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::read_trick_boost_fx;
 use ssx3_game_base::scratch::lend;
 
@@ -551,41 +551,53 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_base_render_power_up_trail(c: &mut Cpu) {
+    adapt(c, e_rider_base_render_power_up_trail)
 }
 
-fn a_rider_base_render_power_up_trail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_render_power_up_trail(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_rider_base_render_power_up_trail(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_render_power_up_trail(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_transition_effect_draw_fade(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_effect_draw_fade(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_transition_effect_draw_fade)
+}
+
+fn e_transition_effect_draw_fade(c: &mut Cpu, a: &Args) -> Done {
+    transition_effect_draw_fade(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_transition_wipe_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_wipe_ctor(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_transition_wipe_ctor)
+}
+
+fn e_transition_wipe_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(transition_wipe_ctor(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_transition_wipe_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_wipe_draw(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_transition_wipe_draw)
+}
+
+fn e_transition_wipe_draw(c: &mut Cpu, a: &Args) -> Done {
+    transition_wipe_draw(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_transition_effect_ctor_random2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_effect_ctor_random2(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_transition_effect_ctor_random2)
+}
+
+fn e_transition_effect_ctor_random2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(transition_effect_ctor_random2(c, a.d(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

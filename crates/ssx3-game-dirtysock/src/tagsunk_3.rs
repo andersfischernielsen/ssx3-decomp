@@ -18,7 +18,7 @@
 //! event due), stale argument lanes of callees that ignore them, and the `v0` leftovers of void
 //! functions. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::buddyapi::{ENTRY_PRODUCT_TEXT, guest_text};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -28,7 +28,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
@@ -775,135 +775,196 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_buddy_man_reconnect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_reconnect(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_man_reconnect)
+}
+
+fn e_buddy_man_reconnect(c: &mut Cpu, a: &Args) -> Done {
+    buddy_man_reconnect(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_man_disconnect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_disconnect(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_man_disconnect)
+}
+
+fn e_buddy_man_disconnect(c: &mut Cpu, a: &Args) -> Done {
+    buddy_man_disconnect(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_man_is_connected(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_is_connected(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_is_connected)
+}
+
+fn e_buddy_man_is_connected(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_is_connected(c, a.w(0))?))
 }
 
 fn a_buddy_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_man_update)
+}
+
+fn e_buddy_man_update(c: &mut Cpu, a: &Args) -> Done {
+    buddy_man_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_man_create_api(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_create_api(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_man_create_api)
+}
+
+fn e_buddy_man_create_api(c: &mut Cpu, a: &Args) -> Done {
+    buddy_man_create_api(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_man_destroy_api(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_destroy_api(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_man_destroy_api)
+}
+
+fn e_buddy_man_destroy_api(c: &mut Cpu, a: &Args) -> Done {
+    buddy_man_destroy_api(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_man_count_permanent_entries(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_count_permanent_entries(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_count_permanent_entries)
+}
+
+fn e_buddy_man_count_permanent_entries(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_count_permanent_entries(c, a.w(0))?))
 }
 
 fn a_buddy_man_count_temp_entries(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_count_temp_entries(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_count_temp_entries)
+}
+
+fn e_buddy_man_count_temp_entries(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_count_temp_entries(c, a.w(0))?))
 }
 
 fn a_buddy_man_is_buddy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_is_buddy(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_is_buddy)
+}
+
+fn e_buddy_man_is_buddy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_is_buddy(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_is_blocked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_is_blocked(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_is_blocked)
+}
+
+fn e_buddy_man_is_blocked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_is_blocked(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_is_temp_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_is_temp_at(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_is_temp_at)
+}
+
+fn e_buddy_man_is_temp_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_is_temp_at(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_is_temp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_is_temp(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_is_temp)
+}
+
+fn e_buddy_man_is_temp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_is_temp(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_find_roster_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_find_roster_entry(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_find_roster_entry)
+}
+
+fn e_buddy_man_find_roster_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_find_roster_entry(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_get_roster_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_get_roster_count(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_get_roster_count)
+}
+
+fn e_buddy_man_get_roster_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_get_roster_count(c, a.w(0))?))
 }
 
 fn a_buddy_man_get_roster_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_get_roster_entry(c, arg(c, 0), arg64(c, 1) as i64);
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_get_roster_entry)
+}
+
+fn e_buddy_man_get_roster_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_get_roster_entry(
+        c,
+        a.w(0),
+        a.d(1) as i64,
+    )?))
 }
 
 fn a_buddy_man_map_presence_state_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_map_presence_state_2(c, arg(c, 0), arg64(c, 1) as i64);
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_map_presence_state_2)
+}
+
+fn e_buddy_man_map_presence_state_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_map_presence_state_2(
+        c,
+        a.w(0),
+        a.d(1) as i64,
+    )?))
 }
 
 fn a_buddy_man_get_message_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_get_message_count(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_get_message_count)
+}
+
+fn e_buddy_man_get_message_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_get_message_count(c, a.w(0))?))
 }
 
 fn a_buddy_man_count_messages_from(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_count_messages_from(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_count_messages_from)
+}
+
+fn e_buddy_man_count_messages_from(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_count_messages_from(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_has_message_from(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_has_message_from(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_has_message_from)
+}
+
+fn e_buddy_man_has_message_from(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_has_message_from(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_find_challenger_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_find_challenger_index(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_find_challenger_index)
+}
+
+fn e_buddy_man_find_challenger_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_find_challenger_index(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_buddy_man_has_challenger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_has_challenger(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_has_challenger)
+}
+
+fn e_buddy_man_has_challenger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_has_challenger(c, a.w(0), a.d(1))?))
 }
 
 fn a_buddy_man_get_challenger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_get_challenger(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_get_challenger)
+}
+
+fn e_buddy_man_get_challenger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_get_challenger(c, a.w(0), a.d(1))?))
 }
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -915,81 +976,116 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_buddy_man_is_same_product_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_is_same_product_at(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_is_same_product_at)
+}
+
+fn e_buddy_man_is_same_product_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_is_same_product_at(c, a.d(0), a.d(1))?))
 }
 
 fn a_buddy_man_is_online_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_is_online_at(c, arg(c, 0), arg64(c, 1) as i64);
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_is_online_at)
+}
+
+fn e_buddy_man_is_online_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_is_online_at(c, a.w(0), a.d(1) as i64)?))
 }
 
 fn a_buddy_man_is_online(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_is_online(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_is_online)
+}
+
+fn e_buddy_man_is_online(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_is_online(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_is_same_product(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_is_same_product(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_is_same_product)
+}
+
+fn e_buddy_man_is_same_product(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_is_same_product(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_man_roster_compare(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_roster_compare(c, arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_roster_compare)
+}
+
+fn e_buddy_man_roster_compare(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_roster_compare(c, a.d(2), a.d(3))?))
 }
 
 fn a_buddy_man_delete_message_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_delete_message_at(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_man_delete_message_at)
+}
+
+fn e_buddy_man_delete_message_at(c: &mut Cpu, a: &Args) -> Done {
+    buddy_man_delete_message_at(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_man_get_message(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_get_message(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_get_message)
+}
+
+fn e_buddy_man_get_message(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_get_message(c, a.w(0), a.d(1))?))
 }
 
 fn a_net_start_connect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_start_connect(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_net_start_connect)
+}
+
+fn e_net_start_connect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(net_start_connect(c, a.w(0), a.d(1))?))
 }
 
 fn a_c_setup_man_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_create(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_c_setup_man_create)
+}
+
+fn e_c_setup_man_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_setup_man_create(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_c_setup_man_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_destroy(c);
-    done_void(c, ra, r);
+    adapt(c, e_c_setup_man_destroy)
+}
+
+fn e_c_setup_man_destroy(c: &mut Cpu, _: &Args) -> Done {
+    c_setup_man_destroy(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_setup_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_c_setup_man_ctor)
+}
+
+fn e_c_setup_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_setup_man_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_c_setup_man_alloc_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_alloc_packet(c);
-    done_u32(c, ra, r);
+    adapt(c, e_c_setup_man_alloc_packet)
+}
+
+fn e_c_setup_man_alloc_packet(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(c_setup_man_alloc_packet(c)?))
 }
 
 fn a_c_setup_man_free_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_free_packet(c, arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_setup_man_free_packet)
+}
+
+fn e_c_setup_man_free_packet(c: &mut Cpu, a: &Args) -> Done {
+    c_setup_man_free_packet(c, a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

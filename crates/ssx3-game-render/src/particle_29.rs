@@ -29,7 +29,6 @@
 //! VU0 leftovers other than the VF/ACC values `PS2GraphicsMan_v85` writes. Kernel services: none.
 //! No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -41,7 +40,7 @@ use ssx3_game_base::emitter::{
     PARTICLE_IN_DYNAMIC, read_colour_emitter, read_dyn_emitter, read_particle_emitter,
 };
 use ssx3_game_base::emitter_rings::{read_colour, ring_quads};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -649,24 +648,20 @@ pub fn ps2gfx_draw_trail(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2gm_draw_m_emitter(c: &mut Cpu) {
+    adapt(c, e_ps2gm_draw_m_emitter)
 }
 
-fn a_ps2gm_draw_m_emitter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2gm_draw_m_emitter(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+fn e_ps2gm_draw_m_emitter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2gm_draw_m_emitter(c, a.d(0), a.d(1))?))
 }
 
 fn a_ps2gfx_draw_trail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2gfx_draw_trail(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2gfx_draw_trail)
+}
+
+fn e_ps2gfx_draw_trail(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2gfx_draw_trail(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

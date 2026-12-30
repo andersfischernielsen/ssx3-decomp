@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -768,9 +769,11 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_is_initialised(c: &mut Cpu) {
-    let v = is_initialised(c);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_is_initialised)
+}
+
+fn e_is_initialised(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(is_initialised(c) as u32))
 }
 
 fn a_shutdown_and_clear(c: &mut Cpu) {
@@ -816,22 +819,30 @@ fn a_set_config_cc(c: &mut Cpu) {
 }
 
 fn a_remove_service_callback(c: &mut Cpu) {
-    let cb = arg(c, 0);
+    adapt(c, e_remove_service_callback)
+}
+
+fn e_remove_service_callback(c: &mut Cpu, a: &Args) -> Done {
+    let cb = a.w(0);
     remove_service_callback(c, cb);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_mem_get_free_percent(c: &mut Cpu) {
-    let v = mem_get_free_percent(c);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_mem_get_free_percent)
+}
+
+fn e_mem_get_free_percent(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(mem_get_free_percent(c) as u32))
 }
 
 fn a_channel_key_off(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let handle = arg(c, 0);
-    let r = channel_key_off(c, handle);
-    done(c, ra, r);
+    adapt(c, e_channel_key_off)
+}
+
+fn e_channel_key_off(c: &mut Cpu, a: &Args) -> Done {
+    let handle = a.w(0);
+    Ok(Out::word(channel_key_off(c, handle)?))
 }
 
 fn a_calc_prime_delay(c: &mut Cpu) {
@@ -842,9 +853,13 @@ fn a_calc_prime_delay(c: &mut Cpu) {
 }
 
 fn a_isqrt(c: &mut Cpu) {
-    let v = isqrt(arg(c, 0) as i32);
+    adapt(c, e_isqrt)
+}
+
+fn e_isqrt(c: &mut Cpu, a: &Args) -> Done {
+    let v = isqrt(a.w(0) as i32);
     set_ret(c, v as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_next_prime_delay(c: &mut Cpu) {
@@ -903,10 +918,12 @@ fn a_midi_play(c: &mut Cpu) {
 }
 
 fn a_midi_pause(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let handle = arg(c, 0);
-    let r = midi_pause(c, handle);
-    done(c, ra, r);
+    adapt(c, e_midi_pause)
+}
+
+fn e_midi_pause(c: &mut Cpu, a: &Args) -> Done {
+    let handle = a.w(0);
+    Ok(Out::word(midi_pause(c, handle)?))
 }
 
 fn a_iop_call_rpc(c: &mut Cpu) {

@@ -27,14 +27,13 @@
 //! no cycles; the boundary fixtures that set `next_event = 0` exercise the event calls). Kernel
 //! services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall, typed_vcall};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::fog::{FogParticleMan, adopt_fog_sort_keys, read_fog_man};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, SurfPropCache, read_rider};
 use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::waits::wait_round;
@@ -843,14 +842,6 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -859,33 +850,47 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_game_module_load_world(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_load_world(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_load_world)
+}
+
+fn e_game_module_load_world(c: &mut Cpu, a: &Args) -> Done {
+    game_module_load_world(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_create_section_script_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_create_section_script_table(c, crate::abi::arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_create_section_script_table)
+}
+
+fn e_game_module_create_section_script_table(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_create_section_script_table(
+        c,
+        a.d(1),
+    )?))
 }
 
 fn a_game_module_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_enter(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_enter)
+}
+
+fn e_game_module_enter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_enter(c, a.w(0))?))
 }
 
 fn a_game_module_unload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_unload(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_unload)
+}
+
+fn e_game_module_unload(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_unload(c, a.w(0))?))
 }
 
 fn a_game_module_cancel_overlay_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_cancel_overlay_state(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_cancel_overlay_state)
+}
+
+fn e_game_module_cancel_overlay_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_cancel_overlay_state(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

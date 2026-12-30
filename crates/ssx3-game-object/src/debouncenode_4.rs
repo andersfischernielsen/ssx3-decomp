@@ -28,7 +28,6 @@
 //! timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due),
 //! the VU0 registers vf1..vf4 the old inline matrix copy left, and incidental `v0` leftovers of these void functions. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::deadfadenode::{
     GFX_VTABLE, GP_GRAPHICS, RENDER_FRAME, copy_global_matrix, view_cull, write_boxes,
@@ -39,7 +38,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, current_cache, instance_loaded, world_resource};
 
@@ -552,29 +551,31 @@ pub fn conveyor_render(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_conveyor_render(c: &mut Cpu) {
+    adapt(c, e_conveyor_render)
 }
 
-fn a_conveyor_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = conveyor_render(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_conveyor_render(c: &mut Cpu, a: &Args) -> Done {
+    conveyor_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_conveyor_v42(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = conveyor_v42(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_conveyor_v42)
+}
+
+fn e_conveyor_v42(c: &mut Cpu, a: &Args) -> Done {
+    conveyor_v42(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_build_matrices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_build_matrices(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_group_build_matrices)
+}
+
+fn e_crowd_man3d_group_build_matrices(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_build_matrices(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

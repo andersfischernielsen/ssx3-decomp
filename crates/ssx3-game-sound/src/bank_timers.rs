@@ -23,6 +23,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, BANK_MONITOR, MemberFn, SsxAudio, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -445,16 +446,20 @@ fn a_timer_update(c: &mut Cpu) {
 }
 
 fn a_update_timers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let sys = arg64(c, 0);
-    let r = ssx_audio_system_update_timers(c, sys);
-    finish(c, ra, r);
+    adapt(c, e_update_timers)
+}
+
+fn e_update_timers(c: &mut Cpu, a: &Args) -> Done {
+    let sys = a.d(0);
+    Ok(Out::raw(ssx_audio_system_update_timers(c, sys)?))
 }
 
 fn a_snd_tick_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_snd_tick_callback(c);
-    finish(c, ra, r);
+    adapt(c, e_snd_tick_callback)
+}
+
+fn e_snd_tick_callback(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(bank_monitor_snd_tick_callback(c)?))
 }
 
 fn a_add_timer(c: &mut Cpu) {

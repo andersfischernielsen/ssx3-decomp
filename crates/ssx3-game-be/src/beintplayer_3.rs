@@ -19,12 +19,12 @@
 //! `1` for an invalid kind, `0x460000` for an out-of-range event, the slot offset after the
 //! slot-field setters). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -380,83 +380,143 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_be_new_player_int_char_profile_call523e8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_char_profile_call523e8(c, arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_char_profile_call523e8)
+}
+
+fn e_be_new_player_int_char_profile_call523e8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_char_profile_call523e8(
+        c,
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_new_player_int_get_alt_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_alt_character(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_get_alt_character)
+}
+
+fn e_be_new_player_int_get_alt_character(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_get_alt_character(c, a.d(1))?))
 }
 
 fn a_be_new_player_int_get_event_type_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_event_type_flag(c, arg64(c, 1), arg(c, 2), arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_get_event_type_flag)
+}
+
+fn e_be_new_player_int_get_event_type_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_get_event_type_flag(
+        c,
+        a.d(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_be_new_player_int_set_peak_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_peak_flag(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_set_peak_flag)
+}
+
+fn e_be_new_player_int_set_peak_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_set_peak_flag(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_new_player_int_get_current_peak_flag_b(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_current_peak_flag_b(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_get_current_peak_flag_b)
+}
+
+fn e_be_new_player_int_get_current_peak_flag_b(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_get_current_peak_flag_b(
+        c,
+        a.d(1),
+    )?))
 }
 
 fn a_be_new_player_int_set_peak_flag_b(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_peak_flag_b(
+    adapt(c, e_be_new_player_int_set_peak_flag_b)
+}
+
+fn e_be_new_player_int_set_peak_flag_b(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_set_peak_flag_b(
         c,
-        arg64(c, 1),
-        arg(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_u64(c, ra, r);
+        a.d(1),
+        a.w(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+    )?))
 }
 
 fn a_be_new_player_int_set_event_type_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        be_new_player_int_set_event_type_flag(c, arg64(c, 1), arg(c, 2), arg(c, 3), arg64(c, 4));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_set_event_type_flag)
+}
+
+fn e_be_new_player_int_set_event_type_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_set_event_type_flag(
+        c,
+        a.d(1),
+        a.w(2),
+        a.w(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_new_player_int_get_slot_field4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_slot_field4(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_get_slot_field4)
+}
+
+fn e_be_new_player_int_get_slot_field4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_get_slot_field4(c, a.d(1))?))
 }
 
 fn a_be_new_player_int_set_slot_field4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_slot_field4(c, arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_set_slot_field4)
+}
+
+fn e_be_new_player_int_set_slot_field4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_set_slot_field4(
+        c,
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_be_new_player_int_get_slot_field8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_get_slot_field8(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_get_slot_field8)
+}
+
+fn e_be_new_player_int_get_slot_field8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_get_slot_field8(c, a.d(1))?))
 }
 
 fn a_be_new_player_int_set_slot_field8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_slot_field8(c, arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_set_slot_field8)
+}
+
+fn e_be_new_player_int_set_slot_field8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_set_slot_field8(
+        c,
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_be_new_player_int_set_message_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_new_player_int_set_message_flag(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_be_new_player_int_set_message_flag)
+}
+
+fn e_be_new_player_int_set_message_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_new_player_int_set_message_flag(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

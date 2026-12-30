@@ -8,6 +8,7 @@ use ssx3_ee_rt::{
     cpu::reg::{V0, V1},
     funcs::GuestFn,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// UIListNode_IsSentinel called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
@@ -74,9 +75,11 @@ fn unlink(c: &mut Cpu, node: u64) -> (u64, u64) {
 }
 
 fn a_is_sentinel(c: &mut Cpu) {
-    let sentinel = is_sentinel(c, arg64(c, 0));
-    set_ret(c, sentinel as u32);
-    ret(c);
+    adapt(c, e_is_sentinel)
+}
+
+fn e_is_sentinel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(is_sentinel(c, a.d(0)) as u32))
 }
 
 /// The old links stay in `v0` and `v1`.

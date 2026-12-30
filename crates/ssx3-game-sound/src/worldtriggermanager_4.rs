@@ -24,7 +24,7 @@
 //! registers the old bodies leave for callees that do not read them, and the `v0` leftovers of
 //! void functions. Kernel services: none (the sound lock calls are guest calls).
 
-use crate::abi::{arg, farg, ret, set_ret};
+use crate::abi::{farg, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -38,6 +38,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     SND_PLAY_OPTS, SsxAudio, read_audio, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -657,9 +658,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_c_world_sound_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_sound_update(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_world_sound_update)
+}
+
+fn e_c_world_sound_update(c: &mut Cpu, a: &Args) -> Done {
+    c_world_sound_update(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_sound_compute_falloff(c: &mut Cpu) {
@@ -672,31 +676,36 @@ fn a_world_sound_compute_falloff(c: &mut Cpu) {
 }
 
 fn a_world_sound_get_trigger_ids(c: &mut Cpu) {
-    world_sound_get_trigger_ids(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg(c, 5));
-    ret(c);
+    adapt(c, e_world_sound_get_trigger_ids)
+}
+
+fn e_world_sound_get_trigger_ids(c: &mut Cpu, a: &Args) -> Done {
+    world_sound_get_trigger_ids(c, a.w(1), a.w(2), a.w(3), a.w(4), a.w(5));
+    Ok(Out::VOID)
 }
 
 fn a_world_trigger_instance_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_instance_stop(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_world_trigger_instance_stop)
+}
+
+fn e_world_trigger_instance_stop(c: &mut Cpu, a: &Args) -> Done {
+    world_trigger_instance_stop(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_trigger_manager_play_trigger_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_play_trigger_sound(
+    adapt(c, e_world_trigger_manager_play_trigger_sound)
+}
+
+fn e_world_trigger_manager_play_trigger_sound(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_trigger_manager_play_trigger_sound(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-    );
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -33,7 +33,7 @@
 //! (native code charges no cycles), and stale argument registers for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, div, set_ret};
+use crate::abi::{arg64, div};
 use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::gamecomm_2::pop_packet_value;
@@ -41,7 +41,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 
@@ -928,54 +928,79 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_c_game_comm_flush_send_queue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_flush_send_queue(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_flush_send_queue)
+}
+
+fn e_c_game_comm_flush_send_queue(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_flush_send_queue(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_send_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_send_packet(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_c_game_comm_send_packet)
+}
+
+fn e_c_game_comm_send_packet(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_game_comm_send_packet(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_c_game_comm_process_control_packets(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_process_control_packets(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_process_control_packets)
+}
+
+fn e_c_game_comm_process_control_packets(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_process_control_packets(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_recv_game_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_recv_game_packet(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    if let Ok(v) = r {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_game_comm_recv_game_packet)
+}
+
+fn e_c_game_comm_recv_game_packet(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        c_game_comm_recv_game_packet(c, a.d(0), a.d(1), a.d(2))? as u64,
+    ))
 }
 
 fn a_c_game_comm_alloc_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_alloc_packet(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_game_comm_alloc_packet)
+}
+
+fn e_c_game_comm_alloc_packet(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_game_comm_alloc_packet(c)?))
 }
 
 fn a_c_game_comm_free_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_free_packet(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_free_packet)
+}
+
+fn e_c_game_comm_free_packet(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_free_packet(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_is_timer_a124_idle(c: &mut Cpu) {
-    let v = c_game_comm_is_timer_a124_idle(c, arg(c, 0));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_c_game_comm_is_timer_a124_idle)
+}
+
+fn e_c_game_comm_is_timer_a124_idle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_game_comm_is_timer_a124_idle(c, a.w(0))))
 }
 
 fn a_c_game_comm_set_timer_a124(c: &mut Cpu) {
-    c_game_comm_set_timer_a124(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_c_game_comm_set_timer_a124)
+}
+
+fn e_c_game_comm_set_timer_a124(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_set_timer_a124(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_recv_bulk_data(c: &mut Cpu) {
@@ -996,36 +1021,46 @@ fn a_c_game_comm_recv_bulk_data(c: &mut Cpu) {
 }
 
 fn a_c_game_comm_is_timer_b12c_idle(c: &mut Cpu) {
-    let v = c_game_comm_is_timer_b12c_idle(c, arg(c, 0));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_c_game_comm_is_timer_b12c_idle)
+}
+
+fn e_c_game_comm_is_timer_b12c_idle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_game_comm_is_timer_b12c_idle(c, a.w(0))))
 }
 
 fn a_c_game_comm_set_timer_b12c(c: &mut Cpu) {
-    c_game_comm_set_timer_b12c(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_c_game_comm_set_timer_b12c)
+}
+
+fn e_c_game_comm_set_timer_b12c(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_set_timer_b12c(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_send_bulk_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_send_bulk_data(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_send_bulk_data)
+}
+
+fn e_c_game_comm_send_bulk_data(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_send_bulk_data(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_get_input_delay(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_get_input_delay(c, arg64(c, 0));
-    if let Ok(v) = r {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_game_comm_get_input_delay)
+}
+
+fn e_c_game_comm_get_input_delay(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(c_game_comm_get_input_delay(c, a.d(0))?))
 }
 
 fn a_c_game_comm_ping_server(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_ping_server(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_ping_server)
+}
+
+fn e_c_game_comm_ping_server(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_ping_server(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_exchange_setup_data(c: &mut Cpu) {
@@ -1063,24 +1098,39 @@ fn a_c_game_comm_wait_for_peer_ready(c: &mut Cpu) {
 }
 
 fn a_c_game_comm_send_pause_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_send_pause_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_send_pause_state)
+}
+
+fn e_c_game_comm_send_pause_state(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_send_pause_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_update_idle_kick_timer(c: &mut Cpu) {
-    c_game_comm_update_idle_kick_timer(c, arg(c, 0));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_c_game_comm_update_idle_kick_timer)
+}
+
+fn e_c_game_comm_update_idle_kick_timer(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_update_idle_kick_timer(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_on_race_start_reset(c: &mut Cpu) {
-    c_game_comm_on_race_start_reset(c, arg(c, 0));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_c_game_comm_on_race_start_reset)
+}
+
+fn e_c_game_comm_on_race_start_reset(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_on_race_start_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_on_countdown_start(c: &mut Cpu) {
-    c_game_comm_on_countdown_start(c, arg(c, 0));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_c_game_comm_on_countdown_start)
+}
+
+fn e_c_game_comm_on_countdown_start(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_on_countdown_start(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -77,15 +77,15 @@
 //! `MagnetModifier_ctor_2`) or 0x357798 (7). The v-table those constructors leave in the object
 //! is theirs (not read here: the constructor bodies were not studied for this list).
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::mod_state::ModifierBlock;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::bus::RAM_SIZE;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     AnimFrame, BLOCK_EFFECTS, BLOCK_RAILS, FrameMatrix, node_instance, read_anim_node,
     with_anim_node,
@@ -538,31 +538,31 @@ pub fn modifier_block_load(c: &mut Cpu, block: u32, stream: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_anim_object_v52(c: &mut Cpu) {
+    adapt(c, e_anim_object_v52)
 }
 
-fn a_anim_object_v52(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_v52(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_anim_object_v52(c: &mut Cpu, a: &Args) -> Done {
+    anim_object_v52(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_alloc_node_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_alloc_node_info(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_anim_object_alloc_node_info)
+}
+
+fn e_anim_object_alloc_node_info(c: &mut Cpu, a: &Args) -> Done {
+    anim_object_alloc_node_info(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_load(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_load)
+}
+
+fn e_modifier_block_load(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_load(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

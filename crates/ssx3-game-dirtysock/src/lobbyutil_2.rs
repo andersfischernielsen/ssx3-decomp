@@ -21,7 +21,7 @@
 //! no cycles; structured loop checks remain at the old heads), stale argument registers left for
 //! callees that ignore them, and the dead `v0` residues of void bodies. Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::tags_2::poll;
@@ -29,7 +29,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::scf;
 
@@ -756,21 +756,27 @@ fn done_plain_u64(c: &mut Cpu, ra: u64, v: u64) {
 }
 
 fn a_lobby_hash_add_int(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_add_int(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_hash_add_int)
+}
+
+fn e_lobby_hash_add_int(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_hash_add_int(c, a.w(0), a.d(1), a.w(2))?))
 }
 
 fn a_lobby_hash_find_int(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_find_int(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_hash_find_int)
+}
+
+fn e_lobby_hash_find_int(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_hash_find_int(c, a.w(0), a.d(1))?))
 }
 
 fn a_lobby_hash_del_int(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_hash_del_int(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_hash_del_int)
+}
+
+fn e_lobby_hash_del_int(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_hash_del_int(c, a.w(0), a.d(1))?))
 }
 
 fn a_lobby_merge_sort(c: &mut Cpu) {
@@ -783,63 +789,89 @@ fn a_lobby_merge_sort(c: &mut Cpu) {
 }
 
 fn a_ds_timeinsecs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ds_timeinsecs(c);
-    done_plain_u64(c, ra, r);
+    adapt(c, e_ds_timeinsecs)
+}
+
+fn e_ds_timeinsecs(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ds_timeinsecs(c)))
 }
 
 fn a_ds_timezone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ds_timezone(c);
-    done_u64(c, ra, r);
+    adapt(c, e_ds_timezone)
+}
+
+fn e_ds_timezone(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ds_timezone(c)?))
 }
 
 fn a_utf8_get_seq_len(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_get_seq_len(c, arg(c, 0));
-    done_plain_u64(c, ra, r);
+    adapt(c, e_utf8_get_seq_len)
+}
+
+fn e_utf8_get_seq_len(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(utf8_get_seq_len(c, a.w(0))))
 }
 
 fn a_utf8_decode_code_pt(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_decode_code_pt(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_utf8_decode_code_pt)
+}
+
+fn e_utf8_decode_code_pt(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(utf8_decode_code_pt(c, a.w(0), a.w(1))?))
 }
 
 fn a_utf8_encode_from_ucs2_code_pt(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_encode_from_ucs2_code_pt(c, arg(c, 0), arg(c, 1));
-    done_plain_u64(c, ra, r);
+    adapt(c, e_utf8_encode_from_ucs2_code_pt)
+}
+
+fn e_utf8_encode_from_ucs2_code_pt(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(utf8_encode_from_ucs2_code_pt(c, a.w(0), a.w(1))))
 }
 
 fn a_utf8_translate_code_pt(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_translate_code_pt(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_plain_u64(c, ra, r);
+    adapt(c, e_utf8_translate_code_pt)
+}
+
+fn e_utf8_translate_code_pt(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(utf8_translate_code_pt(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_utf8_strip(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_strip(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_utf8_strip)
+}
+
+fn e_utf8_strip(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(utf8_strip(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_utf8_replace(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_replace(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_utf8_replace)
+}
+
+fn e_utf8_replace(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(utf8_replace(c, a.w(0), a.d(1), a.w(2), a.w(3))?))
 }
 
 fn a_utf8_str_len(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_str_len(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_utf8_str_len)
+}
+
+fn e_utf8_str_len(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(utf8_str_len(c, a.w(0))?))
 }
 
 fn a_utf8_encode_from_ucs2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = utf8_encode_from_ucs2(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_utf8_encode_from_ucs2)
+}
+
+fn e_utf8_encode_from_ucs2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(utf8_encode_from_ucs2(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

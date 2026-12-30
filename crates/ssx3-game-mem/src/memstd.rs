@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -630,97 +631,151 @@ fn a_mem_debug_printf(c: &mut Cpu) {
 }
 
 fn a_mem_is_valid_block_link(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_is_valid_block_link(c, arg(c, 0));
-    done(c, ra, r.map(|ok| ok as u32));
+    adapt(c, e_mem_is_valid_block_link)
+}
+
+fn e_mem_is_valid_block_link(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        mem_is_valid_block_link(c, a.w(0)).map(|ok| ok as u32)?,
+    ))
 }
 
 fn a_mem_get_block_tag(c: &mut Cpu) {
-    let v = mem_get_block_tag(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_mem_get_block_tag)
+}
+
+fn e_mem_get_block_tag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mem_get_block_tag(c, a.w(0))))
 }
 
 fn a_mem_resize_block_locked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_resize_block_locked(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_mem_resize_block_locked)
+}
+
+fn e_mem_resize_block_locked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mem_resize_block_locked(c, a.w(0), a.w(1))?))
 }
 
 fn a_mem_alloc_named128(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_alloc_named128(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_mem_alloc_named128)
+}
+
+fn e_mem_alloc_named128(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mem_alloc_named128(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_vid_engine_player_init_open_params(c: &mut Cpu) {
-    vid_engine_player_init_open_params(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_vid_engine_player_init_open_params)
+}
+
+fn e_vid_engine_player_init_open_params(c: &mut Cpu, a: &Args) -> Done {
+    vid_engine_player_init_open_params(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_vid_engine_player_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_vid_engine_player_ctor)
+}
+
+fn e_vid_engine_player_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vid_engine_player_ctor(c, a.w(0))?))
 }
 
 fn a_vid_engine_player_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_vid_engine_player_dtor)
+}
+
+fn e_vid_engine_player_dtor(c: &mut Cpu, a: &Args) -> Done {
+    vid_engine_player_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_vid_engine_player_close(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_close(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vid_engine_player_close)
+}
+
+fn e_vid_engine_player_close(c: &mut Cpu, a: &Args) -> Done {
+    vid_engine_player_close(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vid_engine_player_start_playback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_start_playback(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vid_engine_player_start_playback)
+}
+
+fn e_vid_engine_player_start_playback(c: &mut Cpu, a: &Args) -> Done {
+    vid_engine_player_start_playback(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vid_engine_player_play(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_play(c, arg(c, 0));
-    done(c, ra, r.map(|started| started as u32));
+    adapt(c, e_vid_engine_player_play)
+}
+
+fn e_vid_engine_player_play(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        vid_engine_player_play(c, a.w(0)).map(|started| started as u32)?,
+    ))
 }
 
 fn a_vid_engine_player_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vid_engine_player_update)
+}
+
+fn e_vid_engine_player_update(c: &mut Cpu, a: &Args) -> Done {
+    vid_engine_player_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vid_engine_player_pause(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_pause(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vid_engine_player_pause)
+}
+
+fn e_vid_engine_player_pause(c: &mut Cpu, a: &Args) -> Done {
+    vid_engine_player_pause(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vid_engine_player_resume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_resume(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vid_engine_player_resume)
+}
+
+fn e_vid_engine_player_resume(c: &mut Cpu, a: &Args) -> Done {
+    vid_engine_player_resume(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vid_engine_install_mem_hooks(c: &mut Cpu) {
+    adapt(c, e_vid_engine_install_mem_hooks)
+}
+
+fn e_vid_engine_install_mem_hooks(c: &mut Cpu, _: &Args) -> Done {
     vid_engine_install_mem_hooks(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_vd_floor_log2(c: &mut Cpu) {
-    let v = vd_floor_log2(arg(c, 0) as i32);
+    adapt(c, e_vd_floor_log2)
+}
+
+fn e_vd_floor_log2(c: &mut Cpu, a: &Args) -> Done {
+    let v = vd_floor_log2(a.w(0) as i32);
     set_ret(c, v as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_vd_create_texture_sink(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vd_create_texture_sink(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_vd_create_texture_sink)
+}
+
+fn e_vd_create_texture_sink(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vd_create_texture_sink(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_vd_texture_sink_set_frame_size(c: &mut Cpu) {
@@ -730,15 +785,21 @@ fn a_vd_texture_sink_set_frame_size(c: &mut Cpu) {
 }
 
 fn a_vd_texture_sink_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vd_texture_sink_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_vd_texture_sink_dtor)
+}
+
+fn e_vd_texture_sink_dtor(c: &mut Cpu, a: &Args) -> Done {
+    vd_texture_sink_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_vd_texture_sink_flush(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vd_texture_sink_flush(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vd_texture_sink_flush)
+}
+
+fn e_vd_texture_sink_flush(c: &mut Cpu, a: &Args) -> Done {
+    vd_texture_sink_flush(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // ===========================================================================================
@@ -1422,33 +1483,49 @@ fn args4(c: &Cpu) -> [u32; 4] {
 }
 
 fn a_c_dsock_channel_base_ctor(c: &mut Cpu) {
-    let v = c_dsock_channel_base_ctor(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_c_dsock_channel_base_ctor)
+}
+
+fn e_c_dsock_channel_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_dsock_channel_base_ctor(c, a.w(0))))
 }
 
 fn a_vd_sink_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_vd_sink_base_dtor)
+}
+
+fn e_vd_sink_base_dtor(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = vd_sink_base_dtor(c, a);
-    done_void(c, ra, r);
+    vd_sink_base_dtor(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_d_sock_channel_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_d_sock_channel_base_dtor)
+}
+
+fn e_c_d_sock_channel_base_dtor(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_d_sock_channel_base_dtor(c, a);
-    done_void(c, ra, r);
+    c_d_sock_channel_base_dtor(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_dsock_channel_set_open(c: &mut Cpu) {
-    c_dsock_channel_set_open(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_c_dsock_channel_set_open)
+}
+
+fn e_c_dsock_channel_set_open(c: &mut Cpu, a: &Args) -> Done {
+    c_dsock_channel_set_open(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_c_dsock_channel_reset_state(c: &mut Cpu) {
-    c_dsock_channel_reset_state(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_c_dsock_channel_reset_state)
+}
+
+fn e_c_dsock_channel_reset_state(c: &mut Cpu, a: &Args) -> Done {
+    c_dsock_channel_reset_state(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_vid_engine_player_reopen(c: &mut Cpu) {
@@ -1466,28 +1543,40 @@ fn a_vid_engine_player_open(c: &mut Cpu) {
 }
 
 fn a_vid_engine_player_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_render(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_vid_engine_player_render)
+}
+
+fn e_vid_engine_player_render(c: &mut Cpu, a: &Args) -> Done {
+    vid_engine_player_render(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_vid_engine_mem_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_vid_engine_mem_free)
+}
+
+fn e_vid_engine_mem_free(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = vid_engine_mem_free(c, a);
-    done(c, ra, r);
+    Ok(Out::word(vid_engine_mem_free(c, a)?))
 }
 
 fn a_debug_printf_stub(c: &mut Cpu) {
-    let v = debug_printf_stub(arg(c, 0));
+    adapt(c, e_debug_printf_stub)
+}
+
+fn e_debug_printf_stub(c: &mut Cpu, a: &Args) -> Done {
+    let v = debug_printf_stub(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_vid_engine_player_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_vid_engine_player_global_ctors)
+}
+
+fn e_vid_engine_player_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    vid_engine_player_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_vd_texture_sink_set_frame_rate(c: &mut Cpu) {
@@ -1497,41 +1586,62 @@ fn a_vd_texture_sink_set_frame_rate(c: &mut Cpu) {
 }
 
 fn a_vd_texture_sink_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vd_texture_sink_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_vd_texture_sink_ctor)
+}
+
+fn e_vd_texture_sink_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vd_texture_sink_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_vd_texture_sink_draw_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vd_texture_sink_draw_frame(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vd_texture_sink_draw_frame)
+}
+
+fn e_vd_texture_sink_draw_frame(c: &mut Cpu, a: &Args) -> Done {
+    vd_texture_sink_draw_frame(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vd_texture_sink_upload_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vd_texture_sink_upload_frame(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_vd_texture_sink_upload_frame)
+}
+
+fn e_vd_texture_sink_upload_frame(c: &mut Cpu, a: &Args) -> Done {
+    vd_texture_sink_upload_frame(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_vd_texture_sink_redraw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_vd_texture_sink_redraw)
+}
+
+fn e_vd_texture_sink_redraw(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = vd_texture_sink_redraw(c, a);
-    done(c, ra, r);
+    Ok(Out::word(vd_texture_sink_redraw(c, a)?))
 }
 
 fn a_vd_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vd_alloc(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_vd_alloc)
+}
+
+fn e_vd_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vd_alloc(c, a.w(0))?))
 }
 
 fn a_vd_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_vd_free)
+}
+
+fn e_vd_free(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = vd_free(c, a);
-    done(c, ra, r);
+    Ok(Out::word(vd_free(c, a)?))
 }
 
 // --- Third list: the DirtySock channel, the video free hook and the blocking play loop. ----------
@@ -1942,87 +2052,119 @@ pub fn vid_engine_player_play_blocking(c: &mut Cpu, this: u32) -> R<()> {
 // --- Register adapters of the third list. ----------------------------------------------------------
 
 fn a_vd_free_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_vd_free_2)
+}
+
+fn e_vd_free_2(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = vd_free_2(c, a);
-    done(c, ra, r);
+    Ok(Out::word(vd_free_2(c, a)?))
 }
 
 fn a_vd_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_vd_global_ctors)
+}
+
+fn e_vd_global_ctors(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = vd_global_ctors(c, a);
-    done_void(c, ra, r);
+    vd_global_ctors(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_dsock_channel_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_dsock_channel_ctor)
+}
+
+fn e_c_dsock_channel_ctor(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_dsock_channel_ctor(c, a);
-    done(c, ra, r);
+    Ok(Out::word(c_dsock_channel_ctor(c, a)?))
 }
 
 fn a_c_dsock_channel_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_dsock_channel_dtor)
+}
+
+fn e_c_dsock_channel_dtor(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_dsock_channel_dtor(c, a);
-    done_void(c, ra, r);
+    c_dsock_channel_dtor(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_dsock_channel_recv(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_dsock_channel_recv)
+}
+
+fn e_c_dsock_channel_recv(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_dsock_channel_recv(c, a);
-    done(c, ra, r);
+    Ok(Out::word(c_dsock_channel_recv(c, a)?))
 }
 
 fn a_c_dsock_channel_send(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_dsock_channel_send)
+}
+
+fn e_c_dsock_channel_send(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_dsock_channel_send(c, a);
-    done(c, ra, r);
+    Ok(Out::word(c_dsock_channel_send(c, a)?))
 }
 
 fn a_c_dsock_channel_listen(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_dsock_channel_listen)
+}
+
+fn e_c_dsock_channel_listen(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_dsock_channel_listen(c, a);
-    done_void(c, ra, r);
+    c_dsock_channel_listen(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_dsock_channel_connect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_dsock_channel_connect)
+}
+
+fn e_c_dsock_channel_connect(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_dsock_channel_connect(c, a);
-    done_void(c, ra, r);
+    c_dsock_channel_connect(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_dsock_channel_disconnect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_dsock_channel_disconnect)
+}
+
+fn e_c_dsock_channel_disconnect(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_dsock_channel_disconnect(c, a);
-    done_void(c, ra, r);
+    c_dsock_channel_disconnect(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_dsock_channel_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_dsock_channel_update)
+}
+
+fn e_c_dsock_channel_update(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_dsock_channel_update(c, a);
-    done_void(c, ra, r);
+    c_dsock_channel_update(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_dsock_channel_update_connecting(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_dsock_channel_update_connecting)
+}
+
+fn e_c_dsock_channel_update_connecting(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_dsock_channel_update_connecting(c, a);
-    done_void(c, ra, r);
+    c_dsock_channel_update_connecting(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_dsock_channel_update_connected(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_c_dsock_channel_update_connected)
+}
+
+fn e_c_dsock_channel_update_connected(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let r = c_dsock_channel_update_connected(c, a);
-    done_void(c, ra, r);
+    c_dsock_channel_update_connected(c, a)?;
+    Ok(Out::VOID)
 }
 
 fn a_dsock_channel_v05(c: &mut Cpu) {
@@ -2032,46 +2174,63 @@ fn a_dsock_channel_v05(c: &mut Cpu) {
 }
 
 fn a_c_dsock_channel_base_update(c: &mut Cpu) {
-    c_dsock_channel_base_update(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_c_dsock_channel_base_update)
+}
+
+fn e_c_dsock_channel_base_update(c: &mut Cpu, a: &Args) -> Done {
+    c_dsock_channel_base_update(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_c_dsock_channel_base_is_connected(c: &mut Cpu) {
-    let v = c_dsock_channel_base_is_connected(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_c_dsock_channel_base_is_connected)
+}
+
+fn e_c_dsock_channel_base_is_connected(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_dsock_channel_base_is_connected(c, a.w(0))))
 }
 
 fn a_c_dsock_channel_base_v06(c: &mut Cpu) {
-    let v = c_dsock_channel_base_v06(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_c_dsock_channel_base_v06)
+}
+
+fn e_c_dsock_channel_base_v06(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_dsock_channel_base_v06(c, a.w(0))))
 }
 
 fn a_c_dsock_channel_base_recv(c: &mut Cpu) {
+    adapt(c, e_c_dsock_channel_base_recv)
+}
+
+fn e_c_dsock_channel_base_recv(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let v = c_dsock_channel_base_recv(c, a);
-    set_ret(c, v);
-    ret(c);
+    Ok(Out::word(c_dsock_channel_base_recv(c, a)))
 }
 
 fn a_c_dsock_channel_base_send(c: &mut Cpu) {
+    adapt(c, e_c_dsock_channel_base_send)
+}
+
+fn e_c_dsock_channel_base_send(c: &mut Cpu, _: &Args) -> Done {
     let a = args4(c);
-    let v = c_dsock_channel_base_send(c, a);
-    set_ret(c, v);
-    ret(c);
+    Ok(Out::word(c_dsock_channel_base_send(c, a)))
 }
 
 fn a_c_dsock_channel_v06(c: &mut Cpu) {
-    let v = c_dsock_channel_v06(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_c_dsock_channel_v06)
+}
+
+fn e_c_dsock_channel_v06(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_dsock_channel_v06(c, a.w(0))))
 }
 
 fn a_vid_engine_player_play_blocking(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vid_engine_player_play_blocking(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vid_engine_player_play_blocking)
+}
+
+fn e_vid_engine_player_play_blocking(c: &mut Cpu, a: &Args) -> Done {
+    vid_engine_player_play_blocking(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- The video colour tables (list 4). -----------------------------------------------------
@@ -2602,24 +2761,44 @@ pub fn movie_player_ssx_alloc_mem(
 }
 
 fn a_movie_player_ssx_alloc_mem(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = movie_player_ssx_alloc_mem(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_movie_player_ssx_alloc_mem)
+}
+
+fn e_movie_player_ssx_alloc_mem(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(movie_player_ssx_alloc_mem(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_vid_engine_player_static_init(c: &mut Cpu) {
-    vid_engine_player_static_init(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_vid_engine_player_static_init)
+}
+
+fn e_vid_engine_player_static_init(c: &mut Cpu, a: &Args) -> Done {
+    vid_engine_player_static_init(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_vd_static_init(c: &mut Cpu) {
-    vd_static_init(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_vd_static_init)
+}
+
+fn e_vd_static_init(c: &mut Cpu, a: &Args) -> Done {
+    vd_static_init(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_vd_sink_base_flush_00255668(c: &mut Cpu) {
+    adapt(c, e_vd_sink_base_flush_00255668)
+}
+
+fn e_vd_sink_base_flush_00255668(c: &mut Cpu, _: &Args) -> Done {
     vd_sink_base_flush_00255668(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

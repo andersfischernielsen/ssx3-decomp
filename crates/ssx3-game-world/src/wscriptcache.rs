@@ -26,14 +26,14 @@
 //! compares the loaded frame word with the whole 64-bit key exactly as the old unsigned
 //! comparison did. Kernel services: none.
 
-use crate::abi::{arg64, farg, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::current_world;
@@ -1087,24 +1087,6 @@ fn done_u32(c: &mut Cpu, ra: u64, r: u32) {
     c.pc = ra as u32;
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: u64) {
-    c.g[V0][0] = r;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
-fn done_r_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        done_u64(c, ra, v);
-    }
-}
-
-fn done_r_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        done_u32(c, ra, v);
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -1113,209 +1095,288 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_ps2_sony_codec_internal_feed_bitstream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sony_codec_internal_feed_bitstream(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_sony_codec_internal_feed_bitstream)
+}
+
+fn e_ps2_sony_codec_internal_feed_bitstream(c: &mut Cpu, a: &Args) -> Done {
+    ps2_sony_codec_internal_feed_bitstream(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cwscriptcache_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cwscriptcache_alloc(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cwscriptcache_alloc)
+}
+
+fn e_cwscriptcache_alloc(c: &mut Cpu, a: &Args) -> Done {
+    cwscriptcache_alloc(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cwscript_cache_set_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cwscript_cache_set_data(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_cwscript_cache_set_data)
+}
+
+fn e_cwscript_cache_set_data(c: &mut Cpu, a: &Args) -> Done {
+    cwscript_cache_set_data(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_wscript_cache_get_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_wscript_cache_get_data(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_c_wscript_cache_get_data)
+}
+
+fn e_c_wscript_cache_get_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_wscript_cache_get_data(c, a.d(0), a.d(1))))
 }
 
 fn a_t_wscript_cache_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = t_wscript_cache_ctor(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_t_wscript_cache_ctor)
+}
+
+fn e_t_wscript_cache_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(t_wscript_cache_ctor(c, a.d(0))))
 }
 
 fn a_wscript_cache_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_cache_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_wscript_cache_dtor)
+}
+
+fn e_wscript_cache_dtor(c: &mut Cpu, a: &Args) -> Done {
+    wscript_cache_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_wscript_cache_set_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_cache_set_data(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_wscript_cache_set_data)
+}
+
+fn e_wscript_cache_set_data(c: &mut Cpu, a: &Args) -> Done {
+    wscript_cache_set_data(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_t_w_script_cache_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = t_w_script_cache_free(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_t_w_script_cache_free)
+}
+
+fn e_t_w_script_cache_free(c: &mut Cpu, a: &Args) -> Done {
+    t_w_script_cache_free(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_app_get_game_module(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ssx_app_get_game_module(c);
-    done_u32(c, ra, v);
+    adapt(c, e_ssx_app_get_game_module)
+}
+
+fn e_ssx_app_get_game_module(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_app_get_game_module(c)))
 }
 
 fn a_game_module_get_occlusion_man(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = game_module_get_occlusion_man(c);
-    done_u32(c, ra, v);
+    adapt(c, e_game_module_get_occlusion_man)
+}
+
+fn e_game_module_get_occlusion_man(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(game_module_get_occlusion_man(c)))
 }
 
 fn a_world_reset_lights(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_reset_lights(c);
-    done_void(c, ra, r);
+    adapt(c, e_world_reset_lights)
+}
+
+fn e_world_reset_lights(c: &mut Cpu, _: &Args) -> Done {
+    world_reset_lights(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_chunk_resolve_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_chunk_resolve_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_base_dtor)
+}
+
+fn e_c_ps2_chunk_resolve_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_chunk_resolve_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_t_wscript_cache_get_process_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = t_wscript_cache_get_process_count(c, arg64(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_t_wscript_cache_get_process_count)
+}
+
+fn e_t_wscript_cache_get_process_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(t_wscript_cache_get_process_count(c, a.d(0))))
 }
 
 fn a_t_wscript_cache_get_processes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = t_wscript_cache_get_processes(c, arg64(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_t_wscript_cache_get_processes)
+}
+
+fn e_t_wscript_cache_get_processes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(t_wscript_cache_get_processes(c, a.d(0))))
 }
 
 fn a_t_wscript_cache_get_mission_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = t_wscript_cache_get_mission_count(c, arg64(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_t_wscript_cache_get_mission_count)
+}
+
+fn e_t_wscript_cache_get_mission_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(t_wscript_cache_get_mission_count(c, a.d(0))))
 }
 
 fn a_t_wscript_cache_get_missions(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = t_wscript_cache_get_missions(c, arg64(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_t_wscript_cache_get_missions)
+}
+
+fn e_t_wscript_cache_get_missions(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(t_wscript_cache_get_missions(c, a.d(0))))
 }
 
 fn a_av_player_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_player_ctor_2(
+    adapt(c, e_av_player_ctor_2)
+}
+
+fn e_av_player_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_player_ctor_2(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-    );
-    done_r_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+    )?))
 }
 
 fn a_av_player_decode_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_player_decode_frame(c, arg64(c, 0), farg(c, 0));
-    done_r_u32(c, ra, r);
+    adapt(c, e_av_player_decode_frame)
+}
+
+fn e_av_player_decode_frame(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(av_player_decode_frame(c, a.d(0), a.f(0))?))
 }
 
 fn a_av_player_get_current_subtitle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_player_get_current_subtitle(c, arg64(c, 0));
-    done_r_u64(c, ra, r);
+    adapt(c, e_av_player_get_current_subtitle)
+}
+
+fn e_av_player_get_current_subtitle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_player_get_current_subtitle(c, a.d(0))?))
 }
 
 fn a_av_player_set_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_player_set_volume(c, arg64(c, 0), arg64(c, 1));
-    done_r_u64(c, ra, r);
+    adapt(c, e_av_player_set_volume)
+}
+
+fn e_av_player_set_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_player_set_volume(c, a.d(0), a.d(1))?))
 }
 
 fn a_av_player_release_chunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_player_release_chunk(c, arg64(c, 0), arg64(c, 1));
-    done_r_u64(c, ra, r);
+    adapt(c, e_av_player_release_chunk)
+}
+
+fn e_av_player_release_chunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_player_release_chunk(c, a.d(0), a.d(1))?))
 }
 
 fn a_av_player_release_chunk_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_player_release_chunk_callback(c, arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_av_player_release_chunk_callback)
+}
+
+fn e_av_player_release_chunk_callback(c: &mut Cpu, a: &Args) -> Done {
+    av_player_release_chunk_callback(c, a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_av_audio_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_audio_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_av_audio_dtor)
+}
+
+fn e_av_audio_dtor(c: &mut Cpu, a: &Args) -> Done {
+    av_audio_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_av_audio_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_audio_init(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_r_u64(c, ra, r);
+    adapt(c, e_av_audio_init)
+}
+
+fn e_av_audio_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_audio_init(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_av_audio_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_audio_start(c, arg64(c, 0));
-    done_r_u64(c, ra, r);
+    adapt(c, e_av_audio_start)
+}
+
+fn e_av_audio_start(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_audio_start(c, a.d(0))?))
 }
 
 fn a_av_audio_set_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_audio_set_volume(c, arg64(c, 0), arg64(c, 1));
-    done_r_u64(c, ra, r);
+    adapt(c, e_av_audio_set_volume)
+}
+
+fn e_av_audio_set_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_audio_set_volume(c, a.d(0), a.d(1))?))
 }
 
 fn a_av_free_subtitles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_free_subtitles(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_av_free_subtitles)
+}
+
+fn e_av_free_subtitles(c: &mut Cpu, a: &Args) -> Done {
+    av_free_subtitles(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_av_find_subtitle_by_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = av_find_subtitle_by_frame(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, v);
+    adapt(c, e_av_find_subtitle_by_frame)
+}
+
+fn e_av_find_subtitle_by_frame(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_find_subtitle_by_frame(c, a.d(0), a.d(1))))
 }
 
 fn a_av_skip_whitespace(c: &mut Cpu) {
-    av_skip_whitespace(c, arg64(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_av_skip_whitespace)
+}
+
+fn e_av_skip_whitespace(c: &mut Cpu, a: &Args) -> Done {
+    av_skip_whitespace(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_av_str_icmp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = av_str_icmp(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_av_str_icmp)
+}
+
+fn e_av_str_icmp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(av_str_icmp(c, a.d(0), a.d(1))))
 }
 
 fn a_av_subtitle_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = av_subtitle_init(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_av_subtitle_init)
+}
+
+fn e_av_subtitle_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_subtitle_init(c, a.d(0))))
 }
 
 fn a_rcmp_system_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = rcmp_system_ctor(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_rcmp_system_ctor)
+}
+
+fn e_rcmp_system_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_system_ctor(c, a.d(0))))
 }
 
 fn a_rcmp_decoder_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rcmp_decoder_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_r_u64(c, ra, r);
+    adapt(c, e_rcmp_decoder_ctor)
+}
+
+fn e_rcmp_decoder_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rcmp_decoder_ctor(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

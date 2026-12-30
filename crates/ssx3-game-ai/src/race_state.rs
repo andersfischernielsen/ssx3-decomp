@@ -30,13 +30,14 @@
 //! buffer of guest memory for them (`scratch::lend`). The buffers become Rust values when those
 //! callees are native.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use crate::ridermetrix::{GP_BASE, V4, lit, rd32, rdq, vlength, wr32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::path_vcall;
 use ssx3_game_base::race::rider_handler::{
     RESET_CONTROL, RIDER_HANDLER_STATE, read_rider_handler_state, with_reset_control,
@@ -434,49 +435,78 @@ fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_rider_base_set_sub_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_set_sub_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_rider_base_set_sub_state)
+}
+
+fn e_rider_base_set_sub_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_set_sub_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_set_race_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_set_race_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_ai_set_race_state)
+}
+
+fn e_ai_set_race_state(c: &mut Cpu, a: &Args) -> Done {
+    ai_set_race_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_update_race_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_update_race_state(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_ai_update_race_state)
+}
+
+fn e_ai_update_race_state(c: &mut Cpu, a: &Args) -> Done {
+    ai_update_race_state(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_try_enter_finish_line(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_try_enter_finish_line(c, arg(c, 0));
-    done_word(c, ra, r);
+    adapt(c, e_rider_try_enter_finish_line)
+}
+
+fn e_rider_try_enter_finish_line(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_try_enter_finish_line(c, a.w(0))?))
 }
 
 fn a_rider_check_reset_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_check_reset_path(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_word(c, ra, r);
+    adapt(c, e_rider_check_reset_path)
+}
+
+fn e_rider_check_reset_path(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_check_reset_path(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_rider_metrix_remove_hud_message(c: &mut Cpu) {
-    rider_metrix_remove_hud_message(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_rider_metrix_remove_hud_message)
+}
+
+fn e_rider_metrix_remove_hud_message(c: &mut Cpu, a: &Args) -> Done {
+    rider_metrix_remove_hud_message(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_set_cruise_crouch(c: &mut Cpu) {
-    computer_actor_rider_set_cruise_crouch(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_computer_actor_rider_set_cruise_crouch)
+}
+
+fn e_computer_actor_rider_set_cruise_crouch(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_set_cruise_crouch(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_think_prewind(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_think_prewind(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_computer_actor_rider_think_prewind)
+}
+
+fn e_computer_actor_rider_think_prewind(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_think_prewind(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

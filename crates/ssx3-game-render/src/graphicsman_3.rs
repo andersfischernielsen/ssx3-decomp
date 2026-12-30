@@ -36,7 +36,6 @@
 //! flags, and event back-edge delivery timing in loops (native code charges no cycles, so the
 //! 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::projection::vu0_rand_next;
@@ -48,7 +47,7 @@ use ssx3_game_base::emitter::{
     ParticleEmitter, read_particle_emitter, read_static_emitter, with_particle_emitter,
     with_static_emitter,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -821,83 +820,103 @@ pub fn emitter_load(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_emitter_dtor(c: &mut Cpu) {
+    adapt(c, e_emitter_dtor)
 }
 
-fn a_emitter_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_emitter_dtor(c: &mut Cpu, a: &Args) -> Done {
+    emitter_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_emitter_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_update(c, arg(c, 0), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_emitter_update)
+}
+
+fn e_emitter_update(c: &mut Cpu, a: &Args) -> Done {
+    emitter_update(c, a.w(0), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_emitter_render_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_render_at(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_emitter_render_at)
+}
+
+fn e_emitter_render_at(c: &mut Cpu, a: &Args) -> Done {
+    emitter_render_at(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_emitter_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_emitter_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_emitter_dtor)
+}
+
+fn e_dynamic_emitter_dtor(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_emitter_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_emitter_update_descriptor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_update_descriptor(c, arg64(c, 0), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_emitter_update_descriptor)
+}
+
+fn e_emitter_update_descriptor(c: &mut Cpu, a: &Args) -> Done {
+    emitter_update_descriptor(c, a.d(0), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_deferred_delete_advance_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = deferred_delete_advance_frame(c);
-    done_void(c, ra, r);
+    adapt(c, e_deferred_delete_advance_frame)
+}
+
+fn e_deferred_delete_advance_frame(c: &mut Cpu, _: &Args) -> Done {
+    deferred_delete_advance_frame(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_reset_bloom_params(c: &mut Cpu) {
-    ps2_graphics_man_reset_bloom_params(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ps2_graphics_man_reset_bloom_params)
+}
+
+fn e_ps2_graphics_man_reset_bloom_params(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_reset_bloom_params(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_emitter_build_descriptor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_build_descriptor(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        farg(c, 0),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_emitter_build_descriptor)
+}
+
+fn e_emitter_build_descriptor(c: &mut Cpu, a: &Args) -> Done {
+    emitter_build_descriptor(c, a.d(0), a.d(1), a.d(2), a.d(3), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_emitter_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_emitter_render)
+}
+
+fn e_emitter_render(c: &mut Cpu, a: &Args) -> Done {
+    emitter_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_emitter_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_emitter_load)
+}
+
+fn e_emitter_load(c: &mut Cpu, a: &Args) -> Done {
+    emitter_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_emitter_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_emitter_save)
+}
+
+fn e_emitter_save(c: &mut Cpu, a: &Args) -> Done {
+    emitter_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

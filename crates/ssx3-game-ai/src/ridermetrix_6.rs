@@ -40,6 +40,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_metrix, read_rider, with_hud_fx, with_metrix};
 
 type R<T> = Result<T, Unwound>;
@@ -531,9 +532,12 @@ pub fn init_hudfx(c: &mut Cpu, m: u32, rider: u32) -> R<()> {
 }
 
 fn a_init_hudfx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = init_hudfx(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_init_hudfx)
+}
+
+fn e_init_hudfx(c: &mut Cpu, a: &Args) -> Done {
+    init_hudfx(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// `float RiderMetrix_AwardBonusPoints(m, int pts)` (0x119608): `pts` become points

@@ -19,13 +19,12 @@
 //! initialisation (only the final words are observable), and stale argument registers for
 //! callees that ignore them. Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -507,33 +506,43 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_game_module_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_dtor)
+}
+
+fn e_game_module_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_generic_stream_pause_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = generic_stream_pause_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_generic_stream_pause_create)
+}
+
+fn e_generic_stream_pause_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(generic_stream_pause_create(c)?))
 }
 
 fn a_ssxapp_static_init_destruct(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxapp_static_init_destruct(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ssxapp_static_init_destruct)
+}
+
+fn e_ssxapp_static_init_destruct(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssxapp_static_init_destruct(c, a.d(0), a.d(1))?))
 }
 
 fn a_ssx_app_list_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_app_list_clear(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_app_list_clear)
+}
+
+fn e_ssx_app_list_clear(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_app_list_clear(c, a.d(0))?))
 }
 
 fn a_module_base_dtor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = module_base_dtor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_module_base_dtor_2)
+}
+
+fn e_module_base_dtor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(module_base_dtor_2(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

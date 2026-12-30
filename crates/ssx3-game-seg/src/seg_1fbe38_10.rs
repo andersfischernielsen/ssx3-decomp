@@ -29,7 +29,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{RAILSLIDE_MOTION, read_railslide_motion};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::scratch::lend;
@@ -661,14 +661,6 @@ pub fn wscript_fn_get_event_arg(c: &mut Cpu, self_full: u64, count: u64, params:
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
     match r {
         Ok(Some(v)) => {
@@ -683,21 +675,37 @@ fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
 }
 
 fn a_wscript_fn_mission_stop_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_mission_stop_process(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_mission_stop_process)
+}
+
+fn e_wscript_fn_mission_stop_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_mission_stop_process(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_stop_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_stop_process(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_stop_process)
+}
+
+fn e_wscript_fn_stop_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_stop_process(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_next_task(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_next_task(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_next_task)
+}
+
+fn e_wscript_fn_next_task(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_next_task(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_wscript_fn_is_rider_in_state(c: &mut Cpu) {
@@ -713,39 +721,56 @@ fn a_wscript_fn_is_rider_in_state_2(c: &mut Cpu) {
 }
 
 fn a_wscript_fn_get_rider_speed_scaled(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_get_rider_speed_scaled(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_get_rider_speed_scaled)
+}
+
+fn e_wscript_fn_get_rider_speed_scaled(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_get_rider_speed_scaled(c, a.d(0))?))
 }
 
 fn a_wscript_fn_get_rider_speed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_get_rider_speed(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_get_rider_speed)
+}
+
+fn e_wscript_fn_get_rider_speed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_get_rider_speed(c, a.d(0))?))
 }
 
 fn a_wscript_fn_get_self_handle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_get_self_handle(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_get_self_handle)
+}
+
+fn e_wscript_fn_get_self_handle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_get_self_handle(c, a.d(0))?))
 }
 
 fn a_wscript_fn_get_current_task_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_get_current_task_id(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_get_current_task_id)
+}
+
+fn e_wscript_fn_get_current_task_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_get_current_task_id(c, a.d(0))?))
 }
 
 fn a_wscript_fn_get_rider_state_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_get_rider_state_info(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_get_rider_state_info)
+}
+
+fn e_wscript_fn_get_rider_state_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_get_rider_state_info(c, a.d(0))?))
 }
 
 fn a_wscript_fn_get_event_arg(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_get_event_arg(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_get_event_arg)
+}
+
+fn e_wscript_fn_get_event_arg(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_get_event_arg(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

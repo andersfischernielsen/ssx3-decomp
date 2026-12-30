@@ -31,11 +31,11 @@
 //! readers of status/MAC are the VU0 context savers that store and restore them; the other
 //! matrix bodies of this crate leave them out the same way).
 
-use crate::abi;
 use crate::object_matrices::mat_mul_acc;
 use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::obj_node::{read_frame_matrix, with_frame_matrix};
 
 /// Four VU lanes (x, y, z, w).
@@ -133,10 +133,14 @@ fn rows_of(matrix: &[f32; 16]) -> [V4; 4] {
 }
 
 fn a_intersect_info_mul_matrix(c: &mut Cpu) {
-    let this = abi::arg(c, 0);
-    let m = abi::arg(c, 1);
+    adapt(c, e_intersect_info_mul_matrix)
+}
+
+fn e_intersect_info_mul_matrix(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let m = a.w(1);
     intersect_info_mul_matrix(c, this, m);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(

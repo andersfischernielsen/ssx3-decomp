@@ -23,7 +23,6 @@
 //! argument/FPU register lanes left for callees that do not read them, and `v0` leftovers of void
 //! functions. Kernel services: none (the sound work is guest calls).
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -35,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, read_rider};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_visualfx::avalanche_6::proximity;
@@ -466,27 +466,38 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_ssx_audio_system_on_mission_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_on_mission_start(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_on_mission_start)
+}
+
+fn e_ssx_audio_system_on_mission_start(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_mission_start(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_handplant_sfx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_handplant_sfx(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_handplant_sfx)
+}
+
+fn e_ssx_audio_system_play_handplant_sfx(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_handplant_sfx(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_set_avalanche_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_avalanche_sound(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_set_avalanche_sound)
+}
+
+fn e_ssx_audio_system_set_avalanche_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_avalanche_sound(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssxaudio_calc_avalanche_volume(c: &mut Cpu) {
-    let v = ssxaudio_calc_avalanche_volume(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssxaudio_calc_avalanche_volume)
+}
+
+fn e_ssxaudio_calc_avalanche_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssxaudio_calc_avalanche_volume(c, a.w(0), a.w(1))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

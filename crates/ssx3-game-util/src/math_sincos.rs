@@ -42,6 +42,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// 2/pi (`.lit4` 0x4a0230).
 pub const TWO_OVER_PI: FpuF32 = FpuF32(0x3f22_f983);
@@ -254,17 +255,25 @@ fn leave_scalar(c: &mut Cpu, rad: FpuF32, e: &Scalar) {
 }
 
 fn a_sin(c: &mut Cpu) {
-    let rad = abi::farg(c, 0);
+    adapt(c, e_sin)
+}
+
+fn e_sin(c: &mut Cpu, a: &Args) -> Done {
+    let rad = a.f(0);
     let e = scalar(rad, 0);
     leave_scalar(c, rad, &e);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_cos(c: &mut Cpu) {
-    let rad = abi::farg(c, 0);
+    adapt(c, e_cos)
+}
+
+fn e_cos(c: &mut Cpu, a: &Args) -> Done {
+    let rad = a.f(0);
     let e = scalar(rad, 1);
     leave_scalar(c, rad, &e);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

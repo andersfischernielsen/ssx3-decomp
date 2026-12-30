@@ -22,12 +22,11 @@
 //! body's `f0`..`f19` literal loads). The `f12`/`f13` lanes at the first static-init call are
 //! set from the same literal-pool words the old body loaded. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -546,61 +545,66 @@ pub fn be_set_string_534e38(c: &mut Cpu, name_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_be_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_static_init_destroy(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_be_static_init_destroy)
+}
+
+fn e_be_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    be_static_init_destroy(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_assign_global_string_1bc8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_assign_global_string_1bc8(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_be_assign_global_string_1bc8)
+}
+
+fn e_be_assign_global_string_1bc8(c: &mut Cpu, a: &Args) -> Done {
+    be_assign_global_string_1bc8(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_copy_global_string_1bc8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_copy_global_string_1bc8(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_be_copy_global_string_1bc8)
+}
+
+fn e_be_copy_global_string_1bc8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_copy_global_string_1bc8(c, a.d(0))?))
 }
 
 fn a_be_set_name_entry_535617(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_set_name_entry_535617(c, arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_be_set_name_entry_535617)
+}
+
+fn e_be_set_name_entry_535617(c: &mut Cpu, a: &Args) -> Done {
+    be_set_name_entry_535617(c, a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_set_string_534d48(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_set_string_534d48(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_be_set_string_534d48)
+}
+
+fn e_be_set_string_534d48(c: &mut Cpu, a: &Args) -> Done {
+    be_set_string_534d48(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_set_string_534dc0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_set_string_534dc0(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_be_set_string_534dc0)
+}
+
+fn e_be_set_string_534dc0(c: &mut Cpu, a: &Args) -> Done {
+    be_set_string_534dc0(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_set_string_534e38(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_set_string_534e38(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_be_set_string_534e38)
+}
+
+fn e_be_set_string_534e38(c: &mut Cpu, a: &Args) -> Done {
+    be_set_string_534e38(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

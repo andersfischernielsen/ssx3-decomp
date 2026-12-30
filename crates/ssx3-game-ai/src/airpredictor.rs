@@ -31,13 +31,14 @@
 //! than the buffers above, VU0 register/accumulator and FCC leftovers, FPU register leftovers
 //! and the scratch values left in registers.
 
-use crate::abi::{arg, farg, ret, set_fret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{GameModule, read_air_predictor, with_air_predictor};
 use ssx3_game_base::tick;
 
@@ -707,49 +708,81 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_air_predictor_reset(c: &mut Cpu) {
-    air_predictor_reset(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_air_predictor_reset)
+}
+
+fn e_air_predictor_reset(c: &mut Cpu, a: &Args) -> Done {
+    air_predictor_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_air_predictor_prime(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = air_predictor_prime(c, arg(c, 0), arg(c, 1), arg(c, 2), farg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_air_predictor_prime)
+}
+
+fn e_air_predictor_prime(c: &mut Cpu, a: &Args) -> Done {
+    air_predictor_prime(c, a.w(0), a.w(1), a.w(2), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_air_predictor_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = air_predictor_update(c, arg(c, 0), arg(c, 1), arg(c, 2), farg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_air_predictor_update)
+}
+
+fn e_air_predictor_update(c: &mut Cpu, a: &Args) -> Done {
+    air_predictor_update(c, a.w(0), a.w(1), a.w(2), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_air_predictor_clear_air_time(c: &mut Cpu) {
-    air_predictor_clear_air_time(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_air_predictor_clear_air_time)
+}
+
+fn e_air_predictor_clear_air_time(c: &mut Cpu, a: &Args) -> Done {
+    air_predictor_clear_air_time(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_air_predictor_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = air_predictor_save_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_air_predictor_save_state)
+}
+
+fn e_air_predictor_save_state(c: &mut Cpu, a: &Args) -> Done {
+    air_predictor_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_air_predictor_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = air_predictor_load_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_air_predictor_load_state)
+}
+
+fn e_air_predictor_load_state(c: &mut Cpu, a: &Args) -> Done {
+    air_predictor_load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_air_predictor_step(c: &mut Cpu) {
-    let speed = air_predictor_step(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    set_fret(c, speed);
-    ret(c);
+    adapt(c, e_air_predictor_step)
+}
+
+fn e_air_predictor_step(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(air_predictor_step(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )))
 }
 
 fn a_air_predictor_simulate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = air_predictor_simulate(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_air_predictor_simulate)
+}
+
+fn e_air_predictor_simulate(c: &mut Cpu, a: &Args) -> Done {
+    air_predictor_simulate(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

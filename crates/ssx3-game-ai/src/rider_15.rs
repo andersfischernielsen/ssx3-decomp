@@ -17,12 +17,13 @@
 //! `f12` and `f13` are never touched (the old body leaves them as they came in). Kernel
 //! services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
 use ssx3_game_base::vbase::vbase;
 
@@ -237,12 +238,12 @@ pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
 }
 
 fn a_player_get_control_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = player_get_control_input(c, arg(c, 0), arg(c, 1));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_player_get_control_input)
+}
+
+fn e_player_get_control_input(c: &mut Cpu, a: &Args) -> Done {
+    player_get_control_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

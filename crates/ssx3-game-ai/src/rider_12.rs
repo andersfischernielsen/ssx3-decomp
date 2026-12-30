@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     GATE_CONTROL, RESET_CONTROL, with_gate_control, with_reset_control,
 };
@@ -238,10 +239,12 @@ pub fn rider_estimate_finish_time(c: &mut Cpu, r: u32) -> R<u32> {
 }
 
 fn a_rider_estimate_finish_time(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = arg(c, 0);
-    let v = rider_estimate_finish_time(c, r);
-    done_word(c, ra, v);
+    adapt(c, e_rider_estimate_finish_time)
+}
+
+fn e_rider_estimate_finish_time(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    Ok(Out::word(rider_estimate_finish_time(c, r)?))
 }
 
 // --- Rider_EstimateFinalScore (0x122e50). --------------------------------------------------------
@@ -268,10 +271,12 @@ pub fn rider_estimate_final_score(c: &mut Cpu, r: u32) -> R<u32> {
 }
 
 fn a_rider_estimate_final_score(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = arg(c, 0);
-    let v = rider_estimate_final_score(c, r);
-    done_word(c, ra, v);
+    adapt(c, e_rider_estimate_final_score)
+}
+
+fn e_rider_estimate_final_score(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    Ok(Out::word(rider_estimate_final_score(c, r)?))
 }
 
 // --- Rider_ForceReset (0x1235f8). ----------------------------------------------------------------
@@ -291,10 +296,13 @@ pub fn rider_force_reset(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_force_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = arg(c, 0);
-    let v = rider_force_reset(c, r);
-    done_void(c, ra, v);
+    adapt(c, e_rider_force_reset)
+}
+
+fn e_rider_force_reset(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    rider_force_reset(c, r)?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_UpdateFromScript (0x123da8). ----------------------------------------------------------
@@ -398,10 +406,13 @@ pub fn rider_stop_transition(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_stop_transition(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = arg(c, 0);
-    let v = rider_stop_transition(c, r);
-    done_void(c, ra, v);
+    adapt(c, e_rider_stop_transition)
+}
+
+fn e_rider_stop_transition(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    rider_stop_transition(c, r)?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_AddVelocity (0x1250a8). ---------------------------------------------------------------
@@ -502,10 +513,12 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
 }
 
 fn a_rider_check_race_finish(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = arg(c, 0);
-    let v = rider_check_race_finish(c, r);
-    done_word(c, ra, v.map(|b| b as u32));
+    adapt(c, e_rider_check_race_finish)
+}
+
+fn e_rider_check_race_finish(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    Ok(Out::word(rider_check_race_finish(c, r).map(|b| b as u32)?))
 }
 
 // --- Rider_MarkQuitRequested (0x1253d0). ---------------------------------------------------------
@@ -525,10 +538,13 @@ pub fn rider_mark_quit_requested(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_mark_quit_requested(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = arg(c, 0);
-    let v = rider_mark_quit_requested(c, r);
-    done_void(c, ra, v);
+    adapt(c, e_rider_mark_quit_requested)
+}
+
+fn e_rider_mark_quit_requested(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    rider_mark_quit_requested(c, r)?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_SetBoostEnabled (0x125958). -----------------------------------------------------------
@@ -599,10 +615,13 @@ pub fn rider_apply_wind_force(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_apply_wind_force(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = arg(c, 0);
-    let v = rider_apply_wind_force(c, r);
-    done_void(c, ra, v);
+    adapt(c, e_rider_apply_wind_force)
+}
+
+fn e_rider_apply_wind_force(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    rider_apply_wind_force(c, r)?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_EmptyProgressHook (0x125ad0). ---------------------------------------------------------
@@ -627,10 +646,12 @@ pub fn rider_get_sync_checksum(c: &mut Cpu, r: u32) -> u32 {
 }
 
 fn a_rider_get_sync_checksum(c: &mut Cpu) {
-    let r = arg(c, 0);
-    let v = rider_get_sync_checksum(c, r);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rider_get_sync_checksum)
+}
+
+fn e_rider_get_sync_checksum(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    Ok(Out::word(rider_get_sync_checksum(c, r)))
 }
 
 // --- Player_GetTrickButton (0x1276f0), Player_GetUberGrindButton (0x127848). ---------------------
@@ -665,17 +686,23 @@ pub fn player_get_uber_grind_button(c: &mut Cpu, p: u32) -> R<i32> {
 }
 
 fn a_player_get_trick_button(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let p = arg(c, 0);
-    let v = player_get_trick_button(c, p);
-    done_word(c, ra, v.map(|v| v as u32));
+    adapt(c, e_player_get_trick_button)
+}
+
+fn e_player_get_trick_button(c: &mut Cpu, a: &Args) -> Done {
+    let p = a.w(0);
+    Ok(Out::word(player_get_trick_button(c, p).map(|v| v as u32)?))
 }
 
 fn a_player_get_uber_grind_button(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let p = arg(c, 0);
-    let v = player_get_uber_grind_button(c, p);
-    done_word(c, ra, v.map(|v| v as u32));
+    adapt(c, e_player_get_uber_grind_button)
+}
+
+fn e_player_get_uber_grind_button(c: &mut Cpu, a: &Args) -> Done {
+    let p = a.w(0);
+    Ok(Out::word(
+        player_get_uber_grind_button(c, p).map(|v| v as u32)?,
+    ))
 }
 
 // --- Player_PulseRumble (0x1278d0). --------------------------------------------------------------

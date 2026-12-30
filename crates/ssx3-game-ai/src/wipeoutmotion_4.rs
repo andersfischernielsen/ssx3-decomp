@@ -19,12 +19,12 @@
 //! registers of the old body that the callees ignore (the owner method's `a3`, which the old body
 //! left as the wall hint a real contact search clobbers, is passed as 0).
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -129,15 +129,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     let acc = p[0] + p[1];
     let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
     VuF32::madd(acc, VuF32::ONE, p[3])
-}
-
-/// Finish a function that made calls: the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 // --- PostUpdateGround. -------------------------------------------------------------------------
@@ -271,9 +262,12 @@ fn contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
 }
 
 fn a_post_update_ground(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = post_update_ground(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_post_update_ground)
+}
+
+fn e_post_update_ground(c: &mut Cpu, a: &Args) -> Done {
+    post_update_ground(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

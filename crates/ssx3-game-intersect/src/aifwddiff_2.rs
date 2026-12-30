@@ -45,13 +45,14 @@
 //! `divu` does (HI = dividend); a spatial-hash start cell below its target level never ends,
 //! as in the old body.
 
-use crate::abi::{arg, farg, ret, set_ret};
+use crate::abi::ret;
 use crate::aifwddiff::Key;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::nash::{NashCell, read_cell, with_cell};
 use ssx3_game_base::race::{
     FwdInfo, read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
@@ -616,55 +617,65 @@ fn fill_rows(rows: &mut [FwdInfo], v: f32) {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_ai_fwd_diff_cache_get(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_fwd_diff_cache_get(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ai_fwd_diff_cache_get)
+}
+
+fn e_ai_fwd_diff_cache_get(c: &mut Cpu, a: &Args) -> Done {
+    ai_fwd_diff_cache_get(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_collide_sphere_vs_box_edges(c: &mut Cpu) {
-    let hit = collide_sphere_vs_box_edges(
+    adapt(c, e_collide_sphere_vs_box_edges)
+}
+
+fn e_collide_sphere_vs_box_edges(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(collide_sphere_vs_box_edges(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        farg(c, 0),
-    );
-    set_ret(c, hit as u32);
-    ret(c);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.f(0),
+    ) as u32))
 }
 
 fn a_spatial_hash_move(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spatial_hash_move(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_spatial_hash_move)
+}
+
+fn e_spatial_hash_move(c: &mut Cpu, a: &Args) -> Done {
+    spatial_hash_move(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5))?;
+    Ok(Out::VOID)
 }
 
 fn a_spatial_hash_insert_at_key(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spatial_hash_insert_at_key(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_spatial_hash_insert_at_key)
+}
+
+fn e_spatial_hash_insert_at_key(c: &mut Cpu, a: &Args) -> Done {
+    spatial_hash_insert_at_key(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_fwd_diff_cache_build_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_fwd_diff_cache_build_entry(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ai_fwd_diff_cache_build_entry)
+}
+
+fn e_ai_fwd_diff_cache_build_entry(c: &mut Cpu, a: &Args) -> Done {
+    ai_fwd_diff_cache_build_entry(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_fwd_diff_cache_reset_entries(c: &mut Cpu) {
-    ai_fwd_diff_cache_reset_entries(c, arg(c, 1));
-    ret(c);
+    adapt(c, e_ai_fwd_diff_cache_reset_entries)
+}
+
+fn e_ai_fwd_diff_cache_reset_entries(c: &mut Cpu, a: &Args) -> Done {
+    ai_fwd_diff_cache_reset_entries(c, a.w(1));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

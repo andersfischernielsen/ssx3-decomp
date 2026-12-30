@@ -28,7 +28,6 @@
 //! make an event due), and the static-default trailing stack tag byte. Kernel services: none. No
 //! function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -37,7 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_CONTROL, WIPEOUT_MOTION, read_wipeout_motion, with_wipeout_control,
 };
@@ -645,18 +644,13 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_handle_impact(c: &mut Cpu) {
+    adapt(c, e_rider_handle_impact)
 }
 
-fn a_rider_handle_impact(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_handle_impact(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+fn e_rider_handle_impact(c: &mut Cpu, a: &Args) -> Done {
+    rider_handle_impact(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 // --- ComputerActorRider_PlanAirTricks (0x0010bfa8). --------------------------------------------
@@ -711,16 +705,12 @@ pub fn computer_actor_rider_plan_air_tricks(
 }
 
 fn a_computer_actor_rider_plan_air_tricks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_plan_air_tricks(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_plan_air_tricks)
+}
+
+fn e_computer_actor_rider_plan_air_tricks(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_plan_air_tricks(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 // --- WorldObjFactory_AnimObject (0x002fbcb8). --------------------------------------------------
@@ -814,9 +804,16 @@ pub fn world_obj_factory_anim_object(
 }
 
 fn a_world_obj_factory_anim_object(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_anim_object(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_anim_object)
+}
+
+fn e_world_obj_factory_anim_object(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_anim_object(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

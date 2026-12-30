@@ -27,9 +27,11 @@
 use crate::abi;
 use crate::call::Flow;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 /// Storage sizes of the seven pools in bytes: the range of block addresses a pool owns, and the
 /// offset of its free-list head word from its base.
@@ -179,12 +181,13 @@ pub fn mem_pool512_free(c: &mut Cpu, pool: u32, block: u32) {
 // machine as it is.
 
 fn mem_pool_free_a(c: &mut Cpu) {
-    let block = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if mem_pool_free(c, block).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, mem_pool_free_a_entry)
+}
+
+fn mem_pool_free_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.d(0);
+    mem_pool_free(c, block)?;
+    Ok(Out::VOID)
 }
 
 // The pushes are `void` leaves: `a0` and `a1` are read as words, nothing is returned.

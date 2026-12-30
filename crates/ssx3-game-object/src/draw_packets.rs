@@ -6,6 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use std::sync::OnceLock;
 
 const CLAMP_1: u64 = 0x08;
@@ -38,9 +39,11 @@ fn clear_sky_box(c: &mut Cpu, sky: Addr) -> u32 {
 }
 
 fn a_sky_box_clear(c: &mut Cpu) {
-    let index = clear_sky_box(c, Addr(arg(c, 0)));
-    abi::set_ret(c, index);
-    abi::ret(c);
+    adapt(c, e_sky_box_clear)
+}
+
+fn e_sky_box_clear(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(clear_sky_box(c, Addr(a.w(0)))))
 }
 
 // Each pair is a value followed by a GS register id. The cursor and count

@@ -11,12 +11,12 @@
 //! registers, the stale argument registers for callees that ignore them, and the `v0` leftovers
 //! of void functions. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -289,67 +289,77 @@ pub fn buddy_api_set_callback(c: &mut Cpu, api: u32, proc_: u32, data: u32) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_buddy_api_find(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_find(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_api_find)
+}
+
+fn e_buddy_api_find(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_api_find(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_api_clear_presence(c: &mut Cpu) {
-    buddy_api_clear_presence(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_buddy_api_clear_presence)
+}
+
+fn e_buddy_api_clear_presence(c: &mut Cpu, a: &Args) -> Done {
+    buddy_api_clear_presence(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_buddy_api_set_presence_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_set_presence_text(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_api_set_presence_text)
+}
+
+fn e_buddy_api_set_presence_text(c: &mut Cpu, a: &Args) -> Done {
+    buddy_api_set_presence_text(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_api_set_presence_field(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_set_presence_field(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_api_set_presence_field)
+}
+
+fn e_buddy_api_set_presence_field(c: &mut Cpu, a: &Args) -> Done {
+    buddy_api_set_presence_field(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_api_set_presence(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_set_presence(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_api_set_presence)
+}
+
+fn e_buddy_api_set_presence(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_api_set_presence(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_buddy_api_send(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_send(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg64(c, 4));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_api_send)
+}
+
+fn e_buddy_api_send(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_api_send(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.d(4),
+    )?))
 }
 
 fn a_buddy_api_set_callback(c: &mut Cpu) {
-    buddy_api_set_callback(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_buddy_api_set_callback)
+}
+
+fn e_buddy_api_set_callback(c: &mut Cpu, a: &Args) -> Done {
+    buddy_api_set_callback(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

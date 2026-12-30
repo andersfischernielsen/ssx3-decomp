@@ -19,7 +19,7 @@
 //! 60 Hz boundary fixtures), and the stale argument registers for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{PathPlayer, PathRequest, read_player, with_player};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
@@ -437,44 +438,52 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_path_plat_add_track(c: &mut Cpu) {
+    adapt(c, e_path_plat_add_track)
 }
 
-fn a_path_plat_add_track(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_add_track(
+fn e_path_plat_add_track(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_add_track(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_u32(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.d(3),
+        a.w(4),
+        a.w(5),
+    )?))
 }
 
 fn a_path_plat_stop_track(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_stop_track(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_path_plat_stop_track)
+}
+
+fn e_path_plat_stop_track(c: &mut Cpu, a: &Args) -> Done {
+    path_plat_stop_track(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_instance_cancel_pending(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_instance_cancel_pending(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_speech_instance_cancel_pending)
+}
+
+fn e_speech_instance_cancel_pending(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(speech_instance_cancel_pending(c, a.w(0), a.w(1))?))
 }
 
 fn a_speech_system_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_ctor(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_u32(c, ra, r);
+    adapt(c, e_speech_system_ctor)
+}
+
+fn e_speech_system_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_ctor(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -42,14 +42,18 @@
 //! within a word of `+0x2c`; `Intersect` stores nothing before the hit), and the re-reads of
 //! `Intersect`'s inputs before its hit (no guest store in between).
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+#[cfg(test)]
+use ssx3_game_base::abi::farg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::ps2f::{floats, lanes};
 use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 
@@ -578,47 +582,59 @@ fn a_rider_sphere_tree_dtor(c: &mut Cpu) {
 }
 
 fn a_rider_sphere_tree_init(c: &mut Cpu) {
+    adapt(c, e_rider_sphere_tree_init)
+}
+
+fn e_rider_sphere_tree_init(c: &mut Cpu, a: &Args) -> Done {
     rider_sphere_tree_init(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg64(c, 2) as i64,
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        farg(c, 0),
+        a.w(0),
+        a.w(1),
+        a.d(2) as i64,
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.f(0),
     );
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_rider_sphere_tree_set_spheres(c: &mut Cpu) {
-    rider_sphere_tree_set_spheres(
-        c,
-        arg(c, 0),
-        arg64(c, 1) as i64,
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        farg(c, 0),
-    );
-    ret(c);
+    adapt(c, e_rider_sphere_tree_set_spheres)
+}
+
+fn e_rider_sphere_tree_set_spheres(c: &mut Cpu, a: &Args) -> Done {
+    rider_sphere_tree_set_spheres(c, a.w(0), a.d(1) as i64, a.w(2), a.w(3), a.w(4), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_rider_sphere_tree_get_bounds(c: &mut Cpu) {
-    rider_sphere_tree_get_bounds(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_rider_sphere_tree_get_bounds)
+}
+
+fn e_rider_sphere_tree_get_bounds(c: &mut Cpu, a: &Args) -> Done {
+    rider_sphere_tree_get_bounds(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_rider_sphere_tree_intersect(c: &mut Cpu) {
-    let hit = rider_sphere_tree_intersect(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, hit as u32);
-    ret(c);
+    adapt(c, e_rider_sphere_tree_intersect)
+}
+
+fn e_rider_sphere_tree_intersect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        rider_sphere_tree_intersect(c, a.w(0), a.w(1), a.w(2), a.w(3)) as u32,
+    ))
 }
 
 fn a_vu0_triangle_intersect(c: &mut Cpu) {
-    let hit = vu0_triangle_intersect(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, hit as u32);
-    ret(c);
+    adapt(c, e_vu0_triangle_intersect)
+}
+
+fn e_vu0_triangle_intersect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        vu0_triangle_intersect(c, a.w(0), a.w(1), a.w(2), a.w(3)) as u32,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

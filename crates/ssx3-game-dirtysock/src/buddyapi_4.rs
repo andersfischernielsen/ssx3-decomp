@@ -11,7 +11,6 @@
 //! and stale argument registers left for callees that ignore them. Kernel services: none (the
 //! DirtyRpc wrappers' callees are guest functions).
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::lobbyapi_6::read_record;
 use crate::tags::{tag_field_find, tag_field_strnzcpy, write_text};
@@ -21,7 +20,7 @@ use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -806,31 +805,37 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_dirty_rpc_call(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dirty_rpc_call(
+    adapt(c, e_dirty_rpc_call)
+}
+
+fn e_dirty_rpc_call(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dirty_rpc_call(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?))
 }
 
 fn a_dirty_rpc_init_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dirty_rpc_init_request(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_dirty_rpc_init_request)
+}
+
+fn e_dirty_rpc_init_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dirty_rpc_init_request(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_buddy_api_process(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_process(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_api_process)
+}
+
+fn e_buddy_api_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_api_process(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

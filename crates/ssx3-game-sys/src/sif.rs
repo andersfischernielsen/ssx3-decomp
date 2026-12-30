@@ -39,6 +39,7 @@ use std::pin::Pin;
 use crate::abi;
 use crate::call::{Unwound, gcall};
 use crate::waits::{At, MAX_WAIT, SCANLINE, pass_scanline, pass_scanlines};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -276,17 +277,21 @@ pub fn sce_sif_mbind_rpc(
 }
 
 fn sce_sif_mbind_rpc_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, sce_sif_mbind_rpc_a_entry)
+}
+
+fn sce_sif_mbind_rpc_a_entry(c: &mut Cpu, args: &Args) -> Done {
     let a = [
-        abi::arg(c, 0),
-        abi::arg(c, 1),
-        abi::arg(c, 2),
-        abi::arg(c, 3),
-        abi::arg(c, 4),
-        abi::arg(c, 5),
+        args.w(0),
+        args.w(1),
+        args.w(2),
+        args.w(3),
+        args.w(4),
+        args.w(5),
     ];
-    let r = sce_sif_mbind_rpc(c, a[0], a[1], a[2], a[3], a[4], a[5]);
-    done(c, ra, r);
+    Ok(Out::word(sce_sif_mbind_rpc(
+        c, a[0], a[1], a[2], a[3], a[4], a[5],
+    )?))
 }
 
 /// `int sceSifMCallRpc(client, fno, mode, send, ssize, recv, rsize, end_func, end_param)`
@@ -765,9 +770,11 @@ fn dispatch_command(c: &mut Cpu, pkt: u32) -> R<()> {
 }
 
 fn sce_sif_cmd_intr_handler_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_sif_cmd_intr_handler(c);
-    done(c, ra, r);
+    adapt(c, sce_sif_cmd_intr_handler_a_entry)
+}
+
+fn sce_sif_cmd_intr_handler_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_cmd_intr_handler(c)?))
 }
 
 // --- The loader's RPC. --------------------------------------------------------------------
@@ -831,7 +838,13 @@ pub fn sce_sif_load_file_reset(c: &mut Cpu) -> R<u32> {
     ssx3_game_libc::mem::call_memset(c, LF_STAMP, 0, 4)?;
     Ok(0)
 }
-adapter!(sce_sif_load_file_reset_a, |c| sce_sif_load_file_reset(c));
+fn sce_sif_load_file_reset_a(c: &mut Cpu) {
+    adapt(c, sce_sif_load_file_reset_a_entry)
+}
+
+fn sce_sif_load_file_reset_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_load_file_reset(c)?))
+}
 
 /// `int sceSifLoadFileInit(void)` (0x42b068): 0 when the loader is bound already; otherwise
 /// binds the loader's RPC server (asking again while the server word is empty, after the old
@@ -865,7 +878,13 @@ pub fn sce_sif_load_file_init(c: &mut Cpu) -> R<u32> {
     );
     Err(Unwound)
 }
-adapter!(sce_sif_load_file_init_a, |c| sce_sif_load_file_init(c));
+fn sce_sif_load_file_init_a(c: &mut Cpu) {
+    adapt(c, sce_sif_load_file_init_a_entry)
+}
+
+fn sce_sif_load_file_init_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_load_file_init(c)?))
+}
 
 /// Copy the module arguments into the loader block (`LF_DATA + 0x104`, at most 0xfc bytes) and
 /// store their length at `LF_DATA + 4`.
@@ -1051,7 +1070,13 @@ adapter!(sce_sif_query_max_free_mem_size_a, |c| {
 pub fn sce_sif_query_mem_size(c: &mut Cpu) -> R<u32> {
     query_heap(c, 5, false, 0)
 }
-adapter!(sce_sif_query_mem_size_a, |c| sce_sif_query_mem_size(c));
+fn sce_sif_query_mem_size_a(c: &mut Cpu) {
+    adapt(c, sce_sif_query_mem_size_a_entry)
+}
+
+fn sce_sif_query_mem_size_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_query_mem_size(c)?))
+}
 
 /// `void* sceSifAllocSysMemory(int mode, u32 size, void* addr)` (0x42ac10): 0 while the heap is
 /// not bound; function 4 with `(mode = a1, size = a0, addr = a2)` words; the answer address,
@@ -1209,8 +1234,12 @@ pub fn sce_sif_mexit_rpc(c: &mut Cpu) {
     wr32(c, MRPC_UP, 0);
 }
 fn sce_sif_mexit_rpc_a(c: &mut Cpu) {
+    adapt(c, sce_sif_mexit_rpc_a_entry)
+}
+
+fn sce_sif_mexit_rpc_a_entry(c: &mut Cpu, _: &Args) -> Done {
     sce_sif_mexit_rpc(c);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `void sceSifMInitRpc(int mode)` (0x40b130): idempotent. Marks the manager up, sets the packet
@@ -1312,9 +1341,13 @@ pub fn libmrpc_free_packet(c: &mut Cpu, pkt: u32) {
     wr32(c, pkt + 0x10, w & !1);
 }
 fn libmrpc_free_packet_a(c: &mut Cpu) {
-    let a0 = abi::arg(c, 0);
+    adapt(c, libmrpc_free_packet_a_entry)
+}
+
+fn libmrpc_free_packet_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
     libmrpc_free_packet(c, a0);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 // --- The loader's module and ELF workers and their wrappers. -----------------------------------
@@ -1562,7 +1595,13 @@ adapter!(sce_sif_iop_get_val_a, |c| {
 pub fn sce_sif_is_alive_iop(c: &mut Cpu) -> R<u32> {
     Ok((call_sce_sif_get_reg_a(c, 4)? & 0x1_0000 != 0) as u32)
 }
-adapter!(sce_sif_is_alive_iop_a, |c| sce_sif_is_alive_iop(c));
+fn sce_sif_is_alive_iop_a(c: &mut Cpu) {
+    adapt(c, sce_sif_is_alive_iop_a_entry)
+}
+
+fn sce_sif_is_alive_iop_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_is_alive_iop(c)?))
+}
 
 /// `int sceSifSyncIop(void)` (0x42bf30): 1 when bit 18 of SIF register 4 is set (the reset has
 /// finished: the TTY is reset so a later `printf` does not hang), else 0.
@@ -1573,7 +1612,13 @@ pub fn sce_sif_sync_iop(c: &mut Cpu) -> R<u32> {
     crate::kernel::call_libkernl_reset_tty_init_a(c)?;
     Ok(1)
 }
-adapter!(sce_sif_sync_iop_a, |c| sce_sif_sync_iop(c));
+fn sce_sif_sync_iop_a(c: &mut Cpu) {
+    adapt(c, sce_sif_sync_iop_a_entry)
+}
+
+fn sce_sif_sync_iop_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_sync_iop(c)?))
+}
 
 /// `int sceSifResetIop(const char* arg, int mode)` (0x42bdc8): stops SIF DMA, builds the reset
 /// packet (`RESET_PKT`: header 0x68, path length, mode, the path), writes it back and sends it
@@ -1782,9 +1827,13 @@ pub fn sce_sif_remove_cmd_handler(c: &mut Cpu, cid: i32) {
     wr32(c, base.wrapping_add((cid as u32) << 3), 0);
 }
 fn sce_sif_remove_cmd_handler_a(c: &mut Cpu) {
-    let a0 = abi::arg(c, 0);
+    adapt(c, sce_sif_remove_cmd_handler_a_entry)
+}
+
+fn sce_sif_remove_cmd_handler_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
     sce_sif_remove_cmd_handler(c, a0 as i32);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 // --- Sending commands. ----------------------------------------------------------------------
@@ -1937,7 +1986,13 @@ pub fn sce_sif_init_rpc(c: &mut Cpu) -> R<u32> {
     }
     call_sce_sif_set_reg_a(c, 0x8000_0002, 1)
 }
-adapter!(sce_sif_init_rpc_a, |c| sce_sif_init_rpc(c));
+fn sce_sif_init_rpc_a(c: &mut Cpu) {
+    adapt(c, sce_sif_init_rpc_a_entry)
+}
+
+fn sce_sif_init_rpc_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_init_rpc(c)?))
+}
 
 /// `int sceSifExitRpc(void)` (0x4265a8): `sceSifExitCmd`, then the client word is cleared.
 pub fn sce_sif_exit_rpc(c: &mut Cpu) -> R<u32> {
@@ -1945,7 +2000,13 @@ pub fn sce_sif_exit_rpc(c: &mut Cpu) -> R<u32> {
     wr32(c, RPC_INIT, 0);
     Ok(0)
 }
-adapter!(sce_sif_exit_rpc_a, |c| sce_sif_exit_rpc(c));
+fn sce_sif_exit_rpc_a(c: &mut Cpu) {
+    adapt(c, sce_sif_exit_rpc_a_entry)
+}
+
+fn sce_sif_exit_rpc_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_exit_rpc(c)?))
+}
 
 // --- Packets of the RPC pool. ---------------------------------------------------------------
 

@@ -30,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -864,22 +864,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_lobby_encrypt_string(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let size = arg(c, 1) as i32;
@@ -902,65 +886,87 @@ fn a_lobby_decrypt_string(c: &mut Cpu) {
 }
 
 fn a_crypt_md5_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = crypt_md5_init(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_crypt_md5_init)
+}
+
+fn e_crypt_md5_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(crypt_md5_init(c, a.w(0))))
 }
 
 fn a_crypt_md5_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crypt_md5_update(c, arg64(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_crypt_md5_update)
+}
+
+fn e_crypt_md5_update(c: &mut Cpu, a: &Args) -> Done {
+    crypt_md5_update(c, a.d(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_crypt_md5_final(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crypt_md5_final(c, arg64(c, 0), arg(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_crypt_md5_final)
+}
+
+fn e_crypt_md5_final(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(crypt_md5_final(c, a.d(0), a.w(1), a.d(2))?))
 }
 
 fn a_lobby_cipher_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_cipher_init(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_cipher_init)
+}
+
+fn e_lobby_cipher_init(c: &mut Cpu, a: &Args) -> Done {
+    lobby_cipher_init(c, a.w(0), a.w(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_cipher_apply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_cipher_apply(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_cipher_apply)
+}
+
+fn e_lobby_cipher_apply(c: &mut Cpu, a: &Args) -> Done {
+    lobby_cipher_apply(c, a.w(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_socket_lookup_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = socket_lookup_done(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_socket_lookup_done)
+}
+
+fn e_socket_lookup_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(socket_lookup_done(c, a.w(0))?))
 }
 
 fn a_socket_lookup_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = socket_lookup_free(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_socket_lookup_free)
+}
+
+fn e_socket_lookup_free(c: &mut Cpu, a: &Args) -> Done {
+    socket_lookup_free(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_socket_lookup_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = socket_lookup_create(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_socket_lookup_create)
+}
+
+fn e_socket_lookup_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(socket_lookup_create(c, a.d(0), a.d(1))?))
 }
 
 fn a_socket_lookup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = socket_lookup(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_socket_lookup)
+}
+
+fn e_socket_lookup(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(socket_lookup(c, a.d(0), a.d(1))?))
 }
 
 fn a_socket_lookup_sync(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = socket_lookup_sync(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_socket_lookup_sync)
+}
+
+fn e_socket_lookup_sync(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(socket_lookup_sync(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -26,11 +26,12 @@
 //! body never reads it back. It is the one place where such a lent stream object crosses
 //! several calls; the orchestrator should confirm that decision.
 //!
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 /// `CameraTriggerMan_FreeTriggers(this)`.
@@ -407,51 +408,80 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_camera_trigger_man_parse(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_parse(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_camera_trigger_man_parse)
+}
+
+fn e_camera_trigger_man_parse(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(camera_trigger_man_parse(c, a.w(0), a.w(1))?))
 }
 
 fn a_camera_trigger_man_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_destroy(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_destroy)
+}
+
+fn e_camera_trigger_man_destroy(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_destroy(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_add_trigger(c: &mut Cpu) {
-    let v = camera_trigger_man_add_trigger(c, arg(c, 0), arg(c, 1), arg64(c, 2) as i64);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_camera_trigger_man_add_trigger)
+}
+
+fn e_camera_trigger_man_add_trigger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_man_add_trigger(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2) as i64,
+    )))
 }
 
 fn a_camera_trigger_man_load_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_load_file(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_trigger_man_load_file)
+}
+
+fn e_camera_trigger_man_load_file(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_man_load_file(c, a.w(0), a.w(1))?))
 }
 
 fn a_camera_trigger_man_read_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_read_header(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_trigger_man_read_header)
+}
+
+fn e_camera_trigger_man_read_header(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_man_read_header(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_trigger_man_free_triggers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_free_triggers(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_free_triggers)
+}
+
+fn e_camera_trigger_man_free_triggers(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_free_triggers(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_clear_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_clear_data(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_clear_data)
+}
+
+fn e_camera_trigger_man_clear_data(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_clear_data(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_read_version(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_read_version(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_read_version)
+}
+
+fn e_camera_trigger_man_read_version(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_read_version(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

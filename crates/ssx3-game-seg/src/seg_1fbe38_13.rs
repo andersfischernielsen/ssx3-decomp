@@ -29,14 +29,13 @@
 //! camera-shake rider walks have no back edge at all).
 //! Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
@@ -738,42 +737,64 @@ pub fn wscript_add_ava_spline_modifier(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_wscript_fn_camera_shake(c: &mut Cpu) {
+    adapt(c, e_wscript_fn_camera_shake)
 }
 
-fn a_wscript_fn_camera_shake(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_camera_shake(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+fn e_wscript_fn_camera_shake(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_camera_shake(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_screen_flash(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_screen_flash(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_screen_flash)
+}
+
+fn e_wscript_screen_flash(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_screen_flash(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_world_obj_factory_avalanche(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_avalanche(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_avalanche)
+}
+
+fn e_world_obj_factory_avalanche(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_avalanche(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_start_avalanche(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_start_avalanche(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_start_avalanche)
+}
+
+fn e_wscript_start_avalanche(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_start_avalanche(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_add_ava_spline_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_add_ava_spline_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_add_ava_spline_modifier)
+}
+
+fn e_wscript_add_ava_spline_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_add_ava_spline_modifier(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

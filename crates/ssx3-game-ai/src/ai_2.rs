@@ -129,6 +129,7 @@ use rider_off::{
     METRIX as RIDER_METRIX, POSE_VECTOR as RIDER_POSE_VECTOR, SELECTOR as RIDER_SELECTOR,
     SLEW0 as RIDER_SLEW0, SPIN_RATE as RIDER_SPIN_RATE, VELOCITY as RIDER_VELOCITY,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// The rider gate sub-state: the state (`+0`), a scale (`+0xc`), the launch charge (`+0x10`)
 /// and its `_vb$6cRider` (`+0x14`, handler `+0x2a4`); the finish line's is at `+4` (handler
@@ -762,35 +763,40 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_ai_force_finish_riders(c: &mut Cpu) {
+    adapt(c, e_ai_force_finish_riders)
 }
 
-macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done(c, ra, r);
-        }
-    };
+fn e_ai_force_finish_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_force_finish_riders(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-void_adapter!(a_ai_force_finish_riders, ai_force_finish_riders, 0);
-value_adapter!(a_ai_get_sync_checksum, ai_get_sync_checksum, 0);
-void_adapter!(
-    a_ai_apply_computer_rider_settings,
-    ai_apply_computer_rider_settings,
-    0,
-    1
-);
-void_adapter!(a_ai_refresh_rider_overlaps, ai_refresh_rider_overlaps, 0);
+fn a_ai_get_sync_checksum(c: &mut Cpu) {
+    adapt(c, e_ai_get_sync_checksum)
+}
+
+fn e_ai_get_sync_checksum(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ai_get_sync_checksum(c, a.w(0))?))
+}
+
+fn a_ai_apply_computer_rider_settings(c: &mut Cpu) {
+    adapt(c, e_ai_apply_computer_rider_settings)
+}
+
+fn e_ai_apply_computer_rider_settings(c: &mut Cpu, a: &Args) -> Done {
+    ai_apply_computer_rider_settings(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_refresh_rider_overlaps(c: &mut Cpu) {
+    adapt(c, e_ai_refresh_rider_overlaps)
+}
+
+fn e_ai_refresh_rider_overlaps(c: &mut Cpu, a: &Args) -> Done {
+    ai_refresh_rider_overlaps(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 fn a_ai_set_sync_words(c: &mut Cpu) {
     let (ai, src) = (arg(c, 0), arg(c, 1));
@@ -805,53 +811,98 @@ fn a_ai_get_sync_words(c: &mut Cpu) {
 }
 
 fn a_ridergate_sub_is_start_time_reached(c: &mut Cpu) {
-    let gate = arg(c, 0);
-    let r = ridergate_sub_is_start_time_reached(c, gate);
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_ridergate_sub_is_start_time_reached)
+}
+
+fn e_ridergate_sub_is_start_time_reached(c: &mut Cpu, a: &Args) -> Done {
+    let gate = a.w(0);
+    Ok(Out::word(
+        ridergate_sub_is_start_time_reached(c, gate) as u32
+    ))
 }
 
 fn a_rider_gate_sub_can_start(c: &mut Cpu) {
-    let gate = arg(c, 0);
-    let r = rider_gate_sub_can_start(c, gate);
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_rider_gate_sub_can_start)
 }
 
-void_adapter!(
-    a_rider_gate_sub_update_wait_push,
-    rider_gate_sub_update_wait_push,
-    0,
-    1
-);
-void_adapter!(a_rider_gate_sub_update_push, rider_gate_sub_update_push, 0);
-void_adapter!(
-    a_rider_gate_sub_update_launch,
-    rider_gate_sub_update_launch,
-    0
-);
-value_adapter!(a_rider_gate_sub_load_state, rider_gate_sub_load_state, 0, 1);
-void_adapter!(
-    a_rider_finish_line_sub_enter,
-    rider_finish_line_sub_enter,
-    0
-);
-void_adapter!(
-    a_rider_finish_line_sub_handle_input,
-    rider_finish_line_sub_handle_input,
-    0
-);
-value_adapter!(
-    a_rider_finish_line_sub_load_state,
-    rider_finish_line_sub_load_state,
-    0,
-    1
-);
-void_adapter!(
-    a_rider_wipeout_sub_update_phase4,
-    rider_wipeout_sub_update_phase4,
-    0
-);
+fn e_rider_gate_sub_can_start(c: &mut Cpu, a: &Args) -> Done {
+    let gate = a.w(0);
+    Ok(Out::word(rider_gate_sub_can_start(c, gate) as u32))
+}
+
+fn a_rider_gate_sub_update_wait_push(c: &mut Cpu) {
+    adapt(c, e_rider_gate_sub_update_wait_push)
+}
+
+fn e_rider_gate_sub_update_wait_push(c: &mut Cpu, a: &Args) -> Done {
+    rider_gate_sub_update_wait_push(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_gate_sub_update_push(c: &mut Cpu) {
+    adapt(c, e_rider_gate_sub_update_push)
+}
+
+fn e_rider_gate_sub_update_push(c: &mut Cpu, a: &Args) -> Done {
+    rider_gate_sub_update_push(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_gate_sub_update_launch(c: &mut Cpu) {
+    adapt(c, e_rider_gate_sub_update_launch)
+}
+
+fn e_rider_gate_sub_update_launch(c: &mut Cpu, a: &Args) -> Done {
+    rider_gate_sub_update_launch(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_gate_sub_load_state(c: &mut Cpu) {
+    adapt(c, e_rider_gate_sub_load_state)
+}
+
+fn e_rider_gate_sub_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_gate_sub_load_state(c, a.w(0), a.w(1))?))
+}
+
+fn a_rider_finish_line_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_finish_line_sub_enter)
+}
+
+fn e_rider_finish_line_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_finish_line_sub_enter(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_finish_line_sub_handle_input(c: &mut Cpu) {
+    adapt(c, e_rider_finish_line_sub_handle_input)
+}
+
+fn e_rider_finish_line_sub_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_finish_line_sub_handle_input(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_finish_line_sub_load_state(c: &mut Cpu) {
+    adapt(c, e_rider_finish_line_sub_load_state)
+}
+
+fn e_rider_finish_line_sub_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_finish_line_sub_load_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_rider_wipeout_sub_update_phase4(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_update_phase4)
+}
+
+fn e_rider_wipeout_sub_update_phase4(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_update_phase4(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// AI_GetSyncChecksum called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

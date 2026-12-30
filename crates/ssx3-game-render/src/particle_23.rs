@@ -24,7 +24,6 @@
 //! callees that ignore them, and stale lanes of the ring-entry `a1`/`a3` arguments. Kernel
 //! services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -32,7 +31,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -714,39 +713,41 @@ pub fn ps2_graphics_man_end_tri_strip(c: &mut Cpu, this: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_graphics_man_v72(c: &mut Cpu) {
+    adapt(c, e_ps2_graphics_man_v72)
 }
 
-fn a_ps2_graphics_man_v72(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_v72(
+fn e_ps2_graphics_man_v72(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_v72(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?))
 }
 
 fn a_ps2_graphics_man_begin_tri_strip(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_begin_tri_strip(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_begin_tri_strip)
+}
+
+fn e_ps2_graphics_man_begin_tri_strip(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_begin_tri_strip(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_ps2_graphics_man_end_tri_strip(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_end_tri_strip(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_end_tri_strip)
+}
+
+fn e_ps2_graphics_man_end_tri_strip(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_end_tri_strip(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

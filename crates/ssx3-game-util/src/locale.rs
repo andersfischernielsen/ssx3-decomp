@@ -23,11 +23,12 @@
 /// `cFEState::onGainFocus(int)` (0x186518, `cFEState_OnActivate`), called by address.
 #[cfg(test)]
 const FE_STATE_ON_ACTIVATE: u32 = 0x0018_6518;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -748,79 +749,233 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-/// [`done`] with a result in `v0`.
-fn done_v(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_unload_table(c: &mut Cpu) {
+    adapt(c, e_unload_table)
 }
 
-macro_rules! adapter {
-    ($name:ident, $f:ident, $done:ident, ($($i:expr),*)) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            $done(c, ra, r);
-        }
-    };
+fn e_unload_table(c: &mut Cpu, a: &Args) -> Done {
+    unload_table(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
-adapter!(a_unload_table, unload_table, done, (0, 1));
-adapter!(a_unload_all_tables, unload_all_tables, done, (0));
-adapter!(a_unload_game_tables, unload_game_tables, done, (0));
-adapter!(a_unload_fe_tables, unload_fe_tables, done, (0));
-adapter!(a_load_common_table, load_common_table, done, (0));
-adapter!(a_load_table, load_table, done, (0, 1));
-adapter!(a_load_fe_tables, load_fe_tables, done, (0));
-adapter!(a_load_game_tables, load_game_tables, done, (0));
-adapter!(a_set_language, set_language, done, (0, 1));
-adapter!(a_get_string_by_hash, get_string_by_hash, done_v, (0, 1));
-adapter!(a_get_string_by_index, get_string_by_index, done_v, (0, 1));
-adapter!(a_locale_dtor, locale_dtor, done_v, (0, 1));
-adapter!(a_set_display_mode, set_display_mode, done_v, (0, 1));
-adapter!(a_fe_state_dtor, fe_state_dtor, done_v, (0, 1));
-adapter!(a_fe_state_on_activate, fe_state_on_activate, done, (0, 1));
-adapter!(
-    a_audio_options_ctor,
-    audio_options_ctor,
-    done_v,
-    (0, 1, 2, 3)
-);
-adapter!(a_audio_options_init, audio_options_init, done, (0));
-adapter!(a_audio_options_shutdown, audio_options_shutdown, done, (0));
-adapter!(
-    a_audio_options_transition_in,
-    audio_options_transition_in,
-    done_v,
-    (0, 1)
-);
+fn a_unload_all_tables(c: &mut Cpu) {
+    adapt(c, e_unload_all_tables)
+}
+
+fn e_unload_all_tables(c: &mut Cpu, a: &Args) -> Done {
+    unload_all_tables(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_unload_game_tables(c: &mut Cpu) {
+    adapt(c, e_unload_game_tables)
+}
+
+fn e_unload_game_tables(c: &mut Cpu, a: &Args) -> Done {
+    unload_game_tables(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_unload_fe_tables(c: &mut Cpu) {
+    adapt(c, e_unload_fe_tables)
+}
+
+fn e_unload_fe_tables(c: &mut Cpu, a: &Args) -> Done {
+    unload_fe_tables(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_load_common_table(c: &mut Cpu) {
+    adapt(c, e_load_common_table)
+}
+
+fn e_load_common_table(c: &mut Cpu, a: &Args) -> Done {
+    load_common_table(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_load_table(c: &mut Cpu) {
+    adapt(c, e_load_table)
+}
+
+fn e_load_table(c: &mut Cpu, a: &Args) -> Done {
+    load_table(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_load_fe_tables(c: &mut Cpu) {
+    adapt(c, e_load_fe_tables)
+}
+
+fn e_load_fe_tables(c: &mut Cpu, a: &Args) -> Done {
+    load_fe_tables(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_load_game_tables(c: &mut Cpu) {
+    adapt(c, e_load_game_tables)
+}
+
+fn e_load_game_tables(c: &mut Cpu, a: &Args) -> Done {
+    load_game_tables(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_set_language(c: &mut Cpu) {
+    adapt(c, e_set_language)
+}
+
+fn e_set_language(c: &mut Cpu, a: &Args) -> Done {
+    set_language(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_get_string_by_hash(c: &mut Cpu) {
+    adapt(c, e_get_string_by_hash)
+}
+
+fn e_get_string_by_hash(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_string_by_hash(c, a.w(0), a.w(1))?))
+}
+
+fn a_get_string_by_index(c: &mut Cpu) {
+    adapt(c, e_get_string_by_index)
+}
+
+fn e_get_string_by_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_string_by_index(c, a.w(0), a.w(1))?))
+}
+
+fn a_locale_dtor(c: &mut Cpu) {
+    adapt(c, e_locale_dtor)
+}
+
+fn e_locale_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(locale_dtor(c, a.w(0), a.w(1))?))
+}
+
+fn a_set_display_mode(c: &mut Cpu) {
+    adapt(c, e_set_display_mode)
+}
+
+fn e_set_display_mode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_display_mode(c, a.w(0), a.w(1))?))
+}
+
+fn a_fe_state_dtor(c: &mut Cpu) {
+    adapt(c, e_fe_state_dtor)
+}
+
+fn e_fe_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fe_state_dtor(c, a.w(0), a.w(1))?))
+}
+
+fn a_fe_state_on_activate(c: &mut Cpu) {
+    adapt(c, e_fe_state_on_activate)
+}
+
+fn e_fe_state_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    fe_state_on_activate(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_audio_options_ctor(c: &mut Cpu) {
+    adapt(c, e_audio_options_ctor)
+}
+
+fn e_audio_options_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(audio_options_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
+}
+
+fn a_audio_options_init(c: &mut Cpu) {
+    adapt(c, e_audio_options_init)
+}
+
+fn e_audio_options_init(c: &mut Cpu, a: &Args) -> Done {
+    audio_options_init(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_audio_options_shutdown(c: &mut Cpu) {
+    adapt(c, e_audio_options_shutdown)
+}
+
+fn e_audio_options_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    audio_options_shutdown(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_audio_options_transition_in(c: &mut Cpu) {
+    adapt(c, e_audio_options_transition_in)
+}
+
+fn e_audio_options_transition_in(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(audio_options_transition_in(c, a.w(0), a.w(1))?))
+}
 
 fn a_init_flags(c: &mut Cpu) {
-    let r = init_flags(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_init_flags)
 }
 
-adapter!(
-    a_audio_options_on_gain_focus,
-    audio_options_on_gain_focus,
-    done,
-    (0, 1)
-);
-adapter!(a_fe_state_ctor_2, fe_state_ctor_2, done_v, (0));
-adapter!(a_fe_state_ctor_3, fe_state_ctor_3, done_v, (0, 1));
-adapter!(a_fe_state_ctor_4, fe_state_ctor_4, done_v, (0, 1));
+fn e_init_flags(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(init_flags(c, a.w(0))))
+}
+
+fn a_audio_options_on_gain_focus(c: &mut Cpu) {
+    adapt(c, e_audio_options_on_gain_focus)
+}
+
+fn e_audio_options_on_gain_focus(c: &mut Cpu, a: &Args) -> Done {
+    audio_options_on_gain_focus(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_fe_state_ctor_2(c: &mut Cpu) {
+    adapt(c, e_fe_state_ctor_2)
+}
+
+fn e_fe_state_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fe_state_ctor_2(c, a.w(0))?))
+}
+
+fn a_fe_state_ctor_3(c: &mut Cpu) {
+    adapt(c, e_fe_state_ctor_3)
+}
+
+fn e_fe_state_ctor_3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fe_state_ctor_3(c, a.w(0), a.w(1))?))
+}
+
+fn a_fe_state_ctor_4(c: &mut Cpu) {
+    adapt(c, e_fe_state_ctor_4)
+}
+
+fn e_fe_state_ctor_4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fe_state_ctor_4(c, a.w(0), a.w(1))?))
+}
 
 fn a_fe_locale_set_field1(c: &mut Cpu) {
-    fe_locale_set_field1(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_fe_locale_set_field1)
+}
+
+fn e_fe_locale_set_field1(c: &mut Cpu, a: &Args) -> Done {
+    fe_locale_set_field1(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_fe_locale_v04_cc58(c: &mut Cpu) {
+    adapt(c, e_fe_locale_v04_cc58)
+}
+
+fn e_fe_locale_v04_cc58(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, 0);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

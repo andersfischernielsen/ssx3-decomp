@@ -26,12 +26,11 @@
 //! delivery timing (native code charges no cycles; the 60 Hz fixtures never make an event due).
 //! Kernel services: none (`SyncDCache` is still called by address).
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -341,17 +340,13 @@ pub fn deferman_build_buckets(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- Adapter. ----------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_deferman_build_buckets(c: &mut Cpu) {
+    adapt(c, e_deferman_build_buckets)
 }
 
-fn a_deferman_build_buckets(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = deferman_build_buckets(c, arg64(c, 0));
-    done_void(c, ra, r);
+fn e_deferman_build_buckets(c: &mut Cpu, a: &Args) -> Done {
+    deferman_build_buckets(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

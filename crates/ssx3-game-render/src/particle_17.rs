@@ -27,7 +27,7 @@
 //! (no cache to flush on the native machine), and event back-edge delivery timing in loops
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 
-use crate::abi::{arg, arg64, farg, ret};
+use crate::abi::{arg64, ret};
 use crate::call::Unwound as CallUnwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::particle_4::ps2_graphics_man_update_view_matrices;
@@ -36,7 +36,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, CallUnwound>;
 type V4 = [VuF32; 4];
@@ -218,32 +218,13 @@ pub fn ps2_graphics_man_emit_model_header_rows(
     cursor
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ps2_graphics_man_emit_model_header(c: &mut Cpu) {
-    ps2_graphics_man_emit_model_header(
-        c,
-        arg(c, 1),
-        arg(c, 2),
-        arg64(c, 4),
-        arg(c, 5),
-        arg64(c, 6),
-        arg(c, 7),
-    );
-    ret(c);
+    adapt(c, e_ps2_graphics_man_emit_model_header)
 }
 
-fn done_ret(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn e_ps2_graphics_man_emit_model_header(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_emit_model_header(c, a.w(1), a.w(2), a.d(4), a.w(5), a.d(6), a.w(7));
+    Ok(Out::VOID)
 }
 
 /// Read 16 bytes as four VU lanes (`lqc2` / `lq`: low four address bits ignored).
@@ -964,51 +945,69 @@ fn wr64_unaligned(c: &mut Cpu, a: u32, v: u64) {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_bezier_patch_cache_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bezier_patch_cache_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_bezier_patch_cache_reset)
+}
+
+fn e_bezier_patch_cache_reset(c: &mut Cpu, a: &Args) -> Done {
+    bezier_patch_cache_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_transform_to_clip(c: &mut Cpu) {
-    let v = ps2_graphics_man_transform_to_clip(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_ps2_graphics_man_transform_to_clip)
+}
+
+fn e_ps2_graphics_man_transform_to_clip(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_transform_to_clip(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_ps2_graphics_man_upload_to_draw_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_upload_to_draw_buffer(
+    adapt(c, e_ps2_graphics_man_upload_to_draw_buffer)
+}
+
+fn e_ps2_graphics_man_upload_to_draw_buffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_upload_to_draw_buffer(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_ret(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+    )?))
 }
 
 fn a_cps2_grid_mesh_delete_list(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cps2_grid_mesh_delete_list(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cps2_grid_mesh_delete_list)
+}
+
+fn e_cps2_grid_mesh_delete_list(c: &mut Cpu, a: &Args) -> Done {
+    cps2_grid_mesh_delete_list(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_draw_shadow_mesh_pass(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_draw_shadow_mesh_pass(
+    adapt(c, e_ps2_graphics_man_draw_shadow_mesh_pass)
+}
+
+fn e_ps2_graphics_man_draw_shadow_mesh_pass(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_draw_shadow_mesh_pass(
         c,
-        arg64(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        farg(c, 0),
-        farg(c, 1),
-    );
-    done_void(c, ra, r);
+        a.d(0),
+        a.w(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.f(0),
+        a.f(1),
+    )?;
+    Ok(Out::VOID)
 }
 
 fn a_renderer_return_self(c: &mut Cpu) {
@@ -1018,32 +1017,50 @@ fn a_renderer_return_self(c: &mut Cpu) {
 }
 
 fn a_renderer_set_light_entry(c: &mut Cpu) {
-    renderer_set_light_entry(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_renderer_set_light_entry)
+}
+
+fn e_renderer_set_light_entry(c: &mut Cpu, a: &Args) -> Done {
+    renderer_set_light_entry(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_renderer_has_light_state_changed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = renderer_has_light_state_changed(c, arg64(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_renderer_has_light_state_changed)
+}
+
+fn e_renderer_has_light_state_changed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(renderer_has_light_state_changed(c, a.d(0))?))
 }
 
 fn a_ps2_graphics_man_project_point_to_screen_int(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_project_point_to_screen_int(c, arg64(c, 0), arg(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_ps2_graphics_man_project_point_to_screen_int)
+}
+
+fn e_ps2_graphics_man_project_point_to_screen_int(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_project_point_to_screen_int(
+        c,
+        a.d(0),
+        a.w(1),
+    )?))
 }
 
 fn a_renderer_set_display_regs_default(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = renderer_set_display_regs_default(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_renderer_set_display_regs_default)
+}
+
+fn e_renderer_set_display_regs_default(c: &mut Cpu, a: &Args) -> Done {
+    renderer_set_display_regs_default(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_tube_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_tube_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rail_tube_render)
+}
+
+fn e_rail_tube_render(c: &mut Cpu, a: &Args) -> Done {
+    rail_tube_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

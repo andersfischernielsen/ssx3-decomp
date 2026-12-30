@@ -27,7 +27,6 @@
 //! from Rust text values (`"%s/%s"`, the plain copy) and lent to the card request at the old
 //! frame's `sp+0x10`, with room for the whole text.
 
-use crate::abi::{arg, arg64};
 use crate::buddyapi::guest_text;
 use crate::call::{Unwound, gvcall};
 use crate::events::{deliver_event_here, event_due};
@@ -35,7 +34,7 @@ use crate::tags::write_text;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -879,221 +878,314 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_c_setup_man_pop_packet(c: &mut Cpu) {
+    adapt(c, e_c_setup_man_pop_packet)
 }
 
-fn a_c_setup_man_pop_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_pop_packet(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+fn e_c_setup_man_pop_packet(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_pop_packet(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_setup_man_flush_send_queue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_flush_send_queue(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_setup_man_flush_send_queue)
+}
+
+fn e_c_setup_man_flush_send_queue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_flush_send_queue(c, a.d(0))?))
 }
 
 fn a_csetup_man_send_hello(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetup_man_send_hello(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_csetup_man_send_hello)
+}
+
+fn e_csetup_man_send_hello(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetup_man_send_hello(c, a.d(0))?))
 }
 
 fn a_c_setup_man_set_local_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_set_local_character(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_setup_man_set_local_character)
+}
+
+fn e_c_setup_man_set_local_character(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_set_local_character(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_csetup_man_set_remote_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetup_man_set_remote_character(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_csetup_man_set_remote_character)
+}
+
+fn e_csetup_man_set_remote_character(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetup_man_set_remote_character(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_csetup_man_cancel_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetup_man_cancel_character(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_csetup_man_cancel_character)
+}
+
+fn e_csetup_man_cancel_character(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetup_man_cancel_character(c, a.d(0))?))
 }
 
 fn a_setup_man_host_recv_cancel(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = setup_man_host_recv_cancel(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_setup_man_host_recv_cancel)
+}
+
+fn e_setup_man_host_recv_cancel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(setup_man_host_recv_cancel(c, a.w(0))?))
 }
 
 fn a_c_setup_man_send_brag_msg10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_send_brag_msg10(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_setup_man_send_brag_msg10)
+}
+
+fn e_c_setup_man_send_brag_msg10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_send_brag_msg10(c, a.d(0))?))
 }
 
 fn a_c_setup_man_send_brag_msg12(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_send_brag_msg12(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_setup_man_send_brag_msg12)
+}
+
+fn e_c_setup_man_send_brag_msg12(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_send_brag_msg12(c, a.d(0))?))
 }
 
 fn a_c_shared_login_man_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_destroy(c);
-    done_void(c, ra, r);
+    adapt(c, e_c_shared_login_man_destroy)
+}
+
+fn e_c_shared_login_man_destroy(c: &mut Cpu, _: &Args) -> Done {
+    c_shared_login_man_destroy(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_shared_login_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shared_login_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_shared_login_man_dtor)
+}
+
+fn e_shared_login_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    shared_login_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_shared_login_man_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_init(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_init)
+}
+
+fn e_c_shared_login_man_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_init(c, a.w(0))?))
 }
 
 fn a_shared_login_man_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shared_login_man_shutdown(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_shared_login_man_shutdown)
+}
+
+fn e_shared_login_man_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shared_login_man_shutdown(c, a.d(0))?))
 }
 
 fn a_cshared_login_man_request_card_info_if_idle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cshared_login_man_request_card_info_if_idle(c);
-    done_u64(c, ra, r);
+    adapt(c, e_cshared_login_man_request_card_info_if_idle)
+}
+
+fn e_cshared_login_man_request_card_info_if_idle(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(cshared_login_man_request_card_info_if_idle(c)?))
 }
 
 fn a_c_shared_login_man_card_slot20(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_card_slot20(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_card_slot20)
+}
+
+fn e_c_shared_login_man_card_slot20(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_card_slot20(c)?))
 }
 
 fn a_c_shared_login_man_is_card_unformatted(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_is_card_unformatted(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_is_card_unformatted)
+}
+
+fn e_c_shared_login_man_is_card_unformatted(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_is_card_unformatted(c)?))
 }
 
 fn a_c_shared_login_man_card_slot47(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_card_slot47(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_card_slot47)
+}
+
+fn e_c_shared_login_man_card_slot47(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_card_slot47(c)?))
 }
 
 fn a_c_shared_login_man_card_slot63(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_card_slot63(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_card_slot63)
+}
+
+fn e_c_shared_login_man_card_slot63(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_card_slot63(c)?))
 }
 
 fn a_c_shared_login_man_is_card_missing(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_is_card_missing(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_is_card_missing)
+}
+
+fn e_c_shared_login_man_is_card_missing(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_is_card_missing(c)?))
 }
 
 fn a_cshared_login_man_do_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cshared_login_man_do_load(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_cshared_login_man_do_load)
+}
+
+fn e_cshared_login_man_do_load(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cshared_login_man_do_load(c, a.w(0))?))
 }
 
 fn a_shared_login_man_do_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shared_login_man_do_update(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_shared_login_man_do_update)
+}
+
+fn e_shared_login_man_do_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shared_login_man_do_update(c, a.w(0))?))
 }
 
 fn a_shared_login_man_do_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shared_login_man_do_create(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_shared_login_man_do_create)
+}
+
+fn e_shared_login_man_do_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shared_login_man_do_create(c, a.w(0))?))
 }
 
 fn a_shared_login_do_delete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shared_login_do_delete(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_shared_login_do_delete)
+}
+
+fn e_shared_login_do_delete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shared_login_do_delete(c, a.d(0))?))
 }
 
 fn a_c_shared_login_man_do_finish(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_shared_login_man_do_finish(c, arg(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_c_shared_login_man_do_finish)
+}
+
+fn e_c_shared_login_man_do_finish(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_do_finish(c, a.w(0))))
 }
 
 fn a_c_shared_login_man_set_account_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_set_account_name(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_set_account_name)
+}
+
+fn e_c_shared_login_man_set_account_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_set_account_name(c, a.d(0))?))
 }
 
 fn a_c_shared_login_man_set_account_password(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_set_account_password(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_set_account_password)
+}
+
+fn e_c_shared_login_man_set_account_password(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_set_account_password(
+        c,
+        a.d(0),
+    )?))
 }
 
 fn a_c_shared_login_man_mc_list_dir(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_list_dir(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_list_dir)
+}
+
+fn e_c_shared_login_man_mc_list_dir(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_mc_list_dir(c, a.d(0), a.d(1))?))
 }
 
 fn a_shared_login_man_mc_cb_state09(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shared_login_man_mc_cb_state09(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_shared_login_man_mc_cb_state09)
+}
+
+fn e_shared_login_man_mc_cb_state09(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shared_login_man_mc_cb_state09(c, a.d(0))?))
 }
 
 fn a_shared_login_man_mc_cb_state0a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shared_login_man_mc_cb_state0a(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_shared_login_man_mc_cb_state0a)
+}
+
+fn e_shared_login_man_mc_cb_state0a(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shared_login_man_mc_cb_state0a(c, a.d(0))?))
 }
 
 fn a_shared_login_man_mc_cb_state03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shared_login_man_mc_cb_state03(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_shared_login_man_mc_cb_state03)
+}
+
+fn e_shared_login_man_mc_cb_state03(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shared_login_man_mc_cb_state03(c, a.d(0))?))
 }
 
 fn a_c_shared_login_man_mc_close(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_close(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_close)
+}
+
+fn e_c_shared_login_man_mc_close(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_mc_close(c)?))
 }
 
 fn a_c_shared_login_man_mc_get_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_get_info(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_get_info)
+}
+
+fn e_c_shared_login_man_mc_get_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_mc_get_info(c, a.d(0))?))
 }
 
 fn a_c_shared_login_man_mc_open(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_open(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_open)
+}
+
+fn e_c_shared_login_man_mc_open(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_mc_open(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_c_shared_login_man_mc_mkdir(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_mkdir(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_mkdir)
+}
+
+fn e_c_shared_login_man_mc_mkdir(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_mc_mkdir(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_c_shared_login_man_mc_delete_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_delete_file(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_delete_file)
+}
+
+fn e_c_shared_login_man_mc_delete_file(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_mc_delete_file(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

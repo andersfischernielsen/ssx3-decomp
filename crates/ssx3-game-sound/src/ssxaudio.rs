@@ -16,7 +16,7 @@
 //! the fixed 0..17 bank loop, VU0/FPR residue and the stale argument registers the old bodies left
 //! for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{arg, arg64, farg, ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
@@ -27,7 +27,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, Rider, read_rider};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::view_camera;
@@ -104,14 +104,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_v0(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_v0_64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -178,9 +170,12 @@ pub fn ssx_audio_system_create(c: &mut Cpu, speakers: u32) -> R<()> {
 }
 
 fn a_ssx_audio_system_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_create(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_create)
+}
+
+fn e_ssx_audio_system_create(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_create(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `SSXAudioSystem_Destroy` (0x284c28): if the singleton exists, call the virtual method at
@@ -201,9 +196,12 @@ pub fn ssx_audio_system_destroy(c: &mut Cpu) -> R<()> {
 }
 
 fn a_ssx_audio_system_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_destroy(c);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_destroy)
+}
+
+fn e_ssx_audio_system_destroy(c: &mut Cpu, _: &Args) -> Done {
+    ssx_audio_system_destroy(c)?;
+    Ok(Out::VOID)
 }
 
 /// `SSXAudioSystem_SetOutputMode(SSXAudioSystem* sys, int mode)` (0x2854a8): call the sound
@@ -455,9 +453,12 @@ pub fn audio_stop_all_sounds(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_audio_stop_all_sounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_stop_all_sounds(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_audio_stop_all_sounds)
+}
+
+fn e_audio_stop_all_sounds(c: &mut Cpu, a: &Args) -> Done {
+    audio_stop_all_sounds(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `void SSXAudioSystem_UnloadWorldBanks(self)` (0x286c00): unload the crowd, finish the current
@@ -483,9 +484,12 @@ pub fn ssx_audio_system_unload_world_banks(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_ssx_audio_system_unload_world_banks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_unload_world_banks(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_unload_world_banks)
+}
+
+fn e_ssx_audio_system_unload_world_banks(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_unload_world_banks(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `SSXAudioSystem::LoadMemoryBank(self, id, data)` (0x286ca8): for a non-null bank image load
@@ -548,9 +552,12 @@ pub fn ssx_audio_system_enter_game_init(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_ssx_audio_system_enter_game_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_enter_game_init(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_enter_game_init)
+}
+
+fn e_ssx_audio_system_enter_game_init(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_enter_game_init(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `void SSXAudioSystem_OnResetRace(self)` (0x287108): reset the race sounds, and when the race
@@ -580,9 +587,12 @@ pub fn ssx_audio_system_on_reset_race(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_ssx_audio_system_on_reset_race(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_on_reset_race(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_on_reset_race)
+}
+
+fn e_ssx_audio_system_on_reset_race(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_reset_race(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Volumes and gains. -----------------------------------------------------------------------
@@ -599,9 +609,11 @@ pub fn ssx_audio_system_level_to_volume(c: &mut Cpu, level: u32) -> FpuF32 {
 }
 
 fn a_ssx_audio_system_level_to_volume(c: &mut Cpu) {
-    let v = ssx_audio_system_level_to_volume(c, arg(c, 1));
-    c.f[0] = v.0;
-    ret(c);
+    adapt(c, e_ssx_audio_system_level_to_volume)
+}
+
+fn e_ssx_audio_system_level_to_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(ssx_audio_system_level_to_volume(c, a.w(1))))
 }
 
 /// `void SSXAudioSystem_SetMusicVolume(SSXAudioSystem* self, int level)` (0x287410): apply the
@@ -620,9 +632,12 @@ pub fn ssx_audio_system_set_music_volume(c: &mut Cpu, this: u32, level: u32) -> 
 }
 
 fn a_ssx_audio_system_set_music_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_music_volume(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_set_music_volume)
+}
+
+fn e_ssx_audio_system_set_music_volume(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_music_volume(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// `void SSXAudioSystem_SetSfxVolume(SSXAudioSystem* self, int level)` (0x287488): apply the
@@ -641,9 +656,12 @@ pub fn ssx_audio_system_set_sfx_volume(c: &mut Cpu, this: u32, level: u32) -> R<
 }
 
 fn a_ssx_audio_system_set_sfx_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_sfx_volume(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_set_sfx_volume)
+}
+
+fn e_ssx_audio_system_set_sfx_volume(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_sfx_volume(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// `void SSXAudioSystem_SetSpeechVolume(SSXAudioSystem* self, int level)` (0x287520): apply the
@@ -655,9 +673,12 @@ pub fn audio_set_speech_volume(c: &mut Cpu, this: u32, level: u32) -> R<()> {
 }
 
 fn a_audio_set_speech_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_set_speech_volume(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_audio_set_speech_volume)
+}
+
+fn e_audio_set_speech_volume(c: &mut Cpu, a: &Args) -> Done {
+    audio_set_speech_volume(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// `void SSXAudioSystem_SetSfxSubChannelsEnabled(AudioSystem* self, int on)` (0x2875d0):
@@ -678,9 +699,12 @@ pub fn ssx_audio_system_set_sfx_sub_channels_enabled(c: &mut Cpu, this: u32, on:
 }
 
 fn a_ssx_audio_system_set_sfx_sub_channels_enabled(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_sfx_sub_channels_enabled(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_set_sfx_sub_channels_enabled)
+}
+
+fn e_ssx_audio_system_set_sfx_sub_channels_enabled(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_sfx_sub_channels_enabled(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The shared body of the three volume-level getters: read channel `channel`'s volume, multiply
@@ -692,21 +716,27 @@ fn volume_level(c: &mut Cpu, this: u32, channel: u32) -> R<u32> {
 }
 
 fn a_get_music_volume_level(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = volume_level(c, arg(c, 0), 1);
-    done_v0(c, ra, r);
+    adapt(c, e_get_music_volume_level)
+}
+
+fn e_get_music_volume_level(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(volume_level(c, a.w(0), 1)?))
 }
 
 fn a_get_sfx_volume_level(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = volume_level(c, arg(c, 0), 5);
-    done_v0(c, ra, r);
+    adapt(c, e_get_sfx_volume_level)
+}
+
+fn e_get_sfx_volume_level(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(volume_level(c, a.w(0), 5)?))
 }
 
 fn a_get_speech_volume_level(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = volume_level(c, arg(c, 0), 4);
-    done_v0(c, ra, r);
+    adapt(c, e_get_speech_volume_level)
+}
+
+fn e_get_speech_volume_level(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(volume_level(c, a.w(0), 4)?))
 }
 
 /// `float SSXAudioSystem_GetChannelGain(self, channel, sub)` (0x287930): channel 4 with a
@@ -734,9 +764,16 @@ pub fn ssx_audio_system_get_channel_gain(c: &mut Cpu, this: u32, channel: u64, s
 }
 
 fn a_ssx_audio_system_get_channel_gain(c: &mut Cpu) {
-    let v = ssx_audio_system_get_channel_gain(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    c.f[0] = v.0;
-    ret(c);
+    adapt(c, e_ssx_audio_system_get_channel_gain)
+}
+
+fn e_ssx_audio_system_get_channel_gain(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(ssx_audio_system_get_channel_gain(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )))
 }
 
 // --- SetFadeGain. -----------------------------------------------------------------------------
@@ -872,9 +909,16 @@ pub fn ssx_audio_system_get_preset_gain(c: &mut Cpu, this: u32, index: u32, pct:
 }
 
 fn a_ssx_audio_system_get_preset_gain(c: &mut Cpu) {
-    let v = ssx_audio_system_get_preset_gain(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    c.f[0] = v.0;
-    ret(c);
+    adapt(c, e_ssx_audio_system_get_preset_gain)
+}
+
+fn e_ssx_audio_system_get_preset_gain(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(ssx_audio_system_get_preset_gain(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

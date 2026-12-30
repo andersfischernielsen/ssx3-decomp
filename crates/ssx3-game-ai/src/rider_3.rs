@@ -22,12 +22,12 @@
 //! words of the impact record (`+0x34..+0x3f`) the old body never wrote (stack garbage) are
 //! zeroed. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{RAILSLIDE_MOTION, read_railslide_motion};
 use ssx3_game_base::race::{read_rider, read_sphere_tree, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -453,9 +453,16 @@ fn find_wall_contact(c: &mut Cpu, r: u32, hull: u32, out: u32, buf: u32) -> R<Fp
 }
 
 fn a_rider_find_wall_contact(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_find_wall_contact(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_f(c, ra, r);
+    adapt(c, e_rider_find_wall_contact)
+}
+
+fn e_rider_find_wall_contact(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rider_find_wall_contact(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 // --- Rider_HandleWallCollision. ----------------------------------------------------------------
@@ -597,9 +604,12 @@ fn wall_response(c: &mut Cpu, r: u32, ground: u32, buf: u32, depth: FpuF32) -> R
 }
 
 fn a_rider_handle_wall_collision(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_handle_wall_collision(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_handle_wall_collision)
+}
+
+fn e_rider_handle_wall_collision(c: &mut Cpu, a: &Args) -> Done {
+    rider_handle_wall_collision(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

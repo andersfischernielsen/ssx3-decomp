@@ -24,7 +24,7 @@
 //! stale argument registers for callees that ignore them, and the old `v0` leftovers of the void
 //! `BuddyMan_ChangeRosterEntry`. Kernel services: none in either old body.
 
-use crate::abi::{arg64, set_ret};
+use crate::abi::arg64;
 use crate::buddyapi::{
     ENTRY_FLAGS, ENTRY_GROUP, ENTRY_PRODUCT_NAME, ROSTER_ENTRY_SIZE, guest_text,
 };
@@ -40,7 +40,7 @@ use crate::tagsunk_17::{event_list, post_event};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -776,21 +776,6 @@ pub fn buddy_man_find_roster_entry_no_case(c: &mut Cpu, self_: u64, name: u64) -
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -800,15 +785,29 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_buddy_man_on_message_received(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_message_received(c, arg64(c, 0), arg64(c, 1) as u32);
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_message_received)
+}
+
+fn e_buddy_man_on_message_received(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_message_received(
+        c,
+        a.d(0),
+        a.d(1) as u32,
+    )?))
 }
 
 fn a_buddy_man_add_message(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_add_message(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_add_message)
+}
+
+fn e_buddy_man_add_message(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_add_message(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_buddy_man_add_roster_entry(c: &mut Cpu) {
@@ -821,28 +820,47 @@ fn a_buddy_man_add_roster_entry(c: &mut Cpu) {
 }
 
 fn a_buddy_man_send_message(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_send_message(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_send_message)
+}
+
+fn e_buddy_man_send_message(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_send_message(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_buddy_man_set_presence(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let names = [arg64(c, 3), arg64(c, 4), arg64(c, 5)];
-    let r = buddy_man_set_presence(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), names);
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_set_presence)
+}
+
+fn e_buddy_man_set_presence(c: &mut Cpu, a: &Args) -> Done {
+    let names = [a.d(3), a.d(4), a.d(5)];
+    Ok(Out::raw(buddy_man_set_presence(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        names,
+    )?))
 }
 
 fn a_buddy_man_change_roster_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_change_roster_entry(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_man_change_roster_entry)
+}
+
+fn e_buddy_man_change_roster_entry(c: &mut Cpu, a: &Args) -> Done {
+    buddy_man_change_roster_entry(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_man_find_roster_entry_no_case(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_find_roster_entry_no_case(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_man_find_roster_entry_no_case)
+}
+
+fn e_buddy_man_find_roster_entry_no_case(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_man_find_roster_entry_no_case(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

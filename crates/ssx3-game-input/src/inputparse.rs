@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{FwdDiffCache, read_fwd_diff_cache};
 use ssx3_game_base::scratch::lend;
 
@@ -842,15 +843,6 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-/// As [`done`] for a function with a float result (`f0`).
-fn done_f(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 /// As [`done`] for a function with no result.
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
@@ -860,120 +852,181 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_lookup_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lookup_modifier(c, arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_lookup_modifier)
+}
+
+fn e_lookup_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lookup_modifier(c, a.w(1))?))
 }
 
 fn a_find_identifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = find_identifier(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_find_identifier)
+}
+
+fn e_find_identifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(find_identifier(c, a.w(0), a.w(1))?))
 }
 
 fn a_builtin_operand(c: &mut Cpu) {
-    set_ret(c, builtin_operand(arg(c, 1)));
-    ret(c);
+    adapt(c, e_builtin_operand)
+}
+
+fn e_builtin_operand(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, builtin_operand(a.w(1)));
+    Ok(Out::VOID)
 }
 
 fn a_pad_channel_operand(c: &mut Cpu) {
-    set_ret(c, pad_channel_operand(arg(c, 1), arg(c, 2)));
-    ret(c);
+    adapt(c, e_pad_channel_operand)
+}
+
+fn e_pad_channel_operand(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, pad_channel_operand(a.w(1), a.w(2)));
+    Ok(Out::VOID)
 }
 
 fn a_compile_identifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = compile_identifier(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_compile_identifier)
+}
+
+fn e_compile_identifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(compile_identifier(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_vm_init(c: &mut Cpu) {
-    let v = vm_init(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_vm_init)
+}
+
+fn e_vm_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vm_init(c, a.w(0))))
 }
 
 fn a_vm_read_operand(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vm_read_operand(c, arg(c, 0), arg(c, 1));
-    done_f(c, ra, r);
+    adapt(c, e_vm_read_operand)
+}
+
+fn e_vm_read_operand(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(vm_read_operand(c, a.w(0), a.w(1))?))
 }
 
 fn a_vm_get_reg_ptr(c: &mut Cpu) {
-    set_ret(c, vm_get_reg_ptr(arg(c, 0), arg(c, 1)));
-    ret(c);
+    adapt(c, e_vm_get_reg_ptr)
+}
+
+fn e_vm_get_reg_ptr(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, vm_get_reg_ptr(a.w(0), a.w(1)));
+    Ok(Out::VOID)
 }
 
 fn a_vm_read_builtin(c: &mut Cpu) {
-    let v = vm_read_builtin(c, arg(c, 0), arg(c, 1));
-    c.f[0] = v.0;
-    ret(c);
+    adapt(c, e_vm_read_builtin)
+}
+
+fn e_vm_read_builtin(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(vm_read_builtin(c, a.w(0), a.w(1))))
 }
 
 fn a_vm_execute(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vm_execute(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_f(c, ra, r);
+    adapt(c, e_vm_execute)
+}
+
+fn e_vm_execute(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(vm_execute(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_preproc_write_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = preproc_write_string(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_preproc_write_string)
+}
+
+fn e_preproc_write_string(c: &mut Cpu, a: &Args) -> Done {
+    preproc_write_string(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_preproc_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = preproc_write(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_preproc_write)
+}
+
+fn e_preproc_write(c: &mut Cpu, a: &Args) -> Done {
+    preproc_write(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_preproc_emit_line_marker(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = preproc_emit_line_marker(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_preproc_emit_line_marker)
+}
+
+fn e_preproc_emit_line_marker(c: &mut Cpu, a: &Args) -> Done {
+    preproc_emit_line_marker(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_preproc_next_char(c: &mut Cpu) {
-    let v = preproc_next_char(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_preproc_next_char)
+}
+
+fn e_preproc_next_char(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(preproc_next_char(c, a.w(0), a.w(1))))
 }
 
 fn a_preproc_skip_line_comment(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = preproc_skip_line_comment(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_preproc_skip_line_comment)
+}
+
+fn e_preproc_skip_line_comment(c: &mut Cpu, a: &Args) -> Done {
+    preproc_skip_line_comment(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_preproc_skip_line(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = preproc_skip_line(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_preproc_skip_line)
+}
+
+fn e_preproc_skip_line(c: &mut Cpu, a: &Args) -> Done {
+    preproc_skip_line(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_pad_queue_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pad_queue_init(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_pad_queue_init)
+}
+
+fn e_pad_queue_init(c: &mut Cpu, a: &Args) -> Done {
+    pad_queue_init(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_pad_queue_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pad_queue_shutdown(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_pad_queue_shutdown)
+}
+
+fn e_pad_queue_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    pad_queue_shutdown(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_pad_queue_flush(c: &mut Cpu) {
-    let v = pad_queue_flush(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_pad_queue_flush)
+}
+
+fn e_pad_queue_flush(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(pad_queue_flush(c, a.w(0))))
 }
 
 fn a_pad_device_stop_actuators(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pad_device_stop_actuators(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_pad_device_stop_actuators)
+}
+
+fn e_pad_device_stop_actuators(c: &mut Cpu, a: &Args) -> Done {
+    pad_device_stop_actuators(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- List n6-input-inputparse-2: the pads, the lexer, the expression levels. ------------------------
@@ -2977,21 +3030,28 @@ fn emit_conditional(
 // --- Adapters (second list). -----------------------------------------------------------------------
 
 fn a_ps2_pad_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_pad_create(c, arg(c, 0), arg(c, 1) as i32);
-    done(c, ra, r);
+    adapt(c, e_ps2_pad_create)
+}
+
+fn e_ps2_pad_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_pad_create(c, a.w(0), a.w(1) as i32)?))
 }
 
 fn a_ps2_pad_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_pad_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_ps2_pad_ctor)
+}
+
+fn e_ps2_pad_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_pad_ctor(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_ps2_pad_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_pad_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_pad_dtor)
+}
+
+fn e_ps2_pad_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ps2_pad_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2pad_set_actuator(c: &mut Cpu) {
@@ -3001,51 +3061,75 @@ fn a_ps2pad_set_actuator(c: &mut Cpu) {
 }
 
 fn a_pad_device_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pad_device_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_pad_device_dtor)
+}
+
+fn e_pad_device_dtor(c: &mut Cpu, a: &Args) -> Done {
+    pad_device_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_fwd_diff_cache_ctor(c: &mut Cpu) {
-    let v = ai_fwd_diff_cache_ctor(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ai_fwd_diff_cache_ctor)
+}
+
+fn e_ai_fwd_diff_cache_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ai_fwd_diff_cache_ctor(c, a.w(0))))
 }
 
 fn a_ai_fwd_diff_cache_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_fwd_diff_cache_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ai_fwd_diff_cache_dtor)
+}
+
+fn e_ai_fwd_diff_cache_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ai_fwd_diff_cache_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_pad_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_pad_update(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_ps2_pad_update)
+}
+
+fn e_ps2_pad_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_pad_update(c, a.w(0), a.w(1))?))
 }
 
 fn a_input_vm_read_pad_channel(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_vm_read_pad_channel(c, arg(c, 0), arg(c, 1) as i32, arg(c, 2));
-    done_f(c, ra, r);
+    adapt(c, e_input_vm_read_pad_channel)
+}
+
+fn e_input_vm_read_pad_channel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(input_vm_read_pad_channel(
+        c,
+        a.w(0),
+        a.w(1) as i32,
+        a.w(2),
+    )?))
 }
 
 fn a_pad_queue_poll(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pad_queue_poll(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_pad_queue_poll)
+}
+
+fn e_pad_queue_poll(c: &mut Cpu, a: &Args) -> Done {
+    pad_queue_poll(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sce_pad_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_pad_read(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_sce_pad_read)
+}
+
+fn e_sce_pad_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_pad_read(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_sce_pad_get_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_pad_get_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_sce_pad_get_state)
+}
+
+fn e_sce_pad_get_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_pad_get_state(c, a.w(0), a.w(1))?))
 }
 
 fn a_lookup_builtin_name(c: &mut Cpu) {
@@ -3055,33 +3139,44 @@ fn a_lookup_builtin_name(c: &mut Cpu) {
 }
 
 fn a_next_token(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_next_token(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_next_token)
+}
+
+fn e_next_token(c: &mut Cpu, a: &Args) -> Done {
+    input_parser_next_token(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_parse_comparison(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_comparison(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_parse_comparison)
+}
+
+fn e_parse_comparison(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(input_parser_parse_comparison(c, a.w(0))?))
 }
 
 fn a_parse_additive(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_additive(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_parse_additive)
+}
+
+fn e_parse_additive(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(input_parser_parse_additive(c, a.w(0))?))
 }
 
 fn a_parse_multiplicative(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_multiplicative(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_parse_multiplicative)
+}
+
+fn e_parse_multiplicative(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(input_parser_parse_multiplicative(c, a.w(0))?))
 }
 
 fn a_parse_unary(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_unary(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_parse_unary)
+}
+
+fn e_parse_unary(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(input_parser_parse_unary(c, a.w(0))?))
 }
 
 fn a_emit_node(c: &mut Cpu) {
@@ -3100,9 +3195,12 @@ fn a_emit_node(c: &mut Cpu) {
 }
 
 fn a_parse_statement(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_statement(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_parse_statement)
+}
+
+fn e_parse_statement(c: &mut Cpu, a: &Args) -> Done {
+    input_parser_parse_statement(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- List n6-input-inputparse-3: the logical/conditional levels, the function parsers, the opcode
@@ -3903,33 +4001,43 @@ pub fn ps2_pad_get_num_actuators() -> u32 {
 // --- Adapters (third list). ------------------------------------------------------------------------
 
 fn a_parse_conditional(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_conditional(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_parse_conditional)
+}
+
+fn e_parse_conditional(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(input_parser_parse_conditional(c, a.w(0))?))
 }
 
 fn a_parse_logical_or(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_logical_or(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_parse_logical_or)
+}
+
+fn e_parse_logical_or(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(input_parser_parse_logical_or(c, a.w(0))?))
 }
 
 fn a_parse_logical_and(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_logical_and(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_parse_logical_and)
+}
+
+fn e_parse_logical_and(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(input_parser_parse_logical_and(c, a.w(0))?))
 }
 
 fn a_parse_function_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_function_2(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_parse_function_2)
+}
+
+fn e_parse_function_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(input_parser_parse_function_2(c, a.w(0), a.w(1))?))
 }
 
 fn a_parse_function_1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_function_1(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_parse_function_1)
+}
+
+fn e_parse_function_1(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(input_parser_parse_function_1(c, a.w(0), a.w(1))?))
 }
 
 fn a_emit_binary_op(c: &mut Cpu) {
@@ -3965,9 +4073,12 @@ fn a_emit_unary_op(c: &mut Cpu) {
 }
 
 fn a_parse_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_parser_parse_all(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_parse_all)
+}
+
+fn e_parse_all(c: &mut Cpu, a: &Args) -> Done {
+    input_parser_parse_all(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_process_text(c: &mut Cpu) {
@@ -3978,21 +4089,30 @@ fn a_process_text(c: &mut Cpu) {
 }
 
 fn a_process_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_preproc_process_file(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_process_file)
+}
+
+fn e_process_file(c: &mut Cpu, a: &Args) -> Done {
+    input_preproc_process_file(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_directive(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_preproc_directive(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_directive)
+}
+
+fn e_directive(c: &mut Cpu, a: &Args) -> Done {
+    input_preproc_directive(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_skip_block_comment(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_preproc_skip_block_comment(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_skip_block_comment)
+}
+
+fn e_skip_block_comment(c: &mut Cpu, a: &Args) -> Done {
+    input_preproc_skip_block_comment(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_empty_stub(c: &mut Cpu) {
@@ -4001,20 +4121,29 @@ fn a_empty_stub(c: &mut Cpu) {
 }
 
 fn a_run(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_preproc_run(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_run)
+}
+
+fn e_run(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(input_preproc_run(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_stop_all_actuators(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pad_queue_stop_all_actuators(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_stop_all_actuators)
+}
+
+fn e_stop_all_actuators(c: &mut Cpu, a: &Args) -> Done {
+    pad_queue_stop_all_actuators(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_num_actuators(c: &mut Cpu) {
+    adapt(c, e_get_num_actuators)
+}
+
+fn e_get_num_actuators(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, pad_device_get_num_actuators());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_set_actuator(c: &mut Cpu) {
@@ -4023,8 +4152,12 @@ fn a_set_actuator(c: &mut Cpu) {
 }
 
 fn a_ps2_pad_get_num_actuators(c: &mut Cpu) {
+    adapt(c, e_ps2_pad_get_num_actuators)
+}
+
+fn e_ps2_pad_get_num_actuators(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, ps2_pad_get_num_actuators());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

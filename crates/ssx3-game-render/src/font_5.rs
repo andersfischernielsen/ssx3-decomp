@@ -35,7 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lighting::with_player_lights;
 use ssx3_game_base::scratch::lend;
 
@@ -752,14 +752,6 @@ pub fn ps2_graphics_man_emit_lighting_packet(c: &mut Cpu, gm: u32) -> u64 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -768,14 +760,20 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_defer_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = defer_man_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_defer_man_ctor)
+}
+
+fn e_defer_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(defer_man_ctor(c, a.d(0))?))
 }
 
 fn a_ui_engine_store_word(c: &mut Cpu) {
-    ui_engine_store_word(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ui_engine_store_word)
+}
+
+fn e_ui_engine_store_word(c: &mut Cpu, a: &Args) -> Done {
+    ui_engine_store_word(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_font_draw_text_varargs_2(c: &mut Cpu) {
@@ -817,9 +815,12 @@ fn a_font_draw_text_centered_varargs_2(c: &mut Cpu) {
 }
 
 fn a_font_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = font_free(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_font_free)
+}
+
+fn e_font_free(c: &mut Cpu, a: &Args) -> Done {
+    font_free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_font_find_line_break_w(c: &mut Cpu) {
@@ -861,14 +862,21 @@ fn a_font_draw_text_right_w(c: &mut Cpu) {
 }
 
 fn a_fx_trail_set_flag_a4(c: &mut Cpu) {
-    fx_trail_set_flag_a4(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_fx_trail_set_flag_a4)
+}
+
+fn e_fx_trail_set_flag_a4(c: &mut Cpu, a: &Args) -> Done {
+    fx_trail_set_flag_a4(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_vfx_component_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_component_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_vfx_component_base_dtor)
+}
+
+fn e_vfx_component_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    vfx_component_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_graphics_man_set_default_display_mode_00393fa8(c: &mut Cpu) {
@@ -877,8 +885,12 @@ fn a_graphics_man_set_default_display_mode_00393fa8(c: &mut Cpu) {
 }
 
 fn a_graphics_man_is_progressive_00393fb0(c: &mut Cpu) {
+    adapt(c, e_graphics_man_is_progressive_00393fb0)
+}
+
+fn e_graphics_man_is_progressive_00393fb0(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, graphics_man_is_progressive_00393fb0());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_graphics_man_v16_00394008(c: &mut Cpu) {
@@ -887,13 +899,21 @@ fn a_graphics_man_v16_00394008(c: &mut Cpu) {
 }
 
 fn a_graphics_man_try_acquire_frame_00394010(c: &mut Cpu) {
+    adapt(c, e_graphics_man_try_acquire_frame_00394010)
+}
+
+fn e_graphics_man_try_acquire_frame_00394010(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, graphics_man_try_acquire_frame_00394010());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_graphics_man_is_idle_00394018(c: &mut Cpu) {
+    adapt(c, e_graphics_man_is_idle_00394018)
+}
+
+fn e_graphics_man_is_idle_00394018(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, graphics_man_is_idle_00394018());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_graphics_man_release_texture_ref_003942c0(c: &mut Cpu) {
@@ -912,8 +932,12 @@ fn a_graphics_man_v62_003942d0(c: &mut Cpu) {
 }
 
 fn a_graphics_man_get_color_mask_003942d8(c: &mut Cpu) {
-    set_ret(c, graphics_man_get_color_mask_003942d8(arg(c, 0)));
-    ret(c);
+    adapt(c, e_graphics_man_get_color_mask_003942d8)
+}
+
+fn e_graphics_man_get_color_mask_003942d8(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, graphics_man_get_color_mask_003942d8(a.w(0)));
+    Ok(Out::VOID)
 }
 
 fn a_graphics_man_v65_003942e0(c: &mut Cpu) {
@@ -1022,8 +1046,12 @@ fn a_graphics_man_v113_00394670(c: &mut Cpu) {
 }
 
 fn a_graphics_man_get_flip_count_00394678(c: &mut Cpu) {
+    adapt(c, e_graphics_man_get_flip_count_00394678)
+}
+
+fn e_graphics_man_get_flip_count_00394678(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, graphics_man_get_flip_count_00394678());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_graphics_man_update_lens_effects_00394680(c: &mut Cpu) {
@@ -1082,44 +1110,66 @@ fn a_ps2_bezier_man_get_lod_far_dist_00394bd8(c: &mut Cpu) {
 }
 
 fn a_ps2_bezier_man_v10_00394be0(c: &mut Cpu) {
-    ps2_bezier_man_v10_00394be0(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ps2_bezier_man_v10_00394be0)
+}
+
+fn e_ps2_bezier_man_v10_00394be0(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_v10_00394be0(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_v11_00394be8(c: &mut Cpu) {
-    ps2_bezier_man_v11_00394be8(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ps2_bezier_man_v11_00394be8)
+}
+
+fn e_ps2_bezier_man_v11_00394be8(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_v11_00394be8(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_v12_00394bf0(c: &mut Cpu) {
-    ps2_bezier_man_v12_00394bf0(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ps2_bezier_man_v12_00394bf0)
+}
+
+fn e_ps2_bezier_man_v12_00394bf0(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_v12_00394bf0(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_v13_00394bf8(c: &mut Cpu) {
-    ps2_bezier_man_v13_00394bf8(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ps2_bezier_man_v13_00394bf8)
+}
+
+fn e_ps2_bezier_man_v13_00394bf8(c: &mut Cpu, a: &Args) -> Done {
+    ps2_bezier_man_v13_00394bf8(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_bezier_man_v14_00394c00(c: &mut Cpu) {
-    let a0 = arg(c, 0);
-    let r = ps2_bezier_man_v14_00394c00(c, a0);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_ps2_bezier_man_v14_00394c00)
+}
+
+fn e_ps2_bezier_man_v14_00394c00(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(ps2_bezier_man_v14_00394c00(c, a0)))
 }
 
 fn a_ps2_bezier_man_v15_00394c08(c: &mut Cpu) {
-    let a0 = arg(c, 0);
-    let r = ps2_bezier_man_v15_00394c08(c, a0);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_ps2_bezier_man_v15_00394c08)
+}
+
+fn e_ps2_bezier_man_v15_00394c08(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(ps2_bezier_man_v15_00394c08(c, a0)))
 }
 
 fn a_ps2_bezier_man_v16_00394c10(c: &mut Cpu) {
-    let a0 = arg(c, 0);
-    let r = ps2_bezier_man_v16_00394c10(c, a0);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_ps2_bezier_man_v16_00394c10)
+}
+
+fn e_ps2_bezier_man_v16_00394c10(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(ps2_bezier_man_v16_00394c10(c, a0)))
 }
 
 fn a_vfx_tube_render_003968c8(c: &mut Cpu) {
@@ -1143,8 +1193,11 @@ fn a_detail_system_v05_00396958(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_emit_lighting_packet(c: &mut Cpu) {
-    c.g[V0][0] = ps2_graphics_man_emit_lighting_packet(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_ps2_graphics_man_emit_lighting_packet)
+}
+
+fn e_ps2_graphics_man_emit_lighting_packet(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_emit_lighting_packet(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

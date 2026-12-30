@@ -39,7 +39,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -476,11 +476,14 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_rider_base_dtor_power_up_trail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let flags = arg64(c, 1);
-    let r = rider_base_dtor_power_up_trail(c, this, flags);
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_dtor_power_up_trail)
+}
+
+fn e_rider_base_dtor_power_up_trail(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    rider_base_dtor_power_up_trail(c, this, flags)?;
+    Ok(Out::VOID)
 }
 
 fn a_transition_effect_ctor_random(c: &mut Cpu) {

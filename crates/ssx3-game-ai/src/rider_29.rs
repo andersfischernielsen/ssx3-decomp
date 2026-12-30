@@ -18,13 +18,14 @@
 //! (`sp+0x10..0x38`) no callee reads, VU0 register and accumulator leftovers, stale `a1..a3` for
 //! callees that read only `a0`. Kernel services: none.
 
-use crate::abi::{arg, farg, ret, set_fret};
+use crate::abi::set_fret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -218,11 +219,12 @@ pub fn rider_align_stance_to_rail(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_align_stance_to_rail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if rider_align_stance_to_rail(c, arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_align_stance_to_rail)
+}
+
+fn e_rider_align_stance_to_rail(c: &mut Cpu, a: &Args) -> Done {
+    rider_align_stance_to_rail(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_GetGateChargeAngle. -----------------------------------------------------------------
@@ -242,12 +244,11 @@ pub fn rider_get_gate_charge_angle(c: &mut Cpu, r: u32) -> R<FpuF32> {
 }
 
 fn a_rider_get_gate_charge_angle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = rider_get_gate_charge_angle(c, arg(c, 0)) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_get_gate_charge_angle)
+}
+
+fn e_rider_get_gate_charge_angle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rider_get_gate_charge_angle(c, a.w(0))?))
 }
 
 // --- Rumble. -----------------------------------------------------------------------------------
@@ -268,13 +269,21 @@ pub fn player_set_rumble_level(c: &mut Cpu, p: u32, level: FpuF32) {
 }
 
 fn a_player_reset_rumble(c: &mut Cpu) {
-    player_reset_rumble(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_player_reset_rumble)
+}
+
+fn e_player_reset_rumble(c: &mut Cpu, a: &Args) -> Done {
+    player_reset_rumble(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_player_set_rumble_level(c: &mut Cpu) {
-    player_set_rumble_level(c, arg(c, 0), farg(c, 0));
-    ret(c);
+    adapt(c, e_player_set_rumble_level)
+}
+
+fn e_player_set_rumble_level(c: &mut Cpu, a: &Args) -> Done {
+    player_set_rumble_level(c, a.w(0), a.f(0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

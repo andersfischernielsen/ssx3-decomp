@@ -12,10 +12,12 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_bytes};
 
@@ -1026,65 +1028,110 @@ macro_rules! flow_adapter {
     };
 }
 
-macro_rules! value_adapter {
-    ($adapter:ident, $core:ident $(, $name:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $name = abi::arg64(c, $index);)*
-            if let Ok(value) = $core(c $(, $name)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+pub fn select_profile_init_adapter(c: &mut Cpu) {
+    adapt(c, select_profile_init_adapter_entry)
 }
 
-flow_adapter!(select_profile_init_adapter, select_profile_init, this = 0);
-value_adapter!(
-    profile_load_on_widget_notify_adapter,
-    profile_load_on_widget_notify,
-    this = 0,
-    message = 2
-);
-flow_adapter!(
-    profile_load_v37_adapter,
-    profile_load_v37,
-    this = 0,
-    selected = 1
-);
-flow_adapter!(
-    profile_load_v38_adapter,
-    profile_load_v38,
-    this = 0,
-    selected = 1
-);
-flow_adapter!(profile_load_v26_adapter, profile_load_v26, this = 0);
-flow_adapter!(profile_load_v33_adapter, profile_load_v33, this = 0);
-value_adapter!(
-    rider_bio_ctor_adapter,
-    rider_bio_ctor,
-    this = 0,
-    engine = 1,
-    rider = 2
-);
-value_adapter!(
-    select_profile_ctor_2_adapter,
-    select_profile_ctor_2,
-    this = 0
-);
-flow_adapter!(
-    select_profile_dtor_adapter,
-    select_profile_dtor,
-    this = 0,
-    flags = 1
-);
-flow_adapter!(
-    profile_load_dtor_adapter,
-    profile_load_dtor,
-    this = 0,
-    flags = 1
-);
+fn select_profile_init_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    select_profile_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_on_widget_notify_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_on_widget_notify_adapter_entry)
+}
+
+fn profile_load_on_widget_notify_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let message = a.d(2);
+    Ok(Out::raw(profile_load_on_widget_notify(c, this, message)?))
+}
+
+pub fn profile_load_v37_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_v37_adapter_entry)
+}
+
+fn profile_load_v37_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selected = a.d(1);
+    profile_load_v37(c, this, selected)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_v38_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_v38_adapter_entry)
+}
+
+fn profile_load_v38_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selected = a.d(1);
+    profile_load_v38(c, this, selected)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_v26_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_v26_adapter_entry)
+}
+
+fn profile_load_v26_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    profile_load_v26(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_v33_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_v33_adapter_entry)
+}
+
+fn profile_load_v33_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    profile_load_v33(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn rider_bio_ctor_adapter(c: &mut Cpu) {
+    adapt(c, rider_bio_ctor_adapter_entry)
+}
+
+fn rider_bio_ctor_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let rider = a.d(2);
+    Ok(Out::raw(rider_bio_ctor(c, this, engine, rider)?))
+}
+
+pub fn select_profile_ctor_2_adapter(c: &mut Cpu) {
+    adapt(c, select_profile_ctor_2_adapter_entry)
+}
+
+fn select_profile_ctor_2_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(select_profile_ctor_2(c, this)?))
+}
+
+pub fn select_profile_dtor_adapter(c: &mut Cpu) {
+    adapt(c, select_profile_dtor_adapter_entry)
+}
+
+fn select_profile_dtor_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    select_profile_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_dtor_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_dtor_adapter_entry)
+}
+
+fn profile_load_dtor_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    profile_load_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
 flow_adapter!(
     select_profile_on_widget_action_adapter,
     select_profile_on_widget_action,
@@ -1094,75 +1141,139 @@ flow_adapter!(
 );
 
 pub fn profile_load_ctor_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let engine = abi::arg64(c, 1);
-    let mode = abi::arg64(c, 2);
-    let flags = abi::arg64(c, 3);
-    if let Ok(value) = profile_load_ctor(c, this, engine, mode, flags) {
-        c.g[V0][0] = value;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, profile_load_ctor_adapter_entry)
 }
 
-flow_adapter!(profile_load_init_adapter, profile_load_init, this = 0);
-flow_adapter!(profile_load_render_adapter, profile_load_render, this = 0);
-flow_adapter!(
-    profile_load_v39_adapter,
-    profile_load_v39,
-    this = 0,
-    first = 1,
-    second = 2
-);
+fn profile_load_ctor_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let mode = a.d(2);
+    let flags = a.d(3);
+    Ok(Out::raw(profile_load_ctor(c, this, engine, mode, flags)?))
+}
+
+pub fn profile_load_init_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_init_adapter_entry)
+}
+
+fn profile_load_init_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    profile_load_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_render_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_render_adapter_entry)
+}
+
+fn profile_load_render_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    profile_load_render(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_v39_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_v39_adapter_entry)
+}
+
+fn profile_load_v39_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let first = a.d(1);
+    let second = a.d(2);
+    profile_load_v39(c, this, first, second)?;
+    Ok(Out::VOID)
+}
+
 flow_adapter!(
     profile_load_refresh_slots_adapter,
     profile_load_refresh_slots,
     this = 0
 );
-flow_adapter!(
-    profile_load_shutdown_adapter,
-    profile_load_shutdown,
-    this = 0
-);
-flow_adapter!(
-    profile_load_refresh_profiles_adapter,
-    profile_load_refresh_profiles,
-    this = 0
-);
-flow_adapter!(
-    profile_load_on_widget_action_adapter,
-    profile_load_on_widget_action,
-    this = 0,
-    item = 1,
-    event = 2
-);
-flow_adapter!(
-    profile_load_begin_card_op_adapter,
-    profile_load_begin_card_op,
-    this = 0
-);
+pub fn profile_load_shutdown_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_shutdown_adapter_entry)
+}
+
+fn profile_load_shutdown_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    profile_load_shutdown(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_refresh_profiles_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_refresh_profiles_adapter_entry)
+}
+
+fn profile_load_refresh_profiles_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    profile_load_refresh_profiles(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_on_widget_action_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_on_widget_action_adapter_entry)
+}
+
+fn profile_load_on_widget_action_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    let event = a.d(2);
+    profile_load_on_widget_action(c, this, item, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_begin_card_op_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_begin_card_op_adapter_entry)
+}
+
+fn profile_load_begin_card_op_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    profile_load_begin_card_op(c, this)?;
+    Ok(Out::VOID)
+}
+
 flow_adapter!(
     profile_load_setup_titles_adapter,
     profile_load_setup_titles,
     this = 0
 );
-flow_adapter!(
-    profile_load_show_new_title_adapter,
-    profile_load_show_new_title,
-    this = 0
-);
-flow_adapter!(
-    profile_load_show_load_title_adapter,
-    profile_load_show_load_title,
-    this = 0
-);
-flow_adapter!(
-    profile_load_show_save_title_adapter,
-    profile_load_show_save_title,
-    this = 0
-);
-value_adapter!(profile_load_ctor_2_adapter, profile_load_ctor_2, this = 0);
+pub fn profile_load_show_new_title_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_show_new_title_adapter_entry)
+}
+
+fn profile_load_show_new_title_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    profile_load_show_new_title(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_show_load_title_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_show_load_title_adapter_entry)
+}
+
+fn profile_load_show_load_title_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    profile_load_show_load_title(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_show_save_title_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_show_save_title_adapter_entry)
+}
+
+fn profile_load_show_save_title_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    profile_load_show_save_title(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn profile_load_ctor_2_adapter(c: &mut Cpu) {
+    adapt(c, profile_load_ctor_2_adapter_entry)
+}
+
+fn profile_load_ctor_2_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(profile_load_ctor_2(c, this)?))
+}
 
 /// Qualification, including the inherited backend frontier, is batch-wide.
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

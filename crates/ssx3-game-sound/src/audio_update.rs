@@ -14,7 +14,7 @@
 //! reads the caller's frame), event delivery inside the rider search loops, and the scratch
 //! registers other than the result.
 
-use crate::abi::{arg, arg64, farg};
+use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::guest_call::call_words;
 use crate::ps2f::FpuF32;
@@ -24,7 +24,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::tick;
@@ -684,15 +684,19 @@ fn finish(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_update(c, arg64(c, 0), farg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_update)
+}
+
+fn e_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_update(c, a.d(0), a.f(0))?))
 }
 
 fn a_find_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_find_rider(c, arg64(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_find_rider)
+}
+
+fn e_find_rider(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_find_rider(c, a.d(1))?))
 }
 
 fn a_get_channel_gain_ptr(c: &mut Cpu) {
@@ -708,9 +712,16 @@ fn a_is_replay_playing(c: &mut Cpu) {
 }
 
 fn a_apply_mix_paint(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_apply_mix_paint(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    finish(c, ra, r);
+    adapt(c, e_apply_mix_paint)
+}
+
+fn e_apply_mix_paint(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_apply_mix_paint(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_get_game_module(c: &mut Cpu) {
@@ -726,27 +737,42 @@ fn a_get_race_man(c: &mut Cpu) {
 }
 
 fn a_update_music_fade_in(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_update_music_fade_in(c, arg64(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_update_music_fade_in)
+}
+
+fn e_update_music_fade_in(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_update_music_fade_in(c, a.d(0))?))
 }
 
 fn a_stop_boost_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_stop_boost_sound(c, arg(c, 0), arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_stop_boost_sound)
+}
+
+fn e_stop_boost_sound(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_stop_boost_sound(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_update_countdown_beeps(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_update_countdown_beeps(c, arg64(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_update_countdown_beeps)
+}
+
+fn e_update_countdown_beeps(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_update_countdown_beeps(
+        c,
+        a.d(0),
+    )?))
 }
 
 fn a_speech_instance_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_instance_update(c, arg64(c, 0), arg64(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_speech_instance_update)
+}
+
+fn e_speech_instance_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(speech_instance_update(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

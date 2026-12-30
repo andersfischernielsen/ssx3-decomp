@@ -25,14 +25,13 @@
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due; the old
 //! event checks stay at the same loop backs). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::wake::{wake_qwords, wake_row};
 
 type R<T> = Result<T, Unwound>;
@@ -826,57 +825,59 @@ pub fn ps2_graphics_man_emit_board_wake_strips(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_ps2_graphics_man_emit_shadow_strips(c: &mut Cpu) {
-    let v = ps2_graphics_man_emit_shadow_strips(
+    adapt(c, e_ps2_graphics_man_emit_shadow_strips)
+}
+
+fn e_ps2_graphics_man_emit_shadow_strips(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_emit_shadow_strips(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg64(c, 6) != 0,
-        farg(c, 0),
-        farg(c, 1),
-    );
-    c.g[V0][0] = v as u64;
-    ret(c);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.d(3),
+        a.w(4),
+        a.w(5),
+        a.d(6) != 0,
+        a.f(0),
+        a.f(1),
+    ) as u64))
 }
 
 fn a_draw_board_wake(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = draw_board_wake(
+    adapt(c, e_draw_board_wake)
+}
+
+fn e_draw_board_wake(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(draw_board_wake(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        farg(c, 0),
-        farg(c, 1),
-    );
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.f(0),
+        a.f(1),
+    )?))
 }
 
 fn a_ps2_graphics_man_emit_board_wake_strips(c: &mut Cpu) {
-    let v = ps2_graphics_man_emit_board_wake_strips(
+    adapt(c, e_ps2_graphics_man_emit_board_wake_strips)
+}
+
+fn e_ps2_graphics_man_emit_board_wake_strips(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_emit_board_wake_strips(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        arg(c, 3),
-        arg64(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-        farg(c, 0),
-        farg(c, 1),
-    );
-    c.g[V0][0] = v as u64;
-    ret(c);
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.w(3),
+        a.d(4),
+        a.w(5),
+        a.w(6),
+        a.f(0),
+        a.f(1),
+    ) as u64))
 }
 
 /// The replacements of this unit: (address, adapter, name).

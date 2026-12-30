@@ -7,7 +7,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const NODE_PREV: u32 = 0;
 const NODE_NEXT: u32 = 4;
@@ -300,10 +300,12 @@ pub fn ui_state_dtor(c: &mut Cpu, state: u64, flags: u64, context: u64) -> Flow 
 }
 
 fn str_hash_a(c: &mut Cpu) {
-    let string = abi::arg(c, 0);
-    let hash = str_hash(c, string);
-    abi::set_ret(c, hash);
-    abi::ret(c);
+    adapt(c, str_hash_a_entry)
+}
+
+fn str_hash_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let string = a.w(0);
+    Ok(Out::word(str_hash(c, string)))
 }
 
 fn ui_engine_create_screen_a(c: &mut Cpu) {

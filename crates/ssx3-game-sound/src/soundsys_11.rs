@@ -31,13 +31,13 @@
 //! position scratch frame), stale argument registers for callees that ignore them, and the
 //! dead `s2 = 0x18` in `PlayObjectSound`. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::soundsys_10::{bm, bm_mut};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
@@ -479,37 +479,31 @@ pub fn ssx_audio_system_play_grab_trick_sound(c: &mut Cpu, sys: u32, rider: u32)
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ssx_audio_system_on_race_position_change(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_on_race_position_change)
 }
 
-fn a_ssx_audio_system_on_race_position_change(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_on_race_position_change(
-        c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_void(c, ra, r);
+fn e_ssx_audio_system_on_race_position_change(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_race_position_change(c, a.w(0), a.d(1), a.d(2), a.d(3), a.d(4), a.d(5))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_object_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_object_sound(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_object_sound)
+}
+
+fn e_ssx_audio_system_play_object_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_object_sound(c, a.w(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_grab_trick_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_grab_trick_sound(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_grab_trick_sound)
+}
+
+fn e_ssx_audio_system_play_grab_trick_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_grab_trick_sound(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -27,7 +27,7 @@
 //! read `stream+0x38` and `channel+8` straight from the guest stream structures. Their boundary
 //! tests fold the old side's real `StreamFile_Validate`.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -35,7 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
@@ -852,107 +852,171 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_wscript_fn_make_dead_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_make_dead_node(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_make_dead_node)
+}
+
+fn e_wscript_fn_make_dead_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_make_dead_node(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_wscript_fn_start_object_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_start_object_loop(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_start_object_loop)
+}
+
+fn e_wscript_fn_start_object_loop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_start_object_loop(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_wscript_fn_particle_control(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_particle_control(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_particle_control)
+}
+
+fn e_wscript_fn_particle_control(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_particle_control(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_stream_file_alloc_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_file_alloc_request(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_stream_file_alloc_request)
+}
+
+fn e_stream_file_alloc_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_file_alloc_request(c, a.w(0))?))
 }
 
 fn a_stream_file_enqueue_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_file_enqueue_request(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_stream_file_enqueue_request)
+}
+
+fn e_stream_file_enqueue_request(c: &mut Cpu, a: &Args) -> Done {
+    stream_file_enqueue_request(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_stream_file_free_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = stream_file_free_request(c, arg(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_stream_file_free_request)
+}
+
+fn e_stream_file_free_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_file_free_request(c, a.w(0), a.d(1))))
 }
 
 fn a_computer_actor_rider_roll_random_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_roll_random_trick(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_computer_actor_rider_roll_random_trick)
+}
+
+fn e_computer_actor_rider_roll_random_trick(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(computer_actor_rider_roll_random_trick(c, a.w(0))?))
 }
 
 fn a_isnan(c: &mut Cpu) {
-    let v = isnan_bits(arg64(c, 0));
+    adapt(c, e_isnan)
+}
+
+fn e_isnan(c: &mut Cpu, a: &Args) -> Done {
+    let v = isnan_bits(a.d(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_crt_frame_dummy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crt_frame_dummy(c);
-    done_u64(c, ra, r);
+    adapt(c, e_crt_frame_dummy)
+}
+
+fn e_crt_frame_dummy(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(crt_frame_dummy(c)?))
 }
 
 fn a_c_comm_system_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_comm_system_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_create)
+}
+
+fn e_c_comm_system_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_comm_system_create(c)?))
 }
 
 fn a_c_comm_system_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_comm_system_destroy(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_destroy)
+}
+
+fn e_c_comm_system_destroy(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_comm_system_destroy(c)?))
 }
 
 fn a_c_comm_system_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_comm_system_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_ctor)
+}
+
+fn e_c_comm_system_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_comm_system_ctor(c, a.d(0))?))
 }
 
 fn a_c_comm_system_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_comm_system_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_dtor)
+}
+
+fn e_c_comm_system_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_comm_system_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_comm_system_create_channel(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_comm_system_create_channel(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_create_channel)
+}
+
+fn e_c_comm_system_create_channel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_comm_system_create_channel(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 fn a_c_comm_system_close_channel(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_comm_system_close_channel(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_close_channel)
+}
+
+fn e_c_comm_system_close_channel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_comm_system_close_channel(c, a.w(0), a.w(1))?))
 }
 
 fn a_c_comm_system_is_channel_connected(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_comm_system_is_channel_connected(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_is_channel_connected)
+}
+
+fn e_c_comm_system_is_channel_connected(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_comm_system_is_channel_connected(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_c_comm_system_get_channel_latency(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_comm_system_get_channel_latency(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_comm_system_get_channel_latency)
+}
+
+fn e_c_comm_system_get_channel_latency(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_comm_system_get_channel_latency(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 // --- StreamFile_GetChannelBytes (0x003e14c8), StreamFile_IsIdle (0x003e1530). ----------------
@@ -973,9 +1037,11 @@ pub fn stream_file_get_channel_bytes(c: &mut Cpu, file_full: u64) -> u64 {
 }
 
 fn a_stream_file_get_channel_bytes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = stream_file_get_channel_bytes(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_stream_file_get_channel_bytes)
+}
+
+fn e_stream_file_get_channel_bytes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_file_get_channel_bytes(c, a.d(0))))
 }
 
 /// `bool StreamFile_IsIdle(StreamFile* file)` (0x3e1530): a valid stream whose read state
@@ -992,9 +1058,11 @@ pub fn stream_file_is_idle(c: &mut Cpu, file_full: u64) -> u64 {
 }
 
 fn a_stream_file_is_idle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = stream_file_is_idle(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_stream_file_is_idle)
+}
+
+fn e_stream_file_is_idle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(stream_file_is_idle(c, a.d(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

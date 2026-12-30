@@ -26,14 +26,14 @@
 //! leftovers, FPU scratch leftovers and the stale argument registers the callees do not read
 //! (`a2`, `a3` of the entry are taken as zero). Kernel services: none.
 
-use crate::abi::{arg, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::tick;
@@ -542,63 +542,97 @@ fn done_float(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 }
 
 fn a_rider_ground_state_exit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_ground_state_exit(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_ground_state_exit)
+}
+
+fn e_rider_ground_state_exit(c: &mut Cpu, a: &Args) -> Done {
+    rider_ground_state_exit(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_ground_state_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_ground_state_load_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_ground_state_load_state)
+}
+
+fn e_rider_ground_state_load_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_ground_state_load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_init_data(c: &mut Cpu) {
-    let v = rider_init_data(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rider_init_data)
+}
+
+fn e_rider_init_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_init_data(c, a.w(0))))
 }
 
 fn a_rider_is_computer(c: &mut Cpu) {
-    let v = rider_is_computer(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rider_is_computer)
+}
+
+fn e_rider_is_computer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_is_computer(c, a.w(0))))
 }
 
 fn a_flags64_move_to_second(c: &mut Cpu) {
-    flags64_move_to_second(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_flags64_move_to_second)
+}
+
+fn e_flags64_move_to_second(c: &mut Cpu, a: &Args) -> Done {
+    flags64_move_to_second(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_flags64_test(c: &mut Cpu) {
-    let v = flags64_test(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_flags64_test)
+}
+
+fn e_flags64_test(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(flags64_test(c, a.w(0), a.w(1)) as u32))
 }
 
 fn a_flags64_test_second(c: &mut Cpu) {
-    let v = flags64_test_second(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_flags64_test_second)
+}
+
+fn e_flags64_test_second(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(flags64_test_second(c, a.w(0), a.w(1)) as u32))
 }
 
 fn a_rider_is_control_mode3(c: &mut Cpu) {
-    let v = rider_is_control_mode3(c, arg(c, 0));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_rider_is_control_mode3)
+}
+
+fn e_rider_is_control_mode3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_is_control_mode3(c, a.w(0)) as u32))
 }
 
 fn a_rider_ground_state_compute_boost_accel(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_ground_state_compute_boost_accel(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_float(c, ra, r);
+    adapt(c, e_rider_ground_state_compute_boost_accel)
+}
+
+fn e_rider_ground_state_compute_boost_accel(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rider_ground_state_compute_boost_accel(
+        c,
+        a.w(0),
+        a.w(1),
+        a.f(0),
+    )?))
 }
 
 fn a_rider_ground_state_compute_drag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a = farg(c, 0);
-    let r = rider_ground_state_compute_drag(c, arg(c, 0), arg(c, 1), a);
-    done_float(c, ra, r);
+    adapt(c, e_rider_ground_state_compute_drag)
+}
+
+fn e_rider_ground_state_compute_drag(c: &mut Cpu, args: &Args) -> Done {
+    let a = args.f(0);
+    Ok(Out::fpu(rider_ground_state_compute_drag(
+        c,
+        args.w(0),
+        args.w(1),
+        a,
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

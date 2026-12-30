@@ -50,14 +50,13 @@
 //! the volume checks `overlap_335960` and `overlapBox_335B90`; the generated twins are the
 //! authority for the compare order.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use crate::worldsphtree::box_corners;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -182,15 +181,6 @@ fn wrq(c: &mut Cpu, a: u32, v: u128) {
 fn call_args(c: &mut Cpu, f: u32, args: [u64; 8]) -> R<()> {
     icall(c, f, &Args::whole(&args))?;
     Ok(())
-}
-
-/// Finish a function that made calls: put the caller's return address back (nothing if a callee
-/// unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 /// Whether the box `min`/`max` (three floats each) overlaps the volume: per axis the box's
@@ -402,15 +392,21 @@ fn cell_collide_object(c: &mut Cpu, q: u32, o_reg: u64) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_cell_collide_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cell_collide_instance(c, arg(c, 0), arg64(c, 1));
-    done(c, ra, r);
+    adapt(c, e_cell_collide_instance)
+}
+
+fn e_cell_collide_instance(c: &mut Cpu, a: &Args) -> Done {
+    cell_collide_instance(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cell_collide_object(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cell_collide_object(c, arg(c, 0), arg64(c, 1));
-    done(c, ra, r);
+    adapt(c, e_cell_collide_object)
+}
+
+fn e_cell_collide_object(c: &mut Cpu, a: &Args) -> Done {
+    cell_collide_object(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -1,8 +1,8 @@
 //! The reading side of the pad queue, a ring of 30 frames holding a sample of
 //! each pad. The timer writes frames and the game reads one per tick.
 
-use crate::abi::{arg, ret, set_ret};
 use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0032_6b48, a_advance_read, "PadQueue_AdvanceWrite"),
@@ -53,21 +53,27 @@ fn pad_channels(c: &mut Cpu, queue: u32, pad: u32) -> u32 {
 }
 
 fn a_advance_read(c: &mut Cpu) {
-    let moved = advance_read(c, arg(c, 0));
-    set_ret(c, moved as u32);
-    ret(c);
+    adapt(c, e_advance_read)
+}
+
+fn e_advance_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(advance_read(c, a.w(0)) as u32))
 }
 
 fn a_pad_status(c: &mut Cpu) {
-    let status = pad_status(c, arg(c, 0), arg(c, 1));
-    set_ret(c, status);
-    ret(c);
+    adapt(c, e_pad_status)
+}
+
+fn e_pad_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(pad_status(c, a.w(0), a.w(1))))
 }
 
 fn a_pad_channels(c: &mut Cpu) {
-    let channels = pad_channels(c, arg(c, 0), arg(c, 1));
-    set_ret(c, channels);
-    ret(c);
+    adapt(c, e_pad_channels)
+}
+
+fn e_pad_channels(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(pad_channels(c, a.w(0), a.w(1))))
 }
 
 #[cfg(test)]

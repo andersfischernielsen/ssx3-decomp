@@ -30,13 +30,13 @@
 //! shape of its loop back edges and stores its resumable loop state in
 //! `Cpu::state`. Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::{stream_reader, streamer, view_in_use};
@@ -906,42 +906,48 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = sx(v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_section_man_update(c: &mut Cpu) {
+    adapt(c, e_section_man_update)
 }
 
-fn a_section_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+fn e_section_man_update(c: &mut Cpu, a: &Args) -> Done {
+    section_man_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_request_unload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_request_unload(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_section_man_request_unload)
+}
+
+fn e_section_man_request_unload(c: &mut Cpu, a: &Args) -> Done {
+    section_man_request_unload(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_is_event_loaded(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_is_event_loaded(c, arg64(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_section_man_is_event_loaded)
+}
+
+fn e_section_man_is_event_loaded(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_man_is_event_loaded(c, a.d(0), a.w(1))?))
 }
 
 fn a_section_man_request_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_request_activate(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_section_man_request_activate)
+}
+
+fn e_section_man_request_activate(c: &mut Cpu, a: &Args) -> Done {
+    section_man_request_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_load_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_load_event(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_section_man_load_event)
+}
+
+fn e_section_man_load_event(c: &mut Cpu, a: &Args) -> Done {
+    section_man_load_event(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_init(c: &mut Cpu) {

@@ -28,12 +28,13 @@
 //! every register that carries a real value is (`LoadState` hands `obj` on in `a3`).
 //! Kernel services: none.
 
-use crate::abi::{arg, farg, ret, set_fret, set_ret};
+use crate::abi::{ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{
     HudFx, RiderMetrix, read_hud_fx, read_metrix, read_rider, with_hud_fx, with_metrix,
 };
@@ -255,8 +256,12 @@ pub fn clear_hud_messages(c: &mut Cpu, m: u32) {
 }
 
 fn a_clear_hud_messages(c: &mut Cpu) {
-    clear_hud_messages(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_clear_hud_messages)
+}
+
+fn e_clear_hud_messages(c: &mut Cpu, a: &Args) -> Done {
+    clear_hud_messages(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// `void RiderMetrix_LoadState(RiderMetrix* m, Object* obj)` (0x1174e8): the method in slot 2 of
@@ -269,9 +274,12 @@ pub fn load_state(c: &mut Cpu, m: u32, obj: u32) -> R<()> {
 }
 
 fn a_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = load_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_load_state)
+}
+
+fn e_load_state(c: &mut Cpu, a: &Args) -> Done {
+    load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// `void RiderMetrix_SetBaseScore(RiderMetrix* m, int base)` (0x117520): the total follows the
@@ -285,8 +293,12 @@ pub fn set_base_score(c: &mut Cpu, m: u32, base: u32) {
 }
 
 fn a_set_base_score(c: &mut Cpu) {
-    set_base_score(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_set_base_score)
+}
+
+fn e_set_base_score(c: &mut Cpu, a: &Args) -> Done {
+    set_base_score(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 /// `void RiderMetrix_Reset(RiderMetrix* m)` (0x117540): totals, HUD messages, the trick history
@@ -313,9 +325,12 @@ pub fn reset(c: &mut Cpu, m: u32) -> R<()> {
 }
 
 fn a_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = reset(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_reset)
+}
+
+fn e_reset(c: &mut Cpu, a: &Args) -> Done {
+    reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `void RiderMetrix_ClearPeakA4(RiderMetrix* m)` (0x1176f8): the combo clock at +0xa4 off (-1.0).
@@ -324,8 +339,12 @@ pub fn clear_peak_a4(c: &mut Cpu, m: u32) {
 }
 
 fn a_clear_peak_a4(c: &mut Cpu) {
-    clear_peak_a4(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_clear_peak_a4)
+}
+
+fn e_clear_peak_a4(c: &mut Cpu, a: &Args) -> Done {
+    clear_peak_a4(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 /// `void RiderMetrix_UpdatePeakA4(RiderMetrix* m, float seconds)` (0x117708): the combo clock
@@ -336,9 +355,13 @@ pub fn update_peak_a4(c: &mut Cpu, m: u32, seconds: FpuF32) {
 }
 
 fn a_update_peak_a4(c: &mut Cpu) {
-    let seconds = farg(c, 0);
-    update_peak_a4(c, arg(c, 0), seconds);
-    ret(c);
+    adapt(c, e_update_peak_a4)
+}
+
+fn e_update_peak_a4(c: &mut Cpu, a: &Args) -> Done {
+    let seconds = a.f(0);
+    update_peak_a4(c, a.w(0), seconds);
+    Ok(Out::VOID)
 }
 
 /// `float RiderMetrix_GetTrickPoints(RiderMetrix* m)` (0x117900): `CurTrickPower`.
@@ -347,9 +370,11 @@ pub fn get_trick_points(c: &mut Cpu, m: u32) -> FpuF32 {
 }
 
 fn a_get_trick_points(c: &mut Cpu) {
-    let v = get_trick_points(c, arg(c, 0));
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_get_trick_points)
+}
+
+fn e_get_trick_points(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(get_trick_points(c, a.w(0))))
 }
 
 /// `int RiderMetrix_GetRoundedTrickPoints(RiderMetrix* m)` (0x117948): `(int)(multiplier *
@@ -369,9 +394,11 @@ pub fn get_rounded_trick_points(c: &mut Cpu, m: u32) -> i32 {
 }
 
 fn a_get_rounded_trick_points(c: &mut Cpu) {
-    let v = get_rounded_trick_points(c, arg(c, 0));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_get_rounded_trick_points)
+}
+
+fn e_get_rounded_trick_points(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_rounded_trick_points(c, a.w(0)) as u32))
 }
 
 /// `int RiderMetrix_FindHUDSlot(RiderMetrix* m, int type)` (0x117a58): a type below 34 is its own
@@ -409,9 +436,11 @@ pub fn find_hud_slot(c: &mut Cpu, m: u32, ty: i32) -> i32 {
 }
 
 fn a_find_hud_slot(c: &mut Cpu) {
-    let v = find_hud_slot(c, arg(c, 0), arg(c, 1) as i32);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_find_hud_slot)
+}
+
+fn e_find_hud_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(find_hud_slot(c, a.w(0), a.w(1) as i32) as u32))
 }
 
 /// `m->CurTrickBonusPoints += bonus` (the value `CheckScoreMilestone` returned).
@@ -665,9 +694,12 @@ pub fn update(c: &mut Cpu, m: u32) -> R<()> {
 }
 
 fn a_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_update)
+}
+
+fn e_update(c: &mut Cpu, a: &Args) -> Done {
+    update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

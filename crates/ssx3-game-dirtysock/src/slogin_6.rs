@@ -27,7 +27,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -547,16 +547,30 @@ fn a_slogin_mc_is_available(c: &mut Cpu) {
 }
 
 fn a_slogin_mc_calc_save_size_impl(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_calc_save_size_impl(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_mc_calc_save_size_impl)
+}
+
+fn e_slogin_mc_calc_save_size_impl(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_calc_save_size_impl(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_slogin_mc_get_checksum_iface_impl(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        slogin_mc_get_checksum_iface_impl(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_mc_get_checksum_iface_impl)
+}
+
+fn e_slogin_mc_get_checksum_iface_impl(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_get_checksum_iface_impl(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_mc_set_busy(c: &mut Cpu) {
@@ -577,27 +591,36 @@ fn a_slogin_mc_validate_icon_sys(c: &mut Cpu) {
 }
 
 fn a_crc32_table_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = crc32_table_entry(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_crc32_table_entry)
+}
+
+fn e_crc32_table_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crc32_table_entry(c, a.d(0))))
 }
 
 fn a_crc32_build_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crc32_build_table(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crc32_build_table)
+}
+
+fn e_crc32_build_table(c: &mut Cpu, a: &Args) -> Done {
+    crc32_build_table(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crc32_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crc32_init(c, arg64(c, 0), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_crc32_init)
+}
+
+fn e_crc32_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crc32_init(c, a.d(0), a.d(3))?))
 }
 
 fn a_crc32_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crc32_shutdown(c);
-    done_u64(c, ra, r);
+    adapt(c, e_crc32_shutdown)
+}
+
+fn e_crc32_shutdown(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(crc32_shutdown(c)?))
 }
 
 fn a_crc32_get_interface(c: &mut Cpu) {
@@ -621,15 +644,19 @@ fn a_slogin_store_map_cipher_error(c: &mut Cpu) {
 }
 
 fn a_slogin_mc_create_step(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_create_step(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_mc_create_step)
+}
+
+fn e_slogin_mc_create_step(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_create_step(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_slogin_mc_delete_step(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_delete_step(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_mc_delete_step)
+}
+
+fn e_slogin_mc_delete_step(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_delete_step(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

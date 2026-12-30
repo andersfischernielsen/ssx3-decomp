@@ -20,13 +20,12 @@
 //! argument lanes for callees that ignore them, and the void function's
 //! incidental live `v0`. Kernel services: none.
 
-use crate::abi::{arg, ret};
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_speed_boost_fx, with_speed_boost_fx};
 use ssx3_game_base::vbase::vbase;
@@ -485,12 +484,12 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_c_speed_boost_streamer_fx_update_points(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_speed_boost_streamer_fx_update_points(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_c_speed_boost_streamer_fx_update_points)
+}
+
+fn e_c_speed_boost_streamer_fx_update_points(c: &mut Cpu, a: &Args) -> Done {
+    c_speed_boost_streamer_fx_update_points(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

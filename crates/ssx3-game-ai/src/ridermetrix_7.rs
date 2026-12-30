@@ -28,6 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{GameModule, read_metrix, with_metrix};
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::scratch::lend;
@@ -266,8 +267,12 @@ pub fn fill_table_4a6310(c: &mut Cpu) {
 }
 
 fn a_fill_table_4a6310(c: &mut Cpu) {
+    adapt(c, e_fill_table_4a6310)
+}
+
+fn e_fill_table_4a6310(c: &mut Cpu, _: &Args) -> Done {
     fill_table_4a6310(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// `void Trick_GetBonusTrickName(char *buf, long trick, int size)` (0x116e08,
@@ -308,9 +313,12 @@ pub fn get_bonus_trick_name(c: &mut Cpu, buf: u32, trick: u64, _size: u32, _a3: 
 }
 
 fn a_get_bonus_trick_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_bonus_trick_name(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_get_bonus_trick_name)
+}
+
+fn e_get_bonus_trick_name(c: &mut Cpu, a: &Args) -> Done {
+    get_bonus_trick_name(c, a.w(0), a.d(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 /// `cRiderMetrix *RiderMetrix_ctor(m)` (0x117248): the rider (+0x1ac), the HUD bank (+0x1b0),
@@ -349,9 +357,12 @@ pub fn dtor(c: &mut Cpu, m: u32, flags: u32, _a2: u32, _a3: u32) -> R<()> {
 }
 
 fn a_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dtor(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_dtor)
+}
+
+fn e_dtor(c: &mut Cpu, a: &Args) -> Done {
+    dtor(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

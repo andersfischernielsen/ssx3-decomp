@@ -10,12 +10,13 @@
 //! registers the old bodies left stale, the `f1` that `Path_GetLength` leaves beside its result,
 //! the `AT` / `f0` scratch of the leaf bodies and the `LO` / `HI` of the index multiplies.
 
-use crate::abi::{arg, ret, set_fret, set_ret};
+use crate::abi::{ret, set_fret, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_path;
 
 type R<T> = Result<T, Unwound>;
@@ -84,21 +85,27 @@ fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_path_set_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_set_buffer(c, arg(c, 0), arg(c, 1));
-    done_word(c, ra, r);
+    adapt(c, e_path_set_buffer)
+}
+
+fn e_path_set_buffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_data_set_buffer(c, a.w(0), a.w(1))?))
 }
 
 fn a_path_get_length(c: &mut Cpu) {
-    let len = path_get_length(c, arg(c, 0));
-    set_fret(c, len);
-    ret(c);
+    adapt(c, e_path_get_length)
+}
+
+fn e_path_get_length(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(path_get_length(c, a.w(0))))
 }
 
 fn a_path_first_event(c: &mut Cpu) {
-    let start = path_first_event_type1_start(c, arg(c, 0));
-    set_fret(c, start);
-    ret(c);
+    adapt(c, e_path_first_event)
+}
+
+fn e_path_first_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(path_first_event_type1_start(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

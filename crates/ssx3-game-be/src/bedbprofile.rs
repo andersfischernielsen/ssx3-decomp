@@ -14,12 +14,11 @@
 //! `BE_TestCharProfileFlag` (folded into a direct read of the mask table; kinds 0..2 are the
 //! table's extent). Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -233,52 +232,66 @@ pub fn be_record_char_profile_event_place_medals(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_value(c: &mut Cpu, ra: u64, value: u32) {
-    set_ret(c, value);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        done_value(c, ra, v);
-    }
-}
-
 fn a_be_record_char_profile_event_score(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_record_char_profile_event_score(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_be_record_char_profile_event_score)
+}
+
+fn e_be_record_char_profile_event_score(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_record_char_profile_event_score(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_test_char_profile_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_test_char_profile_flag(c, arg(c, 0), arg(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_be_test_char_profile_flag)
+}
+
+fn e_be_test_char_profile_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_test_char_profile_flag(c, a.w(0), a.w(1))))
 }
 
 fn a_be_get_char_profile_event_record(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_get_char_profile_event_record(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_be_get_char_profile_event_record)
+}
+
+fn e_be_get_char_profile_event_record(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_get_char_profile_event_record(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_set_char_profile_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_set_char_profile_flag(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_value(c, ra, r);
+    adapt(c, e_be_set_char_profile_flag)
+}
+
+fn e_be_set_char_profile_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_set_char_profile_flag(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2),
+    )))
 }
 
 fn a_be_record_char_profile_event_place_medals(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_record_char_profile_event_place_medals(
+    adapt(c, e_be_record_char_profile_event_place_medals)
+}
+
+fn e_be_record_char_profile_event_place_medals(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_record_char_profile_event_place_medals(
         c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_u32(c, ra, r);
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

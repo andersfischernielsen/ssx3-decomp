@@ -28,15 +28,14 @@
 //! event due), stale argument registers for callees that ignore them, and incidental `v0`
 //! leftovers on void paths. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::flagstate::{FlagGroup, ROSTER_LEN};
 use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::nash::{self, List};
@@ -491,56 +490,62 @@ pub fn flex_rail_register_space_node(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if let Ok(()) = r {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_flex_rail_register_space_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_rail_register_space_node(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_flex_rail_register_space_node)
+}
+
+fn e_flex_rail_register_space_node(c: &mut Cpu, a: &Args) -> Done {
+    flex_rail_register_space_node(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_flag_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flag_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flag_dtor)
+}
+
+fn e_flag_dtor(c: &mut Cpu, a: &Args) -> Done {
+    flag_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_flag_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flag_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flag_save)
+}
+
+fn e_flag_save(c: &mut Cpu, a: &Args) -> Done {
+    flag_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_flag_manager_group_add_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_flag_manager_group_add_flag(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_c_flag_manager_group_add_flag)
+}
+
+fn e_c_flag_manager_group_add_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_flag_manager_group_add_flag(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_float_rail_node_update_mats(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    float_rail_node_update_mats(c, arg(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_float_rail_node_update_mats)
+}
+
+fn e_float_rail_node_update_mats(c: &mut Cpu, a: &Args) -> Done {
+    float_rail_node_update_mats(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_float_rail_node_update_nodes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = float_rail_node_update_nodes(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_float_rail_node_update_nodes)
+}
+
+fn e_float_rail_node_update_nodes(c: &mut Cpu, a: &Args) -> Done {
+    float_rail_node_update_nodes(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

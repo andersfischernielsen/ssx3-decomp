@@ -28,12 +28,13 @@
 //! the old bodies), register and FCC leftovers, and the stale `a0`..`a3` of calls whose callee does
 //! not take them (`AI_GetFrameCounter`, `Math_Atan`, `RandU`, the aggression instance getter).
 
-use crate::abi::{arg, farg, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
@@ -730,9 +731,12 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_computer_actor_rider_think_gate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_think_gate(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_think_gate)
+}
+
+fn e_computer_actor_rider_think_gate(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_think_gate(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_apply_difficulty(c: &mut Cpu) {
@@ -742,9 +746,14 @@ fn a_computer_actor_rider_apply_difficulty(c: &mut Cpu) {
 }
 
 fn a_computer_actor_rider_init_difficulty_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_init_difficulty_2(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_computer_actor_rider_init_difficulty_2)
+}
+
+fn e_computer_actor_rider_init_difficulty_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_init_difficulty_2(
+        c,
+        a.w(0),
+    )?))
 }
 
 fn a_computer_actor_rider_reset_trick_counts(c: &mut Cpu) {
@@ -754,46 +763,81 @@ fn a_computer_actor_rider_reset_trick_counts(c: &mut Cpu) {
 }
 
 fn a_computer_actor_rider_should_reset_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_should_reset_path(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_computer_actor_rider_should_reset_path)
+}
+
+fn e_computer_actor_rider_should_reset_path(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_should_reset_path(
+        c,
+        a.w(0),
+    )?))
 }
 
 fn a_computer_actor_rider_find_human_rider_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = computer_actor_rider_find_human_rider_index(c, arg(c, 0));
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_computer_actor_rider_find_human_rider_index)
+}
+
+fn e_computer_actor_rider_find_human_rider_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_find_human_rider_index(
+        c,
+        a.w(0),
+    )))
 }
 
 fn a_computer_actor_rider_is_far_behind_human(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_is_far_behind_human(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_computer_actor_rider_is_far_behind_human)
+}
+
+fn e_computer_actor_rider_is_far_behind_human(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_is_far_behind_human(
+        c,
+        a.w(0),
+    )?))
 }
 
 fn a_computer_actor_rider_is_far_ahead_of_human(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_is_far_ahead_of_human(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_computer_actor_rider_is_far_ahead_of_human)
+}
+
+fn e_computer_actor_rider_is_far_ahead_of_human(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_is_far_ahead_of_human(
+        c,
+        a.w(0),
+    )?))
 }
 
 fn a_computer_actor_rider_is_rival_target(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = computer_actor_rider_is_rival_target(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_computer_actor_rider_is_rival_target)
+}
+
+fn e_computer_actor_rider_is_rival_target(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_is_rival_target(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_computer_actor_rider_find_attack_target(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_find_attack_target(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_computer_actor_rider_find_attack_target)
+}
+
+fn e_computer_actor_rider_find_attack_target(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_find_attack_target(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_rider_set_timed_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let seconds = farg(c, 0);
-    let r = rider_set_timed_event(c, arg(c, 0), arg(c, 1), seconds);
-    done_void(c, ra, r);
+    adapt(c, e_rider_set_timed_event)
+}
+
+fn e_rider_set_timed_event(c: &mut Cpu, a: &Args) -> Done {
+    let seconds = a.f(0);
+    rider_set_timed_event(c, a.w(0), a.w(1), seconds)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

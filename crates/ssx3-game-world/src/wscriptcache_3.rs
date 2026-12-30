@@ -17,12 +17,11 @@
 //! bodies (`MPEG2_Update_Temporal_Reference_Tacking_Data`, `SHP_DecodeDXTColorBlock`). Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -388,92 +387,116 @@ pub fn shp_swizzle_addr_psmct32(x: u32, y: u32, base: u32) -> u32 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_mpeg2_update_temporal_reference_tacking_data(c: &mut Cpu) {
+    adapt(c, e_mpeg2_update_temporal_reference_tacking_data)
+}
+
+fn e_mpeg2_update_temporal_reference_tacking_data(c: &mut Cpu, _: &Args) -> Done {
     mpeg2_update_temporal_reference_tacking_data(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_shp_palette_entries_for_bpp(c: &mut Cpu) {
-    let r = shp_palette_entries_for_bpp(arg64(c, 0));
+    adapt(c, e_shp_palette_entries_for_bpp)
+}
+
+fn e_shp_palette_entries_for_bpp(c: &mut Cpu, a: &Args) -> Done {
+    let r = shp_palette_entries_for_bpp(a.d(0));
     set_ret(c, r);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_shp_calc_alloc_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_calc_alloc_size(
+    adapt(c, e_shp_calc_alloc_size)
+}
+
+fn e_shp_calc_alloc_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(shp_calc_alloc_size(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-    );
-    done_u32(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+    )?))
 }
 
 fn a_shp_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_free(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_shp_free)
+}
+
+fn e_shp_free(c: &mut Cpu, a: &Args) -> Done {
+    shp_free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_shp_decode_dxt_color_block(c: &mut Cpu) {
-    shp_decode_dxt_color_block(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_shp_decode_dxt_color_block)
+}
+
+fn e_shp_decode_dxt_color_block(c: &mut Cpu, a: &Args) -> Done {
+    shp_decode_dxt_color_block(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_shp_get_bpp(c: &mut Cpu) {
-    let r = shp_get_bpp(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_shp_get_bpp)
+}
+
+fn e_shp_get_bpp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(shp_get_bpp(c, a.w(0))))
 }
 
 fn a_shp_format_from_bpp(c: &mut Cpu) {
-    let r = shp_format_from_bpp(arg64(c, 0));
+    adapt(c, e_shp_format_from_bpp)
+}
+
+fn e_shp_format_from_bpp(c: &mut Cpu, a: &Args) -> Done {
+    let r = shp_format_from_bpp(a.d(0));
     set_ret(c, r);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_shp_swizzle_addr_psmt4(c: &mut Cpu) {
-    let r = shp_swizzle_addr_psmt4(arg(c, 0), arg(c, 1), arg(c, 2));
+    adapt(c, e_shp_swizzle_addr_psmt4)
+}
+
+fn e_shp_swizzle_addr_psmt4(c: &mut Cpu, a: &Args) -> Done {
+    let r = shp_swizzle_addr_psmt4(a.w(0), a.w(1), a.w(2));
     set_ret(c, r);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_shp_swizzle_addr_psmt8(c: &mut Cpu) {
-    let r = shp_swizzle_addr_psmt8(arg(c, 0), arg(c, 1), arg(c, 2));
+    adapt(c, e_shp_swizzle_addr_psmt8)
+}
+
+fn e_shp_swizzle_addr_psmt8(c: &mut Cpu, a: &Args) -> Done {
+    let r = shp_swizzle_addr_psmt8(a.w(0), a.w(1), a.w(2));
     set_ret(c, r);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_shp_swizzle_addr_psmct16(c: &mut Cpu) {
-    let r = shp_swizzle_addr_psmct16(arg(c, 0), arg(c, 1), arg(c, 2));
+    adapt(c, e_shp_swizzle_addr_psmct16)
+}
+
+fn e_shp_swizzle_addr_psmct16(c: &mut Cpu, a: &Args) -> Done {
+    let r = shp_swizzle_addr_psmct16(a.w(0), a.w(1), a.w(2));
     set_ret(c, r);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_shp_swizzle_addr_psmct32(c: &mut Cpu) {
-    let r = shp_swizzle_addr_psmct32(arg(c, 0), arg(c, 1), arg(c, 2));
+    adapt(c, e_shp_swizzle_addr_psmct32)
+}
+
+fn e_shp_swizzle_addr_psmct32(c: &mut Cpu, a: &Args) -> Done {
+    let r = shp_swizzle_addr_psmct32(a.w(0), a.w(1), a.w(2));
     set_ret(c, r);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

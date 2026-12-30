@@ -1,8 +1,9 @@
 //! Replay bookkeeping: the snapshot list, the stream's write cursor and the
 //! replay state.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::replay::{read_frame_list, with_frame, with_frame_list, with_replay};
 
 /// SnapshotList_PushBack called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
@@ -140,20 +141,28 @@ fn set_state(c: &mut Cpu, replay: u32, state: u32) {
 }
 
 fn a_push_snapshot(c: &mut Cpu) {
-    let count = push_snapshot(c, arg(c, 0), arg(c, 1));
-    set_ret(c, count);
-    ret(c);
+    adapt(c, e_push_snapshot)
+}
+
+fn e_push_snapshot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(push_snapshot(c, a.w(0), a.w(1))))
 }
 
 fn a_rewind_write(c: &mut Cpu) {
-    let cursor = rewind_write(c, arg(c, 0));
-    set_ret(c, cursor);
-    ret(c);
+    adapt(c, e_rewind_write)
+}
+
+fn e_rewind_write(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rewind_write(c, a.w(0))))
 }
 
 fn a_set_state(c: &mut Cpu) {
-    set_state(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_set_state)
+}
+
+fn e_set_state(c: &mut Cpu, a: &Args) -> Done {
+    set_state(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 #[cfg(test)]

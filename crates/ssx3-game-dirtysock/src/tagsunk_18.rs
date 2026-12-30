@@ -28,7 +28,6 @@
 //! due), stale argument registers for callees that ignore them, and the dead `v0` leftovers of
 //! the void functions. Kernel services: none (all callees are guest functions).
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::tags::{TagRecord, write_text};
 use crate::tags_3::string_value;
@@ -41,6 +40,7 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -407,35 +407,38 @@ pub fn lobby_man_create_persona(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_lobby_man_on_select_persona_reply(c: &mut Cpu) {
+    adapt(c, e_lobby_man_on_select_persona_reply)
 }
 
-fn a_lobby_man_on_select_persona_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_select_persona_reply(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+fn e_lobby_man_on_select_persona_reply(c: &mut Cpu, a: &Args) -> Done {
+    lobby_man_on_select_persona_reply(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_man_on_create_persona_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_create_persona_reply(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_man_on_create_persona_reply)
+}
+
+fn e_lobby_man_on_create_persona_reply(c: &mut Cpu, a: &Args) -> Done {
+    lobby_man_on_create_persona_reply(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_man_on_login_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_login_reply(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_login_reply)
+}
+
+fn e_lobby_man_on_login_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_login_reply(c, a.w(0), a.w(1))?))
 }
 
 fn a_lobby_man_on_own_stats_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_own_stats_reply(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_own_stats_reply)
+}
+
+fn e_lobby_man_on_own_stats_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_own_stats_reply(c, a.d(0), a.w(1))?))
 }
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -447,15 +450,19 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_lobby_man_select_persona(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_select_persona(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_select_persona)
+}
+
+fn e_lobby_man_select_persona(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_select_persona(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_create_persona(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_create_persona(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_create_persona)
+}
+
+fn e_lobby_man_create_persona(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_create_persona(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

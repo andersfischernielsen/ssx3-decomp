@@ -30,7 +30,7 @@
 /// `cMenuItem::getKey` (`MenuSysItem_GetInputCode`).
 #[cfg(test)]
 const ITEM_GET_INPUT_CODE: u32 = 0x002c_a3e8;
-use crate::abi::{arg, c_lt_s, farg, ret, set_fcc, set_ret};
+use crate::abi::{c_lt_s, set_fcc, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -995,139 +996,222 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_group_item_remove_item(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_remove_item(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_group_item_remove_item)
+}
+
+fn e_group_item_remove_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_remove_item(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_group_item_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_reset(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_group_item_reset)
+}
+
+fn e_group_item_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_reset(c, a.w(0))?))
 }
 
 fn a_group_item_set_header_item(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_set_header_item(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_group_item_set_header_item)
+}
+
+fn e_group_item_set_header_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_set_header_item(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_group_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_group_item_handle_input)
+}
+
+fn e_group_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_handle_input(c, a.w(0))?))
 }
 
 fn a_group_item_v09(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_v09(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_group_item_v09)
+}
+
+fn e_group_item_v09(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_v09(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_group_item_on_blur(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_on_blur(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_group_item_on_blur)
+}
+
+fn e_group_item_on_blur(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_on_blur(c, a.w(0))?))
 }
 
 fn a_color_swatch_item_is_selectable(c: &mut Cpu) {
+    adapt(c, e_color_swatch_item_is_selectable)
+}
+
+fn e_color_swatch_item_is_selectable(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, menu_sys_color_swatch_item_is_selectable());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_color_swatch_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_color_swatch_item_draw(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_color_swatch_item_draw)
+}
+
+fn e_color_swatch_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_swatch_item_draw(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_color_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_color_item_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_color_item_ctor)
+}
+
+fn e_color_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_item_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_color_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_color_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_color_item_handle_input)
+}
+
+fn e_color_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_item_handle_input(c, a.w(0))?))
 }
 
 fn a_vector_label_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_vector_label_item_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_vector_label_item_ctor)
+}
+
+fn e_vector_label_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_vector_label_item_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_vector_label_item_is_selectable(c: &mut Cpu) {
+    adapt(c, e_vector_label_item_is_selectable)
+}
+
+fn e_vector_label_item_is_selectable(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, menu_sys_vector_label_item_is_selectable());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_vector_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_vector_item_ctor(
+    adapt(c, e_vector_item_ctor)
+}
+
+fn e_vector_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_vector_item_ctor(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        farg(c, 0),
-        farg(c, 1),
-    );
-    done(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.f(0),
+        a.f(1),
+    )?))
 }
 
 fn a_vector_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_vector_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_vector_item_handle_input)
+}
+
+fn e_vector_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_vector_item_handle_input(c, a.w(0))?))
 }
 
 fn a_point2d_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_point2d_item_ctor(
+    adapt(c, e_point2d_item_ctor)
+}
+
+fn e_point2d_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_point2d_item_ctor(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-        arg(c, 7),
-    );
-    done(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+        a.w(7),
+    )?))
 }
 
 fn a_point2d_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_point2d_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_point2d_item_handle_input)
+}
+
+fn e_point2d_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_point2d_item_handle_input(c, a.w(0))?))
 }
 
 fn a_point2d_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_point2d_item_draw(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_point2d_item_draw)
+}
+
+fn e_point2d_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_point2d_item_draw(c, a.w(0), a.w(1))?))
 }
 
 fn a_message_page_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_message_page_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_message_page_ctor)
+}
+
+fn e_message_page_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_message_page_ctor(c, a.w(0))?))
 }
 
 fn a_message_page_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_message_page_ctor_2(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_message_page_ctor_2)
+}
+
+fn e_message_page_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_message_page_ctor_2(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_world_create_dead_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_create_dead_node(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_world_create_dead_node)
+}
+
+fn e_world_create_dead_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_create_dead_node(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

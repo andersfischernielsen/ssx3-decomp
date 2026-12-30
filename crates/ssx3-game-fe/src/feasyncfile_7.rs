@@ -14,10 +14,10 @@
 use crate::abi;
 use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 // --- Shared guest layouts -----------------------------------------------------------------
@@ -297,48 +297,6 @@ fn buddy_session(c: &mut Cpu) -> Result<u64, Unwound> {
 }
 
 // --- Adapters ------------------------------------------------------------------------------
-
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value as u64;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A 32-bit answer (`v0` sign-extended).
-macro_rules! word_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                abi::set_ret(c, value);
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 // --- cFEStateReadMessagePopup -------------------------------------------------------------
 
@@ -2699,256 +2657,766 @@ pub fn news_v25(c: &mut Cpu, _this: u64, popup: u64) -> Flow {
 
 // --- Adapters (candidates; nothing is registered yet) ----------------------------------
 
-value_adapter!(rmp_ctor_a, rmp_ctor, this = 0, a1 = 1, a2 = 2, text = 3);
-flow_adapter!(rmp_dtor_a, rmp_dtor, this = 0, flags = 1);
-flow_adapter!(rmp_init_a, rmp_init, this = 0);
-flow_adapter!(rmp_update_a, rmp_update, this = 0);
-flow_adapter!(rmp_v32_a, rmp_v32);
-flow_adapter!(
-    rmp_on_widget_action_a,
-    rmp_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2,
-    a3 = 3
-);
-word_adapter!(
-    rmp_on_widget_notify_a,
-    rmp_on_widget_notify,
-    this = 0,
-    widget = 1,
-    notification = 2,
-    value = 3
-);
-value_adapter!(rmp_v31_a, rmp_v31, this = 0, event = 1, a2 = 2, a3 = 3);
-word_adapter!(rmp_transition_in_a, rmp_transition_in, this = 0);
-flow_adapter!(rmp_add_message_a, rmp_add_message, this = 0, message = 1);
-flow_adapter!(
-    rmp_add_sent_message_a,
-    rmp_add_sent_message,
-    this = 0,
-    text = 1
-);
-flow_adapter!(rmp_load_messages_a, rmp_load_messages, this = 0);
-flow_adapter!(rmp_refresh_text_a, rmp_refresh_text, this = 0);
-value_adapter!(chal_ctor_a, chal_ctor, this = 0, a1 = 1, a2 = 2);
-flow_adapter!(chal_init_a, chal_init, this = 0);
-word_adapter!(chal_transition_in_a, chal_transition_in, this = 0);
-flow_adapter!(chal_on_activate_a, chal_on_activate, this = 0, a1 = 1);
-flow_adapter!(chal_update_a, chal_update, this = 0);
-flow_adapter!(
-    chal_on_widget_created_a,
-    chal_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(chal_apply_settings_a, chal_apply_settings, this = 0);
-flow_adapter!(
-    chal_on_widget_action_a,
-    chal_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-flow_adapter!(chal_v32_a, chal_v32);
-flow_adapter!(
-    chal_set_settings_locked_a,
-    chal_set_settings_locked,
-    this = 0,
-    on = 1
-);
-flow_adapter!(
-    chal_init_setting_lists_a,
-    chal_init_setting_lists,
-    this = 0,
-    all = 1
-);
-flow_adapter!(
-    chal_update_inform_arrows_a,
-    chal_update_inform_arrows,
-    this = 0,
-    item = 1,
-    on = 2
-);
-flow_adapter!(chal_v33_a, chal_v33, this = 0, child = 1, event = 2);
-flow_adapter!(
-    chal_on_child_event_a,
-    chal_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-value_adapter!(chal_v31_a, chal_v31, this = 0, event = 1, data = 2);
-flow_adapter!(
-    chal_show_waiting_a,
-    chal_show_waiting_for_challenge,
-    this = 0
-);
-flow_adapter!(chal_show_set_options_a, chal_show_set_options, this = 0);
-flow_adapter!(
-    chal_fill_challenge_text_a,
-    chal_fill_challenge_text,
-    this = 0,
-    race = 1,
-    screen = 2
-);
-value_adapter!(cs2_ctor_a, cs2_ctor, this = 0, a1 = 1);
-flow_adapter!(cs2_init_a, cs2_init, this = 0);
-flow_adapter!(cs2_update_a, cs2_update, this = 0);
-flow_adapter!(
-    cs2_on_widget_created_a,
-    cs2_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(
-    cs2_on_widget_action_a,
-    cs2_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-flow_adapter!(cs2_v25_a, cs2_v25, this = 0, menu = 1);
-flow_adapter!(
-    cs2_submit_account_a,
-    cs2_submit_account,
-    this = 0,
-    existing = 1
-);
-flow_adapter!(
-    cs2_on_child_event_a,
-    cs2_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-value_adapter!(cs2_v31_a, cs2_v31, this = 0, event = 1, data = 2);
-flow_adapter!(
-    cs2_on_submit_result_a,
-    cs2_on_submit_result,
-    this = 0,
-    message = 1
-);
-flow_adapter!(
-    cs2_on_error_popup_event_a,
-    cs2_on_error_popup_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-flow_adapter!(
-    cs2_on_created_popup_event_a,
-    cs2_on_created_popup_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-flow_adapter!(
-    cs2_on_age_popup_event_a,
-    cs2_on_age_popup_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-flow_adapter!(
-    cs2_on_parent_email_entered_a,
-    cs2_on_parent_email_entered,
-    this = 0,
-    keyboard = 1,
-    event = 2
-);
-flow_adapter!(
-    cs2_on_save_account_answer_a,
-    cs2_on_save_account_answer,
-    this = 0,
-    child = 1,
-    event = 2
-);
-flow_adapter!(cs2_set_month_selection_a, cs2_set_month_selection, this = 0);
-flow_adapter!(cs2_set_day_selection_a, cs2_set_day_selection, this = 0);
-flow_adapter!(cs2_set_year_selection_a, cs2_set_year_selection, this = 0);
-flow_adapter!(
-    cs2_set_gender_selection_a,
-    cs2_set_gender_selection,
-    this = 0
-);
-flow_adapter!(cs2_set_legal_selection_a, cs2_set_legal_selection, this = 0);
-flow_adapter!(
-    cs2_fill_gender_list_a,
-    cs2_fill_gender_list,
-    this = 0,
-    list = 1,
-    flag = 2
-);
-flow_adapter!(
-    cs2_fill_month_list_a,
-    cs2_fill_month_list,
-    this = 0,
-    list = 1,
-    flag = 2
-);
-flow_adapter!(
-    cs2_fill_year_list_a,
-    cs2_fill_year_list,
-    this = 0,
-    list = 1,
-    year = 2
-);
-flow_adapter!(
-    cs2_fill_day_list_a,
-    cs2_fill_day_list,
-    this = 0,
-    list = 1,
-    month = 2,
-    year = 3,
-    selected = 4
-);
-value_adapter!(
-    cs2_get_days_in_month_a,
-    cs2_get_days_in_month,
-    this = 0,
-    month = 1,
-    year = 2
-);
-value_adapter!(
-    cs2_is_email_format_valid_a,
-    cs2_is_email_format_valid,
-    this = 0,
-    text = 1
-);
-value_adapter!(cs2_validate_fields_a, cs2_validate_fields, this = 0);
-value_adapter!(cs2_check_age_a, cs2_check_age, this = 0, code = 1);
-value_adapter!(
-    cs2_check_legal_accepted_a,
-    cs2_check_legal_accepted,
-    this = 0
-);
-value_adapter!(news_ctor_a, news_ctor, this = 0, a1 = 1);
-value_adapter!(news_ctor_2_a, news_ctor_2, this = 0);
-flow_adapter!(news_init_a, news_init, this = 0);
-flow_adapter!(news_v32_a, news_v32);
-flow_adapter!(news_update_a, news_update, this = 0);
-word_adapter!(
-    news_transition_in_a,
-    news_transition_in,
-    this = 0,
-    entering = 1
-);
-flow_adapter!(
-    news_on_widget_created_a,
-    news_on_widget_created,
-    _this = 0,
-    item = 1
-);
-flow_adapter!(
-    news_on_widget_action_a,
-    news_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-value_adapter!(news_v31_a, news_v31, this = 0, event = 1, data = 2);
-flow_adapter!(news_v25_a, news_v25, this = 0, popup = 1);
+pub fn rmp_ctor_a(c: &mut Cpu) {
+    adapt(c, rmp_ctor_a_entry)
+}
+
+fn rmp_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let text = a.d(3);
+    Ok(Out::raw(rmp_ctor(c, this, a1, a2, text)?))
+}
+
+pub fn rmp_dtor_a(c: &mut Cpu) {
+    adapt(c, rmp_dtor_a_entry)
+}
+
+fn rmp_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    rmp_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn rmp_init_a(c: &mut Cpu) {
+    adapt(c, rmp_init_a_entry)
+}
+
+fn rmp_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    rmp_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn rmp_update_a(c: &mut Cpu) {
+    adapt(c, rmp_update_a_entry)
+}
+
+fn rmp_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    rmp_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn rmp_v32_a(c: &mut Cpu) {
+    adapt(c, rmp_v32_a_entry)
+}
+
+fn rmp_v32_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    rmp_v32(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn rmp_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, rmp_on_widget_action_a_entry)
+}
+
+fn rmp_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    let a3 = a.d(3);
+    rmp_on_widget_action(c, this, widget, action, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn rmp_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, rmp_on_widget_notify_a_entry)
+}
+
+fn rmp_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let notification = a.d(2);
+    let value = a.d(3);
+    Ok(Out::word(rmp_on_widget_notify(
+        c,
+        this,
+        widget,
+        notification,
+        value,
+    )?))
+}
+
+pub fn rmp_v31_a(c: &mut Cpu) {
+    adapt(c, rmp_v31_a_entry)
+}
+
+fn rmp_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(rmp_v31(c, this, event, a2, a3)?))
+}
+
+pub fn rmp_transition_in_a(c: &mut Cpu) {
+    adapt(c, rmp_transition_in_a_entry)
+}
+
+fn rmp_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(rmp_transition_in(c, this)?))
+}
+
+pub fn rmp_add_message_a(c: &mut Cpu) {
+    adapt(c, rmp_add_message_a_entry)
+}
+
+fn rmp_add_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let message = a.d(1);
+    rmp_add_message(c, this, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn rmp_add_sent_message_a(c: &mut Cpu) {
+    adapt(c, rmp_add_sent_message_a_entry)
+}
+
+fn rmp_add_sent_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    rmp_add_sent_message(c, this, text)?;
+    Ok(Out::VOID)
+}
+
+pub fn rmp_load_messages_a(c: &mut Cpu) {
+    adapt(c, rmp_load_messages_a_entry)
+}
+
+fn rmp_load_messages_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    rmp_load_messages(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn rmp_refresh_text_a(c: &mut Cpu) {
+    adapt(c, rmp_refresh_text_a_entry)
+}
+
+fn rmp_refresh_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    rmp_refresh_text(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_ctor_a(c: &mut Cpu) {
+    adapt(c, chal_ctor_a_entry)
+}
+
+fn chal_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(chal_ctor(c, this, a1, a2)?))
+}
+
+pub fn chal_init_a(c: &mut Cpu) {
+    adapt(c, chal_init_a_entry)
+}
+
+fn chal_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    chal_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_transition_in_a(c: &mut Cpu) {
+    adapt(c, chal_transition_in_a_entry)
+}
+
+fn chal_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(chal_transition_in(c, this)?))
+}
+
+pub fn chal_on_activate_a(c: &mut Cpu) {
+    adapt(c, chal_on_activate_a_entry)
+}
+
+fn chal_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    chal_on_activate(c, this, a1)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_update_a(c: &mut Cpu) {
+    adapt(c, chal_update_a_entry)
+}
+
+fn chal_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    chal_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, chal_on_widget_created_a_entry)
+}
+
+fn chal_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    chal_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_apply_settings_a(c: &mut Cpu) {
+    adapt(c, chal_apply_settings_a_entry)
+}
+
+fn chal_apply_settings_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    chal_apply_settings(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, chal_on_widget_action_a_entry)
+}
+
+fn chal_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    chal_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_v32_a(c: &mut Cpu) {
+    adapt(c, chal_v32_a_entry)
+}
+
+fn chal_v32_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    chal_v32(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_set_settings_locked_a(c: &mut Cpu) {
+    adapt(c, chal_set_settings_locked_a_entry)
+}
+
+fn chal_set_settings_locked_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let on = a.d(1);
+    chal_set_settings_locked(c, this, on)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_init_setting_lists_a(c: &mut Cpu) {
+    adapt(c, chal_init_setting_lists_a_entry)
+}
+
+fn chal_init_setting_lists_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let all = a.d(1);
+    chal_init_setting_lists(c, this, all)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_update_inform_arrows_a(c: &mut Cpu) {
+    adapt(c, chal_update_inform_arrows_a_entry)
+}
+
+fn chal_update_inform_arrows_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    let on = a.d(2);
+    chal_update_inform_arrows(c, this, item, on)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_v33_a(c: &mut Cpu) {
+    adapt(c, chal_v33_a_entry)
+}
+
+fn chal_v33_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    chal_v33(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_on_child_event_a(c: &mut Cpu) {
+    adapt(c, chal_on_child_event_a_entry)
+}
+
+fn chal_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    chal_on_child_event(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_v31_a(c: &mut Cpu) {
+    adapt(c, chal_v31_a_entry)
+}
+
+fn chal_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let data = a.d(2);
+    Ok(Out::raw(chal_v31(c, this, event, data)?))
+}
+
+pub fn chal_show_waiting_a(c: &mut Cpu) {
+    adapt(c, chal_show_waiting_a_entry)
+}
+
+fn chal_show_waiting_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    chal_show_waiting_for_challenge(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_show_set_options_a(c: &mut Cpu) {
+    adapt(c, chal_show_set_options_a_entry)
+}
+
+fn chal_show_set_options_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    chal_show_set_options(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chal_fill_challenge_text_a(c: &mut Cpu) {
+    adapt(c, chal_fill_challenge_text_a_entry)
+}
+
+fn chal_fill_challenge_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let race = a.d(1);
+    let screen = a.d(2);
+    chal_fill_challenge_text(c, this, race, screen)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_ctor_a(c: &mut Cpu) {
+    adapt(c, cs2_ctor_a_entry)
+}
+
+fn cs2_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(cs2_ctor(c, this, a1)?))
+}
+
+pub fn cs2_init_a(c: &mut Cpu) {
+    adapt(c, cs2_init_a_entry)
+}
+
+fn cs2_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    cs2_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_update_a(c: &mut Cpu) {
+    adapt(c, cs2_update_a_entry)
+}
+
+fn cs2_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    cs2_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, cs2_on_widget_created_a_entry)
+}
+
+fn cs2_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    cs2_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, cs2_on_widget_action_a_entry)
+}
+
+fn cs2_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    cs2_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_v25_a(c: &mut Cpu) {
+    adapt(c, cs2_v25_a_entry)
+}
+
+fn cs2_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let menu = a.d(1);
+    cs2_v25(c, this, menu)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_submit_account_a(c: &mut Cpu) {
+    adapt(c, cs2_submit_account_a_entry)
+}
+
+fn cs2_submit_account_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let existing = a.d(1);
+    cs2_submit_account(c, this, existing)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_on_child_event_a(c: &mut Cpu) {
+    adapt(c, cs2_on_child_event_a_entry)
+}
+
+fn cs2_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    cs2_on_child_event(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_v31_a(c: &mut Cpu) {
+    adapt(c, cs2_v31_a_entry)
+}
+
+fn cs2_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let data = a.d(2);
+    Ok(Out::raw(cs2_v31(c, this, event, data)?))
+}
+
+pub fn cs2_on_submit_result_a(c: &mut Cpu) {
+    adapt(c, cs2_on_submit_result_a_entry)
+}
+
+fn cs2_on_submit_result_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let message = a.d(1);
+    cs2_on_submit_result(c, this, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_on_error_popup_event_a(c: &mut Cpu) {
+    adapt(c, cs2_on_error_popup_event_a_entry)
+}
+
+fn cs2_on_error_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    cs2_on_error_popup_event(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_on_created_popup_event_a(c: &mut Cpu) {
+    adapt(c, cs2_on_created_popup_event_a_entry)
+}
+
+fn cs2_on_created_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    cs2_on_created_popup_event(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_on_age_popup_event_a(c: &mut Cpu) {
+    adapt(c, cs2_on_age_popup_event_a_entry)
+}
+
+fn cs2_on_age_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    cs2_on_age_popup_event(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_on_parent_email_entered_a(c: &mut Cpu) {
+    adapt(c, cs2_on_parent_email_entered_a_entry)
+}
+
+fn cs2_on_parent_email_entered_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let keyboard = a.d(1);
+    let event = a.d(2);
+    cs2_on_parent_email_entered(c, this, keyboard, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_on_save_account_answer_a(c: &mut Cpu) {
+    adapt(c, cs2_on_save_account_answer_a_entry)
+}
+
+fn cs2_on_save_account_answer_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    cs2_on_save_account_answer(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_set_month_selection_a(c: &mut Cpu) {
+    adapt(c, cs2_set_month_selection_a_entry)
+}
+
+fn cs2_set_month_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    cs2_set_month_selection(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_set_day_selection_a(c: &mut Cpu) {
+    adapt(c, cs2_set_day_selection_a_entry)
+}
+
+fn cs2_set_day_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    cs2_set_day_selection(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_set_year_selection_a(c: &mut Cpu) {
+    adapt(c, cs2_set_year_selection_a_entry)
+}
+
+fn cs2_set_year_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    cs2_set_year_selection(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_set_gender_selection_a(c: &mut Cpu) {
+    adapt(c, cs2_set_gender_selection_a_entry)
+}
+
+fn cs2_set_gender_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    cs2_set_gender_selection(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_set_legal_selection_a(c: &mut Cpu) {
+    adapt(c, cs2_set_legal_selection_a_entry)
+}
+
+fn cs2_set_legal_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    cs2_set_legal_selection(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_fill_gender_list_a(c: &mut Cpu) {
+    adapt(c, cs2_fill_gender_list_a_entry)
+}
+
+fn cs2_fill_gender_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let list = a.d(1);
+    let flag = a.d(2);
+    cs2_fill_gender_list(c, this, list, flag)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_fill_month_list_a(c: &mut Cpu) {
+    adapt(c, cs2_fill_month_list_a_entry)
+}
+
+fn cs2_fill_month_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let list = a.d(1);
+    let flag = a.d(2);
+    cs2_fill_month_list(c, this, list, flag)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_fill_year_list_a(c: &mut Cpu) {
+    adapt(c, cs2_fill_year_list_a_entry)
+}
+
+fn cs2_fill_year_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let list = a.d(1);
+    let year = a.d(2);
+    cs2_fill_year_list(c, this, list, year)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_fill_day_list_a(c: &mut Cpu) {
+    adapt(c, cs2_fill_day_list_a_entry)
+}
+
+fn cs2_fill_day_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let list = a.d(1);
+    let month = a.d(2);
+    let year = a.d(3);
+    let selected = a.d(4);
+    cs2_fill_day_list(c, this, list, month, year, selected)?;
+    Ok(Out::VOID)
+}
+
+pub fn cs2_get_days_in_month_a(c: &mut Cpu) {
+    adapt(c, cs2_get_days_in_month_a_entry)
+}
+
+fn cs2_get_days_in_month_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let month = a.d(1);
+    let year = a.d(2);
+    Ok(Out::raw(cs2_get_days_in_month(c, this, month, year)?))
+}
+
+pub fn cs2_is_email_format_valid_a(c: &mut Cpu) {
+    adapt(c, cs2_is_email_format_valid_a_entry)
+}
+
+fn cs2_is_email_format_valid_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    Ok(Out::raw(cs2_is_email_format_valid(c, this, text)?))
+}
+
+pub fn cs2_validate_fields_a(c: &mut Cpu) {
+    adapt(c, cs2_validate_fields_a_entry)
+}
+
+fn cs2_validate_fields_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(cs2_validate_fields(c, this)?))
+}
+
+pub fn cs2_check_age_a(c: &mut Cpu) {
+    adapt(c, cs2_check_age_a_entry)
+}
+
+fn cs2_check_age_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let code = a.d(1);
+    Ok(Out::raw(cs2_check_age(c, this, code)?))
+}
+
+pub fn cs2_check_legal_accepted_a(c: &mut Cpu) {
+    adapt(c, cs2_check_legal_accepted_a_entry)
+}
+
+fn cs2_check_legal_accepted_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(cs2_check_legal_accepted(c, this)?))
+}
+
+pub fn news_ctor_a(c: &mut Cpu) {
+    adapt(c, news_ctor_a_entry)
+}
+
+fn news_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(news_ctor(c, this, a1)?))
+}
+
+pub fn news_ctor_2_a(c: &mut Cpu) {
+    adapt(c, news_ctor_2_a_entry)
+}
+
+fn news_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(news_ctor_2(c, this)?))
+}
+
+pub fn news_init_a(c: &mut Cpu) {
+    adapt(c, news_init_a_entry)
+}
+
+fn news_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    news_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn news_v32_a(c: &mut Cpu) {
+    adapt(c, news_v32_a_entry)
+}
+
+fn news_v32_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    news_v32(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn news_update_a(c: &mut Cpu) {
+    adapt(c, news_update_a_entry)
+}
+
+fn news_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    news_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn news_transition_in_a(c: &mut Cpu) {
+    adapt(c, news_transition_in_a_entry)
+}
+
+fn news_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let entering = a.d(1);
+    Ok(Out::word(news_transition_in(c, this, entering)?))
+}
+
+pub fn news_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, news_on_widget_created_a_entry)
+}
+
+fn news_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let _this = a.d(0);
+    let item = a.d(1);
+    news_on_widget_created(c, _this, item)?;
+    Ok(Out::VOID)
+}
+
+pub fn news_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, news_on_widget_action_a_entry)
+}
+
+fn news_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    news_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn news_v31_a(c: &mut Cpu) {
+    adapt(c, news_v31_a_entry)
+}
+
+fn news_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let data = a.d(2);
+    Ok(Out::raw(news_v31(c, this, event, data)?))
+}
+
+pub fn news_v25_a(c: &mut Cpu) {
+    adapt(c, news_v25_a_entry)
+}
+
+fn news_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let popup = a.d(1);
+    news_v25(c, this, popup)?;
+    Ok(Out::VOID)
+}
 
 /// `OnWidgetCreated` of the read-message popup does nothing.
 pub fn rmp_on_widget_created_a(c: &mut Cpu) {
@@ -2957,14 +3425,22 @@ pub fn rmp_on_widget_created_a(c: &mut Cpu) {
 
 /// The challenge popup's notify answer depends on the notification (`a2`) only.
 pub fn chal_on_widget_notify_a(c: &mut Cpu) {
-    abi::set_ret(c, chal_on_widget_notify(abi::arg64(c, 2)));
-    abi::ret(c);
+    adapt(c, chal_on_widget_notify_a_entry)
+}
+
+fn chal_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    abi::set_ret(c, chal_on_widget_notify(a.d(2)));
+    Ok(Out::VOID)
 }
 
 /// The news state's notify answer depends on the notification (`a2`) only.
 pub fn news_on_widget_notify_a(c: &mut Cpu) {
-    abi::set_ret(c, news_on_widget_notify(abi::arg64(c, 2)));
-    abi::ret(c);
+    adapt(c, news_on_widget_notify_a_entry)
+}
+
+fn news_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    abi::set_ret(c, news_on_widget_notify(a.d(2)));
+    Ok(Out::VOID)
 }
 
 /// A leap-year test on `a1` (a leaf; the receiver is not read).

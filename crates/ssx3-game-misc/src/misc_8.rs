@@ -22,13 +22,14 @@ const STREAM_FILE_PARSE_CHUNKS: u32 = 0x003d_fed0;
 const EA_MUTEX_LOCK: u32 = 0x003e_5700;
 #[cfg(test)]
 const EA_MUTEX_UNLOCK: u32 = 0x003e_5760;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -266,12 +267,14 @@ pub fn refpack_decode(c: &mut Cpu, dst: u32, src: u32, consumed: u32) -> u32 {
 }
 
 fn a_refpack_decode(c: &mut Cpu) {
-    let dst = arg(c, 0);
-    let src = arg(c, 1);
-    let consumed = arg(c, 2);
-    let v = refpack_decode(c, dst, src, consumed);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_refpack_decode)
+}
+
+fn e_refpack_decode(c: &mut Cpu, a: &Args) -> Done {
+    let dst = a.w(0);
+    let src = a.w(1);
+    let consumed = a.w(2);
+    Ok(Out::word(refpack_decode(c, dst, src, consumed)))
 }
 
 // --- StreamFile_ParseChunks (0x003dfed0). -----------------------------------------------------
@@ -603,12 +606,13 @@ pub fn stream_file_on_read(c: &mut Cpu, file: u32) -> R<()> {
 }
 
 fn a_stream_file_on_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let file = arg(c, 2);
-    if stream_file_on_read(c, file).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_stream_file_on_read)
+}
+
+fn e_stream_file_on_read(c: &mut Cpu, a: &Args) -> Done {
+    let file = a.w(2);
+    stream_file_on_read(c, file)?;
+    Ok(Out::VOID)
 }
 
 // --- StreamFile_StartNextRequest (0x003e0270). ------------------------------------------------
@@ -711,13 +715,14 @@ pub fn stream_file_start_next_request(c: &mut Cpu, this: u32, priority: u32) -> 
 }
 
 fn a_stream_file_start_next_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let priority = arg(c, 1);
-    if stream_file_start_next_request(c, this, priority).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_stream_file_start_next_request)
+}
+
+fn e_stream_file_start_next_request(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let priority = a.w(1);
+    stream_file_start_next_request(c, this, priority)?;
+    Ok(Out::VOID)
 }
 
 // --- libpad_SendActDma (0x003ff390). ----------------------------------------------------------
@@ -782,14 +787,13 @@ pub fn libpad_send_act_dma(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
 }
 
 fn a_libpad_send_act_dma(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let port = arg(c, 0);
-    let slot = arg(c, 1);
-    if let Ok(v) = libpad_send_act_dma(c, port, slot) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_libpad_send_act_dma)
+}
+
+fn e_libpad_send_act_dma(c: &mut Cpu, a: &Args) -> Done {
+    let port = a.w(0);
+    let slot = a.w(1);
+    Ok(Out::word(libpad_send_act_dma(c, port, slot)?))
 }
 
 // --- scePadSetActDirect (0x00400190). ---------------------------------------------------------
@@ -839,15 +843,14 @@ pub fn sce_pad_set_act_direct(c: &mut Cpu, port: u32, slot: u32, data: u32) -> R
 }
 
 fn a_sce_pad_set_act_direct(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let port = arg(c, 0);
-    let slot = arg(c, 1);
-    let data = arg(c, 2);
-    if let Ok(v) = sce_pad_set_act_direct(c, port, slot, data) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_sce_pad_set_act_direct)
+}
+
+fn e_sce_pad_set_act_direct(c: &mut Cpu, a: &Args) -> Done {
+    let port = a.w(0);
+    let slot = a.w(1);
+    let data = a.w(2);
+    Ok(Out::word(sce_pad_set_act_direct(c, port, slot, data)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

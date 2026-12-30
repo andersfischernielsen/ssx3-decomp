@@ -29,7 +29,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -918,91 +918,178 @@ fn done_u64_result(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_be_reward_int_is_concept_art_unlocked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_is_concept_art_unlocked(
+    adapt(c, e_be_reward_int_is_concept_art_unlocked)
+}
+
+fn e_be_reward_int_is_concept_art_unlocked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_concept_art_unlocked(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_u64_result(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_is_toy_unlocked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_is_toy_unlocked(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_reward_int_is_toy_unlocked)
+}
+
+fn e_be_reward_int_is_toy_unlocked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_toy_unlocked(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_is_video_unlocked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_is_video_unlocked(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_reward_int_is_video_unlocked)
+}
+
+fn e_be_reward_int_is_video_unlocked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_video_unlocked(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_is_rider_item_unlocked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        be_reward_int_is_rider_item_unlocked(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_reward_int_is_rider_item_unlocked)
+}
+
+fn e_be_reward_int_is_rider_item_unlocked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_rider_item_unlocked(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_get_audio_setting(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let value = be_reward_int_get_audio_setting(c, arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, value);
+    adapt(c, e_be_reward_int_get_audio_setting)
+}
+
+fn e_be_reward_int_get_audio_setting(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_audio_setting(
+        c,
+        a.d(1),
+        a.d(2),
+    )))
 }
 
 fn a_be_reward_int_get_collectible_threshold(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let value = be_reward_int_get_collectible_threshold(c, arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, value);
+    adapt(c, e_be_reward_int_get_collectible_threshold)
+}
+
+fn e_be_reward_int_get_collectible_threshold(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_collectible_threshold(
+        c,
+        a.d(1),
+        a.d(2),
+    )))
 }
 
 fn a_be_reward_int_get_mission_threshold(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let value = be_reward_int_get_mission_threshold(c, arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, value);
+    adapt(c, e_be_reward_int_get_mission_threshold)
+}
+
+fn e_be_reward_int_get_mission_threshold(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_mission_threshold(
+        c,
+        a.d(1),
+        a.d(2),
+    )))
 }
 
 fn a_be_reward_int_get_event_best_place(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        be_reward_int_get_event_best_place(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_reward_int_get_event_best_place)
+}
+
+fn e_be_reward_int_get_event_best_place(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_event_best_place(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_reward_int_get_event_record_value(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        be_reward_int_get_event_record_value(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_reward_int_get_event_record_value)
+}
+
+fn e_be_reward_int_get_event_record_value(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_event_record_value(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_reward_int_get_collectible_tier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        be_reward_int_get_collectible_tier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_reward_int_get_collectible_tier)
+}
+
+fn e_be_reward_int_get_collectible_tier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_collectible_tier(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_get_mission_tier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_mission_tier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_reward_int_get_mission_tier)
+}
+
+fn e_be_reward_int_get_mission_tier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_mission_tier(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_berewardint_has_points_tier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = berewardint_has_points_tier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64_result(c, ra, r);
+    adapt(c, e_berewardint_has_points_tier)
+}
+
+fn e_berewardint_has_points_tier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(berewardint_has_points_tier(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_get_next_points_threshold(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_next_points_threshold(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_reward_int_get_next_points_threshold)
+}
+
+fn e_be_reward_int_get_next_points_threshold(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_next_points_threshold(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_get_new_rewards(c: &mut Cpu) {
@@ -1012,16 +1099,25 @@ fn a_be_reward_int_get_new_rewards(c: &mut Cpu) {
 }
 
 fn a_be_reward_int_get_new_reward_total(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_new_reward_total(c);
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_reward_int_get_new_reward_total)
+}
+
+fn e_be_reward_int_get_new_reward_total(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_get_new_reward_total(c)?))
 }
 
 fn a_be_reward_int_grant_rival_rewards(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        be_reward_int_grant_rival_rewards(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_reward_int_grant_rival_rewards)
+}
+
+fn e_be_reward_int_grant_rival_rewards(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_grant_rival_rewards(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_bereward_int_get_medal_reward_id(c: &mut Cpu) {
@@ -1031,52 +1127,82 @@ fn a_bereward_int_get_medal_reward_id(c: &mut Cpu) {
 }
 
 fn a_be_reward_int_grant_medal_reward(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_grant_medal_reward(
+    adapt(c, e_be_reward_int_grant_medal_reward)
+}
+
+fn e_be_reward_int_grant_medal_reward(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_grant_medal_reward(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64_result(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_reward_int_on_collectible_collected(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_on_collectible_collected(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_reward_int_on_collectible_collected)
+}
+
+fn e_be_reward_int_on_collectible_collected(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_on_collectible_collected(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_on_mission_completed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_on_mission_completed(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_reward_int_on_mission_completed)
+}
+
+fn e_be_reward_int_on_mission_completed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_on_mission_completed(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_is_reward_granted(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_is_reward_granted(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_reward_int_is_reward_granted)
+}
+
+fn e_be_reward_int_is_reward_granted(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_reward_granted(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_reward_test_granted_bit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let value = reward_test_granted_bit(c, arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, value);
+    adapt(c, e_reward_test_granted_bit)
+}
+
+fn e_reward_test_granted_bit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(reward_test_granted_bit(c, a.d(1), a.d(2))))
 }
 
 fn a_be_reward_int_set_granted_bit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let value = be_reward_int_set_granted_bit(c, arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, value);
+    adapt(c, e_be_reward_int_set_granted_bit)
+}
+
+fn e_be_reward_int_set_granted_bit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_set_granted_bit(c, a.d(1), a.d(2))))
 }
 
 fn a_be_reward_int_get_track_peak(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let value = be_reward_int_get_track_peak(c, arg64(c, 1));
-    done_u32(c, ra, value);
+    adapt(c, e_be_reward_int_get_track_peak)
+}
+
+fn e_be_reward_int_get_track_peak(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_track_peak(c, a.d(1))))
 }
 
 fn a_be_reward_int_get_rewards_file(c: &mut Cpu) {
@@ -1086,21 +1212,31 @@ fn a_be_reward_int_get_rewards_file(c: &mut Cpu) {
 }
 
 fn a_be_reward_int_new_rewards_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_new_rewards_ctor(c, arg64(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_reward_int_new_rewards_ctor)
+}
+
+fn e_be_reward_int_new_rewards_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_new_rewards_ctor(c, a.d(0))?))
 }
 
 fn a_be_reward_int_clear_new_rewards(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_clear_new_rewards(c, arg64(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_reward_int_clear_new_rewards)
+}
+
+fn e_be_reward_int_clear_new_rewards(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_clear_new_rewards(c, a.d(0))?))
 }
 
 fn a_be_reward_int_new_rewards_set_bit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let value = be_reward_int_new_rewards_set_bit(c, arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, value);
+    adapt(c, e_be_reward_int_new_rewards_set_bit)
+}
+
+fn e_be_reward_int_new_rewards_set_bit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_new_rewards_set_bit(
+        c,
+        a.d(1),
+        a.d(2),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

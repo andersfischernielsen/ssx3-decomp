@@ -12,12 +12,12 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, and the stale
 //! argument lanes for callees that do not read them. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,15 +123,21 @@ pub fn cworld_sound_global_ctors(c: &mut Cpu) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_world_sound_collect_subtree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_sound_collect_subtree(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_world_sound_collect_subtree)
+}
+
+fn e_world_sound_collect_subtree(c: &mut Cpu, a: &Args) -> Done {
+    world_sound_collect_subtree(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cworld_sound_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cworld_sound_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_cworld_sound_global_ctors)
+}
+
+fn e_cworld_sound_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    cworld_sound_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

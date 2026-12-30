@@ -8,7 +8,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_VTABLE: u32 = 8;
 const STATE_NAME: u32 = 0xc;
@@ -171,12 +171,13 @@ fn clear_color_adapter(c: &mut Cpu) {
 }
 
 fn irradiance_free_adapter(c: &mut Cpu) {
-    let database = abi::arg(c, 0);
-    let ra = c.g[RA][0];
-    if irradiance_free(c, database).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, irradiance_free_adapter_entry)
+}
+
+fn irradiance_free_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let database = a.w(0);
+    irradiance_free(c, database)?;
+    Ok(Out::VOID)
 }
 
 fn start_event_adapter(c: &mut Cpu) {

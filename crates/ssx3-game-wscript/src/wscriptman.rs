@@ -100,7 +100,7 @@ const MAN_RUN_MISSION_SETUP: u32 = 0x0030_8db8;
 const MAN_DEACTIVATE_MISSION: u32 = 0x0030_9b00;
 #[cfg(test)]
 const RIDER_RESET_MISSION_METRIX: u32 = 0x0010_f2b8;
-use crate::abi::{arg, ret, set_fcc, set_fret, set_ret};
+use crate::abi::{arg, ret, set_fcc, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -110,7 +110,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::{
     AnimModel, LodRef, ModelPart, read_model, read_record, with_model,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::scratch;
@@ -3549,9 +3549,18 @@ fn a_wscript_process_terminate(c: &mut Cpu) {
 }
 
 fn a_wscript_man_create_mission(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_create_mission(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_create_mission)
+}
+
+fn e_wscript_man_create_mission(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_create_mission(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_wscript_man_start_process(c: &mut Cpu) {
@@ -3567,28 +3576,48 @@ fn a_wscript_man_stop_process(c: &mut Cpu) {
 }
 
 fn a_post_trigger_event(c: &mut Cpu) {
-    wscript_man_post_trigger_event(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_post_trigger_event)
+}
+
+fn e_post_trigger_event(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_post_trigger_event(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_post_jump_event(c: &mut Cpu) {
-    wscript_man_post_jump_event(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_post_jump_event)
+}
+
+fn e_post_jump_event(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_post_jump_event(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_post_trick_event(c: &mut Cpu) {
-    wscript_man_post_trick_event(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_post_trick_event)
+}
+
+fn e_post_trick_event(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_post_trick_event(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_post_wipeout_event(c: &mut Cpu) {
-    wscript_man_post_wipeout_event(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_post_wipeout_event)
+}
+
+fn e_post_wipeout_event(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_post_wipeout_event(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_post_reset_event(c: &mut Cpu) {
-    wscript_man_post_reset_event(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_post_reset_event)
+}
+
+fn e_post_reset_event(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_post_reset_event(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_wscript_man_activate_process(c: &mut Cpu) {
@@ -3610,18 +3639,21 @@ fn a_wscript_man_deactivate_mission(c: &mut Cpu) {
 }
 
 fn a_wscript_man_get_hud_target_height(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = wscript_man_get_hud_target_height(c, arg(c, 0)) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_wscript_man_get_hud_target_height)
+}
+
+fn e_wscript_man_get_hud_target_height(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(wscript_man_get_hud_target_height(c, a.w(0))?))
 }
 
 fn a_wscript_man_table_has_function(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_table_has_function(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_wscript_man_table_has_function)
+}
+
+fn e_wscript_man_table_has_function(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        wscript_man_table_has_function(c, a.w(0), a.w(1), a.w(2)).map(u32::from)?,
+    ))
 }
 
 fn a_wscript_man_call_table_function(c: &mut Cpu) {
@@ -3631,21 +3663,33 @@ fn a_wscript_man_call_table_function(c: &mut Cpu) {
 }
 
 fn a_wscript_man_has_obj_script1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_has_obj_script1(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_wscript_man_has_obj_script1)
+}
+
+fn e_wscript_man_has_obj_script1(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        wscript_man_has_obj_script1(c, a.w(0), a.w(1)).map(u32::from)?,
+    ))
 }
 
 fn a_wscript_man_is_scripted_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_is_scripted_instance(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_wscript_man_is_scripted_instance)
+}
+
+fn e_wscript_man_is_scripted_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        wscript_man_is_scripted_instance(c, a.w(0), a.w(1)).map(u32::from)?,
+    ))
 }
 
 fn a_wscript_man_has_kill_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_has_kill_script(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_wscript_man_has_kill_script)
+}
+
+fn e_wscript_man_has_kill_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        wscript_man_has_kill_script(c, a.w(0), a.w(1)).map(u32::from)?,
+    ))
 }
 
 fn a_wscript_man_run_obj_script0(c: &mut Cpu) {
@@ -3667,15 +3711,19 @@ fn a_wscript_man_goto_task(c: &mut Cpu) {
 }
 
 fn a_wscript_man_get_current_mission(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_get_current_mission(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_get_current_mission)
+}
+
+fn e_wscript_man_get_current_mission(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_get_current_mission(c, a.w(0))?))
 }
 
 fn a_wscript_process_list_ctor(c: &mut Cpu) {
-    let v = wscript_process_list_ctor(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_process_list_ctor)
+}
+
+fn e_wscript_process_list_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_ctor(c, a.w(0))))
 }
 
 fn a_w_script_process_list_dtor(c: &mut Cpu) {
@@ -3697,55 +3745,93 @@ fn a_wscript_process_list_delete_all(c: &mut Cpu) {
 }
 
 fn a_wscript_process_list_pop_front(c: &mut Cpu) {
-    let v = wscript_process_list_pop_front(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_process_list_pop_front)
+}
+
+fn e_wscript_process_list_pop_front(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_pop_front(c, a.w(0))))
 }
 
 fn a_wscript_process_list_push_front(c: &mut Cpu) {
-    let v = wscript_process_list_push_front(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_process_list_push_front)
+}
+
+fn e_wscript_process_list_push_front(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_push_front(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_wscript_process_list_push_back(c: &mut Cpu) {
-    wscript_process_list_push_back(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_wscript_process_list_push_back)
+}
+
+fn e_wscript_process_list_push_back(c: &mut Cpu, a: &Args) -> Done {
+    wscript_process_list_push_back(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_wscript_process_list_push_front_2(c: &mut Cpu) {
-    let v = wscript_process_list_push_front_2(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_process_list_push_front_2)
+}
+
+fn e_wscript_process_list_push_front_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_push_front_2(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_wscript_process_list_remove(c: &mut Cpu) {
-    let v = wscript_process_list_remove(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_process_list_remove)
+}
+
+fn e_wscript_process_list_remove(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_remove(c, a.w(0), a.w(1))))
 }
 
 fn a_wscript_process_list_find_by_id(c: &mut Cpu) {
-    let v = wscript_process_list_find_by_id(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_process_list_find_by_id)
+}
+
+fn e_wscript_process_list_find_by_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_find_by_id(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_wscript_process_list_find_mission_by_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_process_list_find_mission_by_id(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_wscript_process_list_find_mission_by_id)
+}
+
+fn e_wscript_process_list_find_mission_by_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_find_mission_by_id(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_wscript_process_list_contains(c: &mut Cpu) {
-    let v = wscript_process_list_contains(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_process_list_contains)
+}
+
+fn e_wscript_process_list_contains(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_contains(c, a.w(0), a.w(1))))
 }
 
 fn a_wscript_man_set_pending_rider_config(c: &mut Cpu) {
-    wscript_man_set_pending_rider_config(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_wscript_man_set_pending_rider_config)
+}
+
+fn e_wscript_man_set_pending_rider_config(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_set_pending_rider_config(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_wscript_man_request_mission_start(c: &mut Cpu) {
@@ -3785,9 +3871,15 @@ fn a_w_script_man_collect_item(c: &mut Cpu) {
 }
 
 fn a_wscript_man_get_collected_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_get_collected_count(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_get_collected_count)
+}
+
+fn e_wscript_man_get_collected_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_get_collected_count(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_wscript_man_add_collect_items(c: &mut Cpu) {
@@ -3803,8 +3895,12 @@ fn a_wscriptman_load_process_list(c: &mut Cpu) {
 }
 
 fn a_wscript_man_reset_collect_set(c: &mut Cpu) {
-    wscript_man_reset_collect_set(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_wscript_man_reset_collect_set)
+}
+
+fn e_wscript_man_reset_collect_set(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_reset_collect_set(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_wscript_man_collect_set_mark_item(c: &mut Cpu) {
@@ -3814,9 +3910,11 @@ fn a_wscript_man_collect_set_mark_item(c: &mut Cpu) {
 }
 
 fn a_wscript_man_collect_set_get_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_collect_set_get_count(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_collect_set_get_count)
+}
+
+fn e_wscript_man_collect_set_get_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_collect_set_get_count(c, a.w(0))?))
 }
 
 fn a_wscript_man_collect_set_load(c: &mut Cpu) {
@@ -3826,9 +3924,11 @@ fn a_wscript_man_collect_set_load(c: &mut Cpu) {
 }
 
 fn a_wscript_man_cmd_queue_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_cmd_queue_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_cmd_queue_ctor)
+}
+
+fn e_wscript_man_cmd_queue_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_cmd_queue_ctor(c, a.w(0))?))
 }
 
 fn a_wscript_man_reset_command_queue(c: &mut Cpu) {
@@ -3844,8 +3944,12 @@ fn a_wscript_man_event_queue_reset(c: &mut Cpu) {
 }
 
 fn a_wscript_man_event_queue_push(c: &mut Cpu) {
-    wscript_man_event_queue_push(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_wscript_man_event_queue_push)
+}
+
+fn e_wscript_man_event_queue_push(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_event_queue_push(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_wscript_man_sub_obj_dtor_d420(c: &mut Cpu) {
@@ -3855,9 +3959,11 @@ fn a_wscript_man_sub_obj_dtor_d420(c: &mut Cpu) {
 }
 
 fn a_rider_model_ctor(c: &mut Cpu) {
-    let v = rider_model_ctor(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rider_model_ctor)
+}
+
+fn e_rider_model_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_model_ctor(c, a.w(0))))
 }
 
 fn a_rider_model_alloc_model_refs(c: &mut Cpu) {
@@ -3867,9 +3973,11 @@ fn a_rider_model_alloc_model_refs(c: &mut Cpu) {
 }
 
 fn a_dead_node_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dead_node_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_dead_node_ctor)
+}
+
+fn e_dead_node_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dead_node_ctor(c, a.w(0), a.w(1))?))
 }
 
 fn a_wscript_man_call_func(c: &mut Cpu) {
@@ -3915,21 +4023,33 @@ fn a_wscript_man_run_kill_script(c: &mut Cpu) {
 }
 
 fn a_wscript_man_has_obj_script5(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_has_obj_script5(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_wscript_man_has_obj_script5)
+}
+
+fn e_wscript_man_has_obj_script5(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        wscript_man_has_obj_script5(c, a.w(0), a.w(1)).map(u32::from)?,
+    ))
 }
 
 fn a_wscript_man_collect_set_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_collect_set_save(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_collect_set_save)
+}
+
+fn e_wscript_man_collect_set_save(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_collect_set_save(c, a.w(0), a.w(1))?))
 }
 
 fn a_wscript_process_list_find_by_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_process_list_find_by_name(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_wscript_process_list_find_by_name)
+}
+
+fn e_wscript_process_list_find_by_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_find_by_name(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_wscript_man_unlink_process(c: &mut Cpu) {
@@ -3981,60 +4101,104 @@ fn a_rider_model_dtor(c: &mut Cpu) {
 }
 
 fn a_wscript_man_mission_command(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_mission_command(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_mission_command)
+}
+
+fn e_wscript_man_mission_command(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_mission_command(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_wscript_man_post_air_event(c: &mut Cpu) {
-    wscript_man_post_air_event(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_wscript_man_post_air_event)
+}
+
+fn e_wscript_man_post_air_event(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_post_air_event(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_wscript_process_list_count(c: &mut Cpu) {
-    let v = wscript_process_list_count(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_process_list_count)
+}
+
+fn e_wscript_process_list_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_count(c, a.w(0))))
 }
 
 fn a_wscript_man_get_event_arg(c: &mut Cpu) {
-    let v = wscript_man_get_event_arg(c, arg(c, 0), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_wscript_man_get_event_arg)
+}
+
+fn e_wscript_man_get_event_arg(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_get_event_arg(c, a.w(0), a.w(2))))
 }
 
 // The adapters of list n6-wscript-wscriptman-5.
 
 fn a_wscript_process_list_find_mission_by_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_process_list_find_mission_by_name(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_wscript_process_list_find_mission_by_name)
+}
+
+fn e_wscript_process_list_find_mission_by_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_process_list_find_mission_by_name(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_wscript_man_find_mission_by_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_find_mission_by_id(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_find_mission_by_id)
+}
+
+fn e_wscript_man_find_mission_by_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_find_mission_by_id(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_wscript_man_set_pending_request_a(c: &mut Cpu) {
-    wscript_man_set_pending_request_a(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_wscript_man_set_pending_request_a)
+}
+
+fn e_wscript_man_set_pending_request_a(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_set_pending_request_a(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_wscript_man_set_pending_request_b(c: &mut Cpu) {
-    wscript_man_set_pending_request_b(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_wscript_man_set_pending_request_b)
+}
+
+fn e_wscript_man_set_pending_request_b(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_set_pending_request_b(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_wscript_man_set_pending_request_c(c: &mut Cpu) {
-    wscript_man_set_pending_request_c(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_wscript_man_set_pending_request_c)
+}
+
+fn e_wscript_man_set_pending_request_c(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_set_pending_request_c(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_wscript_man_set_hud_height_target(c: &mut Cpu) {
-    wscript_man_set_hud_height_target(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_wscript_man_set_hud_height_target)
+}
+
+fn e_wscript_man_set_hud_height_target(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_set_hud_height_target(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_wscript_man_request_mission_abort(c: &mut Cpu) {
@@ -4050,68 +4214,119 @@ fn a_wscript_man_request_mission_end_2(c: &mut Cpu) {
 }
 
 fn a_wscript_man_is_process_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_is_process_active(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_wscript_man_is_process_active)
+}
+
+fn e_wscript_man_is_process_active(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        wscript_man_is_process_active(c, a.w(0), a.w(1)).map(u32::from)?,
+    ))
 }
 
 fn a_wscriptman_debugprintf(c: &mut Cpu) {
-    let v = wscriptman_debugprintf(arg(c, 0));
+    adapt(c, e_wscriptman_debugprintf)
+}
+
+fn e_wscriptman_debugprintf(c: &mut Cpu, a: &Args) -> Done {
+    let v = wscriptman_debugprintf(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_wscript_man_static_init(c: &mut Cpu) {
-    wscript_man_static_init(c, crate::abi::arg64(c, 0), crate::abi::arg64(c, 1));
-    ret(c);
+    adapt(c, e_wscript_man_static_init)
+}
+
+fn e_wscript_man_static_init(c: &mut Cpu, a: &Args) -> Done {
+    wscript_man_static_init(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_wscriptman_pop_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscriptman_pop_event(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_wscriptman_pop_event)
+}
+
+fn e_wscriptman_pop_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscriptman_pop_event(c, a.w(0))?))
 }
 
 fn a_wscriptman_peek_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscriptman_peek_event(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_wscriptman_peek_event)
+}
+
+fn e_wscriptman_peek_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscriptman_peek_event(c, a.w(0))?))
 }
 
 fn a_wscriptprocess_run_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscriptprocess_run_callback(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_wscriptprocess_run_callback)
+}
+
+fn e_wscriptprocess_run_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscriptprocess_run_callback(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_wscripttask_run_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscripttask_run_callback(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_wscripttask_run_callback)
+}
+
+fn e_wscripttask_run_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscripttask_run_callback(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_wscriptman_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscriptman_global_ctors(c);
-    done(c, ra, r);
+    adapt(c, e_wscriptman_global_ctors)
+}
+
+fn e_wscriptman_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(wscriptman_global_ctors(c)?))
 }
 
 fn a_wscript_man_create_process_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_create_process_2(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_create_process_2)
+}
+
+fn e_wscript_man_create_process_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_create_process_2(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_wscript_man_delete_process_by_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_delete_process_by_id(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_delete_process_by_id)
+}
+
+fn e_wscript_man_delete_process_by_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_delete_process_by_id(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_wscript_man_request_mission_playback_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_request_mission_playback_2(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_request_mission_playback_2)
+}
+
+fn e_wscript_man_request_mission_playback_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_request_mission_playback_2(
+        c,
+        a.w(0),
+    )?))
 }
 
 fn a_wscript_man_check_rider_gate(c: &mut Cpu) {
@@ -4132,9 +4347,18 @@ fn a_wscript_man_load_state(c: &mut Cpu) {
 }
 
 fn a_wscript_mission_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_mission_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_wscript_mission_ctor)
+}
+
+fn e_wscript_mission_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_mission_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_wscript_mission_dtor(c: &mut Cpu) {
@@ -4185,13 +4409,21 @@ fn a_wscript_man_render(c: &mut Cpu) {
 }
 
 fn a_wscript_process_is_mission(c: &mut Cpu) {
+    adapt(c, e_wscript_process_is_mission)
+}
+
+fn e_wscript_process_is_mission(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, wscript_process_is_mission() as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_wscript_mission_is_mission(c: &mut Cpu) {
+    adapt(c, e_wscript_mission_is_mission)
+}
+
+fn e_wscript_mission_is_mission(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, wscript_mission_is_mission() as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -24,12 +24,12 @@
 //! heads and charge no cycles, so the 60 Hz fixtures never trigger them), and stale argument
 //! registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -903,14 +903,6 @@ pub fn tag_field_decode_hex(c: &mut Cpu, data: u32, buf: u32, len: i64) -> u64 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -920,60 +912,93 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_tag_field_get_number(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tag_field_get_number(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_tag_field_get_number)
+}
+
+fn e_tag_field_get_number(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_get_number(c, a.w(0), a.d(1))))
 }
 
 fn a_tag_field_get_flags(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tag_field_get_flags(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_tag_field_get_flags)
+}
+
+fn e_tag_field_get_flags(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_get_flags(c, a.w(0), a.d(1))))
 }
 
 fn a_tag_field_get_address(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tag_field_get_address(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_tag_field_get_address)
+}
+
+fn e_tag_field_get_address(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_get_address(c, a.w(0), a.d(1))))
 }
 
 fn a_tag_field_get_token(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tag_field_get_token(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_tag_field_get_token)
+}
+
+fn e_tag_field_get_token(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_get_token(c, a.w(0), a.d(1))))
 }
 
 fn a_tag_field_printf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let va = [arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6), arg(c, 7)];
-    let r = tag_field_printf(c, arg(c, 0), arg64(c, 1) as i64, arg(c, 2), va);
-    done_u32(c, ra, r);
+    adapt(c, e_tag_field_printf)
+}
+
+fn e_tag_field_printf(c: &mut Cpu, a: &Args) -> Done {
+    let va = [a.w(3), a.w(4), a.w(5), a.w(6), a.w(7)];
+    Ok(Out::word(tag_field_printf(
+        c,
+        a.w(0),
+        a.d(1) as i64,
+        a.w(2),
+        va,
+    )?))
 }
 
 fn a_tag_field_get_delim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_get_delim(
+    adapt(c, e_tag_field_get_delim)
+}
+
+fn e_tag_field_get_delim(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_get_delim(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg64(c, 2) as i64,
-        arg(c, 3),
-        arg64(c, 4) as i64,
-        arg64(c, 5) as i64,
-    );
-    done_u64(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.d(2) as i64,
+        a.w(3),
+        a.d(4) as i64,
+        a.d(5) as i64,
+    )?))
 }
 
 fn a_tag_field_get_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_get_string(c, arg(c, 0), arg(c, 1), arg64(c, 2) as i64, arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_tag_field_get_string)
+}
+
+fn e_tag_field_get_string(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_get_string(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2) as i64,
+        a.w(3),
+    )?))
 }
 
 fn a_tag_field_decode_hex(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tag_field_decode_hex(c, arg(c, 0), arg(c, 1), arg64(c, 2) as i64);
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_tag_field_decode_hex)
+}
+
+fn e_tag_field_decode_hex(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_decode_hex(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2) as i64,
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

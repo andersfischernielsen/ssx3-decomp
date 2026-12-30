@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{GameModule, OcclusionMan};
 use ssx3_game_base::scratch::lend;
 use ssx3_vu::vu::vu0lib::PlaneSet;
@@ -810,28 +811,36 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_world_get_instances_man(c: &mut Cpu) {
-    let r = world_get_instances_man(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_world_get_instances_man)
+}
+
+fn e_world_get_instances_man(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(world_get_instances_man(c)))
 }
 
 fn a_world_get_avalanche_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
-    let r = world_get_avalanche_matrix(c, a);
-    done(c, ra, r);
+    adapt(c, e_world_get_avalanche_matrix)
+}
+
+fn e_world_get_avalanche_matrix(c: &mut Cpu, args: &Args) -> Done {
+    let a = [args.w(0), args.w(1), args.w(2), args.w(3)];
+    Ok(Out::word(world_get_avalanche_matrix(c, a)?))
 }
 
 fn a_world_is_occluded(c: &mut Cpu) {
-    let r = world_is_occluded(c, arg(c, 0));
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, e_world_is_occluded)
+}
+
+fn e_world_is_occluded(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_is_occluded(c, a.w(0)) as u32))
 }
 
 fn a_stats_man_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stats_man_create(c);
-    done(c, ra, r);
+    adapt(c, e_stats_man_create)
+}
+
+fn e_stats_man_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(stats_man_create(c)?))
 }
 
 /// `StatsProcess_UpdateStub` (0x2d21b0) and `StatsProcess_RenderStub` (0x2d21b8): empty hooks.
@@ -840,9 +849,11 @@ fn a_empty(c: &mut Cpu) {
 }
 
 fn a_stats_man_ctor(c: &mut Cpu) {
-    let r = stats_man_ctor(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_stats_man_ctor)
+}
+
+fn e_stats_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(stats_man_ctor(c, a.w(0))))
 }
 
 fn a_halo_draw_quad(c: &mut Cpu) {
@@ -855,20 +866,29 @@ fn a_halo_draw_quad(c: &mut Cpu) {
 /// `SSXStatsMan_DebugPrintf` (0x2d2948): a variadic do-nothing that returns its first argument
 /// (the old body only spilled the other argument registers to its own frame).
 fn a_stats_man_debug_printf(c: &mut Cpu) {
-    let v = arg(c, 0);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_stats_man_debug_printf)
+}
+
+fn e_stats_man_debug_printf(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(arg(c, 0)))
 }
 
 fn a_stats_man_static_init_destroy(c: &mut Cpu) {
-    stats_man_static_init_destroy(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_stats_man_static_init_destroy)
+}
+
+fn e_stats_man_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    stats_man_static_init_destroy(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_stats_man_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stats_man_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_stats_man_global_ctors)
+}
+
+fn e_stats_man_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    stats_man_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

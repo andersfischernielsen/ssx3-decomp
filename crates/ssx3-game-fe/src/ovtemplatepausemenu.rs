@@ -8,11 +8,27 @@ use crate::ui_boundaries::{str_hash, str_hash_bytes};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
+
+#[cfg(test)]
+macro_rules! state_adapter {
+    ($adapter:ident, $body:ident $(, $extra:expr)*) => {
+        fn $adapter(c: &mut Cpu) {
+            let this = abi::arg64(c, 0);
+            let ra = c.g[RA][0];
+            if $body(c, this $(, $extra)*).is_ok() {
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
 
 const VTABLE: u32 = 8;
 const STATE_NAME: u32 = 0x0c;
@@ -620,19 +636,6 @@ pub fn handle_input() -> u32 {
     0
 }
 
-macro_rules! state_adapter {
-    ($adapter:ident, $body:ident $(, $extra:expr)*) => {
-        fn $adapter(c: &mut Cpu) {
-            let this = abi::arg64(c, 0);
-            let ra = c.g[RA][0];
-            if $body(c, this $(, $extra)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 #[cfg(test)]
 fn on_activate_a(c: &mut Cpu) {
     let this = abi::arg64(c, 0);
@@ -646,16 +649,65 @@ fn on_activate_a(c: &mut Cpu) {
 }
 
 fn on_widget_notify_a(c: &mut Cpu) {
-    let result = on_widget_notify(abi::arg64(c, 2));
-    abi::set_ret(c, result);
-    abi::ret(c);
+    adapt(c, on_widget_notify_a_entry)
 }
 
-state_adapter!(init_mode1_a, init_mode, 1);
-state_adapter!(init_mode2_a, init_mode, 2);
-state_adapter!(init_mode3_a, init_mode, 3);
-state_adapter!(init_mode4_a, init_mode, 4);
-state_adapter!(init_mode5_a, init_mode, 5);
+fn on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = on_widget_notify(a.d(2));
+    abi::set_ret(c, result);
+    Ok(Out::VOID)
+}
+
+fn init_mode1_a(c: &mut Cpu) {
+    adapt(c, init_mode1_a_entry)
+}
+
+fn init_mode1_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    init_mode(c, this, 1)?;
+    Ok(Out::VOID)
+}
+
+fn init_mode2_a(c: &mut Cpu) {
+    adapt(c, init_mode2_a_entry)
+}
+
+fn init_mode2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    init_mode(c, this, 2)?;
+    Ok(Out::VOID)
+}
+
+fn init_mode3_a(c: &mut Cpu) {
+    adapt(c, init_mode3_a_entry)
+}
+
+fn init_mode3_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    init_mode(c, this, 3)?;
+    Ok(Out::VOID)
+}
+
+fn init_mode4_a(c: &mut Cpu) {
+    adapt(c, init_mode4_a_entry)
+}
+
+fn init_mode4_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    init_mode(c, this, 4)?;
+    Ok(Out::VOID)
+}
+
+fn init_mode5_a(c: &mut Cpu) {
+    adapt(c, init_mode5_a_entry)
+}
+
+fn init_mode5_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    init_mode(c, this, 5)?;
+    Ok(Out::VOID)
+}
+
 #[cfg(test)]
 state_adapter!(resume_audio_a, resume_game_audio);
 #[cfg(test)]
@@ -672,14 +724,15 @@ fn init_mode6_a(c: &mut Cpu) {
 }
 
 fn play_icon_anim_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let index = abi::arg(c, 1);
-    let focused = abi::arg64(c, 2) != 0;
-    let ra = c.g[RA][0];
-    if play_icon_anim(c, this, index, focused).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, play_icon_anim_a_entry)
+}
+
+fn play_icon_anim_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.w(1);
+    let focused = a.d(2) != 0;
+    play_icon_anim(c, this, index, focused)?;
+    Ok(Out::VOID)
 }
 
 #[cfg(test)]
@@ -707,46 +760,44 @@ fn on_widget_action_a(c: &mut Cpu) {
 }
 
 fn ctor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if let Ok(result) = ctor(c, this, 0, 0, false) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, ctor_a_entry)
+}
+
+fn ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ctor(c, this, 0, 0, false)?))
 }
 
 fn ctor_2_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let owner = abi::arg64(c, 1);
-    let overlay = abi::arg64(c, 2);
-    let ra = c.g[RA][0];
-    if let Ok(result) = ctor(c, this, owner, overlay, true) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, ctor_2_a_entry)
+}
+
+fn ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let owner = a.d(1);
+    let overlay = a.d(2);
+    Ok(Out::raw(ctor(c, this, owner, overlay, true)?))
 }
 
 fn dtor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let flags = abi::arg64(c, 1);
-    let context = abi::arg64(c, 2);
-    let ra = c.g[RA][0];
-    if dtor(c, this, flags, context).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, dtor_a_entry)
+}
+
+fn dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let context = a.d(2);
+    dtor(c, this, flags, context)?;
+    Ok(Out::VOID)
 }
 
 fn transition_in_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if let Ok(result) = transition_in(c, this) {
-        abi::set_ret(c, result);
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, transition_in_a_entry)
+}
+
+fn transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(transition_in(c, this)?))
 }
 
 #[cfg(test)]
@@ -766,8 +817,12 @@ fn on_deactivate_a(c: &mut Cpu) {
 }
 
 fn handle_input_a(c: &mut Cpu) {
+    adapt(c, handle_input_a_entry)
+}
+
+fn handle_input_a_entry(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, handle_input());
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

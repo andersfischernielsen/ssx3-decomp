@@ -16,7 +16,7 @@
 //! ignore them, and the conditional live `v0` of `cUITextScroll_RefreshText` (preserved in the
 //! adapter from the path's own value). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -24,13 +24,13 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
 
 use crate::uitext::{
     R_COLOR, R_SCALE_X, R_SCALE_Y, R_X, R_Y, align_value, bit, call_refresh_slot, draw_text,
     font_height_and_scale_y, font_measure_value, set_draw_layer, set_font_color,
     set_font_draw_scale, set_font_shadow, set_font_shadow_offset,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -401,27 +401,21 @@ pub fn ui_text_scroll_remove_line(c: &mut Cpu, this: u32, index: u64) -> R<u64> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_c_ui_text_scroll_render(c: &mut Cpu) {
+    adapt(c, e_c_ui_text_scroll_render)
 }
 
-fn a_c_ui_text_scroll_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_text_scroll_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn e_c_ui_text_scroll_render(c: &mut Cpu, a: &Args) -> Done {
+    c_ui_text_scroll_render(c, a.d(0), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ui_text_scroll_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_text_scroll_load(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_text_scroll_load)
+}
+
+fn e_c_ui_text_scroll_load(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_text_scroll_load(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_text_scroll_refresh_text(c: &mut Cpu) {
@@ -441,15 +435,23 @@ fn a_ui_text_scroll_refresh_text(c: &mut Cpu) {
 }
 
 fn a_ui_text_scroll_set_ascii_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_scroll_set_ascii_string(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_text_scroll_set_ascii_string)
+}
+
+fn e_ui_text_scroll_set_ascii_string(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_text_scroll_set_ascii_string(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_ui_text_scroll_remove_line(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_scroll_remove_line(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_text_scroll_remove_line)
+}
+
+fn e_ui_text_scroll_remove_line(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_text_scroll_remove_line(c, a.w(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

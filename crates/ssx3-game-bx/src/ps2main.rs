@@ -38,13 +38,12 @@
 //! calls), and volatile FPU/FCC leftovers. Kernel services: none (all old callees are guest
 //! functions, now native owners in this crate or `ssx3-game-sys`).
 
-use crate::abi::{arg, arg64, farg};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -630,56 +629,69 @@ pub fn quat_slerp_value(c: &mut Cpu, a: V4, b: V4, t: FpuF32) -> R<V4> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_mat4_adjoint(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mat4_adjoint(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mat4_adjoint)
+}
+
+fn e_mat4_adjoint(c: &mut Cpu, a: &Args) -> Done {
+    mat4_adjoint(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mat4_determinant(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let m = arg(c, 0);
-    if let Ok(v) = mat4_determinant(c, m) {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_mat4_determinant)
+}
+
+fn e_mat4_determinant(c: &mut Cpu, a: &Args) -> Done {
+    let m = a.w(0);
+    Ok(Out::fpu(mat4_determinant(c, m)?))
 }
 
 fn a_ssx_system_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_system_init(c);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_system_init)
+}
+
+fn e_ssx_system_init(c: &mut Cpu, _: &Args) -> Done {
+    ssx_system_init(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_main(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_main(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_main)
+}
+
+fn e_ssx_main(c: &mut Cpu, a: &Args) -> Done {
+    ssx_main(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_load_exec_ps2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_load_exec_ps2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_load_exec_ps2)
+}
+
+fn e_ssx_load_exec_ps2(c: &mut Cpu, a: &Args) -> Done {
+    ssx_load_exec_ps2(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_quat_rotate_towards(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = quat_rotate_towards(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_quat_rotate_towards)
+}
+
+fn e_quat_rotate_towards(c: &mut Cpu, a: &Args) -> Done {
+    quat_rotate_towards(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_quat_slerp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let dst = arg64(c, 0);
-    let a = arg(c, 1);
-    let b = arg(c, 2);
-    let t = farg(c, 0);
-    if let Ok(v) = quat_slerp(c, dst, a, b, t) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_quat_slerp)
+}
+
+fn e_quat_slerp(c: &mut Cpu, args: &Args) -> Done {
+    let dst = args.d(0);
+    let a = args.w(1);
+    let b = args.w(2);
+    let t = args.f(0);
+    Ok(Out::raw(quat_slerp(c, dst, a, b, t)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

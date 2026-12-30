@@ -32,12 +32,12 @@
 //! the FPU scratch registers and the condition bit.
 //! Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{SPIN_CONTROL, WIPEOUT_CONTROL, read_wipeout_control};
 use ssx3_game_base::race::{HudFx, read_hud_fx, read_metrix, read_rider, with_hud_fx, with_metrix};
 use ssx3_game_base::scratch::lend;
@@ -897,9 +897,12 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
 }
 
 fn a_update_trick_hud(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update_trick_hud(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_update_trick_hud)
+}
+
+fn e_update_trick_hud(c: &mut Cpu, a: &Args) -> Done {
+    update_trick_hud(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

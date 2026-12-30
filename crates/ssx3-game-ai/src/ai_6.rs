@@ -42,6 +42,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{read_spin_control, with_spin_control};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::vbase::vbase;
@@ -580,10 +581,13 @@ fn a_rider_spin_sub_apply_pose_rotation(c: &mut Cpu) {
 }
 
 fn a_ai_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = ai_render(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_ai_render)
+}
+
+fn e_ai_render(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    ai_render(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -20,12 +20,12 @@
 //! whose live `v0` is preserved through the adapter (the expiration call path leaves whatever the
 //! callee returned). Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
@@ -157,39 +157,30 @@ pub fn race_state_countdown_exit(c: &mut Cpu, state_full: u64) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
-    if let Ok(v) = r {
-        if let Some(v) = v {
-            c.g[V0][0] = v;
-        }
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_race_state_game_init_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = race_state_game_init_update(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_race_state_game_init_update)
+}
+
+fn e_race_state_game_init_update(c: &mut Cpu, a: &Args) -> Done {
+    race_state_game_init_update(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_race_state_freeride_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = race_state_freeride_update(c, arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_race_state_freeride_update)
+}
+
+fn e_race_state_freeride_update(c: &mut Cpu, a: &Args) -> Done {
+    race_state_freeride_update(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_race_state_countdown_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = race_state_countdown_update(c, arg64(c, 1));
-    done_opt_u64(c, ra, r);
+    adapt(c, e_race_state_countdown_update)
+}
+
+fn e_race_state_countdown_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(race_state_countdown_update(c, a.d(1))?.map_or(Out::VOID, Out::raw))
 }
 
 fn a_race_state_game_init_enter(c: &mut Cpu) {
@@ -203,8 +194,12 @@ fn a_race_state_game_init_exit(c: &mut Cpu) {
 }
 
 fn a_race_state_freeride_enter(c: &mut Cpu) {
-    race_state_freeride_enter(c, arg64(c, 1));
-    ret(c);
+    adapt(c, e_race_state_freeride_enter)
+}
+
+fn e_race_state_freeride_enter(c: &mut Cpu, a: &Args) -> Done {
+    race_state_freeride_enter(c, a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_race_state_freeride_exit(c: &mut Cpu) {
@@ -213,14 +208,20 @@ fn a_race_state_freeride_exit(c: &mut Cpu) {
 }
 
 fn a_race_state_countdown_enter(c: &mut Cpu) {
-    let v = race_state_countdown_enter(c, arg64(c, 1));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_race_state_countdown_enter)
+}
+
+fn e_race_state_countdown_enter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(race_state_countdown_enter(c, a.d(1))))
 }
 
 fn a_race_state_countdown_exit(c: &mut Cpu) {
-    race_state_countdown_exit(c, arg64(c, 1));
-    ret(c);
+    adapt(c, e_race_state_countdown_exit)
+}
+
+fn e_race_state_countdown_exit(c: &mut Cpu, a: &Args) -> Done {
+    race_state_countdown_exit(c, a.d(1));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

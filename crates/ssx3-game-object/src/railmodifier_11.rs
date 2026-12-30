@@ -31,13 +31,11 @@
 //! before its call, and the quadword `IntersectInfo_GetNegNormal` leaves in `v0`), and stale
 //! argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, VSlot};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_intersect::mod_state::{block_of, transform_of, uv_scroll_of};
 
 type R<T> = Result<T, Unwound>;
@@ -172,6 +170,7 @@ enum WorldSource {
 }
 
 use WorldSource::{Const, GpLit, Read};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 /// The straight-line stores of `WorldObjects_StaticInit` (`D_004FF740_v` .. `D_004FFB00_v`).
 const WORLD_STORES: &[(u32, WorldSource)] = &[
@@ -615,110 +614,135 @@ pub fn intersect_info_get_neg_normal(c: &mut Cpu, this: u32, out: u32) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_world_objects_static_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_objects_static_init(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_objects_static_init)
+}
+
+fn e_world_objects_static_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_objects_static_init(c, a.d(0), a.d(1))?))
 }
 
 fn a_dead_node_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dead_node_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dead_node_v01)
+}
+
+fn e_dead_node_v01(c: &mut Cpu, a: &Args) -> Done {
+    dead_node_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_hide_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = hide_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_hide_dtor)
+}
+
+fn e_hide_dtor(c: &mut Cpu, a: &Args) -> Done {
+    hide_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_particle_modifier_v04(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_particle_modifier_v04(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_particle_modifier_v04)
+}
+
+fn e_dynamic_particle_modifier_v04(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_particle_modifier_v04(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_call_transform_v16(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_call_transform_v16(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_call_transform_v16)
+}
+
+fn e_mod_obj_call_transform_v16(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_call_transform_v16(c, a.w(0))?))
 }
 
 fn a_mod_obj_get_uv_scroll_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_get_uv_scroll_matrix(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_get_uv_scroll_matrix)
+}
+
+fn e_mod_obj_get_uv_scroll_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_get_uv_scroll_matrix(c, a.w(0), a.d(1))?))
 }
 
 fn a_mod_obj_free_transform_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_free_transform_modifier(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_free_transform_modifier)
+}
+
+fn e_mod_obj_free_transform_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_free_transform_modifier(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_free_uv_scroll_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_free_uv_scroll_modifier(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_free_uv_scroll_modifier)
+}
+
+fn e_mod_obj_free_uv_scroll_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_free_uv_scroll_modifier(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_free_tex_flip_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_free_tex_flip_modifier(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_free_tex_flip_modifier)
+}
+
+fn e_mod_obj_free_tex_flip_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_free_tex_flip_modifier(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_free_boost_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_free_boost_modifier(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_free_boost_modifier)
+}
+
+fn e_mod_obj_free_boost_modifier(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_free_boost_modifier(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_remove_dead_particles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_remove_dead_particles(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_remove_dead_particles)
+}
+
+fn e_mod_obj_remove_dead_particles(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_remove_dead_particles(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_free_particles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_free_particles(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_free_particles)
+}
+
+fn e_mod_obj_free_particles(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_free_particles(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_reset_particles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_reset_particles(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_reset_particles)
+}
+
+fn e_mod_obj_reset_particles(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_reset_particles(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_intersect_info_ctor_4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_ctor_4(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_intersect_info_ctor_4)
+}
+
+fn e_intersect_info_ctor_4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intersect_info_ctor_4(c, a.d(0))?))
 }
 
 fn a_intersect_info_get_neg_normal(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    intersect_info_get_neg_normal(c, arg(c, 0), arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_intersect_info_get_neg_normal)
+}
+
+fn e_intersect_info_get_neg_normal(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_get_neg_normal(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

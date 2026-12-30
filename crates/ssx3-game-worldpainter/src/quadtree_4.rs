@@ -13,13 +13,11 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, and stale
 //! argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -97,12 +95,15 @@ pub fn loc_string_table_get_string_ptr(c: &mut Cpu, this_full: u64, id_full: u64
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_loc_string_table_get_string_ptr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = loc_string_table_get_string_ptr(c, arg64(c, 0), arg64(c, 1)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_loc_string_table_get_string_ptr)
+}
+
+fn e_loc_string_table_get_string_ptr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(loc_string_table_get_string_ptr(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

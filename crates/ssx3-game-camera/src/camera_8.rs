@@ -7,11 +7,12 @@
 //! the C++ methods take (`this`, `out`); the adapters read them from `a0`/`a1`.
 //! Not reproduced on purpose: cycle charges. Kernel services: none.
 
-use crate::abi::{arg, ret, set_fret, set_ret};
+use crate::abi::{ret, set_fret, set_ret};
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// `ChaseCameraAlgorithm::mResetFlag`.
 const CHASE_RESET_FLAG: u32 = 0x2f0;
@@ -65,9 +66,13 @@ fn camera_algorithm_get_reset_flag() -> u32 {
 }
 
 fn a_camera_algorithm_get_reset_flag(c: &mut Cpu) {
+    adapt(c, e_camera_algorithm_get_reset_flag)
+}
+
+fn e_camera_algorithm_get_reset_flag(c: &mut Cpu, _: &Args) -> Done {
     let v = camera_algorithm_get_reset_flag();
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// `ChaseCameraAlgorithm_GetResetFlag`: `this->mResetFlag`.
@@ -76,10 +81,12 @@ fn chase_camera_algorithm_get_reset_flag(c: &mut Cpu, this: u32) -> u32 {
 }
 
 fn a_chase_camera_algorithm_get_reset_flag(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let v = chase_camera_algorithm_get_reset_flag(c, this);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_chase_camera_algorithm_get_reset_flag)
+}
+
+fn e_chase_camera_algorithm_get_reset_flag(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(chase_camera_algorithm_get_reset_flag(c, this)))
 }
 
 /// `CamController_Update`: empty.
@@ -96,9 +103,13 @@ fn lazy_chase_camera_algorithm_get_eye_drop() -> f32 {
 }
 
 fn a_lazy_chase_camera_algorithm_get_eye_drop(c: &mut Cpu) {
+    adapt(c, e_lazy_chase_camera_algorithm_get_eye_drop)
+}
+
+fn e_lazy_chase_camera_algorithm_get_eye_drop(c: &mut Cpu, _: &Args) -> Done {
     let v = lazy_chase_camera_algorithm_get_eye_drop();
     set_fret(c, FpuF32(v.to_bits()));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// `LazyChaseCameraAlgorithm_GetTuning`: clears the word at `out + 0x10`.
@@ -113,9 +124,13 @@ pub fn lazy_chase_camera_algorithm_get_tuning_value() -> ChaseTuning {
 }
 
 fn a_lazy_chase_camera_algorithm_get_tuning(c: &mut Cpu) {
-    let out = arg(c, 1);
+    adapt(c, e_lazy_chase_camera_algorithm_get_tuning)
+}
+
+fn e_lazy_chase_camera_algorithm_get_tuning(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.w(1);
     lazy_chase_camera_algorithm_get_tuning(c, out);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// `LookBackChaseCameraAlgorithm_GetEyeDrop`: 0.0.
@@ -124,9 +139,13 @@ fn look_back_chase_camera_algorithm_get_eye_drop() -> f32 {
 }
 
 fn a_look_back_chase_camera_algorithm_get_eye_drop(c: &mut Cpu) {
+    adapt(c, e_look_back_chase_camera_algorithm_get_eye_drop)
+}
+
+fn e_look_back_chase_camera_algorithm_get_eye_drop(c: &mut Cpu, _: &Args) -> Done {
     let v = look_back_chase_camera_algorithm_get_eye_drop();
     set_fret(c, FpuF32(v.to_bits()));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// `LookBackChaseCameraAlgorithm_GetTuning`: clears the word at `out + 0x10`.
@@ -141,9 +160,13 @@ pub fn look_back_chase_camera_algorithm_get_tuning_value() -> ChaseTuning {
 }
 
 fn a_look_back_chase_camera_algorithm_get_tuning(c: &mut Cpu) {
-    let out = arg(c, 1);
+    adapt(c, e_look_back_chase_camera_algorithm_get_tuning)
+}
+
+fn e_look_back_chase_camera_algorithm_get_tuning(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.w(1);
     look_back_chase_camera_algorithm_get_tuning(c, out);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

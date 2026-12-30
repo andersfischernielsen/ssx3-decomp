@@ -16,12 +16,14 @@ use crate::abi;
 use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 // ---------------------------------------------------------------------------------------------
@@ -103,44 +105,6 @@ fn store64(c: &mut Cpu, address: u32, value: u64) {
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// An adapter for a function with no calls: the result is a plain word.
-macro_rules! pure_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native($($arg),*);
-            abi::set_ret(c, value);
-            abi::ret(c);
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts shared by the four families.
@@ -1907,50 +1871,83 @@ pub fn chat_room_v31(c: &mut Cpu, this: u64, event: u64, param: u64) -> Result<u
     call(c, NETFE_HANDLE_NET_EVENT, &[this, event, param])
 }
 
-flow_adapter!(
-    chat_room_update_player_quality_a,
-    chat_room_update_player_quality,
-    this = 0
-);
-flow_adapter!(
-    chat_room_highlight_player_a,
-    chat_room_highlight_player,
-    this = 0,
-    slot = 1,
-    on = 2
-);
-flow_adapter!(
-    chat_room_refresh_player_list_a,
-    chat_room_refresh_player_list,
-    this = 0,
-    reselect = 1
-);
-flow_adapter!(
-    chat_room_show_player_info_a,
-    chat_room_show_player_info,
-    this = 0,
-    index = 1
-);
-flow_adapter!(
-    chat_room_add_chat_line_a,
-    chat_room_add_chat_line,
-    this = 0,
-    info = 1
-);
-flow_adapter!(
-    chat_room_on_buddy_action_event_a,
-    chat_room_on_buddy_action_event,
-    this = 0,
-    a1 = 1,
-    kind = 2
-);
-value_adapter!(
-    chat_room_v31_a,
-    chat_room_v31,
-    this = 0,
-    event = 1,
-    param = 2
-);
+pub fn chat_room_update_player_quality_a(c: &mut Cpu) {
+    adapt(c, chat_room_update_player_quality_a_entry)
+}
+
+fn chat_room_update_player_quality_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    chat_room_update_player_quality(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_highlight_player_a(c: &mut Cpu) {
+    adapt(c, chat_room_highlight_player_a_entry)
+}
+
+fn chat_room_highlight_player_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let slot = a.d(1);
+    let on = a.d(2);
+    chat_room_highlight_player(c, this, slot, on)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_refresh_player_list_a(c: &mut Cpu) {
+    adapt(c, chat_room_refresh_player_list_a_entry)
+}
+
+fn chat_room_refresh_player_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let reselect = a.d(1);
+    chat_room_refresh_player_list(c, this, reselect)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_show_player_info_a(c: &mut Cpu) {
+    adapt(c, chat_room_show_player_info_a_entry)
+}
+
+fn chat_room_show_player_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    chat_room_show_player_info(c, this, index)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_add_chat_line_a(c: &mut Cpu) {
+    adapt(c, chat_room_add_chat_line_a_entry)
+}
+
+fn chat_room_add_chat_line_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let info = a.d(1);
+    chat_room_add_chat_line(c, this, info)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_on_buddy_action_event_a(c: &mut Cpu) {
+    adapt(c, chat_room_on_buddy_action_event_a_entry)
+}
+
+fn chat_room_on_buddy_action_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let kind = a.d(2);
+    chat_room_on_buddy_action_event(c, this, a1, kind)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_v31_a(c: &mut Cpu) {
+    adapt(c, chat_room_v31_a_entry)
+}
+
+fn chat_room_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let param = a.d(2);
+    Ok(Out::raw(chat_room_v31(c, this, event, param)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateOnlineMainMenu.
@@ -2702,291 +2699,624 @@ pub fn sony_codec_init_frame(
 // ---------------------------------------------------------------------------------------------
 // Adapters.
 
-value_adapter!(
-    challenge_popup_ctor_a,
-    challenge_popup_ctor,
-    this = 0,
-    ui = 1,
-    owner = 2,
-    name = 3
-);
-flow_adapter!(challenge_popup_init_a, challenge_popup_init, this = 0);
-flow_adapter!(challenge_popup_v32_a, challenge_popup_v32, this = 0);
-flow_adapter!(challenge_popup_update_a, challenge_popup_update, this = 0);
-flow_adapter!(
-    challenge_popup_on_widget_created_a,
-    challenge_popup_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(
-    challenge_popup_on_widget_action_a,
-    challenge_popup_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-flow_adapter!(
-    challenge_popup_on_child_event_a,
-    challenge_popup_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-flow_adapter!(
-    challenge_popup_v33_a,
-    challenge_popup_v33,
-    this = 0,
-    child = 1,
-    event = 2
-);
-value_adapter!(
-    challenge_popup_transition_in_a,
-    challenge_popup_transition_in,
-    this = 0,
-    active = 1
-);
-pure_adapter!(
-    challenge_popup_on_widget_notify_a,
-    challenge_popup_on_widget_notify,
-    key = 2
-);
-value_adapter!(
-    challenge_popup_v31_a,
-    challenge_popup_v31,
-    this = 0,
-    event = 1,
-    param = 2
-);
-flow_adapter!(
-    challenge_popup_fill_text_a,
-    challenge_popup_fill_text,
-    this = 0,
-    race = 1,
-    screen = 2
-);
-flow_adapter!(
-    challenge_popup_show_waiting_a,
-    challenge_popup_show_waiting,
-    this = 0
-);
-flow_adapter!(
-    challenge_popup_show_accept_decline_a,
-    challenge_popup_show_accept_decline,
-    this = 0
-);
-flow_adapter!(challenge_popup_accept_a, challenge_popup_accept, this = 0);
+pub fn challenge_popup_ctor_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_ctor_a_entry)
+}
 
-value_adapter!(chat_room_ctor_a, chat_room_ctor, this = 0, ui = 1);
-flow_adapter!(chat_room_dtor_a, chat_room_dtor, this = 0, flags = 1);
-flow_adapter!(chat_room_init_a, chat_room_init, this = 0);
-flow_adapter!(chat_room_v32_a, chat_room_v32, this = 0);
-flow_adapter!(chat_room_update_a, chat_room_update, this = 0);
-flow_adapter!(chat_room_v25_a, chat_room_v25, this = 0, help = 1);
-flow_adapter!(
-    chat_room_on_widget_created_a,
-    chat_room_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(
-    chat_room_on_widget_action_a,
-    chat_room_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-flow_adapter!(
-    chat_room_on_keyboard_done_a,
-    chat_room_on_keyboard_done,
-    this = 0
-);
-value_adapter!(
-    chat_room_transition_in_a,
-    chat_room_transition_in,
-    this = 0,
-    active = 1
-);
-flow_adapter!(
-    chat_room_on_activate_a,
-    chat_room_on_activate,
-    this = 0,
-    active = 1
-);
-value_adapter!(
-    chat_room_on_widget_notify_a,
-    chat_room_on_widget_notify,
-    this = 0,
-    sender = 1,
-    event = 2,
-    value = 3
-);
-flow_adapter!(
-    chat_room_on_go_to_char_select_a,
-    chat_room_on_go_to_char_select,
-    this = 0,
-    child = 1,
-    event = 2
-);
-flow_adapter!(
-    chat_room_on_go_to_char_select_2_a,
-    chat_room_on_go_to_char_select_2,
-    this = 0,
-    child = 1,
-    event = 2
-);
-flow_adapter!(
-    chat_room_on_child_event_a,
-    chat_room_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-value_adapter!(
-    chat_room_handle_input_a,
-    chat_room_handle_input,
-    this = 0,
-    input = 1
-);
-flow_adapter!(
-    chat_room_select_player_by_name_a,
-    chat_room_select_player_by_name,
-    this = 0,
-    name = 1
-);
+fn challenge_popup_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    let owner = a.d(2);
+    let name = a.d(3);
+    Ok(Out::raw(challenge_popup_ctor(c, this, ui, owner, name)?))
+}
 
-flow_adapter!(online_main_menu_init_a, online_main_menu_init, this = 0);
-flow_adapter!(online_main_menu_update_a, online_main_menu_update, this = 0);
-flow_adapter!(
-    online_main_menu_on_widget_created_a,
-    online_main_menu_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(
-    online_main_menu_v25_a,
-    online_main_menu_v25,
-    this = 0,
-    help = 1
-);
-flow_adapter!(
-    online_main_menu_on_widget_action_a,
-    online_main_menu_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-flow_adapter!(
-    online_main_menu_on_leave_popup_event_a,
-    online_main_menu_on_leave_popup_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-flow_adapter!(
-    online_main_menu_on_child_event_ignore_confirm_a,
-    online_main_menu_on_child_event_ignore_confirm,
-    this = 0,
-    child = 1,
-    event = 2
-);
-flow_adapter!(
-    online_main_menu_on_disconnect_popup_event_a,
-    online_main_menu_on_disconnect_popup_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-flow_adapter!(
-    online_main_menu_on_child_event_a,
-    online_main_menu_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-value_adapter!(
-    online_main_menu_v31_a,
-    online_main_menu_v31,
-    this = 0,
-    event = 1,
-    param = 2
-);
+pub fn challenge_popup_init_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_init_a_entry)
+}
 
-value_adapter!(
-    quick_play_popup_ctor_a,
-    quick_play_popup_ctor,
-    this = 0,
-    ui = 1,
-    owner = 2
-);
-flow_adapter!(quick_play_popup_init_a, quick_play_popup_init, this = 0);
-flow_adapter!(quick_play_popup_update_a, quick_play_popup_update, this = 0);
-flow_adapter!(
-    quick_play_popup_on_widget_created_a,
-    quick_play_popup_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(
-    quick_play_popup_set_options_hint_visible_a,
-    quick_play_popup_set_options_hint_visible,
-    this = 0,
-    show = 1
-);
-flow_adapter!(
-    quick_play_popup_v25_a,
-    quick_play_popup_v25,
-    this = 0,
-    help = 1
-);
-flow_adapter!(
-    quick_play_popup_on_widget_action_a,
-    quick_play_popup_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-pure_adapter!(quick_play_popup_v21_a, quick_play_popup_v21);
-pure_adapter!(
-    quick_play_popup_on_widget_notify_a,
-    quick_play_popup_on_widget_notify,
-    key = 2
-);
-flow_adapter!(
-    quick_play_popup_set_options_enabled_a,
-    quick_play_popup_set_options_enabled,
-    this = 0,
-    on = 1
-);
-value_adapter!(
-    quick_play_popup_v31_a,
-    quick_play_popup_v31,
-    this = 0,
-    event = 1,
-    param = 2
-);
-value_adapter!(
-    quick_play_popup_on_child_event_a,
-    quick_play_popup_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
-value_adapter!(
-    quick_play_popup_on_options_popup_event_a,
-    quick_play_popup_on_options_popup_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
+fn challenge_popup_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    challenge_popup_init(c, this)?;
+    Ok(Out::VOID)
+}
 
-value_adapter!(
-    sony_codec_init_frame_a,
-    sony_codec_init_frame,
-    this = 0,
-    width = 1,
-    height = 2
-);
+pub fn challenge_popup_v32_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_v32_a_entry)
+}
+
+fn challenge_popup_v32_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    challenge_popup_v32(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn challenge_popup_update_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_update_a_entry)
+}
+
+fn challenge_popup_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    challenge_popup_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn challenge_popup_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_on_widget_created_a_entry)
+}
+
+fn challenge_popup_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    challenge_popup_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn challenge_popup_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_on_widget_action_a_entry)
+}
+
+fn challenge_popup_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    challenge_popup_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn challenge_popup_on_child_event_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_on_child_event_a_entry)
+}
+
+fn challenge_popup_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    challenge_popup_on_child_event(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn challenge_popup_v33_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_v33_a_entry)
+}
+
+fn challenge_popup_v33_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    challenge_popup_v33(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn challenge_popup_transition_in_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_transition_in_a_entry)
+}
+
+fn challenge_popup_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    Ok(Out::raw(challenge_popup_transition_in(c, this, active)?))
+}
+
+pub fn challenge_popup_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_on_widget_notify_a_entry)
+}
+
+fn challenge_popup_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let key = a.d(2);
+    let value = challenge_popup_on_widget_notify(key);
+    abi::set_ret(c, value);
+    Ok(Out::VOID)
+}
+
+pub fn challenge_popup_v31_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_v31_a_entry)
+}
+
+fn challenge_popup_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let param = a.d(2);
+    Ok(Out::raw(challenge_popup_v31(c, this, event, param)?))
+}
+
+pub fn challenge_popup_fill_text_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_fill_text_a_entry)
+}
+
+fn challenge_popup_fill_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let race = a.d(1);
+    let screen = a.d(2);
+    challenge_popup_fill_text(c, this, race, screen)?;
+    Ok(Out::VOID)
+}
+
+pub fn challenge_popup_show_waiting_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_show_waiting_a_entry)
+}
+
+fn challenge_popup_show_waiting_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    challenge_popup_show_waiting(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn challenge_popup_show_accept_decline_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_show_accept_decline_a_entry)
+}
+
+fn challenge_popup_show_accept_decline_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    challenge_popup_show_accept_decline(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn challenge_popup_accept_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_accept_a_entry)
+}
+
+fn challenge_popup_accept_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    challenge_popup_accept(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_ctor_a(c: &mut Cpu) {
+    adapt(c, chat_room_ctor_a_entry)
+}
+
+fn chat_room_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    Ok(Out::raw(chat_room_ctor(c, this, ui)?))
+}
+
+pub fn chat_room_dtor_a(c: &mut Cpu) {
+    adapt(c, chat_room_dtor_a_entry)
+}
+
+fn chat_room_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    chat_room_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_init_a(c: &mut Cpu) {
+    adapt(c, chat_room_init_a_entry)
+}
+
+fn chat_room_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    chat_room_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_v32_a(c: &mut Cpu) {
+    adapt(c, chat_room_v32_a_entry)
+}
+
+fn chat_room_v32_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    chat_room_v32(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_update_a(c: &mut Cpu) {
+    adapt(c, chat_room_update_a_entry)
+}
+
+fn chat_room_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    chat_room_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_v25_a(c: &mut Cpu) {
+    adapt(c, chat_room_v25_a_entry)
+}
+
+fn chat_room_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let help = a.d(1);
+    chat_room_v25(c, this, help)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, chat_room_on_widget_created_a_entry)
+}
+
+fn chat_room_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    chat_room_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, chat_room_on_widget_action_a_entry)
+}
+
+fn chat_room_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    chat_room_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_on_keyboard_done_a(c: &mut Cpu) {
+    adapt(c, chat_room_on_keyboard_done_a_entry)
+}
+
+fn chat_room_on_keyboard_done_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    chat_room_on_keyboard_done(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_transition_in_a(c: &mut Cpu) {
+    adapt(c, chat_room_transition_in_a_entry)
+}
+
+fn chat_room_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    Ok(Out::raw(chat_room_transition_in(c, this, active)?))
+}
+
+pub fn chat_room_on_activate_a(c: &mut Cpu) {
+    adapt(c, chat_room_on_activate_a_entry)
+}
+
+fn chat_room_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    chat_room_on_activate(c, this, active)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, chat_room_on_widget_notify_a_entry)
+}
+
+fn chat_room_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let sender = a.d(1);
+    let event = a.d(2);
+    let value = a.d(3);
+    Ok(Out::raw(chat_room_on_widget_notify(
+        c, this, sender, event, value,
+    )?))
+}
+
+pub fn chat_room_on_go_to_char_select_a(c: &mut Cpu) {
+    adapt(c, chat_room_on_go_to_char_select_a_entry)
+}
+
+fn chat_room_on_go_to_char_select_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    chat_room_on_go_to_char_select(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_on_go_to_char_select_2_a(c: &mut Cpu) {
+    adapt(c, chat_room_on_go_to_char_select_2_a_entry)
+}
+
+fn chat_room_on_go_to_char_select_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    chat_room_on_go_to_char_select_2(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_on_child_event_a(c: &mut Cpu) {
+    adapt(c, chat_room_on_child_event_a_entry)
+}
+
+fn chat_room_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    chat_room_on_child_event(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn chat_room_handle_input_a(c: &mut Cpu) {
+    adapt(c, chat_room_handle_input_a_entry)
+}
+
+fn chat_room_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    Ok(Out::raw(chat_room_handle_input(c, this, input)?))
+}
+
+pub fn chat_room_select_player_by_name_a(c: &mut Cpu) {
+    adapt(c, chat_room_select_player_by_name_a_entry)
+}
+
+fn chat_room_select_player_by_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    chat_room_select_player_by_name(c, this, name)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_main_menu_init_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_init_a_entry)
+}
+
+fn online_main_menu_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    online_main_menu_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_main_menu_update_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_update_a_entry)
+}
+
+fn online_main_menu_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    online_main_menu_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_main_menu_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_on_widget_created_a_entry)
+}
+
+fn online_main_menu_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    online_main_menu_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_main_menu_v25_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_v25_a_entry)
+}
+
+fn online_main_menu_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let help = a.d(1);
+    online_main_menu_v25(c, this, help)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_main_menu_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_on_widget_action_a_entry)
+}
+
+fn online_main_menu_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    online_main_menu_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_main_menu_on_leave_popup_event_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_on_leave_popup_event_a_entry)
+}
+
+fn online_main_menu_on_leave_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    online_main_menu_on_leave_popup_event(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_main_menu_on_child_event_ignore_confirm_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_on_child_event_ignore_confirm_a_entry)
+}
+
+fn online_main_menu_on_child_event_ignore_confirm_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    online_main_menu_on_child_event_ignore_confirm(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_main_menu_on_disconnect_popup_event_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_on_disconnect_popup_event_a_entry)
+}
+
+fn online_main_menu_on_disconnect_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    online_main_menu_on_disconnect_popup_event(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_main_menu_on_child_event_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_on_child_event_a_entry)
+}
+
+fn online_main_menu_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    online_main_menu_on_child_event(c, this, child, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_main_menu_v31_a(c: &mut Cpu) {
+    adapt(c, online_main_menu_v31_a_entry)
+}
+
+fn online_main_menu_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let param = a.d(2);
+    Ok(Out::raw(online_main_menu_v31(c, this, event, param)?))
+}
+
+pub fn quick_play_popup_ctor_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_ctor_a_entry)
+}
+
+fn quick_play_popup_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    let owner = a.d(2);
+    Ok(Out::raw(quick_play_popup_ctor(c, this, ui, owner)?))
+}
+
+pub fn quick_play_popup_init_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_init_a_entry)
+}
+
+fn quick_play_popup_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    quick_play_popup_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_play_popup_update_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_update_a_entry)
+}
+
+fn quick_play_popup_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    quick_play_popup_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_play_popup_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_on_widget_created_a_entry)
+}
+
+fn quick_play_popup_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    quick_play_popup_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_play_popup_set_options_hint_visible_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_set_options_hint_visible_a_entry)
+}
+
+fn quick_play_popup_set_options_hint_visible_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let show = a.d(1);
+    quick_play_popup_set_options_hint_visible(c, this, show)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_play_popup_v25_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_v25_a_entry)
+}
+
+fn quick_play_popup_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let help = a.d(1);
+    quick_play_popup_v25(c, this, help)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_play_popup_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_on_widget_action_a_entry)
+}
+
+fn quick_play_popup_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    quick_play_popup_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_play_popup_v21_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_v21_a_entry)
+}
+
+fn quick_play_popup_v21_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    let value = quick_play_popup_v21();
+    abi::set_ret(c, value);
+    Ok(Out::VOID)
+}
+
+pub fn quick_play_popup_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_on_widget_notify_a_entry)
+}
+
+fn quick_play_popup_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let key = a.d(2);
+    let value = quick_play_popup_on_widget_notify(key);
+    abi::set_ret(c, value);
+    Ok(Out::VOID)
+}
+
+pub fn quick_play_popup_set_options_enabled_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_set_options_enabled_a_entry)
+}
+
+fn quick_play_popup_set_options_enabled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let on = a.d(1);
+    quick_play_popup_set_options_enabled(c, this, on)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_play_popup_v31_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_v31_a_entry)
+}
+
+fn quick_play_popup_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let param = a.d(2);
+    Ok(Out::raw(quick_play_popup_v31(c, this, event, param)?))
+}
+
+pub fn quick_play_popup_on_child_event_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_on_child_event_a_entry)
+}
+
+fn quick_play_popup_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(quick_play_popup_on_child_event(
+        c, this, child, event,
+    )?))
+}
+
+pub fn quick_play_popup_on_options_popup_event_a(c: &mut Cpu) {
+    adapt(c, quick_play_popup_on_options_popup_event_a_entry)
+}
+
+fn quick_play_popup_on_options_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(quick_play_popup_on_options_popup_event(
+        c, this, child, event,
+    )?))
+}
+
+pub fn sony_codec_init_frame_a(c: &mut Cpu) {
+    adapt(c, sony_codec_init_frame_a_entry)
+}
+
+fn sony_codec_init_frame_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let width = a.d(1);
+    let height = a.d(2);
+    Ok(Out::raw(sony_codec_init_frame(c, this, width, height)?))
+}
 
 /// The adapters with a passing boundary test; the orchestrator registers further entries of
 /// `CANDIDATES` after qualification.

@@ -12,9 +12,10 @@
 //! Not reproduced on purpose: cycle charges and the register leftovers (the old bodies leave only
 //! `v0` and `ra`).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::{read_channel_block, read_channel_event, read_channel_object};
 
 /// `mNumActiveBlocks` of a block channel.
@@ -116,50 +117,155 @@ macro_rules! leaf {
     };
 }
 
-leaf!(a_span_value_ptr, |c| span_track_get_value_ptr(arg(c, 0)));
-leaf!(a_span_v05, |c| {
-    let t = arg(c, 0);
-    span_track_v05(c, t)
-});
+fn a_span_value_ptr(c: &mut Cpu) {
+    adapt(c, e_span_value_ptr)
+}
+
+fn e_span_value_ptr(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = span_track_get_value_ptr(a.w(0));
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_span_v05(c: &mut Cpu) {
+    adapt(c, e_span_v05)
+}
+
+fn e_span_v05(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let t = a.w(0);
+        span_track_v05(c, t)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 leaf!(a_span_type, |_c| span_track_get_type());
-leaf!(a_span_channel, |c| {
-    let t = arg(c, 0);
-    span_track_get_channel(c, t)
-});
-leaf!(a_span_started, |c| {
-    let t = arg(c, 0);
-    span_track_is_started(c, t) as u32
-});
+fn a_span_channel(c: &mut Cpu) {
+    adapt(c, e_span_channel)
+}
 
-leaf!(a_event_value_ptr, |c| event_track_get_value_ptr(arg(c, 0)));
-leaf!(a_event_v05, |c| {
-    let t = arg(c, 0);
-    event_track_v05(c, t)
-});
+fn e_span_channel(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let t = a.w(0);
+        span_track_get_channel(c, t)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_span_started(c: &mut Cpu) {
+    adapt(c, e_span_started)
+}
+
+fn e_span_started(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let t = a.w(0);
+        span_track_is_started(c, t) as u32
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_event_value_ptr(c: &mut Cpu) {
+    adapt(c, e_event_value_ptr)
+}
+
+fn e_event_value_ptr(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = event_track_get_value_ptr(a.w(0));
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_event_v05(c: &mut Cpu) {
+    adapt(c, e_event_v05)
+}
+
+fn e_event_v05(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let t = a.w(0);
+        event_track_v05(c, t)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 leaf!(a_event_type, |_c| event_track_get_type());
-leaf!(a_event_channel, |c| {
-    let t = arg(c, 0);
-    event_track_get_channel(c, t)
-});
-leaf!(a_event_started, |c| {
-    let t = arg(c, 0);
-    event_track_is_started(c, t) as u32
-});
+fn a_event_channel(c: &mut Cpu) {
+    adapt(c, e_event_channel)
+}
 
-leaf!(a_ramp_value_ptr, |c| ramp_track_get_value_ptr(arg(c, 0)));
-leaf!(a_ramp_v05, |c| {
-    let t = arg(c, 0);
-    ramp_track_v05(c, t)
-});
+fn e_event_channel(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let t = a.w(0);
+        event_track_get_channel(c, t)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_event_started(c: &mut Cpu) {
+    adapt(c, e_event_started)
+}
+
+fn e_event_started(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let t = a.w(0);
+        event_track_is_started(c, t) as u32
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_ramp_value_ptr(c: &mut Cpu) {
+    adapt(c, e_ramp_value_ptr)
+}
+
+fn e_ramp_value_ptr(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = ramp_track_get_value_ptr(a.w(0));
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_ramp_v05(c: &mut Cpu) {
+    adapt(c, e_ramp_v05)
+}
+
+fn e_ramp_v05(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let t = a.w(0);
+        ramp_track_v05(c, t)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 leaf!(a_ramp_type, |_c| ramp_track_get_type());
-leaf!(a_ramp_channel, |c| {
-    let t = arg(c, 0);
-    ramp_track_get_channel(c, t)
-});
-leaf!(a_ramp_started, |c| {
-    let t = arg(c, 0);
-    ramp_track_is_started(c, t) as u32
-});
+fn a_ramp_channel(c: &mut Cpu) {
+    adapt(c, e_ramp_channel)
+}
+
+fn e_ramp_channel(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let t = a.w(0);
+        ramp_track_get_channel(c, t)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_ramp_started(c: &mut Cpu) {
+    adapt(c, e_ramp_started)
+}
+
+fn e_ramp_started(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let t = a.w(0);
+        ramp_track_is_started(c, t) as u32
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

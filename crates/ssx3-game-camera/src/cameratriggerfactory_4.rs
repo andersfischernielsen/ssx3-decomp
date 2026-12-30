@@ -27,7 +27,7 @@
 //! `GatherRiderState` (called by address with `f12..f19` as the old body does) and reads its
 //! velocity (`+0x20`) back as the `ComputeDesiredEye` input.
 
-use crate::abi::{arg, arg64, ret, set_fret, set_gpr128, set_ret};
+use crate::abi::{set_gpr128, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
@@ -36,7 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{read_chase, with_chase};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
@@ -661,177 +661,249 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_script_camera_algo_get_look_at(c: &mut Cpu) {
+    adapt(c, e_script_camera_algo_get_look_at)
 }
 
-fn a_script_camera_algo_get_look_at(c: &mut Cpu) {
-    let r = script_camera_algo_get_look_at(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+fn e_script_camera_algo_get_look_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_camera_algo_get_look_at(c, a.w(0), a.w(1))))
 }
 
 fn a_algorithmic_script_camera_algo_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = algorithmic_script_camera_algo_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_algorithmic_script_camera_algo_dtor)
+}
+
+fn e_algorithmic_script_camera_algo_dtor(c: &mut Cpu, a: &Args) -> Done {
+    algorithmic_script_camera_algo_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_point_bound_obj_clamp_point(c: &mut Cpu) {
-    camera_point_bound_obj_clamp_point(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_camera_point_bound_obj_clamp_point)
+}
+
+fn e_camera_point_bound_obj_clamp_point(c: &mut Cpu, a: &Args) -> Done {
+    camera_point_bound_obj_clamp_point(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_array_45c1d0_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_array_45c1d0_v01(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_array_45c1d0_v01)
+}
+
+fn e_camera_trigger_array_45c1d0_v01(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_array_45c1d0_v01(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_array_45c1b8_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_array_45c1b8_v01(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_array_45c1b8_v01)
+}
+
+fn e_camera_trigger_array_45c1b8_v01(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_array_45c1b8_v01(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_default_2_chase_camera_algorithm_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = default_2_chase_camera_algorithm_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_default_2_chase_camera_algorithm_ctor)
+}
+
+fn e_default_2_chase_camera_algorithm_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(default_2_chase_camera_algorithm_ctor(c, a.w(0))?))
 }
 
 fn a_default_3_chase_camera_algorithm_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = default_3_chase_camera_algorithm_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_default_3_chase_camera_algorithm_ctor)
+}
+
+fn e_default_3_chase_camera_algorithm_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(default_3_chase_camera_algorithm_ctor(c, a.w(0))?))
 }
 
 fn a_default_4_chase_camera_algorithm_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = default_4_chase_camera_algorithm_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_default_4_chase_camera_algorithm_ctor)
+}
+
+fn e_default_4_chase_camera_algorithm_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(default_4_chase_camera_algorithm_ctor(c, a.w(0))?))
 }
 
 fn a_direction_ne_chase_camera_algorithm_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = direction_ne_chase_camera_algorithm_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_direction_ne_chase_camera_algorithm_ctor)
+}
+
+fn e_direction_ne_chase_camera_algorithm_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(direction_ne_chase_camera_algorithm_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_spoke_chase_camera_algorithm_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spoke_chase_camera_algorithm_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_spoke_chase_camera_algorithm_ctor)
+}
+
+fn e_spoke_chase_camera_algorithm_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(spoke_chase_camera_algorithm_ctor(c, a.w(0))?))
 }
 
 fn a_spoke_chase_camera_algorithm_get_focus_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spoke_chase_camera_algorithm_get_focus_point(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_spoke_chase_camera_algorithm_get_focus_point)
+}
+
+fn e_spoke_chase_camera_algorithm_get_focus_point(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(spoke_chase_camera_algorithm_get_focus_point(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_spoke_chase_camera_algorithm_compute_desired_eye(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spoke_chase_camera_algorithm_compute_desired_eye(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_spoke_chase_camera_algorithm_compute_desired_eye)
+}
+
+fn e_spoke_chase_camera_algorithm_compute_desired_eye(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(spoke_chase_camera_algorithm_compute_desired_eye(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_spoke_chase_camera_algorithm_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spoke_chase_camera_algorithm_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_spoke_chase_camera_algorithm_update)
 }
 
-macro_rules! float_getter_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let v = $f(c);
-            set_fret(c, v);
-            ret(c);
-        }
-    };
+fn e_spoke_chase_camera_algorithm_update(c: &mut Cpu, a: &Args) -> Done {
+    spoke_chase_camera_algorithm_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-macro_rules! tuning_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            $f(c, arg(c, 1));
-            ret(c);
-        }
-    };
+fn a_default_2_chase_camera_algorithm_get_eye_drop(c: &mut Cpu) {
+    adapt(c, e_default_2_chase_camera_algorithm_get_eye_drop)
 }
 
-macro_rules! reset_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0), arg64(c, 1));
-            done_void(c, ra, r);
-        }
-    };
+fn e_default_2_chase_camera_algorithm_get_eye_drop(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::fpu(default_2_chase_camera_algorithm_get_eye_drop(c)))
 }
 
-float_getter_adapter!(
-    a_default_2_chase_camera_algorithm_get_eye_drop,
-    default_2_chase_camera_algorithm_get_eye_drop
-);
-float_getter_adapter!(
-    a_default_3_chase_camera_algorithm_get_eye_drop,
-    default_3_chase_camera_algorithm_get_eye_drop
-);
-float_getter_adapter!(
-    a_default_4_chase_camera_algorithm_get_eye_drop,
-    default_4_chase_camera_algorithm_get_eye_drop
-);
-float_getter_adapter!(
-    a_spoke_chase_camera_algorithm_get_eye_drop,
-    spoke_chase_camera_algorithm_get_eye_drop
-);
+fn a_default_3_chase_camera_algorithm_get_eye_drop(c: &mut Cpu) {
+    adapt(c, e_default_3_chase_camera_algorithm_get_eye_drop)
+}
 
-tuning_adapter!(
-    a_default_2_chase_camera_algorithm_get_tuning,
-    default_2_chase_camera_algorithm_get_tuning
-);
-tuning_adapter!(
-    a_default_3_chase_camera_algorithm_get_tuning,
-    default_3_chase_camera_algorithm_get_tuning
-);
-tuning_adapter!(
-    a_default_4_chase_camera_algorithm_get_tuning,
-    default_4_chase_camera_algorithm_get_tuning
-);
-tuning_adapter!(
-    a_direction_ne_chase_camera_algorithm_get_tuning,
-    direction_ne_chase_camera_algorithm_get_tuning
-);
-tuning_adapter!(
-    a_spoke_chase_camera_get_tuning,
-    spoke_chase_camera_get_tuning
-);
+fn e_default_3_chase_camera_algorithm_get_eye_drop(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::fpu(default_3_chase_camera_algorithm_get_eye_drop(c)))
+}
 
-reset_adapter!(
-    a_default_2_chase_camera_reset_for_rider,
-    default_2_chase_camera_reset_for_rider
-);
-reset_adapter!(
-    a_default_3_chase_camera_reset_for_rider,
-    default_3_chase_camera_reset_for_rider
-);
-reset_adapter!(
-    a_default_4_chase_camera_reset_for_rider,
-    default_4_chase_camera_reset_for_rider
-);
-reset_adapter!(
-    a_direction_ne_chase_camera_reset_for_rider,
-    direction_ne_chase_camera_reset_for_rider
-);
-reset_adapter!(
-    a_spoke_chase_camera_reset_for_rider,
-    spoke_chase_camera_algorithm_reset_for_rider
-);
+fn a_default_4_chase_camera_algorithm_get_eye_drop(c: &mut Cpu) {
+    adapt(c, e_default_4_chase_camera_algorithm_get_eye_drop)
+}
+
+fn e_default_4_chase_camera_algorithm_get_eye_drop(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::fpu(default_4_chase_camera_algorithm_get_eye_drop(c)))
+}
+
+fn a_spoke_chase_camera_algorithm_get_eye_drop(c: &mut Cpu) {
+    adapt(c, e_spoke_chase_camera_algorithm_get_eye_drop)
+}
+
+fn e_spoke_chase_camera_algorithm_get_eye_drop(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::fpu(spoke_chase_camera_algorithm_get_eye_drop(c)))
+}
+
+fn a_default_2_chase_camera_algorithm_get_tuning(c: &mut Cpu) {
+    adapt(c, e_default_2_chase_camera_algorithm_get_tuning)
+}
+
+fn e_default_2_chase_camera_algorithm_get_tuning(c: &mut Cpu, a: &Args) -> Done {
+    default_2_chase_camera_algorithm_get_tuning(c, a.w(1));
+    Ok(Out::VOID)
+}
+
+fn a_default_3_chase_camera_algorithm_get_tuning(c: &mut Cpu) {
+    adapt(c, e_default_3_chase_camera_algorithm_get_tuning)
+}
+
+fn e_default_3_chase_camera_algorithm_get_tuning(c: &mut Cpu, a: &Args) -> Done {
+    default_3_chase_camera_algorithm_get_tuning(c, a.w(1));
+    Ok(Out::VOID)
+}
+
+fn a_default_4_chase_camera_algorithm_get_tuning(c: &mut Cpu) {
+    adapt(c, e_default_4_chase_camera_algorithm_get_tuning)
+}
+
+fn e_default_4_chase_camera_algorithm_get_tuning(c: &mut Cpu, a: &Args) -> Done {
+    default_4_chase_camera_algorithm_get_tuning(c, a.w(1));
+    Ok(Out::VOID)
+}
+
+fn a_direction_ne_chase_camera_algorithm_get_tuning(c: &mut Cpu) {
+    adapt(c, e_direction_ne_chase_camera_algorithm_get_tuning)
+}
+
+fn e_direction_ne_chase_camera_algorithm_get_tuning(c: &mut Cpu, a: &Args) -> Done {
+    direction_ne_chase_camera_algorithm_get_tuning(c, a.w(1));
+    Ok(Out::VOID)
+}
+
+fn a_spoke_chase_camera_get_tuning(c: &mut Cpu) {
+    adapt(c, e_spoke_chase_camera_get_tuning)
+}
+
+fn e_spoke_chase_camera_get_tuning(c: &mut Cpu, a: &Args) -> Done {
+    spoke_chase_camera_get_tuning(c, a.w(1));
+    Ok(Out::VOID)
+}
+
+fn a_default_2_chase_camera_reset_for_rider(c: &mut Cpu) {
+    adapt(c, e_default_2_chase_camera_reset_for_rider)
+}
+
+fn e_default_2_chase_camera_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    default_2_chase_camera_reset_for_rider(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_default_3_chase_camera_reset_for_rider(c: &mut Cpu) {
+    adapt(c, e_default_3_chase_camera_reset_for_rider)
+}
+
+fn e_default_3_chase_camera_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    default_3_chase_camera_reset_for_rider(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_default_4_chase_camera_reset_for_rider(c: &mut Cpu) {
+    adapt(c, e_default_4_chase_camera_reset_for_rider)
+}
+
+fn e_default_4_chase_camera_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    default_4_chase_camera_reset_for_rider(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_direction_ne_chase_camera_reset_for_rider(c: &mut Cpu) {
+    adapt(c, e_direction_ne_chase_camera_reset_for_rider)
+}
+
+fn e_direction_ne_chase_camera_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    direction_ne_chase_camera_reset_for_rider(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_spoke_chase_camera_reset_for_rider(c: &mut Cpu) {
+    adapt(c, e_spoke_chase_camera_reset_for_rider)
+}
+
+fn e_spoke_chase_camera_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    spoke_chase_camera_algorithm_reset_for_rider(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// Default_3ChaseCameraAlgorithm_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

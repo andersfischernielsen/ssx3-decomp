@@ -37,11 +37,11 @@
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
 
 use crate::abi;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -2169,8 +2169,11 @@ fn hi0bits_a(c: &mut Cpu) {
     set_v0_32(c, hi0bits(abi::arg(c, 0)));
 }
 fn lo0bits_a(c: &mut Cpu) {
-    let n = lo0bits(c, abi::arg(c, 0));
-    set_v0_32(c, n);
+    adapt(c, lo0bits_a_entry)
+}
+
+fn lo0bits_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lo0bits(c, a.w(0))))
 }
 fn cmpdf2_a(c: &mut Cpu) {
     set_v0_32(c, cmpdf2(arg64(c, 0), arg64(c, 1)) as u32);
@@ -2209,8 +2212,11 @@ fn extendsfdf2_a(c: &mut Cpu) {
     set_v0_64(c, extendsfdf2(abi::farg(c, 0).0));
 }
 fn muldf3_a(c: &mut Cpu) {
-    let v = muldf3(c, arg64(c, 0), arg64(c, 1));
-    set_v0_64(c, v);
+    adapt(c, muldf3_a_entry)
+}
+
+fn muldf3_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(muldf3(c, a.d(0), a.d(1))))
 }
 fn fixdfdi_a(c: &mut Cpu) {
     adapt64(c, |c| fixdfdi(c, arg64(c, 0)));
@@ -2282,16 +2288,25 @@ fn floatdidf_a(c: &mut Cpu) {
     adapt64(c, |c| floatdidf(c, arg64(c, 0) as i64));
 }
 fn adddf3_a(c: &mut Cpu) {
-    let v = adddf3(c, arg64(c, 0), arg64(c, 1));
-    set_v0_64(c, v);
+    adapt(c, adddf3_a_entry)
+}
+
+fn adddf3_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(adddf3(c, a.d(0), a.d(1))))
 }
 fn subdf3_a(c: &mut Cpu) {
-    let v = subdf3(c, arg64(c, 0), arg64(c, 1));
-    set_v0_64(c, v);
+    adapt(c, subdf3_a_entry)
+}
+
+fn subdf3_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(subdf3(c, a.d(0), a.d(1))))
 }
 fn divdf3_a(c: &mut Cpu) {
-    let v = divdf3(c, arg64(c, 0), arg64(c, 1));
-    set_v0_64(c, v);
+    adapt(c, divdf3_a_entry)
+}
+
+fn divdf3_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(divdf3(c, a.d(0), a.d(1))))
 }
 fn addsf3_a(c: &mut Cpu) {
     let (a, b) = (c.f[12], c.f[13]);
@@ -2348,12 +2363,18 @@ fn fixsfsi_a(c: &mut Cpu) {
     set_v0_32(c, fixsfsi(c.f[12]) as u32);
 }
 fn fpadd_parts_d_a(c: &mut Cpu) {
-    let v = fpadd_parts_d(c, abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2));
-    set_v0_32(c, v);
+    adapt(c, fpadd_parts_d_a_entry)
+}
+
+fn fpadd_parts_d_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fpadd_parts_d(c, a.w(0), a.w(1), a.w(2))))
 }
 fn fpadd_parts_f_a(c: &mut Cpu) {
-    let v = fpadd_parts_f(c, abi::arg(c, 0), abi::arg(c, 1), abi::arg(c, 2));
-    set_v0_32(c, v);
+    adapt(c, fpadd_parts_f_a_entry)
+}
+
+fn fpadd_parts_f_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fpadd_parts_f(c, a.w(0), a.w(1), a.w(2))))
 }
 fn ieee754_fmod_a(c: &mut Cpu) {
     adapt64(c, |c| ieee754_fmod(c, arg64(c, 0), arg64(c, 1)));

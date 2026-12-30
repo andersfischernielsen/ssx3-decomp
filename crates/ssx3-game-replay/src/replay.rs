@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::metrix::RiderStats;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::{
@@ -630,48 +631,99 @@ macro_rules! adapter {
     };
 }
 
-/// A function without calls: its result goes to `v0`, then it returns.
-macro_rules! leaf {
-    ($name:ident, |$c:ident| $call:expr) => {
-        fn $name($c: &mut Cpu) {
-            let v: u32 = $call;
-            set_ret($c, v);
-            ret($c);
-        }
-    };
+fn a_snapshot_list_ctor(c: &mut Cpu) {
+    adapt(c, e_snapshot_list_ctor)
 }
 
-leaf!(a_snapshot_list_ctor, |c| {
-    let a = arg(c, 0);
-    snapshot_list_ctor(c, a)
-});
-leaf!(a_snapshot_list_clear, |c| {
-    let a = arg(c, 0);
-    snapshot_list_clear(c, a);
-    0
-});
-leaf!(a_snapshot_list_remove, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    snapshot_list_remove(c, a, b)
-});
-leaf!(a_snapshot_list_find_by_frame, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    snapshot_list_find_by_frame(c, a, b)
-});
-leaf!(a_highlight_slot_clear, |c| {
-    let a = arg(c, 0);
-    replay_highlight_slot_clear(c, a);
-    0
-});
-leaf!(a_highlight_slot_detach, |c| {
-    let a = arg(c, 0);
-    replay_highlight_slot_detach(c, a);
-    0
-});
-leaf!(a_replay_stream_ctor, |c| {
-    let a = arg(c, 0);
-    replay_stream_ctor(c, a)
-});
+fn e_snapshot_list_ctor(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        snapshot_list_ctor(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_snapshot_list_clear(c: &mut Cpu) {
+    adapt(c, e_snapshot_list_clear)
+}
+
+fn e_snapshot_list_clear(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        snapshot_list_clear(c, a);
+        0
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_snapshot_list_remove(c: &mut Cpu) {
+    adapt(c, e_snapshot_list_remove)
+}
+
+fn e_snapshot_list_remove(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        snapshot_list_remove(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_snapshot_list_find_by_frame(c: &mut Cpu) {
+    adapt(c, e_snapshot_list_find_by_frame)
+}
+
+fn e_snapshot_list_find_by_frame(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        snapshot_list_find_by_frame(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_highlight_slot_clear(c: &mut Cpu) {
+    adapt(c, e_highlight_slot_clear)
+}
+
+fn e_highlight_slot_clear(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        replay_highlight_slot_clear(c, a);
+        0
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_highlight_slot_detach(c: &mut Cpu) {
+    adapt(c, e_highlight_slot_detach)
+}
+
+fn e_highlight_slot_detach(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        replay_highlight_slot_detach(c, a);
+        0
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_replay_stream_ctor(c: &mut Cpu) {
+    adapt(c, e_replay_stream_ctor)
+}
+
+fn e_replay_stream_ctor(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        replay_stream_ctor(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
 
 adapter!(a_snapshot_list_pop_front, |c| {
     let a = arg(c, 0);

@@ -17,13 +17,12 @@
 //! argument registers for callees that ignore them, and FPU/VU0 register leftovers (the `f12`
 //! lane used by `logf`/`expf` is written at the same points). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::section_cache::Streamer;
 
 type R<T> = Result<T, Unwound>;
@@ -255,34 +254,30 @@ pub fn cps2_chunk_resolve_dtor_stub(_c: &mut Cpu) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+fn a_cworld_cache_streamer_check_node_box(c: &mut Cpu) {
+    adapt(c, e_cworld_cache_streamer_check_node_box)
 }
 
-fn a_cworld_cache_streamer_check_node_box(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        cworld_cache_streamer_check_node_box(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+fn e_cworld_cache_streamer_check_node_box(c: &mut Cpu, a: &Args) -> Done {
+    cworld_cache_streamer_check_node_box(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_cps2_chunk_resolve_calc_percent(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cps2_chunk_resolve_calc_percent(c, arg(c, 1));
-    if let Ok(v) = r {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_cps2_chunk_resolve_calc_percent)
+}
+
+fn e_cps2_chunk_resolve_calc_percent(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(cps2_chunk_resolve_calc_percent(c, a.w(1))?))
 }
 
 fn a_cps2_chunk_resolve_dtor_stub(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cps2_chunk_resolve_dtor_stub(c);
-    done_void(c, ra, r);
+    adapt(c, e_cps2_chunk_resolve_dtor_stub)
+}
+
+fn e_cps2_chunk_resolve_dtor_stub(c: &mut Cpu, _: &Args) -> Done {
+    cps2_chunk_resolve_dtor_stub(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

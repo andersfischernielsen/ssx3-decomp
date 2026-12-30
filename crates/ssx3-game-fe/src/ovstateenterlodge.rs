@@ -11,7 +11,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::wscript_state::{
     MissionMenuQueue, WScriptMan, read_menu_queue, read_wscript_man,
@@ -657,16 +657,6 @@ macro_rules! action_adapter {
     };
 }
 
-macro_rules! notify_adapter {
-    ($adapter:ident, $body:ident) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let result = $body(abi::arg64(c, 2));
-            abi::set_ret(c, result);
-            abi::ret(c);
-        }
-    };
-}
-
 unary_adapter!(enter_lodge_init_a, enter_lodge_init);
 unary_adapter!(bc_start_init_a, bc_start_init);
 unary_adapter!(bc_fail_init_a, bc_fail_init);
@@ -675,10 +665,46 @@ widget_adapter!(bc_fail_widget_created_a, bc_fail_widget_created);
 global_adapter!(bc_start_pop_event_arg_a, bc_start_pop_event_arg);
 global_adapter!(bc_fail_pop_event_arg_a, bc_fail_pop_event_arg);
 global_adapter!(top_times_init_a, top_times_init);
-notify_adapter!(enter_lodge_notify_a, enter_lodge_notify);
-notify_adapter!(bc_start_notify_a, bc_start_notify);
-notify_adapter!(bc_fail_notify_a, bc_fail_notify);
-notify_adapter!(top_times_notify_a, top_times_notify);
+pub fn enter_lodge_notify_a(c: &mut Cpu) {
+    adapt(c, enter_lodge_notify_a_entry)
+}
+
+fn enter_lodge_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = enter_lodge_notify(a.d(2));
+    abi::set_ret(c, result);
+    Ok(Out::VOID)
+}
+
+pub fn bc_start_notify_a(c: &mut Cpu) {
+    adapt(c, bc_start_notify_a_entry)
+}
+
+fn bc_start_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = bc_start_notify(a.d(2));
+    abi::set_ret(c, result);
+    Ok(Out::VOID)
+}
+
+pub fn bc_fail_notify_a(c: &mut Cpu) {
+    adapt(c, bc_fail_notify_a_entry)
+}
+
+fn bc_fail_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = bc_fail_notify(a.d(2));
+    abi::set_ret(c, result);
+    Ok(Out::VOID)
+}
+
+pub fn top_times_notify_a(c: &mut Cpu) {
+    adapt(c, top_times_notify_a_entry)
+}
+
+fn top_times_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = top_times_notify(a.d(2));
+    abi::set_ret(c, result);
+    Ok(Out::VOID)
+}
+
 action_adapter!(enter_lodge_action_a, enter_lodge_action);
 
 pub fn top_times_widget_created_a(c: &mut Cpu) {

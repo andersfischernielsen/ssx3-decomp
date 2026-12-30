@@ -28,6 +28,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{
     GameModule, read_metrix, read_rider, read_surf_prop, with_metrix, with_rider,
 };
@@ -537,10 +538,12 @@ pub fn set_spin_amount(c: &mut Cpu, m: u32, x: FpuF32) -> FpuF32 {
 }
 
 fn a_set_spin_amount(c: &mut Cpu) {
-    let x = farg(c, 0);
-    let v = set_spin_amount(c, arg(c, 0), x);
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_set_spin_amount)
+}
+
+fn e_set_spin_amount(c: &mut Cpu, a: &Args) -> Done {
+    let x = a.f(0);
+    Ok(Out::fpu(set_spin_amount(c, a.w(0), x)))
 }
 
 /// `float RiderMetrix_SetFlipAmount(m, float amount)` (0x1198d8).
@@ -549,10 +552,12 @@ pub fn set_flip_amount(c: &mut Cpu, m: u32, x: FpuF32) -> FpuF32 {
 }
 
 fn a_set_flip_amount(c: &mut Cpu) {
-    let x = farg(c, 0);
-    let v = set_flip_amount(c, arg(c, 0), x);
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_set_flip_amount)
+}
+
+fn e_set_flip_amount(c: &mut Cpu, a: &Args) -> Done {
+    let x = a.f(0);
+    Ok(Out::fpu(set_flip_amount(c, a.w(0), x)))
 }
 
 /// `int RiderMetrix_GetTrickBonus(m)` (0x117908): `(int)(m->CurTrickStylePower * k + 5.0)` with the
@@ -565,9 +570,11 @@ pub fn get_trick_bonus(c: &mut Cpu, m: u32) -> i32 {
 }
 
 fn a_get_trick_bonus(c: &mut Cpu) {
-    let v = get_trick_bonus(c, arg(c, 0));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_get_trick_bonus)
+}
+
+fn e_get_trick_bonus(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_trick_bonus(c, a.w(0)) as u32))
 }
 
 /// `void Rider_UpdateTargetSpeed(rider)` (0x11b3f8): the rider's target speed (+0x2e4) from the
@@ -706,9 +713,12 @@ pub fn update_target_speed(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_update_target_speed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update_target_speed(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_update_target_speed)
+}
+
+fn e_update_target_speed(c: &mut Cpu, a: &Args) -> Done {
+    update_target_speed(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -15,12 +15,11 @@
 //! item spills, saved registers and callee-saved float registers, stale argument lanes for
 //! callees that ignore them, and FPU leftovers. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -494,49 +493,49 @@ pub fn light_glow_menu_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_path_arrow_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_arrow_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_path_arrow_menu_ctor)
+}
+
+fn e_path_arrow_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_arrow_menu_ctor(c, a.d(0))?))
 }
 
 fn a_visual_effects_main_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_main_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_visual_effects_main_menu_ctor)
+}
+
+fn e_visual_effects_main_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(visual_effects_main_menu_ctor(c, a.d(0))?))
 }
 
 fn a_visual_effects_main_menu_on_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_main_menu_on_activate(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_visual_effects_main_menu_on_activate)
+}
+
+fn e_visual_effects_main_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(visual_effects_main_menu_on_activate(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_visual_effects_main_menu_on_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_main_menu_on_deactivate(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_visual_effects_main_menu_on_deactivate)
+}
+
+fn e_visual_effects_main_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(visual_effects_main_menu_on_deactivate(c, a.d(0))?))
 }
 
 fn a_light_glow_menu_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = light_glow_menu_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_light_glow_menu_dtor)
+}
+
+fn e_light_glow_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    light_glow_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

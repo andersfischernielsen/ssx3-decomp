@@ -20,7 +20,6 @@
 //! registers for callees that ignore them, and the `f12`/`f13`/`v0` leftovers of the call
 //! paths. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::fx_buffers::AirStreamerSegs;
@@ -29,7 +28,7 @@ use crate::vfx_state::{EFFECTS, read_ai_vfx_man, with_vfx_man};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{read_air_streamer_fx, with_air_streamer_fx};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
@@ -505,97 +504,116 @@ pub fn ps2_visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_world_painter_get_light_glow08(c: &mut Cpu) {
+    adapt(c, e_world_painter_get_light_glow08)
 }
 
-fn a_world_painter_get_light_glow08(c: &mut Cpu) {
-    let value = world_painter_get_light_glow08(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+fn e_world_painter_get_light_glow08(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_light_glow08(c, a.w(0))))
 }
 
 fn a_world_painter_get_light_glow10(c: &mut Cpu) {
-    let value = world_painter_get_light_glow10(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_light_glow10)
+}
+
+fn e_world_painter_get_light_glow10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_light_glow10(c, a.w(0))))
 }
 
 fn a_world_painter_get_light_glow18(c: &mut Cpu) {
-    let value = world_painter_get_light_glow18(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_light_glow18)
+}
+
+fn e_world_painter_get_light_glow18(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_light_glow18(c, a.w(0))))
 }
 
 fn a_world_painter_get_light_glow20(c: &mut Cpu) {
-    let value = world_painter_get_light_glow20(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_light_glow20)
+}
+
+fn e_world_painter_get_light_glow20(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_light_glow20(c, a.w(0))))
 }
 
 fn a_world_painter_get_light_glow30(c: &mut Cpu) {
-    let value = world_painter_get_light_glow30(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_light_glow30)
+}
+
+fn e_world_painter_get_light_glow30(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_light_glow30(c, a.w(0))))
 }
 
 fn a_world_painter_get_light_glow38(c: &mut Cpu) {
-    let value = world_painter_get_light_glow38(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_light_glow38)
+}
+
+fn e_world_painter_get_light_glow38(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_light_glow38(c, a.w(0))))
 }
 
 fn a_world_painter_get_surface08(c: &mut Cpu) {
-    let value = world_painter_get_surface08(c, arg(c, 0));
-    set_fret(c, value);
-    ret(c);
+    adapt(c, e_world_painter_get_surface08)
+}
+
+fn e_world_painter_get_surface08(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_painter_get_surface08(c, a.w(0))))
 }
 
 fn a_ps2_ai_visual_effects_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_ai_visual_effects_man_update(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_ai_visual_effects_man_update)
+}
+
+fn e_ps2_ai_visual_effects_man_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_ai_visual_effects_man_update(c, a.d(0))?))
 }
 
 fn a_ps2_ai_visual_effects_man_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_ai_visual_effects_man_render(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_ai_visual_effects_man_render)
+}
+
+fn e_ps2_ai_visual_effects_man_render(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_ai_visual_effects_man_render(c, a.d(0))?))
 }
 
 fn a_c_air_streamer_fx_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_air_streamer_fx_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_air_streamer_fx_ctor)
+}
+
+fn e_c_air_streamer_fx_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_air_streamer_fx_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_visual_effects_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = visual_effects_man_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_visual_effects_man_ctor)
+}
+
+fn e_visual_effects_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(visual_effects_man_ctor(c, a.d(0))))
 }
 
 fn a_world_painter_get_irradiance_name3(c: &mut Cpu) {
-    c.g[V0][0] = world_painter_get_irradiance_name3(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_world_painter_get_irradiance_name3)
+}
+
+fn e_world_painter_get_irradiance_name3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_get_irradiance_name3(c, a.w(0))))
 }
 
 fn a_c_air_streamer_fx_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_air_streamer_fx_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_air_streamer_fx_dtor)
+}
+
+fn e_c_air_streamer_fx_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_air_streamer_fx_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ps2_visual_effects_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_visual_effects_man_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_visual_effects_man_ctor)
+}
+
+fn e_ps2_visual_effects_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_visual_effects_man_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

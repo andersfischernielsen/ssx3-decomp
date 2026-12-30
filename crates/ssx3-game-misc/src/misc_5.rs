@@ -32,7 +32,7 @@
 //! rival word an owned pair (`crate::misc_2::computer_actor_rider_select_target_rider_value`).
 
 const PATH_PLAT_GET_TIME_MS: u32 = 0x002a_f370;
-use crate::abi::{arg, arg64, farg, set_fret, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, VSlot, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -42,7 +42,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::scratch::lend;
@@ -144,13 +144,12 @@ pub fn path_update(c: &mut Cpu, mode: u8) -> R<u64> {
 }
 
 fn a_path_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let mode = arg(c, 0) as u8;
-    if let Ok(v) = path_update(c, mode) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_path_update)
+}
+
+fn e_path_update(c: &mut Cpu, a: &Args) -> Done {
+    let mode = a.w(0) as u8;
+    Ok(Out::raw(path_update(c, mode)?))
 }
 
 // --- libpad_GetDmaBuffer (0x003ff9a8). --------------------------------------------------------
@@ -187,14 +186,13 @@ pub fn libpad_get_dma_buffer(c: &mut Cpu, port: u32, slot: u32) -> R<u32> {
 }
 
 fn a_libpad_get_dma_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let port = arg(c, 0);
-    let slot = arg(c, 1);
-    if let Ok(v) = libpad_get_dma_buffer(c, port, slot) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_libpad_get_dma_buffer)
+}
+
+fn e_libpad_get_dma_buffer(c: &mut Cpu, a: &Args) -> Done {
+    let port = a.w(0);
+    let slot = a.w(1);
+    Ok(Out::word(libpad_get_dma_buffer(c, port, slot)?))
 }
 
 // --- EATimer_Rcnt1Handler (0x003e4db8). -------------------------------------------------------
@@ -341,12 +339,16 @@ pub fn wscript_fn_get_object_slot32(c: &mut Cpu, ret_full: u64, n: u64, args: u3
 }
 
 fn a_wscript_fn_get_object_slot32(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = wscript_fn_get_object_slot32(c, arg64(c, 0), arg64(c, 1), arg(c, 2)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_wscript_fn_get_object_slot32)
+}
+
+fn e_wscript_fn_get_object_slot32(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_get_object_slot32(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 // --- expf (0x0040d758). ------------------------------------------------------------------------
@@ -454,12 +456,11 @@ fn set_errno(c: &mut Cpu, value: u64) -> R<()> {
 }
 
 fn a_expf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = expf(c, farg(c, 0)) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_expf)
+}
+
+fn e_expf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(expf(c, a.f(0))?))
 }
 
 // --- tanf (0x0040d588). ------------------------------------------------------------------------
@@ -491,12 +492,11 @@ pub fn tanf(c: &mut Cpu, x: FpuF32) -> R<FpuF32> {
 }
 
 fn a_tanf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = tanf(c, farg(c, 0)) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_tanf)
+}
+
+fn e_tanf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(tanf(c, a.f(0))?))
 }
 
 // --- ComputerActorRider_CruiseChaseRider (0x00100f88). ----------------------------------------
@@ -763,11 +763,12 @@ fn ssx3_game_ai_gvcall(c: &mut Cpu, obj: u32, slot: u32) -> R<u32> {
 }
 
 fn a_computer_actor_rider_cruise_chase_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if computer_actor_rider_cruise_chase_rider(c, arg(c, 0), arg(c, 1)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_cruise_chase_rider)
+}
+
+fn e_computer_actor_rider_cruise_chase_rider(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_cruise_chase_rider(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- ComputerActorRider_FindBoardPressMarker (0x0010bbf8). -------------------------------------
@@ -801,12 +802,13 @@ pub fn computer_actor_rider_find_board_press_marker(
 }
 
 fn a_computer_actor_rider_find_board_press_marker(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = computer_actor_rider_find_board_press_marker(c, arg(c, 0), arg(c, 1)) {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_find_board_press_marker)
+}
+
+fn e_computer_actor_rider_find_board_press_marker(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        computer_actor_rider_find_board_press_marker(c, a.w(0), a.w(1))? as u32,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

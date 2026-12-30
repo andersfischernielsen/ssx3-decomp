@@ -22,14 +22,13 @@
 //! argument registers for callees that ignore them. Kernel services: none.
 //!
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -690,60 +689,78 @@ pub fn c_shared_login_man_mc_poll(c: &mut Cpu, status: u32, result: u32) -> R<u6
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_c_setup_man_confirm_character(c: &mut Cpu) {
+    adapt(c, e_c_setup_man_confirm_character)
 }
 
-fn a_c_setup_man_confirm_character(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_confirm_character(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+fn e_c_setup_man_confirm_character(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_confirm_character(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_setup_man_host_recv_select(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_host_recv_select(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_c_setup_man_host_recv_select)
+}
+
+fn e_c_setup_man_host_recv_select(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_host_recv_select(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_c_setup_man_host_recv_confirm(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_host_recv_confirm(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_setup_man_host_recv_confirm)
+}
+
+fn e_c_setup_man_host_recv_confirm(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_host_recv_confirm(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_setup_man_send_brag_msg6(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_send_brag_msg6(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_setup_man_send_brag_msg6)
+}
+
+fn e_c_setup_man_send_brag_msg6(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_send_brag_msg6(c, a.d(0), a.w(1))?))
 }
 
 fn a_c_setup_man_send_brag_msg8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_send_brag_msg8(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_c_setup_man_send_brag_msg8)
+}
+
+fn e_c_setup_man_send_brag_msg8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_send_brag_msg8(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_c_setup_man_send_quit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_setup_man_send_quit(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_setup_man_send_quit)
+}
+
+fn e_c_setup_man_send_quit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_setup_man_send_quit(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_shared_login_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_update(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_update)
+}
+
+fn e_c_shared_login_man_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_update(c, a.d(0))?))
 }
 
 fn a_c_shared_login_man_mc_poll(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_poll(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_poll)
+}
+
+fn e_c_shared_login_man_mc_poll(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_shared_login_man_mc_poll(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

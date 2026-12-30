@@ -26,14 +26,14 @@
 //! old body; the native body halts with a diagnostic there (unreached by the fixtures and the
 //! game's initialized stream). Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA};
+use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::fog::{FogSprite, keyed_sprites};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use std::ops::Mul;
 
 type R<T> = Result<T, Unwound>;
@@ -386,22 +386,20 @@ pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_desc_key4_sort_compare(c: &mut Cpu) {
-    let v = desc_key4_sort_compare(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_desc_key4_sort_compare)
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn e_desc_key4_sort_compare(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(desc_key4_sort_compare(c, a.w(0), a.w(1)) as u32))
 }
 
 fn a_fog_particle_man_draw_particles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fog_particle_man_draw_particles(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_fog_particle_man_draw_particles)
+}
+
+fn e_fog_particle_man_draw_particles(c: &mut Cpu, a: &Args) -> Done {
+    fog_particle_man_draw_particles(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

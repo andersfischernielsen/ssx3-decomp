@@ -28,7 +28,7 @@
 //! leftovers of void functions, and stale argument registers left for callees that do not read
 //! them. Kernel services: none (all calls are guest calls).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::soundsys_20::{mgr_word, opts_word, set_mgr_word};
@@ -36,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
@@ -476,33 +477,35 @@ pub fn ssx_audio_on_start_light(c: &mut Cpu, self_: u32, mode: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_play_ground_wall_hit_sound)
 }
 
-fn a_ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_ground_wall_hit_sound(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+fn e_ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_ground_wall_hit_sound(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_on_rider_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_on_rider_reset(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_on_rider_reset)
+}
+
+fn e_ssx_audio_system_on_rider_reset(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_rider_reset(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_load_trigger_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_load_trigger_bank(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ssx_audio_system_load_trigger_bank)
+}
+
+fn e_ssx_audio_system_load_trigger_bank(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_load_trigger_bank(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_ssx_audio_system_empty_trigger_update(c: &mut Cpu) {
@@ -511,9 +514,12 @@ fn a_ssx_audio_system_empty_trigger_update(c: &mut Cpu) {
 }
 
 fn a_ssx_audio_on_start_light(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_on_start_light(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_on_start_light)
+}
+
+fn e_ssx_audio_on_start_light(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_on_start_light(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

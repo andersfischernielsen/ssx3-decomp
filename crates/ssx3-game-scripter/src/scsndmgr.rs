@@ -35,12 +35,13 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `operator new(size, tag, flags, 0)` (`operator_new_named`).
 #[cfg(test)]
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::script_engine::{
     adopt_bank_manager, adopt_vid_engine, read_bank_manager, with_bank_manager,
 };
@@ -290,63 +291,104 @@ pub fn script_movie_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_sound_bank_man_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_ctor)
+}
+
+fn e_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_sound_bank_man_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_sound_bank_man_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dtor)
+}
+
+fn e_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_sound_bank_man_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_add_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_sound_bank_man_add_bank(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_add_bank)
+}
+
+fn e_add_bank(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_sound_bank_man_add_bank(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_remove_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_sound_bank_man_remove_bank(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_remove_bank)
+}
+
+fn e_remove_bank(c: &mut Cpu, a: &Args) -> Done {
+    script_sound_bank_man_remove_bank(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_remove_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_sound_bank_man_remove_all(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_remove_all)
+}
+
+fn e_remove_all(c: &mut Cpu, a: &Args) -> Done {
+    script_sound_bank_man_remove_all(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_find_bank(c: &mut Cpu) {
-    let v = script_sound_bank_man_find_bank(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_find_bank)
+}
+
+fn e_find_bank(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_sound_bank_man_find_bank(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_free_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_sound_bank_man_free_entry(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_free_entry)
+}
+
+fn e_free_entry(c: &mut Cpu, a: &Args) -> Done {
+    script_sound_bank_man_free_entry(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_find_free_entry(c: &mut Cpu) {
-    let v = script_sound_bank_man_find_free_entry(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_find_free_entry)
+}
+
+fn e_find_free_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_sound_bank_man_find_free_entry(c, a.w(0))))
 }
 
 fn a_movie_ctor(c: &mut Cpu) {
-    let v = script_movie_ctor(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_movie_ctor)
+}
+
+fn e_movie_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_movie_ctor(c, a.w(0))))
 }
 
 fn a_movie_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_movie_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_movie_dtor)
+}
+
+fn e_movie_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_movie_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

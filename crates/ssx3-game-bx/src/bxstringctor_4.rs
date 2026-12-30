@@ -12,12 +12,11 @@
 //! incoming `v1` leftover of `Path_InitAIFields` (`cAIPath::PathAttributes` is the live `v0`),
 //! and stale argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{with_ai_path, with_track_path};
 
 type R<T> = Result<T, Unwound>;
@@ -196,12 +195,6 @@ pub fn path_data_find_near_ai_paths_thunk(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -216,33 +209,44 @@ fn done_void(c: &mut Cpu, ra: u64) {
 }
 
 fn a_csetupman_host_recv_msg7(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetupman_host_recv_msg7(c, arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_csetupman_host_recv_msg7)
+}
+
+fn e_csetupman_host_recv_msg7(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetupman_host_recv_msg7(c, a.w(1))?))
 }
 
 fn a_csetupman_host_recv_msg13(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetupman_host_recv_msg13(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_csetupman_host_recv_msg13)
+}
+
+fn e_csetupman_host_recv_msg13(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetupman_host_recv_msg13(c, a.d(0))?))
 }
 
 fn a_csetupman_client_recv_msg6(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetupman_client_recv_msg6(c, arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_csetupman_client_recv_msg6)
+}
+
+fn e_csetupman_client_recv_msg6(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetupman_client_recv_msg6(c, a.w(1))?))
 }
 
 fn a_path_init_ai_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = path_init_ai_fields(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_path_init_ai_fields)
+}
+
+fn e_path_init_ai_fields(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_init_ai_fields(c, a.w(0))))
 }
 
 fn a_path_init_track_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    path_init_track_fields(c, arg(c, 0));
-    done_void(c, ra);
+    adapt(c, e_path_init_track_fields)
+}
+
+fn e_path_init_track_fields(c: &mut Cpu, a: &Args) -> Done {
+    path_init_track_fields(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_path_data_empty_hook(c: &mut Cpu) {
@@ -252,10 +256,17 @@ fn a_path_data_empty_hook(c: &mut Cpu) {
 }
 
 fn a_path_data_find_near_ai_paths_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        path_data_find_near_ai_paths_thunk(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_path_data_find_near_ai_paths_thunk)
+}
+
+fn e_path_data_find_near_ai_paths_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_data_find_near_ai_paths_thunk(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -21,7 +21,7 @@
 //! vectors the old body parked on its stack (`sp+0x80..0xbc`) that no callee reads, and the
 //! argument registers it left stale for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -31,6 +31,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::audio::with_audio;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
 
@@ -561,9 +562,11 @@ fn turn(c: &mut Cpu, r: u32, angle: FpuF32) -> R<()> {
 }
 
 fn a_rider_try_start_railslide(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_try_start_railslide(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_rider_try_start_railslide)
+}
+
+fn e_rider_try_start_railslide(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_try_start_railslide(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

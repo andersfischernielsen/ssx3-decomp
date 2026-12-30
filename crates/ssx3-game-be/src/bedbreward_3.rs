@@ -17,12 +17,11 @@
 //! (`v1`, `a0`, `a3`) and jump-table reads (`0x0045ab90`, folded into the typed
 //! match). Kernel services: none.
 
-use crate::abi::{arg64, ret, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -136,76 +135,143 @@ interface_leaf!(be_econ_int_reset_0015c7d8);
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
-}
-
 fn a_be_score_int_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_destroy_instance(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_score_int_destroy_instance)
+}
+
+fn e_be_score_int_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    be_score_int_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_reward_int_get_reward_type_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_reward_int_get_reward_type_text(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, v);
+    adapt(c, e_be_reward_int_get_reward_type_text)
+}
+
+fn e_be_reward_int_get_reward_type_text(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_reward_type_text(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )))
 }
 
 fn a_debug_printf_stub_afe8(c: &mut Cpu) {
-    let v = debug_printf_stub_afe8(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_debug_printf_stub_afe8)
 }
 
-macro_rules! leaf_adapter {
-    ($adapter:ident, $core:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            $core(c);
-            ret(c);
-        }
-    };
+fn e_debug_printf_stub_afe8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(debug_printf_stub_afe8(c, a.d(0))))
 }
 
-leaf_adapter!(a_be_interface_commit_0015bb00, be_interface_commit_0015bb00);
-leaf_adapter!(a_be_interface_reset_0015bb08, be_interface_reset_0015bb08);
-leaf_adapter!(
-    a_be_interface_save_state_0015bb10,
-    be_interface_save_state_0015bb10
-);
-leaf_adapter!(
-    a_be_interface_load_state_0015bb18,
-    be_interface_load_state_0015bb18
-);
-leaf_adapter!(
-    a_be_mission_int_commit_0015bcc0,
-    be_mission_int_commit_0015bcc0
-);
-leaf_adapter!(
-    a_be_mission_int_reset_0015bcc8,
-    be_mission_int_reset_0015bcc8
-);
-leaf_adapter!(
-    a_be_char_db_int_commit_0015c6c8,
-    be_char_db_int_commit_0015c6c8
-);
-leaf_adapter!(
-    a_be_char_db_int_reset_0015c6d0,
-    be_char_db_int_reset_0015c6d0
-);
-leaf_adapter!(a_be_save_int_commit_0015c6d8, be_save_int_commit_0015c6d8);
-leaf_adapter!(a_be_save_int_reset_0015c6e0, be_save_int_reset_0015c6e0);
-leaf_adapter!(a_be_econ_int_commit_0015c7d0, be_econ_int_commit_0015c7d0);
-leaf_adapter!(a_be_econ_int_reset_0015c7d8, be_econ_int_reset_0015c7d8);
+fn a_be_interface_commit_0015bb00(c: &mut Cpu) {
+    adapt(c, e_be_interface_commit_0015bb00)
+}
+
+fn e_be_interface_commit_0015bb00(c: &mut Cpu, _: &Args) -> Done {
+    be_interface_commit_0015bb00(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_interface_reset_0015bb08(c: &mut Cpu) {
+    adapt(c, e_be_interface_reset_0015bb08)
+}
+
+fn e_be_interface_reset_0015bb08(c: &mut Cpu, _: &Args) -> Done {
+    be_interface_reset_0015bb08(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_interface_save_state_0015bb10(c: &mut Cpu) {
+    adapt(c, e_be_interface_save_state_0015bb10)
+}
+
+fn e_be_interface_save_state_0015bb10(c: &mut Cpu, _: &Args) -> Done {
+    be_interface_save_state_0015bb10(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_interface_load_state_0015bb18(c: &mut Cpu) {
+    adapt(c, e_be_interface_load_state_0015bb18)
+}
+
+fn e_be_interface_load_state_0015bb18(c: &mut Cpu, _: &Args) -> Done {
+    be_interface_load_state_0015bb18(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_mission_int_commit_0015bcc0(c: &mut Cpu) {
+    adapt(c, e_be_mission_int_commit_0015bcc0)
+}
+
+fn e_be_mission_int_commit_0015bcc0(c: &mut Cpu, _: &Args) -> Done {
+    be_mission_int_commit_0015bcc0(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_mission_int_reset_0015bcc8(c: &mut Cpu) {
+    adapt(c, e_be_mission_int_reset_0015bcc8)
+}
+
+fn e_be_mission_int_reset_0015bcc8(c: &mut Cpu, _: &Args) -> Done {
+    be_mission_int_reset_0015bcc8(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_char_db_int_commit_0015c6c8(c: &mut Cpu) {
+    adapt(c, e_be_char_db_int_commit_0015c6c8)
+}
+
+fn e_be_char_db_int_commit_0015c6c8(c: &mut Cpu, _: &Args) -> Done {
+    be_char_db_int_commit_0015c6c8(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_char_db_int_reset_0015c6d0(c: &mut Cpu) {
+    adapt(c, e_be_char_db_int_reset_0015c6d0)
+}
+
+fn e_be_char_db_int_reset_0015c6d0(c: &mut Cpu, _: &Args) -> Done {
+    be_char_db_int_reset_0015c6d0(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_save_int_commit_0015c6d8(c: &mut Cpu) {
+    adapt(c, e_be_save_int_commit_0015c6d8)
+}
+
+fn e_be_save_int_commit_0015c6d8(c: &mut Cpu, _: &Args) -> Done {
+    be_save_int_commit_0015c6d8(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_save_int_reset_0015c6e0(c: &mut Cpu) {
+    adapt(c, e_be_save_int_reset_0015c6e0)
+}
+
+fn e_be_save_int_reset_0015c6e0(c: &mut Cpu, _: &Args) -> Done {
+    be_save_int_reset_0015c6e0(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_econ_int_commit_0015c7d0(c: &mut Cpu) {
+    adapt(c, e_be_econ_int_commit_0015c7d0)
+}
+
+fn e_be_econ_int_commit_0015c7d0(c: &mut Cpu, _: &Args) -> Done {
+    be_econ_int_commit_0015c7d0(c);
+    Ok(Out::VOID)
+}
+
+fn a_be_econ_int_reset_0015c7d8(c: &mut Cpu) {
+    adapt(c, e_be_econ_int_reset_0015c7d8)
+}
+
+fn e_be_econ_int_reset_0015c7d8(c: &mut Cpu, _: &Args) -> Done {
+    be_econ_int_reset_0015c7d8(c);
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

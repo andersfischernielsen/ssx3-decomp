@@ -1,7 +1,8 @@
 //! Asking the game module to switch its overlay state.
 
-use crate::abi::{arg, ret};
+use crate::abi::ret;
 use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::GameModule;
 
 /// GameModule_RequestOverlayState called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
@@ -48,8 +49,12 @@ fn request_overlay_state(c: &mut Cpu, module: u32, state: u32) {
 }
 
 fn a_request_overlay_state(c: &mut Cpu) {
-    request_overlay_state(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_request_overlay_state)
+}
+
+fn e_request_overlay_state(c: &mut Cpu, a: &Args) -> Done {
+    request_overlay_state(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 #[cfg(test)]

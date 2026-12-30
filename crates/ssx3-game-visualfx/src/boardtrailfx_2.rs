@@ -22,7 +22,6 @@
 //! loop back edges (dropped: native code charges no cycles), the `f12` left for the old
 //! `ShouldEmit` call (its turn is passed as a value), and the void function's incidental final `v0`. Kernel services: none.
 
-use crate::abi::arg;
 use crate::boardtrailfx::c_board_trail_fx_is_active;
 use crate::boardtrailfx_5::c_board_trail_fx_should_emit;
 use crate::call::Unwound;
@@ -31,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL_SCALED, skel_matrix};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{read_board_trail_fx, with_board_trail_fx};
 use ssx3_game_base::race::{Rider, read_rider};
 use ssx3_game_base::vbase::vbase;
@@ -896,12 +895,12 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this: u32) -> R<()> {
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_c_board_trail_fx_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_board_trail_fx_update(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_board_trail_fx_update)
+}
+
+fn e_c_board_trail_fx_update(c: &mut Cpu, a: &Args) -> Done {
+    c_board_trail_fx_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

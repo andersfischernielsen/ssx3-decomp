@@ -12,9 +12,9 @@
 //! charges no cycles, so the fixtures never make an event due), and the pointer/counter scratch
 //! registers left behind by the loop. Kernel services: none.
 
-use crate::abi::{arg, ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// One step of the game's ELF string hash: add the sign-extended character and fold the top
 /// nibble back in at bit 5 (`>> 23`).
@@ -42,11 +42,13 @@ pub fn str_hash_elf(c: &mut Cpu, out: u32, s: u32) -> u32 {
 }
 
 fn a_str_hash_elf(c: &mut Cpu) {
-    let out = arg(c, 0);
-    let s = arg(c, 1);
-    let h = str_hash_elf(c, out, s);
-    set_ret(c, h);
-    ret(c);
+    adapt(c, e_str_hash_elf)
+}
+
+fn e_str_hash_elf(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.w(0);
+    let s = a.w(1);
+    Ok(Out::word(str_hash_elf(c, out, s)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -29,14 +29,14 @@
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
 //! make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg};
+use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::with_particle_emitter;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -687,40 +687,55 @@ fn a_ps2_graphics_man_emit_bloom_composite(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_render_depth_fog(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_render_depth_fog(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_render_depth_fog)
+}
+
+fn e_ps2_graphics_man_render_depth_fog(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_render_depth_fog(c, a.d(0), a.d(1), a.d(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_emitter_set_desc_linear_path(c: &mut Cpu) {
-    emitter_set_desc_linear_path(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_emitter_set_desc_linear_path)
+}
+
+fn e_emitter_set_desc_linear_path(c: &mut Cpu, a: &Args) -> Done {
+    emitter_set_desc_linear_path(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_emitter_set_desc_accel_scaled(c: &mut Cpu) {
-    emitter_set_desc_accel_scaled(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_emitter_set_desc_accel_scaled)
+}
+
+fn e_emitter_set_desc_accel_scaled(c: &mut Cpu, a: &Args) -> Done {
+    emitter_set_desc_accel_scaled(c, a.w(0), a.w(1), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_c_graphics_man_render_spline(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_graphics_man_render_spline(c, arg(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_c_graphics_man_render_spline)
+}
+
+fn e_c_graphics_man_render_spline(c: &mut Cpu, a: &Args) -> Done {
+    c_graphics_man_render_spline(c, a.w(0), a.w(1), a.w(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_graphics_man_acquire_texture_ref(c: &mut Cpu) {
-    let v = graphics_man_acquire_texture_ref(c, arg(c, 1));
-    c.g[V0][0] = v;
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_graphics_man_acquire_texture_ref)
+}
+
+fn e_graphics_man_acquire_texture_ref(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(graphics_man_acquire_texture_ref(c, a.w(1))))
 }
 
 fn a_morton_encode_8x8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = morton_encode_8x8(c, arg64(c, 0), arg64(c, 1)) {
-        c.g[V0][0] = sx(v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_morton_encode_8x8)
+}
+
+fn e_morton_encode_8x8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(morton_encode_8x8(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

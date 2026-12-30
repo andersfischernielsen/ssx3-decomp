@@ -22,7 +22,6 @@
 //! `self+0x118` material-state pointer passed to `EA_MemSet` and the draw slots is a live guest
 //! object field, not a private stack buffer. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::deadfadenode::{GP_GRAPHICS, RENDER_FRAME, view_cull, write_boxes};
 use crate::debouncenode::{
@@ -32,7 +31,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{AnimFrame, FrameMatrix};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, current_cache, instance_loaded, world_resource};
@@ -687,58 +686,62 @@ pub fn conveyor_ctor_2(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_crowd_man3d_group_create_meshes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_create_meshes(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_group_create_meshes)
+}
+
+fn e_crowd_man3d_group_create_meshes(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_create_meshes(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_free_meshes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_free_meshes(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_group_free_meshes)
+}
+
+fn e_crowd_man3d_group_free_meshes(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_free_meshes(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_remove_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_remove_section(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_group_remove_section)
+}
+
+fn e_crowd_man3d_group_remove_section(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_remove_section(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_group_render)
+}
+
+fn e_crowd_man3d_group_render(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_group_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_spline_modifier_is_path_visible(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = spline_modifier_is_path_visible(c, arg(c, 0)) {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_spline_modifier_is_path_visible)
+}
+
+fn e_spline_modifier_is_path_visible(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spline_modifier_is_path_visible(c, a.w(0))? as u64))
 }
 
 fn a_conveyor_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = conveyor_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_conveyor_ctor_2)
+}
+
+fn e_conveyor_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(conveyor_ctor_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -23,12 +23,13 @@
 //! not read them (the rider getters' integer tail and the `a2`/`a3` lanes of the math calls; the `f13` lane is never written by the update, and `GetView` keeps
 //! the `f12`/`f13` products the rotation leaves behind). Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A2, A3, RA, T0, T1, T2, T3};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -526,39 +527,34 @@ pub fn bounded_camera_algorithm_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Restore the caller's return address on success (a callee that unwound leaves its own
-/// `pc`/`ra` untouched); `v0` keeps the last callee's answer.
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_bounded_camera_algorithm_base_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_base_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_bounded_camera_algorithm_base_update)
+}
+
+fn e_bounded_camera_algorithm_base_update(c: &mut Cpu, a: &Args) -> Done {
+    bounded_camera_algorithm_base_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_bounded_camera_algorithm_base_get_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_base_get_view(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_bounded_camera_algorithm_base_get_view)
+}
+
+fn e_bounded_camera_algorithm_base_get_view(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bounded_camera_algorithm_base_get_view(
+        c,
+        a.d(0),
+        a.w(1),
+    )?))
 }
 
 fn a_bounded_camera_algorithm_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_bounded_camera_algorithm_dtor)
+}
+
+fn e_bounded_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    bounded_camera_algorithm_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

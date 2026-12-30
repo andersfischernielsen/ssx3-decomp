@@ -19,7 +19,7 @@
 //! `v0` leftovers on the void tree walker's skip paths, and the FPU/VU0 register leftovers.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, lanes};
@@ -27,7 +27,7 @@ use crate::worldview_2::world_cache_point_box_distance_at;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, MAX_SECTIONS, SectionCache, StreamView, Streamer, section_state,
     section_state_address, streamer_mut, with_section_state,
@@ -957,261 +957,267 @@ pub fn cps2_chunk_resolve_init(c: &mut Cpu, this: u32, n: u32) -> u32 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_c_world_cache_streamer_get_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let v = c_world_cache_streamer_get_section(c, a0, a1);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_c_world_cache_streamer_get_section)
+}
+
+fn e_c_world_cache_streamer_get_section(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::word(c_world_cache_streamer_get_section(c, a0, a1)))
 }
 
 fn a_c_world_cache_streamer_is_section_resident(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let v = c_world_cache_streamer_is_section_resident(c, a0, a1);
-    set_ret(c, v as u32);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_c_world_cache_streamer_is_section_resident)
+}
+
+fn e_c_world_cache_streamer_is_section_resident(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    Ok(Out::word(
+        c_world_cache_streamer_is_section_resident(c, a0, a1) as u32,
+    ))
 }
 
 fn a_c_world_cache_streamer_is_section_unloaded(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let v = c_world_cache_streamer_is_section_unloaded(c, a0, a1);
-    set_ret(c, v as u32);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_c_world_cache_streamer_is_section_unloaded)
+}
+
+fn e_c_world_cache_streamer_is_section_unloaded(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    Ok(Out::word(
+        c_world_cache_streamer_is_section_unloaded(c, a0, a1) as u32,
+    ))
 }
 
 fn a_c_world_cache_streamer_activate_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = c_world_cache_streamer_activate_section(c, a0, a1);
-    done_word(c, ra, r);
+    adapt(c, e_c_world_cache_streamer_activate_section)
+}
+
+fn e_c_world_cache_streamer_activate_section(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::word(c_world_cache_streamer_activate_section(
+        c, a0, a1,
+    )?))
 }
 
 fn a_c_world_cache_streamer_get_hull(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg(c, 1);
-    let v = c_world_cache_streamer_get_hull(c, a0, a1);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_c_world_cache_streamer_get_hull)
+}
+
+fn e_c_world_cache_streamer_get_hull(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.w(1);
+    Ok(Out::word(c_world_cache_streamer_get_hull(c, a0, a1)))
 }
 
 fn a_c_world_cache_streamer_get_hull_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let v = c_world_cache_streamer_get_hull_count(c, a0);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_c_world_cache_streamer_get_hull_count)
+}
+
+fn e_c_world_cache_streamer_get_hull_count(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(c_world_cache_streamer_get_hull_count(c, a0)))
 }
 
 fn a_world_cache_streamer_update_view_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let a3 = arg64(c, 3);
-    let r = world_cache_streamer_update_view_node(c, a0, a1, a2, a3);
-    done_void(c, ra, r);
+    adapt(c, e_world_cache_streamer_update_view_node)
+}
+
+fn e_world_cache_streamer_update_view_node(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    world_cache_streamer_update_view_node(c, a0, a1, a2, a3)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_chunk_resolve_base_v05(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let r = c_ps2_chunk_resolve_base_v05(c, a0, a1);
-    done_word(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_base_v05)
+}
+
+fn e_c_ps2_chunk_resolve_base_v05(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    Ok(Out::word(c_ps2_chunk_resolve_base_v05(c, a0, a1)?))
 }
 
 fn a_c_ps2_chunk_resolve_v06(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let r = c_ps2_chunk_resolve_v06(c, a0, a1);
-    done_word(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_v06)
+}
+
+fn e_c_ps2_chunk_resolve_v06(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    Ok(Out::word(c_ps2_chunk_resolve_v06(c, a0, a1)?))
 }
 
 fn a_cps2_chunk_resolve_v07(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg(c, 1);
-    let a2 = arg64(c, 2);
-    let r = cps2_chunk_resolve_v07(c, a0, a1, a2);
-    done_word(c, ra, r);
+    adapt(c, e_cps2_chunk_resolve_v07)
+}
+
+fn e_cps2_chunk_resolve_v07(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.w(1);
+    let a2 = a.d(2);
+    Ok(Out::word(cps2_chunk_resolve_v07(c, a0, a1, a2)?))
 }
 
 fn a_ps2_chunk_resolve_v14(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let r = ps2_chunk_resolve_v14(c, a0, a1);
-    done_word(c, ra, r);
+    adapt(c, e_ps2_chunk_resolve_v14)
+}
+
+fn e_ps2_chunk_resolve_v14(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    Ok(Out::word(ps2_chunk_resolve_v14(c, a0, a1)?))
 }
 
 fn a_c_ps2_chunk_resolve_v15(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1);
-    let r = c_ps2_chunk_resolve_v15(c, a0, a1);
-    done_word(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_v15)
+}
+
+fn e_c_ps2_chunk_resolve_v15(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1);
+    Ok(Out::word(c_ps2_chunk_resolve_v15(c, a0, a1)?))
 }
 
 fn a_cps2_chunk_resolve_v16(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 1);
-    let v = cps2_chunk_resolve_v16(c, a0);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_v16)
+}
+
+fn e_cps2_chunk_resolve_v16(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(1);
+    Ok(Out::word(cps2_chunk_resolve_v16(c, a0)))
 }
 
 fn a_cps2_chunk_resolve_v17(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg(c, 1);
-    let v = cps2_chunk_resolve_v17(c, a0, a1);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_v17)
+}
+
+fn e_cps2_chunk_resolve_v17(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.w(1);
+    Ok(Out::word(cps2_chunk_resolve_v17(c, a0, a1)))
 }
 
 fn a_cps2_chunk_resolve_v09(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 1);
-    let v = cps2_chunk_resolve_v09(c, a0);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_v09)
+}
+
+fn e_cps2_chunk_resolve_v09(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(1);
+    Ok(Out::word(cps2_chunk_resolve_v09(c, a0)))
 }
 
 fn a_cps2_chunk_resolve_v10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg64(c, 1) as i64;
-    let a2 = arg(c, 2);
-    let v = cps2_chunk_resolve_v10(c, a0, a1, a2);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_v10)
+}
+
+fn e_cps2_chunk_resolve_v10(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.d(1) as i64;
+    let a2 = a.w(2);
+    Ok(Out::word(cps2_chunk_resolve_v10(c, a0, a1, a2)))
 }
 
 fn a_cps2_chunk_resolve_v11(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg(c, 1);
-    let a2 = arg64(c, 2);
-    let r = cps2_chunk_resolve_v11(c, a0, a1, a2);
-    done_word(c, ra, r);
+    adapt(c, e_cps2_chunk_resolve_v11)
+}
+
+fn e_cps2_chunk_resolve_v11(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.w(1);
+    let a2 = a.d(2);
+    Ok(Out::word(cps2_chunk_resolve_v11(c, a0, a1, a2)?))
 }
 
 fn a_cps2_chunk_resolve_v12(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 1);
-    let a1 = arg(c, 2);
-    let v = cps2_chunk_resolve_v12(c, a0, a1);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_v12)
+}
+
+fn e_cps2_chunk_resolve_v12(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(1);
+    let a1 = a.w(2);
+    Ok(Out::word(cps2_chunk_resolve_v12(c, a0, a1)))
 }
 
 fn a_cps2_chunk_resolve_base_v13(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg(c, 1);
-    let v = cps2_chunk_resolve_base_v13(c, a0, a1);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_base_v13)
+}
+
+fn e_cps2_chunk_resolve_base_v13(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.w(1);
+    Ok(Out::word(cps2_chunk_resolve_base_v13(c, a0, a1)))
 }
 
 fn a_cps2_chunk_resolve_v18(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 1);
-    let v = cps2_chunk_resolve_v18(c, a0);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_v18)
+}
+
+fn e_cps2_chunk_resolve_v18(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(1);
+    Ok(Out::word(cps2_chunk_resolve_v18(c, a0)))
 }
 
 fn a_cps2_chunk_resolve_v20(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 1);
-    let r = cps2_chunk_resolve_v20(c, a0);
-    done_word(c, ra, r);
+    adapt(c, e_cps2_chunk_resolve_v20)
+}
+
+fn e_cps2_chunk_resolve_v20(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(1);
+    Ok(Out::word(cps2_chunk_resolve_v20(c, a0)?))
 }
 
 fn a_cps2_chunk_resolve_v21(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 1);
-    let v = cps2_chunk_resolve_v21(c, a0);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_v21)
+}
+
+fn e_cps2_chunk_resolve_v21(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(1);
+    Ok(Out::word(cps2_chunk_resolve_v21(c, a0)))
 }
 
 fn a_cps2_chunk_resolve_v22(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 1);
-    let v = cps2_chunk_resolve_v22(c, a0);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_v22)
+}
+
+fn e_cps2_chunk_resolve_v22(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(1);
+    Ok(Out::word(cps2_chunk_resolve_v22(c, a0)))
 }
 
 fn a_c_ps2_chunk_resolve_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_chunk_resolve_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_create)
+}
+
+fn e_c_ps2_chunk_resolve_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_ps2_chunk_resolve_create(c)?))
 }
 
 fn a_c_ps2_chunk_resolve_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = c_ps2_chunk_resolve_dtor(c, a0, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_chunk_resolve_dtor)
+}
+
+fn e_c_ps2_chunk_resolve_dtor(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(c_ps2_chunk_resolve_dtor(c, a0, a1)?))
 }
 
 fn a_cps2_chunk_resolve_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let a1 = arg(c, 1);
-    let v = cps2_chunk_resolve_init(c, a0, a1);
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_cps2_chunk_resolve_init)
+}
+
+fn e_cps2_chunk_resolve_init(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    let a1 = a.w(1);
+    Ok(Out::word(cps2_chunk_resolve_init(c, a0, a1)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -34,7 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -949,87 +949,111 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_boader_shadow_submit(c: &mut Cpu) {
+    adapt(c, e_boader_shadow_submit)
 }
 
-fn a_boader_shadow_submit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boader_shadow_submit(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_boader_shadow_submit(c: &mut Cpu, a: &Args) -> Done {
+    boader_shadow_submit(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_boader_shadow_ctor(c: &mut Cpu) {
-    let v = boader_shadow_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_boader_shadow_ctor)
+}
+
+fn e_boader_shadow_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(boader_shadow_ctor(c, a.d(0))))
 }
 
 fn a_boader_shadow_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boader_shadow_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boader_shadow_dtor)
+}
+
+fn e_boader_shadow_dtor(c: &mut Cpu, a: &Args) -> Done {
+    boader_shadow_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_boader_shadow_alloc_texture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boader_shadow_alloc_texture(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_boader_shadow_alloc_texture)
+}
+
+fn e_boader_shadow_alloc_texture(c: &mut Cpu, a: &Args) -> Done {
+    boader_shadow_alloc_texture(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_detail_system_ctor(c: &mut Cpu) {
-    let v = detail_system_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_detail_system_ctor)
+}
+
+fn e_detail_system_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(detail_system_ctor(c, a.d(0))))
 }
 
 fn a_ps2_graphics_man_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_create)
+}
+
+fn e_ps2_graphics_man_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_create(c)?))
 }
 
 fn a_ps2_graphics_man_select_matching_display_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_select_matching_display_mode(
+    adapt(c, e_ps2_graphics_man_select_matching_display_mode)
+}
+
+fn e_ps2_graphics_man_select_matching_display_mode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_select_matching_display_mode(
         c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-    );
-    done_u64(c, ra, r);
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+    )?))
 }
 
 fn a_ps2_graphics_man_get_display_mode_info(c: &mut Cpu) {
-    let v = ps2_graphics_man_get_display_mode_info(c, arg(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_ps2_graphics_man_get_display_mode_info)
+}
+
+fn e_ps2_graphics_man_get_display_mode_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_get_display_mode_info(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_ps2_graphics_man_set_default_display_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_set_default_display_mode(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_set_default_display_mode)
+}
+
+fn e_ps2_graphics_man_set_default_display_mode(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_set_default_display_mode(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_push_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_push_view(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_push_view)
+}
+
+fn e_ps2_graphics_man_push_view(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_push_view(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_pop_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_pop_view(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_pop_view)
+}
+
+fn e_ps2_graphics_man_pop_view(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_pop_view(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_set_viewport(c: &mut Cpu) {
@@ -1050,20 +1074,28 @@ fn a_ps2_graphics_man_set_viewport(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_get_viewport(c: &mut Cpu) {
-    let v = ps2_graphics_man_get_viewport(c, arg64(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_ps2_graphics_man_get_viewport)
+}
+
+fn e_ps2_graphics_man_get_viewport(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_get_viewport(c, a.d(0), a.w(1))))
 }
 
 fn a_ps2_graphics_man_get_fov(c: &mut Cpu) {
-    let v = ps2_graphics_man_get_fov(c, arg(c, 0));
-    c.f[0] = v.0;
-    ret(c);
+    adapt(c, e_ps2_graphics_man_get_fov)
+}
+
+fn e_ps2_graphics_man_get_fov(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(ps2_graphics_man_get_fov(c, a.w(0))))
 }
 
 fn a_ps2_graphics_man_get_near_far_aspect(c: &mut Cpu) {
-    ps2_graphics_man_get_near_far_aspect(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_ps2_graphics_man_get_near_far_aspect)
+}
+
+fn e_ps2_graphics_man_get_near_far_aspect(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_get_near_far_aspect(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_v27(c: &mut Cpu) {
@@ -1073,20 +1105,35 @@ fn a_ps2_graphics_man_v27(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_set_fog_mode(c: &mut Cpu) {
-    ps2_graphics_man_set_fog_mode(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_ps2_graphics_man_set_fog_mode)
+}
+
+fn e_ps2_graphics_man_set_fog_mode(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_set_fog_mode(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_set_fog_params(c: &mut Cpu) {
-    ps2_graphics_man_set_fog_params(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ps2_graphics_man_set_fog_params)
+}
+
+fn e_ps2_graphics_man_set_fog_params(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_set_fog_params(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_create_grid_mesh(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        ps2_graphics_man_create_grid_mesh(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_create_grid_mesh)
+}
+
+fn e_ps2_graphics_man_create_grid_mesh(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_create_grid_mesh(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

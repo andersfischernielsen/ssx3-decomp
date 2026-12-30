@@ -13,7 +13,6 @@
 //! event back-edge delivery in the 60 Hz boundary fixtures (native code charges no cycles), and
 //! the stale argument lanes of callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_2::ICON_BYTES;
@@ -22,7 +21,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -798,110 +797,126 @@ fn guest_bytes(c: &mut Cpu, at: u32, size: u32) -> Vec<u8> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_slogin_mc_first_device_in_mask(c: &mut Cpu) {
-    let v = slogin_mc_first_device_in_mask(c, arg(c, 0));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_mc_first_device_in_mask)
+}
+
+fn e_slogin_mc_first_device_in_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_first_device_in_mask(c, a.w(0))))
 }
 
 fn a_slogin_mc_last_device_in_mask(c: &mut Cpu) {
-    let v = slogin_mc_last_device_in_mask(c, arg(c, 0));
-    set_ret(c, v as u32);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_mc_last_device_in_mask)
+}
+
+fn e_slogin_mc_last_device_in_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_last_device_in_mask(c, a.w(0)) as u32))
 }
 
 fn a_slogin_mc_next_device_in_mask(c: &mut Cpu) {
-    let v = slogin_mc_next_device_in_mask(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v as u32);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_mc_next_device_in_mask)
+}
+
+fn e_slogin_mc_next_device_in_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        slogin_mc_next_device_in_mask(c, a.w(0), a.d(1)) as u32
+    ))
 }
 
 fn a_slogin_mc_count_devices_in_mask(c: &mut Cpu) {
-    let v = slogin_mc_count_devices_in_mask(c, arg(c, 0));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_mc_count_devices_in_mask)
+}
+
+fn e_slogin_mc_count_devices_in_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_count_devices_in_mask(c, a.w(0))))
 }
 
 fn a_slogin_mc_set_error(c: &mut Cpu) {
-    let v = slogin_mc_set_error(c, arg(c, 0));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_mc_set_error)
+}
+
+fn e_slogin_mc_set_error(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_set_error(c, a.w(0))))
 }
 
 fn a_slogin_mc_get_error(c: &mut Cpu) {
-    let v = slogin_mc_get_error(c);
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_mc_get_error)
+}
+
+fn e_slogin_mc_get_error(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(slogin_mc_get_error(c)))
 }
 
 fn a_slogin_mc_abort_at_flush(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_abort_at_flush(c, arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_mc_abort_at_flush)
+}
+
+fn e_slogin_mc_abort_at_flush(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_abort_at_flush(c, a.w(1))?))
 }
 
 fn a_slogin_mc_abort_at_close(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_abort_at_close(c, arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_mc_abort_at_close)
+}
+
+fn e_slogin_mc_abort_at_close(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_abort_at_close(c, a.w(1))?))
 }
 
 fn a_slogin_mc_abort_at_finish(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_abort_at_finish(c, arg64(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_mc_abort_at_finish)
+}
+
+fn e_slogin_mc_abort_at_finish(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_mc_abort_at_finish(c, a.d(0), a.w(1))?))
 }
 
 fn a_slogin_mc_io_step(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_io_step(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_mc_io_step)
+}
+
+fn e_slogin_mc_io_step(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_io_step(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_slogin_mc_close_step(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_close_step(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_mc_close_step)
+}
+
+fn e_slogin_mc_close_step(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_close_step(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_slogin_mc_abort_step(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_abort_step(c, arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_mc_abort_step)
+}
+
+fn e_slogin_mc_abort_step(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_abort_step(c, a.d(1), a.d(2))?))
 }
 
 fn a_slogin_mc_is_initialized(c: &mut Cpu) {
-    let v = slogin_mc_is_initialized(c);
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_mc_is_initialized)
+}
+
+fn e_slogin_mc_is_initialized(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(slogin_mc_is_initialized(c)))
 }
 
 fn a_slogin_setup_icon_sys(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_setup_icon_sys(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_setup_icon_sys)
+}
+
+fn e_slogin_setup_icon_sys(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_setup_icon_sys(c, a.d(0))?))
 }
 
 fn a_slogin_mc_open_step(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_open_step(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_mc_open_step)
+}
+
+fn e_slogin_mc_open_step(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_open_step(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -35,7 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, with_particle_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -593,23 +593,17 @@ pub fn sample_history_value(c: &mut Cpu, self_full: u64, time: FpuF32) -> R<Samp
 
 // --- Adapter. ----------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_avalanche_sample_history(c: &mut Cpu) {
+    adapt(c, e_avalanche_sample_history)
 }
 
-fn a_avalanche_sample_history(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_sample_history(
+fn e_avalanche_sample_history(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(avalanche_sample_history(
         c,
-        crate::abi::arg(c, 0),
-        crate::abi::arg64(c, 1),
-        crate::abi::farg(c, 0),
-    );
-    done_u64(c, ra, r);
+        a.w(0),
+        a.d(1),
+        a.f(0),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -21,13 +21,12 @@
 //! the update's lent vectors and pose), VU0/FPU register leftovers, stale argument registers
 //! for callees that ignore them, and the old void-path `v0` leftovers. Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -789,69 +788,83 @@ pub fn tex_flip_modifier_ctor(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_roller_modifier_set_angular_momentum(c: &mut Cpu) {
+    adapt(c, e_roller_modifier_set_angular_momentum)
 }
 
-fn a_roller_modifier_set_angular_momentum(c: &mut Cpu) {
-    roller_modifier_set_angular_momentum(c, arg(c, 0), arg(c, 1));
-    c.pc = c.g[RA][0] as u32;
+fn e_roller_modifier_set_angular_momentum(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_set_angular_momentum(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_update_momentum(c: &mut Cpu) {
-    roller_modifier_update_momentum(c, arg(c, 0));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_roller_modifier_update_momentum)
+}
+
+fn e_roller_modifier_update_momentum(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_update_momentum(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_save_body(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = roller_modifier_save_body(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_roller_modifier_save_body)
+}
+
+fn e_roller_modifier_save_body(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_save_body(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_load_body(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = roller_modifier_load_body(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_roller_modifier_load_body)
+}
+
+fn e_roller_modifier_load_body(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_load_body(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = roller_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_roller_modifier_save)
+}
+
+fn e_roller_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rollermodifier_get_pose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = rollermodifier_get_pose(c, arg64(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_rollermodifier_get_pose)
+}
+
+fn e_rollermodifier_get_pose(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rollermodifier_get_pose(c, a.d(0), a.w(1))))
 }
 
 fn a_roller_modifier_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = roller_modifier_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_roller_modifier_update)
+}
+
+fn e_roller_modifier_update(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_translate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = roller_modifier_translate(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_roller_modifier_translate)
+}
+
+fn e_roller_modifier_translate(c: &mut Cpu, a: &Args) -> Done {
+    roller_modifier_translate(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_tex_flip_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_flip_modifier_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_tex_flip_modifier_ctor)
+}
+
+fn e_tex_flip_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_flip_modifier_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

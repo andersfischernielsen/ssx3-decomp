@@ -14,15 +14,16 @@
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored
 //! adapters are listed in the test-only `CANDIDATES`.
 
-use crate::abi;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -82,39 +83,6 @@ fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A typed body that calls guest code and returns `v0` or leaves it as the caller had it
-/// (`None`: no instruction of that path wrote `v0`).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts.
@@ -281,11 +249,14 @@ pub fn char_equip_update_help_text(c: &mut Cpu, this: u64) -> R<Option<u64>> {
     let value = wcall(c, menu, 0x48, &[1, menu])?;
     Ok(Some(value))
 }
-option_adapter!(
-    char_equip_update_help_text_a,
-    char_equip_update_help_text,
-    this = 0
-);
+pub fn char_equip_update_help_text_a(c: &mut Cpu) {
+    adapt(c, char_equip_update_help_text_a_entry)
+}
+
+fn char_equip_update_help_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(char_equip_update_help_text(c, this)?.map_or(Out::VOID, Out::raw))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateCharEquip_scrollRows (0x0019ad18).
@@ -446,12 +417,15 @@ pub fn char_equip_scroll_item_list(c: &mut Cpu, this: u64, delta: u64) -> R<u64>
         call(c, CE_FILL_EQUIP_ROWS, &[this])
     }
 }
-value_adapter!(
-    char_equip_scroll_item_list_a,
-    char_equip_scroll_item_list,
-    this = 0,
-    delta = 1
-);
+pub fn char_equip_scroll_item_list_a(c: &mut Cpu) {
+    adapt(c, char_equip_scroll_item_list_a_entry)
+}
+
+fn char_equip_scroll_item_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let delta = a.d(1);
+    Ok(Out::raw(char_equip_scroll_item_list(c, this, delta)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateCharEquip_onWidgetCreate (0x00199458).
@@ -605,12 +579,15 @@ pub fn char_equip_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u6
     }
     Ok(0)
 }
-value_adapter!(
-    char_equip_on_widget_created_a,
-    char_equip_on_widget_created,
-    this = 0,
-    widget = 1
-);
+pub fn char_equip_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, char_equip_on_widget_created_a_entry)
+}
+
+fn char_equip_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(char_equip_on_widget_created(c, this, widget)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenSaveRecords_OnWidgetAction (0x001ff3b0).
@@ -732,13 +709,19 @@ pub fn ov_screen_save_records_on_widget_action(
     }
     Ok(Some(7))
 }
-option_adapter!(
-    ov_screen_save_records_on_widget_action_a,
-    ov_screen_save_records_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn ov_screen_save_records_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, ov_screen_save_records_on_widget_action_a_entry)
+}
+
+fn ov_screen_save_records_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(
+        ov_screen_save_records_on_widget_action(c, this, widget, action)?
+            .map_or(Out::VOID, Out::raw),
+    )
+}
 
 /// Authored adapters, installed by tests only (address, adapter, name).
 #[cfg(test)]

@@ -17,14 +17,13 @@
 //!
 //! Kernel services: none.
 
-use crate::abi::{arg64, farg, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -523,51 +522,57 @@ pub fn c_ui_slider_render(c: &mut Cpu, this: u64, dx: FpuF32, dy: FpuF32) -> R<(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_c_ui_slider_dtor_2(c: &mut Cpu) {
+    adapt(c, e_c_ui_slider_dtor_2)
 }
 
-fn a_c_ui_slider_dtor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_slider_dtor_2(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_c_ui_slider_dtor_2(c: &mut Cpu, a: &Args) -> Done {
+    c_ui_slider_dtor_2(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ui_slider_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_slider_handle_input(c, arg64(c, 0), arg64(c, 1));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_ui_slider_handle_input)
+}
+
+fn e_c_ui_slider_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ui_slider_handle_input(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_state_hide_flagged_screens(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_state_hide_flagged_screens(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ui_state_hide_flagged_screens)
+}
+
+fn e_ui_state_hide_flagged_screens(c: &mut Cpu, a: &Args) -> Done {
+    ui_state_hide_flagged_screens(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_state_show_flagged_screens(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_state_show_flagged_screens(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ui_state_show_flagged_screens)
+}
+
+fn e_ui_state_show_flagged_screens(c: &mut Cpu, a: &Args) -> Done {
+    ui_state_show_flagged_screens(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cuiscroll_set_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cuiscroll_set_range(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_cuiscroll_set_range)
+}
+
+fn e_cuiscroll_set_range(c: &mut Cpu, a: &Args) -> Done {
+    cuiscroll_set_range(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_ui_slider_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_slider_render(c, arg64(c, 0), farg(c, 0), farg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_ui_slider_render)
+}
+
+fn e_c_ui_slider_render(c: &mut Cpu, a: &Args) -> Done {
+    c_ui_slider_render(c, a.d(0), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

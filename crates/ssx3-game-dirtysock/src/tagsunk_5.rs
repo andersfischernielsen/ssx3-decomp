@@ -18,7 +18,6 @@
 //! registers for callees that ignore them. Kernel services: none (all callees here are guest
 //! functions).
 
-use crate::abi::{arg, arg64};
 use crate::buddyapi::guest_text;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
@@ -29,7 +28,9 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 
@@ -796,27 +797,42 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_cshared_login_man_mc_delete_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cshared_login_man_mc_delete_path(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_cshared_login_man_mc_delete_path)
+}
+
+fn e_cshared_login_man_mc_delete_path(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cshared_login_man_mc_delete_path(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_c_shared_login_man_mc_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_read(c, arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_read)
+}
+
+fn e_c_shared_login_man_mc_read(c: &mut Cpu, a: &Args) -> Done {
+    c_shared_login_man_mc_read(c, a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_shared_login_man_mc_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_write(c, arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_write)
+}
+
+fn e_c_shared_login_man_mc_write(c: &mut Cpu, a: &Args) -> Done {
+    c_shared_login_man_mc_write(c, a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_shared_login_man_mc_flush(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_flush(c);
-    done_void(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_flush)
+}
+
+fn e_c_shared_login_man_mc_flush(c: &mut Cpu, _: &Args) -> Done {
+    c_shared_login_man_mc_flush(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_shared_login_man_mc_cb_state_0f(c: &mut Cpu) {
@@ -826,179 +842,265 @@ fn a_shared_login_man_mc_cb_state_0f(c: &mut Cpu) {
 }
 
 fn a_c_shared_login_man_mc_get_found_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_shared_login_man_mc_get_found_name(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_shared_login_man_mc_get_found_name)
+}
+
+fn e_c_shared_login_man_mc_get_found_name(c: &mut Cpu, a: &Args) -> Done {
+    c_shared_login_man_mc_get_found_name(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_tib_ext_mem_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tib_ext_mem_alloc(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_tib_ext_mem_alloc)
+}
+
+fn e_tib_ext_mem_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tib_ext_mem_alloc(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.w(3),
+    )?))
 }
 
 fn a_tib_ext_mem_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tib_ext_mem_free(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_tib_ext_mem_free)
+}
+
+fn e_tib_ext_mem_free(c: &mut Cpu, a: &Args) -> Done {
+    tib_ext_mem_free(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_usb_keyboard_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_usb_keyboard_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_usb_keyboard_ctor)
+}
+
+fn e_c_usb_keyboard_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_usb_keyboard_ctor(c, a.d(0))?))
 }
 
 fn a_usb_keyboard_on_connect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_keyboard_on_connect(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_usb_keyboard_on_connect)
+}
+
+fn e_usb_keyboard_on_connect(c: &mut Cpu, a: &Args) -> Done {
+    usb_keyboard_on_connect(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_usb_keyboard_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = usb_keyboard_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_usb_keyboard_update)
+}
+
+fn e_usb_keyboard_update(c: &mut Cpu, a: &Args) -> Done {
+    usb_keyboard_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_usb_keyboard_get_key(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_usb_keyboard_get_key(c, arg(c, 0), arg64(c, 1) as i64, arg(c, 2), arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_c_usb_keyboard_get_key)
+}
+
+fn e_c_usb_keyboard_get_key(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_usb_keyboard_get_key(
+        c,
+        a.w(0),
+        a.d(1) as i64,
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_c_voip_man_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_voip_man_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_c_voip_man_create)
+}
+
+fn e_c_voip_man_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_voip_man_create(c)?))
 }
 
 fn a_c_voip_man_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_voip_man_destroy(c);
-    done_void(c, ra, r);
+    adapt(c, e_c_voip_man_destroy)
+}
+
+fn e_c_voip_man_destroy(c: &mut Cpu, _: &Args) -> Done {
+    c_voip_man_destroy(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_voip_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_voip_man_dtor)
+}
+
+fn e_voip_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    voip_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_voip_man_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_voip_man_start(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_voip_man_start)
+}
+
+fn e_c_voip_man_start(c: &mut Cpu, a: &Args) -> Done {
+    c_voip_man_start(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_voip_man_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_voip_man_stop(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_voip_man_stop)
+}
+
+fn e_c_voip_man_stop(c: &mut Cpu, a: &Args) -> Done {
+    c_voip_man_stop(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_voip_man_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_voip_man_activate(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_voip_man_activate)
+}
+
+fn e_c_voip_man_activate(c: &mut Cpu, a: &Args) -> Done {
+    c_voip_man_activate(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_voip_man_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_man_deactivate(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_voip_man_deactivate)
+}
+
+fn e_voip_man_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    voip_man_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_voip_man_set_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_voip_man_set_volume(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_voip_man_set_volume)
+}
+
+fn e_c_voip_man_set_volume(c: &mut Cpu, a: &Args) -> Done {
+    c_voip_man_set_volume(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_voip_man_get_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_voip_man_get_status(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_voip_man_get_status)
+}
+
+fn e_c_voip_man_get_status(c: &mut Cpu, a: &Args) -> Done {
+    c_voip_man_get_status(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_dsock_channel_base_v05(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let f = dsock_channel_base_v05(c);
-    c.f[0] = f.0;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_dsock_channel_base_v05)
+}
+
+fn e_dsock_channel_base_v05(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::fpu(dsock_channel_base_v05(c)))
 }
 
 fn a_dsock_channel_is_connected(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = dsock_channel_is_connected(c, arg(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_dsock_channel_is_connected)
+}
+
+fn e_dsock_channel_is_connected(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dsock_channel_is_connected(c, a.w(0))))
 }
 
 fn a_net_event_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_net_event_dtor)
+}
+
+fn e_net_event_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_net_event_clone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event_clone(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_event_clone)
+}
+
+fn e_net_event_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event_clone(c, a.w(0))?))
 }
 
 fn a_net_event102_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event102_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_net_event102_dtor)
+}
+
+fn e_net_event102_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event102_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_net_event102_clone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event102_clone(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_event102_clone)
+}
+
+fn e_net_event102_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event102_clone(c, a.w(0))?))
 }
 
 fn a_net_event102_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event102_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_net_event102_base_dtor)
+}
+
+fn e_net_event102_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event102_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_net_event102_base_clone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event102_base_clone(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_event102_base_clone)
+}
+
+fn e_net_event102_base_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_event102_base_clone(c, a.w(0))?))
 }
 
 fn a_net_error_event_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_error_event_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_net_error_event_dtor)
+}
+
+fn e_net_error_event_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_error_event_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_net_error_event_clone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_error_event_clone(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_error_event_clone)
+}
+
+fn e_net_error_event_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_error_event_clone(c, a.w(0))?))
 }
 
 fn a_chat_event_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = chat_event_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_chat_event_dtor)
+}
+
+fn e_chat_event_dtor(c: &mut Cpu, a: &Args) -> Done {
+    chat_event_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_chat_event_clone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = chat_event_clone(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_chat_event_clone)
+}
+
+fn e_chat_event_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(chat_event_clone(c, a.w(0))?))
 }
 
 fn a_net_event_e2_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_event_e2_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_net_event_e2_dtor)
+}
+
+fn e_net_event_e2_dtor(c: &mut Cpu, a: &Args) -> Done {
+    net_event_e2_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

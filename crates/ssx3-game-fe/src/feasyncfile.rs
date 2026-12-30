@@ -15,12 +15,14 @@ use crate::abi;
 use crate::call::{Flow, Unwound};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring::{bx_string_ctor_copy_value, bx_string_dtor_value};
 
@@ -232,49 +234,6 @@ fn session(c: &mut Cpu) -> R<u64> {
         bridge(c, SESSION_ATTACH, &[name])?;
     }
     Ok(c.lw(slot))
-}
-
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// The answer is a whole register (a pointer or handle).
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// The answer is a 32-bit value, left sign-extended as compiled code does.
-macro_rules! word_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = sx(value);
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2388,384 +2347,690 @@ fn room_name_units(c: &mut Cpu, byte_at: &dyn Fn(&mut Cpu, u32) -> u8) -> R<Vec<
 // ---------------------------------------------------------------------------------------------
 // Register adapters (not installed: see `CANDIDATES`).
 
-/// A leaf that answers nothing.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            $native(c $(, $arg)*);
-            abi::ret(c);
-        }
-    };
+pub fn net_messenger_ctor_a(c: &mut Cpu) {
+    adapt(c, net_messenger_ctor_a_entry)
 }
 
-/// A leaf that answers a 32-bit value.
-macro_rules! leaf_word_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            abi::set_ret(c, value);
-            abi::ret(c);
-        }
-    };
+fn net_messenger_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let owner = a.d(2);
+    Ok(Out::raw(net_messenger_ctor(c, this, engine, owner)?))
 }
 
-value_adapter!(
-    net_messenger_ctor_a,
-    net_messenger_ctor,
-    this = 0,
-    engine = 1,
-    owner = 2
-);
-flow_adapter!(net_messenger_v32_a, net_messenger_v32);
-flow_adapter!(
-    net_messenger_dtor_a,
-    net_messenger_dtor,
-    this = 0,
-    flags = 1
-);
-flow_adapter!(net_messenger_init_a, net_messenger_init, this = 0);
-flow_adapter!(net_messenger_update_a, net_messenger_update, this = 0);
-flow_adapter!(net_messenger_v25_a, net_messenger_v25, menu = 1);
-value_adapter!(
-    net_messenger_handle_input_a,
-    net_messenger_handle_input,
-    this = 0,
-    input = 1
-);
-flow_adapter!(
-    net_messenger_on_widget_created_a,
-    net_messenger_on_widget_created,
-    text = 1
-);
-word_adapter!(
-    net_messenger_on_widget_notify_a,
-    net_messenger_on_widget_notify,
-    this = 0,
-    kind = 2,
-    value = 3
-);
-flow_adapter!(
-    net_messenger_on_widget_action_a,
-    net_messenger_on_widget_action,
-    this = 0,
-    widget = 1,
-    message = 2
-);
-word_adapter!(
-    net_messenger_get_buddy_status_a,
-    net_messenger_get_buddy_status,
-    index = 1
-);
-leaf_word_adapter!(
-    net_messenger_get_list_index_a,
-    net_messenger_get_list_index,
-    this = 0,
-    row = 1
-);
-flow_adapter!(
-    net_messenger_submit_keyboard_input_a,
-    net_messenger_submit_keyboard_input,
-    this = 0
-);
-flow_adapter!(
-    net_messenger_find_user_a,
-    net_messenger_find_user,
-    this = 0,
-    name = 1
-);
-flow_adapter!(
-    net_messenger_v33_a,
-    net_messenger_v33,
-    this = 0,
-    event = 1,
-    kind = 2
-);
-flow_adapter!(
-    net_messenger_on_child_event_a,
-    net_messenger_on_child_event,
-    this = 0,
-    event = 1,
-    extra = 2
-);
-flow_adapter!(
-    net_messenger_show_user_found_a,
-    net_messenger_show_user_found,
-    this = 0,
-    found = 1
-);
-flow_adapter!(
-    net_messenger_show_looking_for_self_a,
-    net_messenger_show_looking_for_self,
-    this = 0
-);
-flow_adapter!(
-    net_messenger_show_find_user_error_a,
-    net_messenger_show_find_user_error,
-    this = 0,
-    message = 1
-);
-flow_adapter!(
-    net_messenger_on_find_user_result_a,
-    net_messenger_on_find_user_result,
-    this = 0,
-    event = 1,
-    message = 2
-);
-value_adapter!(
-    net_messenger_v31_a,
-    net_messenger_v31,
-    this = 0,
-    event = 1,
-    message = 2
-);
-flow_adapter!(
-    net_messenger_clear_name_list_a,
-    net_messenger_clear_name_list,
-    this = 0
-);
-flow_adapter!(
-    net_messenger_add_new_buddies_a,
-    net_messenger_add_new_buddies,
-    this = 0
-);
-value_adapter!(
-    net_messenger_has_name_a,
-    net_messenger_has_name,
-    this = 0,
-    name = 1
-);
-value_adapter!(
-    net_messenger_find_name_a,
-    net_messenger_find_name,
-    this = 0,
-    name = 1
-);
-value_adapter!(
-    net_messenger_find_name_str_a,
-    net_messenger_find_name_str,
-    this = 0,
-    name = 1
-);
-flow_adapter!(
-    net_messenger_build_buddy_list_a,
-    net_messenger_build_buddy_list,
-    this = 0
-);
-flow_adapter!(
-    net_messenger_highlight_row_a,
-    net_messenger_highlight_row,
-    this = 0,
-    selected = 1
-);
-value_adapter!(
-    net_messenger_show_buddy_info_a,
-    net_messenger_show_buddy_info,
-    this = 0,
-    index = 1
-);
-flow_adapter!(
-    net_messenger_set_row_icon_a,
-    net_messenger_set_row_icon,
-    this = 0,
-    row = 1,
-    state = 2
-);
-flow_adapter!(
-    net_messenger_set_row_name_a,
-    net_messenger_set_row_name,
-    this = 0,
-    row = 1,
-    text = 2,
-    extra = 3
-);
-flow_adapter!(
-    net_messenger_set_row_colour_a,
-    net_messenger_set_row_colour,
-    this = 0,
-    row = 1,
-    highlighted = 2
-);
-flow_adapter!(
-    net_messenger_refresh_player_list_a,
-    net_messenger_refresh_player_list,
-    this = 0
-);
-flow_adapter!(
-    net_messenger_set_player_menu_selection_a,
-    net_messenger_set_player_menu_selection,
-    this = 0,
-    index = 1
-);
-flow_adapter!(
-    net_messenger_update_next_icons_a,
-    net_messenger_update_next_icons,
-    this = 0
-);
-flow_adapter!(
-    net_messenger_remove_stale_names_a,
-    net_messenger_remove_stale_names,
-    this = 0
-);
-flow_adapter!(
-    net_messenger_update_scroll_bar_a,
-    net_messenger_update_scroll_bar,
-    this = 0,
-    position = 1,
-    count = 2
-);
-flow_adapter!(
-    net_messenger_set_row_a,
-    net_messenger_set_row,
-    this = 0,
-    row = 1,
-    name = 2,
-    extra = 3
-);
-flow_adapter!(
-    net_fe_set_quality_icons_a,
-    net_fe_set_quality_icons,
-    screen = 0,
-    slot = 1,
-    ping = 2
-);
-value_adapter!(
-    fe_screen_blank_ctor_a,
-    fe_screen_blank_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(fe_screen_blank_init_a, fe_screen_blank_init, this = 0);
-flow_adapter!(
-    net_fe_clear_player_stats_a,
-    net_fe_clear_player_stats,
-    screen = 0
-);
-flow_adapter!(
-    net_fe_show_player_conn_quality_a,
-    net_fe_show_player_conn_quality,
-    screen = 0,
-    message = 1
-);
-flow_adapter!(popup_cfg_reset_a, popup_cfg_reset, this = 0);
-value_adapter!(popup_cfg_ctor_a, popup_cfg_ctor, this = 0);
-flow_adapter!(popup_cfg_dtor_a, popup_cfg_dtor, this = 0, flags = 1);
-leaf_adapter!(
-    popup_cfg_set_option_string_a,
-    popup_cfg_set_option_string,
-    this = 0,
-    index = 1,
-    value = 2
-);
-leaf_adapter!(
-    popup_cfg_set_option_wide_string_a,
-    popup_cfg_set_option_wide_string,
-    this = 0,
-    index = 1,
-    value = 2
-);
-leaf_adapter!(
-    popup_cfg_set_option_text_id_a,
-    popup_cfg_set_option_text_id,
-    this = 0,
-    index = 1,
-    value = 2
-);
-leaf_adapter!(
-    popup_cfg_set_option_confirm_wide_a,
-    popup_cfg_set_option_confirm_wide,
-    this = 0,
-    index = 1,
-    value = 2,
-    extra = 3
-);
-leaf_adapter!(
-    popup_cfg_clear_option_confirm_a,
-    popup_cfg_clear_option_confirm,
-    this = 0,
-    index = 1
-);
-leaf_adapter!(
-    popup_cfg_set_option_confirm_text_id_a,
-    popup_cfg_set_option_confirm_text_id,
-    this = 0,
-    index = 1,
-    value = 2,
-    extra = 3
-);
-value_adapter!(
-    fe_screen_blank_ctor_2_a,
-    fe_screen_blank_ctor_2,
-    this = 0,
-    a3 = 3
-);
-value_adapter!(
-    fe_screen_blank_dtor_a,
-    fe_screen_blank_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn net_messenger_v32_a(c: &mut Cpu) {
+    adapt(c, net_messenger_v32_a_entry)
+}
+
+fn net_messenger_v32_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    net_messenger_v32(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_dtor_a(c: &mut Cpu) {
+    adapt(c, net_messenger_dtor_a_entry)
+}
+
+fn net_messenger_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    net_messenger_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_init_a(c: &mut Cpu) {
+    adapt(c, net_messenger_init_a_entry)
+}
+
+fn net_messenger_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_update_a(c: &mut Cpu) {
+    adapt(c, net_messenger_update_a_entry)
+}
+
+fn net_messenger_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_v25_a(c: &mut Cpu) {
+    adapt(c, net_messenger_v25_a_entry)
+}
+
+fn net_messenger_v25_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let menu = a.d(1);
+    net_messenger_v25(c, menu)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_handle_input_a(c: &mut Cpu) {
+    adapt(c, net_messenger_handle_input_a_entry)
+}
+
+fn net_messenger_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    Ok(Out::raw(net_messenger_handle_input(c, this, input)?))
+}
+
+pub fn net_messenger_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, net_messenger_on_widget_created_a_entry)
+}
+
+fn net_messenger_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let text = a.d(1);
+    net_messenger_on_widget_created(c, text)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, net_messenger_on_widget_notify_a_entry)
+}
+
+fn net_messenger_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let kind = a.d(2);
+    let value = a.d(3);
+    Ok(Out::word(net_messenger_on_widget_notify(
+        c, this, kind, value,
+    )?))
+}
+
+pub fn net_messenger_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, net_messenger_on_widget_action_a_entry)
+}
+
+fn net_messenger_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let message = a.d(2);
+    net_messenger_on_widget_action(c, this, widget, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_get_buddy_status_a(c: &mut Cpu) {
+    adapt(c, net_messenger_get_buddy_status_a_entry)
+}
+
+fn net_messenger_get_buddy_status_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(1);
+    Ok(Out::word(net_messenger_get_buddy_status(c, index)?))
+}
+
+pub fn net_messenger_get_list_index_a(c: &mut Cpu) {
+    adapt(c, net_messenger_get_list_index_a_entry)
+}
+
+fn net_messenger_get_list_index_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let row = a.d(1);
+    Ok(Out::word(net_messenger_get_list_index(c, this, row)))
+}
+
+pub fn net_messenger_submit_keyboard_input_a(c: &mut Cpu) {
+    adapt(c, net_messenger_submit_keyboard_input_a_entry)
+}
+
+fn net_messenger_submit_keyboard_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_submit_keyboard_input(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_find_user_a(c: &mut Cpu) {
+    adapt(c, net_messenger_find_user_a_entry)
+}
+
+fn net_messenger_find_user_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    net_messenger_find_user(c, this, name)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_v33_a(c: &mut Cpu) {
+    adapt(c, net_messenger_v33_a_entry)
+}
+
+fn net_messenger_v33_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let kind = a.d(2);
+    net_messenger_v33(c, this, event, kind)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_on_child_event_a(c: &mut Cpu) {
+    adapt(c, net_messenger_on_child_event_a_entry)
+}
+
+fn net_messenger_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let extra = a.d(2);
+    net_messenger_on_child_event(c, this, event, extra)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_show_user_found_a(c: &mut Cpu) {
+    adapt(c, net_messenger_show_user_found_a_entry)
+}
+
+fn net_messenger_show_user_found_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let found = a.d(1);
+    net_messenger_show_user_found(c, this, found)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_show_looking_for_self_a(c: &mut Cpu) {
+    adapt(c, net_messenger_show_looking_for_self_a_entry)
+}
+
+fn net_messenger_show_looking_for_self_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_show_looking_for_self(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_show_find_user_error_a(c: &mut Cpu) {
+    adapt(c, net_messenger_show_find_user_error_a_entry)
+}
+
+fn net_messenger_show_find_user_error_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let message = a.d(1);
+    net_messenger_show_find_user_error(c, this, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_on_find_user_result_a(c: &mut Cpu) {
+    adapt(c, net_messenger_on_find_user_result_a_entry)
+}
+
+fn net_messenger_on_find_user_result_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let message = a.d(2);
+    net_messenger_on_find_user_result(c, this, event, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_v31_a(c: &mut Cpu) {
+    adapt(c, net_messenger_v31_a_entry)
+}
+
+fn net_messenger_v31_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let message = a.d(2);
+    Ok(Out::raw(net_messenger_v31(c, this, event, message)?))
+}
+
+pub fn net_messenger_clear_name_list_a(c: &mut Cpu) {
+    adapt(c, net_messenger_clear_name_list_a_entry)
+}
+
+fn net_messenger_clear_name_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_clear_name_list(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_add_new_buddies_a(c: &mut Cpu) {
+    adapt(c, net_messenger_add_new_buddies_a_entry)
+}
+
+fn net_messenger_add_new_buddies_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_add_new_buddies(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_has_name_a(c: &mut Cpu) {
+    adapt(c, net_messenger_has_name_a_entry)
+}
+
+fn net_messenger_has_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    Ok(Out::raw(net_messenger_has_name(c, this, name)?))
+}
+
+pub fn net_messenger_find_name_a(c: &mut Cpu) {
+    adapt(c, net_messenger_find_name_a_entry)
+}
+
+fn net_messenger_find_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    Ok(Out::raw(net_messenger_find_name(c, this, name)?))
+}
+
+pub fn net_messenger_find_name_str_a(c: &mut Cpu) {
+    adapt(c, net_messenger_find_name_str_a_entry)
+}
+
+fn net_messenger_find_name_str_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    Ok(Out::raw(net_messenger_find_name_str(c, this, name)?))
+}
+
+pub fn net_messenger_build_buddy_list_a(c: &mut Cpu) {
+    adapt(c, net_messenger_build_buddy_list_a_entry)
+}
+
+fn net_messenger_build_buddy_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_build_buddy_list(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_highlight_row_a(c: &mut Cpu) {
+    adapt(c, net_messenger_highlight_row_a_entry)
+}
+
+fn net_messenger_highlight_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let selected = a.d(1);
+    net_messenger_highlight_row(c, this, selected)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_show_buddy_info_a(c: &mut Cpu) {
+    adapt(c, net_messenger_show_buddy_info_a_entry)
+}
+
+fn net_messenger_show_buddy_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(net_messenger_show_buddy_info(c, this, index)?))
+}
+
+pub fn net_messenger_set_row_icon_a(c: &mut Cpu) {
+    adapt(c, net_messenger_set_row_icon_a_entry)
+}
+
+fn net_messenger_set_row_icon_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let row = a.d(1);
+    let state = a.d(2);
+    net_messenger_set_row_icon(c, this, row, state)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_set_row_name_a(c: &mut Cpu) {
+    adapt(c, net_messenger_set_row_name_a_entry)
+}
+
+fn net_messenger_set_row_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let row = a.d(1);
+    let text = a.d(2);
+    let extra = a.d(3);
+    net_messenger_set_row_name(c, this, row, text, extra)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_set_row_colour_a(c: &mut Cpu) {
+    adapt(c, net_messenger_set_row_colour_a_entry)
+}
+
+fn net_messenger_set_row_colour_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let row = a.d(1);
+    let highlighted = a.d(2);
+    net_messenger_set_row_colour(c, this, row, highlighted)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_refresh_player_list_a(c: &mut Cpu) {
+    adapt(c, net_messenger_refresh_player_list_a_entry)
+}
+
+fn net_messenger_refresh_player_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_refresh_player_list(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_set_player_menu_selection_a(c: &mut Cpu) {
+    adapt(c, net_messenger_set_player_menu_selection_a_entry)
+}
+
+fn net_messenger_set_player_menu_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    net_messenger_set_player_menu_selection(c, this, index)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_update_next_icons_a(c: &mut Cpu) {
+    adapt(c, net_messenger_update_next_icons_a_entry)
+}
+
+fn net_messenger_update_next_icons_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_update_next_icons(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_remove_stale_names_a(c: &mut Cpu) {
+    adapt(c, net_messenger_remove_stale_names_a_entry)
+}
+
+fn net_messenger_remove_stale_names_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_remove_stale_names(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_update_scroll_bar_a(c: &mut Cpu) {
+    adapt(c, net_messenger_update_scroll_bar_a_entry)
+}
+
+fn net_messenger_update_scroll_bar_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let position = a.d(1);
+    let count = a.d(2);
+    net_messenger_update_scroll_bar(c, this, position, count)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_set_row_a(c: &mut Cpu) {
+    adapt(c, net_messenger_set_row_a_entry)
+}
+
+fn net_messenger_set_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let row = a.d(1);
+    let name = a.d(2);
+    let extra = a.d(3);
+    net_messenger_set_row(c, this, row, name, extra)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_fe_set_quality_icons_a(c: &mut Cpu) {
+    adapt(c, net_fe_set_quality_icons_a_entry)
+}
+
+fn net_fe_set_quality_icons_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let screen = a.d(0);
+    let slot = a.d(1);
+    let ping = a.d(2);
+    net_fe_set_quality_icons(c, screen, slot, ping)?;
+    Ok(Out::VOID)
+}
+
+pub fn fe_screen_blank_ctor_a(c: &mut Cpu) {
+    adapt(c, fe_screen_blank_ctor_a_entry)
+}
+
+fn fe_screen_blank_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(fe_screen_blank_ctor(c, this, a1, a2, a3)?))
+}
+
+pub fn fe_screen_blank_init_a(c: &mut Cpu) {
+    adapt(c, fe_screen_blank_init_a_entry)
+}
+
+fn fe_screen_blank_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_screen_blank_init(c, this)?))
+}
+
+pub fn net_fe_clear_player_stats_a(c: &mut Cpu) {
+    adapt(c, net_fe_clear_player_stats_a_entry)
+}
+
+fn net_fe_clear_player_stats_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let screen = a.d(0);
+    net_fe_clear_player_stats(c, screen)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_fe_show_player_conn_quality_a(c: &mut Cpu) {
+    adapt(c, net_fe_show_player_conn_quality_a_entry)
+}
+
+fn net_fe_show_player_conn_quality_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let screen = a.d(0);
+    let message = a.d(1);
+    net_fe_show_player_conn_quality(c, screen, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn popup_cfg_reset_a(c: &mut Cpu) {
+    adapt(c, popup_cfg_reset_a_entry)
+}
+
+fn popup_cfg_reset_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    popup_cfg_reset(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn popup_cfg_ctor_a(c: &mut Cpu) {
+    adapt(c, popup_cfg_ctor_a_entry)
+}
+
+fn popup_cfg_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(popup_cfg_ctor(c, this)?))
+}
+
+pub fn popup_cfg_dtor_a(c: &mut Cpu) {
+    adapt(c, popup_cfg_dtor_a_entry)
+}
+
+fn popup_cfg_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    popup_cfg_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn popup_cfg_set_option_string_a(c: &mut Cpu) {
+    adapt(c, popup_cfg_set_option_string_a_entry)
+}
+
+fn popup_cfg_set_option_string_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    let value = a.d(2);
+    popup_cfg_set_option_string(c, this, index, value);
+    Ok(Out::VOID)
+}
+
+pub fn popup_cfg_set_option_wide_string_a(c: &mut Cpu) {
+    adapt(c, popup_cfg_set_option_wide_string_a_entry)
+}
+
+fn popup_cfg_set_option_wide_string_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    let value = a.d(2);
+    popup_cfg_set_option_wide_string(c, this, index, value);
+    Ok(Out::VOID)
+}
+
+pub fn popup_cfg_set_option_text_id_a(c: &mut Cpu) {
+    adapt(c, popup_cfg_set_option_text_id_a_entry)
+}
+
+fn popup_cfg_set_option_text_id_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    let value = a.d(2);
+    popup_cfg_set_option_text_id(c, this, index, value);
+    Ok(Out::VOID)
+}
+
+pub fn popup_cfg_set_option_confirm_wide_a(c: &mut Cpu) {
+    adapt(c, popup_cfg_set_option_confirm_wide_a_entry)
+}
+
+fn popup_cfg_set_option_confirm_wide_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    let value = a.d(2);
+    let extra = a.d(3);
+    popup_cfg_set_option_confirm_wide(c, this, index, value, extra);
+    Ok(Out::VOID)
+}
+
+pub fn popup_cfg_clear_option_confirm_a(c: &mut Cpu) {
+    adapt(c, popup_cfg_clear_option_confirm_a_entry)
+}
+
+fn popup_cfg_clear_option_confirm_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    popup_cfg_clear_option_confirm(c, this, index);
+    Ok(Out::VOID)
+}
+
+pub fn popup_cfg_set_option_confirm_text_id_a(c: &mut Cpu) {
+    adapt(c, popup_cfg_set_option_confirm_text_id_a_entry)
+}
+
+fn popup_cfg_set_option_confirm_text_id_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    let value = a.d(2);
+    let extra = a.d(3);
+    popup_cfg_set_option_confirm_text_id(c, this, index, value, extra);
+    Ok(Out::VOID)
+}
+
+pub fn fe_screen_blank_ctor_2_a(c: &mut Cpu) {
+    adapt(c, fe_screen_blank_ctor_2_a_entry)
+}
+
+fn fe_screen_blank_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a3 = a.d(3);
+    Ok(Out::raw(fe_screen_blank_ctor_2(c, this, a3)?))
+}
+
+pub fn fe_screen_blank_dtor_a(c: &mut Cpu) {
+    adapt(c, fe_screen_blank_dtor_a_entry)
+}
+
+fn fe_screen_blank_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(fe_screen_blank_dtor(c, this, flags, a2, a3)?))
+}
 
 pub fn popup_cfg_get_option_a(c: &mut Cpu) {
-    let value = popup_cfg_get_option(abi::arg64(c, 0), abi::arg64(c, 1));
+    adapt(c, popup_cfg_get_option_a_entry)
+}
+
+fn popup_cfg_get_option_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let value = popup_cfg_get_option(a.d(0), a.d(1));
     abi::set_ret(c, value);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn popup_cfg_get_option_confirm_a(c: &mut Cpu) {
-    let value = popup_cfg_get_option_confirm(abi::arg64(c, 0), abi::arg64(c, 1));
-    abi::set_ret(c, value);
-    abi::ret(c);
+    adapt(c, popup_cfg_get_option_confirm_a_entry)
 }
 
-flow_adapter!(
-    net_messenger_find_next_pending_a,
-    net_messenger_find_next_pending,
-    this = 0
-);
-flow_adapter!(
-    net_fe_format_room_name_a,
-    net_fe_format_room_name,
-    src = 0,
-    out = 1
-);
+fn popup_cfg_get_option_confirm_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let value = popup_cfg_get_option_confirm(a.d(0), a.d(1));
+    abi::set_ret(c, value);
+    Ok(Out::VOID)
+}
 
-flow_adapter!(
-    net_messenger_v34_a,
-    net_messenger_v34,
-    this = 0,
-    event = 1,
-    kind = 2
-);
-flow_adapter!(
-    net_messenger_v35_a,
-    net_messenger_v35,
-    this = 0,
-    event = 1,
-    kind = 2
-);
-flow_adapter!(
-    net_messenger_refresh_roster_entries_a,
-    net_messenger_refresh_roster_entries
-);
-flow_adapter!(
-    net_messenger_show_buddy_presence_a,
-    net_messenger_show_buddy_presence,
-    this = 0,
-    name = 1,
-    mode = 2
-);
-flow_adapter!(
-    net_fe_show_player_stats_a,
-    net_fe_show_player_stats,
-    screen = 0,
-    msg = 1
-);
+pub fn net_messenger_find_next_pending_a(c: &mut Cpu) {
+    adapt(c, net_messenger_find_next_pending_a_entry)
+}
+
+fn net_messenger_find_next_pending_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    net_messenger_find_next_pending(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_fe_format_room_name_a(c: &mut Cpu) {
+    adapt(c, net_fe_format_room_name_a_entry)
+}
+
+fn net_fe_format_room_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let src = a.d(0);
+    let out = a.d(1);
+    net_fe_format_room_name(c, src, out)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_v34_a(c: &mut Cpu) {
+    adapt(c, net_messenger_v34_a_entry)
+}
+
+fn net_messenger_v34_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let kind = a.d(2);
+    net_messenger_v34(c, this, event, kind)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_v35_a(c: &mut Cpu) {
+    adapt(c, net_messenger_v35_a_entry)
+}
+
+fn net_messenger_v35_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let kind = a.d(2);
+    net_messenger_v35(c, this, event, kind)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_refresh_roster_entries_a(c: &mut Cpu) {
+    adapt(c, net_messenger_refresh_roster_entries_a_entry)
+}
+
+fn net_messenger_refresh_roster_entries_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    net_messenger_refresh_roster_entries(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_messenger_show_buddy_presence_a(c: &mut Cpu) {
+    adapt(c, net_messenger_show_buddy_presence_a_entry)
+}
+
+fn net_messenger_show_buddy_presence_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    let mode = a.d(2);
+    net_messenger_show_buddy_presence(c, this, name, mode)?;
+    Ok(Out::VOID)
+}
+
+pub fn net_fe_show_player_stats_a(c: &mut Cpu) {
+    adapt(c, net_fe_show_player_stats_a_entry)
+}
+
+fn net_fe_show_player_stats_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let screen = a.d(0);
+    let msg = a.d(1);
+    net_fe_show_player_stats(c, screen, msg)?;
+    Ok(Out::VOID)
+}
 
 /// The installed replacements (each has a passing boundary test).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

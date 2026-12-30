@@ -23,12 +23,11 @@
 //! fixtures never make an event due), and stale argument lanes of callees that ignore them.
 //! Kernel services: none (all callees are guest functions).
 
-use crate::abi::arg64;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -325,27 +324,35 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_lobby_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_ctor)
+}
+
+fn e_lobby_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_ctor(c, a.d(0))?))
 }
 
 fn a_lobby_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_dtor)
+}
+
+fn e_lobby_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_on_room_list_changed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_room_list_changed(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_room_list_changed)
+}
+
+fn e_lobby_man_on_room_list_changed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_room_list_changed(c, a.d(0))?))
 }
 
 fn a_lobby_man_on_rank_list_changed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_rank_list_changed(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_rank_list_changed)
+}
+
+fn e_lobby_man_on_rank_list_changed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_rank_list_changed(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

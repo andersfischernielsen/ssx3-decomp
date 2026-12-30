@@ -30,7 +30,7 @@
 //! completion word in `scePadInit` (the old body busy-waits and re-sends forever). No function
 //! is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::abi::{arg, farg, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -38,7 +38,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Firmware};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -153,22 +153,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(icall(c, target, &Args::whole(&regs))?.v0)
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 /// A firmware call's result in `v0`, then back to the caller; nothing when the call stopped
@@ -901,27 +885,41 @@ pub fn extract_cie_info(c: &mut Cpu, cie: u32, info: u32) -> R<u64> {
 // --- Adapters. --------------------------------------------------------------------------------
 
 fn a_dma_chain_split_at_ref_tags(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dma_chain_split_at_ref_tags(c, arg(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_dma_chain_split_at_ref_tags)
+}
+
+fn e_dma_chain_split_at_ref_tags(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dma_chain_split_at_ref_tags(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 fn a_sce_pad_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_pad_init(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_sce_pad_init)
+}
+
+fn e_sce_pad_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_pad_init(c, a.w(0))?))
 }
 
 fn a_remove_intc_handler(c: &mut Cpu) {
-    let r = remove_intc_handler(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_remove_intc_handler)
+}
+
+fn e_remove_intc_handler(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(remove_intc_handler(c, a.w(0), a.w(1))))
 }
 
 fn a_remove_dmac_handler(c: &mut Cpu) {
-    let r = remove_dmac_handler(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_remove_dmac_handler)
+}
+
+fn e_remove_dmac_handler(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(remove_dmac_handler(c, a.w(0), a.w(1))))
 }
 
 fn a_release_alarm(c: &mut Cpu) {
@@ -982,67 +980,77 @@ fn a_get_memory_size(c: &mut Cpu) {
 }
 
 fn a_sce_printf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fmt = arg(c, 0);
-    let varargs = [
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    ];
-    let r = sce_printf(c, fmt, varargs);
-    done_u64(c, ra, r);
+    adapt(c, e_sce_printf)
+}
+
+fn e_sce_printf(c: &mut Cpu, a: &Args) -> Done {
+    let fmt = a.w(0);
+    let varargs = [a.d(1), a.d(2), a.d(3), a.d(4), a.d(5), a.d(6), a.d(7)];
+    Ok(Out::raw(sce_printf(c, fmt, varargs)?))
 }
 
 fn a_proto_ping_rpc_reply_callback(c: &mut Cpu) {
-    let v = proto_ping_rpc_reply_callback(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_proto_ping_rpc_reply_callback)
+}
+
+fn e_proto_ping_rpc_reply_callback(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(proto_ping_rpc_reply_callback(c)))
 }
 
 fn a_slogin_xor_cipher_shutdown(c: &mut Cpu) {
-    let v = slogin_xor_cipher_shutdown(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_slogin_xor_cipher_shutdown)
+}
+
+fn e_slogin_xor_cipher_shutdown(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(slogin_xor_cipher_shutdown(c)))
 }
 
 fn a_slogin_xor_cipher_init(c: &mut Cpu) {
-    let v = slogin_xor_cipher_init(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_slogin_xor_cipher_init)
+}
+
+fn e_slogin_xor_cipher_init(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(slogin_xor_cipher_init(c)))
 }
 
 fn a_slogin_xor_cipher_is_keyed(c: &mut Cpu) {
-    let v = slogin_xor_cipher_is_keyed(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_slogin_xor_cipher_is_keyed)
+}
+
+fn e_slogin_xor_cipher_is_keyed(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(slogin_xor_cipher_is_keyed(c)))
 }
 
 fn a_slogin_xor_cipher_set_key(c: &mut Cpu) {
-    let v = slogin_xor_cipher_set_key(c, arg64(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_slogin_xor_cipher_set_key)
+}
+
+fn e_slogin_xor_cipher_set_key(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_xor_cipher_set_key(c, a.d(0), a.d(1))))
 }
 
 fn a_slogin_xor_cipher_encrypt(c: &mut Cpu) {
-    let v = slogin_xor_cipher_encrypt(c, arg64(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_slogin_xor_cipher_encrypt)
+}
+
+fn e_slogin_xor_cipher_encrypt(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_xor_cipher_encrypt(c, a.d(0), a.d(1))))
 }
 
 fn a_slogin_xor_cipher_decrypt(c: &mut Cpu) {
-    let v = slogin_xor_cipher_decrypt(c, arg64(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_slogin_xor_cipher_decrypt)
+}
+
+fn e_slogin_xor_cipher_decrypt(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_xor_cipher_decrypt(c, a.d(0), a.d(1))))
 }
 
 fn a_slogin_xor_cipher_reset(c: &mut Cpu) {
-    let v = slogin_xor_cipher_reset(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_slogin_xor_cipher_reset)
+}
+
+fn e_slogin_xor_cipher_reset(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(slogin_xor_cipher_reset(c)))
 }
 
 fn a_light_man_base_v09(c: &mut Cpu) {
@@ -1066,8 +1074,12 @@ fn a_light_man_base_v15(c: &mut Cpu) {
 }
 
 fn a_mem_card_base_v26(c: &mut Cpu) {
+    adapt(c, e_mem_card_base_v26)
+}
+
+fn e_mem_card_base_v26(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, mem_card_base_v26());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_mem_card_base_v27(c: &mut Cpu) {
@@ -1081,8 +1093,12 @@ fn a_mem_card_base_v28(c: &mut Cpu) {
 }
 
 fn a_mem_card_base_v74(c: &mut Cpu) {
+    adapt(c, e_mem_card_base_v74)
+}
+
+fn e_mem_card_base_v74(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, mem_card_base_v74());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_fmodf(c: &mut Cpu) {
@@ -1096,32 +1112,37 @@ fn a_fmodf(c: &mut Cpu) {
 }
 
 fn a_matherr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = matherr(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_matherr)
+}
+
+fn e_matherr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(matherr(c, a.w(0))?))
 }
 
 fn a_scalbnf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let x = farg(c, 0);
-    let n = arg64(c, 0);
-    if let Ok(v) = scalbnf(c, x, n) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_scalbnf)
+}
+
+fn e_scalbnf(c: &mut Cpu, a: &Args) -> Done {
+    let x = a.f(0);
+    let n = a.d(0);
+    Ok(Out::fpu(scalbnf(c, x, n)?))
 }
 
 fn a_add_fdes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = add_fdes(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_add_fdes)
+}
+
+fn e_add_fdes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(add_fdes(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_extract_cie_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = extract_cie_info(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_extract_cie_info)
+}
+
+fn e_extract_cie_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(extract_cie_info(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

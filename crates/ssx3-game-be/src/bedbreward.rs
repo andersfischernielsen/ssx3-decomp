@@ -15,13 +15,13 @@
 //! argument registers the old bodies leave for callees that do not read them, `v0` leftovers of the
 //! void functions, and the private stack copies/restores.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -335,75 +335,109 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_rewards_file_unload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rewards_file_unload(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rewards_file_unload)
+}
+
+fn e_rewards_file_unload(c: &mut Cpu, a: &Args) -> Done {
+    rewards_file_unload(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_clear_option_state_5308b8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_clear_option_state(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_clear_option_state_5308b8)
+}
+
+fn e_be_clear_option_state_5308b8(c: &mut Cpu, _: &Args) -> Done {
+    be_clear_option_state(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_pre_race_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_pre_race_destroy_instance(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_pre_race_destroy_instance)
+}
+
+fn e_be_pre_race_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    be_pre_race_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_race_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_race_destroy(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_race_destroy)
+}
+
+fn e_be_race_destroy(c: &mut Cpu, _: &Args) -> Done {
+    be_race_destroy(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_post_race_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_post_race_destroy_instance(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_post_race_destroy_instance)
+}
+
+fn e_be_post_race_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    be_post_race_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_global_ctors)
+}
+
+fn e_be_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    be_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_global_dtors(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_global_dtors)
+}
+
+fn e_be_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    be_global_dtors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_algorithm_list_ctor(c: &mut Cpu) {
-    let v = algorithm_list_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_algorithm_list_ctor)
+}
+
+fn e_algorithm_list_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(algorithm_list_ctor(c, a.d(0))))
 }
 
 fn a_algorithm_list_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = algorithm_list_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_algorithm_list_dtor)
+}
+
+fn e_algorithm_list_dtor(c: &mut Cpu, a: &Args) -> Done {
+    algorithm_list_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_bx_string_assign_cstr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_bx_string_assign_cstr(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_bx_string_assign_cstr)
+}
+
+fn e_c_bx_string_assign_cstr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_bx_string_assign_cstr(c, a.d(0), a.d(1))?))
 }
 
 fn a_rewards_file_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rewards_file_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rewards_file_load)
+}
+
+fn e_rewards_file_load(c: &mut Cpu, a: &Args) -> Done {
+    rewards_file_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rewards_file_poll_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rewards_file_poll_load(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rewards_file_poll_load)
+}
+
+fn e_rewards_file_poll_load(c: &mut Cpu, a: &Args) -> Done {
+    rewards_file_poll_load(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

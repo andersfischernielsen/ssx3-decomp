@@ -36,6 +36,7 @@ use crate::speech_bank::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -2553,23 +2554,39 @@ fn a_init_state(c: &mut Cpu) {
 }
 
 fn a_set_bank_table(c: &mut Cpu) {
-    set_bank_table(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_set_bank_table)
+}
+
+fn e_set_bank_table(c: &mut Cpu, a: &Args) -> Done {
+    set_bank_table(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_reset_queue(c: &mut Cpu) {
+    adapt(c, e_reset_queue)
+}
+
+fn e_reset_queue(c: &mut Cpu, _: &Args) -> Done {
     reset_queue(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_clear_event_tables(c: &mut Cpu) {
+    adapt(c, e_clear_event_tables)
+}
+
+fn e_clear_event_tables(c: &mut Cpu, _: &Args) -> Done {
     clear_event_tables(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_seed_random(c: &mut Cpu) {
-    seed_random(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_seed_random)
+}
+
+fn e_seed_random(c: &mut Cpu, a: &Args) -> Done {
+    seed_random(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_get_config(c: &mut Cpu) {
@@ -2581,18 +2598,30 @@ fn a_calc_bank_table_size(c: &mut Cpu) {
 }
 
 fn a_reset_bank_table(c: &mut Cpu) {
+    adapt(c, e_reset_bank_table)
+}
+
+fn e_reset_bank_table(c: &mut Cpu, _: &Args) -> Done {
     reset_bank_table(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_get_bank_id_bytes(c: &mut Cpu) {
-    get_bank_id_bytes(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_get_bank_id_bytes)
+}
+
+fn e_get_bank_id_bytes(c: &mut Cpu, a: &Args) -> Done {
+    get_bank_id_bytes(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_set_time_offset(c: &mut Cpu) {
-    set_time_offset(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_set_time_offset)
+}
+
+fn e_set_time_offset(c: &mut Cpu, a: &Args) -> Done {
+    set_time_offset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_add_event_table_default(c: &mut Cpu) {
@@ -2610,8 +2639,12 @@ fn a_shutdown(c: &mut Cpu) {
 }
 
 fn a_reset_channel_events(c: &mut Cpu) {
+    adapt(c, e_reset_channel_events)
+}
+
+fn e_reset_channel_events(c: &mut Cpu, _: &Args) -> Done {
     reset_channel_events(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_set_variation(c: &mut Cpu) {
@@ -2622,8 +2655,12 @@ fn a_set_variation(c: &mut Cpu) {
 }
 
 fn a_remove_bank(c: &mut Cpu) {
-    remove_bank(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_remove_bank)
+}
+
+fn e_remove_bank(c: &mut Cpu, a: &Args) -> Done {
+    remove_bank(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_bank_has_sample(c: &mut Cpu) {
@@ -2637,13 +2674,21 @@ fn a_find_bank(c: &mut Cpu) {
 }
 
 fn a_bank_mark_variation_bits(c: &mut Cpu) {
-    bank_mark_variation_bits(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_bank_mark_variation_bits)
+}
+
+fn e_bank_mark_variation_bits(c: &mut Cpu, a: &Args) -> Done {
+    bank_mark_variation_bits(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_bank_clear_usage_bits(c: &mut Cpu) {
-    bank_clear_usage_bits(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_bank_clear_usage_bits)
+}
+
+fn e_bank_clear_usage_bits(c: &mut Cpu, a: &Args) -> Done {
+    bank_clear_usage_bits(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 // --- Register adapters. ------------------------------------------------------------------------
@@ -2656,13 +2701,24 @@ fn a_match_conditions(c: &mut Cpu) {
 }
 
 fn a_is_sample_allowed(c: &mut Cpu) {
-    let v = is_sample_allowed(c, arg(c, 0), arg(c, 1), arg(c, 2) as i32);
-    leaf(c, v);
+    adapt(c, e_is_sample_allowed)
+}
+
+fn e_is_sample_allowed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(is_sample_allowed(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2) as i32,
+    )))
 }
 
 fn a_rand_next(c: &mut Cpu) {
-    let v = rand_next(c);
-    leaf(c, v);
+    adapt(c, e_rand_next)
+}
+
+fn e_rand_next(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(rand_next(c)))
 }
 
 fn a_random_no_repeat(c: &mut Cpu) {
@@ -2676,13 +2732,19 @@ fn a_random_no_repeat(c: &mut Cpu) {
 }
 
 fn a_history_find(c: &mut Cpu) {
-    let v = history_find(c, arg(c, 0), arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_history_find)
+}
+
+fn e_history_find(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(history_find(c, a.w(0), a.w(1))))
 }
 
 fn a_check_event_masks(c: &mut Cpu) {
-    let v = check_event_masks(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    leaf(c, v);
+    adapt(c, e_check_event_masks)
+}
+
+fn e_check_event_masks(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(check_event_masks(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_notify_play_callback(c: &mut Cpu) {
@@ -2702,8 +2764,11 @@ fn a_decode_sample_entry(c: &mut Cpu) {
 }
 
 fn a_find_event(c: &mut Cpu) {
-    let v = find_event(c, arg(c, 0));
-    leaf(c, v);
+    adapt(c, e_find_event)
+}
+
+fn e_find_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(find_event(c, a.w(0))))
 }
 
 fn a_alloc_queue_slot(c: &mut Cpu) {
@@ -2719,8 +2784,12 @@ fn a_select_request_for_channel(c: &mut Cpu) {
 }
 
 fn a_free_queue_slot(c: &mut Cpu) {
-    free_queue_slot(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_free_queue_slot)
+}
+
+fn e_free_queue_slot(c: &mut Cpu, a: &Args) -> Done {
+    free_queue_slot(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_purge_channel_requests(c: &mut Cpu) {
@@ -2755,21 +2824,21 @@ fn a_resolve_event_parts(c: &mut Cpu) {
 }
 
 fn a_reset_sentence(c: &mut Cpu) {
+    adapt(c, e_reset_sentence)
+}
+
+fn e_reset_sentence(c: &mut Cpu, _: &Args) -> Done {
     reset_sentence(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_sentence_append(c: &mut Cpu) {
-    sentence_append(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    ret(c);
+    adapt(c, e_sentence_append)
+}
+
+fn e_sentence_append(c: &mut Cpu, a: &Args) -> Done {
+    sentence_append(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5));
+    Ok(Out::VOID)
 }
 
 fn a_eval_part_choice(c: &mut Cpu) {
@@ -2790,8 +2859,12 @@ fn a_find_bank_by_id(c: &mut Cpu) {
 }
 
 fn a_history_push(c: &mut Cpu) {
-    history_push(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_history_push)
+}
+
+fn e_history_push(c: &mut Cpu, a: &Args) -> Done {
+    history_push(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_get_time(c: &mut Cpu) {
@@ -3401,8 +3474,11 @@ fn a_service_channel0(c: &mut Cpu) {
 }
 
 fn a_find_bank_field14(c: &mut Cpu) {
-    let v = find_bank_field14(c, arg(c, 0));
-    leaf(c, v);
+    adapt(c, e_find_bank_field14)
+}
+
+fn e_find_bank_field14(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(find_bank_field14(c, a.w(0))))
 }
 
 fn a_call_ready_callback(c: &mut Cpu) {
@@ -3463,8 +3539,11 @@ fn a_roll_chance(c: &mut Cpu) {
 }
 
 fn a_get_event_param(c: &mut Cpu) {
-    let v = get_event_param(c, arg(c, 0), arg64(c, 1));
-    leaf(c, v);
+    adapt(c, e_get_event_param)
+}
+
+fn e_get_event_param(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_event_param(c, a.w(0), a.d(1))))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

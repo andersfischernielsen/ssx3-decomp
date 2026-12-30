@@ -14,7 +14,7 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, incidental
 //! scratch registers and stale caller-saved arguments of callees that do not read them.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -22,7 +22,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::Ai;
 use ssx3_game_base::vbase::vbase;
 
@@ -717,41 +717,58 @@ fn done_value(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ssxaudio_music_event_timer_callback(c: &mut Cpu) {
+    adapt(c, e_ssxaudio_music_event_timer_callback)
 }
 
-fn a_ssxaudio_music_event_timer_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudio_music_event_timer_callback(c, arg(c, 0), arg(c, 1));
-    done_value(c, ra, r);
+fn e_ssxaudio_music_event_timer_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssxaudio_music_event_timer_callback(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_ssxaudio_stop_music(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudio_stop_music(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssxaudio_stop_music)
+}
+
+fn e_ssxaudio_stop_music(c: &mut Cpu, a: &Args) -> Done {
+    ssxaudio_stop_music(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_on_music_set_event_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_on_music_set_event_state(c, arg(c, 0), arg64(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_ssx_audio_on_music_set_event_state)
+}
+
+fn e_ssx_audio_on_music_set_event_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_on_music_set_event_state(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_ssx_audio_system_on_music_cue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_on_music_cue(c, arg(c, 0), arg(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_ssx_audio_system_on_music_cue)
+}
+
+fn e_ssx_audio_system_on_music_cue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_on_music_cue(c, a.w(0), a.w(1))?))
 }
 
 fn a_ssx_audio_system_handle_music_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_handle_music_event(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_value(c, ra, r);
+    adapt(c, e_ssx_audio_system_handle_music_event)
+}
+
+fn e_ssx_audio_system_handle_music_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_handle_music_event(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

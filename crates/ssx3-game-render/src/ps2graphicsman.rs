@@ -22,12 +22,12 @@
 //! back-edge delivery timing in loops (native code charges no cycles, so the 60 Hz boundary
 //! fixtures never make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, mult, set_ret};
+use crate::abi::{mult, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -784,22 +784,6 @@ pub fn tex_man_free_texture(c: &mut Cpu, this: u64, id: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -818,133 +802,197 @@ fn ret_whole32(c: &mut Cpu, v: u32) {
 }
 
 fn a_tex_man_alloc_nb_tex_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_alloc_nb_tex_info(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_tex_man_alloc_nb_tex_info)
+}
+
+fn e_tex_man_alloc_nb_tex_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_alloc_nb_tex_info(c, a.w(0))?))
 }
 
 fn a_tex_man_free_nb_tex_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_free_nb_tex_info(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_tex_man_free_nb_tex_info)
+}
+
+fn e_tex_man_free_nb_tex_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_free_nb_tex_info(c, a.w(0), a.w(1))?))
 }
 
 fn a_tex_man_alloc_btex_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_alloc_btex_info(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_tex_man_alloc_btex_info)
+}
+
+fn e_tex_man_alloc_btex_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_alloc_btex_info(c, a.w(0), a.w(1))?))
 }
 
 fn a_tex_man_free_btex_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_free_btex_info(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_tex_man_free_btex_info)
+}
+
+fn e_tex_man_free_btex_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_free_btex_info(c, a.w(0), a.w(1))?))
 }
 
 fn a_tex_man_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_shutdown(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_tex_man_shutdown)
+}
+
+fn e_tex_man_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_shutdown(c, a.d(0))?))
 }
 
 fn a_tex_man_end_frame_stub(c: &mut Cpu) {
+    adapt(c, e_tex_man_end_frame_stub)
+}
+
+fn e_tex_man_end_frame_stub(c: &mut Cpu, _: &Args) -> Done {
     tex_man_end_frame_stub(c);
-    c.pc = c.g[RA][0] as u32;
+    Ok(Out::VOID)
 }
 
 fn a_tex_man_alloc_frame_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_alloc_frame_buffer(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_tex_man_alloc_frame_buffer)
+}
+
+fn e_tex_man_alloc_frame_buffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_alloc_frame_buffer(c, a.w(0), a.d(1))?))
 }
 
 fn a_tex_man_unlock_vram(c: &mut Cpu) {
-    let v = tex_man_unlock_vram(c, arg(c, 0), arg(c, 1));
-    ret_u64(c, v);
+    adapt(c, e_tex_man_unlock_vram)
+}
+
+fn e_tex_man_unlock_vram(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_unlock_vram(c, a.w(0), a.w(1))))
 }
 
 fn a_tex_man_lock_texture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_lock_texture(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_tex_man_lock_texture)
+}
+
+fn e_tex_man_lock_texture(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_lock_texture(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_tex_man_emit_path3_window(c: &mut Cpu) {
-    let v = tex_man_emit_path3_window(c, arg(c, 1));
-    ret_whole32(c, v);
+    adapt(c, e_tex_man_emit_path3_window)
+}
+
+fn e_tex_man_emit_path3_window(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tex_man_emit_path3_window(c, a.w(1))))
 }
 
 fn a_tex_man_emit_clut_upload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_emit_clut_upload(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_tex_man_emit_clut_upload)
+}
+
+fn e_tex_man_emit_clut_upload(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tex_man_emit_clut_upload(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_tex_man_bind_textures(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_bind_textures(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_tex_man_bind_textures)
+}
+
+fn e_tex_man_bind_textures(c: &mut Cpu, a: &Args) -> Done {
+    tex_man_bind_textures(c, a.d(0), a.d(1), a.d(2), a.w(3), a.w(4), a.w(5))?;
+    Ok(Out::VOID)
 }
 
 fn a_tex_man_set_tex1_filter(c: &mut Cpu) {
-    let v = tex_man_set_tex1_filter(
+    adapt(c, e_tex_man_set_tex1_filter)
+}
+
+fn e_tex_man_set_tex1_filter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_set_tex1_filter(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    ret_u64(c, v);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+    )))
 }
 
 fn a_tex_man_set_tex_function(c: &mut Cpu) {
-    let v = tex_man_set_tex_function(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    ret_u64(c, v);
+    adapt(c, e_tex_man_set_tex_function)
+}
+
+fn e_tex_man_set_tex_function(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_set_tex_function(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+    )))
 }
 
 fn a_graphics_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = graphics_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_graphics_man_dtor)
+}
+
+fn e_graphics_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(graphics_man_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_graphics_man_set_color_mask(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = graphics_man_set_color_mask(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_graphics_man_set_color_mask)
+}
+
+fn e_graphics_man_set_color_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(graphics_man_set_color_mask(c, a.w(0), a.d(1))?))
 }
 
 fn a_ps2_graphics_man_set_texture_name_cache(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_set_texture_name_cache(c, arg64(c, 0), arg(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_set_texture_name_cache)
+}
+
+fn e_ps2_graphics_man_set_texture_name_cache(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_set_texture_name_cache(
+        c,
+        a.d(0),
+        a.w(1),
+        a.d(2),
+    )?))
 }
 
 fn a_ps2_graphics_man_set_shape_banks(c: &mut Cpu) {
-    ps2_graphics_man_set_shape_banks(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_ps2_graphics_man_set_shape_banks)
+}
+
+fn e_ps2_graphics_man_set_shape_banks(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_set_shape_banks(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_free_blended_matrix_history(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_free_blended_matrix_history(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_free_blended_matrix_history)
+}
+
+fn e_ps2_graphics_man_free_blended_matrix_history(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_free_blended_matrix_history(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_tex_man_free_texture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_free_texture(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_tex_man_free_texture)
+}
+
+fn e_tex_man_free_texture(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_free_texture(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

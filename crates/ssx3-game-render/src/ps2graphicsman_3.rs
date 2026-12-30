@@ -35,7 +35,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -137,14 +137,6 @@ fn image_page_dims(bpp: u32) -> (u32, u32) {
         8 => (0x80, 0x40),
         15 | 16 => (0x40, 0x40),
         _ => (0x40, 0x20),
-    }
-}
-
-fn done_ret(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
     }
 }
 
@@ -263,9 +255,11 @@ pub fn graphics_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 }
 
 fn a_graphics_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = graphics_man_ctor(c, arg64(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_graphics_man_ctor)
+}
+
+fn e_graphics_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(graphics_man_ctor(c, a.d(0))?))
 }
 
 // --- TexMan_DestroyNBTexInfoArray (0x367230). --------------------------------------------------
@@ -541,9 +535,17 @@ pub fn tex_man_emit_image_upload(c: &mut Cpu, this: u32, idx: u32, dma: u32, gif
 }
 
 fn a_tex_man_emit_image_upload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_emit_image_upload(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_ret(c, ra, r);
+    adapt(c, e_tex_man_emit_image_upload)
+}
+
+fn e_tex_man_emit_image_upload(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_emit_image_upload(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 // --- Adapters / install table. -----------------------------------------------------------------

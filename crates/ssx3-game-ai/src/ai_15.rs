@@ -26,13 +26,14 @@
 //! them, `HI`/`LO` left by the `mult`s that index the option block, and the empty loop that
 //! "constructs" the six option entries of the AI state block.
 
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::ai::{RiderList, list_get, list_set};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_database;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, FocusMan, GameModule, read_rider, with_metrix, with_rider};
@@ -591,52 +592,74 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_ai_ctor(c: &mut Cpu) {
+    adapt(c, e_ai_ctor)
 }
 
-macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done(c, ra, r);
-        }
-    };
+fn e_ai_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ai_ctor(c, a.w(0))?))
 }
 
-value_adapter!(a_ai_ctor, ai_ctor, 0);
-void_adapter!(a_ai_create_players, ai_create_players, 0);
-void_adapter!(a_ai_create_computer_riders, ai_create_computer_riders, 0);
-void_adapter!(
-    a_ai_apply_player_rider_settings,
-    ai_apply_player_rider_settings,
-    0,
-    1,
-    2
-);
-value_adapter!(a_rider_wipeout_state_ctor, rider_wipeout_state_ctor, 0, 1);
-void_adapter!(
-    a_rider_wipeout_sub_switch_to_anim_set_b,
-    rider_wipeout_sub_switch_to_anim_set_b,
-    0
-);
-void_adapter!(
-    a_rider_wipeout_sub_play_final_anim,
-    rider_wipeout_sub_play_final_anim,
-    0
-);
+fn a_ai_create_players(c: &mut Cpu) {
+    adapt(c, e_ai_create_players)
+}
+
+fn e_ai_create_players(c: &mut Cpu, a: &Args) -> Done {
+    ai_create_players(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_create_computer_riders(c: &mut Cpu) {
+    adapt(c, e_ai_create_computer_riders)
+}
+
+fn e_ai_create_computer_riders(c: &mut Cpu, a: &Args) -> Done {
+    ai_create_computer_riders(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ai_apply_player_rider_settings(c: &mut Cpu) {
+    adapt(c, e_ai_apply_player_rider_settings)
+}
+
+fn e_ai_apply_player_rider_settings(c: &mut Cpu, a: &Args) -> Done {
+    ai_apply_player_rider_settings(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_wipeout_state_ctor(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_state_ctor)
+}
+
+fn e_rider_wipeout_state_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_wipeout_state_ctor(c, a.w(0), a.w(1))?))
+}
+
+fn a_rider_wipeout_sub_switch_to_anim_set_b(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_switch_to_anim_set_b)
+}
+
+fn e_rider_wipeout_sub_switch_to_anim_set_b(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_switch_to_anim_set_b(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_wipeout_sub_play_final_anim(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_play_final_anim)
+}
+
+fn e_rider_wipeout_sub_play_final_anim(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_play_final_anim(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 fn a_ai_load_anim_data_sources(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_load_anim_data_sources(c);
-    done_void(c, ra, r);
+    adapt(c, e_ai_load_anim_data_sources)
+}
+
+fn e_ai_load_anim_data_sources(c: &mut Cpu, _: &Args) -> Done {
+    ai_load_anim_data_sources(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

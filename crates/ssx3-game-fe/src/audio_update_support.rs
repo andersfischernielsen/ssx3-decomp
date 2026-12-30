@@ -29,7 +29,7 @@ use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{MUSIC_SYS, SsxAudio, audio_vbase, read_audio_base, with_audio_base};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::vbase::vbase;
 
 #[cfg(test)]
@@ -154,31 +154,32 @@ pub fn update_banks_and_streams(c: &mut Cpu, audio: u64, dt: FpuF32) -> Flow {
 }
 
 fn post_event_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let player = abi::arg64(c, 0);
-    let event = abi::arg64(c, 1);
-    if post_event(c, player, event).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, post_event_adapter_entry)
+}
+
+fn post_event_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    let event = a.d(1);
+    post_event(c, player, event)?;
+    Ok(Out::VOID)
 }
 
 fn update_music_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let player = abi::arg64(c, 0);
-    if update_music(c, player).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, update_music_adapter_entry)
+}
+
+fn update_music_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    update_music(c, player)?;
+    Ok(Out::VOID)
 }
 
 fn stream_handle_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    if let Ok(handle) = stream_handle(c) {
-        c.g[V0][0] = handle;
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, stream_handle_adapter_entry)
+}
+
+fn stream_handle_adapter_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(stream_handle(c)?))
 }
 
 fn banks_and_streams_adapter(c: &mut Cpu) {

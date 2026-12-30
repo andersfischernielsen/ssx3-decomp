@@ -23,7 +23,7 @@
 //! entry, halts with a message on a resume at the old loop head and sends other pcs to
 //! `jump_out`.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::waits::wait_round;
@@ -31,7 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -192,14 +192,6 @@ fn wait_dma_qwc_zero(c: &mut Cpu, qwc: u32, head: u32, what: &str) -> bool {
 
 // --- Adapt-er epilogues. -----------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 // --- libmpeg_PictureCodingExtension (0x407820). ------------------------------------------------
 
 /// `void libmpeg_PictureCodingExtension(MpegDec* sys)` (0x407820): reads the four `f_code`
@@ -262,9 +254,11 @@ pub fn picture_coding_extension(c: &mut Cpu, sys_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_picture_coding_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = picture_coding_extension(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_picture_coding_extension)
+}
+
+fn e_libmpeg_picture_coding_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(picture_coding_extension(c, a.d(0))?))
 }
 
 // --- libmpeg_ExtraBitInformation (0x407a10). ---------------------------------------------------
@@ -352,9 +346,11 @@ pub fn update_temporal_ref(c: &mut Cpu, sys: u32, temporal_ref: u64) -> R<u64> {
 }
 
 fn a_libmpeg_update_temporal_ref(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update_temporal_ref(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_update_temporal_ref)
+}
+
+fn e_libmpeg_update_temporal_ref(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(update_temporal_ref(c, a.w(0), a.d(1))?))
 }
 
 // --- libmpeg_GroupOfPicturesHeader (0x407ad0). --------------------------------------------------
@@ -385,9 +381,11 @@ pub fn group_of_pictures_header(c: &mut Cpu, sys_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_group_of_pictures_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = group_of_pictures_header(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_group_of_pictures_header)
+}
+
+fn e_libmpeg_group_of_pictures_header(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(group_of_pictures_header(c, a.d(0))?))
 }
 
 // --- libmpeg_QuantMatrixExtension (0x407b70). --------------------------------------------------
@@ -427,9 +425,11 @@ pub fn quant_matrix_extension(c: &mut Cpu, sys_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_quant_matrix_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = quant_matrix_extension(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_quant_matrix_extension)
+}
+
+fn e_libmpeg_quant_matrix_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(quant_matrix_extension(c, a.d(0))?))
 }
 
 // --- libmpeg_PictureDisplayExtension (0x407c38). -----------------------------------------------
@@ -489,9 +489,11 @@ pub fn picture_display_extension(c: &mut Cpu, sys_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_picture_display_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = picture_display_extension(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_picture_display_extension)
+}
+
+fn e_libmpeg_picture_display_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(picture_display_extension(c, a.d(0))?))
 }
 
 // --- libmpeg_CopyrightExtension (0x407d30). ----------------------------------------------------
@@ -508,9 +510,11 @@ pub fn copyright_extension(c: &mut Cpu, sys_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_copyright_extension(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = copyright_extension(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_copyright_extension)
+}
+
+fn e_libmpeg_copyright_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(copyright_extension(c, a.d(0))?))
 }
 
 // --- libmpeg_CheckOutputBuffer (0x4081d8). -----------------------------------------------------
@@ -562,9 +566,11 @@ pub fn check_output_buffer(c: &mut Cpu, dec_full: u64, pic_full: u64) -> R<u64> 
 }
 
 fn a_libmpeg_check_output_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = check_output_buffer(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_check_output_buffer)
+}
+
+fn e_libmpeg_check_output_buffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(check_output_buffer(c, a.d(0), a.d(1))?))
 }
 
 // --- libmpeg_CopyOutputRaw (0x408278). ---------------------------------------------------------
@@ -692,9 +698,11 @@ pub fn copy_output_raw(c: &mut Cpu, dec_full: u64, pic_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_copy_output_raw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = copy_output_raw(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_copy_output_raw)
+}
+
+fn e_libmpeg_copy_output_raw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(copy_output_raw(c, a.d(0), a.d(1))?))
 }
 
 // --- libmpeg_ComputePts (0x408530). ------------------------------------------------------------
@@ -780,9 +788,18 @@ pub fn compute_pts(
 }
 
 fn a_libmpeg_compute_pts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = compute_pts(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_compute_pts)
+}
+
+fn e_libmpeg_compute_pts(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(compute_pts(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 // --- libmpeg_IpuFromDmaStart (0x408af8). -------------------------------------------------------
@@ -804,9 +821,11 @@ pub fn ipu_from_dma_start(c: &mut Cpu, dst: u32, byte_count: u32) -> R<u64> {
 }
 
 fn a_libmpeg_ipu_from_dma_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ipu_from_dma_start(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_ipu_from_dma_start)
+}
+
+fn e_libmpeg_ipu_from_dma_start(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ipu_from_dma_start(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -31,14 +31,13 @@
 //! `vf2`..`vf12`), the FPU and condition-bit leftovers, the register garbage (`v1`, `at`, the
 //! stale `a*`, `t*` and `f*`).
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::ps2f::{floats, lanes};
 use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 use ssx3_game_base::scratch::lend;
@@ -528,33 +527,34 @@ fn rider_sphere_tree_collide_triangle2(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<bool>) {
-    if let Ok(v) = r {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_sphere_tree_collide_triangle2(c: &mut Cpu) {
+    adapt(c, e_rider_sphere_tree_collide_triangle2)
 }
 
-fn a_rider_sphere_tree_collide_triangle2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let p = [arg64(c, 1), arg64(c, 2), arg64(c, 3)];
-    let r = rider_sphere_tree_collide_triangle2(c, arg(c, 0), p, arg(c, 4), arg(c, 5), arg(c, 6));
-    done(c, ra, r);
+fn e_rider_sphere_tree_collide_triangle2(c: &mut Cpu, a: &Args) -> Done {
+    let p = [a.d(1), a.d(2), a.d(3)];
+    Ok(Out::word(
+        rider_sphere_tree_collide_triangle2(c, a.w(0), p, a.w(4), a.w(5), a.w(6))? as u32,
+    ))
 }
 
 fn a_rider_sphere_tree_scale(c: &mut Cpu) {
-    rider_sphere_tree_scale(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    ret(c);
+    adapt(c, e_rider_sphere_tree_scale)
+}
+
+fn e_rider_sphere_tree_scale(c: &mut Cpu, a: &Args) -> Done {
+    rider_sphere_tree_scale(c, a.w(0), a.w(1), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_rider_sphere_tree_collide_box(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        rider_sphere_tree_collide_box(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_rider_sphere_tree_collide_box)
+}
+
+fn e_rider_sphere_tree_collide_box(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        rider_sphere_tree_collide_box(c, a.w(0), a.d(1), a.d(2), a.w(3), a.w(4))? as u32,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

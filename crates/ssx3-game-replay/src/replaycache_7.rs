@@ -27,6 +27,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::{read_in_seq, read_script_main_node, with_script_player};
 
 type R<T> = Result<T, Unwound>;
@@ -548,17 +549,6 @@ macro_rules! adapter_void {
     };
 }
 
-/// An adapter for a function that makes no calls.
-macro_rules! leaf {
-    ($name:ident, |$c:ident| $value:expr) => {
-        fn $name($c: &mut Cpu) {
-            let v: u32 = $value;
-            set_ret($c, v);
-            ret($c);
-        }
-    };
-}
-
 macro_rules! leaf_void {
     ($name:ident, |$c:ident| $call:expr) => {
         fn $name($c: &mut Cpu) {
@@ -577,7 +567,15 @@ leaf_void!(a_static_init_destroy, |c| {
     let (a, b) = (arg(c, 0), arg(c, 1));
     replay_static_init_destroy(c, a, b)
 });
-adapter_void!(a_global_ctors, |c| replay_global_ctors(c));
+fn a_global_ctors(c: &mut Cpu) {
+    adapt(c, e_global_ctors)
+}
+
+fn e_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    replay_global_ctors(c)?;
+    Ok(Out::VOID)
+}
+
 adapter!(a_heap_delete_thunk, |c| {
     let a = args4(c);
     insseq_heap_delete_thunk(c, a)
@@ -626,18 +624,45 @@ adapter!(a_get_channel_block_field4, |c| {
     let (a, b) = (arg(c, 0), arg(c, 1));
     insseq_get_channel_block_field4(c, a, b)
 });
-leaf!(a_get_block_payload, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    in_seq_get_block_payload(c, a, b)
-});
-leaf!(a_block_get_field4, |c| {
-    let a = arg(c, 0);
-    in_seq_block_get_field4(c, a)
-});
-leaf!(a_block_get_size, |c| {
-    let a = arg(c, 0);
-    in_seq_block_get_size(c, a)
-});
+fn a_get_block_payload(c: &mut Cpu) {
+    adapt(c, e_get_block_payload)
+}
+
+fn e_get_block_payload(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        in_seq_get_block_payload(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_block_get_field4(c: &mut Cpu) {
+    adapt(c, e_block_get_field4)
+}
+
+fn e_block_get_field4(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_block_get_field4(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_block_get_size(c: &mut Cpu) {
+    adapt(c, e_block_get_size)
+}
+
+fn e_block_get_size(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_block_get_size(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 adapter_void!(a_instance_dtor, |c| {
     let (a, b) = (arg(c, 0), arg(c, 1));
     in_seq_instance_dtor(c, a, b)

@@ -27,13 +27,15 @@
 //! `libmpeg_Error`). Event back-edge delivery in the 60 Hz fixtures is never due because native
 //! code charges no cycles; the old loop heads remain. Floats: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::sprintf_entry;
 
@@ -160,14 +162,6 @@ const ERRORF_BUFFER: u32 = 0x120;
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
         c.g[RA][0] = ra;
         ret(c);
     }
@@ -722,87 +716,138 @@ pub fn libmpeg_set_picture_size(c: &mut Cpu, pic: u32, width: u32, height: u32) 
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_libmpeg_get_picture_common(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_get_picture_common(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_get_picture_common)
+}
+
+fn e_libmpeg_get_picture_common(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_get_picture_common(c, a.d(0))?))
 }
 
 fn a_libmpeg_decode_frame_pic(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_decode_frame_pic(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_decode_frame_pic)
+}
+
+fn e_libmpeg_decode_frame_pic(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_decode_frame_pic(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_libmpeg_decode_picture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_decode_picture(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_decode_picture)
+}
+
+fn e_libmpeg_decode_picture(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_decode_picture(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_libmpeg_decode_field_pic(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_decode_field_pic(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_decode_field_pic)
+}
+
+fn e_libmpeg_decode_field_pic(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_decode_field_pic(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_libmpeg_reset_mpeg1_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_reset_mpeg1_flag(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_reset_mpeg1_flag)
+}
+
+fn e_libmpeg_reset_mpeg1_flag(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_reset_mpeg1_flag(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_output_last_picture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_output_last_picture(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_output_last_picture)
+}
+
+fn e_libmpeg_output_last_picture(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_output_last_picture(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_init_spr_buffers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_init_spr_buffers(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_init_spr_buffers)
+}
+
+fn e_libmpeg_init_spr_buffers(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_init_spr_buffers(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_flush_pending_picture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_flush_pending_picture(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_flush_pending_picture)
+}
+
+fn e_libmpeg_flush_pending_picture(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_flush_pending_picture(c, a.w(0))?))
 }
 
 fn a_libmpeg_fetch_ref_blocks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_fetch_ref_blocks(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_fetch_ref_blocks)
+}
+
+fn e_libmpeg_fetch_ref_blocks(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_fetch_ref_blocks(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_reset_ipu(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_reset_ipu(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_reset_ipu)
+}
+
+fn e_libmpeg_reset_ipu(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_reset_ipu(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_default_error_print(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_default_error_print(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_default_error_print)
+}
+
+fn e_libmpeg_default_error_print(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_default_error_print(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_error(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_error(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_error)
+}
+
+fn e_libmpeg_error(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_error(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_add_bs_dma_chain(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_add_bs_dma_chain(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_add_bs_dma_chain)
+}
+
+fn e_libmpeg_add_bs_dma_chain(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_add_bs_dma_chain(c, a.w(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_set_picture_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_set_picture_size(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_set_picture_size)
+}
+
+fn e_libmpeg_set_picture_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_set_picture_size(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

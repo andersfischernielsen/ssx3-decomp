@@ -4,14 +4,14 @@
 //! colour-filter reset, the screen-tint animation, the VU0 microcode uploads and the font
 //! destructor/loader.
 
-use crate::abi::{arg, arg64, farg, set_ret};
+use crate::abi::{arg64, farg, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Hardware};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -758,61 +758,58 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_light_man_v09(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = light_man_v09(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_light_man_v09)
+}
+
+fn e_light_man_v09(c: &mut Cpu, a: &Args) -> Done {
+    light_man_v09(c, a.d(0), a.d(1), a.d(2), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_light_man_v10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = light_man_v10(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        farg(c, 0),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_light_man_v10)
+}
+
+fn e_light_man_v10(c: &mut Cpu, a: &Args) -> Done {
+    light_man_v10(c, a.d(0), a.d(1), a.d(2), a.d(3), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_light_man_v11(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = light_man_v11(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        farg(c, 0),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_light_man_v11)
+}
+
+fn e_light_man_v11(c: &mut Cpu, a: &Args) -> Done {
+    light_man_v11(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_light_man_v12(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = light_man_v12(
+    adapt(c, e_light_man_v12)
+}
+
+fn e_light_man_v12(c: &mut Cpu, a: &Args) -> Done {
+    light_man_v12(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        farg(c, 0),
-        farg(c, 1),
-        farg(c, 2),
-    );
-    done_void(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.f(0),
+        a.f(1),
+        a.f(2),
+    )?;
+    Ok(Out::VOID)
 }
 
 fn a_vfx_plants_get_sway_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = vfx_plants_get_sway_matrix(c, arg64(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_vfx_plants_get_sway_matrix)
+}
+
+fn e_vfx_plants_get_sway_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfx_plants_get_sway_matrix(c, a.d(0))))
 }
 
 fn a_spr_stream_set_mode(c: &mut Cpu) {
@@ -827,9 +824,12 @@ fn a_spr_stream_set_mode(c: &mut Cpu) {
 }
 
 fn a_spr_stream_download(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spr_stream_download(c, arg64(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_spr_stream_download)
+}
+
+fn e_spr_stream_download(c: &mut Cpu, a: &Args) -> Done {
+    spr_stream_download(c, a.d(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_dma_wait_from_scratchpad(c: &mut Cpu) {
@@ -843,11 +843,16 @@ fn a_dma_wait_to_scratchpad(c: &mut Cpu) {
 }
 
 fn a_tex_man_swizzle_t8_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = tex_man_swizzle_t8_block(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_tex_man_swizzle_t8_block)
+}
+
+fn e_tex_man_swizzle_t8_block(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tex_man_swizzle_t8_block(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_ps2_graphics_man_reset_color_filter(c: &mut Cpu) {
@@ -857,9 +862,12 @@ fn a_ps2_graphics_man_reset_color_filter(c: &mut Cpu) {
 }
 
 fn a_vfx_screen_tint_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_screen_tint_update(c);
-    done_void(c, ra, r);
+    adapt(c, e_vfx_screen_tint_update)
+}
+
+fn e_vfx_screen_tint_update(c: &mut Cpu, _: &Args) -> Done {
+    vfx_screen_tint_update(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_vfx_screen_tint_trigger_flash(c: &mut Cpu) {
@@ -884,15 +892,21 @@ fn a_vu0_upload_microcode_b(c: &mut Cpu) {
 }
 
 fn a_font_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = font_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_font_dtor)
+}
+
+fn e_font_dtor(c: &mut Cpu, a: &Args) -> Done {
+    font_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_font_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = font_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_font_load)
+}
+
+fn e_font_load(c: &mut Cpu, a: &Args) -> Done {
+    font_load(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

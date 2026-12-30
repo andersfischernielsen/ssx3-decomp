@@ -24,7 +24,7 @@
 //! stack frames and saved registers (the old resumable `ReceivePackets` frame included), event
 //! timing (native code charges no cycles), and stale argument lanes for callees that ignore them.
 
-use crate::abi::{arg, arg64, div, set_ret};
+use crate::abi::{arg, div, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::lobbyapi_2::proto_ping_reply;
@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -957,65 +958,72 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_ret(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_reset_race_sync(c: &mut Cpu) {
+    adapt(c, e_reset_race_sync)
 }
 
-fn a_reset_race_sync(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = reset_race_sync(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+fn e_reset_race_sync(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(reset_race_sync(c, a.w(0), a.d(1))))
 }
 
 fn a_latch_result_flags(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = latch_result_flags(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_latch_result_flags)
+}
+
+fn e_latch_result_flags(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(latch_result_flags(c, a.w(0))))
 }
 
 fn a_tick_countdowns(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    tick_countdowns(c, arg(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_tick_countdowns)
+}
+
+fn e_tick_countdowns(c: &mut Cpu, a: &Args) -> Done {
+    tick_countdowns(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_check_connection(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = check_connection(c, arg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_check_connection)
+}
+
+fn e_check_connection(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(check_connection(c, a.w(0))?))
 }
 
 fn a_end_session(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = end_session(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_end_session)
+}
+
+fn e_end_session(c: &mut Cpu, a: &Args) -> Done {
+    end_session(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_tick_quit_countdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tick_quit_countdown(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_tick_quit_countdown)
+}
+
+fn e_tick_quit_countdown(c: &mut Cpu, a: &Args) -> Done {
+    tick_quit_countdown(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_update)
+}
+
+fn e_update(c: &mut Cpu, a: &Args) -> Done {
+    update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_pop_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = pop_packet(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_ret(c, ra, r);
+    adapt(c, e_pop_packet)
+}
+
+fn e_pop_packet(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(pop_packet(c, a.w(0), a.d(1), a.w(2))?))
 }
 
 fn a_receive_packets(c: &mut Cpu) {

@@ -12,13 +12,12 @@
 //! `v0`/`v1` register leftovers before calls, and the defensive `list + 8 == 0` skip (an
 //! allocator never returns `0xffff_fff8`). Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -493,288 +492,546 @@ fn finish_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn finish_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_path_data_read_vec3(c: &mut Cpu) {
+    adapt(c, e_path_data_read_vec3)
 }
 
-fn a_path_data_read_vec3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_read_vec3(c, arg64(c, 0), arg64(c, 1));
-    finish_void(c, ra, r);
+fn e_path_data_read_vec3(c: &mut Cpu, a: &Args) -> Done {
+    path_data_read_vec3(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_data_read_int(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_read_int(c, arg64(c, 0), arg64(c, 1));
-    finish_void(c, ra, r);
+    adapt(c, e_path_data_read_int)
+}
+
+fn e_path_data_read_int(c: &mut Cpu, a: &Args) -> Done {
+    path_data_read_int(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_data_read_float(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_data_read_float(c, arg64(c, 0), arg64(c, 1));
-    finish_void(c, ra, r);
+    adapt(c, e_path_data_read_float)
+}
+
+fn e_path_data_read_float(c: &mut Cpu, a: &Args) -> Done {
+    path_data_read_float(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_challenger_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_challenger_dtor(c, arg64(c, 0), arg64(c, 1));
-    finish_void(c, ra, r);
+    adapt(c, e_c_challenger_dtor)
+}
+
+fn e_c_challenger_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_challenger_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_man_on_user_list_changed_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_user_list_changed_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_user_list_changed_thunk)
+}
+
+fn e_lobby_man_on_user_list_changed_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_user_list_changed_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_room_list_changed_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_room_list_changed_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_room_list_changed_thunk)
+}
+
+fn e_lobby_man_on_room_list_changed_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_room_list_changed_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_rank_list_changed_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_rank_list_changed_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_rank_list_changed_thunk)
+}
+
+fn e_lobby_man_on_rank_list_changed_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_rank_list_changed_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_recv_debug_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_recv_debug_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_recv_debug_thunk)
+}
+
+fn e_lobby_man_on_recv_debug_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_recv_debug_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_message_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_message_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_message_thunk)
+}
+
+fn e_lobby_man_on_message_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_message_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_disconnect_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_disconnect_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_disconnect_thunk)
+}
+
+fn e_lobby_man_on_disconnect_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_disconnect_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_game_start_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_game_start_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_game_start_thunk)
+}
+
+fn e_lobby_man_on_game_start_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_game_start_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_connect_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_connect_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_connect_reply_thunk)
+}
+
+fn e_lobby_man_on_connect_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_connect_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_create_account_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_create_account_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_create_account_reply_thunk)
+}
+
+fn e_lobby_man_on_create_account_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_create_account_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_edit_account_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_edit_account_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_edit_account_reply_thunk)
+}
+
+fn e_lobby_man_on_edit_account_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_edit_account_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_lost_by_email_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_lost_by_email_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_lost_by_email_reply_thunk)
+}
+
+fn e_lobby_man_on_lost_by_email_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_lost_by_email_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_lost_by_name_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_lost_by_name_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_lost_by_name_reply_thunk)
+}
+
+fn e_lobby_man_on_lost_by_name_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_lost_by_name_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_login_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_login_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_login_reply_thunk)
+}
+
+fn e_lobby_man_on_login_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_login_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_select_persona_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_select_persona_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_select_persona_reply_thunk)
+}
+
+fn e_lobby_man_on_select_persona_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_select_persona_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_own_stats_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_own_stats_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_own_stats_reply_thunk)
+}
+
+fn e_lobby_man_on_own_stats_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_own_stats_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_create_persona_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_create_persona_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_create_persona_reply_thunk)
+}
+
+fn e_lobby_man_on_create_persona_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_create_persona_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_delete_persona_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_delete_persona_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_delete_persona_reply_thunk)
+}
+
+fn e_lobby_man_on_delete_persona_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_delete_persona_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_move_to_room_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_move_to_room_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_move_to_room_reply_thunk)
+}
+
+fn e_lobby_man_on_move_to_room_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_move_to_room_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_create_room_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_create_room_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_create_room_reply_thunk)
+}
+
+fn e_lobby_man_on_create_room_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_create_room_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_ping_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_ping_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_ping_reply_thunk)
+}
+
+fn e_lobby_man_on_ping_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_ping_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_report_user_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_report_user_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_report_user_reply_thunk)
+}
+
+fn e_lobby_man_on_report_user_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_report_user_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_news_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_news_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_news_reply_thunk)
+}
+
+fn e_lobby_man_on_news_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_news_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_snapshot_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_snapshot_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_snapshot_reply_thunk)
+}
+
+fn e_lobby_man_on_snapshot_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_snapshot_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_lookup_user_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_lookup_user_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_lookup_user_reply_thunk)
+}
+
+fn e_lobby_man_on_lookup_user_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_lookup_user_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_quick_play_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_quick_play_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_quick_play_reply_thunk)
+}
+
+fn e_lobby_man_on_quick_play_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_quick_play_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_chal_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_chal_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_chal_reply_thunk)
+}
+
+fn e_lobby_man_on_chal_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_chal_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_mesg_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_mesg_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_mesg_reply_thunk)
+}
+
+fn e_lobby_man_on_mesg_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_mesg_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_lobby_man_on_rank_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_rank_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_rank_reply_thunk)
+}
+
+fn e_lobby_man_on_rank_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_rank_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_buddy_man_on_connect_event_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_connect_event_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_connect_event_thunk)
+}
+
+fn e_buddy_man_on_connect_event_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_connect_event_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_buddy_man_on_message_received_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_message_received_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_message_received_thunk)
+}
+
+fn e_buddy_man_on_message_received_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_message_received_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_buddy_man_on_roster_event_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_roster_event_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_roster_event_thunk)
+}
+
+fn e_buddy_man_on_roster_event_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_roster_event_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_buddy_man_on_roster_remove_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_roster_remove_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_roster_remove_reply_thunk)
+}
+
+fn e_buddy_man_on_roster_remove_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_roster_remove_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_buddy_man_on_roster_add_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_roster_add_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_roster_add_reply_thunk)
+}
+
+fn e_buddy_man_on_roster_add_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_roster_add_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_buddy_man_on_send_message_reply_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_on_send_message_reply_thunk(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    finish_u64(c, ra, r);
+    adapt(c, e_buddy_man_on_send_message_reply_thunk)
+}
+
+fn e_buddy_man_on_send_message_reply_thunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_on_send_message_reply_thunk(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_setup_man_client_recv_msg5(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = setup_man_client_recv_msg5(c, arg(c, 0), arg(c, 1));
-    finish_u64(c, ra, r);
+    adapt(c, e_setup_man_client_recv_msg5)
+}
+
+fn e_setup_man_client_recv_msg5(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(setup_man_client_recv_msg5(c, a.w(0), a.w(1))?))
 }
 
 fn a_setup_man_client_recv_msg4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = setup_man_client_recv_msg4(c, arg(c, 0), arg(c, 1));
-    finish_u64(c, ra, r);
+    adapt(c, e_setup_man_client_recv_msg4)
+}
+
+fn e_setup_man_client_recv_msg4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(setup_man_client_recv_msg4(c, a.w(0), a.w(1))?))
 }
 
 fn a_csetup_man_host_recv_msg9(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetup_man_host_recv_msg9(c, arg(c, 1), arg(c, 2));
-    finish_u64(c, ra, r);
+    adapt(c, e_csetup_man_host_recv_msg9)
+}
+
+fn e_csetup_man_host_recv_msg9(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetup_man_host_recv_msg9(c, a.w(1), a.w(2))?))
 }
 
 fn a_csetupman_host_recv_msg11(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetupman_host_recv_msg11(c, arg64(c, 0));
-    finish_u64(c, ra, r);
+    adapt(c, e_csetupman_host_recv_msg11)
+}
+
+fn e_csetupman_host_recv_msg11(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetupman_host_recv_msg11(c, a.d(0))?))
 }
 
 fn a_setup_man_client_recv_msg7(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = setup_man_client_recv_msg7(c, arg(c, 1));
-    finish_u64(c, ra, r);
+    adapt(c, e_setup_man_client_recv_msg7)
+}
+
+fn e_setup_man_client_recv_msg7(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(setup_man_client_recv_msg7(c, a.w(1))?))
 }
 
 fn a_csetup_man_client_recv_msg8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetup_man_client_recv_msg8(c, arg(c, 1), arg(c, 2));
-    finish_u64(c, ra, r);
+    adapt(c, e_csetup_man_client_recv_msg8)
+}
+
+fn e_csetup_man_client_recv_msg8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetup_man_client_recv_msg8(c, a.w(1), a.w(2))?))
 }
 
 fn a_csetup_man_client_recv_msg9(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetup_man_client_recv_msg9(c, arg(c, 1), arg(c, 2));
-    finish_u64(c, ra, r);
+    adapt(c, e_csetup_man_client_recv_msg9)
+}
+
+fn e_csetup_man_client_recv_msg9(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetup_man_client_recv_msg9(c, a.w(1), a.w(2))?))
 }
 
 fn a_csetup_man_client_recv_msg10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = csetup_man_client_recv_msg10(c, arg(c, 0), arg(c, 1));
-    finish_u64(c, ra, r);
+    adapt(c, e_csetup_man_client_recv_msg10)
+}
+
+fn e_csetup_man_client_recv_msg10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(csetup_man_client_recv_msg10(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

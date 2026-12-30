@@ -21,13 +21,12 @@
 //! (`0`) or the header-offset / incremented flag word when no entries were relocated. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
@@ -738,42 +737,42 @@ pub fn bolts_build_game_bolts(c: &mut Cpu, this: u64) -> R<u32> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_bolts_build_game_bolts(c: &mut Cpu) {
+    adapt(c, e_bolts_build_game_bolts)
 }
 
-fn a_bolts_build_game_bolts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = bolts_build_game_bolts(c, this);
-    done_u32(c, ra, r);
+fn e_bolts_build_game_bolts(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(bolts_build_game_bolts(c, this)?))
 }
 
 fn a_bolts_get_char_table3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let i = arg(c, 1);
-    let r = bolts_get_char_table3(c, this, i);
-    done_u32(c, ra, Ok(r));
+    adapt(c, e_bolts_get_char_table3)
+}
+
+fn e_bolts_get_char_table3(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let i = a.w(1);
+    Ok(Out::word(bolts_get_char_table3(c, this, i)))
 }
 
 fn a_bolts_get_char_table4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let i = arg(c, 1);
-    let r = bolts_get_char_table4(c, this, i);
-    done_u32(c, ra, Ok(r));
+    adapt(c, e_bolts_get_char_table4)
+}
+
+fn e_bolts_get_char_table4(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let i = a.w(1);
+    Ok(Out::word(bolts_get_char_table4(c, this, i)))
 }
 
 fn a_bolts_read_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = bolts_read_file(c, this);
-    done_u32(c, ra, r);
+    adapt(c, e_bolts_read_file)
+}
+
+fn e_bolts_read_file(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(bolts_read_file(c, this)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -33,14 +33,14 @@
 //! other than the call-argument `f12` lane. Kernel services: none. No function is held out of
 //! `TYPED`.
 
-use crate::abi::{arg64, div, ret, set_ret};
+use crate::abi::div;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::{RIDERS, read_game_mode_man};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::scratch::lend;
@@ -875,77 +875,101 @@ pub fn game_state_restart_race_exit(c: &mut Cpu) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_game_state_play_script_event(c: &mut Cpu) {
+    adapt(c, e_game_state_play_script_event)
 }
 
-fn a_game_state_play_script_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_play_script_event(c, arg64(c, 1));
-    done_void(c, ra, r);
+fn e_game_state_play_script_event(c: &mut Cpu, a: &Args) -> Done {
+    game_state_play_script_event(c, a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_countdown_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_countdown_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_state_countdown_update)
+}
+
+fn e_game_state_countdown_update(c: &mut Cpu, a: &Args) -> Done {
+    game_state_countdown_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_race_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_race_enter(c);
-    done_void(c, ra, r);
+    adapt(c, e_game_state_race_enter)
+}
+
+fn e_game_state_race_enter(c: &mut Cpu, _: &Args) -> Done {
+    game_state_race_enter(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_reset_ctor(c: &mut Cpu) {
-    let v = game_state_reset_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_game_state_reset_ctor)
+}
+
+fn e_game_state_reset_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_reset_ctor(c, a.d(0))))
 }
 
 fn a_game_state_reset_overlay_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_reset_overlay_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_state_reset_overlay_update)
+}
+
+fn e_game_state_reset_overlay_update(c: &mut Cpu, a: &Args) -> Done {
+    game_state_reset_overlay_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_reset_overlay_exit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_reset_overlay_exit(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_state_reset_overlay_exit)
+}
+
+fn e_game_state_reset_overlay_exit(c: &mut Cpu, a: &Args) -> Done {
+    game_state_reset_overlay_exit(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_reset_v08(c: &mut Cpu) {
-    let v = game_state_reset_v08(c, arg64(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_game_state_reset_v08)
+}
+
+fn e_game_state_reset_v08(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(game_state_reset_v08(c, a.d(0))))
 }
 
 fn a_game_state_reset_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_reset_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_state_reset_update)
+}
+
+fn e_game_state_reset_update(c: &mut Cpu, a: &Args) -> Done {
+    game_state_reset_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_gamestatereset_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gamestatereset_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_gamestatereset_load_state)
+}
+
+fn e_gamestatereset_load_state(c: &mut Cpu, a: &Args) -> Done {
+    gamestatereset_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_restart_race_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_restart_race_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_state_restart_race_update)
+}
+
+fn e_game_state_restart_race_update(c: &mut Cpu, a: &Args) -> Done {
+    game_state_restart_race_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_restart_race_exit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_restart_race_exit(c);
-    done_void(c, ra, r);
+    adapt(c, e_game_state_restart_race_exit)
+}
+
+fn e_game_state_restart_race_exit(c: &mut Cpu, _: &Args) -> Done {
+    game_state_restart_race_exit(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

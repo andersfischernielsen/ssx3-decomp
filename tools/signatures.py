@@ -345,6 +345,7 @@ def rows(why=None):
                 adapter = per_file[p].get(e.group(2).split("::")[-1])
                 if adapter is None:
                     continue
+                adapter = through_entry(adapter, per_file[p])
                 reasons = [] if why is not None else None
                 got = lanes(adapter, index, per_file[p], reasons)
                 if got is not None:
@@ -352,6 +353,21 @@ def rows(why=None):
                 elif why is not None:
                     why[start] = f"{Path(p).relative_to(ROOT)} {e.group(2)}: {reasons[0]}"
     return out
+
+
+ADAPT = re.compile(r"\{\s*(?:[\w:]*::)?adapt\(\s*c\s*,\s*(\w+)\s*,?\s*\)\s*\}\s*$")
+LANE = re.compile(r"\b(?:a|args)\.([wdf])\((\d+)\)")
+
+
+def through_entry(adapter: str, local: dict) -> str:
+    """An adapter that only runs a typed entry (`adapt(c, entry)`): the entry's body, its lane
+    reads (`a.w(i)`, `a.d(i)`, `a.f(i)`; `args.` where a local is named `a`) as the `arg`, `arg64` and `farg` reads they stand for."""
+    m = ADAPT.search(adapter)
+    entry = m and local.get(m.group(1))
+    if not entry:
+        return adapter
+    kind = {"w": "arg", "d": "arg64", "f": "farg"}
+    return LANE.sub(lambda l: f"{kind[l.group(1)]}(c, {l.group(2)})", entry)
 
 
 def text(sig: dict) -> str:

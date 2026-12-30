@@ -44,11 +44,11 @@ use ssx3_game_base::audio::{
     BANK_MONITOR, Ps2SoundManager, SsxAudio, audio_vbase, read_audio, read_audio_base,
     read_ps2_sound_manager, with_ps2_sound_manager,
 };
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -929,15 +929,21 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_crowd_audio_instance_play_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_instance_play_trick(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_instance_play_trick)
+}
+
+fn e_crowd_audio_instance_play_trick(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_instance_play_trick(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_instance_play_fall(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_instance_play_fall(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_instance_play_fall)
+}
+
+fn e_crowd_audio_instance_play_fall(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_instance_play_fall(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_midi_banks_play(c: &mut Cpu) {
@@ -963,36 +969,56 @@ fn a_ps2_sound_manager_alloc_spu_block(c: &mut Cpu) {
 }
 
 fn a_crowd_audio_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_dtor)
+}
+
+fn e_crowd_audio_dtor(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_update_ambience_loop_00291430(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_update_ambience_loop_00291430)
+}
+
+fn e_ssx_audio_system_update_ambience_loop_00291430(c: &mut Cpu, _: &Args) -> Done {
     ssx_audio_system_update_ambience_loop_00291430(c);
-    c.pc = c.g[RA][0] as u32;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_update_wipeout_loop_00296e18(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_update_wipeout_loop_00296e18)
+}
+
+fn e_ssx_audio_system_update_wipeout_loop_00296e18(c: &mut Cpu, _: &Args) -> Done {
     ssx_audio_system_update_wipeout_loop_00296e18(c);
-    c.pc = c.g[RA][0] as u32;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_update_wipeout_loop2_00297430(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_update_wipeout_loop2_00297430)
+}
+
+fn e_ssx_audio_system_update_wipeout_loop2_00297430(c: &mut Cpu, _: &Args) -> Done {
     ssx_audio_system_update_wipeout_loop2_00297430(c);
-    c.pc = c.g[RA][0] as u32;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_update_boost_loop_00298d88(c: &mut Cpu) {
-    let v = ssx_audio_system_update_boost_loop_00298d88(c);
-    c.g[V0][0] = sx(v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_ssx_audio_system_update_boost_loop_00298d88)
+}
+
+fn e_ssx_audio_system_update_boost_loop_00298d88(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_update_boost_loop_00298d88(c)))
 }
 
 fn a_ssx_audio_system_rider_say_20bc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_rider_say_20bc(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_rider_say_20bc)
+}
+
+fn e_ssx_audio_system_rider_say_20bc(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_rider_say_20bc(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -26,7 +26,6 @@
 //! that do not read them, and the `v0` leftovers of void functions. Kernel services: none (the
 //! SND lock calls remain guest calls by address).
 
-use crate::abi::{arg, arg64};
 use crate::board_loops::LoopOutput;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
@@ -39,7 +38,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
     with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::scratch;
 use ssx3_game_base::script_engine::{read_script_engine, script_engine};
@@ -826,13 +825,6 @@ pub fn ini_parser_skip_whitespace(c: &mut Cpu, this: u64) -> R<u32> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         c.g[V0][0] = sx(v);
@@ -842,35 +834,38 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_ssx_audio_system_speech_rider_collision(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_speech_rider_collision(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_speech_rider_collision)
+}
+
+fn e_ssx_audio_system_speech_rider_collision(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_speech_rider_collision(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_calc_surface_loop_group2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        ssx_audio_system_calc_surface_loop_group2(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_calc_surface_loop_group2)
+}
+
+fn e_ssx_audio_system_calc_surface_loop_group2(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_calc_surface_loop_group2(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_trick_points_tick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_trick_points_tick(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_trick_points_tick)
+}
+
+fn e_ssx_audio_system_play_trick_points_tick(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_trick_points_tick(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ini_parser_skip_whitespace(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_skip_whitespace(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ini_parser_skip_whitespace)
+}
+
+fn e_ini_parser_skip_whitespace(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ini_parser_skip_whitespace(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

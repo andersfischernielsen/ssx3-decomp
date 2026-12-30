@@ -14,7 +14,7 @@ use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -102,9 +102,11 @@ fn a_alloc_internal(c: &mut Cpu) {
 }
 
 fn a_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = free(c, arg64(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_free)
+}
+
+fn e_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(free(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

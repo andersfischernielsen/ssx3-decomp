@@ -1,9 +1,9 @@
 //! `GameModule_GetSplashManager` (`GameModule`, 0x2306a8), native: one of the game module's two
 //! splash managers, from the typed `GameModule`.
 
-use crate::abi::{arg, ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::GameModule;
 
 /// `void* GameModule_GetSplashManager(GameModule*, int index)` (0x2306a8).
@@ -25,9 +25,11 @@ pub fn game_module_get_splash_manager(c: &mut Cpu, this: u32, index: u32) -> u32
 }
 
 fn a_game_module_get_splash_manager(c: &mut Cpu) {
-    let v = game_module_get_splash_manager(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_game_module_get_splash_manager)
+}
+
+fn e_game_module_get_splash_manager(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(game_module_get_splash_manager(c, a.w(0), a.w(1))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

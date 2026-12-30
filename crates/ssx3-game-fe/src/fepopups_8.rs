@@ -30,7 +30,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{GameModule, ai_table_word, read_rider};
 use ssx3_game_base::scratch::lend;
@@ -113,18 +113,6 @@ fn lend_narrow<T>(
 // one) and return through the incoming `ra`.
 
 // A typed function that makes calls and leaves the last callee's `v0` as it is.
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 // A typed function that makes calls and answers a whole 64-bit value in `v0`.
 macro_rules! value_adapter {
@@ -142,32 +130,8 @@ macro_rules! value_adapter {
 }
 
 // Like `value_adapter!`, for functions that may return without writing `v0` at all.
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 // A leaf that reads or writes guest memory only and answers a whole 64-bit value in `v0`.
-macro_rules! leaf_value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            c.g[V0][0] = $native(c $(, $arg)*);
-            abi::ret(c);
-        }
-    };
-}
 
 // A leaf that touches no guest memory: a pure function of its argument registers.
 macro_rules! pure_adapter {
@@ -484,11 +448,14 @@ pub fn feui_input_is_any_button(c: &mut Cpu, this: u64) -> Result<u64, Unwound> 
     }
     Ok(0)
 }
-value_adapter!(
-    feui_input_is_any_button_a,
-    feui_input_is_any_button,
-    this = 0
-);
+pub fn feui_input_is_any_button_a(c: &mut Cpu) {
+    adapt(c, feui_input_is_any_button_a_entry)
+}
+
+fn feui_input_is_any_button_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(feui_input_is_any_button(c, this)?))
+}
 
 /// `FEUIInput_SetPort(this, port)` (0x180478): remember the port byte and bind the port's
 /// input binding (`application->bindings[port]`). The old body leaves the slot address in `v0`.
@@ -501,12 +468,15 @@ pub fn feui_input_set_port(c: &mut Cpu, this: u64, port: u64) -> u64 {
     wr(c, this, input::BINDING, binding);
     slot
 }
-leaf_value_adapter!(
-    feui_input_set_port_a,
-    feui_input_set_port,
-    this = 0,
-    port = 1
-);
+pub fn feui_input_set_port_a(c: &mut Cpu) {
+    adapt(c, feui_input_set_port_a_entry)
+}
+
+fn feui_input_set_port_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let port = a.d(1);
+    Ok(Out::raw(feui_input_set_port(c, this, port)))
+}
 
 /// `FEUIInput_HasBinding(this)` (0x180498): whether the binding's pad has buttons (a connected
 /// controller). The old compare is `sltu zero, count`: any non-zero count, negative ones included.
@@ -519,7 +489,14 @@ pub fn feui_input_has_binding(c: &mut Cpu, this: u64) -> u64 {
     let pad = read_input(c, binding as u32, |i| i.pad);
     ssx3_game_input::pad::read(c, pad, |p| p.count != 0) as u64
 }
-leaf_value_adapter!(feui_input_has_binding_a, feui_input_has_binding, this = 0);
+pub fn feui_input_has_binding_a(c: &mut Cpu) {
+    adapt(c, feui_input_has_binding_a_entry)
+}
+
+fn feui_input_has_binding_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(feui_input_has_binding(c, this)))
+}
 
 /// `FEUIInput_PollUsbKeyboard(this)` (0x1804b8): clear the key state, then ask the USB keyboard
 /// for a key. `None`: no keyboard, `v0` untouched; `Some(1)`: the old body's `li v0, 1`.
@@ -546,11 +523,14 @@ pub fn feui_input_poll_usb_keyboard(c: &mut Cpu, this: u64) -> Result<Option<u64
     }
     Ok(Some(1))
 }
-option_adapter!(
-    feui_input_poll_usb_keyboard_a,
-    feui_input_poll_usb_keyboard,
-    this = 0
-);
+pub fn feui_input_poll_usb_keyboard_a(c: &mut Cpu) {
+    adapt(c, feui_input_poll_usb_keyboard_a_entry)
+}
+
+fn feui_input_poll_usb_keyboard_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(feui_input_poll_usb_keyboard(c, this)?.map_or(Out::VOID, Out::raw))
+}
 
 /// The vtable the destructor leaves in `FEUIInput` (`this + 8`).
 const FEUI_INPUT_VTABLE: u32 = 0x0047_0000 - 0x2458;
@@ -579,25 +559,54 @@ fn reset_and_delete(
 pub fn feui_input_dtor(c: &mut Cpu, this: u64, flags: u64) -> Result<Option<u64>, Unwound> {
     reset_and_delete(c, this, flags, input::VTABLE, FEUI_INPUT_VTABLE)
 }
-option_adapter!(feui_input_dtor_a, feui_input_dtor, this = 0, flags = 1);
+pub fn feui_input_dtor_a(c: &mut Cpu) {
+    adapt(c, feui_input_dtor_a_entry)
+}
+
+fn feui_input_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(feui_input_dtor(c, this, flags)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `FEUIInput_v41(this)` (0x1dd560): the USB keyboard's key-present word.
 pub fn feui_input_v41(c: &mut Cpu, this: u64) -> u64 {
     rd(c, this, input::USB_PRESENT)
 }
-leaf_value_adapter!(feui_input_v41_a, feui_input_v41, this = 0);
+pub fn feui_input_v41_a(c: &mut Cpu) {
+    adapt(c, feui_input_v41_a_entry)
+}
+
+fn feui_input_v41_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(feui_input_v41(c, this)))
+}
 
 /// `FEUIInput_v42(this)` (0x1dd568): the USB keyboard's key word.
 pub fn feui_input_v42(c: &mut Cpu, this: u64) -> u64 {
     rd(c, this, input::USB_KEY)
 }
-leaf_value_adapter!(feui_input_v42_a, feui_input_v42, this = 0);
+pub fn feui_input_v42_a(c: &mut Cpu) {
+    adapt(c, feui_input_v42_a_entry)
+}
+
+fn feui_input_v42_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(feui_input_v42(c, this)))
+}
 
 /// `FEUIInput_v43(this)` (0x1dd570): the USB keyboard's character word.
 pub fn feui_input_v43(c: &mut Cpu, this: u64) -> u64 {
     rd(c, this, input::USB_CHAR)
 }
-leaf_value_adapter!(feui_input_v43_a, feui_input_v43, this = 0);
+pub fn feui_input_v43_a(c: &mut Cpu) {
+    adapt(c, feui_input_v43_a_entry)
+}
+
+fn feui_input_v43_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(feui_input_v43(c, this)))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Debug menu: game mode and multiplayer launch.
@@ -634,12 +643,15 @@ pub fn debug_menu_set_game_mode(c: &mut Cpu, this: u64, index: u64) -> Result<u6
     let target = c.lw(at(table, 0xc)) as u32;
     call(c, target, &[ptr(race, delta as u32)])
 }
-value_adapter!(
-    debug_menu_set_game_mode_a,
-    debug_menu_set_game_mode,
-    this = 0,
-    index = 1
-);
+pub fn debug_menu_set_game_mode_a(c: &mut Cpu) {
+    adapt(c, debug_menu_set_game_mode_a_entry)
+}
+
+fn debug_menu_set_game_mode_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(debug_menu_set_game_mode(c, this, index)?))
+}
 
 /// `D_00534B30`: the multiplayer debug configuration (`+8` host flag, `+0xc` port).
 const MULTIPLAYER_CONFIG: u32 = 0x0053_4b30;
@@ -717,14 +729,11 @@ pub fn debug_menu_start_multiplayer(c: &mut Cpu) -> Result<Option<u64>, Unwound>
 
 /// `DebugMenu_StartMultiplayer` takes no argument: the adapter ignores the registers.
 pub fn debug_menu_start_multiplayer_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(value) = debug_menu_start_multiplayer(c) {
-        if let Some(value) = value {
-            c.g[V0][0] = value;
-        }
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, debug_menu_start_multiplayer_a_entry)
+}
+
+fn debug_menu_start_multiplayer_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(debug_menu_start_multiplayer(c)?.map_or(Out::VOID, Out::raw))
 }
 
 /// `DebugMenu_DispatchItemAction(_, mode, index)` (0x17d1b8): the action code of menu item
@@ -1173,7 +1182,14 @@ pub fn debug_menu_render(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
         FpuF32::from_f32(420.0),
     )
 }
-value_adapter!(debug_menu_render_a, debug_menu_render, this = 0);
+pub fn debug_menu_render_a(c: &mut Cpu) {
+    adapt(c, debug_menu_render_a_entry)
+}
+
+fn debug_menu_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(debug_menu_render(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // UISoundBase / UICustomBase: destructors and empty virtual methods.
@@ -1187,23 +1203,29 @@ const UI_CUSTOM_BASE_VTABLE: u32 = 0x0047_0000 - 0x22d8;
 pub fn ui_sound_base_dtor(c: &mut Cpu, this: u64, flags: u64) -> Result<Option<u64>, Unwound> {
     reset_and_delete(c, this, flags, 0, UI_SOUND_BASE_VTABLE)
 }
-option_adapter!(
-    ui_sound_base_dtor_a,
-    ui_sound_base_dtor,
-    this = 0,
-    flags = 1
-);
+pub fn ui_sound_base_dtor_a(c: &mut Cpu) {
+    adapt(c, ui_sound_base_dtor_a_entry)
+}
+
+fn ui_sound_base_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(ui_sound_base_dtor(c, this, flags)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `UICustomBase_dtor(this, flags)` (0x1e10b8).
 pub fn ui_custom_base_dtor(c: &mut Cpu, this: u64, flags: u64) -> Result<Option<u64>, Unwound> {
     reset_and_delete(c, this, flags, 4, UI_CUSTOM_BASE_VTABLE)
 }
-option_adapter!(
-    ui_custom_base_dtor_a,
-    ui_custom_base_dtor,
-    this = 0,
-    flags = 1
-);
+pub fn ui_custom_base_dtor_a(c: &mut Cpu) {
+    adapt(c, ui_custom_base_dtor_a_entry)
+}
+
+fn ui_custom_base_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(ui_custom_base_dtor(c, this, flags)?.map_or(Out::VOID, Out::raw))
+}
 
 // The empty virtual methods return at once and leave every register (`v0` too) alone.
 stub_adapter!(ui_sound_base_play_sound_a);
@@ -1290,13 +1312,29 @@ fn vtable_then_base_dtor(
 pub fn rider_bio_ctor_2(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     ui_state_derived_ctor(c, this, RIDER_BIO_VTABLE)
 }
-value_adapter!(rider_bio_ctor_2_a, rider_bio_ctor_2, this = 0);
+pub fn rider_bio_ctor_2_a(c: &mut Cpu) {
+    adapt(c, rider_bio_ctor_2_a_entry)
+}
+
+fn rider_bio_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_bio_ctor_2(c, this)?))
+}
 
 /// `cFEStateRiderBio_dtor(this, flags)` (0x1df3b8).
 pub fn rider_bio_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     vtable_then_base_dtor(c, this, flags, UI_STATE_VTABLE, UI_STATE_DTOR)
 }
-flow_adapter!(rider_bio_dtor_a, rider_bio_dtor, this = 0, flags = 1);
+pub fn rider_bio_dtor_a(c: &mut Cpu) {
+    adapt(c, rider_bio_dtor_a_entry)
+}
+
+fn rider_bio_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    rider_bio_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEStateNetCreateRoomPopup_ctor_2(this)` (0x1df828): the net-state base constructor, then
 /// the vtable and the three string members (password, room name, channel name, in the old store
@@ -1310,11 +1348,14 @@ pub fn net_create_room_popup_ctor_2(c: &mut Cpu, this: u64) -> Result<u64, Unwou
     wr(c, this, state::CHANNEL_NAME, empty);
     Ok(this)
 }
-value_adapter!(
-    net_create_room_popup_ctor_2_a,
-    net_create_room_popup_ctor_2,
-    this = 0
-);
+pub fn net_create_room_popup_ctor_2_a(c: &mut Cpu) {
+    adapt(c, net_create_room_popup_ctor_2_a_entry)
+}
+
+fn net_create_room_popup_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(net_create_room_popup_ctor_2(c, this)?))
+}
 
 /// `cFEStateNetCreateRoomPopup_dtor(this, flags)` (0x1df878): destroy the three string members
 /// (`cBXString_dtor(member, 2)`: password, channel name, room name), then the net-state base.
@@ -1328,12 +1369,16 @@ pub fn net_create_room_popup_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     call_keep(c, NET_STATE_DTOR, &[this, flags])?;
     Ok(())
 }
-flow_adapter!(
-    net_create_room_popup_dtor_a,
-    net_create_room_popup_dtor,
-    this = 0,
-    flags = 1
-);
+pub fn net_create_room_popup_dtor_a(c: &mut Cpu) {
+    adapt(c, net_create_room_popup_dtor_a_entry)
+}
+
+fn net_create_room_popup_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    net_create_room_popup_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEStateRewardGallery*_dtor(this, flags)`: the gallery base vtable, the gallery's own
 /// `v29` hook (with the caller's flag word still in `a1`) and texture release, then the
@@ -1351,43 +1396,57 @@ fn gallery_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
 pub fn reward_gallery_posters_ctor_2(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     ui_state_derived_ctor(c, this, GALLERY_POSTERS_VTABLE)
 }
-value_adapter!(
-    reward_gallery_posters_ctor_2_a,
-    reward_gallery_posters_ctor_2,
-    this = 0
-);
+pub fn reward_gallery_posters_ctor_2_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_posters_ctor_2_a_entry)
+}
+
+fn reward_gallery_posters_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(reward_gallery_posters_ctor_2(c, this)?))
+}
 
 /// `cFEStateRewardGalleryPosters_dtor(this, flags)` (0x1dfb28).
 pub fn reward_gallery_posters_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     gallery_dtor(c, this, flags)
 }
-flow_adapter!(
-    reward_gallery_posters_dtor_a,
-    reward_gallery_posters_dtor,
-    this = 0,
-    flags = 1
-);
+pub fn reward_gallery_posters_dtor_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_posters_dtor_a_entry)
+}
+
+fn reward_gallery_posters_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    reward_gallery_posters_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEStateRewardGalleryCheatChars_ctor_2(this)` (0x1dff00).
 pub fn reward_gallery_cheat_chars_ctor_2(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     ui_state_derived_ctor(c, this, GALLERY_CHEAT_CHARS_VTABLE)
 }
-value_adapter!(
-    reward_gallery_cheat_chars_ctor_2_a,
-    reward_gallery_cheat_chars_ctor_2,
-    this = 0
-);
+pub fn reward_gallery_cheat_chars_ctor_2_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_cheat_chars_ctor_2_a_entry)
+}
+
+fn reward_gallery_cheat_chars_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(reward_gallery_cheat_chars_ctor_2(c, this)?))
+}
 
 /// `cFEStateRewardGalleryCheatChars_dtor(this, flags)` (0x1dff38).
 pub fn reward_gallery_cheat_chars_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     gallery_dtor(c, this, flags)
 }
-flow_adapter!(
-    reward_gallery_cheat_chars_dtor_a,
-    reward_gallery_cheat_chars_dtor,
-    this = 0,
-    flags = 1
-);
+pub fn reward_gallery_cheat_chars_dtor_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_cheat_chars_dtor_a_entry)
+}
+
+fn reward_gallery_cheat_chars_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    reward_gallery_cheat_chars_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
 
 /// The gallery item accessors: the item list lives at `this + 0xa28` (one word per item).
 const GALLERY_ITEMS: u32 = 0xa28;
@@ -1425,48 +1484,79 @@ fn gallery_item_name(c: &mut Cpu, item: u64) -> u64 {
     rd(c, item, GALLERY_ITEM_NAME)
 }
 
-leaf_value_adapter!(
-    reward_gallery_posters_get_item_record_a,
-    gallery_item_record,
-    this = 0,
-    index = 1
-);
-leaf_value_adapter!(
-    reward_gallery_posters_get_item_price_a,
-    gallery_item_price,
-    item = 1
-);
-leaf_value_adapter!(
-    reward_gallery_posters_get_item_field0e_a,
-    gallery_item_kind,
-    item = 1
-);
-leaf_value_adapter!(
-    reward_gallery_posters_get_item_name_a,
-    gallery_item_name,
-    item = 1
-);
-leaf_value_adapter!(
-    reward_gallery_cheat_chars_get_item_record_a,
-    gallery_item_record,
-    this = 0,
-    index = 1
-);
-leaf_value_adapter!(
-    reward_gallery_cheat_chars_get_item_price_a,
-    gallery_item_price,
-    item = 1
-);
-leaf_value_adapter!(
-    reward_gallery_cheat_chars_get_item_field0e_a,
-    gallery_item_kind,
-    item = 1
-);
-leaf_value_adapter!(
-    reward_gallery_cheat_chars_get_item_name_a,
-    gallery_item_name,
-    item = 1
-);
+pub fn reward_gallery_posters_get_item_record_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_posters_get_item_record_a_entry)
+}
+
+fn reward_gallery_posters_get_item_record_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(gallery_item_record(c, this, index)))
+}
+
+pub fn reward_gallery_posters_get_item_price_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_posters_get_item_price_a_entry)
+}
+
+fn reward_gallery_posters_get_item_price_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    Ok(Out::raw(gallery_item_price(c, item)))
+}
+
+pub fn reward_gallery_posters_get_item_field0e_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_posters_get_item_field0e_a_entry)
+}
+
+fn reward_gallery_posters_get_item_field0e_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    Ok(Out::raw(gallery_item_kind(c, item)))
+}
+
+pub fn reward_gallery_posters_get_item_name_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_posters_get_item_name_a_entry)
+}
+
+fn reward_gallery_posters_get_item_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    Ok(Out::raw(gallery_item_name(c, item)))
+}
+
+pub fn reward_gallery_cheat_chars_get_item_record_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_cheat_chars_get_item_record_a_entry)
+}
+
+fn reward_gallery_cheat_chars_get_item_record_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(gallery_item_record(c, this, index)))
+}
+
+pub fn reward_gallery_cheat_chars_get_item_price_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_cheat_chars_get_item_price_a_entry)
+}
+
+fn reward_gallery_cheat_chars_get_item_price_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    Ok(Out::raw(gallery_item_price(c, item)))
+}
+
+pub fn reward_gallery_cheat_chars_get_item_field0e_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_cheat_chars_get_item_field0e_a_entry)
+}
+
+fn reward_gallery_cheat_chars_get_item_field0e_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    Ok(Out::raw(gallery_item_kind(c, item)))
+}
+
+pub fn reward_gallery_cheat_chars_get_item_name_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_cheat_chars_get_item_name_a_entry)
+}
+
+fn reward_gallery_cheat_chars_get_item_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    Ok(Out::raw(gallery_item_name(c, item)))
+}
 
 /// `cFEStateNetConfig_ctor_2(this)` (0x1e0b28): the net-state base constructor, the vtable and
 /// every member word cleared (in the old order: `0x6d0` first, the vtable, then the rest).
@@ -1482,7 +1572,14 @@ pub fn net_config_ctor_2(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     }
     Ok(this)
 }
-value_adapter!(net_config_ctor_2_a, net_config_ctor_2, this = 0);
+pub fn net_config_ctor_2_a(c: &mut Cpu) {
+    adapt(c, net_config_ctor_2_a_entry)
+}
+
+fn net_config_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(net_config_ctor_2(c, this)?))
+}
 
 /// `cFEStateAuthDNASError_ctor_2(this)` (0x1e0c30).
 pub fn auth_dnas_error_ctor_2(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
@@ -1493,13 +1590,29 @@ pub fn auth_dnas_error_ctor_2(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     wr(c, this, 0x6d8, 0);
     Ok(this)
 }
-value_adapter!(auth_dnas_error_ctor_2_a, auth_dnas_error_ctor_2, this = 0);
+pub fn auth_dnas_error_ctor_2_a(c: &mut Cpu) {
+    adapt(c, auth_dnas_error_ctor_2_a_entry)
+}
+
+fn auth_dnas_error_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(auth_dnas_error_ctor_2(c, this)?))
+}
 
 /// `cFEStateNetNews_dtor(this, flags)` (0x1e0ec8).
 pub fn net_news_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     vtable_then_base_dtor(c, this, flags, NET_NEWS_VTABLE, NET_STATE_DTOR)
 }
-flow_adapter!(net_news_dtor_a, net_news_dtor, this = 0, flags = 1);
+pub fn net_news_dtor_a(c: &mut Cpu) {
+    adapt(c, net_news_dtor_a_entry)
+}
+
+fn net_news_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    net_news_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
 
 /// `cFEStateRelogin_ctor_2(this)` (0x1e0ef8): the login-state constructor with `a1 = 0`.
 pub fn relogin_ctor_2(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
@@ -1507,13 +1620,29 @@ pub fn relogin_ctor_2(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     wr(c, this, state::VTABLE, RELOGIN_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(relogin_ctor_2_a, relogin_ctor_2, this = 0);
+pub fn relogin_ctor_2_a(c: &mut Cpu) {
+    adapt(c, relogin_ctor_2_a_entry)
+}
+
+fn relogin_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(relogin_ctor_2(c, this)?))
+}
 
 /// `cFEStateRelogin_dtor(this, flags)` (0x1e0f30).
 pub fn relogin_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     vtable_then_base_dtor(c, this, flags, RELOGIN_VTABLE, LOGIN_STATE_DTOR)
 }
-flow_adapter!(relogin_dtor_a, relogin_dtor, this = 0, flags = 1);
+pub fn relogin_dtor_a(c: &mut Cpu) {
+    adapt(c, relogin_dtor_a_entry)
+}
+
+fn relogin_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    relogin_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreen*: the freestyle-standings, finish and multiplayer-standings overlays.
@@ -1575,13 +1704,18 @@ pub fn freestyle_standings_ctor(
     c.sh(at(this, overlay::CHAT_BUFFER), space);
     Ok(this)
 }
-value_adapter!(
-    freestyle_standings_ctor_a,
-    freestyle_standings_ctor,
-    this = 0,
-    engine = 1,
-    overlay_id = 2
-);
+pub fn freestyle_standings_ctor_a(c: &mut Cpu) {
+    adapt(c, freestyle_standings_ctor_a_entry)
+}
+
+fn freestyle_standings_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let overlay_id = a.d(2);
+    Ok(Out::raw(freestyle_standings_ctor(
+        c, this, engine, overlay_id,
+    )?))
+}
 
 /// `OVScreenFinishOv2_ctor(this, engine, overlay_id)` (0x21cf60): the finish overlay arms
 /// `mCanContinue`, installs its vtable and hashes its screen name into `mHashName`. The hash call
@@ -1601,13 +1735,16 @@ pub fn finish_ov2_ctor(
     wr(c, this, overlay::HASH_NAME, name_hash);
     Ok(this)
 }
-value_adapter!(
-    finish_ov2_ctor_a,
-    finish_ov2_ctor,
-    this = 0,
-    engine = 1,
-    overlay_id = 2
-);
+pub fn finish_ov2_ctor_a(c: &mut Cpu) {
+    adapt(c, finish_ov2_ctor_a_entry)
+}
+
+fn finish_ov2_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let overlay_id = a.d(2);
+    Ok(Out::raw(finish_ov2_ctor(c, this, engine, overlay_id)?))
+}
 
 /// `OVScreenMultiplayerStandings_ctor(this, engine, overlay_id)` (0x21d008).
 pub fn multiplayer_standings_ctor(
@@ -1627,13 +1764,18 @@ pub fn multiplayer_standings_ctor(
     c.sh(at(this, overlay::CHAT_BUFFER), space);
     Ok(this)
 }
-value_adapter!(
-    multiplayer_standings_ctor_a,
-    multiplayer_standings_ctor,
-    this = 0,
-    engine = 1,
-    overlay_id = 2
-);
+pub fn multiplayer_standings_ctor_a(c: &mut Cpu) {
+    adapt(c, multiplayer_standings_ctor_a_entry)
+}
+
+fn multiplayer_standings_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let overlay_id = a.d(2);
+    Ok(Out::raw(multiplayer_standings_ctor(
+        c, this, engine, overlay_id,
+    )?))
+}
 
 /// The three overlay destructors: reset to the base `cOVState` vtable, then `UIState_dtor`.
 fn overlay_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
@@ -1644,29 +1786,46 @@ fn overlay_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
 pub fn freestyle_standings_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     overlay_dtor(c, this, flags)
 }
-flow_adapter!(
-    freestyle_standings_dtor_a,
-    freestyle_standings_dtor,
-    this = 0,
-    flags = 1
-);
+pub fn freestyle_standings_dtor_a(c: &mut Cpu) {
+    adapt(c, freestyle_standings_dtor_a_entry)
+}
+
+fn freestyle_standings_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    freestyle_standings_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
 
 /// `OVScreenFinishOv2_dtor(this, flags)` (0x21cf38).
 pub fn finish_ov2_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     overlay_dtor(c, this, flags)
 }
-flow_adapter!(finish_ov2_dtor_a, finish_ov2_dtor, this = 0, flags = 1);
+pub fn finish_ov2_dtor_a(c: &mut Cpu) {
+    adapt(c, finish_ov2_dtor_a_entry)
+}
+
+fn finish_ov2_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    finish_ov2_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
 
 /// `OVScreenMultiplayerStandings_dtor(this, flags)` (0x21cfe0).
 pub fn multiplayer_standings_dtor(c: &mut Cpu, this: u64, flags: u64) -> Flow {
     overlay_dtor(c, this, flags)
 }
-flow_adapter!(
-    multiplayer_standings_dtor_a,
-    multiplayer_standings_dtor,
-    this = 0,
-    flags = 1
-);
+pub fn multiplayer_standings_dtor_a(c: &mut Cpu) {
+    adapt(c, multiplayer_standings_dtor_a_entry)
+}
+
+fn multiplayer_standings_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    multiplayer_standings_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
 
 /// Add the overlay's screen (`mpScreen`) and play its first frame: `UIEngine_CreateScreen(
 /// engine, this, hash(name), 0)`, stored at `this + 0x40`, then `UIScreen_StartThread(screen, 0,
@@ -1699,11 +1858,15 @@ pub fn multiplayer_standings_init(c: &mut Cpu, this: u64) -> Flow {
     call(c, AUDIO_PLAY_FE_SOUND, &[audio, MENU_SOUND])?;
     Ok(())
 }
-flow_adapter!(
-    multiplayer_standings_init_a,
-    multiplayer_standings_init,
-    this = 0
-);
+pub fn multiplayer_standings_init_a(c: &mut Cpu) {
+    adapt(c, multiplayer_standings_init_a_entry)
+}
+
+fn multiplayer_standings_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    multiplayer_standings_init(c, this)?;
+    Ok(Out::VOID)
+}
 
 // `OVScreenMultiplayerStandings_EmptyHook` (0x1e8fc0): returns at once, `v0` untouched.
 stub_adapter!(multiplayer_standings_empty_hook_a);
@@ -1728,23 +1891,33 @@ fn overlay_widget_action(c: &mut Cpu, widget: u64, action: u64) -> u64 {
 pub fn freestyle_standings_on_widget_action(c: &mut Cpu, widget: u64, action: u64) -> u64 {
     overlay_widget_action(c, widget, action)
 }
-leaf_value_adapter!(
-    freestyle_standings_on_widget_action_a,
-    freestyle_standings_on_widget_action,
-    widget = 1,
-    action = 2
-);
+pub fn freestyle_standings_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, freestyle_standings_on_widget_action_a_entry)
+}
+
+fn freestyle_standings_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(Out::raw(freestyle_standings_on_widget_action(
+        c, widget, action,
+    )))
+}
 
 /// `OVScreenMultiplayerStandings_OnWidgetAction(this, widget, action)` (0x1e8fc8).
 pub fn multiplayer_standings_on_widget_action(c: &mut Cpu, widget: u64, action: u64) -> u64 {
     overlay_widget_action(c, widget, action)
 }
-leaf_value_adapter!(
-    multiplayer_standings_on_widget_action_a,
-    multiplayer_standings_on_widget_action,
-    widget = 1,
-    action = 2
-);
+pub fn multiplayer_standings_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, multiplayer_standings_on_widget_action_a_entry)
+}
+
+fn multiplayer_standings_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(Out::raw(multiplayer_standings_on_widget_action(
+        c, widget, action,
+    )))
+}
 
 /// `OVScreenFreestyleStandings_OnWidgetNotify(this, widget, key)` (0x1e6630): 0x101 for key 6
 /// (compared whole), else 0.
@@ -1764,11 +1937,15 @@ pub fn freestyle_standings_update(c: &mut Cpu, this: u64) -> Flow {
     call_keep(c, OVERLAY_UPDATE, &[this])?;
     Ok(())
 }
-flow_adapter!(
-    freestyle_standings_update_a,
-    freestyle_standings_update,
-    this = 0
-);
+pub fn freestyle_standings_update_a(c: &mut Cpu) {
+    adapt(c, freestyle_standings_update_a_entry)
+}
+
+fn freestyle_standings_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    freestyle_standings_update(c, this)?;
+    Ok(Out::VOID)
+}
 
 /// `OVScreenFreestyleStandings_HandleInput(this, event)` (0x1e65b8): when the `overlayMenu`
 /// widget exists and is the controller-pick kind (byte `+0x95 == 2`), tell the replay which
@@ -1791,12 +1968,15 @@ pub fn freestyle_standings_handle_input(
     }
     Ok(0)
 }
-value_adapter!(
-    freestyle_standings_handle_input_a,
-    freestyle_standings_handle_input,
-    this = 0,
-    event = 1
-);
+pub fn freestyle_standings_handle_input_a(c: &mut Cpu) {
+    adapt(c, freestyle_standings_handle_input_a_entry)
+}
+
+fn freestyle_standings_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    Ok(Out::raw(freestyle_standings_handle_input(c, this, event)?))
+}
 
 /// `OVScreenFreestyleStandings_OnActivate(this)` (0x1e64c8): play the rider and run animations
 /// of the current heat, then the menu sound. The two animation names (`rider_%d`, `run_%d.%d`)
@@ -1835,11 +2015,15 @@ pub fn freestyle_standings_on_activate(c: &mut Cpu, this: u64) -> Flow {
     call(c, AUDIO_PLAY_FE_SOUND, &[audio, MENU_SOUND])?;
     Ok(())
 }
-flow_adapter!(
-    freestyle_standings_on_activate_a,
-    freestyle_standings_on_activate,
-    this = 0
-);
+pub fn freestyle_standings_on_activate_a(c: &mut Cpu) {
+    adapt(c, freestyle_standings_on_activate_a_entry)
+}
+
+fn freestyle_standings_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    freestyle_standings_on_activate(c, this)?;
+    Ok(Out::VOID)
+}
 
 /// `OVScreenFinishOv2_Update(this)` (0x1e87b8): advance the shown time by one step; once the
 /// overlay may continue (`mCanContinue`) and the time passed the limit (3 s, or 1 s for a rider
@@ -1882,7 +2066,14 @@ pub fn finish_ov2_update(c: &mut Cpu, this: u64) -> Result<Option<u64>, Unwound>
     let module = rd(c, application, app::MODULE);
     Ok(Some(call_keep(c, MODULE_ADVANCE_STATE, &[module])?))
 }
-option_adapter!(finish_ov2_update_a, finish_ov2_update, this = 0);
+pub fn finish_ov2_update_a(c: &mut Cpu) {
+    adapt(c, finish_ov2_update_a_entry)
+}
+
+fn finish_ov2_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(finish_ov2_update(c, this)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `OVScreenFinishOv2_OnWidgetAction(this, widget, action)` (0x1e8880): a press (action 5) on a
 /// widget, once the overlay may continue, closes the overlay chain and advances the game module.
@@ -1913,13 +2104,16 @@ pub fn finish_ov2_on_widget_action(
     call_keep(c, UI_CLOSE_ALL, &[ptr(overlays, 0x18), widget, action])?;
     Ok(Some(call_keep(c, MODULE_ADVANCE_STATE, &[module])?))
 }
-option_adapter!(
-    finish_ov2_on_widget_action_a,
-    finish_ov2_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn finish_ov2_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, finish_ov2_on_widget_action_a_entry)
+}
+
+fn finish_ov2_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(finish_ov2_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `OVScreenFinishOv2_OnEvent(this, event)` (0x1e88f0): event 0 clears `mCanContinue`, event 1
 /// sets it (to the event value); anything else changes nothing. The answer is always 0.
@@ -1931,12 +2125,15 @@ pub fn finish_ov2_on_event(c: &mut Cpu, this: u64, event: u64) -> u64 {
     }
     0
 }
-leaf_value_adapter!(
-    finish_ov2_on_event_a,
-    finish_ov2_on_event,
-    this = 0,
-    event = 1
-);
+pub fn finish_ov2_on_event_a(c: &mut Cpu) {
+    adapt(c, finish_ov2_on_event_a_entry)
+}
+
+fn finish_ov2_on_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    Ok(Out::raw(finish_ov2_on_event(c, this, event)))
+}
 
 /// The finish overlay's object and string constants (`fe/ovstateeventresults.h`).
 const OVERLAY_INIT: u32 = 0x0020_a380;
@@ -2131,7 +2328,15 @@ pub fn finish_ov2_init(c: &mut Cpu, this: u64) -> Flow {
     call(c, AUDIO_PLAY_FE_SOUND, &[audio, MENU_SOUND])?;
     Ok(())
 }
-flow_adapter!(finish_ov2_init_a, finish_ov2_init, this = 0);
+pub fn finish_ov2_init_a(c: &mut Cpu) {
+    adapt(c, finish_ov2_init_a_entry)
+}
+
+fn finish_ov2_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    finish_ov2_init(c, this)?;
+    Ok(Out::VOID)
+}
 
 // `OVScreenFreestyleStandings_Init` (0x1e5b80): the heat standings table.
 
@@ -2452,11 +2657,14 @@ pub fn freestyle_standings_init(c: &mut Cpu, this: u64) -> Result<u64, Unwound> 
     }
     Ok(0)
 }
-value_adapter!(
-    freestyle_standings_init_a,
-    freestyle_standings_init,
-    this = 0
-);
+pub fn freestyle_standings_init_a(c: &mut Cpu) {
+    adapt(c, freestyle_standings_init_a_entry)
+}
+
+fn freestyle_standings_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(freestyle_standings_init(c, this)?))
+}
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).

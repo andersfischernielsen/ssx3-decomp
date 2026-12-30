@@ -25,7 +25,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -685,23 +685,23 @@ fn a_tex_man_load_texture(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_get_texture_by_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_get_texture_by_name(c, arg(c, 0), arg(c, 1));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_get_texture_by_name)
+}
+
+fn e_ps2_graphics_man_get_texture_by_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_get_texture_by_name(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_tex_man_init_temp_heap(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_init_temp_heap(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_tex_man_init_temp_heap)
+}
+
+fn e_tex_man_init_temp_heap(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tex_man_init_temp_heap(c, a.w(0), a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

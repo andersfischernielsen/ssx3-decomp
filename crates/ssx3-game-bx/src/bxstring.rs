@@ -36,13 +36,12 @@
 //! boundary tests compare, so they are not thin wrappers of the cores.
 //!
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1176,167 +1175,239 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_bx_string_ctor_copy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_ctor_copy(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_ctor_copy)
+}
+
+fn e_bx_string_ctor_copy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_ctor_copy(c, a.d(0), a.d(1))?))
 }
 
 fn a_bx_string_alloc_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_alloc_buffer(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_alloc_buffer)
+}
+
+fn e_bx_string_alloc_buffer(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_alloc_buffer(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_release(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_release(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_release)
+}
+
+fn e_bx_string_release(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_release(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_copy_before_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_copy_before_write(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_copy_before_write)
+}
+
+fn e_bx_string_copy_before_write(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_copy_before_write(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_alloc_before_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_alloc_before_write(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_alloc_before_write)
+}
+
+fn e_bx_string_alloc_before_write(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_alloc_before_write(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_alloc_copy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_alloc_copy(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_alloc_copy)
+}
+
+fn e_bx_string_alloc_copy(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_alloc_copy(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_dtor)
+}
+
+fn e_bx_string_dtor(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_ctor_cstr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_ctor_cstr(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_ctor_cstr)
+}
+
+fn e_bx_string_ctor_cstr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_ctor_cstr(c, a.d(0), a.d(1))?))
 }
 
 fn a_bx_string_ctor_cstr_n(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_ctor_cstr_n(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_ctor_cstr_n)
+}
+
+fn e_bx_string_ctor_cstr_n(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_ctor_cstr_n(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_bx_string_assign_copy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_assign_copy(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_assign_copy)
+}
+
+fn e_bx_string_assign_copy(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_assign_copy(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_assign(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_assign(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_assign)
+}
+
+fn e_bx_string_assign(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_assign(c, a.d(0), a.d(1))?))
 }
 
 fn a_bx_string_concat_copy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_concat_copy(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_concat_copy)
+}
+
+fn e_bx_string_concat_copy(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_concat_copy(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_append_cstr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_append_cstr(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_append_cstr)
+}
+
+fn e_bx_string_append_cstr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_append_cstr(c, a.d(0), a.d(1))?))
 }
 
 fn a_bx_string_append_str(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_append_str(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_append_str)
+}
+
+fn e_bx_string_append_str(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_append_str(c, a.d(0), a.d(1))?))
 }
 
 fn a_bx_string_release_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_release_buffer(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_release_buffer)
+}
+
+fn e_bx_string_release_buffer(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_release_buffer(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_make_upper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_make_upper(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_make_upper)
+}
+
+fn e_bx_string_make_upper(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_make_upper(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_set_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_set_at(c, arg64(c, 0), arg(c, 1), arg(c, 2) as u8);
-    done_void(c, ra, r);
+    adapt(c, e_bx_string_set_at)
+}
+
+fn e_bx_string_set_at(c: &mut Cpu, a: &Args) -> Done {
+    bx_string_set_at(c, a.d(0), a.w(1), a.w(2) as u8)?;
+    Ok(Out::VOID)
 }
 
 fn a_bx_string_op_plus_str_cstr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_op_plus_str_cstr(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_op_plus_str_cstr)
+}
+
+fn e_bx_string_op_plus_str_cstr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_op_plus_str_cstr(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_bx_string_op_plus_cstr_str(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_op_plus_cstr_str(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_op_plus_cstr_str)
+}
+
+fn e_bx_string_op_plus_cstr_str(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_op_plus_cstr_str(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_bx_string_op_plus_str_str(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_op_plus_str_str(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_op_plus_str_str)
+}
+
+fn e_bx_string_op_plus_str_str(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_op_plus_str_str(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_bx_string_op_plus_str_char(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_op_plus_str_char(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_op_plus_str_char)
+}
+
+fn e_bx_string_op_plus_str_char(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_op_plus_str_char(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_bx_string_op_plus_char_str(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_op_plus_char_str(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_op_plus_char_str)
+}
+
+fn e_bx_string_op_plus_char_str(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_op_plus_char_str(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_bx_string_left(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_left(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_left)
+}
+
+fn e_bx_string_left(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_left(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_bx_string_right(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_right(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_right)
+}
+
+fn e_bx_string_right(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_right(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_bx_string_get_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bx_string_get_buffer(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_bx_string_get_buffer)
+}
+
+fn e_bx_string_get_buffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bx_string_get_buffer(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

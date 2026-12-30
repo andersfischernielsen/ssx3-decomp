@@ -10,10 +10,12 @@ use crate::feasyncfile_3::{FeAsyncEntry, FeAsyncManager};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{RA, V0};
+use ssx3_ee_rt::cpu::reg::RA;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -257,13 +259,12 @@ fn on_activate_a(c: &mut Cpu) {
 }
 
 fn manager_ctor_a(c: &mut Cpu) {
-    let manager = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if let Ok(result) = fe_async_manager_ctor(c, manager) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, manager_ctor_a_entry)
+}
+
+fn manager_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let manager = a.d(0);
+    Ok(Out::raw(fe_async_manager_ctor(c, manager)?))
 }
 
 fn manager_dtor_a(c: &mut Cpu) {
@@ -272,9 +273,13 @@ fn manager_dtor_a(c: &mut Cpu) {
 }
 
 fn manager_init_a(c: &mut Cpu) {
-    let manager = abi::arg(c, 0);
+    adapt(c, manager_init_a_entry)
+}
+
+fn manager_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let manager = a.w(0);
     feasync_manager_init(c, manager);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn on_widget_action_a(c: &mut Cpu) {
@@ -295,12 +300,13 @@ fn empty_hook_a(c: &mut Cpu) {
 }
 
 fn get_max_rider_state_flags_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(result) = c_fe_state_mp_circuit_get_max_rider_state_flags(c) {
-        abi::set_ret(c, result as u32);
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, get_max_rider_state_flags_a_entry)
+}
+
+fn get_max_rider_state_flags_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(
+        c_fe_state_mp_circuit_get_max_rider_state_flags(c)? as u32,
+    ))
 }
 
 fn manager_cancel_all_a(c: &mut Cpu) {

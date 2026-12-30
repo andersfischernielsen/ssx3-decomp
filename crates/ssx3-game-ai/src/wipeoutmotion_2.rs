@@ -23,12 +23,12 @@
 //! Not reproduced on purpose: cycle charges, event delivery, stack frames and saved registers, VU0 register and accumulator leftovers, FCC leftovers, the stale argument
 //! registers of the old bodies that the callees ignore, and the scratch values left in registers.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -263,9 +263,12 @@ pub fn enter(c: &mut Cpu, state: u32, launched: u32) -> R<()> {
 }
 
 fn a_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = enter(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_enter)
+}
+
+fn e_enter(c: &mut Cpu, a: &Args) -> Done {
+    enter(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- SetVelocity. --------------------------------------------------------------------------------
@@ -309,9 +312,12 @@ pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
 }
 
 fn a_set_velocity(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_velocity(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_set_velocity)
+}
+
+fn e_set_velocity(c: &mut Cpu, a: &Args) -> Done {
+    set_velocity(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 // --- UpdateAir. ----------------------------------------------------------------------------------
@@ -384,9 +390,12 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
 }
 
 fn a_update_air(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update_air(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_update_air)
+}
+
+fn e_update_air(c: &mut Cpu, a: &Args) -> Done {
+    update_air(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- SaveState. ----------------------------------------------------------------------------------
@@ -404,9 +413,12 @@ pub fn save_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
 }
 
 fn a_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = save_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_save_state)
+}
+
+fn e_save_state(c: &mut Cpu, a: &Args) -> Done {
+    save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- PostUpdateRootPose. -------------------------------------------------------------------------
@@ -597,9 +609,12 @@ fn bounce_board(c: &mut Cpu, state: u32, hit: u32, v: FpuF32) -> R<()> {
 }
 
 fn a_post_update_root_pose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = post_update_root_pose(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_post_update_root_pose)
+}
+
+fn e_post_update_root_pose(c: &mut Cpu, a: &Args) -> Done {
+    post_update_root_pose(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

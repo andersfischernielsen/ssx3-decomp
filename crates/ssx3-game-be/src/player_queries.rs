@@ -5,6 +5,7 @@ use crate::guest_calls::{R, answer, call};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// BENewRaceInt_GetTrackPeak called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
@@ -264,8 +265,11 @@ fn be_aggression_int_get_rival_level(c: &mut Cpu, rider: u64, other: u64) -> R<u
 }
 
 fn track_peak(c: &mut Cpu) {
-    c.g[V0][0] = be_new_race_int_get_track_peak(c);
-    ret(c);
+    adapt(c, track_peak_entry)
+}
+
+fn track_peak_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_new_race_int_get_track_peak(c)))
 }
 
 fn human_rider(c: &mut Cpu) {

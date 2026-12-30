@@ -21,13 +21,12 @@
 //! delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an
 //! event due). Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{read_focus_man, with_focus_man};
 
 type R<T> = Result<T, Unwound>;
@@ -500,50 +499,66 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_focus_man_add_object(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    focus_man_add_object(c, arg(c, 0), arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_focus_man_add_object)
+}
+
+fn e_focus_man_add_object(c: &mut Cpu, a: &Args) -> Done {
+    focus_man_add_object(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_focus_man_add_focus_box(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    focus_man_add_focus_box(c, arg(c, 0), arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_focus_man_add_focus_box)
+}
+
+fn e_focus_man_add_focus_box(c: &mut Cpu, a: &Args) -> Done {
+    focus_man_add_focus_box(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_focus_man_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = focus_man_save_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_focus_man_save_state)
+}
+
+fn e_focus_man_save_state(c: &mut Cpu, a: &Args) -> Done {
+    focus_man_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_focus_man_remove_section_objects(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    focus_man_remove_section_objects(c, arg(c, 0), arg64(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_focus_man_remove_section_objects)
+}
+
+fn e_focus_man_remove_section_objects(c: &mut Cpu, a: &Args) -> Done {
+    focus_man_remove_section_objects(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_focus_man_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    focus_man_reset(c, arg(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_focus_man_reset)
+}
+
+fn e_focus_man_reset(c: &mut Cpu, a: &Args) -> Done {
+    focus_man_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_focus_man_remove_focus_box(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    focus_man_remove_focus_box(c, arg(c, 0), arg64(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_focus_man_remove_focus_box)
+}
+
+fn e_focus_man_remove_focus_box(c: &mut Cpu, a: &Args) -> Done {
+    focus_man_remove_focus_box(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_focus_man_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = focus_man_load_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_focus_man_load_state)
+}
+
+fn e_focus_man_load_state(c: &mut Cpu, a: &Args) -> Done {
+    focus_man_load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -38,17 +38,18 @@
 //! so at another game rate it is scaled by `60 / rate` (what the register-level port in
 //! `railmodifier.rs` does; at 60 the value is stored as it is).
 
-use crate::abi::{arg64, farg, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::object_actions::spline_modifier_set_speed;
 use crate::ps2f::FpuF32;
 use crate::transform_modifiers::{SplineModifier, with_spline_modifier};
 use crate::uv_scroll::UvScrollModifier;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -250,29 +251,31 @@ pub fn default_signal() {}
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_spline_signal(c: &mut Cpu) {
+    adapt(c, e_spline_signal)
 }
 
-fn a_spline_signal(c: &mut Cpu) {
-    spline_modifier_signal(c, arg64(c, 0) as u32, arg64(c, 1), farg(c, 0));
-    ret(c);
+fn e_spline_signal(c: &mut Cpu, a: &Args) -> Done {
+    spline_modifier_signal(c, a.d(0) as u32, a.d(1), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_tex_flip_signal(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_flip_modifier_signal(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_tex_flip_signal)
+}
+
+fn e_tex_flip_signal(c: &mut Cpu, a: &Args) -> Done {
+    tex_flip_modifier_signal(c, a.d(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_uv_scroll_set_param(c: &mut Cpu) {
-    uv_scroll_modifier_set_param(c, arg64(c, 0) as u32, arg64(c, 1), farg(c, 0));
-    ret(c);
+    adapt(c, e_uv_scroll_set_param)
+}
+
+fn e_uv_scroll_set_param(c: &mut Cpu, a: &Args) -> Done {
+    uv_scroll_modifier_set_param(c, a.d(0) as u32, a.d(1), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_default_signal(c: &mut Cpu) {

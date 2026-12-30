@@ -42,12 +42,13 @@
 
 /// `cRider::cRider(cRider*, int)` (`Rider_ctor`).
 const RIDER_CTOR: u32 = 0x0011_b698;
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::lighting::adopt_player_lights;
 use ssx3_game_base::race::Rider;
 use ssx3_game_base::race::rider::adopt_rider_irradiance;
@@ -397,13 +398,11 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
 }
 
 fn a_rider_base_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let res = rider_base_ctor(c, arg(c, 0), arg64(c, 1));
-    if let Ok(this) = res {
-        set_ret(c, this);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_base_ctor)
+}
+
+fn e_rider_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_base_ctor(c, a.w(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

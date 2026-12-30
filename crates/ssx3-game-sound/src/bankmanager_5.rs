@@ -26,7 +26,7 @@
 //! other functions, event delivery inside loops, the scratch registers and void `v0` leftovers,
 //! and stale caller-saved argument registers a callee ignores.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -37,7 +37,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
 };
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -833,79 +833,118 @@ pub fn ssxaudio_song_end_callback(c: &mut Cpu, this: u32, event: u32) -> R<u32> 
 // --- Adapters. --------------------------------------------------------------------------------
 
 fn a_ssx_audio_system_set_countdown_value(c: &mut Cpu) {
-    ssx_audio_system_set_countdown_value(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ssx_audio_system_set_countdown_value)
+}
+
+fn e_ssx_audio_system_set_countdown_value(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_countdown_value(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_reset_music_state(c: &mut Cpu) {
-    ssx_audio_system_reset_music_state(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_ssx_audio_system_reset_music_state)
+}
+
+fn e_ssx_audio_system_reset_music_state(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_reset_music_state(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_man_link_banks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_bank_man_link_banks(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_snd_bank_man_link_banks)
+}
+
+fn e_snd_bank_man_link_banks(c: &mut Cpu, a: &Args) -> Done {
+    snd_bank_man_link_banks(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_man_unlink_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_bank_man_unlink_bank(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_snd_bank_man_unlink_bank)
+}
+
+fn e_snd_bank_man_unlink_bank(c: &mut Cpu, a: &Args) -> Done {
+    snd_bank_man_unlink_bank(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_bank_man_dtor(c, arg(c, 0), arg64(c, 1));
-    done(c, ra, r);
+    adapt(c, e_snd_bank_man_dtor)
+}
+
+fn e_snd_bank_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    snd_bank_man_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_song_segment_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_song_segment_callback(c, arg(c, 0), arg(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_song_segment_callback)
+}
+
+fn e_ssx_audio_system_play_song_segment_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_play_song_segment_callback(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_ssx_audio_system_play_character_tune(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_character_tune(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_character_tune)
+}
+
+fn e_ssx_audio_system_play_character_tune(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_character_tune(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssxaudio_start_music_trigger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudio_start_music_trigger(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done(c, ra, r);
+    adapt(c, e_ssxaudio_start_music_trigger)
+}
+
+fn e_ssxaudio_start_music_trigger(c: &mut Cpu, a: &Args) -> Done {
+    ssxaudio_start_music_trigger(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssxaudio_clear_music_trigger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudio_clear_music_trigger(c, arg(c, 0), arg64(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_ssxaudio_clear_music_trigger)
+}
+
+fn e_ssxaudio_clear_music_trigger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssxaudio_clear_music_trigger(c, a.w(0), a.d(1))?))
 }
 
 fn a_ssxaudio_get_music_trigger(c: &mut Cpu) {
-    let v = ssxaudio_get_music_trigger(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssxaudio_get_music_trigger)
+}
+
+fn e_ssxaudio_get_music_trigger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssxaudio_get_music_trigger(c, a.w(0))))
 }
 
 fn a_ssxaudio_start_next_song(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudio_start_next_song(c, arg(c, 0), arg64(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_ssxaudio_start_next_song)
+}
+
+fn e_ssxaudio_start_next_song(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssxaudio_start_next_song(c, a.w(0), a.d(1))?))
 }
 
 fn a_ssxaudio_next_song_timer_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudio_next_song_timer_callback(c, arg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_ssxaudio_next_song_timer_callback)
+}
+
+fn e_ssxaudio_next_song_timer_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssxaudio_next_song_timer_callback(c, a.w(0))?))
 }
 
 fn a_ssxaudio_song_end_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudio_song_end_callback(c, arg(c, 0), arg(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_ssxaudio_song_end_callback)
+}
+
+fn e_ssxaudio_song_end_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssxaudio_song_end_callback(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -29,7 +29,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::BERace;
 
 const ALLOCATE: u32 = 0x0031_7d70;
@@ -291,12 +291,11 @@ pub fn new_race_get_interface(c: &mut Cpu) -> Result<u64, Unwound> {
 }
 
 pub fn new_race_get_interface_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    if let Ok(interface) = new_race_get_interface(c) {
-        c.g[V0][0] = interface;
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, new_race_get_interface_adapter_entry)
+}
+
+fn new_race_get_interface_adapter_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(new_race_get_interface(c)?))
 }
 
 // Qualification and installation belong to the orchestrator.

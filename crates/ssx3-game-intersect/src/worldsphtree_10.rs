@@ -31,14 +31,14 @@
 //! do not read them, the FPU leftovers and condition bit, the stale `v0`/`v1` and the floats the
 //! old bodies leave behind. No kernel service is used.
 
-use crate::abi::{arg, arg64, set_fret, set_ret};
+use crate::abi::set_fret;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_flags, read_anim_node, set_node_flags, with_anim_node};
 use ssx3_game_base::scratch::lend;
 
@@ -316,23 +316,25 @@ fn anim_teeter_v15(c: &mut Cpu, s: u32) -> R<u32> {
 // --- Adapters. -------------------------------------------------------------------------------
 
 fn a_nash_find_closest_contact(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = nash_find_closest_contact(c, arg64(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
-    if let Ok(v) = r {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_nash_find_closest_contact)
+}
+
+fn e_nash_find_closest_contact(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(nash_find_closest_contact(
+        c,
+        a.d(0),
+        a.d(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 fn a_anim_teeter_v15(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_teeter_v15(c, arg(c, 0));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_anim_teeter_v15)
+}
+
+fn e_anim_teeter_v15(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(anim_teeter_v15(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

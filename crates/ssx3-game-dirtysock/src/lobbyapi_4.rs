@@ -20,7 +20,7 @@
 //! registers left for callees that ignore them, and dead `v0` leftovers of void functions apart
 //! from `LobbyApi_DebugPacket`'s last `DebugPrintf` result. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg64, set_ret};
 use crate::buddyapi::guest_text;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
@@ -32,7 +32,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -711,14 +711,6 @@ pub fn lobby_api_ping(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -735,21 +727,42 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_lobby_api_add_list_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_add_list_entry(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_api_add_list_entry)
+}
+
+fn e_lobby_api_add_list_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_api_add_list_entry(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_lobby_api_remove_list_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_remove_list_entry(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_api_remove_list_entry)
+}
+
+fn e_lobby_api_remove_list_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_api_remove_list_entry(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_lobby_api_has_list_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_has_list_entry(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_lobby_api_has_list_entry)
+}
+
+fn e_lobby_api_has_list_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_api_has_list_entry(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+    )?))
 }
 
 fn a_lobby_api_send(c: &mut Cpu) {
@@ -773,41 +786,44 @@ fn a_lobby_api_ping(c: &mut Cpu) {
 }
 
 fn a_lobby_api_get_record(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_api_get_record(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_api_get_record)
+}
+
+fn e_lobby_api_get_record(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_api_get_record(c, a.w(0), a.d(1))))
 }
 
 fn a_lobby_api_cancel_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_api_cancel_request(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_api_cancel_request)
+}
+
+fn e_lobby_api_cancel_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_api_cancel_request(c, a.w(0), a.d(1))))
 }
 
 fn a_lobby_api_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_api_status(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_api_status)
+}
+
+fn e_lobby_api_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_api_status(c, a.w(0), a.d(1))))
 }
 
 fn a_lobby_api_get_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lobby_api_get_event(c, arg(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_lobby_api_get_event)
+}
+
+fn e_lobby_api_get_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_api_get_event(c, a.w(0))))
 }
 
 fn a_lobby_api_debug_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_api_debug_packet(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_api_debug_packet)
+}
+
+fn e_lobby_api_debug_packet(c: &mut Cpu, a: &Args) -> Done {
+    lobby_api_debug_packet(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

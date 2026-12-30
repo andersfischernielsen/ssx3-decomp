@@ -23,12 +23,13 @@
 //! Not reproduced on purpose: cycle charges, event delivery, stack frames, callee-saved spills, and the stale argument registers the
 //! old bodies leave for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_reg, set_ret};
+use crate::abi::{set_reg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -354,81 +355,137 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_camera_trigger_read_bound_obj(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_read_bound_obj(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_trigger_read_bound_obj)
+}
+
+fn e_camera_trigger_read_bound_obj(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_read_bound_obj(c, a.w(0), a.w(1))?))
 }
 
 fn a_camera_trigger_read_sphere_trigger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_read_sphere_trigger(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_trigger_read_sphere_trigger)
+}
+
+fn e_camera_trigger_read_sphere_trigger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_read_sphere_trigger(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_trigger_read_sphere_trigger_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_read_sphere_trigger_data(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_trigger_read_sphere_trigger_data)
+}
+
+fn e_camera_trigger_read_sphere_trigger_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_read_sphere_trigger_data(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_trigger_read_point_bound_obj(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_read_point_bound_obj(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_trigger_read_point_bound_obj)
+}
+
+fn e_camera_trigger_read_point_bound_obj(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_read_point_bound_obj(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_trigger_read_box_trigger_data_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_read_box_trigger_data_2(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_trigger_read_box_trigger_data_2)
+}
+
+fn e_camera_trigger_read_box_trigger_data_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_read_box_trigger_data_2(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_bound_obj_get_position(c: &mut Cpu) {
-    let v = camera_bound_obj_get_position(arg64(c, 0));
+    adapt(c, e_camera_bound_obj_get_position)
+}
+
+fn e_camera_bound_obj_get_position(c: &mut Cpu, a: &Args) -> Done {
+    let v = camera_bound_obj_get_position(a.d(0));
     set_reg(c, V0, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_camera_bound_obj_get_field14(c: &mut Cpu) {
-    let v = camera_bound_obj_get_field14(arg(c, 0));
+    adapt(c, e_camera_bound_obj_get_field14)
+}
+
+fn e_camera_bound_obj_get_field14(c: &mut Cpu, a: &Args) -> Done {
+    let v = camera_bound_obj_get_field14(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_camera_bound_obj_get_scale(c: &mut Cpu) {
-    let v = camera_bound_obj_get_scale(arg(c, 0));
+    adapt(c, e_camera_bound_obj_get_scale)
+}
+
+fn e_camera_bound_obj_get_scale(c: &mut Cpu, a: &Args) -> Done {
+    let v = camera_bound_obj_get_scale(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_camera_bound_obj_get_rot_x(c: &mut Cpu) {
-    let v = camera_bound_obj_get_rot_x(arg(c, 0));
+    adapt(c, e_camera_bound_obj_get_rot_x)
+}
+
+fn e_camera_bound_obj_get_rot_x(c: &mut Cpu, a: &Args) -> Done {
+    let v = camera_bound_obj_get_rot_x(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_camera_bound_obj_get_rot_y(c: &mut Cpu) {
-    let v = camera_bound_obj_get_rot_y(arg(c, 0));
+    adapt(c, e_camera_bound_obj_get_rot_y)
+}
+
+fn e_camera_bound_obj_get_rot_y(c: &mut Cpu, a: &Args) -> Done {
+    let v = camera_bound_obj_get_rot_y(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_default_3_chase_camera_algorithm_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = default_3_chase_camera_algorithm_dtor(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_default_3_chase_camera_algorithm_dtor)
+}
+
+fn e_default_3_chase_camera_algorithm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(default_3_chase_camera_algorithm_dtor(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_manual_script_camera_algo_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = manual_script_camera_algo_dtor(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_manual_script_camera_algo_dtor)
+}
+
+fn e_manual_script_camera_algo_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(manual_script_camera_algo_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_target_script_camera_algo_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = target_script_camera_algo_dtor(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_target_script_camera_algo_dtor)
+}
+
+fn e_target_script_camera_algo_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(target_script_camera_algo_dtor(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

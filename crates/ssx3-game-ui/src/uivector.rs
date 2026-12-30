@@ -28,14 +28,14 @@
 //! event back-edge delivery timing (native code charges no cycles), and stale argument lanes
 //! for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -744,129 +744,221 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ui_vector_update_anim(c: &mut Cpu) {
+    adapt(c, e_ui_vector_update_anim)
 }
 
-fn a_ui_vector_update_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_vector_update_anim(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+fn e_ui_vector_update_anim(c: &mut Cpu, a: &Args) -> Done {
+    ui_vector_update_anim(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_visitor_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_visitor_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_visitor_dtor)
+}
+
+fn e_ui_visitor_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_visitor_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_list_node_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_node_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_node_dtor)
+}
+
+fn e_ui_list_node_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_node_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_list_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_dtor)
 }
 
-macro_rules! flag_adapter {
-    ($adapter:ident, $core:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            let v = $core(c, arg(c, 0), arg64(c, 1) != 0);
-            set_ret(c, v);
-            ret(c);
-        }
-    };
+fn e_ui_list_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_dtor(c, a.d(0), a.d(1))?))
 }
 
-flag_adapter!(a_ui_object_v04, ui_object_v04);
-flag_adapter!(a_ui_object_v05, ui_object_v05);
-flag_adapter!(a_ui_object_set_focus, ui_object_set_focus);
-flag_adapter!(a_ui_list_box_v24, ui_list_box_v24);
-flag_adapter!(a_ui_text_v23, ui_text_v23);
-flag_adapter!(a_ui_text_v24, ui_text_v24);
-flag_adapter!(a_ui_text_v25, ui_text_v25);
-flag_adapter!(a_ui_text_v26, ui_text_v26);
-flag_adapter!(a_ui_text_v27, ui_text_v27);
-flag_adapter!(a_c_ui_text_scroll_v23, c_ui_text_scroll_v23);
-flag_adapter!(a_c_ui_text_scroll_v24, c_ui_text_scroll_v24);
+fn a_ui_object_v04(c: &mut Cpu) {
+    adapt(c, e_ui_object_v04)
+}
+
+fn e_ui_object_v04(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_object_v04(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_object_v05(c: &mut Cpu) {
+    adapt(c, e_ui_object_v05)
+}
+
+fn e_ui_object_v05(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_object_v05(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_object_set_focus(c: &mut Cpu) {
+    adapt(c, e_ui_object_set_focus)
+}
+
+fn e_ui_object_set_focus(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_object_set_focus(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_list_box_v24(c: &mut Cpu) {
+    adapt(c, e_ui_list_box_v24)
+}
+
+fn e_ui_list_box_v24(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_list_box_v24(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_text_v23(c: &mut Cpu) {
+    adapt(c, e_ui_text_v23)
+}
+
+fn e_ui_text_v23(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_v23(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_text_v24(c: &mut Cpu) {
+    adapt(c, e_ui_text_v24)
+}
+
+fn e_ui_text_v24(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_v24(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_text_v25(c: &mut Cpu) {
+    adapt(c, e_ui_text_v25)
+}
+
+fn e_ui_text_v25(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_v25(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_text_v26(c: &mut Cpu) {
+    adapt(c, e_ui_text_v26)
+}
+
+fn e_ui_text_v26(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_v26(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_ui_text_v27(c: &mut Cpu) {
+    adapt(c, e_ui_text_v27)
+}
+
+fn e_ui_text_v27(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_text_v27(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_c_ui_text_scroll_v23(c: &mut Cpu) {
+    adapt(c, e_c_ui_text_scroll_v23)
+}
+
+fn e_c_ui_text_scroll_v23(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ui_text_scroll_v23(c, a.w(0), a.d(1) != 0)))
+}
+
+fn a_c_ui_text_scroll_v24(c: &mut Cpu) {
+    adapt(c, e_c_ui_text_scroll_v24)
+}
+
+fn e_c_ui_text_scroll_v24(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ui_text_scroll_v24(c, a.w(0), a.d(1) != 0)))
+}
 
 fn a_ui_input_visitor_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_input_visitor_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_input_visitor_dtor)
+}
+
+fn e_ui_input_visitor_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_input_visitor_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_focus_visitor_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_focus_visitor_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_focus_visitor_dtor)
+}
+
+fn e_ui_focus_visitor_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_focus_visitor_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_focus_visitor_visit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_focus_visitor_visit(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_focus_visitor_visit)
+}
+
+fn e_ui_focus_visitor_visit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_focus_visitor_visit(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_ui_group_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_group_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_group_dtor)
+}
+
+fn e_c_ui_group_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_group_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_group_v03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_group_v03(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_group_v03)
+}
+
+fn e_ui_group_v03(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_group_v03(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_menu_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_menu_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_menu_dtor)
+}
+
+fn e_ui_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_menu_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_pair_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_pair_dtor)
+}
+
+fn e_ui_pair_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_pair_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_list_box_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_box_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_box_dtor)
+}
+
+fn e_ui_list_box_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_box_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_thread_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_thread_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_thread_dtor)
+}
+
+fn e_ui_thread_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_thread_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_text_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_text_dtor)
+}
+
+fn e_ui_text_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_text_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_ui_text_scroll_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_text_scroll_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_text_scroll_dtor)
+}
+
+fn e_c_ui_text_scroll_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_text_scroll_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_vector_set_anim_param(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_vector_set_anim_param(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_vector_set_anim_param)
+}
+
+fn e_ui_vector_set_anim_param(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_vector_set_anim_param(c, a.d(0), a.w(1))?))
 }
 
 fn a_ui_vector_render(c: &mut Cpu) {
@@ -876,9 +968,11 @@ fn a_ui_vector_render(c: &mut Cpu) {
 }
 
 fn a_ui_object_set_vec3_at_9c(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_object_set_vec3_at_9c(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_object_set_vec3_at_9c)
+}
+
+fn e_ui_object_set_vec3_at_9c(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_object_set_vec3_at_9c(c, a.w(0), a.w(1))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

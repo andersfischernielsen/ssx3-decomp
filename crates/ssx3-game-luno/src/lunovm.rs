@@ -26,7 +26,7 @@
 //! register garbage (the values the old bodies left in argument registers a callee does not
 //! use, the stale words of their temporaries).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use crate::waits::{At, pass};
@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Bus, Cpu, GuestObject, Time};
+use ssx3_game_base::icall::{self, Args, Done, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1809,169 +1810,250 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_pass_through(c: &mut Cpu) {
-    let v = pass_through(arg(c, 0));
+    adapt(c, e_pass_through)
+}
+
+fn e_pass_through(c: &mut Cpu, a: &Args) -> Done {
+    let v = pass_through(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(icall::Out::VOID)
 }
 
 fn a_register_set_raw(c: &mut Cpu) {
-    register_set_raw(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_register_set_raw)
+}
+
+fn e_register_set_raw(c: &mut Cpu, a: &Args) -> Done {
+    register_set_raw(c, a.w(0), a.w(1), a.w(2));
+    Ok(icall::Out::VOID)
 }
 
 fn a_register_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = register_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_register_dtor)
+}
+
+fn e_register_dtor(c: &mut Cpu, a: &Args) -> Done {
+    register_dtor(c, a.w(0), a.w(1))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_table_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_table_ctor)
+}
+
+fn e_table_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(icall::Out::word(table_ctor(c, a.w(0), a.w(1))?))
 }
 
 fn a_table_free_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_free_data(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_table_free_data)
+}
+
+fn e_table_free_data(c: &mut Cpu, a: &Args) -> Done {
+    table_free_data(c, a.w(0))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_table_entry_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_entry_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_table_entry_dtor)
+}
+
+fn e_table_entry_dtor(c: &mut Cpu, a: &Args) -> Done {
+    table_entry_dtor(c, a.w(0), a.w(1))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_luno_table_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = luno_table_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_luno_table_dtor)
+}
+
+fn e_luno_table_dtor(c: &mut Cpu, a: &Args) -> Done {
+    luno_table_dtor(c, a.w(0), a.w(1))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_table_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_table_dtor)
+}
+
+fn e_table_dtor(c: &mut Cpu, a: &Args) -> Done {
+    table_dtor(c, a.w(0), a.w(1))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_table_assign(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_assign(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_table_assign)
+}
+
+fn e_table_assign(c: &mut Cpu, a: &Args) -> Done {
+    Ok(icall::Out::word(table_assign(c, a.w(0), a.w(1))?))
 }
 
 fn a_table_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_alloc(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_table_alloc)
+}
+
+fn e_table_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(icall::Out::word(table_alloc(c, a.w(0), a.w(1))?))
 }
 
 fn a_table_set(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_set(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_table_set)
+}
+
+fn e_table_set(c: &mut Cpu, a: &Args) -> Done {
+    table_set(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_register_write_ptr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = register_write_ptr(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_register_write_ptr)
+}
+
+fn e_register_write_ptr(c: &mut Cpu, a: &Args) -> Done {
+    register_write_ptr(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_register_read_ptr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = register_read_ptr(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_register_read_ptr)
+}
+
+fn e_register_read_ptr(c: &mut Cpu, a: &Args) -> Done {
+    register_read_ptr(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_register_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = register_read(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_register_read)
+}
+
+fn e_register_read(c: &mut Cpu, a: &Args) -> Done {
+    register_read(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_register_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = register_write(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_register_write)
+}
+
+fn e_register_write(c: &mut Cpu, a: &Args) -> Done {
+    register_write(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_table_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_write(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_table_write)
+}
+
+fn e_table_write(c: &mut Cpu, a: &Args) -> Done {
+    table_write(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_vm_call(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vm_call(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_vm_call)
+}
+
+fn e_vm_call(c: &mut Cpu, a: &Args) -> Done {
+    vm_call(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_vm_execute(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vm_execute(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_vm_execute)
+}
+
+fn e_vm_execute(c: &mut Cpu, a: &Args) -> Done {
+    vm_execute(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_table_find(c: &mut Cpu) {
-    let v = table_find(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_table_find)
+}
+
+fn e_table_find(c: &mut Cpu, a: &Args) -> Done {
+    Ok(icall::Out::word(table_find(c, a.w(0), a.w(1))))
 }
 
 fn a_return_zero(c: &mut Cpu) {
+    adapt(c, e_return_zero)
+}
+
+fn e_return_zero(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, return_zero());
-    ret(c);
+    Ok(icall::Out::VOID)
 }
 
 fn a_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = static_init_destroy(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_static_init_destroy)
+}
+
+fn e_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    static_init_destroy(c, a.w(0), a.w(1))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_global_ctors)
+}
+
+fn e_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    global_ctors(c)?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = global_dtors(c);
-    done_void(c, ra, r);
+    adapt(c, e_global_dtors)
+}
+
+fn e_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    global_dtors(c)?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_table_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_clear(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_table_clear)
+}
+
+fn e_table_clear(c: &mut Cpu, a: &Args) -> Done {
+    table_clear(c, a.w(0))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_table_find_int(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_find_int(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_table_find_int)
+}
+
+fn e_table_find_int(c: &mut Cpu, a: &Args) -> Done {
+    Ok(icall::Out::word(table_find_int(c, a.w(0), a.w(1))?))
 }
 
 fn a_table_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = table_read(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_table_read)
+}
+
+fn e_table_read(c: &mut Cpu, a: &Args) -> Done {
+    table_read(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(icall::Out::VOID)
 }
 
 fn a_register_add(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = register_add(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_register_add)
+}
+
+fn e_register_add(c: &mut Cpu, a: &Args) -> Done {
+    Ok(icall::Out::word(register_add(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_vm_call_with_arg(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vm_call_with_arg(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_vm_call_with_arg)
+}
+
+fn e_vm_call_with_arg(c: &mut Cpu, a: &Args) -> Done {
+    vm_call_with_arg(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(icall::Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

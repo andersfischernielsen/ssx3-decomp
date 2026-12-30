@@ -39,11 +39,12 @@ const REMOVE_ALL_SCRIPT_OBJS: u32 = 0x0027_d050;
 /// `InSeq_ChannelGetTrack(channel, index)`.
 #[cfg(test)]
 const CHANNEL_GET_TRACK: u32 = 0x0027_42c8;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::script_engine::{
     ScriptEntityRecord, adopt_script_obj_camera, read_script_engine, read_script_obj_camera,
     with_script_engine, with_script_obj_camera,
@@ -598,121 +599,192 @@ pub fn script_obj_cam_set_binding(c: &mut Cpu, this: u32, anim: u32) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_dummy_read_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_dummy_obj_read_fields(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dummy_read_fields)
+}
+
+fn e_dummy_read_fields(c: &mut Cpu, a: &Args) -> Done {
+    script_dummy_obj_read_fields(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_audio_read_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_audio_read_fields(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_audio_read_fields)
+}
+
+fn e_audio_read_fields(c: &mut Cpu, a: &Args) -> Done {
+    script_audio_read_fields(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_obj_table_ctor(c: &mut Cpu) {
-    let v = script_engine_obj_table_ctor(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_obj_table_ctor)
+}
+
+fn e_obj_table_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_obj_table_ctor(c, a.w(0))))
 }
 
 fn a_obj_table_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_obj_table_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_obj_table_dtor)
+}
+
+fn e_obj_table_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_obj_table_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_add_script_obj(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_add_script_obj(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_add_script_obj)
+}
+
+fn e_add_script_obj(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_add_script_obj(c, a.w(0), a.w(1))?))
 }
 
 fn a_remove_script_obj(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_remove_script_obj(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_remove_script_obj)
+}
+
+fn e_remove_script_obj(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_remove_script_obj(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_set_obj_binding_filter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_set_obj_binding_filter(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_set_obj_binding_filter)
+}
+
+fn e_set_obj_binding_filter(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_set_obj_binding_filter(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_clear_obj_binding_filter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_clear_obj_binding_filter(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_clear_obj_binding_filter)
+}
+
+fn e_clear_obj_binding_filter(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_clear_obj_binding_filter(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_binding_has_process(c: &mut Cpu) {
-    let v = script_engine_binding_has_process(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_binding_has_process)
+}
+
+fn e_binding_has_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_binding_has_process(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_get_instance(c: &mut Cpu) {
-    let v = script_engine_get_instance(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_get_instance)
+}
+
+fn e_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(script_engine_get_instance(c)))
 }
 
 fn a_get_binding_process(c: &mut Cpu) {
-    let v = script_engine_get_binding_process(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_get_binding_process)
+}
+
+fn e_get_binding_process(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_binding_process(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_get_script_obj(c: &mut Cpu) {
-    let v = script_engine_get_script_obj(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_get_script_obj)
+}
+
+fn e_get_script_obj(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_script_obj(c, a.w(0), a.w(1))))
 }
 
 fn a_remove_binding(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_remove_binding(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_remove_binding)
+}
+
+fn e_remove_binding(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_remove_binding(c, a.w(0), a.w(1))?))
 }
 
 fn a_activate_binding(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_activate_binding(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_activate_binding)
+}
+
+fn e_activate_binding(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_activate_binding(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_deactivate_binding(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_deactivate_binding(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_deactivate_binding)
+}
+
+fn e_deactivate_binding(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_deactivate_binding(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_set_binding_filter(c: &mut Cpu) {
-    script_engine_set_binding_filter(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_set_binding_filter)
+}
+
+fn e_set_binding_filter(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_set_binding_filter(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_clear_binding_filter(c: &mut Cpu) {
-    script_engine_clear_binding_filter(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_clear_binding_filter)
+}
+
+fn e_clear_binding_filter(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_clear_binding_filter(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_collect_free_bindings(c: &mut Cpu) {
-    let v = script_engine_collect_free_bindings(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_collect_free_bindings)
+}
+
+fn e_collect_free_bindings(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_collect_free_bindings(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_cam_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_cam_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_cam_ctor)
+}
+
+fn e_cam_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_obj_cam_ctor(c, a.w(0), a.w(1))?))
 }
 
 fn a_cam_set_binding(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_cam_set_binding(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cam_set_binding)
+}
+
+fn e_cam_set_binding(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_cam_set_binding(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -31,7 +31,7 @@
 //! shell sort running off its gap table for a count above `i32::MAX` (the typed body halts the
 //! machine with a message there).
 
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::riderspheretree::vu0_triangle_intersect_value;
@@ -39,7 +39,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_sphere_tree;
 use ssx3_game_base::scratch::lend;
 
@@ -717,16 +719,6 @@ fn coll_hull_collide_triangle2_sided(c: &mut Cpu, this: u32, a: [u64; 3], t: [u6
 
 // --- Adapters. ----------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 /// As `done`, for a result that keeps all 64 bits of `v0`.
 fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
@@ -745,108 +737,162 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_sphere_tree_collide_aabb(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_collide_aabb(
+    adapt(c, e_sphere_tree_collide_aabb)
+}
+
+fn e_sphere_tree_collide_aabb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sphere_tree_collide_aabb(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_sphere_tree_collide_triangle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_collide_triangle(
+    adapt(c, e_sphere_tree_collide_triangle)
+}
+
+fn e_sphere_tree_collide_triangle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sphere_tree_collide_triangle(
         c,
-        arg64(c, 0),
-        [arg64(c, 1), arg64(c, 2), arg64(c, 3)],
-        arg64(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done(c, ra, r);
+        a.d(0),
+        [a.d(1), a.d(2), a.d(3)],
+        a.d(4),
+        a.w(5),
+        a.w(6),
+    )?))
 }
 
 fn a_sphere_tree_collide_sphere_tree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_collide_sphere_tree(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done64(c, ra, r);
+    adapt(c, e_sphere_tree_collide_sphere_tree)
+}
+
+fn e_sphere_tree_collide_sphere_tree(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sphere_tree_collide_sphere_tree(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_shell_sort_desc_key_val(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shell_sort_desc_key_val(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_shell_sort_desc_key_val)
+}
+
+fn e_shell_sort_desc_key_val(c: &mut Cpu, a: &Args) -> Done {
+    shell_sort_desc_key_val(c, a.d(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_coll_segment_ctor(c: &mut Cpu) {
-    let this = coll_segment_ctor(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), farg(c, 0));
-    c.g[V0][0] = this;
-    ret(c);
+    adapt(c, e_coll_segment_ctor)
+}
+
+fn e_coll_segment_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(coll_segment_ctor(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.f(0),
+    )))
 }
 
 fn a_coll_segment_overlaps_aabb(c: &mut Cpu) {
-    let v = coll_segment_overlaps_aabb(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_coll_segment_overlaps_aabb)
+}
+
+fn e_coll_segment_overlaps_aabb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(coll_segment_overlaps_aabb(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_coll_segment_reset_transform(c: &mut Cpu) {
-    coll_segment_reset_transform(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_coll_segment_reset_transform)
+}
+
+fn e_coll_segment_reset_transform(c: &mut Cpu, a: &Args) -> Done {
+    coll_segment_reset_transform(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_coll_segment_collide_triangle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_coll_segment_collide_triangle)
+}
+
+fn e_coll_segment_collide_triangle(c: &mut Cpu, args: &Args) -> Done {
     let a = SegTri {
-        p: arg64(c, 1),
-        a2: arg64(c, 2),
-        a3: arg64(c, 3),
-        n: arg64(c, 4),
-        hit: arg64(c, 5),
-        out_n: arg64(c, 6),
-        out_t: arg64(c, 7),
+        p: args.d(1),
+        a2: args.d(2),
+        a3: args.d(3),
+        n: args.d(4),
+        hit: args.d(5),
+        out_n: args.d(6),
+        out_t: args.d(7),
     };
-    let r = coll_segment_collide_triangle(c, arg(c, 0), a);
-    done64(c, ra, r);
+    Ok(Out::raw(coll_segment_collide_triangle(c, args.w(0), a)?))
 }
 
 fn a_coll_segment_collide_aabb(c: &mut Cpu) {
-    let v = coll_segment_collide_aabb(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_coll_segment_collide_aabb)
+}
+
+fn e_coll_segment_collide_aabb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(coll_segment_collide_aabb(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_coll_hull_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_hull_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_coll_hull_ctor)
+}
+
+fn e_coll_hull_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(coll_hull_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_coll_hull_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_hull_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_coll_hull_dtor)
+}
+
+fn e_coll_hull_dtor(c: &mut Cpu, a: &Args) -> Done {
+    coll_hull_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_coll_hull_get_diameter(c: &mut Cpu) {
-    let v = coll_hull_get_diameter(c, arg(c, 0));
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_coll_hull_get_diameter)
+}
+
+fn e_coll_hull_get_diameter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(coll_hull_get_diameter(c, a.w(0))))
 }
 
 fn a_coll_hull_collide_triangle2_sided(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_hull_collide_triangle2_sided(
+    adapt(c, e_coll_hull_collide_triangle2_sided)
+}
+
+fn e_coll_hull_collide_triangle2_sided(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(coll_hull_collide_triangle2_sided(
         c,
-        arg(c, 0),
-        [arg64(c, 1), arg64(c, 2), arg64(c, 3)],
-        [arg64(c, 4), arg64(c, 5), arg64(c, 6), arg64(c, 7)],
-    );
-    done64(c, ra, r);
+        a.w(0),
+        [a.d(1), a.d(2), a.d(3)],
+        [a.d(4), a.d(5), a.d(6), a.d(7)],
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

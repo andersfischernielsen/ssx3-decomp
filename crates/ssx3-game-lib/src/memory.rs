@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::bus::RAM_SIZE;
 use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// The offset in RAM of the `len` bytes at the guest address `addr`, when they lie inside one
 /// of the windows the bus maps onto main RAM: the base window, the uncached aliases at
@@ -163,10 +164,12 @@ fn memcpy_a(c: &mut Cpu) {
 }
 
 fn strlen_a(c: &mut Cpu) {
-    let s = abi::arg(c, 0);
-    let len = strlen(c, s);
-    abi::set_ret(c, len);
-    abi::ret(c);
+    adapt(c, strlen_a_entry)
+}
+
+fn strlen_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let s = a.w(0);
+    Ok(Out::word(strlen(c, s)))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

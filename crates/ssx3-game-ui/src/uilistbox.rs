@@ -26,7 +26,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -466,25 +466,13 @@ pub fn ui_list_box_add_item_wide(c: &mut Cpu, this: u64, text: u64, data: u64) -
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ui_list_box_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_box_clear(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ui_list_box_clear)
+}
+
+fn e_ui_list_box_clear(c: &mut Cpu, a: &Args) -> Done {
+    ui_list_box_clear(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_uilistbox_get_selected_data(c: &mut Cpu) {
@@ -515,21 +503,30 @@ fn a_uilistbox_set_selection(c: &mut Cpu) {
 }
 
 fn a_ui_list_box_set_item_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_box_set_item_text(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ui_list_box_set_item_text)
+}
+
+fn e_ui_list_box_set_item_text(c: &mut Cpu, a: &Args) -> Done {
+    ui_list_box_set_item_text(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_uilistbox_set_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uilistbox_set_mode(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_uilistbox_set_mode)
+}
+
+fn e_uilistbox_set_mode(c: &mut Cpu, a: &Args) -> Done {
+    uilistbox_set_mode(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_uimenu_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uimenu_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_uimenu_load)
+}
+
+fn e_uimenu_load(c: &mut Cpu, a: &Args) -> Done {
+    uimenu_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_uimenu_set_nav_buttons(c: &mut Cpu) {
@@ -539,21 +536,38 @@ fn a_uimenu_set_nav_buttons(c: &mut Cpu) {
 }
 
 fn a_ui_menu_set_focus(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_menu_set_focus(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_menu_set_focus)
+}
+
+fn e_ui_menu_set_focus(c: &mut Cpu, a: &Args) -> Done {
+    ui_menu_set_focus(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_list_box_add_item_ascii(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_box_add_item_ascii(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_box_add_item_ascii)
+}
+
+fn e_ui_list_box_add_item_ascii(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_box_add_item_ascii(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_ui_list_box_add_item_wide(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_box_add_item_wide(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_box_add_item_wide)
+}
+
+fn e_ui_list_box_add_item_wide(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_box_add_item_wide(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

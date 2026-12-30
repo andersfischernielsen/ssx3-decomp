@@ -17,13 +17,12 @@
 //! stale `a2`/`a3`, `DLHeap_Free`'s stale `a2`). Kernel services: none.
 #![allow(unused_assignments)]
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -655,47 +654,49 @@ pub fn dlheap_realloc(c: &mut Cpu, heap: u64, oldmem: u64, bytes: u64) -> R<u64>
 
 // --- Adapters. ----------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_mem_heap_alloc_aligned(c: &mut Cpu) {
+    adapt(c, e_mem_heap_alloc_aligned)
 }
 
-fn a_mem_heap_alloc_aligned(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let size = arg64(c, 1);
-    let align = arg64(c, 2);
-    let offset = arg64(c, 3);
-    let flags = arg64(c, 4);
-    let r = mem_heap_alloc_aligned(c, size, align, offset, flags);
-    done_u64(c, ra, r);
+fn e_mem_heap_alloc_aligned(c: &mut Cpu, a: &Args) -> Done {
+    let size = a.d(1);
+    let align = a.d(2);
+    let offset = a.d(3);
+    let flags = a.d(4);
+    Ok(Out::raw(mem_heap_alloc_aligned(
+        c, size, align, offset, flags,
+    )?))
 }
 
 fn a_dlheap_init_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let v = dlheap_init_state(c, heap);
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_dlheap_init_state)
+}
+
+fn e_dlheap_init_state(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    Ok(Out::raw(dlheap_init_state(c, heap)))
 }
 
 fn a_dlheap_sys_trim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let pad = arg64(c, 1);
-    let av = arg64(c, 2);
-    let r = dlheap_sys_trim(c, heap, pad, av);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_sys_trim)
+}
+
+fn e_dlheap_sys_trim(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let pad = a.d(1);
+    let av = a.d(2);
+    Ok(Out::raw(dlheap_sys_trim(c, heap, pad, av)?))
 }
 
 fn a_dlheap_realloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let heap = arg64(c, 0);
-    let old = arg64(c, 1);
-    let bytes = arg64(c, 2);
-    let r = dlheap_realloc(c, heap, old, bytes);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_realloc)
+}
+
+fn e_dlheap_realloc(c: &mut Cpu, a: &Args) -> Done {
+    let heap = a.d(0);
+    let old = a.d(1);
+    let bytes = a.d(2);
+    Ok(Out::raw(dlheap_realloc(c, heap, old, bytes)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

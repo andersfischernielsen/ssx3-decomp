@@ -162,6 +162,41 @@ changes them, and it changes nothing else.
    and so do `mmi.rs`, `fpu.rs`, `cop2.rs`, `vu0.rs`, the `abi` helpers and the about 8,700
    adapters (15,450 production `c.g[` sites). Fakes take typed arguments. Writers, many waves.
    `Cpu` keeps the bus (guest RAM, #403), the hooks and the typed state.
+   - Measured after stage 5 (production code of the game crates): 19,565 argument reads through
+     `abi` (`arg`, `arg64`, `farg`, `reg`, `r32`), 6,575 result writes (`set_ret`, `set_fret`,
+     `done`), 14,811 `c.g[..]` reads and 20,156 writes, 1,024 `c.f[..]` reads and 2,110 writes,
+     5,365 `c.pc`, 424 `set_reg`/`gpr128`/`mtc1`-style accesses.
+   - A boundary test records the calls (by declared lanes), the RAM and the result (`v0`/`f0` per
+     `results.tsv`); no other register is part of an outcome, so registers that only carried
+     values between typed code can go without a re-key.
+   - The order, bottom-up:
+     - (a) **Typed entries.** Each port with a signature gets a typed entry, `fn(&mut Cpu, &Args)
+       -> Result<Ret, Unwound>`: its adapter's body on the lanes, written in place of the adapter
+       (scripted from the adapters `signatures.py` reads). The adapter becomes one line
+       (`icall::adapt(c, entry)`: the lanes from the registers, the entry, the result back), and
+       `icall` runs the entry directly, with the call recorded by its declared lanes, unless a test
+       intercepts the function. Lanes a port hands on (`p`) are still written for the code below.
+       - **Done** for the plain adapters (#426): 10,356 adapters are `adapt(c, e_name)` with
+         the entry beside them (one typed call, arguments through `arg`/`arg64`/`farg` with
+         literal lanes, a known result write and return). 2,767 of them were built by macros:
+         each such macro call is now the literal adapters and entries, and the macros and
+         finisher helpers nothing uses any more are gone. `signatures.py` reads an entry's lanes
+         through `adapt`, so the table and every recorded outcome are unchanged. Production code:
+         argument-register reads 19,565 before, 4,677 after; result writes 6,575 before, 2,884
+         after; `c.g[..]` reads 14,811 before, 8,503 after.
+       - Left: about 2,700 of the 13,193 `TYPED` rows. These are adapters of other shapes: a
+         closure handed to a job adapter, a register array, a body that writes back through a
+         pointer after the call, or register-level bodies.
+     - (b) **Results as values.** Typed functions return what their adapter wrote with
+       `set_ret`/`set_fret`; the entries build `Ret` from it.
+     - (c) **Unwinds as `Result`.** `Err(Unwound)` propagates from the entries; the `pc`/`ra`
+       protocol (`done`, `returned`, `c.pc`) goes.
+     - (d) **Raw register use in typed bodies** (registers as locals, residue writes for
+       register-level readers, `c.f[..]` floats): writer waves per crate, as their readers go.
+     - (e) **Typed fakes.** Fakes take `Args` and answer `Ret`; fixtures build `Args` instead of
+       setting registers.
+     - (f) **Delete** the adapters, the shim, the `abi` helpers, `mmi.rs`, `fpu.rs`, `cop2.rs`,
+       `vu0.rs` and the register fields.
 7. **The reference models.** The emulated GS, the VIF/VU1 microcode path, the IPU model and
    the `*_verify` modules leave `ssx3-ps2`; the engine loses `SSX3_RENDER=emu/shadow`. Can land
    after stage 3.

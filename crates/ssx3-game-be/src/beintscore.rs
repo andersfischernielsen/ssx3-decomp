@@ -34,13 +34,13 @@
 //! `SubmitRaceResult` / `SubmitPlacement` leave the whole `v0` of their last callee or branch
 //! value). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -789,18 +789,6 @@ pub fn be_score_int_get_record_level(c: &mut Cpu, index: u32) -> R<u32> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, value: u32) {
-    set_ret(c, value);
-    c.g[RA][0] = ra;
-    ret(c);
-}
-
-fn done_u32_result(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(value) = r {
-        done_u32(c, ra, value);
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, value: u64) {
     c.g[V0][0] = value;
     c.g[RA][0] = ra;
@@ -814,9 +802,11 @@ fn done_u64_result(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_be_score_int_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_ctor(c, arg64(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_score_int_ctor)
+}
+
+fn e_be_score_int_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_score_int_ctor(c, a.d(0))?))
 }
 
 fn a_be_score_int_v02(c: &mut Cpu) {
@@ -829,87 +819,142 @@ fn a_be_score_int_v02(c: &mut Cpu) {
 }
 
 fn a_be_score_int_update_best_stats(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_update_best_stats(c, arg64(c, 0), arg64(c, 1));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_score_int_update_best_stats)
+}
+
+fn e_be_score_int_update_best_stats(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_score_int_update_best_stats(c, a.d(0), a.d(1))?))
 }
 
 fn a_be_score_int_get_high_score_for(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_get_high_score_for(c, arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_score_int_get_high_score_for)
+}
+
+fn e_be_score_int_get_high_score_for(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_score_int_get_high_score_for(
+        c,
+        a.w(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_score_int_get_high_score(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_get_high_score(c, arg(c, 1));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_score_int_get_high_score)
+}
+
+fn e_be_score_int_get_high_score(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_score_int_get_high_score(c, a.w(1))?))
 }
 
 fn a_be_score_int_get_high_score_owner(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_get_high_score_owner(c, arg(c, 1));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_score_int_get_high_score_owner)
+}
+
+fn e_be_score_int_get_high_score_owner(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_score_int_get_high_score_owner(c, a.w(1))?))
 }
 
 fn a_be_score_int_get_high_score_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_get_high_score_name(c, arg(c, 1));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_score_int_get_high_score_name)
+}
+
+fn e_be_score_int_get_high_score_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_score_int_get_high_score_name(c, a.w(1))?))
 }
 
 fn a_be_score_int_get_player_result(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_score_int_get_player_result(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_be_score_int_get_player_result)
+}
+
+fn e_be_score_int_get_player_result(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_score_int_get_player_result(c, a.w(0), a.w(1))))
 }
 
 fn a_be_score_int_get_best_records(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_score_int_get_best_records(c, arg(c, 1), arg(c, 2));
-    done_u32(c, ra, v);
+    adapt(c, e_be_score_int_get_best_records)
+}
+
+fn e_be_score_int_get_best_records(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_score_int_get_best_records(c, a.w(1), a.w(2))))
 }
 
 fn a_be_score_int_place_to_medal(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_score_int_place_to_medal(c, arg64(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_be_score_int_place_to_medal)
+}
+
+fn e_be_score_int_place_to_medal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_score_int_place_to_medal(c, a.d(1))))
 }
 
 fn a_bescore_int_update_record_level(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = bescore_int_update_record_level(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_u32(c, ra, v);
+    adapt(c, e_bescore_int_update_record_level)
+}
+
+fn e_bescore_int_update_record_level(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bescore_int_update_record_level(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2),
+    )))
 }
 
 fn a_be_score_int_can_submit_score(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_can_submit_score(c, arg64(c, 1));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_score_int_can_submit_score)
+}
+
+fn e_be_score_int_can_submit_score(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_score_int_can_submit_score(c, a.d(1))?))
 }
 
 fn a_bescore_int_get_event_best_place(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bescore_int_get_event_best_place(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32_result(c, ra, r);
+    adapt(c, e_bescore_int_get_event_best_place)
+}
+
+fn e_bescore_int_get_event_best_place(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bescore_int_get_event_best_place(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_score_int_submit_race_result(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_submit_race_result(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_score_int_submit_race_result)
+}
+
+fn e_be_score_int_submit_race_result(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_score_int_submit_race_result(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_score_int_submit_placement(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_submit_placement(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64_result(c, ra, r);
+    adapt(c, e_be_score_int_submit_placement)
+}
+
+fn e_be_score_int_submit_placement(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_score_int_submit_placement(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_score_int_get_record_level(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_get_record_level(c, arg(c, 1));
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_score_int_get_record_level)
+}
+
+fn e_be_score_int_get_record_level(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_score_int_get_record_level(c, a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

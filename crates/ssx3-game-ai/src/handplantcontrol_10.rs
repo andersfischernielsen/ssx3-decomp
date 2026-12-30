@@ -27,7 +27,6 @@
 const INIT_TERMINAL_VELOCITY_TABLE: u32 = 0x0011_b2c0;
 /// `operator delete(ptr)` (0x317e50).
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::call::gcall;
 use ssx3_ee_rt::Cpu;
@@ -55,6 +54,7 @@ enum Src {
 
 use Dst::{A, G};
 use Src::{I, L};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// The last `.lit4` words the call to `InitTerminalVelocityTable` sees in `f12` and `f13`.
 const CALL_F12: u32 = 0x6f60;
@@ -114,15 +114,21 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_rider_tuning_static_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_tuning_static_init(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_tuning_static_init)
+}
+
+fn e_rider_tuning_static_init(c: &mut Cpu, a: &Args) -> Done {
+    rider_tuning_static_init(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_iface_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_iface_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_iface_dtor)
+}
+
+fn e_rider_iface_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_iface_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

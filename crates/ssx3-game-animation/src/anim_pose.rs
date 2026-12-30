@@ -13,12 +13,13 @@
 
 /// `AnimSeqList_CollectTracks(list, tracks, room)`: how many tracks it wrote.
 const ANIM_SEQ_LIST_COLLECT_TRACKS: u32 = 0x0031_4418;
-use crate::abi::{arg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, read_sequence};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,15 +94,25 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_anim_controller_is_layer_anim_finished(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_is_layer_anim_finished(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_anim_controller_is_layer_anim_finished)
+}
+
+fn e_anim_controller_is_layer_anim_finished(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(anim_controller_is_layer_anim_finished(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_anim_controller_evaluate_pose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_controller_evaluate_pose(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|()| 0));
+    adapt(c, e_anim_controller_evaluate_pose)
+}
+
+fn e_anim_controller_evaluate_pose(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        anim_controller_evaluate_pose(c, a.w(0), a.w(1)).map(|()| 0)?,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -2,6 +2,7 @@
 
 use crate::abi;
 use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::obj_node::node_instance;
 
 #[cfg(test)]
@@ -32,25 +33,39 @@ pub fn world_obj_link_instance(c: &mut Cpu, object: u32, record: u32) {
 }
 
 fn a_world_obj_matrix(c: &mut Cpu) {
-    let object = abi::arg(c, 0);
-    let matrix = world_obj_matrix(c, object);
-    abi::set_ret(c, matrix);
-    abi::ret(c);
+    adapt(c, e_world_obj_matrix)
+}
+
+fn e_world_obj_matrix(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.w(0);
+    Ok(Out::word(world_obj_matrix(c, object)))
 }
 
 fn a_world_obj_has_matrices(c: &mut Cpu) {
+    adapt(c, e_world_obj_has_matrices)
+}
+
+fn e_world_obj_has_matrices(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, world_obj_has_matrices() as u32);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_has_matrices(c: &mut Cpu) {
+    adapt(c, e_anim_object_has_matrices)
+}
+
+fn e_anim_object_has_matrices(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, anim_object_has_matrices() as u32);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_transform_modifier_matrix(c: &mut Cpu) {
+    adapt(c, e_transform_modifier_matrix)
+}
+
+fn e_transform_modifier_matrix(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, transform_modifier_matrix());
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_roller_modifier_update_transform(c: &mut Cpu) {
@@ -59,10 +74,14 @@ fn a_roller_modifier_update_transform(c: &mut Cpu) {
 }
 
 fn a_world_obj_link_instance(c: &mut Cpu) {
-    let object = abi::arg(c, 0);
-    let record = abi::arg(c, 1);
+    adapt(c, e_world_obj_link_instance)
+}
+
+fn e_world_obj_link_instance(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.w(0);
+    let record = a.w(1);
     world_obj_link_instance(c, object, record);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

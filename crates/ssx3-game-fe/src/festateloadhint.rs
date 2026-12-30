@@ -11,7 +11,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A3, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked};
 
@@ -977,9 +977,13 @@ pub fn stream_pause_dtor_a(c: &mut Cpu) {
 }
 
 pub fn progressive_on_widget_notify_a(c: &mut Cpu) {
-    let result = progressive_on_widget_notify(abi::arg64(c, 2));
+    adapt(c, progressive_on_widget_notify_a_entry)
+}
+
+fn progressive_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = progressive_on_widget_notify(a.d(2));
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn progressive_on_widget_action_a(c: &mut Cpu) {

@@ -30,6 +30,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -474,48 +475,53 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_sce_sif_cmd_set_sreg_handler(c: &mut Cpu) {
+    adapt(c, e_sce_sif_cmd_set_sreg_handler)
 }
 
-fn a_sce_sif_cmd_set_sreg_handler(c: &mut Cpu) {
-    let v = sce_sif_cmd_set_sreg_handler(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+fn e_sce_sif_cmd_set_sreg_handler(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_sif_cmd_set_sreg_handler(c, a.w(0), a.w(1))))
 }
 
 fn a_sce_sif_get_sreg(c: &mut Cpu) {
-    let v = sce_sif_get_sreg(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_sce_sif_get_sreg)
+}
+
+fn e_sce_sif_get_sreg(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_sif_get_sreg(c, a.w(0))))
 }
 
 fn a_sce_sif_set_cmd_buffer(c: &mut Cpu) {
-    let v = sce_sif_set_cmd_buffer(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_sce_sif_set_cmd_buffer)
+}
+
+fn e_sce_sif_set_cmd_buffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_sif_set_cmd_buffer(c, a.w(0), a.w(1))))
 }
 
 fn a_sce_sif_add_cmd_handler(c: &mut Cpu) {
-    sce_sif_add_cmd_handler(c, arg64(c, 0) as i64, arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_sce_sif_add_cmd_handler)
+}
+
+fn e_sce_sif_add_cmd_handler(c: &mut Cpu, a: &Args) -> Done {
+    sce_sif_add_cmd_handler(c, a.d(0) as i64, a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_sce_sif_send_cmd(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_sif_send_cmd(
+    adapt(c, e_sce_sif_send_cmd)
+}
+
+fn e_sce_sif_send_cmd(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_sif_send_cmd(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+    )?))
 }
 
 fn a_sce_sif_write_back_d_cache(c: &mut Cpu) {
@@ -524,86 +530,117 @@ fn a_sce_sif_write_back_d_cache(c: &mut Cpu) {
 }
 
 fn a_sce_sif_rpc_get_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_sif_rpc_get_packet(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_sce_sif_rpc_get_packet)
+}
+
+fn e_sce_sif_rpc_get_packet(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_sif_rpc_get_packet(c, a.w(0))?))
 }
 
 fn a_sce_sif_rpc_free_packet(c: &mut Cpu) {
-    sce_sif_rpc_free_packet(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_sce_sif_rpc_free_packet)
+}
+
+fn e_sce_sif_rpc_free_packet(c: &mut Cpu, a: &Args) -> Done {
+    sce_sif_rpc_free_packet(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_sce_sif_rpc_request_end(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_sif_rpc_request_end(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_sce_sif_rpc_request_end)
+}
+
+fn e_sce_sif_rpc_request_end(c: &mut Cpu, a: &Args) -> Done {
+    sce_sif_rpc_request_end(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sce_fs_needs_rebind(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_fs_needs_rebind(c);
-    done(c, ra, r);
+    adapt(c, e_sce_fs_needs_rebind)
+}
+
+fn e_sce_fs_needs_rebind(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_fs_needs_rebind(c)?))
 }
 
 fn a_sce_fs_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_fs_reset(c);
-    done(c, ra, r);
+    adapt(c, e_sce_fs_reset)
+}
+
+fn e_sce_fs_reset(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_fs_reset(c)?))
 }
 
 fn a_sce_remove(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_remove(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_sce_remove)
+}
+
+fn e_sce_remove(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_remove(c, a.w(0))?))
 }
 
 fn a_sce_rmdir(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_rmdir(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_sce_rmdir)
+}
+
+fn e_sce_rmdir(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_rmdir(c, a.w(0))?))
 }
 
 fn a_sce_del_drv(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_del_drv(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_sce_del_drv)
+}
+
+fn e_sce_del_drv(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_del_drv(c, a.w(0))?))
 }
 
 fn a_sce_chdir(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_chdir(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_sce_chdir)
+}
+
+fn e_sce_chdir(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_chdir(c, a.w(0))?))
 }
 
 fn a_sce_sif_init_iop_heap(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_sif_init_iop_heap(c);
-    done(c, ra, r);
+    adapt(c, e_sce_sif_init_iop_heap)
+}
+
+fn e_sce_sif_init_iop_heap(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_sif_init_iop_heap(c)?))
 }
 
 fn a_sce_sif_alloc_iop_heap(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_sif_alloc_iop_heap(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_sce_sif_alloc_iop_heap)
+}
+
+fn e_sce_sif_alloc_iop_heap(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_sif_alloc_iop_heap(c, a.w(0))?))
 }
 
 fn a_i_wakeup_thread_signal(c: &mut Cpu) {
-    let v = i_wakeup_thread_signal(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_i_wakeup_thread_signal)
+}
+
+fn e_i_wakeup_thread_signal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(i_wakeup_thread_signal(c, a.d(0))))
 }
 
 fn a_i_rotate_thread_ready_queue(c: &mut Cpu) {
-    let v = i_rotate_thread_ready_queue(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_i_rotate_thread_ready_queue)
+}
+
+fn e_i_rotate_thread_ready_queue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(i_rotate_thread_ready_queue(c, a.d(0))))
 }
 
 fn a_i_suspend_thread_checked(c: &mut Cpu) {
-    let v = i_suspend_thread_checked(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_i_suspend_thread_checked)
+}
+
+fn e_i_suspend_thread_checked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(i_suspend_thread_checked(c, a.d(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

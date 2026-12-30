@@ -43,7 +43,6 @@
 //! test wrote it (they start from a zero record; no path of the old body uses them). Kernel
 //! services: none.
 
-use crate::abi::arg64;
 use crate::angerfx::{
     avalanche_pack_bytes3, avalanche_pack_clamped255x3, avalanche_pack_snorm3_alpha,
 };
@@ -54,6 +53,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
 
@@ -647,12 +647,12 @@ pub fn avalanche_bake_node_history(c: &mut Cpu, node_full: u64, av_full: u64) ->
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_avalanche_bake_node_history(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_bake_node_history(c, arg64(c, 0), arg64(c, 1));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_avalanche_bake_node_history)
+}
+
+fn e_avalanche_bake_node_history(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_bake_node_history(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

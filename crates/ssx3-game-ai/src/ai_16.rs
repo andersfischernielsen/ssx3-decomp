@@ -32,7 +32,7 @@
 //! old bodies leave behind for callees that do not read them, `v0` leftovers of void functions,
 //! the FPU condition bit and the scratch FPU registers the old bodies leave behind.
 
-use crate::abi::{arg, ret, set_fret, set_ret};
+use crate::abi::{ret, set_fret};
 use crate::ai::{RiderList, list_count, list_get};
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
@@ -40,6 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_sequence, with_sequence};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::Ai;
 use ssx3_game_base::race::rider_handler::{
     read_handplant_control, read_spin_control, with_handplant_control,
@@ -660,16 +661,6 @@ fn handplant_finish(c: &mut Cpu, rider: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -677,56 +668,74 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_ai_reset_riders_default(c: &mut Cpu) {
+    adapt(c, e_ai_reset_riders_default)
 }
 
-macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done(c, ra, r);
-        }
-    };
+fn e_ai_reset_riders_default(c: &mut Cpu, a: &Args) -> Done {
+    ai_reset_riders_default(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-void_adapter!(a_ai_reset_riders_default, ai_reset_riders_default, 0);
-value_adapter!(
-    a_ai_listed_riders_have_render_slots,
-    ai_listed_riders_have_render_slots,
-    0
-);
-value_adapter!(
-    a_ai_mission_riders_have_render_slots,
-    ai_mission_riders_have_render_slots,
-    0
-);
-void_adapter!(a_ai_load_state, ai_load_state, 0, 1);
-void_adapter!(
-    a_rider_wipeout_sub_play_end_anim_b,
-    rider_wipeout_sub_play_end_anim_b,
-    0
-);
-void_adapter!(
-    a_rider_handplant_sub_handle_input,
-    rider_handplant_sub_handle_input,
-    0,
-    1
-);
-void_adapter!(a_rider_wipeout_state_dtor, rider_wipeout_state_dtor, 0, 1);
+fn a_ai_listed_riders_have_render_slots(c: &mut Cpu) {
+    adapt(c, e_ai_listed_riders_have_render_slots)
+}
+
+fn e_ai_listed_riders_have_render_slots(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ai_listed_riders_have_render_slots(c, a.w(0))?))
+}
+
+fn a_ai_mission_riders_have_render_slots(c: &mut Cpu) {
+    adapt(c, e_ai_mission_riders_have_render_slots)
+}
+
+fn e_ai_mission_riders_have_render_slots(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ai_mission_riders_have_render_slots(c, a.w(0))?))
+}
+
+fn a_ai_load_state(c: &mut Cpu) {
+    adapt(c, e_ai_load_state)
+}
+
+fn e_ai_load_state(c: &mut Cpu, a: &Args) -> Done {
+    ai_load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_wipeout_sub_play_end_anim_b(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_play_end_anim_b)
+}
+
+fn e_rider_wipeout_sub_play_end_anim_b(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_play_end_anim_b(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_handplant_sub_handle_input(c: &mut Cpu) {
+    adapt(c, e_rider_handplant_sub_handle_input)
+}
+
+fn e_rider_handplant_sub_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_handplant_sub_handle_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_wipeout_state_dtor(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_state_dtor)
+}
+
+fn e_rider_wipeout_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_state_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
 
 fn a_rider_spin_sub_get_flip_hud_blend(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let blend = rider_spin_sub_get_flip_hud_blend(c, this);
-    set_fret(c, blend);
-    ret(c);
+    adapt(c, e_rider_spin_sub_get_flip_hud_blend)
+}
+
+fn e_rider_spin_sub_get_flip_hud_blend(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::fpu(rider_spin_sub_get_flip_hud_blend(c, this)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

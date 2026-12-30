@@ -24,14 +24,13 @@
 //! loop (the 60 Hz boundary fixtures never make an event due), and the stale argument registers
 //! left for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -745,67 +744,79 @@ pub fn floating_node_update_intersect_info(c: &mut Cpu, this: u64, int_info: u64
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_floating_free_bound_box(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_free_bound_box(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_floating_free_bound_box)
+}
+
+fn e_floating_free_bound_box(c: &mut Cpu, a: &Args) -> Done {
+    floating_free_bound_box(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_floating_v49(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_v49(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_floating_v49)
+}
+
+fn e_floating_v49(c: &mut Cpu, a: &Args) -> Done {
+    floating_v49(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_floating_v15(c: &mut Cpu) {
-    let v = floating_v15(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_floating_v15)
+}
+
+fn e_floating_v15(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(floating_v15(c, a.w(0))))
 }
 
 fn a_floating_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_floating_save)
+}
+
+fn e_floating_save(c: &mut Cpu, a: &Args) -> Done {
+    floating_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_floating_alloc_bound_box(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_alloc_bound_box(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_floating_alloc_bound_box)
+}
+
+fn e_floating_alloc_bound_box(c: &mut Cpu, a: &Args) -> Done {
+    floating_alloc_bound_box(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_floating_node_build_matrices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_node_build_matrices(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_floating_node_build_matrices)
+}
+
+fn e_floating_node_build_matrices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(floating_node_build_matrices(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_floating_node_apply_force(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_node_apply_force(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_floating_node_apply_force)
+}
+
+fn e_floating_node_apply_force(c: &mut Cpu, a: &Args) -> Done {
+    floating_node_apply_force(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_floating_node_update_intersect_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_node_update_intersect_info(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_floating_node_update_intersect_info)
+}
+
+fn e_floating_node_update_intersect_info(c: &mut Cpu, a: &Args) -> Done {
+    floating_node_update_intersect_info(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -22,12 +22,11 @@
 //! the last callee's `v0` untouched, as the old bodies do). Kernel services: none. No function
 //! is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -354,98 +353,108 @@ pub fn mem_init_block_header(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, value: u32) {
-    set_ret(c, value);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_flags_menu_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flags_menu_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flags_menu_dtor)
+}
+
+fn e_flags_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    flags_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_tube_menu_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tube_menu_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_tube_menu_dtor)
+}
+
+fn e_tube_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    tube_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_aivisual_effects_main_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivisual_effects_main_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_aivisual_effects_main_menu_ctor)
+}
+
+fn e_aivisual_effects_main_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(aivisual_effects_main_menu_ctor(c, a.d(0))?))
 }
 
 fn a_aivisual_effects_main_menu_on_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivisual_effects_main_menu_on_activate(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_aivisual_effects_main_menu_on_activate)
+}
+
+fn e_aivisual_effects_main_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    aivisual_effects_main_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_aivisual_effects_main_menu_on_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivisual_effects_main_menu_on_deactivate(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_aivisual_effects_main_menu_on_deactivate)
+}
+
+fn e_aivisual_effects_main_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    aivisual_effects_main_menu_on_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_menu_on_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_menu_on_activate(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_menu_on_activate)
+}
+
+fn e_avalanche_menu_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_menu_on_activate(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_menu_on_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_menu_on_deactivate(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_menu_on_deactivate)
+}
+
+fn e_avalanche_menu_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_menu_on_deactivate(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_aivisual_effects_main_menu_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivisual_effects_main_menu_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_aivisual_effects_main_menu_dtor)
+}
+
+fn e_aivisual_effects_main_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    aivisual_effects_main_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_aivisual_effects_menus_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivisual_effects_menus_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_aivisual_effects_menus_global_ctors)
+}
+
+fn e_aivisual_effects_menus_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    aivisual_effects_menus_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_aivisual_effects_menus_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivisual_effects_menus_global_dtors(c);
-    done_void(c, ra, r);
+    adapt(c, e_aivisual_effects_menus_global_dtors)
+}
+
+fn e_aivisual_effects_menus_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    aivisual_effects_menus_global_dtors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_mem_init_block_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_init_block_header(
+    adapt(c, e_mem_init_block_header)
+}
+
+fn e_mem_init_block_header(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mem_init_block_header(
         c,
-        arg(c, 0),
-        arg(c, 2),
-        arg(c, 4) as u16,
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_u32(c, ra, r);
+        a.w(0),
+        a.w(2),
+        a.w(4) as u16,
+        a.w(5),
+        a.w(6),
+    )))
 }
 
 /// The replacements of this unit: (address, adapter, name).

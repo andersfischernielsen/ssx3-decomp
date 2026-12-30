@@ -33,12 +33,12 @@ const EMITTER_CTOR: u32 = 0x0037_14b8;
 /// (0x002d56b0).
 #[cfg(test)]
 const EMITTER_HOLDER_DTOR: u32 = 0x002d_56b0;
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -599,9 +599,15 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_visual_effects_man_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_man_static_init_destroy(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_visual_effects_man_static_init_destroy)
+}
+
+fn e_visual_effects_man_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(visual_effects_man_static_init_destroy(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

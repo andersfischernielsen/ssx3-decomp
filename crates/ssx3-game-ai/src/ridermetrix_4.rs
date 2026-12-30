@@ -34,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{
     GameModule, HudFx, TrickNameDef, read_hud_fx, read_metrix, with_metrix,
 };
@@ -432,9 +433,12 @@ pub fn save_state(c: &mut Cpu, m: u32, stream: u32) -> R<()> {
 }
 
 fn a_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = save_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_save_state)
+}
+
+fn e_save_state(c: &mut Cpu, a: &Args) -> Done {
+    save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// `void RiderMetrix_BankCombo(m)` (0x117718, `earnComboChain`): a combo of at least two links
@@ -482,9 +486,12 @@ pub fn bank_combo(c: &mut Cpu, m: u32) -> R<()> {
 }
 
 fn a_bank_combo(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_combo(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_bank_combo)
+}
+
+fn e_bank_combo(c: &mut Cpu, a: &Args) -> Done {
+    bank_combo(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// `float RiderMetrix_AddTrick(m, id)` (0x119708, `evGrabHold`): the trick table's (BE
@@ -654,9 +661,12 @@ pub fn add_combo_points(c: &mut Cpu, m: u32, points: i32) -> R<()> {
 }
 
 fn a_add_combo_points(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = add_combo_points(c, arg(c, 0), arg(c, 1) as i32);
-    done_void(c, ra, r);
+    adapt(c, e_add_combo_points)
+}
+
+fn e_add_combo_points(c: &mut Cpu, a: &Args) -> Done {
+    add_combo_points(c, a.w(0), a.w(1) as i32)?;
+    Ok(Out::VOID)
 }
 
 /// `void RiderMetrix_AddTrickHistory(m, id)` (0x119068, `addGrab`): `id` is put in the first free
@@ -691,8 +701,12 @@ pub fn add_trick_history(c: &mut Cpu, m: u32, id: u32) {
 }
 
 fn a_add_trick_history(c: &mut Cpu) {
-    add_trick_history(c, arg(c, 0), arg(c, 1));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_add_trick_history)
+}
+
+fn e_add_trick_history(c: &mut Cpu, a: &Args) -> Done {
+    add_trick_history(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 /// `int RiderMetrix_CountTrickRepeats(m, def)` (0x1190f0, `addToHistory`): only while no trick
@@ -742,9 +756,11 @@ pub fn count_trick_repeats(c: &mut Cpu, m: u32, def: u32) -> u32 {
 }
 
 fn a_count_trick_repeats(c: &mut Cpu) {
-    let v = count_trick_repeats(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_count_trick_repeats)
+}
+
+fn e_count_trick_repeats(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(count_trick_repeats(c, a.w(0), a.w(1))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

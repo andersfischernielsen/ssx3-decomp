@@ -24,14 +24,13 @@
 //! charges no cycles, so the 60 Hz boundary fixtures never make an event due), and stale argument
 //! registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::nash::{self, List};
@@ -875,61 +874,75 @@ pub fn spring_rail_ctor_2_2(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_flex_rail_unregister_space_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_rail_unregister_space_node(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_flex_rail_unregister_space_node)
+}
+
+fn e_flex_rail_unregister_space_node(c: &mut Cpu, a: &Args) -> Done {
+    flex_rail_unregister_space_node(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_spring_rail_node_update_nodes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spring_rail_node_update_nodes(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_spring_rail_node_update_nodes)
+}
+
+fn e_spring_rail_node_update_nodes(c: &mut Cpu, a: &Args) -> Done {
+    spring_rail_node_update_nodes(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_float_rail_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = float_rail_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_float_rail_ctor_2)
+}
+
+fn e_float_rail_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(float_rail_ctor_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_float_rail_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = float_rail_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_float_rail_ctor)
+}
+
+fn e_float_rail_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(float_rail_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_float_rail_reset_pos_from_instance_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = float_rail_reset_pos_from_instance_2(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_float_rail_reset_pos_from_instance_2)
+}
+
+fn e_float_rail_reset_pos_from_instance_2(c: &mut Cpu, a: &Args) -> Done {
+    float_rail_reset_pos_from_instance_2(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_spring_rail_ctor_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spring_rail_ctor_3(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_spring_rail_ctor_3)
+}
+
+fn e_spring_rail_ctor_3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spring_rail_ctor_3(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_spring_rail_ctor_2_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spring_rail_ctor_2_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_spring_rail_ctor_2_2)
+}
+
+fn e_spring_rail_ctor_2_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spring_rail_ctor_2_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

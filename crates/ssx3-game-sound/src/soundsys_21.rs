@@ -23,7 +23,7 @@
 //! the curve-copy scratch frame), event checks inside the fixed loops, and stale argument
 //! registers left for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::board_loops::LoopOutput;
 use crate::call::Unwound;
 use crate::guest::Addr;
@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{read_air_predictor, read_rider};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
@@ -717,63 +717,66 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_audio_on_delayed_sound_pitched(c: &mut Cpu) {
+    adapt(c, e_audio_on_delayed_sound_pitched)
 }
 
-fn a_audio_on_delayed_sound_pitched(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_on_delayed_sound_pitched(c, arg64(c, 1));
-    done_u32(c, ra, r);
+fn e_audio_on_delayed_sound_pitched(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(audio_on_delayed_sound_pitched(c, a.d(1))?))
 }
 
 fn a_ssx_audio_system_v02(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_v02(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_v02)
+}
+
+fn e_ssx_audio_system_v02(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_v02(c, a.d(0), a.d(1))?))
 }
 
 fn a_ssx_audio_system_start_board_base_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_start_board_base_loop(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_start_board_base_loop)
+}
+
+fn e_ssx_audio_system_start_board_base_loop(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_start_board_base_loop(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_calc_surface_loop_remote_group2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_ssx_audio_calc_surface_loop_remote_group2)
+}
+
+fn e_ssx_audio_calc_surface_loop_remote_group2(c: &mut Cpu, a: &Args) -> Done {
     let regs = [
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
     ];
-    let r = ssx_audio_calc_surface_loop_remote_group2(c, regs);
-    done_void(c, ra, r);
+    ssx_audio_calc_surface_loop_remote_group2(c, regs)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_calc_edge_loop_group2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_calc_edge_loop_group2(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_calc_edge_loop_group2)
+}
+
+fn e_ssx_audio_system_calc_edge_loop_group2(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_calc_edge_loop_group2(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_clear_rider_air_flags(c: &mut Cpu) {
-    ssx_audio_clear_rider_air_flags(c, arg64(c, 0));
-    ret(c);
+    adapt(c, e_ssx_audio_clear_rider_air_flags)
+}
+
+fn e_ssx_audio_clear_rider_air_flags(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_clear_rider_air_flags(c, a.d(0));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -61,7 +61,7 @@
 //! next node's callees clobber them as they did); the path evaluation publishes the segment's
 //! (`object_spline_segment`). The other ten bodies run no VU code.
 
-use crate::abi::{addu, arg64};
+use crate::abi::addu;
 use crate::call::{Unwound, VSlot};
 use crate::mod_state::{block_of, transform_of};
 use crate::object_spline_segment::spline_eval_segment;
@@ -71,10 +71,11 @@ use crate::transform_modifiers::{
     PositionModifier, read_node_path, read_spline_modifier, with_node_path,
 };
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_flags, node_instance, read_anim_node, set_node_flags};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world_tables::table_word;
@@ -272,24 +273,6 @@ fn call_virtual(c: &mut Cpu, vtable: u64, off: u32, object: u64, a: &[u64]) -> R
     regs[0] = slot.this(object);
     regs[1..=a.len()].copy_from_slice(a);
     call_regs(c, slot.func as u32, &regs[..=a.len()])
-}
-
-/// Finish a function with a result: the whole 64-bit `v0` and the caller's return address back
-/// (nothing if a callee unwound).
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// [`done64`] for a function with no result.
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 // --- Matrix cache refreshes. -------------------------------------------------------------------
@@ -766,75 +749,107 @@ pub fn multi_spline_modifier_update_nodes(c: &mut Cpu, this: u64) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_mod_obj_get_matrices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_get_matrices(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_mod_obj_get_matrices)
+}
+
+fn e_mod_obj_get_matrices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_get_matrices(c, a.d(0))?))
 }
 
 fn a_floating_get_matrices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_get_matrices(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_floating_get_matrices)
+}
+
+fn e_floating_get_matrices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(floating_get_matrices(c, a.d(0))?))
 }
 
 fn a_floating_update_matrices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = floating_update_matrices(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_floating_update_matrices)
+}
+
+fn e_floating_update_matrices(c: &mut Cpu, a: &Args) -> Done {
+    floating_update_matrices(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_get_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_get_matrix(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_mod_obj_get_matrix)
+}
+
+fn e_mod_obj_get_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_get_matrix(c, a.d(0))?))
 }
 
 fn a_anim_object_update_matrices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_update_matrices(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_anim_object_update_matrices)
+}
+
+fn e_anim_object_update_matrices(c: &mut Cpu, a: &Args) -> Done {
+    anim_object_update_matrices(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_parent_modifier_update_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parent_modifier_update_transform(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_parent_modifier_update_transform)
+}
+
+fn e_parent_modifier_update_transform(c: &mut Cpu, a: &Args) -> Done {
+    parent_modifier_update_transform(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_spline_modifier_update_nodes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_update_nodes(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_spline_modifier_update_nodes)
+}
+
+fn e_multi_spline_modifier_update_nodes(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_update_nodes(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_spline_modifier_update_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_update_transform(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_spline_modifier_update_transform)
+}
+
+fn e_multi_spline_modifier_update_transform(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_update_transform(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_position_modifier_get_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = position_modifier_get_matrix(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_position_modifier_get_matrix)
+}
+
+fn e_position_modifier_get_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(position_modifier_get_matrix(c, a.d(0))?))
 }
 
 fn a_magnet_modifier_get_root_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = magnet_modifier_get_root_transform(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_magnet_modifier_get_root_transform)
+}
+
+fn e_magnet_modifier_get_root_transform(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(magnet_modifier_get_root_transform(c, a.d(0))?))
 }
 
 fn a_spline_modifier_get_root_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_get_root_transform(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_spline_modifier_get_root_transform)
+}
+
+fn e_spline_modifier_get_root_transform(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spline_modifier_get_root_transform(c, a.d(0))?))
 }
 
 fn a_multi_spline_modifier_get_root_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_get_root_transform(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_multi_spline_modifier_get_root_transform)
+}
+
+fn e_multi_spline_modifier_get_root_transform(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_spline_modifier_get_root_transform(
+        c,
+        a.d(0),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

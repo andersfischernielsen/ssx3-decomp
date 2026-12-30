@@ -11,7 +11,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const TRANSITION_MODE: u32 = 0x10;
 const TRANSITION_REGULAR_VIEW: u32 = 0x20;
@@ -564,10 +564,12 @@ fn vector_set_size_a(c: &mut Cpu) {
 }
 
 fn wide_length_a(c: &mut Cpu) {
-    let source = abi::arg(c, 0);
-    let length = ustr_len(c, source);
-    abi::set_ret(c, length);
-    abi::ret(c);
+    adapt(c, wide_length_a_entry)
+}
+
+fn wide_length_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let source = a.w(0);
+    Ok(Out::word(ustr_len(c, source)))
 }
 
 /// cCutSceneTransitionMan_ForceOff called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

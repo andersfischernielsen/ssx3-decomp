@@ -22,14 +22,14 @@
 //! `BENetworkInt_PackPlayerData` keeps the old unaligned 32-bit `lwl`/`lwr`/`swl`/`swr` pairs
 //! for the tag and key tables. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -820,14 +820,6 @@ pub fn be_network_int_pack_player_data(c: &mut Cpu, player: u32, out: u32) -> u3
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
     set_ret(c, v);
     c.g[RA][0] = ra;
@@ -842,118 +834,149 @@ fn done_u32_result(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if let Ok(()) = r {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_be_network_int_get_instance(c: &mut Cpu) {
+    adapt(c, e_be_network_int_get_instance)
 }
 
-fn a_be_network_int_get_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_network_int_get_instance(c);
-    done_u64(c, ra, r);
+fn e_be_network_int_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_network_int_get_instance(c)?))
 }
 
 fn a_be_network_int_commit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_network_int_commit(c);
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_be_network_int_commit)
+}
+
+fn e_be_network_int_commit(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_network_int_commit(c)))
 }
 
 fn a_be_network_int_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_network_int_reset(c);
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_be_network_int_reset)
+}
+
+fn e_be_network_int_reset(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_network_int_reset(c)))
 }
 
 fn a_be_copy_profile(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let src_index = arg(c, 1);
-    let dst_index = arg(c, 2);
-    let r = be_copy_profile(c, src_index, dst_index);
-    done_u64(c, ra, r);
+    adapt(c, e_be_copy_profile)
+}
+
+fn e_be_copy_profile(c: &mut Cpu, a: &Args) -> Done {
+    let src_index = a.w(1);
+    let dst_index = a.w(2);
+    Ok(Out::raw(be_copy_profile(c, src_index, dst_index)?))
 }
 
 fn a_be_prepare_net_profiles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = be_prepare_net_profiles(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_be_prepare_net_profiles)
+}
+
+fn e_be_prepare_net_profiles(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    be_prepare_net_profiles(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_reset_net_interfaces(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = be_reset_net_interfaces(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_be_reset_net_interfaces)
+}
+
+fn e_be_reset_net_interfaces(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    be_reset_net_interfaces(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_beoption_int_swap_player_flags(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = beoption_int_swap_player_flags(c);
-    done_u32(c, ra, v);
+    adapt(c, e_beoption_int_swap_player_flags)
+}
+
+fn e_beoption_int_swap_player_flags(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(beoption_int_swap_player_flags(c)))
 }
 
 fn a_be_set_net_string_534fc8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let src = arg64(c, 1);
-    let r = be_set_net_string_534fc8(c, src);
-    done_void(c, ra, r);
+    adapt(c, e_be_set_net_string_534fc8)
+}
+
+fn e_be_set_net_string_534fc8(c: &mut Cpu, a: &Args) -> Done {
+    let src = a.d(1);
+    be_set_net_string_534fc8(c, src)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_set_net_string_534fb8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let src = arg64(c, 1);
-    let r = be_set_net_string_534fb8(c, src);
-    done_void(c, ra, r);
+    adapt(c, e_be_set_net_string_534fb8)
+}
+
+fn e_be_set_net_string_534fb8(c: &mut Cpu, a: &Args) -> Done {
+    let src = a.d(1);
+    be_set_net_string_534fb8(c, src)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_backup_player_setup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let idx = arg(c, 1);
-    let r = be_backup_player_setup(c, idx);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_backup_player_setup)
+}
+
+fn e_be_backup_player_setup(c: &mut Cpu, a: &Args) -> Done {
+    let idx = a.w(1);
+    Ok(Out::word(be_backup_player_setup(c, idx)?))
 }
 
 fn a_be_restore_player_setup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let idx = arg(c, 1);
-    let r = be_restore_player_setup(c, idx);
-    done_void(c, ra, r);
+    adapt(c, e_be_restore_player_setup)
+}
+
+fn e_be_restore_player_setup(c: &mut Cpu, a: &Args) -> Done {
+    let idx = a.w(1);
+    be_restore_player_setup(c, idx)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_get_char_db_interface(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_get_char_db_interface(c);
-    done_u64(c, ra, r);
+    adapt(c, e_be_get_char_db_interface)
+}
+
+fn e_be_get_char_db_interface(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(be_get_char_db_interface(c)?))
 }
 
 fn a_be_get_rider_char_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let r = be_get_rider_char_name(c, rider);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_get_rider_char_name)
+}
+
+fn e_be_get_rider_char_name(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    Ok(Out::word(be_get_rider_char_name(c, rider)?))
 }
 
 fn a_be_get_rider_display_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let r = be_get_rider_display_name(c, rider);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_get_rider_display_name)
+}
+
+fn e_be_get_rider_display_name(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    Ok(Out::word(be_get_rider_display_name(c, rider)?))
 }
 
 fn a_be_get_rider_char_db_flag14(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let r = be_get_rider_char_db_flag14(c, rider);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_get_rider_char_db_flag14)
+}
+
+fn e_be_get_rider_char_db_flag14(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    Ok(Out::word(be_get_rider_char_db_flag14(c, rider)?))
 }
 
 fn a_be_network_int_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_network_int_destroy_instance(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_network_int_destroy_instance)
+}
+
+fn e_be_network_int_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    be_network_int_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_network_int_get_sync_data_size(c: &mut Cpu) {
@@ -963,18 +986,22 @@ fn a_be_network_int_get_sync_data_size(c: &mut Cpu) {
 }
 
 fn a_be_get_rider_char_db_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let rider = arg64(c, 1);
-    let r = be_get_rider_char_db_entry(c, rider);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_get_rider_char_db_entry)
+}
+
+fn e_be_get_rider_char_db_entry(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(1);
+    Ok(Out::word(be_get_rider_char_db_entry(c, rider)?))
 }
 
 fn a_be_network_int_pack_player_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let player = arg(c, 1);
-    let out = arg(c, 2);
-    let v = be_network_int_pack_player_data(c, player, out);
-    done_u32(c, ra, v);
+    adapt(c, e_be_network_int_pack_player_data)
+}
+
+fn e_be_network_int_pack_player_data(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.w(1);
+    let out = a.w(2);
+    Ok(Out::word(be_network_int_pack_player_data(c, player, out)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

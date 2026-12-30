@@ -36,7 +36,7 @@
 //! of `names` before `World_SdbHasSections` wrote them (read only after it answered nonzero).
 //! Not reproduced on purpose: cycle charges, stack frames, the stale a0 of `getBE`.
 
-use crate::abi::{arg, arg64, ret, set_fret, set_ret};
+use crate::abi::{ret, set_fret};
 use crate::call::Unwound;
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::FpuF32;
@@ -44,7 +44,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::eafile::ea_file_load_file_get_size_value;
@@ -122,11 +122,18 @@ fn a_camera_action_v01_empty_001765f8(c: &mut Cpu) {
 }
 
 fn a_direction_ne_chase_camera_algorithm_get_eye_drop_00177548(c: &mut Cpu) {
+    adapt(
+        c,
+        e_direction_ne_chase_camera_algorithm_get_eye_drop_00177548,
+    )
+}
+
+fn e_direction_ne_chase_camera_algorithm_get_eye_drop_00177548(c: &mut Cpu, _: &Args) -> Done {
     set_fret(
         c,
         direction_ne_chase_camera_algorithm_get_eye_drop_00177548(),
     );
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_debug_printf_stub_7610(c: &mut Cpu) {
@@ -135,16 +142,27 @@ fn a_debug_printf_stub_7610(c: &mut Cpu) {
 }
 
 fn a_post_race_1_chase_camera_algorithm_get_eye_drop_00178b98(c: &mut Cpu) {
+    adapt(
+        c,
+        e_post_race_1_chase_camera_algorithm_get_eye_drop_00178b98,
+    )
+}
+
+fn e_post_race_1_chase_camera_algorithm_get_eye_drop_00178b98(c: &mut Cpu, _: &Args) -> Done {
     set_fret(
         c,
         post_race_1_chase_camera_algorithm_get_eye_drop_00178b98(),
     );
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_post_race_1_chase_camera_algorithm_get_tuning_00178ba8(c: &mut Cpu) {
-    post_race_1_chase_camera_algorithm_get_tuning_00178ba8(c, arg(c, 1));
-    ret(c);
+    adapt(c, e_post_race_1_chase_camera_algorithm_get_tuning_00178ba8)
+}
+
+fn e_post_race_1_chase_camera_algorithm_get_tuning_00178ba8(c: &mut Cpu, a: &Args) -> Done {
+    post_race_1_chase_camera_algorithm_get_tuning_00178ba8(c, a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_debug_printf_stub_8f18(c: &mut Cpu) {
@@ -516,33 +534,36 @@ pub fn debug_menu_parse_world_list_file(c: &mut Cpu, this: u32, path: u32) -> R<
     Ok(())
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_debug_menu_init_world_list(c: &mut Cpu) {
+    adapt(c, e_debug_menu_init_world_list)
 }
 
-fn a_debug_menu_init_world_list(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_init_world_list(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_debug_menu_init_world_list(c: &mut Cpu, a: &Args) -> Done {
+    debug_menu_init_world_list(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_debug_menu_check_world_files(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_check_world_files(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_debug_menu_check_world_files)
+}
+
+fn e_debug_menu_check_world_files(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(debug_menu_check_world_files(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_debug_menu_parse_world_list_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debug_menu_parse_world_list_file(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_debug_menu_parse_world_list_file)
+}
+
+fn e_debug_menu_parse_world_list_file(c: &mut Cpu, a: &Args) -> Done {
+    debug_menu_parse_world_list_file(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

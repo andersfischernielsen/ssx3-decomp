@@ -9,7 +9,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_ENGINE: u32 = 0x10;
 const STATE_SCREEN: u32 = 0x40;
@@ -121,21 +121,23 @@ pub fn fe_state_mp_circuit_ctor(c: &mut Cpu, this: u64, owner: u64) -> Result<u6
 }
 
 fn fe_screen_sel_multi_init_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if fe_screen_sel_multi_init(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, fe_screen_sel_multi_init_a_entry)
+}
+
+fn fe_screen_sel_multi_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    fe_screen_sel_multi_init(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn fe_screen_sel_multi_on_widget_created_a(c: &mut Cpu) {
-    let item = abi::arg(c, 1);
-    let ra = c.g[RA][0];
-    if fe_screen_sel_multi_on_widget_created(c, item).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, fe_screen_sel_multi_on_widget_created_a_entry)
+}
+
+fn fe_screen_sel_multi_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.w(1);
+    fe_screen_sel_multi_on_widget_created(c, item)?;
+    Ok(Out::VOID)
 }
 
 fn fescreen_sel_multi_on_widget_action_a(c: &mut Cpu) {

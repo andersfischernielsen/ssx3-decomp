@@ -9,9 +9,24 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_database, with_database};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::scratch::lend;
+
+#[cfg(test)]
+macro_rules! unary_value_adapter {
+    ($adapter:ident, $body:ident) => {
+        fn $adapter(c: &mut Cpu) {
+            let this = abi::arg64(c, 0);
+            let ra = c.g[RA][0];
+            if let Ok(result) = $body(c, this) {
+                c.g[V0][0] = result;
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
 
 mod module {
     pub const VTABLE: u32 = 0;
@@ -431,20 +446,6 @@ pub fn ovui_sound_ctor(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     sound_ctor(c, this, OV_SOUND_VTABLE)
 }
 
-macro_rules! unary_value_adapter {
-    ($adapter:ident, $body:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            let this = abi::arg64(c, 0);
-            let ra = c.g[RA][0];
-            if let Ok(result) = $body(c, this) {
-                c.g[V0][0] = result;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 macro_rules! unary_void_adapter {
     ($adapter:ident, $body:ident) => {
         #[cfg(test)]
@@ -467,8 +468,23 @@ unary_value_adapter!(femodule_try_exit_a, femodule_try_exit);
 // (0x0019cf40).a3 and PreviewUnload (0x0019eba0).a3 via 0x001a04c8.
 // Boundary prototype: tests::fe_module_unload_boundary.
 unary_void_adapter!(fe_module_unload_a, fe_module_unload);
-unary_value_adapter!(feui_sound_ctor_a, feui_sound_ctor);
-unary_value_adapter!(ovui_sound_ctor_a, ovui_sound_ctor);
+fn feui_sound_ctor_a(c: &mut Cpu) {
+    adapt(c, feui_sound_ctor_a_entry)
+}
+
+fn feui_sound_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(feui_sound_ctor(c, this)?))
+}
+
+fn ovui_sound_ctor_a(c: &mut Cpu) {
+    adapt(c, ovui_sound_ctor_a_entry)
+}
+
+fn ovui_sound_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ovui_sound_ctor(c, this)?))
+}
 
 // Hold 0x001a2bc0: femodule_unload_anim_data omits unproved a1 at
 // FreeChanCaches (0x00311110); its compatibility lane is not yet a closed
@@ -560,7 +576,15 @@ pub fn fe_module_enter(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-unary_value_adapter!(fe_module_ctor_a, fe_module_ctor);
+fn fe_module_ctor_a(c: &mut Cpu) {
+    adapt(c, fe_module_ctor_a_entry)
+}
+
+fn fe_module_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_module_ctor(c, this)?))
+}
+
 // Hold 0x001a1dc0: fe_module_enter omits unproved a3 at ResetProfile
 // (0x0014de28) and SetPhase (0x0014de68).
 // Boundary prototype: tests::fe_module_enter_boundary.
@@ -572,20 +596,22 @@ unary_void_adapter!(fe_module_enter_a, fe_module_enter);
 // dead and `call` zeroing them changes nothing observable (a2/a3 of 0x398038 and 0x1a39f0 are
 // also closed in docs/porting/main-dropped-args.tsv). Boundary: tests::boot_movies_update_boundary.
 fn boot_movies_update_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if boot_movies_update(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, boot_movies_update_a_entry)
+}
+
+fn boot_movies_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    boot_movies_update(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn fe_module_load_anim_data_2_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if fe_module_load_anim_data_2(c).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, fe_module_load_anim_data_2_a_entry)
+}
+
+fn fe_module_load_anim_data_2_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    fe_module_load_anim_data_2(c)?;
+    Ok(Out::VOID)
 }
 
 fn push_initial_state(c: &mut Cpu, this: u64, size: u64, name: u32, constructor: u32) -> Flow {
@@ -671,21 +697,23 @@ pub fn fe_ui_sound_v02(c: &mut Cpu, selection: u32) -> Flow {
 }
 
 fn ovui_sound_v02_a(c: &mut Cpu) {
-    let selection = abi::arg(c, 1);
-    let ra = c.g[RA][0];
-    if ovui_sound_v02(c, selection).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, ovui_sound_v02_a_entry)
+}
+
+fn ovui_sound_v02_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let selection = a.w(1);
+    ovui_sound_v02(c, selection)?;
+    Ok(Out::VOID)
 }
 
 fn fe_ui_sound_v02_a(c: &mut Cpu) {
-    let selection = abi::arg(c, 1);
-    let ra = c.g[RA][0];
-    if fe_ui_sound_v02(c, selection).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, fe_ui_sound_v02_a_entry)
+}
+
+fn fe_ui_sound_v02_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let selection = a.w(1);
+    fe_ui_sound_v02(c, selection)?;
+    Ok(Out::VOID)
 }
 
 pub fn fe_screen_sel_multi_ctor(c: &mut Cpu, this: u64, owner: u64) -> Result<u64, Unwound> {

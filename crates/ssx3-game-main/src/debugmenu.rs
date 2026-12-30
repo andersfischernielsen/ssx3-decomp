@@ -12,12 +12,13 @@
 //! Not reproduced on purpose: cycle charges, the 0x30..0x50 stack frames and the saved
 //! registers. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::RA;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -249,46 +250,104 @@ pub fn snow_surface_menu_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a void function that made calls: restore the caller's return address and return
-/// (nothing if a callee unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_render_toggles_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_render_toggles_menu_dtor)
 }
 
-macro_rules! dtor_adapters {
-    ($(($adapter:ident, $native:ident)),* $(,)?) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                let r = $native(c, arg64(c, 0), arg64(c, 1));
-                done_void(c, ra, r);
-            }
-        )*
-    };
+fn e_render_toggles_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    render_toggles_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
-dtor_adapters!(
-    (a_render_toggles_menu_dtor, render_toggles_menu_dtor),
-    (
-        a_visual_effects_test_menu_dtor,
-        visual_effects_test_menu_dtor
-    ),
-    (a_depth_fog_menu_dtor, depth_fog_menu_dtor),
-    (a_snowfall_toggles_menu_dtor, snowfall_toggles_menu_dtor),
-    (
-        a_visual_effects_main_menu_dtor,
-        visual_effects_main_menu_dtor
-    ),
-    (a_plants_menu_dtor, plants_menu_dtor),
-    (a_height_fog_menu_dtor, height_fog_menu_dtor),
-    (a_detail_system_menu_dtor, detail_system_menu_dtor),
-    (a_shell_renderer_menu_dtor, shell_renderer_menu_dtor),
-    (a_shadow_menu_dtor, shadow_menu_dtor),
-    (a_snow_surface_menu_dtor, snow_surface_menu_dtor),
-);
+fn a_visual_effects_test_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_visual_effects_test_menu_dtor)
+}
+
+fn e_visual_effects_test_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    visual_effects_test_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_depth_fog_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_depth_fog_menu_dtor)
+}
+
+fn e_depth_fog_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    depth_fog_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_snowfall_toggles_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_snowfall_toggles_menu_dtor)
+}
+
+fn e_snowfall_toggles_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    snowfall_toggles_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_visual_effects_main_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_visual_effects_main_menu_dtor)
+}
+
+fn e_visual_effects_main_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    visual_effects_main_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_plants_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_plants_menu_dtor)
+}
+
+fn e_plants_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    plants_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_height_fog_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_height_fog_menu_dtor)
+}
+
+fn e_height_fog_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    height_fog_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_detail_system_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_detail_system_menu_dtor)
+}
+
+fn e_detail_system_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    detail_system_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_shell_renderer_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_shell_renderer_menu_dtor)
+}
+
+fn e_shell_renderer_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    shell_renderer_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_shadow_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_shadow_menu_dtor)
+}
+
+fn e_shadow_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    shadow_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_snow_surface_menu_dtor(c: &mut Cpu) {
+    adapt(c, e_snow_surface_menu_dtor)
+}
+
+fn e_snow_surface_menu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    snow_surface_menu_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

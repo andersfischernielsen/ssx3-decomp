@@ -26,7 +26,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -566,51 +566,69 @@ fn done_opt_u32(c: &mut Cpu, ra: u64, r: R<Option<u32>>) {
 }
 
 fn a_ssxaudio_rider_say_20d3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let rider = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let r = ssxaudio_rider_say_20d3(c, this, rider, a2);
-    done_void(c, ra, r);
+    adapt(c, e_ssxaudio_rider_say_20d3)
+}
+
+fn e_ssxaudio_rider_say_20d3(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let rider = a.d(1);
+    let a2 = a.d(2);
+    ssxaudio_rider_say_20d3(c, this, rider, a2)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssxaudio_rider_say_20d4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let rider = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let r = ssxaudio_rider_say_20d4(c, this, rider, a2);
-    done_void(c, ra, r);
+    adapt(c, e_ssxaudio_rider_say_20d4)
+}
+
+fn e_ssxaudio_rider_say_20d4(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let rider = a.d(1);
+    let a2 = a.d(2);
+    ssxaudio_rider_say_20d4(c, this, rider, a2)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssxaudio_rider_say_20b9(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let rider = arg64(c, 1);
-    let r = ssxaudio_rider_say_20b9(c, this, rider);
-    done_void(c, ra, r);
+    adapt(c, e_ssxaudio_rider_say_20b9)
+}
+
+fn e_ssxaudio_rider_say_20b9(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let rider = a.d(1);
+    ssxaudio_rider_say_20b9(c, this, rider)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_rider_say_20b8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let rider = arg64(c, 1);
-    let r = ssx_audio_system_rider_say_20b8(c, this, rider);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_rider_say_20b8)
+}
+
+fn e_ssx_audio_system_rider_say_20b8(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let rider = a.d(1);
+    ssx_audio_system_rider_say_20b8(c, this, rider)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_trigger_speech_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let event = arg64(c, 1);
-    let r = ssx_audio_system_trigger_speech_event(c, this, event);
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_trigger_speech_event)
+}
+
+fn e_ssx_audio_system_trigger_speech_event(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    Ok(Out::word(ssx_audio_system_trigger_speech_event(
+        c, this, event,
+    )?))
 }
 
 fn a_ssx_audio_system_return_true_1bd0(c: &mut Cpu) {
-    let v = ssx_audio_system_return_true_1bd0(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssx_audio_system_return_true_1bd0)
+}
+
+fn e_ssx_audio_system_return_true_1bd0(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_return_true_1bd0(c)))
 }
 
 fn a_ssx_audio_system_get_finish_speech_mask(c: &mut Cpu) {
@@ -629,17 +647,23 @@ fn a_ssx_audio_system_get_character_voice_group(c: &mut Cpu) {
 }
 
 fn a_ssx_audio_system_dj_say_210b(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = ssx_audio_system_dj_say_210b(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say_210b)
+}
+
+fn e_ssx_audio_system_dj_say_210b(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    ssx_audio_system_dj_say_210b(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_dj_say_212d(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = ssx_audio_system_dj_say_212d(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say_212d)
+}
+
+fn e_ssx_audio_system_dj_say_212d(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    ssx_audio_system_dj_say_212d(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

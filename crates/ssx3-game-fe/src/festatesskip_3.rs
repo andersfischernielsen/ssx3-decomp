@@ -15,18 +15,19 @@
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored
 //! adapters are listed in the test-only `CANDIDATES`.
 
-use crate::abi;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -138,39 +139,6 @@ fn locale_text(c: &mut Cpu, name: u32) -> R<u64> {
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
 
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A typed body that calls guest code and either returns `v0` or leaves it as the caller had it
-/// (`None`: no instruction of that path wrote `v0`).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 // ---------------------------------------------------------------------------------------------
 // Shared constants.
 
@@ -267,7 +235,14 @@ pub fn save_records_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, OV_STATE_INIT, &[this])
 }
-value_adapter!(save_records_init_a, save_records_init, this = 0);
+pub fn save_records_init_a(c: &mut Cpu) {
+    adapt(c, save_records_init_a_entry)
+}
+
+fn save_records_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(save_records_init(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenMultiFreestylePre_TransitionIn (0x1fcec0).
@@ -343,12 +318,15 @@ pub fn mfpre_transition_in(c: &mut Cpu, this: u64, active: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    mfpre_transition_in_a,
-    mfpre_transition_in,
-    this = 0,
-    active = 1
-);
+pub fn mfpre_transition_in_a(c: &mut Cpu) {
+    adapt(c, mfpre_transition_in_a_entry)
+}
+
+fn mfpre_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    Ok(Out::raw(mfpre_transition_in(c, this, active)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenPauseFreeride_OnWidgetAction (0x1f8948; ovtemplatepausemenu.cpp).
@@ -632,13 +610,16 @@ pub fn pause_freeride_on_widget_action(
     };
     Ok(Some(answer))
 }
-option_adapter!(
-    pause_freeride_on_widget_action_a,
-    pause_freeride_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn pause_freeride_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, pause_freeride_on_widget_action_a_entry)
+}
+
+fn pause_freeride_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(pause_freeride_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Callees and words of the pre-event screens.
@@ -897,7 +878,14 @@ pub fn race_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
     let cam = call(c, CAMERA_MANAGER, &[])?;
     call(c, CAMERA_TAIL_2A31C0, &[cam])
 }
-value_adapter!(race_pre_init_a, race_pre_init, this = 0);
+pub fn race_pre_init_a(c: &mut Cpu) {
+    adapt(c, race_pre_init_a_entry)
+}
+
+fn race_pre_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(race_pre_init(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Candidates.

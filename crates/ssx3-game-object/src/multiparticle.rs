@@ -26,7 +26,6 @@
 //! that ignore them, the dead `count == 0` allocation-size scratch in `AnimCombo_ctor_2`, and
 //! incidental GPR quad/return scratch. Kernel services: none.
 
-use crate::abi::{arg64, farg};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::multiparticle_state::MultiParticle;
@@ -34,7 +33,7 @@ use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     node_instance, read_anim_node, read_frame_matrix, with_anim_object,
 };
@@ -1026,158 +1025,210 @@ pub fn multi_particle_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_multi_particle_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_update)
+}
+
+fn e_multi_particle_update(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_remove_section_instances(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_remove_section_instances(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_remove_section_instances)
+}
+
+fn e_multi_particle_remove_section_instances(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_remove_section_instances(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_add_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_add_instance(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_add_instance)
+}
+
+fn e_multi_particle_add_instance(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_add_instance(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_remove_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_remove_instance(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_remove_instance)
+}
+
+fn e_multi_particle_remove_instance(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_remove_instance(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_man_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_rail_man_ctor)
+}
+
+fn e_rail_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rail_man_ctor(c, a.d(0), a.d(1), a.d(3))?))
 }
 
 fn a_railman_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = railman_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_railman_ctor_2)
+}
+
+fn e_railman_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(railman_ctor_2(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_rail_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rail_man_dtor)
+}
+
+fn e_rail_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rail_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_railman_on_section_unload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = railman_on_section_unload(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_railman_on_section_unload)
+}
+
+fn e_railman_on_section_unload(c: &mut Cpu, a: &Args) -> Done {
+    railman_on_section_unload(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_man_enable_rail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_man_enable_rail(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rail_man_enable_rail)
+}
+
+fn e_rail_man_enable_rail(c: &mut Cpu, a: &Args) -> Done {
+    rail_man_enable_rail(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_man_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_man_save(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_rail_man_save)
+}
+
+fn e_rail_man_save(c: &mut Cpu, a: &Args) -> Done {
+    rail_man_save(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_combo_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_combo_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_anim_combo_ctor_2)
+}
+
+fn e_anim_combo_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_combo_ctor_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_anim_combo_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_combo_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_anim_combo_dtor)
+}
+
+fn e_anim_combo_dtor(c: &mut Cpu, a: &Args) -> Done {
+    anim_combo_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_combo_v42(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_combo_v42(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_anim_combo_v42)
+}
+
+fn e_anim_combo_v42(c: &mut Cpu, a: &Args) -> Done {
+    anim_combo_v42(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_combo_v36(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_combo_v36(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_anim_combo_v36)
+}
+
+fn e_anim_combo_v36(c: &mut Cpu, a: &Args) -> Done {
+    anim_combo_v36(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_combo_snapshot_matrices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_combo_snapshot_matrices(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_anim_combo_snapshot_matrices)
+}
+
+fn e_anim_combo_snapshot_matrices(c: &mut Cpu, a: &Args) -> Done {
+    anim_combo_snapshot_matrices(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_combo_kill(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_combo_kill(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_anim_combo_kill)
+}
+
+fn e_anim_combo_kill(c: &mut Cpu, a: &Args) -> Done {
+    anim_combo_kill(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_combo_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_combo_save(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_anim_combo_save)
+}
+
+fn e_anim_combo_save(c: &mut Cpu, a: &Args) -> Done {
+    anim_combo_save(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_delta_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_delta_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_anim_delta_ctor)
+}
+
+fn e_anim_delta_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_delta_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_anim_delta_v36(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_delta_v36(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        farg(c, 0),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_anim_delta_v36)
+}
+
+fn e_anim_delta_v36(c: &mut Cpu, a: &Args) -> Done {
+    anim_delta_v36(c, a.d(0), a.d(1), a.f(0), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_delta_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_delta_save(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_anim_delta_save)
+}
+
+fn e_anim_delta_save(c: &mut Cpu, a: &Args) -> Done {
+    anim_delta_save(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_emit_at_instances(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_emit_at_instances(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_emit_at_instances)
+}
+
+fn e_multi_particle_emit_at_instances(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_emit_at_instances(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_particle_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_particle_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multi_particle_save)
+}
+
+fn e_multi_particle_save(c: &mut Cpu, a: &Args) -> Done {
+    multi_particle_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

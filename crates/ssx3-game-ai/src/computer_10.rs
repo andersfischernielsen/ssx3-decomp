@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Rider, path_vcall, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -652,67 +653,95 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_computer_actor_rider_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_load_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_load_state)
+}
+
+fn e_computer_actor_rider_load_state(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_think_board_press(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_think_board_press(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_think_board_press)
+}
+
+fn e_computer_actor_rider_think_board_press(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_think_board_press(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_think_railslide(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_think_railslide(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_think_railslide)
+}
+
+fn e_computer_actor_rider_think_railslide(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_think_railslide(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_has_path_event_0f(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_has_path_event_0f(c, arg(c, 0));
-    if let Ok(found) = r {
-        set_ret(c, found as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_computer_actor_rider_has_path_event_0f)
+}
+
+fn e_computer_actor_rider_has_path_event_0f(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        computer_actor_rider_has_path_event_0f(c, a.w(0))? as u32,
+    ))
 }
 
 fn a_computer_actor_rider_get_aggression_mode(c: &mut Cpu) {
-    let v = computer_actor_rider_get_aggression_mode(arg(c, 1), arg(c, 2));
+    adapt(c, e_computer_actor_rider_get_aggression_mode)
+}
+
+fn e_computer_actor_rider_get_aggression_mode(c: &mut Cpu, a: &Args) -> Done {
+    let v = computer_actor_rider_get_aggression_mode(a.w(1), a.w(2));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_init_difficulty(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_init_difficulty(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_init_difficulty)
+}
+
+fn e_computer_actor_rider_init_difficulty(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_init_difficulty(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_set_attribs_for_peak(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_set_attribs_for_peak(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_set_attribs_for_peak)
+}
+
+fn e_computer_actor_rider_set_attribs_for_peak(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_set_attribs_for_peak(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_report_rider_hit1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_report_rider_hit1(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_report_rider_hit1)
+}
+
+fn e_rider_report_rider_hit1(c: &mut Cpu, a: &Args) -> Done {
+    rider_report_rider_hit1(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_report_rider_hit2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_report_rider_hit2(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_report_rider_hit2)
+}
+
+fn e_rider_report_rider_hit2(c: &mut Cpu, a: &Args) -> Done {
+    rider_report_rider_hit2(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_report_rider_hit3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_report_rider_hit3(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_report_rider_hit3)
+}
+
+fn e_rider_report_rider_hit3(c: &mut Cpu, a: &Args) -> Done {
+    rider_report_rider_hit3(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_v13(c: &mut Cpu) {

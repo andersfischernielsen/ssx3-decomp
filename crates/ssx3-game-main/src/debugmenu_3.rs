@@ -17,12 +17,11 @@
 //! for callees that ignore them (the zeroed `a1`..`a3`/`t0`..`t3` lanes; `cIntMenuItem_ctor` gets its
 //! `t0` max and `t1` name explicitly). Kernel services: none.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -226,13 +225,11 @@ pub fn render_toggles_menu_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_render_toggles_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render_toggles_menu_ctor(c, arg64(c, 0));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_render_toggles_menu_ctor)
+}
+
+fn e_render_toggles_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(render_toggles_menu_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

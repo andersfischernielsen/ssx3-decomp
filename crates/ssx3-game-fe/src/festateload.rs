@@ -6,10 +6,12 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 mod state {
     pub const VTABLE: u32 = 0x08;
@@ -358,73 +360,159 @@ pub fn mem_card_on_widget_notify() -> u32 {
 
 pub fn event_select_v13() {}
 
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn on_activate_a(c: &mut Cpu) {
+    adapt(c, on_activate_a_entry)
 }
 
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value as u64;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    event_select_on_activate(c, this)?;
+    Ok(Out::VOID)
 }
 
-flow_adapter!(on_activate_a, event_select_on_activate, this = 0);
-flow_adapter!(shutdown_a, event_select_shutdown, this = 0);
-flow_adapter!(
-    on_widget_action_a,
-    event_select_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
-value_adapter!(
-    on_widget_notify_a,
-    event_select_on_widget_notify,
-    this = 0,
-    widget = 1,
-    notification = 2
-);
-value_adapter!(handle_input_a, event_select_handle_input, this = 0);
-flow_adapter!(post_input_a, event_select_post_input, this = 0, input = 1);
-flow_adapter!(update_a, event_select_update, this = 0);
-flow_adapter!(mem_card_dtor_a, mem_card_dtor, this = 0, flags = 1);
-flow_adapter!(event_select_dtor_a, event_select_dtor, this = 0, flags = 1);
-value_adapter!(event_select_ctor_a, event_select_ctor, this = 0);
-value_adapter!(
-    on_widget_created_a,
-    event_select_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(init_a, event_select_init, this = 0);
-value_adapter!(
-    transition_in_a,
-    event_select_transition_in,
-    this = 0,
-    active = 1
-);
-value_adapter!(mem_card_ctor_a, mem_card_ctor, this = 0, ui = 1);
+fn shutdown_a(c: &mut Cpu) {
+    adapt(c, shutdown_a_entry)
+}
+
+fn shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    event_select_shutdown(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn on_widget_action_a(c: &mut Cpu) {
+    adapt(c, on_widget_action_a_entry)
+}
+
+fn on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    event_select_on_widget_action(c, this, widget, action)?;
+    Ok(Out::VOID)
+}
+
+fn on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, on_widget_notify_a_entry)
+}
+
+fn on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let notification = a.d(2);
+    Ok(Out::raw(
+        event_select_on_widget_notify(c, this, widget, notification)? as u64,
+    ))
+}
+
+fn handle_input_a(c: &mut Cpu) {
+    adapt(c, handle_input_a_entry)
+}
+
+fn handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(event_select_handle_input(c, this)?))
+}
+
+fn post_input_a(c: &mut Cpu) {
+    adapt(c, post_input_a_entry)
+}
+
+fn post_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    event_select_post_input(c, this, input)?;
+    Ok(Out::VOID)
+}
+
+fn update_a(c: &mut Cpu) {
+    adapt(c, update_a_entry)
+}
+
+fn update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    event_select_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn mem_card_dtor_a(c: &mut Cpu) {
+    adapt(c, mem_card_dtor_a_entry)
+}
+
+fn mem_card_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    mem_card_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+fn event_select_dtor_a(c: &mut Cpu) {
+    adapt(c, event_select_dtor_a_entry)
+}
+
+fn event_select_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    event_select_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+fn event_select_ctor_a(c: &mut Cpu) {
+    adapt(c, event_select_ctor_a_entry)
+}
+
+fn event_select_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(event_select_ctor(c, this)?))
+}
+
+fn on_widget_created_a(c: &mut Cpu) {
+    adapt(c, on_widget_created_a_entry)
+}
+
+fn on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(event_select_on_widget_created(c, this, widget)?))
+}
+
+fn init_a(c: &mut Cpu) {
+    adapt(c, init_a_entry)
+}
+
+fn init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    event_select_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn transition_in_a(c: &mut Cpu) {
+    adapt(c, transition_in_a_entry)
+}
+
+fn transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    Ok(Out::raw(event_select_transition_in(c, this, active)?))
+}
+
+fn mem_card_ctor_a(c: &mut Cpu) {
+    adapt(c, mem_card_ctor_a_entry)
+}
+
+fn mem_card_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    Ok(Out::raw(mem_card_ctor(c, this, ui)?))
+}
 
 fn mem_card_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, mem_card_on_widget_notify_a_entry)
+}
+
+fn mem_card_on_widget_notify_a_entry(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, mem_card_on_widget_notify());
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn event_select_v13_a(c: &mut Cpu) {

@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -526,21 +527,19 @@ fn a_ps2_graphics_man_emit_blur_downsample(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_emit_blended_fill(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_emit_blended_fill(
+    adapt(c, e_ps2_graphics_man_emit_blended_fill)
+}
+
+fn e_ps2_graphics_man_emit_blended_fill(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_emit_blended_fill(
         c,
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

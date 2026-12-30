@@ -20,7 +20,6 @@
 //! Uncertain: whether the world-trigger timer callback member pointer at 0x4a3600 is fixed for
 //! the loaded image (it is read from guest memory as the old body does).
 
-use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -31,7 +30,7 @@ use ssx3_game_base::audio::{
     with_audio_base,
 };
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -760,107 +759,131 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ssx_audio_system_exit_game(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_exit_game)
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
+fn e_ssx_audio_system_exit_game(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_exit_game(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_u32(c, ra, r);
-        }
-    };
+fn a_ssx_audio_system_unload_memory_bank(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_unload_memory_bank)
 }
 
-void_adapter!(a_ssx_audio_system_exit_game, ssx_audio_system_exit_game, 0);
-void_adapter!(
-    a_ssx_audio_system_unload_memory_bank,
-    ssx_audio_system_unload_memory_bank,
-    0,
-    1
-);
-void_adapter!(
-    a_ssx_audio_system_on_quick_restart,
-    ssx_audio_system_on_quick_restart,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_start_pre_race_music,
-    ssx_audio_system_start_pre_race_music,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_inc_channel_volume,
-    ssx_audio_system_inc_channel_volume,
-    0,
-    1
-);
-void_adapter!(
-    a_ssx_audio_system_dec_channel_volume,
-    ssx_audio_system_dec_channel_volume,
-    0,
-    1
-);
-void_adapter!(
-    a_ssx_audio_system_prev_debug_mode,
-    ssx_audio_system_prev_debug_mode,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_next_debug_mode,
-    ssx_audio_system_next_debug_mode,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_schedule_trigger_timer,
-    ssx_audio_system_schedule_trigger_timer,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_apply_music_trigger_paint,
-    ssx_audio_system_apply_music_trigger_paint,
-    0,
-    1,
-    2
-);
-value_adapter!(
-    a_ssx_audio_system_get_output_mode_option,
-    ssx_audio_system_get_output_mode_option,
-    0
-);
-void_adapter!(
-    a_snd_load_queue_finish_current,
-    snd_load_queue_finish_current,
-    0,
-    1
-);
-void_adapter!(
-    a_ssx_audio_system_on_rider_finish_2,
-    ssx_audio_system_on_rider_finish_2,
-    0,
-    1
-);
+fn e_ssx_audio_system_unload_memory_bank(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_unload_memory_bank(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_on_quick_restart(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_on_quick_restart)
+}
+
+fn e_ssx_audio_system_on_quick_restart(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_quick_restart(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_start_pre_race_music(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_start_pre_race_music)
+}
+
+fn e_ssx_audio_system_start_pre_race_music(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_start_pre_race_music(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_inc_channel_volume(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_inc_channel_volume)
+}
+
+fn e_ssx_audio_system_inc_channel_volume(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_inc_channel_volume(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_dec_channel_volume(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_dec_channel_volume)
+}
+
+fn e_ssx_audio_system_dec_channel_volume(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dec_channel_volume(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_prev_debug_mode(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_prev_debug_mode)
+}
+
+fn e_ssx_audio_system_prev_debug_mode(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_prev_debug_mode(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_next_debug_mode(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_next_debug_mode)
+}
+
+fn e_ssx_audio_system_next_debug_mode(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_next_debug_mode(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_schedule_trigger_timer(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_schedule_trigger_timer)
+}
+
+fn e_ssx_audio_system_schedule_trigger_timer(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_schedule_trigger_timer(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_apply_music_trigger_paint(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_apply_music_trigger_paint)
+}
+
+fn e_ssx_audio_system_apply_music_trigger_paint(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_apply_music_trigger_paint(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_get_output_mode_option(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_get_output_mode_option)
+}
+
+fn e_ssx_audio_system_get_output_mode_option(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_get_output_mode_option(
+        c,
+        a.w(0),
+    )?))
+}
+
+fn a_snd_load_queue_finish_current(c: &mut Cpu) {
+    adapt(c, e_snd_load_queue_finish_current)
+}
+
+fn e_snd_load_queue_finish_current(c: &mut Cpu, a: &Args) -> Done {
+    snd_load_queue_finish_current(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_on_rider_finish_2(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_on_rider_finish_2)
+}
+
+fn e_ssx_audio_system_on_rider_finish_2(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_rider_finish_2(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
+}
 
 fn a_ssx_audio_system_trigger_timer_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_trigger_timer_callback(c);
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_trigger_timer_callback)
+}
+
+fn e_ssx_audio_system_trigger_timer_callback(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_trigger_timer_callback(c)?))
 }
 
 fn a_ssx_audio_system_empty_crowd_handler(c: &mut Cpu) {
@@ -871,11 +894,11 @@ fn a_ssx_audio_system_empty_crowd_handler(c: &mut Cpu) {
 }
 
 fn a_ssx_audio_system_take_boot_movie_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flag = ssx_audio_system_take_boot_movie_flag(c, arg(c, 0));
-    set_ret(c, flag);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ssx_audio_system_take_boot_movie_flag)
+}
+
+fn e_ssx_audio_system_take_boot_movie_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_take_boot_movie_flag(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

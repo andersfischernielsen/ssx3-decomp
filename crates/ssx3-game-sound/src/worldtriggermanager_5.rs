@@ -35,6 +35,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     SND_PLAY_OPTS, SsxAudio, read_audio, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::vbase::vbase;
 
@@ -503,11 +504,12 @@ pub fn world_trigger_instance_update(c: &mut Cpu, this: u32) -> R<()> {
 
 /// The adapter for 0x002b4c38.
 fn a_world_trigger_instance_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if world_trigger_instance_update(c, crate::abi::arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_world_trigger_instance_update)
+}
+
+fn e_world_trigger_instance_update(c: &mut Cpu, a: &Args) -> Done {
+    world_trigger_instance_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -8,9 +8,10 @@
 //! raw. One typed access per call. Left out on purpose: cycle charges, `HI` and `LO`, and the
 //! scratch registers (every caller reads `v0`).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::wscript_state::{MissionMenuQueue, read_menu_queue, with_menu_queue};
 
 const ENTRY_SIZE: u32 = 0xc;
@@ -49,15 +50,19 @@ fn event_queue_pop(c: &mut Cpu, queue: u32) -> u32 {
 }
 
 fn a_event_queue_pop(c: &mut Cpu) {
-    let event = event_queue_pop(c, arg(c, 0));
-    set_ret(c, event);
-    ret(c);
+    adapt(c, e_event_queue_pop)
+}
+
+fn e_event_queue_pop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(event_queue_pop(c, a.w(0))))
 }
 
 fn a_event_queue_peek(c: &mut Cpu) {
-    let event = event_queue_peek(c, arg(c, 0));
-    set_ret(c, event);
-    ret(c);
+    adapt(c, e_event_queue_peek)
+}
+
+fn e_event_queue_peek(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(event_queue_peek(c, a.w(0))))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

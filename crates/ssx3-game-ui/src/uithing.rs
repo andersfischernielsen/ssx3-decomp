@@ -22,14 +22,14 @@
 //! register leftovers of the frame/colour conversions. Kernel services: none. No function is
 //! held out.
 
-use crate::abi::{arg, arg64, farg, set_ret};
+use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -536,82 +536,84 @@ pub fn ui_object_get_world_position_value(c: &mut Cpu, this: u32) -> [u32; 3] {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ui_object_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_object_load(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_ui_object_load)
+}
+
+fn e_ui_object_load(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ui_object_load(c, a.w(0), a.w(1))?))
 }
 
 fn a_uiobject_get_event_thread(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uiobject_get_event_thread(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_uiobject_get_event_thread)
+}
+
+fn e_uiobject_get_event_thread(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uiobject_get_event_thread(c, a.w(0), a.w(1))))
 }
 
 fn a_ui_object_update_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_object_update_anim(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_object_update_anim)
+}
+
+fn e_ui_object_update_anim(c: &mut Cpu, a: &Args) -> Done {
+    ui_object_update_anim(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_uiobject_get_user_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uiobject_get_user_data(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_uiobject_get_user_data)
+}
+
+fn e_uiobject_get_user_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uiobject_get_user_data(c, a.w(0), a.w(1))))
 }
 
 fn a_uiobject_set_user_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    uiobject_set_user_data(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_uiobject_set_user_data)
+}
+
+fn e_uiobject_set_user_data(c: &mut Cpu, a: &Args) -> Done {
+    uiobject_set_user_data(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_ui_text_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_text_ctor)
+}
+
+fn e_ui_text_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_text_ctor(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_uitext_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uitext_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_uitext_load)
+}
+
+fn e_uitext_load(c: &mut Cpu, a: &Args) -> Done {
+    uitext_load(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_uitext_get_font(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uitext_get_font(c, arg(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_uitext_get_font)
+}
+
+fn e_uitext_get_font(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uitext_get_font(c, a.w(0))))
 }
 
 fn a_ui_object_set_anim_param(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_object_set_anim_param(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_object_set_anim_param)
+}
+
+fn e_ui_object_set_anim_param(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_object_set_anim_param(
+        c,
+        a.w(0),
+        a.w(1),
+        a.f(0),
+    )))
 }
 
 fn a_ui_object_set_anim_params(c: &mut Cpu) {

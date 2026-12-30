@@ -21,13 +21,12 @@
 //! pass-3 switch reads the uninitialised stack word at `sp+8`: the 8-byte pass table only has two
 //! entries, the typed body takes no switch for pass 3). Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::railmodifier_3::lend_cursor;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -463,19 +462,12 @@ fn draw_passes(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_ps2_graphics_man_render_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_render_frame(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_render_frame)
+}
+
+fn e_ps2_graphics_man_render_frame(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_render_frame(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

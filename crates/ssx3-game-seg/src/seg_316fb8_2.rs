@@ -29,12 +29,13 @@
 //! version starts it at 0. Writes the old `__sccl` made below its table (a `%[` member byte of
 //! 0x80 or more indexes as a signed byte) are dropped. Kernel services: none.
 
-use crate::abi::{arg, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::stdio::{mbtowc_value, sccl_value};
 
@@ -181,15 +182,6 @@ fn stuck(c: &mut Cpu, what: &str) -> Unwound {
 /// Call `target` with whole 64-bit register arguments and return its whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     Ok(icall(c, target, &Args::whole_zeroed(args, 8))?.v0)
-}
-
-/// Leave with `r` as the result, returning to `ra`; nothing when a callee unwound.
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 // --- The scan state. ---------------------------------------------------------------------------
@@ -948,9 +940,11 @@ fn scan_float(c: &mut Cpu, s: &mut Scan, flags: u32, width: u32) -> R<Flow> {
 }
 
 fn a_svfscanf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = svfscanf(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_svfscanf)
+}
+
+fn e_svfscanf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(svfscanf(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

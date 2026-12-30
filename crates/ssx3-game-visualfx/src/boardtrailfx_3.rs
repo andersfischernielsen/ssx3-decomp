@@ -24,14 +24,14 @@
 //! incidental final `v0` of the void trail update, the VU0 `vf3`..`vf5` and `g[2]` leftovers of
 //! the trail vectors, and the dead stack copies of the vector scratch. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32, add4, floats, sub4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lighting::HANDLER_PLAYER_LIGHTS;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_trick_boost_fx, with_trick_boost_fx};
@@ -420,56 +420,78 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+fn a_c_cut_scene_transition_man_ctor(c: &mut Cpu) {
+    adapt(c, e_c_cut_scene_transition_man_ctor)
 }
 
-fn a_c_cut_scene_transition_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_cut_scene_transition_man_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+fn e_c_cut_scene_transition_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_cut_scene_transition_man_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_c_cut_scene_transition_man_start_in(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_cut_scene_transition_man_start_in(c, arg64(c, 0), farg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_cut_scene_transition_man_start_in)
+}
+
+fn e_c_cut_scene_transition_man_start_in(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_cut_scene_transition_man_start_in(
+        c,
+        a.d(0),
+        a.f(0),
+    )?))
 }
 
 fn a_c_cut_scene_transition_man_start_out(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_cut_scene_transition_man_start_out(c, arg(c, 0), farg(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_c_cut_scene_transition_man_start_out)
+}
+
+fn e_c_cut_scene_transition_man_start_out(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_cut_scene_transition_man_start_out(
+        c,
+        a.w(0),
+        a.f(0),
+    )))
 }
 
 fn a_c_cut_scene_transition_man_force_on(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_cut_scene_transition_man_force_on(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_cut_scene_transition_man_force_on)
+}
+
+fn e_c_cut_scene_transition_man_force_on(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_cut_scene_transition_man_force_on(c, a.d(0))?))
 }
 
 fn a_c_cut_scene_transition_man_set_paused(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_cut_scene_transition_man_set_paused(c, arg(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_c_cut_scene_transition_man_set_paused)
+}
+
+fn e_c_cut_scene_transition_man_set_paused(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_cut_scene_transition_man_set_paused(
+        c,
+        a.w(0),
+        a.d(1),
+    )))
 }
 
 fn a_rider_base_reset_power_up_trail(c: &mut Cpu) {
-    rider_base_reset_power_up_trail(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_rider_base_reset_power_up_trail)
+}
+
+fn e_rider_base_reset_power_up_trail(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_reset_power_up_trail(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_update_power_up_trail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_update_power_up_trail(c, arg(c, 0), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_update_power_up_trail)
+}
+
+fn e_rider_base_update_power_up_trail(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_update_power_up_trail(c, a.w(0), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

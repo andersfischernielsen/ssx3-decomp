@@ -31,14 +31,14 @@ const OPERATOR_DELETE: u32 = 0x0031_7e50;
 /// `LineStrip_Close(LineStripBuilder*)` (0x0038_4dc0).
 #[cfg(test)]
 const LINE_STRIP_CLOSE: u32 = 0x0038_4dc0;
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -537,81 +537,93 @@ pub fn ps2_graphics_man_draw_shadow_edge_pass(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_line_strip_finish(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = line_strip_finish(c, arg(c, 0), arg(c, 1));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_line_strip_finish)
+}
+
+fn e_line_strip_finish(c: &mut Cpu, a: &Args) -> Done {
+    line_strip_finish(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_line_strip_add_vertex(c: &mut Cpu) {
-    line_strip_add_vertex(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_line_strip_add_vertex)
+}
+
+fn e_line_strip_add_vertex(c: &mut Cpu, a: &Args) -> Done {
+    line_strip_add_vertex(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_grid_mesh_v03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_grid_mesh_v03(c, arg(c, 0), arg(c, 1));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_ps2_grid_mesh_v03)
+}
+
+fn e_c_ps2_grid_mesh_v03(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_grid_mesh_v03(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cps2_grid_mesh_pack_position(c: &mut Cpu) {
-    cps2_grid_mesh_pack_position(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_cps2_grid_mesh_pack_position)
+}
+
+fn e_cps2_grid_mesh_pack_position(c: &mut Cpu, a: &Args) -> Done {
+    cps2_grid_mesh_pack_position(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_cps2_grid_mesh_pack_color(c: &mut Cpu) {
-    cps2_grid_mesh_pack_color(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_cps2_grid_mesh_pack_color)
+}
+
+fn e_cps2_grid_mesh_pack_color(c: &mut Cpu, a: &Args) -> Done {
+    cps2_grid_mesh_pack_color(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_cps2_grid_mesh_pack_uv(c: &mut Cpu) {
-    cps2_grid_mesh_pack_uv(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_cps2_grid_mesh_pack_uv)
+}
+
+fn e_cps2_grid_mesh_pack_uv(c: &mut Cpu, a: &Args) -> Done {
+    cps2_grid_mesh_pack_uv(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_c_ps2_grid_mesh_v07(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_grid_mesh_v07(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_c_ps2_grid_mesh_v07)
+}
+
+fn e_c_ps2_grid_mesh_v07(c: &mut Cpu, a: &Args) -> Done {
+    c_ps2_grid_mesh_v07(c, a.w(0), a.d(1), a.w(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_add_view(c: &mut Cpu) {
-    ps2_graphics_man_add_view(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_ps2_graphics_man_add_view)
+}
+
+fn e_ps2_graphics_man_add_view(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_add_view(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_v118(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_v118(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_v118)
+}
+
+fn e_ps2_graphics_man_v118(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_v118(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_draw_shadow_edge_pass(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_draw_shadow_edge_pass(
-        c,
-        arg64(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_draw_shadow_edge_pass)
+}
+
+fn e_ps2_graphics_man_draw_shadow_edge_pass(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_draw_shadow_edge_pass(c, a.d(0), a.w(1), a.d(2), a.d(3), a.d(4), a.d(5))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

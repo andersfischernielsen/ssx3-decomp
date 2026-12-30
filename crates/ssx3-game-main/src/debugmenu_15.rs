@@ -28,7 +28,7 @@ use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -454,24 +454,20 @@ pub fn ai_visual_effects_menu_debug_printf_stub(this: u64) -> u64 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_detail_system_menu_ctor(c: &mut Cpu) {
+    adapt(c, e_detail_system_menu_ctor)
 }
 
-fn a_detail_system_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = detail_system_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+fn e_detail_system_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(detail_system_menu_ctor(c, a.d(0))?))
 }
 
 fn a_shell_renderer_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shell_renderer_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_shell_renderer_menu_ctor)
+}
+
+fn e_shell_renderer_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shell_renderer_menu_ctor(c, a.d(0))?))
 }
 
 fn a_visual_effects_menu_debug_printf_stub(c: &mut Cpu) {

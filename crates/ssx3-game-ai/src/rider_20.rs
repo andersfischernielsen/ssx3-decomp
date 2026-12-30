@@ -23,7 +23,6 @@
 //! the old body left stale values there); the callees' float arguments are set only where the
 //! callee takes them. Kernel services: none.
 
-use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
@@ -32,6 +31,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{local_pose_entry, skel_bone};
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::read_object_entry;
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -673,12 +673,12 @@ pub fn rider_apply_script_track(
 }
 
 fn a_rider_apply_script_track(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_apply_script_track(c, arg(c, 0), arg(c, 1), arg(c, 2), farg(c, 0), farg(c, 1));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_apply_script_track)
+}
+
+fn e_rider_apply_script_track(c: &mut Cpu, a: &Args) -> Done {
+    rider_apply_script_track(c, a.w(0), a.w(1), a.w(2), a.f(0), a.f(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

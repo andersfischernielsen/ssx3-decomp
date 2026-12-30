@@ -61,7 +61,7 @@
 //! | 0x20 | `ReadNodeRef(this, node)` | 0x26ec08 | `a0 a1` |
 //! | 0x30 | `WriteNodeRef(this, node)` | 0x26ed28 | `a0 a1` |
 
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::abi::{ret, set_fret, set_ret};
 use crate::call::Unwound;
 use crate::mod_state::{ModPart, block_of};
 use crate::ps2f::FpuF32;
@@ -69,7 +69,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     AnimNodePart, adopt_node, is_typed_node, node_flags, node_instance, node_type, set_node_flags,
     with_node,
@@ -319,23 +319,6 @@ pub fn mod_obj_v36(c: &mut Cpu, this: u32, message: u64, value: FpuF32) -> R<()>
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the whole 64-bit result and the caller's return address
-/// back (nothing if a callee unwound).
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_world_get_seconds_per_tick(c: &mut Cpu) {
     let v = world_get_seconds_per_tick(c);
     let app = world_app(c);
@@ -345,45 +328,67 @@ fn a_world_get_seconds_per_tick(c: &mut Cpu) {
 }
 
 fn a_anim_object_base_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_base_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_anim_object_base_ctor_2)
+}
+
+fn e_anim_object_base_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_object_base_ctor_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_world_obj_ctor_2)
+}
+
+fn e_world_obj_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_ctor_2(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_world_obj_run_kill_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_run_kill_script(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_world_obj_run_kill_script)
+}
+
+fn e_world_obj_run_kill_script(c: &mut Cpu, a: &Args) -> Done {
+    world_obj_run_kill_script(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_obj_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_world_obj_save)
+}
+
+fn e_world_obj_save(c: &mut Cpu, a: &Args) -> Done {
+    world_obj_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_sync_process_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sync_process_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_sync_process_ctor_2)
+}
+
+fn e_sync_process_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sync_process_ctor_2(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_mod_obj_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_mod_obj_ctor_2)
+}
+
+fn e_mod_obj_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_ctor_2(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_mod_obj_v36(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_v36(c, arg(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mod_obj_v36)
+}
+
+fn e_mod_obj_v36(c: &mut Cpu, a: &Args) -> Done {
+    mod_obj_v36(c, a.w(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

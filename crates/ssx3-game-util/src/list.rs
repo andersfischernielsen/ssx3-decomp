@@ -15,12 +15,12 @@
 //! Not reproduced on purpose: cycle charges, event delivery on the loops' back edges, the stack
 //! frames and the scratch values the old bodies left in registers.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::ret;
 use crate::call::{Flow, Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{self, Args};
+use ssx3_game_base::icall::{self, Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -217,73 +217,80 @@ pub fn node_forward(c: &mut Cpu, this: u64, node: u64) -> Flow {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: its result and the caller's return address back (nothing
-/// if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// As [`done`], for a function with no result (`v0` is not touched).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_last(c: &mut Cpu) {
-    let r = last(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_last)
+}
+
+fn e_last(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(last(c, a.w(0))))
 }
 
 fn a_push_front(c: &mut Cpu) {
-    push_front(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_push_front)
+}
+
+fn e_push_front(c: &mut Cpu, a: &Args) -> Done {
+    push_front(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_push_back(c: &mut Cpu) {
-    push_back(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_push_back)
+}
+
+fn e_push_back(c: &mut Cpu, a: &Args) -> Done {
+    push_back(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_reset(c: &mut Cpu) {
-    reset(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_reset)
+}
+
+fn e_reset(c: &mut Cpu, a: &Args) -> Done {
+    reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_ctor)
+}
+
+fn e_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ctor(c, a.w(0))?))
 }
 
 fn a_count(c: &mut Cpu) {
-    let r = count(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_count)
+}
+
+fn e_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(count(c, a.w(0))))
 }
 
 fn a_get_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_at(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_get_at)
+}
+
+fn e_get_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_at(c, a.w(0), a.w(1))?))
 }
 
 fn a_delete_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = delete_all(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_delete_all)
+}
+
+fn e_delete_all(c: &mut Cpu, a: &Args) -> Done {
+    delete_all(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_visit_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visit_all(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_visit_all)
+}
+
+fn e_visit_all(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(visit_all(c, a.w(0), a.w(1))?))
 }
 
 fn a_node_forward(c: &mut Cpu) {

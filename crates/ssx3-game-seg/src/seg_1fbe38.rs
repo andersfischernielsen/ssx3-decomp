@@ -20,7 +20,6 @@
 //! no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services: none. No
 //! function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -28,7 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_instance, node_type};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
@@ -547,33 +546,63 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_world_obj_factory_attach_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_attach_modifier(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_attach_modifier)
+}
+
+fn e_world_obj_factory_attach_modifier(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_attach_modifier(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_factory_dead_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_dead_node(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_dead_node)
+}
+
+fn e_world_obj_factory_dead_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_dead_node(c, a.d(0), a.d(1))?))
 }
 
 fn a_world_obj_factory_anim_teeter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_anim_teeter(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_anim_teeter)
+}
+
+fn e_world_obj_factory_anim_teeter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_anim_teeter(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_factory_debounce(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_debounce(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_debounce)
+}
+
+fn e_world_obj_factory_debounce(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_debounce(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_factory_mesh_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_mesh_anim(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_mesh_anim)
+}
+
+fn e_world_obj_factory_mesh_anim(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_mesh_anim(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

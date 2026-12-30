@@ -20,14 +20,13 @@
 //! and the `v0` leftovers of void functions. Kernel services: none. No function of this list
 //! holds private guest-stack scratch across calls (Rule 4).
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -595,60 +594,74 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_c_game_comm_check_peer_timeout(c: &mut Cpu) {
+    adapt(c, e_c_game_comm_check_peer_timeout)
 }
 
-fn a_c_game_comm_check_peer_timeout(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_check_peer_timeout(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_c_game_comm_check_peer_timeout(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_check_peer_timeout(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_update_max_latency(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_update_max_latency(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_update_max_latency)
+}
+
+fn e_c_game_comm_update_max_latency(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_update_max_latency(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_set_timeout_timer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_set_timeout_timer(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_set_timeout_timer)
+}
+
+fn e_c_game_comm_set_timeout_timer(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_set_timeout_timer(c, a.w(0), a.w(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_create(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_game_comm_create)
+}
+
+fn e_c_game_comm_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_game_comm_create(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_game_comm_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_destroy(c);
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_destroy)
+}
+
+fn e_c_game_comm_destroy(c: &mut Cpu, _: &Args) -> Done {
+    c_game_comm_destroy(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_ctor(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_c_game_comm_ctor)
+}
+
+fn e_c_game_comm_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_game_comm_ctor(c, a.d(0), a.w(1), a.w(2))?))
 }
 
 fn a_c_game_comm_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_dtor)
+}
+
+fn e_c_game_comm_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_comm_set_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_comm_set_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_comm_set_state)
+}
+
+fn e_c_game_comm_set_state(c: &mut Cpu, a: &Args) -> Done {
+    c_game_comm_set_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

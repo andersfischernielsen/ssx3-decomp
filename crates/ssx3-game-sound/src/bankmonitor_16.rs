@@ -26,7 +26,7 @@
 //! `PATH_ClearEventMarkBits`, `PATH_TrackCallStream`, `PATH_SetMapCallbacks`). Kernel services:
 //! none (the sound lock/unlock wrappers are still called by address).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::bankmonitor_17::beat_pos;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
@@ -34,7 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::pathfinder::{read_player, read_request, read_track, with_player, with_track};
 use ssx3_game_base::scratch::lend;
 
@@ -661,13 +661,6 @@ pub fn path_set_map_callbacks(c: &mut Cpu, mask: u32, a1: u32, a2: u32) -> R<()>
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_value(c: &mut Cpu, ra: u64, r: R<i32>) {
     if let Ok(v) = r {
         set_ret(c, v as u32);
@@ -676,108 +669,148 @@ fn done_value(c: &mut Cpu, ra: u64, r: R<i32>) {
     }
 }
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_music_player_loop_bank_idle_callback(c: &mut Cpu) {
+    adapt(c, e_music_player_loop_bank_idle_callback)
 }
 
-fn a_music_player_loop_bank_idle_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_loop_bank_idle_callback(c, arg(c, 0));
-    done_u32(c, ra, r);
+fn e_music_player_loop_bank_idle_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_loop_bank_idle_callback(c, a.w(0))?))
 }
 
 fn a_music_player_get_sed_value(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_get_sed_value(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_music_player_get_sed_value)
+}
+
+fn e_music_player_get_sed_value(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_get_sed_value(c, a.w(0))? as u32))
 }
 
 fn a_path_plat_stop_track_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_stop_track_sound(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_path_plat_stop_track_sound)
+}
+
+fn e_path_plat_stop_track_sound(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_stop_track_sound(c, a.w(0))? as u32))
 }
 
 fn a_path_skip_cond_block(c: &mut Cpu) {
-    path_skip_cond_block(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    ret(c);
+    adapt(c, e_path_skip_cond_block)
+}
+
+fn e_path_skip_cond_block(c: &mut Cpu, a: &Args) -> Done {
+    path_skip_cond_block(c, a.d(0), a.d(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_path_get_track_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_get_track_status(c, arg64(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_path_get_track_status)
+}
+
+fn e_path_get_track_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_get_track_status(c, a.d(0))? as u32))
 }
 
 fn a_path_track_get_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_get_status(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_path_track_get_status)
+}
+
+fn e_path_track_get_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_track_get_status(c, a.w(0))? as u32))
 }
 
 fn a_path_broadcast_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_broadcast_event(c, arg64(c, 0), arg64(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_path_broadcast_event)
+}
+
+fn e_path_broadcast_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_broadcast_event(c, a.d(0), a.d(1))? as u32))
 }
 
 fn a_path_debug_printf(c: &mut Cpu) {
+    adapt(c, e_path_debug_printf)
+}
+
+fn e_path_debug_printf(c: &mut Cpu, _: &Args) -> Done {
     path_debug_printf(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_path_debug_stub(c: &mut Cpu) {
+    adapt(c, e_path_debug_stub)
+}
+
+fn e_path_debug_stub(c: &mut Cpu, _: &Args) -> Done {
     path_debug_stub(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_path_nop_stub(c: &mut Cpu) {
+    adapt(c, e_path_nop_stub)
+}
+
+fn e_path_nop_stub(c: &mut Cpu, _: &Args) -> Done {
     path_nop_stub(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_path_get_time_value(c: &mut Cpu) {
-    let v = path_get_time_value(c);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_path_get_time_value)
+}
+
+fn e_path_get_time_value(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(path_get_time_value(c) as u32))
 }
 
 fn a_path_count_events(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_count_events(c, arg64(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_path_count_events)
+}
+
+fn e_path_count_events(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_count_events(c, a.d(0))? as u32))
 }
 
 fn a_path_add_event_to_maps(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_add_event_to_maps(c, arg64(c, 0), arg(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_path_add_event_to_maps)
+}
+
+fn e_path_add_event_to_maps(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_add_event_to_maps(c, a.d(0), a.w(1))? as u32))
 }
 
 fn a_path_set_event_mark_bit(c: &mut Cpu) {
-    path_set_event_mark_bit(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_path_set_event_mark_bit)
+}
+
+fn e_path_set_event_mark_bit(c: &mut Cpu, a: &Args) -> Done {
+    path_set_event_mark_bit(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_path_clear_event_mark_bits(c: &mut Cpu) {
-    path_clear_event_mark_bits(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_path_clear_event_mark_bits)
+}
+
+fn e_path_clear_event_mark_bits(c: &mut Cpu, a: &Args) -> Done {
+    path_clear_event_mark_bits(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_path_nop_stub_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_nop_stub_wrapper(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_path_nop_stub_wrapper)
+}
+
+fn e_path_nop_stub_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    path_nop_stub_wrapper(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_get_time_value_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_get_time_value_wrapper(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_path_get_time_value_wrapper)
+}
+
+fn e_path_get_time_value_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    path_get_time_value_wrapper(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_shutdown(c: &mut Cpu) {
@@ -790,21 +823,29 @@ fn a_path_shutdown(c: &mut Cpu) {
 }
 
 fn a_path_track_call_stream(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_call_stream(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_path_track_call_stream)
+}
+
+fn e_path_track_call_stream(c: &mut Cpu, a: &Args) -> Done {
+    path_track_call_stream(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_track_unload_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_unload_bank(c, arg64(c, 0), arg64(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_path_track_unload_bank)
+}
+
+fn e_path_track_unload_bank(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_track_unload_bank(c, a.d(0), a.d(1))? as u32))
 }
 
 fn a_path_set_map_callbacks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_set_map_callbacks(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_path_set_map_callbacks)
+}
+
+fn e_path_set_map_callbacks(c: &mut Cpu, a: &Args) -> Done {
+    path_set_map_callbacks(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

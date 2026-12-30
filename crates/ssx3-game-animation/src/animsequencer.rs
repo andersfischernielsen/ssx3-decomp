@@ -34,7 +34,7 @@ const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `operator delete` (`__builtin_delete`).
 #[cfg(test)]
 const DELETE: u32 = 0x0031_7e50;
-use crate::abi::{arg, farg, ret, set_ret};
+use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -43,6 +43,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{
     Sequencer, read_sequence, read_sequencer, with_sequence, with_sequencer,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -839,147 +840,224 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_set_track_weight(c: &mut Cpu) {
-    let w = farg(c, 0).0;
-    set_track_weight(c, arg(c, 0), arg(c, 1), w);
-    ret(c);
+    adapt(c, e_set_track_weight)
+}
+
+fn e_set_track_weight(c: &mut Cpu, a: &Args) -> Done {
+    let w = a.f(0).0;
+    set_track_weight(c, a.w(0), a.w(1), w);
+    Ok(Out::VOID)
 }
 
 fn a_set_track_loop(c: &mut Cpu) {
-    set_track_loop(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_set_track_loop)
+}
+
+fn e_set_track_loop(c: &mut Cpu, a: &Args) -> Done {
+    set_track_loop(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_add_trigger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let time = farg(c, 0).0;
-    let r = add_trigger(c, arg(c, 0), arg(c, 1), time);
-    done_void(c, ra, r);
+    adapt(c, e_add_trigger)
+}
+
+fn e_add_trigger(c: &mut Cpu, a: &Args) -> Done {
+    let time = a.f(0).0;
+    add_trigger(c, a.w(0), a.w(1), time)?;
+    Ok(Out::VOID)
 }
 
 fn a_add_event_trigger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = add_event_trigger(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_add_event_trigger)
+}
+
+fn e_add_event_trigger(c: &mut Cpu, a: &Args) -> Done {
+    add_event_trigger(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_remove_event_trigger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = remove_event_trigger(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_remove_event_trigger)
+}
+
+fn e_remove_event_trigger(c: &mut Cpu, a: &Args) -> Done {
+    remove_event_trigger(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_free_triggers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = free_triggers(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_free_triggers)
+}
+
+fn e_free_triggers(c: &mut Cpu, a: &Args) -> Done {
+    free_triggers(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_list_init(c: &mut Cpu) {
-    list_init(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_list_init)
+}
+
+fn e_list_init(c: &mut Cpu, a: &Args) -> Done {
+    list_init(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_list_append(c: &mut Cpu) {
-    list_append(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_list_append)
+}
+
+fn e_list_append(c: &mut Cpu, a: &Args) -> Done {
+    list_append(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_list_push_new(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = list_push_new(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_list_push_new)
+}
+
+fn e_list_push_new(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(list_push_new(c, a.w(0), a.w(1))?))
 }
 
 fn a_list_push_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let time = farg(c, 0).0;
-    let r = list_push_anim(c, arg(c, 0), arg(c, 1), arg(c, 2), time);
-    done(c, ra, r);
+    adapt(c, e_list_push_anim)
+}
+
+fn e_list_push_anim(c: &mut Cpu, a: &Args) -> Done {
+    let time = a.f(0).0;
+    Ok(Out::word(list_push_anim(c, a.w(0), a.w(1), a.w(2), time)?))
 }
 
 fn a_list_push_looping_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let time = farg(c, 0).0;
-    let r = list_push_looping_anim(c, arg(c, 0), arg(c, 1), arg(c, 2), time);
-    done(c, ra, r);
+    adapt(c, e_list_push_looping_anim)
+}
+
+fn e_list_push_looping_anim(c: &mut Cpu, a: &Args) -> Done {
+    let time = a.f(0).0;
+    Ok(Out::word(list_push_looping_anim(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        time,
+    )?))
 }
 
 fn a_list_fade_out_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let time = farg(c, 0).0;
-    let r = list_fade_out_all(c, arg(c, 0), time);
-    done_void(c, ra, r);
+    adapt(c, e_list_fade_out_all)
+}
+
+fn e_list_fade_out_all(c: &mut Cpu, a: &Args) -> Done {
+    let time = a.f(0).0;
+    list_fade_out_all(c, a.w(0), time)?;
+    Ok(Out::VOID)
 }
 
 fn a_list_collect_tracks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = list_collect_tracks(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_list_collect_tracks)
+}
+
+fn e_list_collect_tracks(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(list_collect_tracks(c, a.w(0), a.w(1))?))
 }
 
 fn a_sequence_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sequence_save(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_sequence_save)
+}
+
+fn e_sequence_save(c: &mut Cpu, a: &Args) -> Done {
+    sequence_save(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_list_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = list_save(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_list_save)
+}
+
+fn e_list_save(c: &mut Cpu, a: &Args) -> Done {
+    list_save(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mdf_file_ctor(c: &mut Cpu) {
-    let this = mdf_file_ctor(c, arg(c, 0));
-    set_ret(c, this);
-    ret(c);
+    adapt(c, e_mdf_file_ctor)
+}
+
+fn e_mdf_file_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mdf_file_ctor(c, a.w(0))))
 }
 
 fn a_mdf_file_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mdf_file_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mdf_file_dtor)
+}
+
+fn e_mdf_file_dtor(c: &mut Cpu, a: &Args) -> Done {
+    mdf_file_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mdf_file_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mdf_file_free(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_mdf_file_free)
+}
+
+fn e_mdf_file_free(c: &mut Cpu, a: &Args) -> Done {
+    mdf_file_free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mdf_file_parse_header(c: &mut Cpu) {
-    mdf_file_parse_header(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_mdf_file_parse_header)
+}
+
+fn e_mdf_file_parse_header(c: &mut Cpu, a: &Args) -> Done {
+    mdf_file_parse_header(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_mdf_file_create_model_by_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mdf_file_create_model_by_name(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_mdf_file_create_model_by_name)
+}
+
+fn e_mdf_file_create_model_by_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mdf_file_create_model_by_name(c, a.w(0), a.w(1))?))
 }
 
 fn a_list_remove_event_trigger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = list_remove_event_trigger(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_list_remove_event_trigger)
+}
+
+fn e_list_remove_event_trigger(c: &mut Cpu, a: &Args) -> Done {
+    list_remove_event_trigger(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_list_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = list_clear(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_list_clear)
+}
+
+fn e_list_clear(c: &mut Cpu, a: &Args) -> Done {
+    list_clear(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_mdf_file_set_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mdf_file_set_data(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mdf_file_set_data)
+}
+
+fn e_mdf_file_set_data(c: &mut Cpu, a: &Args) -> Done {
+    mdf_file_set_data(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_mdf_file_set_borrowed_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mdf_file_set_borrowed_data(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mdf_file_set_borrowed_data)
+}
+
+fn e_mdf_file_set_borrowed_data(c: &mut Cpu, a: &Args) -> Done {
+    mdf_file_set_borrowed_data(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_sequence_remove_trigger(c: &mut Cpu) {
@@ -990,33 +1068,46 @@ fn a_sequence_remove_trigger(c: &mut Cpu) {
 }
 
 fn a_mdf_file_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mdf_file_load(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_mdf_file_load)
+}
+
+fn e_mdf_file_load(c: &mut Cpu, a: &Args) -> Done {
+    mdf_file_load(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_mdf_file_has_model(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mdf_file_has_model(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_mdf_file_has_model)
+}
+
+fn e_mdf_file_has_model(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mdf_file_has_model(c, a.w(0), a.w(1))?))
 }
 
 fn a_mdf_file_find_model(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mdf_file_find_model(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_mdf_file_find_model)
+}
+
+fn e_mdf_file_find_model(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mdf_file_find_model(c, a.w(0), a.w(1))?))
 }
 
 fn a_sequence_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sequence_load(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_sequence_load)
+}
+
+fn e_sequence_load(c: &mut Cpu, a: &Args) -> Done {
+    sequence_load(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_list_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = list_load(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_list_load)
+}
+
+fn e_list_load(c: &mut Cpu, a: &Args) -> Done {
+    list_load(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

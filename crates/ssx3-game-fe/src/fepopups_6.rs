@@ -27,11 +27,11 @@ use crate::festates_6::fs_rider_characters;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -150,33 +150,6 @@ fn set_visible(c: &mut Cpu, widget: u64, flag: u64) -> R<u64> {
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
 
 /// A leaf that leaves `v0` alone (`jr ra; nop`).
 macro_rules! nop_adapter {
@@ -303,12 +276,15 @@ pub fn keyboard_screen_ctor(c: &mut Cpu, this: u64, parent: u64) -> R<u64> {
     wr(c, this, kb::ZERO_16C, 0);
     Ok(this)
 }
-value_adapter!(
-    keyboard_screen_ctor_a,
-    keyboard_screen_ctor,
-    this = 0,
-    parent = 1
-);
+pub fn keyboard_screen_ctor_a(c: &mut Cpu) {
+    adapt(c, keyboard_screen_ctor_a_entry)
+}
+
+fn keyboard_screen_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let parent = a.d(1);
+    Ok(Out::raw(keyboard_screen_ctor(c, this, parent)?))
+}
 
 /// `KeyboardScreen_CursorRight` (0x180678): one key to the right; the row ends (9, 19, 29, 39)
 /// wrap to the row start, and 37 jumps to 39 when the extra key flag is clear.
@@ -330,11 +306,14 @@ pub fn keyboard_screen_cursor_right(c: &mut Cpu, this: u64) -> u64 {
     wr(c, this, kb::CURSOR, value);
     value
 }
-leaf_adapter!(
-    keyboard_screen_cursor_right_a,
-    keyboard_screen_cursor_right,
-    this = 0
-);
+pub fn keyboard_screen_cursor_right_a(c: &mut Cpu) {
+    adapt(c, keyboard_screen_cursor_right_a_entry)
+}
+
+fn keyboard_screen_cursor_right_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(keyboard_screen_cursor_right(c, this)))
+}
 
 /// `KeyboardScreen_CursorUp` (0x1806d8): one row up (ten keys), wrapping to the last row.
 pub fn keyboard_screen_cursor_up(c: &mut Cpu, this: u64) -> u64 {
@@ -366,11 +345,14 @@ pub fn keyboard_screen_cursor_up(c: &mut Cpu, this: u64) -> u64 {
     wr(c, this, kb::CURSOR, value);
     value
 }
-leaf_adapter!(
-    keyboard_screen_cursor_up_a,
-    keyboard_screen_cursor_up,
-    this = 0
-);
+pub fn keyboard_screen_cursor_up_a(c: &mut Cpu) {
+    adapt(c, keyboard_screen_cursor_up_a_entry)
+}
+
+fn keyboard_screen_cursor_up_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(keyboard_screen_cursor_up(c, this)))
+}
 
 /// `KeyboardScreen_CursorDown` (0x180768): one row down (ten keys), wrapping to the first row.
 pub fn keyboard_screen_cursor_down(c: &mut Cpu, this: u64) -> u64 {
@@ -396,11 +378,14 @@ pub fn keyboard_screen_cursor_down(c: &mut Cpu, this: u64) -> u64 {
     wr(c, this, kb::CURSOR, if flag == 0 { result } else { below });
     result
 }
-leaf_adapter!(
-    keyboard_screen_cursor_down_a,
-    keyboard_screen_cursor_down,
-    this = 0
-);
+pub fn keyboard_screen_cursor_down_a(c: &mut Cpu) {
+    adapt(c, keyboard_screen_cursor_down_a_entry)
+}
+
+fn keyboard_screen_cursor_down_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(keyboard_screen_cursor_down(c, this)))
+}
 
 /// `KeyboardScreen_ToggleCaps` (0x1807c8): flips the shift flag.
 pub fn keyboard_screen_toggle_caps(c: &mut Cpu, this: u64) -> u64 {
@@ -408,11 +393,14 @@ pub fn keyboard_screen_toggle_caps(c: &mut Cpu, this: u64) -> u64 {
     wr(c, this, kb::SHIFT, value);
     value
 }
-leaf_adapter!(
-    keyboard_screen_toggle_caps_a,
-    keyboard_screen_toggle_caps,
-    this = 0
-);
+pub fn keyboard_screen_toggle_caps_a(c: &mut Cpu) {
+    adapt(c, keyboard_screen_toggle_caps_a_entry)
+}
+
+fn keyboard_screen_toggle_caps_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(keyboard_screen_toggle_caps(c, this)))
+}
 
 /// `KeyboardScreen_BuildMaskedText` (0x1807d8): one `*` per typed character, NUL-terminated.
 pub fn keyboard_screen_build_masked_text(c: &mut Cpu, this: u64) -> R<u64> {
@@ -433,11 +421,14 @@ pub fn keyboard_screen_build_masked_text(c: &mut Cpu, this: u64) -> R<u64> {
     c.sb(end as u32, 0);
     Ok(addi(this, kb::MASKED as i32))
 }
-value_adapter!(
-    keyboard_screen_build_masked_text_a,
-    keyboard_screen_build_masked_text,
-    this = 0
-);
+pub fn keyboard_screen_build_masked_text_a(c: &mut Cpu) {
+    adapt(c, keyboard_screen_build_masked_text_a_entry)
+}
+
+fn keyboard_screen_build_masked_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(keyboard_screen_build_masked_text(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateTrophyRoom_CountEventEntries and the small constant leaves.
@@ -463,12 +454,15 @@ pub fn trophy_room_count_event_entries(c: &mut Cpu, trophy: u64, event: u64) -> 
         count = addi(count, 1);
     }
 }
-leaf_adapter!(
-    trophy_room_count_event_entries_a,
-    trophy_room_count_event_entries,
-    trophy = 0,
-    event = 1
-);
+pub fn trophy_room_count_event_entries_a(c: &mut Cpu) {
+    adapt(c, trophy_room_count_event_entries_a_entry)
+}
+
+fn trophy_room_count_event_entries_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let trophy = a.d(0);
+    let event = a.d(1);
+    Ok(Out::raw(trophy_room_count_event_entries(c, trophy, event)))
+}
 
 /// `v0 = 1` and nothing else: the transition hooks of the popups and states that have nothing
 /// to do.
@@ -528,7 +522,14 @@ pub fn video_calibration_init(c: &mut Cpu, this: u64) -> R<u64> {
     c.sb(at(this, vc::READY), 0);
     Ok(result)
 }
-value_adapter!(video_calibration_init_a, video_calibration_init, this = 0);
+pub fn video_calibration_init_a(c: &mut Cpu) {
+    adapt(c, video_calibration_init_a_entry)
+}
+
+fn video_calibration_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(video_calibration_init(c, this)?))
+}
 
 /// `cFEPopupVideoCalibration_HandleInput(this, input)` (0x1dec68): when the input object reports
 /// a press, the first press swaps the two buttons and sets the title; the next ones clamp the
@@ -582,14 +583,19 @@ pub fn video_calibration_handle_input(
     }
     Ok(1)
 }
-value_adapter!(
-    video_calibration_handle_input_a,
-    video_calibration_handle_input,
-    this = 0,
-    input = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn video_calibration_handle_input_a(c: &mut Cpu) {
+    adapt(c, video_calibration_handle_input_a_entry)
+}
+
+fn video_calibration_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(video_calibration_handle_input(
+        c, this, input, a2, a3,
+    )?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Constructors and destructors of the small states.
@@ -620,12 +626,15 @@ pub fn net_quick_messages_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
     wr(c, this, VTABLE, NET_QUICK_MESSAGES_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(
-    net_quick_messages_ctor_2_a,
-    net_quick_messages_ctor_2,
-    this = 0,
-    a3 = 3
-);
+pub fn net_quick_messages_ctor_2_a(c: &mut Cpu) {
+    adapt(c, net_quick_messages_ctor_2_a_entry)
+}
+
+fn net_quick_messages_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a3 = a.d(3);
+    Ok(Out::raw(net_quick_messages_ctor_2(c, this, a3)?))
+}
 
 /// `cFEStateNetQuickMessages_dtor(this, flags)` (0x1df750): the vtable, then the base
 /// destructor with the caller's own argument lanes.
@@ -633,14 +642,17 @@ pub fn net_quick_messages_dtor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64
     wr(c, this, VTABLE, NET_QUICK_MESSAGES_VTABLE as u64);
     call(c, NETFE_DTOR, &[this, a1, a2, a3])
 }
-value_adapter!(
-    net_quick_messages_dtor_a,
-    net_quick_messages_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn net_quick_messages_dtor_a(c: &mut Cpu) {
+    adapt(c, net_quick_messages_dtor_a_entry)
+}
+
+fn net_quick_messages_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(net_quick_messages_dtor(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStateBraggingRights_ctor_2(this)` (0x1df470): the net state base, the vtable, then the two
 /// 0x34-byte entries at `+0x6d0`.
@@ -656,12 +668,15 @@ pub fn bragging_rights_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
     }
     Ok(this)
 }
-value_adapter!(
-    bragging_rights_ctor_2_a,
-    bragging_rights_ctor_2,
-    this = 0,
-    a3 = 3
-);
+pub fn bragging_rights_ctor_2_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_ctor_2_a_entry)
+}
+
+fn bragging_rights_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a3 = a.d(3);
+    Ok(Out::raw(bragging_rights_ctor_2(c, this, a3)?))
+}
 
 /// `cFEStateBraggingRights_dtor(this, flags)` (0x1df4e8): the vtable, the two entries destroyed
 /// last to first through their own destructor slot (the entry's vtable pointer is its last word,
@@ -685,12 +700,15 @@ pub fn bragging_rights_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
     }
     call(c, NETFE_DTOR, &[this, flags])
 }
-value_adapter!(
-    bragging_rights_dtor_a,
-    bragging_rights_dtor,
-    this = 0,
-    flags = 1
-);
+pub fn bragging_rights_dtor_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_dtor_a_entry)
+}
+
+fn bragging_rights_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(bragging_rights_dtor(c, this, flags)?))
+}
 
 /// `cFEStateRewardGalleryTradingCards_ctor_2(this)` (0x1dfbc0).
 pub fn trading_cards_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
@@ -698,7 +716,14 @@ pub fn trading_cards_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, VTABLE, TRADING_CARDS_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(trading_cards_ctor_2_a, trading_cards_ctor_2, this = 0);
+pub fn trading_cards_ctor_2_a(c: &mut Cpu) {
+    adapt(c, trading_cards_ctor_2_a_entry)
+}
+
+fn trading_cards_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(trading_cards_ctor_2(c, this)?))
+}
 
 /// `cFEStateRewardGalleryTradingCards_dtor(this, flags)` (0x1dfbf8): its own vtable, the gallery
 /// base's `v29` and texture release, then the UI state destructor.
@@ -709,12 +734,15 @@ pub fn trading_cards_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
     wr(c, this, VTABLE, UISTATE_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, flags])
 }
-value_adapter!(
-    trading_cards_dtor_a,
-    trading_cards_dtor,
-    this = 0,
-    flags = 1
-);
+pub fn trading_cards_dtor_a(c: &mut Cpu) {
+    adapt(c, trading_cards_dtor_a_entry)
+}
+
+fn trading_cards_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(trading_cards_dtor(c, this, flags)?))
+}
 
 /// `cFEStateRewardGalleryTradingCards_GetItemRecord(this, index)` (0x1dfc58): the record pointer
 /// stored at `this + 0xa28 + 4 * index`.
@@ -723,12 +751,15 @@ pub fn trading_cards_get_item_record(c: &mut Cpu, this: u64, index: u64) -> u64 
     let base = add32(this, slot as u32);
     rd(c, base, 0xa28)
 }
-leaf_adapter!(
-    trading_cards_get_item_record_a,
-    trading_cards_get_item_record,
-    this = 0,
-    index = 1
-);
+pub fn trading_cards_get_item_record_a(c: &mut Cpu) {
+    adapt(c, trading_cards_get_item_record_a_entry)
+}
+
+fn trading_cards_get_item_record_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(trading_cards_get_item_record(c, this, index)))
+}
 
 /// `cFEStateRewardGalleryTradingCards_GetItemPrice(this, item)` (0x1dfc68): the item's price
 /// (the halfword at `+0xc`) times ten when it is positive.
@@ -740,32 +771,41 @@ pub fn trading_cards_get_item_price(c: &mut Cpu, item: u64) -> u64 {
         price
     }
 }
-leaf_adapter!(
-    trading_cards_get_item_price_a,
-    trading_cards_get_item_price,
-    item = 1
-);
+pub fn trading_cards_get_item_price_a(c: &mut Cpu) {
+    adapt(c, trading_cards_get_item_price_a_entry)
+}
+
+fn trading_cards_get_item_price_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    Ok(Out::raw(trading_cards_get_item_price(c, item)))
+}
 
 /// `cFEStateRewardGalleryTradingCards_GetItemField0E(this, item)` (0x1dfc80): the signed byte at
 /// `item + 0xe`.
 pub fn trading_cards_get_item_field0e(c: &mut Cpu, item: u64) -> u64 {
     c.lb(at(item, 0xe))
 }
-leaf_adapter!(
-    trading_cards_get_item_field0e_a,
-    trading_cards_get_item_field0e,
-    item = 1
-);
+pub fn trading_cards_get_item_field0e_a(c: &mut Cpu) {
+    adapt(c, trading_cards_get_item_field0e_a_entry)
+}
+
+fn trading_cards_get_item_field0e_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    Ok(Out::raw(trading_cards_get_item_field0e(c, item)))
+}
 
 /// `cFEStateRewardGalleryTradingCards_GetItemName(this, item)` (0x1dfc88): the word at `item`.
 pub fn trading_cards_get_item_name(c: &mut Cpu, item: u64) -> u64 {
     rd(c, item, 0)
 }
-leaf_adapter!(
-    trading_cards_get_item_name_a,
-    trading_cards_get_item_name,
-    item = 1
-);
+pub fn trading_cards_get_item_name_a(c: &mut Cpu) {
+    adapt(c, trading_cards_get_item_name_a_entry)
+}
+
+fn trading_cards_get_item_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    Ok(Out::raw(trading_cards_get_item_name(c, item)))
+}
 
 /// `cFEStateTrophyRoom_ctor_2(this)` (0x1e01d8).
 pub fn trophy_room_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
@@ -773,7 +813,14 @@ pub fn trophy_room_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, VTABLE, TROPHY_ROOM_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(trophy_room_ctor_2_a, trophy_room_ctor_2, this = 0);
+pub fn trophy_room_ctor_2_a(c: &mut Cpu) {
+    adapt(c, trophy_room_ctor_2_a_entry)
+}
+
+fn trophy_room_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(trophy_room_ctor_2(c, this)?))
+}
 
 /// `cFEStateTrophyRoom_dtor(this, flags)` (0x1e0210): its vtable, the trophy image release, then
 /// the UI state destructor.
@@ -783,14 +830,17 @@ pub fn trophy_room_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) ->
     wr(c, this, VTABLE, UISTATE_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, flags])
 }
-value_adapter!(
-    trophy_room_dtor_a,
-    trophy_room_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn trophy_room_dtor_a(c: &mut Cpu) {
+    adapt(c, trophy_room_dtor_a_entry)
+}
+
+fn trophy_room_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(trophy_room_dtor(c, this, flags, a2, a3)?))
+}
 
 /// `cFEStateRewardsRoom_ctor_2(this)` (0x1e0268).
 pub fn rewards_room_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
@@ -798,7 +848,14 @@ pub fn rewards_room_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, VTABLE, REWARDS_ROOM_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(rewards_room_ctor_2_a, rewards_room_ctor_2, this = 0);
+pub fn rewards_room_ctor_2_a(c: &mut Cpu) {
+    adapt(c, rewards_room_ctor_2_a_entry)
+}
+
+fn rewards_room_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rewards_room_ctor_2(c, this)?))
+}
 
 /// `cFEStateAudioOptions_ctor_2(this)` (0x1e0510).
 pub fn audio_options_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
@@ -806,7 +863,14 @@ pub fn audio_options_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, VTABLE, AUDIO_OPTIONS_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(audio_options_ctor_2_a, audio_options_ctor_2, this = 0);
+pub fn audio_options_ctor_2_a(c: &mut Cpu) {
+    adapt(c, audio_options_ctor_2_a_entry)
+}
+
+fn audio_options_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(audio_options_ctor_2(c, this)?))
+}
 
 /// `cOVState_ViewPopup_ctor_2(this)` (0x21cb08).
 pub fn view_popup_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
@@ -814,7 +878,14 @@ pub fn view_popup_ctor_2(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, VTABLE, VIEW_POPUP_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(view_popup_ctor_2_a, view_popup_ctor_2, this = 0);
+pub fn view_popup_ctor_2_a(c: &mut Cpu) {
+    adapt(c, view_popup_ctor_2_a_entry)
+}
+
+fn view_popup_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(view_popup_ctor_2(c, this)?))
+}
 
 /// The destructors that only drop to the UI state base: `cFEStateRewardsRoom_dtor` (0x1e02a0),
 /// `cFEStateAudioOptions_dtor` (0x1e0548), `cOVState_ViewPopup_dtor` (0x21cb40, which stores its
@@ -835,50 +906,62 @@ pub fn state_dtor_to_base(
 pub fn rewards_room_dtor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     state_dtor_to_base(c, this, UISTATE_VTABLE, a1, a2, a3)
 }
-value_adapter!(
-    rewards_room_dtor_a,
-    rewards_room_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn rewards_room_dtor_a(c: &mut Cpu) {
+    adapt(c, rewards_room_dtor_a_entry)
+}
+
+fn rewards_room_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(rewards_room_dtor(c, this, a1, a2, a3)?))
+}
 
 pub fn audio_options_dtor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     state_dtor_to_base(c, this, UISTATE_VTABLE, a1, a2, a3)
 }
-value_adapter!(
-    audio_options_dtor_a,
-    audio_options_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn audio_options_dtor_a(c: &mut Cpu) {
+    adapt(c, audio_options_dtor_a_entry)
+}
+
+fn audio_options_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(audio_options_dtor(c, this, a1, a2, a3)?))
+}
 
 pub fn view_popup_dtor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     state_dtor_to_base(c, this, VIEW_POPUP_VTABLE, a1, a2, a3)
 }
-value_adapter!(
-    view_popup_dtor_a,
-    view_popup_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn view_popup_dtor_a(c: &mut Cpu) {
+    adapt(c, view_popup_dtor_a_entry)
+}
+
+fn view_popup_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(view_popup_dtor(c, this, a1, a2, a3)?))
+}
 
 pub fn final_standings_dtor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     state_dtor_to_base(c, this, FINAL_STANDINGS_VTABLE, a1, a2, a3)
 }
-value_adapter!(
-    final_standings_dtor_a,
-    final_standings_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn final_standings_dtor_a(c: &mut Cpu) {
+    adapt(c, final_standings_dtor_a_entry)
+}
+
+fn final_standings_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(final_standings_dtor(c, this, a1, a2, a3)?))
+}
 
 /// `OVUISound_v01(this, flags)` (0x1e0780): the sound object's vtable at offset 0; with bit 0 of
 /// `flags` set it also frees the object. Returns the vtable address or the free's answer.
@@ -890,14 +973,17 @@ pub fn ov_ui_sound_v01(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> 
     }
     Ok(sx(OV_UI_SOUND_VTABLE))
 }
-value_adapter!(
-    ov_ui_sound_v01_a,
-    ov_ui_sound_v01,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_ui_sound_v01_a(c: &mut Cpu) {
+    adapt(c, ov_ui_sound_v01_a_entry)
+}
+
+fn ov_ui_sound_v01_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_ui_sound_v01(c, this, flags, a2, a3)?))
+}
 
 /// `RuleSelectMember_dtor(this, flags)` (0x1df440): the member's vtable at `+0x30`; with bit 0 of
 /// `flags` set it also frees the object. Returns the vtable address or the free's answer.
@@ -909,14 +995,17 @@ pub fn rule_select_member_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: 
     }
     Ok(sx(RULE_SELECT_MEMBER_VTABLE))
 }
-value_adapter!(
-    rule_select_member_dtor_a,
-    rule_select_member_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn rule_select_member_dtor_a(c: &mut Cpu) {
+    adapt(c, rule_select_member_dtor_a_entry)
+}
+
+fn rule_select_member_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(rule_select_member_dtor(c, this, flags, a2, a3)?))
+}
 
 /// `cFEUseExistingAccount_ctor_2(this)` (0x1e0880).
 pub fn use_existing_account_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
@@ -928,12 +1017,15 @@ pub fn use_existing_account_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
     wr(c, this, 0x6e0, 0);
     Ok(this)
 }
-value_adapter!(
-    use_existing_account_ctor_2_a,
-    use_existing_account_ctor_2,
-    this = 0,
-    a3 = 3
-);
+pub fn use_existing_account_ctor_2_a(c: &mut Cpu) {
+    adapt(c, use_existing_account_ctor_2_a_entry)
+}
+
+fn use_existing_account_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a3 = a.d(3);
+    Ok(Out::raw(use_existing_account_ctor_2(c, this, a3)?))
+}
 
 /// `cFEStateChallengePopup_ctor_2(this)` (0x1e0950).
 pub fn challenge_popup_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
@@ -943,12 +1035,15 @@ pub fn challenge_popup_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
     wr(c, this, 0x6d0, 0);
     Ok(this)
 }
-value_adapter!(
-    challenge_popup_ctor_2_a,
-    challenge_popup_ctor_2,
-    this = 0,
-    a3 = 3
-);
+pub fn challenge_popup_ctor_2_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_ctor_2_a_entry)
+}
+
+fn challenge_popup_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a3 = a.d(3);
+    Ok(Out::raw(challenge_popup_ctor_2(c, this, a3)?))
+}
 
 /// `cFEStateChallengePopup_dtor(this, flags)` (0x1e09a0): its vtable, the owner's slot 0x100
 /// (told the state goes away: `a1` is the caller's flags lane, `a2` the owner itself), then the
@@ -959,13 +1054,16 @@ pub fn challenge_popup_dtor(c: &mut Cpu, this: u64, flags: u64, a3: u64) -> R<u6
     vcall(c, owner, VTABLE, 0x100, &[flags, owner, a3])?;
     call(c, NETFE_DTOR, &[this, flags])
 }
-value_adapter!(
-    challenge_popup_dtor_a,
-    challenge_popup_dtor,
-    this = 0,
-    flags = 1,
-    a3 = 3
-);
+pub fn challenge_popup_dtor_a(c: &mut Cpu) {
+    adapt(c, challenge_popup_dtor_a_entry)
+}
+
+fn challenge_popup_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a3 = a.d(3);
+    Ok(Out::raw(challenge_popup_dtor(c, this, flags, a3)?))
+}
 
 /// `cFEStateNetMessenger_ctor_2(this)` (0x1e0f60).
 pub fn net_messenger_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
@@ -980,12 +1078,15 @@ pub fn net_messenger_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
     wr(c, this, 0x6f0, 0);
     Ok(this)
 }
-value_adapter!(
-    net_messenger_ctor_2_a,
-    net_messenger_ctor_2,
-    this = 0,
-    a3 = 3
-);
+pub fn net_messenger_ctor_2_a(c: &mut Cpu) {
+    adapt(c, net_messenger_ctor_2_a_entry)
+}
+
+fn net_messenger_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a3 = a.d(3);
+    Ok(Out::raw(net_messenger_ctor_2(c, this, a3)?))
+}
 
 /// `cFEStateNetMessenger_TransitionIn(this)` (0x1e0fc0): calls the state's slot 0x100 (the
 /// function address stays live in `a1`, the caller's `a2`/`a3` lanes in place), returns 1.
@@ -994,13 +1095,16 @@ pub fn net_messenger_transition_in(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> 
     call(c, target, &[receiver, sx(target), a2, a3])?;
     Ok(1)
 }
-value_adapter!(
-    net_messenger_transition_in_a,
-    net_messenger_transition_in,
-    this = 0,
-    a2 = 2,
-    a3 = 3
-);
+pub fn net_messenger_transition_in_a(c: &mut Cpu) {
+    adapt(c, net_messenger_transition_in_a_entry)
+}
+
+fn net_messenger_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(net_messenger_transition_in(c, this, a2, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cOVState_ViewPopup (fepopupmisc.cpp).
@@ -1062,15 +1166,18 @@ pub fn view_popup_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, id: u64, number
     }
     Ok(this)
 }
-value_adapter!(
-    view_popup_ctor_a,
-    view_popup_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    id = 3,
-    number = 4
-);
+pub fn view_popup_ctor_a(c: &mut Cpu) {
+    adapt(c, view_popup_ctor_a_entry)
+}
+
+fn view_popup_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let id = a.d(3);
+    let number = a.d(4);
+    Ok(Out::raw(view_popup_ctor(c, this, a1, a2, id, number)?))
+}
 
 /// `cOVState_ViewPopup_Init(this)` (0x1e5248): creates and starts the screen.
 pub fn view_popup_init(c: &mut Cpu, this: u64) -> R<u64> {
@@ -1083,20 +1190,30 @@ pub fn view_popup_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, START_SCREEN, &[screen, 0, 0])
 }
-value_adapter!(view_popup_init_a, view_popup_init, this = 0);
+pub fn view_popup_init_a(c: &mut Cpu) {
+    adapt(c, view_popup_init_a_entry)
+}
+
+fn view_popup_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(view_popup_init(c, this)?))
+}
 
 /// `cOVState_ViewPopup_Update` (0x1e52b0): the UI state's update with the caller's lanes.
 pub fn view_popup_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     call(c, UISTATE_UPDATE, &[this, a1, a2, a3])
 }
-value_adapter!(
-    view_popup_update_a,
-    view_popup_update,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn view_popup_update_a(c: &mut Cpu) {
+    adapt(c, view_popup_update_a_entry)
+}
+
+fn view_popup_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(view_popup_update(c, this, a1, a2, a3)?))
+}
 
 /// `cOVState_ViewPopup_TransitionIn(this, show)` (0x1e52d0): shows the message when asked to.
 /// Returns 0.
@@ -1106,12 +1223,15 @@ pub fn view_popup_transition_in(c: &mut Cpu, this: u64, show: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    view_popup_transition_in_a,
-    view_popup_transition_in,
-    this = 0,
-    show = 1
-);
+pub fn view_popup_transition_in_a(c: &mut Cpu) {
+    adapt(c, view_popup_transition_in_a_entry)
+}
+
+fn view_popup_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let show = a.d(1);
+    Ok(Out::raw(view_popup_transition_in(c, this, show)?))
+}
 
 /// `cOVState_ViewPopup_OnWidgetCreated(this, widget)` (0x1e52f8): shows the widget, then files
 /// it in the field of the widget slot its name hash belongs to (the last name also sets bit 3 of
@@ -1150,14 +1270,19 @@ pub fn view_popup_on_widget_created(
     wr(c, widget, 0x90, flags);
     Ok(flags)
 }
-value_adapter!(
-    view_popup_on_widget_created_a,
-    view_popup_on_widget_created,
-    this = 0,
-    widget = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn view_popup_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, view_popup_on_widget_created_a_entry)
+}
+
+fn view_popup_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(view_popup_on_widget_created(
+        c, this, widget, a2, a3,
+    )?))
+}
 
 /// `cOVState_ViewPopup_ShowMessage(this)` (0x1e5428): hides the buttons of a message whose
 /// definition is of kind 4, sets the name text (the sender's, or "<name> <number>" through
@@ -1219,7 +1344,14 @@ pub fn view_popup_show_message(c: &mut Cpu, this: u64) -> R<u64> {
         call(c, SET_BODY, &[this, id])
     })
 }
-value_adapter!(view_popup_show_message_a, view_popup_show_message, this = 0);
+pub fn view_popup_show_message_a(c: &mut Cpu) {
+    adapt(c, view_popup_show_message_a_entry)
+}
+
+fn view_popup_show_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(view_popup_show_message(c, this)?))
+}
 
 /// `cOVState_ViewPopup_SetSubject(this, id)` (0x1e55d0): kind-1 messages go through
 /// `SetVariantSubject`; the others set the subject text from the record's string id. Returns
@@ -1236,12 +1368,15 @@ pub fn view_popup_set_subject(c: &mut Cpu, this: u64, id: u64) -> R<u64> {
     let text = rd(c, record, 0x10);
     call(c, SET_STRING_ID, &[widget, text, this, id])
 }
-value_adapter!(
-    view_popup_set_subject_a,
-    view_popup_set_subject,
-    this = 0,
-    id = 1
-);
+pub fn view_popup_set_subject_a(c: &mut Cpu) {
+    adapt(c, view_popup_set_subject_a_entry)
+}
+
+fn view_popup_set_subject_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::raw(view_popup_set_subject(c, this, id)?))
+}
 
 const GET_GROUP_VARIANT: u32 = 0x001e_5aa0;
 const FIND_MESSAGE: u32 = 0x001e_3388;
@@ -1310,12 +1445,15 @@ pub fn view_popup_set_variant_subject(c: &mut Cpu, this: u64, id: u64) -> R<u64>
     let widget = rd(c, this, vp::SUBJECT_TEXT);
     call(c, SET_STRING_ID, &[widget, hash])
 }
-value_adapter!(
-    view_popup_set_variant_subject_a,
-    view_popup_set_variant_subject,
-    this = 0,
-    id = 1
-);
+pub fn view_popup_set_variant_subject_a(c: &mut Cpu) {
+    adapt(c, view_popup_set_variant_subject_a_entry)
+}
+
+fn view_popup_set_variant_subject_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    Ok(Out::raw(view_popup_set_variant_subject(c, this, id)?))
+}
 
 /// `cOVState_ViewPopup_SetBody(this, id)` (0x1e5780): records of kind 0 or 1 set the body text
 /// from the record's string id and show the body frame. Returns 0 for the later kinds, 1 for a
@@ -1338,14 +1476,17 @@ pub fn view_popup_set_body(c: &mut Cpu, this: u64, id: u64, a2: u64, a3: u64) ->
     let frame = rd(c, this, vp::BODY_FRAME);
     wcall(c, frame, SET_VISIBLE, &[1, frame])
 }
-value_adapter!(
-    view_popup_set_body_a,
-    view_popup_set_body,
-    this = 0,
-    id = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn view_popup_set_body_a(c: &mut Cpu) {
+    adapt(c, view_popup_set_body_a_entry)
+}
+
+fn view_popup_set_body_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(view_popup_set_body(c, this, id, a2, a3)?))
+}
 
 /// The owner's slot 0x88 call (`owner->onPopupEvent(this, 0x14)`) the widget actions end in.
 fn view_popup_notify_owner(c: &mut Cpu, this: u64) -> R<u64> {
@@ -1405,12 +1546,13 @@ pub fn view_popup_show_next(c: &mut Cpu, this: u64) -> R<()> {
 
 /// The void adapter of [`view_popup_show_next`]: `v0` is left to the callees, as in the old body.
 pub fn view_popup_show_next_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if view_popup_show_next(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, view_popup_show_next_a_entry)
+}
+
+fn view_popup_show_next_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    view_popup_show_next(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// `cOVState_ViewPopup_OnWidgetAction(this, sender, action)` (0x1e5800): actions 5 and 6 tell
@@ -1436,12 +1578,15 @@ pub fn view_popup_on_widget_action(c: &mut Cpu, this: u64, action: u64) -> R<u64
     call(c, REMOVE_MESSAGE_BY_ID, &[id])?;
     view_popup_notify_owner(c, this)
 }
-value_adapter!(
-    view_popup_on_widget_action_a,
-    view_popup_on_widget_action,
-    this = 0,
-    action = 2
-);
+pub fn view_popup_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, view_popup_on_widget_action_a_entry)
+}
+
+fn view_popup_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let action = a.d(2);
+    Ok(Out::raw(view_popup_on_widget_action(c, this, action)?))
+}
 
 /// `cOVState_ViewPopup_OnWidgetNotify(this, sender, event)` (0x1e5a18): event 8 answers whether
 /// the message definition is not of kind 4; 6 and 7 answer 1, 9 answers 0, the rest 0x101.
@@ -1456,12 +1601,15 @@ pub fn view_popup_on_widget_notify(c: &mut Cpu, this: u64, event: u64) -> u64 {
     }
     if event < 6 { 0x101 } else { 1 }
 }
-leaf_adapter!(
-    view_popup_on_widget_notify_a,
-    view_popup_on_widget_notify,
-    this = 0,
-    event = 2
-);
+pub fn view_popup_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, view_popup_on_widget_notify_a_entry)
+}
+
+fn view_popup_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(2);
+    Ok(Out::raw(view_popup_on_widget_notify(c, this, event)))
+}
 
 /// `cOVState_ViewPopup_GetGroupVariant(this, id)` (0x1e5aa0): the message's position inside its
 /// group, reduced modulo the group's variant count (10, 11 or 4; halved first for kind 3);
@@ -1493,11 +1641,14 @@ pub fn view_popup_get_group_variant(c: &mut Cpu, id: u64) -> R<u64> {
     let remainder = (dividend as u32 as i32).wrapping_rem(divisor);
     Ok(sx(remainder as u32) & 0xff)
 }
-value_adapter!(
-    view_popup_get_group_variant_a,
-    view_popup_get_group_variant,
-    id = 1
-);
+pub fn view_popup_get_group_variant_a(c: &mut Cpu) {
+    adapt(c, view_popup_get_group_variant_a_entry)
+}
+
+fn view_popup_get_group_variant_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(1);
+    Ok(Out::raw(view_popup_get_group_variant(c, id)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenFinalStandings and the OV finish screens (fepopupmisc.cpp).
@@ -1531,13 +1682,16 @@ pub fn final_standings_ctor(c: &mut Cpu, this: u64, a1: u64, options: u64) -> R<
     c.sh(at(this, 0x58), value);
     Ok(this)
 }
-value_adapter!(
-    final_standings_ctor_a,
-    final_standings_ctor,
-    this = 0,
-    a1 = 1,
-    options = 2
-);
+pub fn final_standings_ctor_a(c: &mut Cpu) {
+    adapt(c, final_standings_ctor_a_entry)
+}
+
+fn final_standings_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let options = a.d(2);
+    Ok(Out::raw(final_standings_ctor(c, this, a1, options)?))
+}
 
 /// `OVScreenFinalStandings_Init(this)` (0x1e6668): creates and starts the two screens, shows the
 /// overlay and marks the state active (`+0x9c = 1`). Returns 1.
@@ -1557,7 +1711,14 @@ pub fn final_standings_init(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, 0x9c, 1);
     Ok(1)
 }
-value_adapter!(final_standings_init_a, final_standings_init, this = 0);
+pub fn final_standings_init_a(c: &mut Cpu) {
+    adapt(c, final_standings_init_a_entry)
+}
+
+fn final_standings_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(final_standings_init(c, this)?))
+}
 
 /// `OVScreenFinalStandings_OnWidgetCreated(this, widget)` (0x1e7558): the widget with the
 /// standings name gets its selection set when the race interface says so (`0x535c11 == 1`).
@@ -1575,11 +1736,14 @@ pub fn final_standings_on_widget_created(c: &mut Cpu, widget: u64) -> R<u64> {
     }
     call(c, SET_SELECTION, &[widget, 1])
 }
-value_adapter!(
-    final_standings_on_widget_created_a,
-    final_standings_on_widget_created,
-    widget = 1
-);
+pub fn final_standings_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, final_standings_on_widget_created_a_entry)
+}
+
+fn final_standings_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    Ok(Out::raw(final_standings_on_widget_created(c, widget)?))
+}
 
 /// One pair of rank lines of `OnActivate`: the name of rank `which` is looked up, formatted into
 /// the scratch buffer with the two format strings and set as text on the screen.
@@ -1659,14 +1823,17 @@ pub fn final_standings_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3:
     let player = call(c, GET_ACTIVE_PLAYER, &[])?;
     call(c, SET_ACTIVE_PLAYER_MODE, &[player, 0xe])
 }
-value_adapter!(
-    final_standings_on_activate_a,
-    final_standings_on_activate,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn final_standings_on_activate_a(c: &mut Cpu) {
+    adapt(c, final_standings_on_activate_a_entry)
+}
+
+fn final_standings_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(final_standings_on_activate(c, this, a1, a2, a3)?))
+}
 
 /// `OVScreenFinalStandings_Update(this)` (0x1e7928): the overlay's own update, then (with the
 /// live state at `gp - 0x204`) the widgets' visibility follows the state; every 30th tick the
@@ -1714,14 +1881,17 @@ pub fn final_standings_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64)
     c.sw(request, 1);
     Ok(u64::MAX)
 }
-value_adapter!(
-    final_standings_update_a,
-    final_standings_update,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn final_standings_update_a(c: &mut Cpu) {
+    adapt(c, final_standings_update_a_entry)
+}
+
+fn final_standings_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(final_standings_update(c, this, a1, a2, a3)?))
+}
 
 /// `OVScreenFinalStandings_HandleInput(this, input)` (0x1e7aa8): a press on the standings
 /// widget (state byte `+0x95 == 2`) is passed to the active player's entry; with the live state
@@ -1751,12 +1921,15 @@ pub fn final_standings_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64
     }
     Ok(0)
 }
-value_adapter!(
-    final_standings_handle_input_a,
-    final_standings_handle_input,
-    this = 0,
-    input = 1
-);
+pub fn final_standings_handle_input_a(c: &mut Cpu) {
+    adapt(c, final_standings_handle_input_a_entry)
+}
+
+fn final_standings_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    Ok(Out::raw(final_standings_handle_input(c, this, input)?))
+}
 
 /// `OVScreenFinalStandings_OnWidgetNotify(this, sender, event)` (0x1e7b78): 0x101 for event 6
 /// (the whole register), else 0.
@@ -1785,12 +1958,17 @@ pub fn final_standings_on_widget_action(c: &mut Cpu, sender: u64, action: u64) -
     c.sw(target, id);
     1
 }
-leaf_adapter!(
-    final_standings_on_widget_action_a,
-    final_standings_on_widget_action,
-    sender = 1,
-    action = 2
-);
+pub fn final_standings_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, final_standings_on_widget_action_a_entry)
+}
+
+fn final_standings_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let sender = a.d(1);
+    let action = a.d(2);
+    Ok(Out::raw(final_standings_on_widget_action(
+        c, sender, action,
+    )))
+}
 
 /// `cOVState_RACE_FINISHOV_onWidgetMenu` (0x1e81b0) and `cOVState_BASSSP_QUAL_FINISHOV_
 /// onWidgetMenu` (0x1e88d0): for event 6 the answer is 0x101 when the state's `+0xa0` is set,
@@ -1801,18 +1979,25 @@ pub fn finish_ov_on_widget_menu(c: &mut Cpu, this: u64, event: u64) -> u64 {
     }
     if rd(c, this, 0xa0) == 0 { 0 } else { 0x101 }
 }
-leaf_adapter!(
-    race_finish_ov_on_widget_menu_a,
-    finish_ov_on_widget_menu,
-    this = 0,
-    event = 2
-);
-leaf_adapter!(
-    bassp_qual_finish_ov_on_widget_menu_a,
-    finish_ov_on_widget_menu,
-    this = 0,
-    event = 2
-);
+pub fn race_finish_ov_on_widget_menu_a(c: &mut Cpu) {
+    adapt(c, race_finish_ov_on_widget_menu_a_entry)
+}
+
+fn race_finish_ov_on_widget_menu_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(2);
+    Ok(Out::raw(finish_ov_on_widget_menu(c, this, event)))
+}
+
+pub fn bassp_qual_finish_ov_on_widget_menu_a(c: &mut Cpu) {
+    adapt(c, bassp_qual_finish_ov_on_widget_menu_a_entry)
+}
+
+fn bassp_qual_finish_ov_on_widget_menu_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(2);
+    Ok(Out::raw(finish_ov_on_widget_menu(c, this, event)))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenFinalStandings_TransitionIn (0x1e6718).
@@ -2424,11 +2609,14 @@ pub fn final_standings_transition_in(c: &mut Cpu, this: u64) -> R<u64> {
     standings_buttons(c, this, &s, &ids)?;
     Ok(0)
 }
-value_adapter!(
-    final_standings_transition_in_a,
-    final_standings_transition_in,
-    this = 0
-);
+pub fn final_standings_transition_in_a(c: &mut Cpu) {
+    adapt(c, final_standings_transition_in_a_entry)
+}
+
+fn final_standings_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(final_standings_transition_in(c, this)?))
+}
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
 /// qualification.

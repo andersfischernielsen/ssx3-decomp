@@ -16,7 +16,7 @@
 //! constructor's lent vtable-copy frame), scratch registers/leftovers, and stale argument
 //! registers the old bodies leave for callees that do not read them. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, ret, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -25,7 +25,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio, with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_base::world_painter::{WpMusicTrigger, read_kind};
@@ -619,13 +619,14 @@ fn a_snd_bank_man_load_bank_from_memory(c: &mut Cpu) {
 }
 
 fn a_ssx_audio_system_set_request_playlist(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_ = arg(c, 0);
-    let key = arg64(c, 1);
-    if ssx_audio_system_set_request_playlist(c, self_, key).is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_ssx_audio_system_set_request_playlist)
+}
+
+fn e_ssx_audio_system_set_request_playlist(c: &mut Cpu, a: &Args) -> Done {
+    let self_ = a.w(0);
+    let key = a.d(1);
+    ssx_audio_system_set_request_playlist(c, self_, key)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

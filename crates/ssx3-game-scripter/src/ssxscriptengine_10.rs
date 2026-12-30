@@ -53,6 +53,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::read_audio;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{read_cam_mgr, read_script_obj_camera, with_cam_mgr};
@@ -771,57 +772,83 @@ pub fn script_db_load_bank() -> u32 {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_remove_cam(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_obj_remove_cam(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_remove_cam)
+}
+
+fn e_remove_cam(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_view_obj_remove_cam(c, a.w(0), a.w(1))?))
 }
 
 fn a_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_static_init_destroy(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_static_init_destroy)
+}
+
+fn e_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_static_init_destroy(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_view_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_obj_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_view_dtor)
+}
+
+fn e_view_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_view_obj_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dummy_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_dummy_obj_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dummy_dtor)
+}
+
+fn e_dummy_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_dummy_obj_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_audio_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_audio_obj_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_audio_dtor)
+}
+
+fn e_audio_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_audio_obj_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_cam_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cam_dtor)
+}
+
+fn e_cam_dtor(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_cam_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_script_obj_dtor(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_dtor)
+}
+
+fn e_rider_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_script_obj_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_global_ctors)
+}
+
+fn e_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    script_engine_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_eval_choice_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_eval_choice_params(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_eval_choice_params)
+}
+
+fn e_eval_choice_params(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_eval_choice_params(c, a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_view_tick(c: &mut Cpu) {
@@ -832,14 +859,21 @@ fn a_view_tick(c: &mut Cpu) {
 }
 
 fn a_queue_finish_scripts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_queue_finish_scripts_4(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_queue_finish_scripts)
+}
+
+fn e_queue_finish_scripts(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_queue_finish_scripts_4(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_binding_count(c: &mut Cpu) {
+    adapt(c, e_binding_count)
+}
+
+fn e_binding_count(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, script_view_obj_get_binding_count());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_nothing(c: &mut Cpu) {
@@ -848,13 +882,21 @@ fn a_nothing(c: &mut Cpu) {
 }
 
 fn a_yes(c: &mut Cpu) {
+    adapt(c, e_yes)
+}
+
+fn e_yes(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, seq_listener_yes());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_load_bank(c: &mut Cpu) {
+    adapt(c, e_load_bank)
+}
+
+fn e_load_bank(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, script_db_load_bank());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -37,7 +37,7 @@ use crate::ssxapp_2::PATCH_SPHERE;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::patch_loaded;
 
@@ -791,92 +791,114 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = sx(v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ssx_app_next_tick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_app_next_tick(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_app_next_tick)
+}
+
+fn e_ssx_app_next_tick(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_app_next_tick(c, a.d(0))?))
 }
 
 fn a_mc_manager_get(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mc_manager_get(c);
-    done_u64(c, ra, r);
+    adapt(c, e_mc_manager_get)
+}
+
+fn e_mc_manager_get(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mc_manager_get(c)?))
 }
 
 fn a_ssx_app_start_game_module(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_app_start_game_module(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_app_start_game_module)
+}
+
+fn e_ssx_app_start_game_module(c: &mut Cpu, a: &Args) -> Done {
+    ssx_app_start_game_module(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_app_start_fe_module(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_app_start_fe_module(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_app_start_fe_module)
+}
+
+fn e_ssx_app_start_fe_module(c: &mut Cpu, a: &Args) -> Done {
+    ssx_app_start_fe_module(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man2d_dtor)
+}
+
+fn e_crowd_man2d_dtor(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man2d_reset)
+}
+
+fn e_crowd_man2d_reset(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_remove_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_remove_all(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man2d_remove_all)
+}
+
+fn e_crowd_man2d_remove_all(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_remove_all(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_remove_by_type(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_remove_by_type(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man2d_remove_by_type)
+}
+
+fn e_crowd_man2d_remove_by_type(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_remove_by_type(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_clear(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man2d_clear)
+}
+
+fn e_crowd_man2d_clear(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_clear(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man2d_update)
+}
+
+fn e_crowd_man2d_update(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_spawn_sprites(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_spawn_sprites(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man2d_spawn_sprites)
+}
+
+fn e_crowd_man2d_spawn_sprites(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_spawn_sprites(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man_2d_add_sprite(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man_2d_add_sprite(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_crowd_man_2d_add_sprite)
+}
+
+fn e_crowd_man_2d_add_sprite(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(crowd_man_2d_add_sprite(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_crowd_man2d_add(c: &mut Cpu) {
@@ -900,27 +922,39 @@ fn a_crowd_man2d_add(c: &mut Cpu) {
 }
 
 fn a_crowd_man2d_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man2d_load_state)
+}
+
+fn e_crowd_man2d_load_state(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_clear_slot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    crowd_man2d_clear_slot(c, arg64(c, 0), arg64(c, 1));
-    c.pc = ra as u32;
+    adapt(c, e_crowd_man2d_clear_slot)
+}
+
+fn e_crowd_man2d_clear_slot(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_clear_slot(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_nash_empty_hook(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_nash_empty_hook)
+}
+
+fn e_nash_empty_hook(c: &mut Cpu, _: &Args) -> Done {
     nash_empty_hook(c);
-    c.pc = ra as u32;
+    Ok(Out::VOID)
 }
 
 fn a_vu0_upload_occluder(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    vu0_upload_occluder(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    c.pc = ra as u32;
+    adapt(c, e_vu0_upload_occluder)
+}
+
+fn e_vu0_upload_occluder(c: &mut Cpu, a: &Args) -> Done {
+    vu0_upload_occluder(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_nash_classify_instance(c: &mut Cpu) {

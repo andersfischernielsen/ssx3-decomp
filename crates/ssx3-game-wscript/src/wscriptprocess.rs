@@ -31,11 +31,12 @@
 //! never zero). Not reached by a fixture: a callee that unwinds, and the process update whose
 //! task update changed the process state (the task's virtual is a fake that does not).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch;
 use ssx3_game_base::section_cache::streamer;
@@ -564,123 +565,181 @@ fn done_v0(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_process_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_process_dtor)
+}
+
+fn e_process_dtor(c: &mut Cpu, a: &Args) -> Done {
+    process_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_process_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_update(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_process_update)
+}
+
+fn e_process_update(c: &mut Cpu, a: &Args) -> Done {
+    process_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_current_task_id(c: &mut Cpu) {
-    let v = get_current_task_id(c, arg(c, 0));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_get_current_task_id)
+}
+
+fn e_get_current_task_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_current_task_id(c, a.w(0)) as u32))
 }
 
 fn a_forward_event_to_task(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = forward_event_to_task(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_forward_event_to_task)
+}
+
+fn e_forward_event_to_task(c: &mut Cpu, a: &Args) -> Done {
+    forward_event_to_task(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_process_end(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_end(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_process_end)
+}
+
+fn e_process_end(c: &mut Cpu, a: &Args) -> Done {
+    process_end(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_process_complete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_complete(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_process_complete)
+}
+
+fn e_process_complete(c: &mut Cpu, a: &Args) -> Done {
+    process_complete(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_next_task(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = next_task(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_next_task)
+}
+
+fn e_next_task(c: &mut Cpu, a: &Args) -> Done {
+    next_task(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_jump_to_task(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = jump_to_task(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_jump_to_task)
+}
+
+fn e_jump_to_task(c: &mut Cpu, a: &Args) -> Done {
+    jump_to_task(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_goto_task(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = goto_task(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_goto_task)
+}
+
+fn e_goto_task(c: &mut Cpu, a: &Args) -> Done {
+    goto_task(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_process_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_save_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_process_save_state)
+}
+
+fn e_process_save_state(c: &mut Cpu, a: &Args) -> Done {
+    process_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_task_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = task_ctor(c, arg(c, 0));
-    done_v0(c, ra, r);
+    adapt(c, e_task_ctor)
+}
+
+fn e_task_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(task_ctor(c, a.w(0))?))
 }
 
 fn a_task_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = task_init(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_task_init)
+}
+
+fn e_task_init(c: &mut Cpu, a: &Args) -> Done {
+    task_init(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_task_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = task_update(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_task_update)
+}
+
+fn e_task_update(c: &mut Cpu, a: &Args) -> Done {
+    task_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_task_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = task_start(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_task_start)
+}
+
+fn e_task_start(c: &mut Cpu, a: &Args) -> Done {
+    task_start(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_task_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = task_stop(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_task_stop)
+}
+
+fn e_task_stop(c: &mut Cpu, a: &Args) -> Done {
+    task_stop(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_task_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = task_save_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_task_save_state)
+}
+
+fn e_task_save_state(c: &mut Cpu, a: &Args) -> Done {
+    task_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_task_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = task_load_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_task_load_state)
+}
+
+fn e_task_load_state(c: &mut Cpu, a: &Args) -> Done {
+    task_load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_man_dtor)
+}
+
+fn e_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    man_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_reset(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_man_reset)
+}
+
+fn e_man_reset(c: &mut Cpu, a: &Args) -> Done {
+    man_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_free_local_tables(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_free_local_tables(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_man_free_local_tables)
+}
+
+fn e_man_free_local_tables(c: &mut Cpu, a: &Args) -> Done {
+    man_free_local_tables(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- List 2: the manager's section/process/mission functions, the process constructor and
@@ -1292,124 +1351,179 @@ pub fn process_v10(c: &mut Cpu, this: u32) -> R<()> {
 // --- Adapters (list 2). ------------------------------------------------------------------------
 
 fn a_man_create_local_tables(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_create_local_tables(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_man_create_local_tables)
+}
+
+fn e_man_create_local_tables(c: &mut Cpu, a: &Args) -> Done {
+    man_create_local_tables(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_spawn_processes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_spawn_processes(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_man_spawn_processes)
+}
+
+fn e_man_spawn_processes(c: &mut Cpu, a: &Args) -> Done {
+    man_spawn_processes(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_delete_all_processes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_delete_all_processes(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_man_delete_all_processes)
+}
+
+fn e_man_delete_all_processes(c: &mut Cpu, a: &Args) -> Done {
+    man_delete_all_processes(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_unload_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_unload_section(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_man_unload_section)
+}
+
+fn e_man_unload_section(c: &mut Cpu, a: &Args) -> Done {
+    man_unload_section(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_unload_section_and_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_unload_section_and_free(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_man_unload_section_and_free)
+}
+
+fn e_man_unload_section_and_free(c: &mut Cpu, a: &Args) -> Done {
+    man_unload_section_and_free(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_restart(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_restart(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_man_restart)
+}
+
+fn e_man_restart(c: &mut Cpu, a: &Args) -> Done {
+    man_restart(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_lookup_func(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_lookup_func(c, arg(c, 0), arg(c, 1));
-    done_v0(c, ra, r);
+    adapt(c, e_man_lookup_func)
+}
+
+fn e_man_lookup_func(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(man_lookup_func(c, a.w(0), a.w(1))?))
 }
 
 fn a_man_process_pending_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_process_pending_request(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_man_process_pending_request)
+}
+
+fn e_man_process_pending_request(c: &mut Cpu, a: &Args) -> Done {
+    man_process_pending_request(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_update(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_man_update)
+}
+
+fn e_man_update(c: &mut Cpu, a: &Args) -> Done {
+    man_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_create_local_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_create_local_table(c, arg(c, 0), arg(c, 1));
-    done_v0(c, ra, r);
+    adapt(c, e_man_create_local_table)
+}
+
+fn e_man_create_local_table(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(man_create_local_table(c, a.w(0), a.w(1))?))
 }
 
 fn a_man_spawn_missions(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_spawn_missions(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_man_spawn_missions)
+}
+
+fn e_man_spawn_missions(c: &mut Cpu, a: &Args) -> Done {
+    man_spawn_missions(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_run_mission_setup_scripts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_run_mission_setup_scripts(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_man_run_mission_setup_scripts)
+}
+
+fn e_man_run_mission_setup_scripts(c: &mut Cpu, a: &Args) -> Done {
+    man_run_mission_setup_scripts(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = man_ctor(c, arg(c, 0));
-    done_v0(c, ra, r);
+    adapt(c, e_man_ctor)
+}
+
+fn e_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(man_ctor(c, a.w(0))?))
 }
 
 fn a_man_create_local_table_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
-    let r = man_create_local_table_thunk(c, a);
-    done_v0(c, ra, r);
+    adapt(c, e_man_create_local_table_thunk)
+}
+
+fn e_man_create_local_table_thunk(c: &mut Cpu, args: &Args) -> Done {
+    let a = [args.w(0), args.w(1), args.w(2), args.w(3)];
+    Ok(Out::word(man_create_local_table_thunk(c, a)?))
 }
 
 fn a_process_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_v0(c, ra, r);
+    adapt(c, e_process_ctor)
+}
+
+fn e_process_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(process_ctor(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_process_dispatch_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_dispatch_event(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_process_dispatch_event)
+}
+
+fn e_process_dispatch_event(c: &mut Cpu, a: &Args) -> Done {
+    process_dispatch_event(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_process_v07(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_v07(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_process_v07)
+}
+
+fn e_process_v07(c: &mut Cpu, a: &Args) -> Done {
+    process_v07(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_process_v08(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_v08(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_process_v08)
+}
+
+fn e_process_v08(c: &mut Cpu, a: &Args) -> Done {
+    process_v08(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_process_v09(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_v09(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_process_v09)
+}
+
+fn e_process_v09(c: &mut Cpu, a: &Args) -> Done {
+    process_v09(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_process_v10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_v10(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_process_v10)
+}
+
+fn e_process_v10(c: &mut Cpu, a: &Args) -> Done {
+    process_v10(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- List 3: the process/task script forwarders, the process's lookup, the task's event
@@ -1539,47 +1653,183 @@ pub fn task_handle_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
     Ok(())
 }
 
-macro_rules! adapt1 {
-    ($($name:ident => $f:ident),* $(,)?) => {
-        $(fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0));
-            done(c, ra, r);
-        })*
-    };
+fn a_process_v11(c: &mut Cpu) {
+    adapt(c, e_process_v11)
 }
 
-adapt1!(
-    a_process_v11 => process_v11,
-    a_process_v12 => process_v12,
-    a_process_v13 => process_v13,
-    a_process_v14 => process_v14,
-    a_process_v15 => process_v15,
-    a_process_v16 => process_v16,
-    a_process_v05 => process_v05,
-    a_task_v07 => task_v07,
-    a_task_v08 => task_v08,
-    a_task_v09 => task_v09,
-    a_task_v10 => task_v10,
-    a_task_v11 => task_v11,
-    a_task_v12 => task_v12,
-    a_task_v13 => task_v13,
-    a_task_v14 => task_v14,
-    a_task_v15 => task_v15,
-    a_task_v16 => task_v16,
-    a_task_run_update_handler => task_run_update_handler,
-);
+fn e_process_v11(c: &mut Cpu, a: &Args) -> Done {
+    process_v11(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v12(c: &mut Cpu) {
+    adapt(c, e_process_v12)
+}
+
+fn e_process_v12(c: &mut Cpu, a: &Args) -> Done {
+    process_v12(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v13(c: &mut Cpu) {
+    adapt(c, e_process_v13)
+}
+
+fn e_process_v13(c: &mut Cpu, a: &Args) -> Done {
+    process_v13(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v14(c: &mut Cpu) {
+    adapt(c, e_process_v14)
+}
+
+fn e_process_v14(c: &mut Cpu, a: &Args) -> Done {
+    process_v14(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v15(c: &mut Cpu) {
+    adapt(c, e_process_v15)
+}
+
+fn e_process_v15(c: &mut Cpu, a: &Args) -> Done {
+    process_v15(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v16(c: &mut Cpu) {
+    adapt(c, e_process_v16)
+}
+
+fn e_process_v16(c: &mut Cpu, a: &Args) -> Done {
+    process_v16(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_process_v05(c: &mut Cpu) {
+    adapt(c, e_process_v05)
+}
+
+fn e_process_v05(c: &mut Cpu, a: &Args) -> Done {
+    process_v05(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v07(c: &mut Cpu) {
+    adapt(c, e_task_v07)
+}
+
+fn e_task_v07(c: &mut Cpu, a: &Args) -> Done {
+    task_v07(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v08(c: &mut Cpu) {
+    adapt(c, e_task_v08)
+}
+
+fn e_task_v08(c: &mut Cpu, a: &Args) -> Done {
+    task_v08(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v09(c: &mut Cpu) {
+    adapt(c, e_task_v09)
+}
+
+fn e_task_v09(c: &mut Cpu, a: &Args) -> Done {
+    task_v09(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v10(c: &mut Cpu) {
+    adapt(c, e_task_v10)
+}
+
+fn e_task_v10(c: &mut Cpu, a: &Args) -> Done {
+    task_v10(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v11(c: &mut Cpu) {
+    adapt(c, e_task_v11)
+}
+
+fn e_task_v11(c: &mut Cpu, a: &Args) -> Done {
+    task_v11(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v12(c: &mut Cpu) {
+    adapt(c, e_task_v12)
+}
+
+fn e_task_v12(c: &mut Cpu, a: &Args) -> Done {
+    task_v12(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v13(c: &mut Cpu) {
+    adapt(c, e_task_v13)
+}
+
+fn e_task_v13(c: &mut Cpu, a: &Args) -> Done {
+    task_v13(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v14(c: &mut Cpu) {
+    adapt(c, e_task_v14)
+}
+
+fn e_task_v14(c: &mut Cpu, a: &Args) -> Done {
+    task_v14(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v15(c: &mut Cpu) {
+    adapt(c, e_task_v15)
+}
+
+fn e_task_v15(c: &mut Cpu, a: &Args) -> Done {
+    task_v15(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_v16(c: &mut Cpu) {
+    adapt(c, e_task_v16)
+}
+
+fn e_task_v16(c: &mut Cpu, a: &Args) -> Done {
+    task_v16(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_task_run_update_handler(c: &mut Cpu) {
+    adapt(c, e_task_run_update_handler)
+}
+
+fn e_task_run_update_handler(c: &mut Cpu, a: &Args) -> Done {
+    task_run_update_handler(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 fn a_process_lookup_func(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_lookup_func(c, arg(c, 0), arg(c, 1));
-    done_v0(c, ra, r);
+    adapt(c, e_process_lookup_func)
+}
+
+fn e_process_lookup_func(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(process_lookup_func(c, a.w(0), a.w(1))?))
 }
 
 fn a_task_handle_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = task_handle_event(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_task_handle_event)
+}
+
+fn e_task_handle_event(c: &mut Cpu, a: &Args) -> Done {
+    task_handle_event(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- List 4: the replay state loader and the process activation step. -------------------------
@@ -1671,15 +1921,21 @@ pub fn process_v04(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_process_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_load_state(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_process_load_state)
+}
+
+fn e_process_load_state(c: &mut Cpu, a: &Args) -> Done {
+    process_load_state(c, a.w(0), a.w(1), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_process_v04(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_v04(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_process_v04)
+}
+
+fn e_process_v04(c: &mut Cpu, a: &Args) -> Done {
+    process_v04(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

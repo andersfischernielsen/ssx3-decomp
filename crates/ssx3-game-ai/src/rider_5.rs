@@ -26,13 +26,14 @@
 //! bodies left stale for callees that do not read them. `Rider_HasRenderSlot` compares the
 //! callee's answer as a 32-bit value (the slot is an `int` getter). Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{with_anim, with_sequence};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -382,9 +383,12 @@ pub fn rider_update_idle_look_anim(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_update_idle_look_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_idle_look_anim(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_update_idle_look_anim)
+}
+
+fn e_rider_update_idle_look_anim(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_idle_look_anim(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_EmptyStanceHook. --------------------------------------------------------------------
@@ -422,9 +426,12 @@ pub fn rider_create_focus_box(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 fn a_rider_create_focus_box(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_create_focus_box(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_create_focus_box)
+}
+
+fn e_rider_create_focus_box(c: &mut Cpu, a: &Args) -> Done {
+    rider_create_focus_box(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_HasRenderSlot. ----------------------------------------------------------------------
@@ -446,12 +453,11 @@ pub fn rider_has_render_slot(c: &mut Cpu, this: u32) -> R<bool> {
 }
 
 fn a_rider_has_render_slot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = rider_has_render_slot(c, arg(c, 0)) {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_has_render_slot)
+}
+
+fn e_rider_has_render_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_has_render_slot(c, a.w(0))? as u32))
 }
 
 // --- Rider_PlaceAtMarker. ----------------------------------------------------------------------
@@ -499,9 +505,12 @@ pub fn rider_place_at_marker(c: &mut Cpu, this: u32, id: u32, kind: u32) -> R<()
 }
 
 fn a_rider_place_at_marker(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_place_at_marker(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_rider_place_at_marker)
+}
+
+fn e_rider_place_at_marker(c: &mut Cpu, a: &Args) -> Done {
+    rider_place_at_marker(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_ResetMotion. ------------------------------------------------------------------------
@@ -545,10 +554,13 @@ pub fn rider_reset_motion(c: &mut Cpu, this: u32, notify: bool) -> R<()> {
 }
 
 fn a_rider_reset_motion(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let notify = arg64(c, 1) != 0;
-    let r = rider_reset_motion(c, arg(c, 0), notify);
-    done_void(c, ra, r);
+    adapt(c, e_rider_reset_motion)
+}
+
+fn e_rider_reset_motion(c: &mut Cpu, a: &Args) -> Done {
+    let notify = a.d(1) != 0;
+    rider_reset_motion(c, a.w(0), notify)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

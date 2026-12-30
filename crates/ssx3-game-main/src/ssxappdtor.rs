@@ -23,13 +23,13 @@
 //! `v0` of void functions whose old epilogue leaves a callee result, and event delivery inside
 //! loops (none here). Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg64;
 use crate::call::{Unwound, typed_vcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vfx_man::{read_ai_vfx_man, read_vfx_man};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
@@ -631,72 +631,237 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ssx_app_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_app_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_app_dtor)
 }
 
-macro_rules! dtor_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg64(c, 0), arg64(c, 1));
-            done_void(c, ra, r);
-        }
-    };
+fn e_ssx_app_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ssx_app_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
-dtor_adapter!(a_app_module_dtor, app_module_dtor);
-dtor_adapter!(a_pre_start_screen_dtor, pre_start_screen_dtor);
-dtor_adapter!(a_app_module_vt47d818_dtor, app_module_vt47d818_dtor);
-dtor_adapter!(a_start_screen_dtor, start_screen_dtor);
-dtor_adapter!(a_c_game_load_screen_dtor, c_game_load_screen_dtor);
-dtor_adapter!(a_c_fe_load_screen_dtor, c_fe_load_screen_dtor);
-dtor_adapter!(a_game_state_dtor, game_state_dtor);
-dtor_adapter!(a_game_state_quit_v01, game_state_quit_v01);
-dtor_adapter!(a_game_state_idle_v01, game_state_idle_v01);
-dtor_adapter!(a_game_state_finish_v01, game_state_finish_v01);
-dtor_adapter!(a_game_state_reset_ai_v01, game_state_reset_ai_v01);
-dtor_adapter!(a_game_state_pre_race_load_v01, game_state_pre_race_load_v01);
-dtor_adapter!(a_game_state_countdown_v01, game_state_countdown_v01);
-dtor_adapter!(a_game_state_race_v01, game_state_race_v01);
-dtor_adapter!(a_game_state_reset_v01, game_state_reset_v01);
-dtor_adapter!(a_game_state_restart_race_v01, game_state_restart_race_v01);
-dtor_adapter!(a_game_state_warp_to_event_v01, game_state_warp_to_event_v01);
-dtor_adapter!(a_game_state_event_select_v01, game_state_event_select_v01);
-dtor_adapter!(
-    a_game_state_event_switch_load_v01,
-    game_state_event_switch_load_v01
-);
-dtor_adapter!(a_game_state_pre_race_menu_v01, game_state_pre_race_menu_v01);
-dtor_adapter!(a_game_state_results_v01, game_state_results_v01);
-dtor_adapter!(
-    a_game_state_finish_cinematic_v01,
-    game_state_finish_cinematic_v01
-);
-dtor_adapter!(
-    a_game_state_replay_playback_v01,
-    game_state_replay_playback_v01
-);
+fn a_app_module_dtor(c: &mut Cpu) {
+    adapt(c, e_app_module_dtor)
+}
+
+fn e_app_module_dtor(c: &mut Cpu, a: &Args) -> Done {
+    app_module_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_pre_start_screen_dtor(c: &mut Cpu) {
+    adapt(c, e_pre_start_screen_dtor)
+}
+
+fn e_pre_start_screen_dtor(c: &mut Cpu, a: &Args) -> Done {
+    pre_start_screen_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_app_module_vt47d818_dtor(c: &mut Cpu) {
+    adapt(c, e_app_module_vt47d818_dtor)
+}
+
+fn e_app_module_vt47d818_dtor(c: &mut Cpu, a: &Args) -> Done {
+    app_module_vt47d818_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_start_screen_dtor(c: &mut Cpu) {
+    adapt(c, e_start_screen_dtor)
+}
+
+fn e_start_screen_dtor(c: &mut Cpu, a: &Args) -> Done {
+    start_screen_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_c_game_load_screen_dtor(c: &mut Cpu) {
+    adapt(c, e_c_game_load_screen_dtor)
+}
+
+fn e_c_game_load_screen_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_screen_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_c_fe_load_screen_dtor(c: &mut Cpu) {
+    adapt(c, e_c_fe_load_screen_dtor)
+}
+
+fn e_c_fe_load_screen_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_fe_load_screen_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_dtor(c: &mut Cpu) {
+    adapt(c, e_game_state_dtor)
+}
+
+fn e_game_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    game_state_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_quit_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_quit_v01)
+}
+
+fn e_game_state_quit_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_quit_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_idle_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_idle_v01)
+}
+
+fn e_game_state_idle_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_idle_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_finish_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_finish_v01)
+}
+
+fn e_game_state_finish_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_finish_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_reset_ai_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_reset_ai_v01)
+}
+
+fn e_game_state_reset_ai_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_reset_ai_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_pre_race_load_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_pre_race_load_v01)
+}
+
+fn e_game_state_pre_race_load_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_pre_race_load_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_countdown_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_countdown_v01)
+}
+
+fn e_game_state_countdown_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_countdown_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_race_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_race_v01)
+}
+
+fn e_game_state_race_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_race_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_reset_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_reset_v01)
+}
+
+fn e_game_state_reset_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_reset_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_restart_race_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_restart_race_v01)
+}
+
+fn e_game_state_restart_race_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_restart_race_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_warp_to_event_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_warp_to_event_v01)
+}
+
+fn e_game_state_warp_to_event_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_warp_to_event_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_event_select_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_event_select_v01)
+}
+
+fn e_game_state_event_select_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_event_select_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_event_switch_load_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_event_switch_load_v01)
+}
+
+fn e_game_state_event_switch_load_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_event_switch_load_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_pre_race_menu_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_pre_race_menu_v01)
+}
+
+fn e_game_state_pre_race_menu_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_pre_race_menu_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_results_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_results_v01)
+}
+
+fn e_game_state_results_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_results_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_finish_cinematic_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_finish_cinematic_v01)
+}
+
+fn e_game_state_finish_cinematic_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_finish_cinematic_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_game_state_replay_playback_v01(c: &mut Cpu) {
+    adapt(c, e_game_state_replay_playback_v01)
+}
+
+fn e_game_state_replay_playback_v01(c: &mut Cpu, a: &Args) -> Done {
+    game_state_replay_playback_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
 
 fn a_pause_stack_set_base(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = pause_stack_set_base(c, arg(c, 0));
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_pause_stack_set_base)
+}
+
+fn e_pause_stack_set_base(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(pause_stack_set_base(c, a.w(0))))
 }
 
 fn a_generic_stream_pause_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = generic_stream_pause_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_generic_stream_pause_v01)
+}
+
+fn e_generic_stream_pause_v01(c: &mut Cpu, a: &Args) -> Done {
+    generic_stream_pause_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_generic_stream_pause_v02(c: &mut Cpu) {
@@ -705,67 +870,193 @@ fn a_generic_stream_pause_v02(c: &mut Cpu) {
     done_u64(c, ra, Ok(v));
 }
 
-dtor_adapter!(a_vfx_process_dtor, vfx_process_dtor);
+fn a_vfx_process_dtor(c: &mut Cpu) {
+    adapt(c, e_vfx_process_dtor)
+}
+
+fn e_vfx_process_dtor(c: &mut Cpu, a: &Args) -> Done {
+    vfx_process_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
 
 fn a_vfx_process_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_process_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vfx_process_update)
+}
+
+fn e_vfx_process_update(c: &mut Cpu, a: &Args) -> Done {
+    vfx_process_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vfx_process_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_process_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vfx_process_render)
 }
 
-dtor_adapter!(a_gm_handler_dtor, gm_handler_dtor);
-dtor_adapter!(a_gm_handler0_v01, gm_handler0_v01);
-dtor_adapter!(a_gm_handler1_v01, gm_handler1_v01);
-dtor_adapter!(a_gm_handler8_v01, gm_handler8_v01);
-dtor_adapter!(a_gm_handler9_v01, gm_handler9_v01);
-dtor_adapter!(a_gm_handler2_v01, gm_handler2_v01);
-dtor_adapter!(a_gm_handler4_v01, gm_handler4_v01);
-dtor_adapter!(a_gm_handler5_v01, gm_handler5_v01);
-dtor_adapter!(a_gm_handler6_v01, gm_handler6_v01);
-dtor_adapter!(a_gm_handler7_v01, gm_handler7_v01);
-dtor_adapter!(a_gm_handler_unused_v01, gm_handler_unused_v01);
-dtor_adapter!(a_aivfx_process_dtor, aivfx_process_dtor);
+fn e_vfx_process_render(c: &mut Cpu, a: &Args) -> Done {
+    vfx_process_render(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler_dtor(c: &mut Cpu) {
+    adapt(c, e_gm_handler_dtor)
+}
+
+fn e_gm_handler_dtor(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler0_v01(c: &mut Cpu) {
+    adapt(c, e_gm_handler0_v01)
+}
+
+fn e_gm_handler0_v01(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler0_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler1_v01(c: &mut Cpu) {
+    adapt(c, e_gm_handler1_v01)
+}
+
+fn e_gm_handler1_v01(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler1_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler8_v01(c: &mut Cpu) {
+    adapt(c, e_gm_handler8_v01)
+}
+
+fn e_gm_handler8_v01(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler8_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler9_v01(c: &mut Cpu) {
+    adapt(c, e_gm_handler9_v01)
+}
+
+fn e_gm_handler9_v01(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler9_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler2_v01(c: &mut Cpu) {
+    adapt(c, e_gm_handler2_v01)
+}
+
+fn e_gm_handler2_v01(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler2_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler4_v01(c: &mut Cpu) {
+    adapt(c, e_gm_handler4_v01)
+}
+
+fn e_gm_handler4_v01(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler4_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler5_v01(c: &mut Cpu) {
+    adapt(c, e_gm_handler5_v01)
+}
+
+fn e_gm_handler5_v01(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler5_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler6_v01(c: &mut Cpu) {
+    adapt(c, e_gm_handler6_v01)
+}
+
+fn e_gm_handler6_v01(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler6_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler7_v01(c: &mut Cpu) {
+    adapt(c, e_gm_handler7_v01)
+}
+
+fn e_gm_handler7_v01(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler7_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_gm_handler_unused_v01(c: &mut Cpu) {
+    adapt(c, e_gm_handler_unused_v01)
+}
+
+fn e_gm_handler_unused_v01(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler_unused_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
+
+fn a_aivfx_process_dtor(c: &mut Cpu) {
+    adapt(c, e_aivfx_process_dtor)
+}
+
+fn e_aivfx_process_dtor(c: &mut Cpu, a: &Args) -> Done {
+    aivfx_process_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
+}
 
 fn a_aivfx_process_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivfx_process_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_aivfx_process_update)
+}
+
+fn e_aivfx_process_update(c: &mut Cpu, a: &Args) -> Done {
+    aivfx_process_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_aivfx_process_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivfx_process_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_aivfx_process_render)
+}
+
+fn e_aivfx_process_render(c: &mut Cpu, a: &Args) -> Done {
+    aivfx_process_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_stats_process_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stats_process_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_stats_process_dtor)
+}
+
+fn e_stats_process_dtor(c: &mut Cpu, a: &Args) -> Done {
+    stats_process_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_stats_process_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stats_process_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_stats_process_update)
+}
+
+fn e_stats_process_update(c: &mut Cpu, a: &Args) -> Done {
+    stats_process_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_stats_process_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stats_process_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_stats_process_render)
+}
+
+fn e_stats_process_render(c: &mut Cpu, a: &Args) -> Done {
+    stats_process_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_fe_state_progressive_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_fe_state_progressive_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_fe_state_progressive_init)
+}
+
+fn e_c_fe_state_progressive_init(c: &mut Cpu, a: &Args) -> Done {
+    c_fe_state_progressive_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_fe_state_progressive_on_widget_notify(c: &mut Cpu) {
@@ -775,21 +1066,33 @@ fn a_c_fe_state_progressive_on_widget_notify(c: &mut Cpu) {
 }
 
 fn a_c_game_load_state_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_state_dtor)
+}
+
+fn e_c_game_load_state_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_state_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_state_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_state_init)
+}
+
+fn e_c_game_load_state_init(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_state_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_state_transition_in(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_transition_in(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_game_load_state_transition_in)
+}
+
+fn e_c_game_load_state_transition_in(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_game_load_state_transition_in(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

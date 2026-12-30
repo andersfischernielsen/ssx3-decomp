@@ -24,12 +24,12 @@
 //! and the stale argument registers (`a2` / `a3`) the callee does not read. Kernel services:
 //! none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -248,15 +248,19 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_camera_line_bound_world_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_line_bound_world_start(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_camera_line_bound_world_start)
+}
+
+fn e_camera_line_bound_world_start(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(camera_line_bound_world_start(c, a.d(0), a.w(1))?))
 }
 
 fn a_camera_line_bound_world_end(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_line_bound_world_end(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_camera_line_bound_world_end)
+}
+
+fn e_camera_line_bound_world_end(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(camera_line_bound_world_end(c, a.d(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

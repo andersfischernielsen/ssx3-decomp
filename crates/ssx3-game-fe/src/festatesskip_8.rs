@@ -25,20 +25,19 @@
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification; the adapter is in
 //! the test-only `CANDIDATES`.
 
-use crate::abi;
 use crate::call::Unwound;
 use crate::hud_elements::elem_scale_value;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, V0};
-use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::hud::{Hud1P, HudRiderInfo, read_hud, with_hud};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_hud_fx, read_metrix, read_rider};
 use ssx3_game_base::script_engine::{read_script_engine, script_engine};
 use ssx3_game_base::vbase::vbase;
@@ -1492,12 +1491,13 @@ fn publish_meter(c: &mut Cpu, this: u32) -> R<()> {
 
 /// The adapter: `void cOVStateHUD1P_Update(this)`.
 pub fn hud1p_update_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if hud1p_update(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, hud1p_update_a_entry)
+}
+
+fn hud1p_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    hud1p_update(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// Authored adapters, installed by tests only (address, adapter, name).

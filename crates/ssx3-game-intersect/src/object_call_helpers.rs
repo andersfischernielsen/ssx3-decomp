@@ -39,6 +39,7 @@ use crate::transform_modifiers::{read_cursor, with_cursor};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -194,8 +195,12 @@ fn a_spline_modifier_eval_path_at_distance(c: &mut Cpu) {
 }
 
 fn a_world_obj_get_matrices(c: &mut Cpu) {
+    adapt(c, e_world_obj_get_matrices)
+}
+
+fn e_world_obj_get_matrices(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, world_obj_get_matrices());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -23,11 +23,11 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -98,32 +98,6 @@ fn vcall(
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // Layouts and legacy callees.
@@ -1909,266 +1883,529 @@ pub fn lobby_menu_destroy_abort_page(c: &mut Cpu, page: u64, flags: u64) -> Flow
 
 // ---------------------------------------------------------------------------------------------
 // Adapters.
-value_adapter!(
-    lobby_menu_init_message_page_a,
-    lobby_menu_init_message_page,
-    this = 0
-);
-flow_adapter!(
-    lobby_menu_lobby_event_hook_a,
-    lobby_menu_lobby_event_hook,
-    event = 1
-);
-value_adapter!(lobby_menu_ctor_a, lobby_menu_ctor, this = 0);
-flow_adapter!(lobby_menu_dtor_a, lobby_menu_dtor, this = 0, flags = 1);
-flow_adapter!(lobby_menu_update_a, lobby_menu_update, this = 0);
-flow_adapter!(
-    lobby_menu_on_lobby_event_a,
-    lobby_menu_on_lobby_event,
-    this = 0,
-    event = 1
-);
-flow_adapter!(
-    lobby_menu_show_error_a,
-    lobby_menu_show_error,
-    this = 0,
-    error = 1
-);
-flow_adapter!(lobby_menu_update_state_a, lobby_menu_update_state, this = 0);
-flow_adapter!(
-    lobby_menu_start_net_race_a,
-    lobby_menu_start_net_race,
-    this = 0
-);
-flow_adapter!(
-    lobby_menu_create_account_a,
-    lobby_menu_create_account,
-    this = 0,
-    user = 1,
-    pass = 2
-);
-flow_adapter!(
-    lobby_menu_login_a,
-    lobby_menu_login,
-    this = 0,
-    user = 1,
-    pass = 2
-);
-flow_adapter!(
-    lobby_menu_create_persona_a,
-    lobby_menu_create_persona,
-    this = 0,
-    name = 1
-);
-flow_adapter!(
-    lobby_menu_delete_persona_a,
-    lobby_menu_delete_persona,
-    this = 0,
-    persona = 1
-);
-flow_adapter!(
-    lobby_menu_select_persona_a,
-    lobby_menu_select_persona,
-    this = 0,
-    persona = 1
-);
-flow_adapter!(
-    lobby_menu_enter_room_a,
-    lobby_menu_enter_room,
-    this = 0,
-    room = 1
-);
-flow_adapter!(
-    lobby_menu_leave_occupants_a,
-    lobby_menu_leave_occupants,
-    this = 0
-);
-flow_adapter!(
-    lobby_menu_show_occupant_detail_a,
-    lobby_menu_show_occupant_detail,
-    this = 0
-);
-flow_adapter!(
-    lobby_menu_send_chat_a,
-    lobby_menu_send_chat,
-    this = 0,
-    text = 1
-);
-flow_adapter!(
-    lobby_menu_accept_challenge_a,
-    lobby_menu_accept_challenge,
-    this = 0
-);
-flow_adapter!(
-    lobby_menu_decline_challenge_a,
-    lobby_menu_decline_challenge,
-    this = 0
-);
-flow_adapter!(
-    lobby_menu_cancel_challenge_a,
-    lobby_menu_cancel_challenge,
-    this = 0
-);
-flow_adapter!(lobby_menu_render_a, lobby_menu_render, this = 0);
-value_adapter!(
-    lobby_menu_init_challenge_page_a,
-    lobby_menu_init_challenge_page,
-    page = 0,
-    accept = 1,
-    decline = 2
-);
-value_adapter!(
-    lobby_menu_init_abort_page_a,
-    lobby_menu_init_abort_page,
-    page = 0,
-    owner = 1
-);
-flow_adapter!(
-    lobby_menu_fill_delete_persona_page_a,
-    lobby_menu_fill_delete_persona_page,
-    page = 0,
-    source = 1
-);
-flow_adapter!(
-    lobby_menu_fill_persona_pages_a,
-    lobby_menu_fill_persona_pages,
-    page = 0,
-    source = 1
-);
-flow_adapter!(
-    lobby_menu_fill_room_list_a,
-    lobby_menu_fill_room_list,
-    page = 0,
-    source = 1
-);
-flow_adapter!(
-    lobby_menu_fill_occupant_list_a,
-    lobby_menu_fill_occupant_list,
-    page = 0,
-    source = 1
-);
-value_adapter!(
-    lobby_menu_on_abort_page_action_a,
-    lobby_menu_on_abort_page_action,
-    page = 0
-);
-value_adapter!(
-    lobby_menu_on_challenge_page_action_a,
-    lobby_menu_on_challenge_page_action,
-    page = 0,
-    item = 1
-);
-value_adapter!(
-    lobby_menu_on_chat_page_action_a,
-    lobby_menu_on_chat_page_action,
-    page = 0,
-    item = 1
-);
-value_adapter!(
-    lobby_menu_on_occupants_page_action_a,
-    lobby_menu_on_occupants_page_action,
-    page = 0,
-    item = 1
-);
-value_adapter!(
-    lobby_menu_on_select_room_page_action_a,
-    lobby_menu_on_select_room_page_action,
-    page = 0,
-    item = 1
-);
-value_adapter!(
-    lobby_menu_on_select_persona_page_action_a,
-    lobby_menu_on_select_persona_page_action,
-    page = 0,
-    item = 1
-);
-value_adapter!(
-    lobby_menu_on_create_persona_page_action_a,
-    lobby_menu_on_create_persona_page_action,
-    page = 0
-);
-value_adapter!(
-    lobby_menu_on_delete_persona_page_action_a,
-    lobby_menu_on_delete_persona_page_action,
-    page = 0,
-    item = 1
-);
-value_adapter!(
-    lobby_menu_on_create_account_page_action_a,
-    lobby_menu_on_create_account_page_action,
-    page = 0
-);
-value_adapter!(
-    lobby_menu_on_login_page_action_a,
-    lobby_menu_on_login_page_action,
-    page = 0
-);
-flow_adapter!(
-    lobby_menu_destroy_login_page_a,
-    lobby_menu_destroy_login_page,
-    page = 0,
-    flags = 1
-);
-flow_adapter!(
-    lobby_menu_destroy_create_account_page_a,
-    lobby_menu_destroy_create_account_page,
-    page = 0,
-    flags = 1
-);
-flow_adapter!(
-    lobby_menu_destroy_login_method_page_a,
-    lobby_menu_destroy_login_method_page,
-    page = 0,
-    flags = 1
-);
-flow_adapter!(
-    lobby_menu_destroy_delete_persona_page_a,
-    lobby_menu_destroy_delete_persona_page,
-    page = 0,
-    flags = 1
-);
-flow_adapter!(
-    lobby_menu_destroy_create_persona_page_a,
-    lobby_menu_destroy_create_persona_page,
-    page = 0,
-    flags = 1
-);
-flow_adapter!(
-    lobby_menu_destroy_select_persona_page_a,
-    lobby_menu_destroy_select_persona_page,
-    page = 0,
-    flags = 1
-);
-flow_adapter!(
-    lobby_menu_destroy_select_room_page_a,
-    lobby_menu_destroy_select_room_page,
-    page = 0,
-    flags = 1
-);
-flow_adapter!(
-    lobby_menu_destroy_room_occupants_page_a,
-    lobby_menu_destroy_room_occupants_page,
-    page = 0,
-    flags = 1
-);
-flow_adapter!(
-    lobby_menu_destroy_chat_page_a,
-    lobby_menu_destroy_chat_page,
-    page = 0,
-    flags = 1
-);
-flow_adapter!(
-    lobby_menu_destroy_challenge_page_a,
-    lobby_menu_destroy_challenge_page,
-    page = 0,
-    flags = 1
-);
-flow_adapter!(
-    lobby_menu_destroy_abort_page_a,
-    lobby_menu_destroy_abort_page,
-    page = 0,
-    flags = 1
-);
+pub fn lobby_menu_init_message_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_init_message_page_a_entry)
+}
+
+fn lobby_menu_init_message_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(lobby_menu_init_message_page(c, this)?))
+}
+
+pub fn lobby_menu_lobby_event_hook_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_lobby_event_hook_a_entry)
+}
+
+fn lobby_menu_lobby_event_hook_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let event = a.d(1);
+    lobby_menu_lobby_event_hook(c, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_ctor_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_ctor_a_entry)
+}
+
+fn lobby_menu_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(lobby_menu_ctor(c, this)?))
+}
+
+pub fn lobby_menu_dtor_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_dtor_a_entry)
+}
+
+fn lobby_menu_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_update_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_update_a_entry)
+}
+
+fn lobby_menu_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    lobby_menu_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_on_lobby_event_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_lobby_event_a_entry)
+}
+
+fn lobby_menu_on_lobby_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    lobby_menu_on_lobby_event(c, this, event)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_show_error_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_show_error_a_entry)
+}
+
+fn lobby_menu_show_error_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let error = a.d(1);
+    lobby_menu_show_error(c, this, error)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_update_state_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_update_state_a_entry)
+}
+
+fn lobby_menu_update_state_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    lobby_menu_update_state(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_start_net_race_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_start_net_race_a_entry)
+}
+
+fn lobby_menu_start_net_race_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    lobby_menu_start_net_race(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_create_account_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_create_account_a_entry)
+}
+
+fn lobby_menu_create_account_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let user = a.d(1);
+    let pass = a.d(2);
+    lobby_menu_create_account(c, this, user, pass)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_login_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_login_a_entry)
+}
+
+fn lobby_menu_login_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let user = a.d(1);
+    let pass = a.d(2);
+    lobby_menu_login(c, this, user, pass)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_create_persona_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_create_persona_a_entry)
+}
+
+fn lobby_menu_create_persona_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    lobby_menu_create_persona(c, this, name)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_delete_persona_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_delete_persona_a_entry)
+}
+
+fn lobby_menu_delete_persona_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let persona = a.d(1);
+    lobby_menu_delete_persona(c, this, persona)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_select_persona_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_select_persona_a_entry)
+}
+
+fn lobby_menu_select_persona_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let persona = a.d(1);
+    lobby_menu_select_persona(c, this, persona)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_enter_room_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_enter_room_a_entry)
+}
+
+fn lobby_menu_enter_room_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let room = a.d(1);
+    lobby_menu_enter_room(c, this, room)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_leave_occupants_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_leave_occupants_a_entry)
+}
+
+fn lobby_menu_leave_occupants_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    lobby_menu_leave_occupants(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_show_occupant_detail_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_show_occupant_detail_a_entry)
+}
+
+fn lobby_menu_show_occupant_detail_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    lobby_menu_show_occupant_detail(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_send_chat_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_send_chat_a_entry)
+}
+
+fn lobby_menu_send_chat_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    lobby_menu_send_chat(c, this, text)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_accept_challenge_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_accept_challenge_a_entry)
+}
+
+fn lobby_menu_accept_challenge_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    lobby_menu_accept_challenge(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_decline_challenge_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_decline_challenge_a_entry)
+}
+
+fn lobby_menu_decline_challenge_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    lobby_menu_decline_challenge(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_cancel_challenge_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_cancel_challenge_a_entry)
+}
+
+fn lobby_menu_cancel_challenge_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    lobby_menu_cancel_challenge(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_render_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_render_a_entry)
+}
+
+fn lobby_menu_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    lobby_menu_render(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_init_challenge_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_init_challenge_page_a_entry)
+}
+
+fn lobby_menu_init_challenge_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let accept = a.d(1);
+    let decline = a.d(2);
+    Ok(Out::raw(lobby_menu_init_challenge_page(
+        c, page, accept, decline,
+    )?))
+}
+
+pub fn lobby_menu_init_abort_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_init_abort_page_a_entry)
+}
+
+fn lobby_menu_init_abort_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let owner = a.d(1);
+    Ok(Out::raw(lobby_menu_init_abort_page(c, page, owner)?))
+}
+
+pub fn lobby_menu_fill_delete_persona_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_fill_delete_persona_page_a_entry)
+}
+
+fn lobby_menu_fill_delete_persona_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let source = a.d(1);
+    lobby_menu_fill_delete_persona_page(c, page, source)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_fill_persona_pages_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_fill_persona_pages_a_entry)
+}
+
+fn lobby_menu_fill_persona_pages_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let source = a.d(1);
+    lobby_menu_fill_persona_pages(c, page, source)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_fill_room_list_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_fill_room_list_a_entry)
+}
+
+fn lobby_menu_fill_room_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let source = a.d(1);
+    lobby_menu_fill_room_list(c, page, source)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_fill_occupant_list_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_fill_occupant_list_a_entry)
+}
+
+fn lobby_menu_fill_occupant_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let source = a.d(1);
+    lobby_menu_fill_occupant_list(c, page, source)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_on_abort_page_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_abort_page_action_a_entry)
+}
+
+fn lobby_menu_on_abort_page_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    Ok(Out::raw(lobby_menu_on_abort_page_action(c, page)?))
+}
+
+pub fn lobby_menu_on_challenge_page_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_challenge_page_action_a_entry)
+}
+
+fn lobby_menu_on_challenge_page_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let item = a.d(1);
+    Ok(Out::raw(lobby_menu_on_challenge_page_action(
+        c, page, item,
+    )?))
+}
+
+pub fn lobby_menu_on_chat_page_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_chat_page_action_a_entry)
+}
+
+fn lobby_menu_on_chat_page_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let item = a.d(1);
+    Ok(Out::raw(lobby_menu_on_chat_page_action(c, page, item)?))
+}
+
+pub fn lobby_menu_on_occupants_page_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_occupants_page_action_a_entry)
+}
+
+fn lobby_menu_on_occupants_page_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let item = a.d(1);
+    Ok(Out::raw(lobby_menu_on_occupants_page_action(
+        c, page, item,
+    )?))
+}
+
+pub fn lobby_menu_on_select_room_page_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_select_room_page_action_a_entry)
+}
+
+fn lobby_menu_on_select_room_page_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let item = a.d(1);
+    Ok(Out::raw(lobby_menu_on_select_room_page_action(
+        c, page, item,
+    )?))
+}
+
+pub fn lobby_menu_on_select_persona_page_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_select_persona_page_action_a_entry)
+}
+
+fn lobby_menu_on_select_persona_page_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let item = a.d(1);
+    Ok(Out::raw(lobby_menu_on_select_persona_page_action(
+        c, page, item,
+    )?))
+}
+
+pub fn lobby_menu_on_create_persona_page_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_create_persona_page_action_a_entry)
+}
+
+fn lobby_menu_on_create_persona_page_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    Ok(Out::raw(lobby_menu_on_create_persona_page_action(c, page)?))
+}
+
+pub fn lobby_menu_on_delete_persona_page_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_delete_persona_page_action_a_entry)
+}
+
+fn lobby_menu_on_delete_persona_page_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let item = a.d(1);
+    Ok(Out::raw(lobby_menu_on_delete_persona_page_action(
+        c, page, item,
+    )?))
+}
+
+pub fn lobby_menu_on_create_account_page_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_create_account_page_action_a_entry)
+}
+
+fn lobby_menu_on_create_account_page_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    Ok(Out::raw(lobby_menu_on_create_account_page_action(c, page)?))
+}
+
+pub fn lobby_menu_on_login_page_action_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_on_login_page_action_a_entry)
+}
+
+fn lobby_menu_on_login_page_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    Ok(Out::raw(lobby_menu_on_login_page_action(c, page)?))
+}
+
+pub fn lobby_menu_destroy_login_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_login_page_a_entry)
+}
+
+fn lobby_menu_destroy_login_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_login_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_destroy_create_account_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_create_account_page_a_entry)
+}
+
+fn lobby_menu_destroy_create_account_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_create_account_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_destroy_login_method_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_login_method_page_a_entry)
+}
+
+fn lobby_menu_destroy_login_method_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_login_method_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_destroy_delete_persona_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_delete_persona_page_a_entry)
+}
+
+fn lobby_menu_destroy_delete_persona_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_delete_persona_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_destroy_create_persona_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_create_persona_page_a_entry)
+}
+
+fn lobby_menu_destroy_create_persona_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_create_persona_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_destroy_select_persona_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_select_persona_page_a_entry)
+}
+
+fn lobby_menu_destroy_select_persona_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_select_persona_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_destroy_select_room_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_select_room_page_a_entry)
+}
+
+fn lobby_menu_destroy_select_room_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_select_room_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_destroy_room_occupants_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_room_occupants_page_a_entry)
+}
+
+fn lobby_menu_destroy_room_occupants_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_room_occupants_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_destroy_chat_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_chat_page_a_entry)
+}
+
+fn lobby_menu_destroy_chat_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_chat_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_destroy_challenge_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_challenge_page_a_entry)
+}
+
+fn lobby_menu_destroy_challenge_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_challenge_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn lobby_menu_destroy_abort_page_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_destroy_abort_page_a_entry)
+}
+
+fn lobby_menu_destroy_abort_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let page = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_destroy_abort_page(c, page, flags)?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit are not installed yet: the orchestrator installs after the
 /// combined qualification (`CANDIDATES`).

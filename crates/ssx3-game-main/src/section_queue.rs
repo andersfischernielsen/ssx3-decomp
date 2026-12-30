@@ -1,7 +1,7 @@
 //! Walking the section manager's queue of sections to load.
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0022_e348, a_next_queued, "SectionMan_NextQueued")];
 
@@ -20,9 +20,11 @@ fn next_queued(c: &mut Cpu, manager: u32, current: u64) -> u32 {
 }
 
 fn a_next_queued(c: &mut Cpu) {
-    let node = next_queued(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, node);
-    ret(c);
+    adapt(c, e_next_queued)
+}
+
+fn e_next_queued(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(next_queued(c, a.w(0), a.d(1))))
 }
 
 #[cfg(test)]

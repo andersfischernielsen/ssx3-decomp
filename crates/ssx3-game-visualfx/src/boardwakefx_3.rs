@@ -29,14 +29,13 @@
 //! upper half of `a0` that emitter 5's `qmfc2` leaves), the VU0 flags, and incidental FPU
 //! leftovers. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, Vec4, VuF32, add4, madd4, mul4, sub4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lens::set_lens_vptr;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_dynamic_spray_fx, with_dynamic_spray_fx};
@@ -959,58 +958,52 @@ pub fn lens_fx_base_pop_render_state(c: &mut Cpu) -> u64 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_fpu(c: &mut Cpu, ra: u64, v: FpuF32) {
-    c.f[0] = v.0;
-    c.g[RA][0] = ra;
-    ret(c);
-}
-
 fn a_dynamic_spray_update_emitter4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_spray_update_emitter4(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_dynamic_spray_update_emitter4)
+}
+
+fn e_dynamic_spray_update_emitter4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dynamic_spray_update_emitter4(c, a.w(0))?))
 }
 
 fn a_dynamic_spray_fx_update_emitter5(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_spray_fx_update_emitter5(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_dynamic_spray_fx_update_emitter5)
+}
+
+fn e_dynamic_spray_fx_update_emitter5(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dynamic_spray_fx_update_emitter5(c, a.w(0))?))
 }
 
 fn a_lens_fx_get_flare_size_for_res(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lens_fx_get_flare_size_for_res(c, arg64(c, 0));
-    done_fpu(c, ra, v);
+    adapt(c, e_lens_fx_get_flare_size_for_res)
+}
+
+fn e_lens_fx_get_flare_size_for_res(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(lens_fx_get_flare_size_for_res(c, a.d(0))))
 }
 
 fn a_lens_fx_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_base_dtor)
+}
+
+fn e_lens_fx_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lens_fx_base_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_lens_fx_base_push_render_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lens_fx_base_push_render_state(c);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_lens_fx_base_push_render_state)
+}
+
+fn e_lens_fx_base_push_render_state(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(lens_fx_base_push_render_state(c)))
 }
 
 fn a_lens_fx_base_pop_render_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = lens_fx_base_pop_render_state(c);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_lens_fx_base_pop_render_state)
+}
+
+fn e_lens_fx_base_pop_render_state(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(lens_fx_base_pop_render_state(c)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

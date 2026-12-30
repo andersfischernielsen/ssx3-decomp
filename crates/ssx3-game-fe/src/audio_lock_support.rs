@@ -20,6 +20,7 @@ use crate::call::{Flow, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 const SND_LOCK_HOOK: u32 = 0x0044_c46c;
 const SND_UNLOCK_HOOK: u32 = 0x0044_c470;
@@ -44,19 +45,21 @@ pub fn snd_unlock(c: &mut Cpu) -> Flow {
 }
 
 fn lock_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    if snd_lock(c).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, lock_adapter_entry)
+}
+
+fn lock_adapter_entry(c: &mut Cpu, _: &Args) -> Done {
+    snd_lock(c)?;
+    Ok(Out::VOID)
 }
 
 fn unlock_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    if snd_unlock(c).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, unlock_adapter_entry)
+}
+
+fn unlock_adapter_entry(c: &mut Cpu, _: &Args) -> Done {
+    snd_unlock(c)?;
+    Ok(Out::VOID)
 }
 
 /// SND_Lock called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

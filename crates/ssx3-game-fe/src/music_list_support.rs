@@ -7,7 +7,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{MUSIC_SYS, read_audio, read_audio_base, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::ui::{TextureElement, read_texture_element};
 
 const SONG_ORDER: u32 = 0x4c;
@@ -416,54 +416,78 @@ pub fn set_playlist_mask(c: &mut Cpu, player: u64, mask: u64) -> Flow {
 }
 
 fn sort_adapter(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
+    adapt(c, sort_adapter_entry)
+}
+
+fn sort_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
     sort_song_list(c, this);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn icons_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if update_song_icons(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, icons_adapter_entry)
+}
+
+fn icons_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    update_song_icons(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn texture_adapter(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let hash = abi::arg64(c, 1);
-    c.g[V0][0] = texture_set_find(c, this, hash);
-    abi::ret(c);
+    adapt(c, texture_adapter_entry)
+}
+
+fn texture_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let hash = a.d(1);
+    Ok(Out::raw(texture_set_find(c, this, hash)))
 }
 
 fn scroll_adapter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let visible_items = abi::arg64(c, 1);
-    if reset_scroll(c, this, visible_items).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, scroll_adapter_entry)
 }
 
-macro_rules! adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let this = abi::arg64(c, 0);
-            let argument = abi::arg64(c, 1);
-            if $body(c, this, argument).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn scroll_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let visible_items = a.d(1);
+    reset_scroll(c, this, visible_items)?;
+    Ok(Out::VOID)
 }
 
-adapter!(mode_adapter, set_music_mode);
-adapter!(channel_adapter, set_music_channel_enabled);
-adapter!(playlist_adapter, set_playlist_mask);
+fn mode_adapter(c: &mut Cpu) {
+    adapt(c, mode_adapter_entry)
+}
+
+fn mode_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let argument = a.d(1);
+    set_music_mode(c, this, argument)?;
+    Ok(Out::VOID)
+}
+
+fn channel_adapter(c: &mut Cpu) {
+    adapt(c, channel_adapter_entry)
+}
+
+fn channel_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let argument = a.d(1);
+    set_music_channel_enabled(c, this, argument)?;
+    Ok(Out::VOID)
+}
+
+fn playlist_adapter(c: &mut Cpu) {
+    adapt(c, playlist_adapter_entry)
+}
+
+fn playlist_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let argument = a.d(1);
+    set_playlist_mask(c, this, argument)?;
+    Ok(Out::VOID)
+}
 
 fn buttons_adapter(c: &mut Cpu) {
     let ra = c.g[RA][0];

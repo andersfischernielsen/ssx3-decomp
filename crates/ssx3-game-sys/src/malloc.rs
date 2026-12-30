@@ -17,13 +17,13 @@
 //! `__malloc_lock`/`__malloc_unlock`, `memset`, `memcpy`, `__udivdi3`, `__muldi3`,
 //! `EndOfHeap` and `__getreent` are still called by address.
 
-use crate::abi::{arg, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -465,9 +465,11 @@ pub fn malloc_r(c: &mut Cpu, reent: u32, bytes: u32) -> R<u32> {
 }
 
 fn a_malloc_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = malloc_r(c, arg(c, 0), arg(c, 1));
-    fin(c, ra, r);
+    adapt(c, e_malloc_r)
+}
+
+fn e_malloc_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(malloc_r(c, a.w(0), a.w(1))?))
 }
 
 // ---------------------------------------------------------------------------
@@ -551,9 +553,12 @@ pub fn free_r(c: &mut Cpu, reent: u32, mem: u32) -> R<()> {
 }
 
 fn a_free_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = free_r(c, arg(c, 0), arg(c, 1));
-    fin0(c, ra, r);
+    adapt(c, e_free_r)
+}
+
+fn e_free_r(c: &mut Cpu, a: &Args) -> Done {
+    free_r(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------
@@ -775,9 +780,11 @@ fn malloc_copy(
 }
 
 fn a_realloc_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = realloc_r(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    fin(c, ra, r);
+    adapt(c, e_realloc_r)
+}
+
+fn e_realloc_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(realloc_r(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 // ---------------------------------------------------------------------------
@@ -811,9 +818,11 @@ pub fn calloc_r(c: &mut Cpu, reent: u32, n: u32, size: u32) -> R<u32> {
 }
 
 fn a_calloc_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = calloc_r(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    fin(c, ra, r);
+    adapt(c, e_calloc_r)
+}
+
+fn e_calloc_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(calloc_r(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 // ---------------------------------------------------------------------------
@@ -831,9 +840,11 @@ pub fn malloc(c: &mut Cpu, n: u32) -> R<u32> {
 }
 
 fn a_malloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = malloc(c, arg(c, 0));
-    fin(c, ra, r);
+    adapt(c, e_malloc)
+}
+
+fn e_malloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(malloc(c, a.w(0))?))
 }
 
 /// `void free(void *p)` (0x418910): lock the global heap, `_free_r`, unlock.
@@ -848,9 +859,12 @@ pub fn free(c: &mut Cpu, p: u32) -> R<()> {
 }
 
 fn a_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = free(c, arg(c, 0));
-    fin0(c, ra, r);
+    adapt(c, e_free)
+}
+
+fn e_free(c: &mut Cpu, a: &Args) -> Done {
+    free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------
@@ -946,9 +960,12 @@ pub fn malloc_extend_top(c: &mut Cpu, reent: u32, nb: u32) -> R<()> {
 }
 
 fn a_malloc_extend_top(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = malloc_extend_top(c, arg(c, 0), arg(c, 1));
-    fin0(c, ra, r);
+    adapt(c, e_malloc_extend_top)
+}
+
+fn e_malloc_extend_top(c: &mut Cpu, a: &Args) -> Done {
+    malloc_extend_top(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// `int malloc_trim(struct _reent *r, size_t pad)` (0x41e638): give the free top memory
@@ -998,9 +1015,11 @@ pub fn malloc_trim(c: &mut Cpu, reent: u32, pad: u32) -> R<u32> {
 }
 
 fn a_malloc_trim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = malloc_trim(c, arg(c, 0), arg(c, 1));
-    fin(c, ra, r);
+    adapt(c, e_malloc_trim)
+}
+
+fn e_malloc_trim(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(malloc_trim(c, a.w(0), a.w(1))?))
 }
 
 // ---------------------------------------------------------------------------
@@ -1025,8 +1044,12 @@ pub fn bfree(c: &mut Cpu, reent: u32, p: u32) {
 }
 
 fn a_bfree(c: &mut Cpu) {
-    bfree(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_bfree)
+}
+
+fn e_bfree(c: &mut Cpu, a: &Args) -> Done {
+    bfree(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 /// `void *_sbrk_r(struct _reent *r, int incr)` (0x41fd70): `_sbrk` with `errno` cleared first;
@@ -1044,9 +1067,11 @@ pub fn sbrk_r(c: &mut Cpu, reent: u32, incr: u32) -> R<u32> {
 }
 
 fn a_sbrk_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sbrk_r(c, arg(c, 0), arg(c, 1));
-    fin(c, ra, r);
+    adapt(c, e_sbrk_r)
+}
+
+fn e_sbrk_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sbrk_r(c, a.w(0), a.w(1))?))
 }
 
 /// `void *_sbrk(int incr)` (0x4244a0): grow the game heap by `incr` within what `EndOfHeap`
@@ -1076,9 +1101,11 @@ pub fn sbrk(c: &mut Cpu, incr: u32) -> R<u32> {
 }
 
 fn a_sbrk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sbrk(c, arg(c, 0));
-    fin(c, ra, r);
+    adapt(c, e_sbrk)
+}
+
+fn e_sbrk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sbrk(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

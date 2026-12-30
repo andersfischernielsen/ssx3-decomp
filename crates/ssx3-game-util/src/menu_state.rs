@@ -1,7 +1,8 @@
 //! Queries on two global objects: whether the debug menu is up, and the world.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::world::current_world;
 
 /// MenuSys_IsActive called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
@@ -48,15 +49,19 @@ fn menu_is_active(c: &mut Cpu, menu: u32) -> bool {
 }
 
 fn a_menu_is_active(c: &mut Cpu) {
-    let active = menu_is_active(c, arg(c, 0));
-    set_ret(c, active as u32);
-    ret(c);
+    adapt(c, e_menu_is_active)
+}
+
+fn e_menu_is_active(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_is_active(c, a.w(0)) as u32))
 }
 
 fn a_world_instance(c: &mut Cpu) {
-    let world = current_world(c);
-    set_ret(c, world);
-    ret(c);
+    adapt(c, e_world_instance)
+}
+
+fn e_world_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(current_world(c)))
 }
 
 #[cfg(test)]

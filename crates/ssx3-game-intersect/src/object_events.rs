@@ -36,15 +36,16 @@
 //!
 //! `ModObj_v36` (`object_base`) forwards only `a0`, `a1` and `f12`.
 
-use crate::abi::{arg64, farg, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::mod_state::{boost_of, tex_flip_of, transform_of, uv_scroll_of};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{BLOCK_EFFECTS, mod_link_next, node_instance};
 
 type R<T> = Result<T, Unwound>;
@@ -213,25 +214,22 @@ pub fn boost_hook() {}
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_world_obj_kill_restorable(c: &mut Cpu) {
+    adapt(c, e_world_obj_kill_restorable)
 }
 
-fn a_world_obj_kill_restorable(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_kill_restorable(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+fn e_world_obj_kill_restorable(c: &mut Cpu, a: &Args) -> Done {
+    world_obj_kill_restorable(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_handle_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_handle_event(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_handle_event)
+}
+
+fn e_modifier_block_handle_event(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_handle_event(c, a.d(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_boost_hook(c: &mut Cpu) {

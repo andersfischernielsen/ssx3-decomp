@@ -33,13 +33,13 @@
 //! VU0 register / accumulator / Q / FCC leftovers, and the stale argument registers the callees
 //! do not read (`a3` and up of most calls). Kernel services: none.
 
-use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{read_ground_motion, with_air_motion};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
 use ssx3_game_base::scratch::lend;
@@ -694,64 +694,94 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_rider_handplant_state_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_handplant_state_save_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_handplant_state_save_state)
+}
+
+fn e_rider_handplant_state_save_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_handplant_state_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_air_state_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_air_state_save_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_air_state_save_state)
+}
+
+fn e_rider_air_state_save_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_air_state_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_railslide_state_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_railslide_state_save_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_railslide_state_save_state)
+}
+
+fn e_rider_railslide_state_save_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_state_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_ground_state_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_ground_state_save_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_ground_state_save_state)
+}
+
+fn e_rider_ground_state_save_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_ground_state_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_air_state_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_air_state_enter(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_air_state_enter)
+}
+
+fn e_rider_air_state_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_air_state_enter(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_air_state_play_land_anim2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let vy = farg(c, 0);
-    let r = rider_air_state_play_land_anim2(c, arg(c, 0), vy);
-    done_void(c, ra, r);
+    adapt(c, e_rider_air_state_play_land_anim2)
+}
+
+fn e_rider_air_state_play_land_anim2(c: &mut Cpu, a: &Args) -> Done {
+    let vy = a.f(0);
+    rider_air_state_play_land_anim2(c, a.w(0), vy)?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_ground_state_post_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_ground_state_post_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_ground_state_post_update)
+}
+
+fn e_rider_ground_state_post_update(c: &mut Cpu, a: &Args) -> Done {
+    rider_ground_state_post_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_ground_state_collide_walls(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_ground_state_collide_walls(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_ground_state_collide_walls)
+}
+
+fn e_rider_ground_state_collide_walls(c: &mut Cpu, a: &Args) -> Done {
+    rider_ground_state_collide_walls(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_obj_ptr_array_merge_sort(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = obj_ptr_array_merge_sort(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_obj_ptr_array_merge_sort)
+}
+
+fn e_obj_ptr_array_merge_sort(c: &mut Cpu, a: &Args) -> Done {
+    obj_ptr_array_merge_sort(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_obj_ptr_array_sort(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = obj_ptr_array_sort(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_obj_ptr_array_sort)
+}
+
+fn e_obj_ptr_array_sort(c: &mut Cpu, a: &Args) -> Done {
+    obj_ptr_array_sort(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

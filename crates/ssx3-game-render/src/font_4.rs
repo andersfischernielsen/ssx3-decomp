@@ -31,14 +31,14 @@
 //! registers for callees that ignore them and the stale `a1` scratch of `LightMan_GetInstance`.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -765,22 +765,6 @@ fn finish_u64(c: &mut Cpu, ra: u64, v: u64) {
     finish_void(c, ra);
 }
 
-fn finish_u32(c: &mut Cpu, ra: u64, v: u32) {
-    c.g[V0][0] = sx(v);
-    finish_void(c, ra);
-}
-
-fn finish_i32(c: &mut Cpu, ra: u64, v: i32) {
-    c.g[V0][0] = sx(v as u32);
-    finish_void(c, ra);
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        finish_void(c, ra);
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         finish_u64(c, ra, v);
@@ -788,21 +772,29 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_light_man_dtor_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = light_man_dtor_wrapper(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_light_man_dtor_wrapper)
+}
+
+fn e_light_man_dtor_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    light_man_dtor_wrapper(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_light_man_get_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = light_man_get_instance(c, arg64(c, 0), arg(c, 1));
-    finish_u32(c, ra, v);
+    adapt(c, e_light_man_get_instance)
+}
+
+fn e_light_man_get_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(light_man_get_instance(c, a.d(0), a.w(1))))
 }
 
 fn a_light_man_reset_counter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    light_man_reset_counter(c, arg64(c, 0));
-    finish_void(c, ra);
+    adapt(c, e_light_man_reset_counter)
+}
+
+fn e_light_man_reset_counter(c: &mut Cpu, a: &Args) -> Done {
+    light_man_reset_counter(c, a.d(0));
+    Ok(Out::VOID)
 }
 
 fn a_light_man_v08(c: &mut Cpu) {
@@ -830,57 +822,83 @@ fn a_light_man_v15(c: &mut Cpu) {
 }
 
 fn a_c_ps2_grid_mesh_is_valid(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_ps2_grid_mesh_is_valid(c, arg64(c, 0));
-    finish_i32(c, ra, v);
+    adapt(c, e_c_ps2_grid_mesh_is_valid)
+}
+
+fn e_c_ps2_grid_mesh_is_valid(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_ps2_grid_mesh_is_valid(c, a.d(0)) as u32))
 }
 
 fn a_renderer_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = renderer_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_renderer_global_ctors)
+}
+
+fn e_renderer_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    renderer_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_renderer_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = renderer_global_dtors(c);
-    done_void(c, ra, r);
+    adapt(c, e_renderer_global_dtors)
+}
+
+fn e_renderer_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    renderer_global_dtors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_dtor)
+}
+
+fn e_ps2_graphics_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_get_display_mode_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_graphics_man_get_display_mode_count(c, arg64(c, 0));
-    finish_i32(c, ra, v);
+    adapt(c, e_ps2_graphics_man_get_display_mode_count)
+}
+
+fn e_ps2_graphics_man_get_display_mode_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        ps2_graphics_man_get_display_mode_count(c, a.d(0)) as u32,
+    ))
 }
 
 fn a_ps2_graphics_man_is_progressive(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_graphics_man_is_progressive(c, arg64(c, 0));
-    finish_i32(c, ra, v);
+    adapt(c, e_ps2_graphics_man_is_progressive)
+}
+
+fn e_ps2_graphics_man_is_progressive(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_is_progressive(c, a.d(0)) as u32))
 }
 
 fn a_ps2_graphics_man_get_display_mode_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_graphics_man_get_display_mode_index(c, arg64(c, 0));
-    finish_i32(c, ra, v);
+    adapt(c, e_ps2_graphics_man_get_display_mode_index)
+}
+
+fn e_ps2_graphics_man_get_display_mode_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        ps2_graphics_man_get_display_mode_index(c, a.d(0)) as u32,
+    ))
 }
 
 fn a_ps2_graphics_man_get_lighting(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_graphics_man_get_lighting(c, arg64(c, 0));
-    finish_u32(c, ra, v);
+    adapt(c, e_ps2_graphics_man_get_lighting)
+}
+
+fn e_ps2_graphics_man_get_lighting(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_get_lighting(c, a.d(0))))
 }
 
 fn a_ps2_graphics_man_v98(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    ps2_graphics_man_v98(c, arg64(c, 0), arg(c, 1));
-    finish_void(c, ra);
+    adapt(c, e_ps2_graphics_man_v98)
+}
+
+fn e_ps2_graphics_man_v98(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_v98(c, a.d(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_v33(c: &mut Cpu) {
@@ -899,15 +917,20 @@ fn a_ps2_graphics_man_v68(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_get_fog_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_graphics_man_get_fog_state(c, arg64(c, 0));
-    finish_u32(c, ra, v);
+    adapt(c, e_ps2_graphics_man_get_fog_state)
+}
+
+fn e_ps2_graphics_man_get_fog_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_get_fog_state(c, a.d(0))))
 }
 
 fn a_ps2_graphics_man_clear_lights(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    ps2_graphics_man_clear_lights(c, arg64(c, 0));
-    finish_void(c, ra);
+    adapt(c, e_ps2_graphics_man_clear_lights)
+}
+
+fn e_ps2_graphics_man_clear_lights(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_clear_lights(c, a.d(0));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_v110(c: &mut Cpu) {
@@ -917,33 +940,45 @@ fn a_ps2_graphics_man_v110(c: &mut Cpu) {
 }
 
 fn a_ps2_graphics_man_get_flip_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_graphics_man_get_flip_count(c, arg64(c, 0));
-    finish_i32(c, ra, v);
+    adapt(c, e_ps2_graphics_man_get_flip_count)
+}
+
+fn e_ps2_graphics_man_get_flip_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_get_flip_count(c, a.d(0)) as u32))
 }
 
 fn a_ps2_graphics_man_pop_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_graphics_man_pop_matrix(c, arg64(c, 0));
-    finish_u32(c, ra, v);
+    adapt(c, e_ps2_graphics_man_pop_matrix)
+}
+
+fn e_ps2_graphics_man_pop_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_pop_matrix(c, a.d(0))))
 }
 
 fn a_ps2_graphics_man_get_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_graphics_man_get_matrix(c, arg64(c, 0));
-    finish_u32(c, ra, v);
+    adapt(c, e_ps2_graphics_man_get_matrix)
+}
+
+fn e_ps2_graphics_man_get_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_graphics_man_get_matrix(c, a.d(0))))
 }
 
 fn a_font_parse_glyphs(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = font_parse_glyphs(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_font_parse_glyphs)
+}
+
+fn e_font_parse_glyphs(c: &mut Cpu, a: &Args) -> Done {
+    font_parse_glyphs(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_font_upload_texture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = font_upload_texture(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_font_upload_texture)
+}
+
+fn e_font_upload_texture(c: &mut Cpu, a: &Args) -> Done {
+    font_upload_texture(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

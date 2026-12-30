@@ -9,9 +9,9 @@
 //! of the old pointer-load chains (both functions are void state callbacks and no caller reads
 //! them). Kernel services: none.
 
-use crate::abi::ret;
 use ssx3_ee_rt::cpu::{Cpu, reg::GP};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -67,13 +67,21 @@ pub fn be_race_state_on_enter(c: &mut Cpu) {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_be_race_state_on_exit(c: &mut Cpu) {
+    adapt(c, e_be_race_state_on_exit)
+}
+
+fn e_be_race_state_on_exit(c: &mut Cpu, _: &Args) -> Done {
     be_race_state_on_exit(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_be_race_state_on_enter(c: &mut Cpu) {
+    adapt(c, e_be_race_state_on_enter)
+}
+
+fn e_be_race_state_on_enter(c: &mut Cpu, _: &Args) -> Done {
     be_race_state_on_enter(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

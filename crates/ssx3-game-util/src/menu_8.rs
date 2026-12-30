@@ -25,7 +25,7 @@
 //! Rust values. The fourth word of a vertex header is a stale stack word in the old body and stays
 //! unwritten (or copied from vertex 0, as the old body does) here.
 
-use crate::abi::{arg, c_lt_s, div, farg, mult, set_fcc, set_ret};
+use crate::abi::{arg, c_lt_s, div, mult, set_fcc, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -33,7 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1318,49 +1318,55 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-/// Finish a function with no result that made calls.
-fn done_unit(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_int8_item_handle_input(c: &mut Cpu) {
+    adapt(c, e_int8_item_handle_input)
 }
 
-fn a_int8_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_int8_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+fn e_int8_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int8_item_handle_input(c, a.w(0))?))
 }
 fn a_int_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_int_item_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_int_item_ctor)
+}
+
+fn e_int_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int_item_ctor(c, a.w(0))?))
 }
 fn a_int_item_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_int_item_ctor_2(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_int_item_ctor_2)
+}
+
+fn e_int_item_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int_item_ctor_2(c, a.w(0), a.w(1))?))
 }
 fn a_int_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_int_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_int_item_handle_input)
+}
+
+fn e_int_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int_item_handle_input(c, a.w(0))?))
 }
 fn a_float_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_float_item_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_float_item_ctor)
+}
+
+fn e_float_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_float_item_ctor(c, a.w(0))?))
 }
 fn a_float_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_float_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_float_item_handle_input)
+}
+
+fn e_float_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_float_item_handle_input(c, a.w(0))?))
 }
 fn a_format_float(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let value = farg(c, 0);
-    let r = menu_sys_format_float(c, arg(c, 0), value);
-    done(c, ra, r);
+    adapt(c, e_format_float)
+}
+
+fn e_format_float(c: &mut Cpu, a: &Args) -> Done {
+    let value = a.f(0);
+    Ok(Out::word(menu_sys_format_float(c, a.w(0), value)?))
 }
 fn a_float_range_item_ctor(c: &mut Cpu) {
     let ra = c.g[RA][0];
@@ -1369,64 +1375,126 @@ fn a_float_range_item_ctor(c: &mut Cpu) {
     done(c, ra, r);
 }
 fn a_float_range_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_float_range_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_float_range_item_handle_input)
+}
+
+fn e_float_range_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_float_range_item_handle_input(
+        c,
+        a.w(0),
+    )?))
 }
 fn a_text_edit_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_text_edit_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_text_edit_item_handle_input)
+}
+
+fn e_text_edit_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_text_edit_item_handle_input(c, a.w(0))?))
 }
 fn a_text_edit_item_measure(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_text_edit_item_measure(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_text_edit_item_measure)
+}
+
+fn e_text_edit_item_measure(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_text_edit_item_measure(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 fn a_text_edit_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_text_edit_item_draw(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_text_edit_item_draw)
+}
+
+fn e_text_edit_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_text_edit_item_draw(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 fn a_color_channel_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_color_channel_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_color_channel_item_handle_input)
+}
+
+fn e_color_channel_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_channel_item_handle_input(
+        c,
+        a.w(0),
+    )?))
 }
 fn a_color_channel_item_measure(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_color_channel_item_measure(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_color_channel_item_measure)
+}
+
+fn e_color_channel_item_measure(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_channel_item_measure(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 fn a_color_channel_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_color_channel_item_draw(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_color_channel_item_draw)
+}
+
+fn e_color_channel_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_color_channel_item_draw(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 fn a_group_item_page_forward_v03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_page_forward_v03(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_group_item_page_forward_v03)
+}
+
+fn e_group_item_page_forward_v03(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_page_forward_v03(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 fn a_group_item_page_forward_v04(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_page_forward_v04(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_group_item_page_forward_v04)
+}
+
+fn e_group_item_page_forward_v04(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_page_forward_v04(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 fn a_group_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_group_item_ctor)
+}
+
+fn e_group_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_ctor(c, a.w(0))?))
 }
 fn a_group_item_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_ctor_2(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_group_item_ctor_2)
+}
+
+fn e_group_item_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_ctor_2(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 fn a_group_item_add_item(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_add_item(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_group_item_add_item)
+}
+
+fn e_group_item_add_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_add_item(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

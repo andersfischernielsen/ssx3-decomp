@@ -36,7 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::sprintf_slots;
 
@@ -167,13 +167,12 @@ pub fn ea_mem_alloc_default(c: &mut Cpu, size: u64) -> R<u64> {
 }
 
 fn a_ea_mem_alloc_default(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let size = arg64(c, 0);
-    if let Ok(v) = ea_mem_alloc_default(c, size) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ea_mem_alloc_default)
+}
+
+fn e_ea_mem_alloc_default(c: &mut Cpu, a: &Args) -> Done {
+    let size = a.d(0);
+    Ok(Out::raw(ea_mem_alloc_default(c, size)?))
 }
 
 /// `void *EA_MemAllocTagged(size_t size, ...)` (0x317d48).
@@ -182,13 +181,12 @@ pub fn ea_mem_alloc_tagged(c: &mut Cpu, size: u64) -> R<u64> {
 }
 
 fn a_ea_mem_alloc_tagged(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let size = arg64(c, 0);
-    if let Ok(v) = ea_mem_alloc_tagged(c, size) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ea_mem_alloc_tagged)
+}
+
+fn e_ea_mem_alloc_tagged(c: &mut Cpu, a: &Args) -> Done {
+    let size = a.d(0);
+    Ok(Out::raw(ea_mem_alloc_tagged(c, size)?))
 }
 
 // --- EA_MemSyncLock (0x00317ee0). -------------------------------------------------------------
@@ -201,12 +199,11 @@ pub fn ea_mem_sync_lock(c: &mut Cpu) -> R<u64> {
 }
 
 fn a_ea_mem_sync_lock(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = ea_mem_sync_lock(c) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ea_mem_sync_lock)
+}
+
+fn e_ea_mem_sync_lock(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ea_mem_sync_lock(c)?))
 }
 
 // --- EA_MemReportStats_Wrapper (0x00317f18). --------------------------------------------------
@@ -218,12 +215,11 @@ pub fn ea_mem_report_stats_wrapper(c: &mut Cpu) -> R<u64> {
 }
 
 fn a_ea_mem_report_stats_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = ea_mem_report_stats_wrapper(c) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ea_mem_report_stats_wrapper)
+}
+
+fn e_ea_mem_report_stats_wrapper(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ea_mem_report_stats_wrapper(c)?))
 }
 
 // --- EAC_GetUnpackedSize (0x003b4818). --------------------------------------------------------
@@ -262,12 +258,12 @@ pub fn eac_get_unpacked_size(c: &mut Cpu, data: u32) -> u64 {
 }
 
 fn a_eac_get_unpacked_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let data = arg(c, 0);
-    let v = eac_get_unpacked_size(c, data);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_eac_get_unpacked_size)
+}
+
+fn e_eac_get_unpacked_size(c: &mut Cpu, a: &Args) -> Done {
+    let data = a.w(0);
+    Ok(Out::raw(eac_get_unpacked_size(c, data)))
 }
 
 // --- EA_RunFatalHandlers (0x003e49b8). --------------------------------------------------------
@@ -302,12 +298,11 @@ pub fn ea_run_fatal_handlers(c: &mut Cpu) -> R<u64> {
 }
 
 fn a_ea_run_fatal_handlers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = ea_run_fatal_handlers(c) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ea_run_fatal_handlers)
+}
+
+fn e_ea_run_fatal_handlers(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ea_run_fatal_handlers(c)?))
 }
 
 // --- EA_Abort (0x003e4a10). --------------------------------------------------------------------
@@ -377,12 +372,12 @@ pub fn ea_add_shutdown_handler(c: &mut Cpu, handler: u64) -> u64 {
 }
 
 fn a_ea_add_shutdown_handler(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let handler = arg64(c, 0);
-    let v = ea_add_shutdown_handler(c, handler);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ea_add_shutdown_handler)
+}
+
+fn e_ea_add_shutdown_handler(c: &mut Cpu, a: &Args) -> Done {
+    let handler = a.d(0);
+    Ok(Out::raw(ea_add_shutdown_handler(c, handler)))
 }
 
 // --- EA_MemMove (0x003e6188). ------------------------------------------------------------------
@@ -428,15 +423,14 @@ pub fn ea_mem_move(c: &mut Cpu, dst: u64, src: u64, n: u64) -> R<u64> {
 }
 
 fn a_ea_mem_move(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let dst = arg64(c, 0);
-    let src = arg64(c, 1);
-    let n = arg64(c, 2);
-    if let Ok(v) = ea_mem_move(c, dst, src, n) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ea_mem_move)
+}
+
+fn e_ea_mem_move(c: &mut Cpu, a: &Args) -> Done {
+    let dst = a.d(0);
+    let src = a.d(1);
+    let n = a.d(2);
+    Ok(Out::raw(ea_mem_move(c, dst, src, n)?))
 }
 
 // --- EA_IsValidPointer (0x003e6240). ----------------------------------------------------------
@@ -519,14 +513,14 @@ pub fn ea_crc16(c: &mut Cpu, buf: u64, size: u32, seed: u64) -> u64 {
 }
 
 fn a_ea_crc16(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let buf = arg64(c, 0);
-    let size = arg(c, 1);
-    let seed = arg64(c, 2);
-    let v = ea_crc16(c, buf, size, seed);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ea_crc16)
+}
+
+fn e_ea_crc16(c: &mut Cpu, a: &Args) -> Done {
+    let buf = a.d(0);
+    let size = a.w(1);
+    let seed = a.d(2);
+    Ok(Out::raw(ea_crc16(c, buf, size, seed)))
 }
 
 // --- Serialize_WriteVec3 / WriteVec4 / WriteMatrix (0x002d2248 / 22a8 / 2308). ----------------
@@ -563,14 +557,13 @@ pub fn serialize_write_vec3(c: &mut Cpu, stream: u32, vec: u32) -> R<u64> {
 }
 
 fn a_serialize_write_vec3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let stream = arg(c, 0);
-    let vec = arg(c, 1);
-    if let Ok(v) = serialize_write_vec3(c, stream, vec) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_serialize_write_vec3)
+}
+
+fn e_serialize_write_vec3(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let vec = a.w(1);
+    Ok(Out::raw(serialize_write_vec3(c, stream, vec)?))
 }
 
 /// `int Serialize_WriteVec4(void* stream, float* v)` (0x2d22a8): write the 4 words of `v`.
@@ -579,14 +572,13 @@ pub fn serialize_write_vec4(c: &mut Cpu, stream: u32, vec: u32) -> R<u64> {
 }
 
 fn a_serialize_write_vec4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let stream = arg(c, 0);
-    let vec = arg(c, 1);
-    if let Ok(v) = serialize_write_vec4(c, stream, vec) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_serialize_write_vec4)
+}
+
+fn e_serialize_write_vec4(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let vec = a.w(1);
+    Ok(Out::raw(serialize_write_vec4(c, stream, vec)?))
 }
 
 /// `int Serialize_WriteMatrix(void* stream, float* m)` (0x2d2308): write the 16 words of `m`.
@@ -595,14 +587,13 @@ pub fn serialize_write_matrix(c: &mut Cpu, stream: u32, vec: u32) -> R<u64> {
 }
 
 fn a_serialize_write_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let stream = arg(c, 0);
-    let vec = arg(c, 1);
-    if let Ok(v) = serialize_write_matrix(c, stream, vec) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_serialize_write_matrix)
+}
+
+fn e_serialize_write_matrix(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let vec = a.w(1);
+    Ok(Out::raw(serialize_write_matrix(c, stream, vec)?))
 }
 
 // --- Serialize_WriteQuat (0x002d2368). --------------------------------------------------------
@@ -618,14 +609,13 @@ pub fn serialize_write_quat(c: &mut Cpu, stream: u32, quat: u32) -> R<u64> {
 }
 
 fn a_serialize_write_quat(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let stream = arg(c, 0);
-    let quat = arg(c, 1);
-    if let Ok(v) = serialize_write_quat(c, stream, quat) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_serialize_write_quat)
+}
+
+fn e_serialize_write_quat(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let quat = a.w(1);
+    Ok(Out::raw(serialize_write_quat(c, stream, quat)?))
 }
 
 // --- Serialize_WriteString (0x002d23e8). ------------------------------------------------------
@@ -757,14 +747,13 @@ pub fn serialize_write_data_block(c: &mut Cpu, stream: u32, pp: u32) -> R<u64> {
 }
 
 fn a_serialize_write_data_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let stream = arg(c, 0);
-    let pp = arg(c, 1);
-    if let Ok(v) = serialize_write_data_block(c, stream, pp) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_serialize_write_data_block)
+}
+
+fn e_serialize_write_data_block(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let pp = a.w(1);
+    Ok(Out::raw(serialize_write_data_block(c, stream, pp)?))
 }
 
 // --- Serialize_ReadVec4 (0x002d2628) and Serialize_ReadMatrix (0x002d2690). -------------------
@@ -789,14 +778,13 @@ pub fn serialize_read_vec4(c: &mut Cpu, stream: u32, out: u32) -> R<u64> {
 }
 
 fn a_serialize_read_vec4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let stream = arg(c, 0);
-    let out = arg(c, 1);
-    if let Ok(v) = serialize_read_vec4(c, stream, out) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_serialize_read_vec4)
+}
+
+fn e_serialize_read_vec4(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let out = a.w(1);
+    Ok(Out::raw(serialize_read_vec4(c, stream, out)?))
 }
 
 /// `int Serialize_ReadMatrix(void* stream, float* m)` (0x2d2690): read 16 words into `m`.
@@ -805,14 +793,13 @@ pub fn serialize_read_matrix(c: &mut Cpu, stream: u32, out: u32) -> R<u64> {
 }
 
 fn a_serialize_read_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let stream = arg(c, 0);
-    let out = arg(c, 1);
-    if let Ok(v) = serialize_read_matrix(c, stream, out) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_serialize_read_matrix)
+}
+
+fn e_serialize_read_matrix(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let out = a.w(1);
+    Ok(Out::raw(serialize_read_matrix(c, stream, out)?))
 }
 
 // --- Serialize_ReadDataBlock (0x002d2868). ----------------------------------------------------
@@ -865,14 +852,13 @@ pub fn serialize_read_data_block(c: &mut Cpu, stream: u32, out: u32) -> R<u64> {
 }
 
 fn a_serialize_read_data_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let stream = arg(c, 0);
-    let out = arg(c, 1);
-    if let Ok(v) = serialize_read_data_block(c, stream, out) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_serialize_read_data_block)
+}
+
+fn e_serialize_read_data_block(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let out = a.w(1);
+    Ok(Out::raw(serialize_read_data_block(c, stream, out)?))
 }
 
 // --- EACoreGlobal_ctor (0x0031ff20). ----------------------------------------------------------
@@ -889,12 +875,12 @@ pub fn eacore_global_ctor(c: &mut Cpu, this_ptr: u64) -> u64 {
 }
 
 fn a_eacore_global_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this_ptr = arg64(c, 0);
-    let v = eacore_global_ctor(c, this_ptr);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_eacore_global_ctor)
+}
+
+fn e_eacore_global_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this_ptr = a.d(0);
+    Ok(Out::raw(eacore_global_ctor(c, this_ptr)))
 }
 
 // --- Serialize_ReadVec3 / Serialize_ReadQuat / Serialize_ReadString. ---------------------------
@@ -942,11 +928,11 @@ pub fn serialize_read_vec3(c: &mut Cpu, stream: u32, out: u32) -> u64 {
 }
 
 fn a_serialize_read_vec3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = serialize_read_vec3(c, arg(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_serialize_read_vec3)
+}
+
+fn e_serialize_read_vec3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(serialize_read_vec3(c, a.w(0), a.w(1))))
 }
 
 /// `int Serialize_ReadQuat(void* stream, float* q)` (0x2d26f8): read 4 words `w0..w3` and store
@@ -963,11 +949,11 @@ pub fn serialize_read_quat(c: &mut Cpu, stream: u32, out: u32) -> u64 {
 }
 
 fn a_serialize_read_quat(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = serialize_read_quat(c, arg(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_serialize_read_quat)
+}
+
+fn e_serialize_read_quat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(serialize_read_quat(c, a.w(0), a.w(1))))
 }
 
 /// `int Serialize_ReadString(void* stream, char** out)` (0x2d27b0): read bytes from the stream
@@ -1014,12 +1000,11 @@ pub fn serialize_read_string(c: &mut Cpu, stream: u32, out: u32) -> R<u64> {
 }
 
 fn a_serialize_read_string(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = serialize_read_string(c, arg(c, 0), arg(c, 1)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_serialize_read_string)
+}
+
+fn e_serialize_read_string(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(serialize_read_string(c, a.w(0), a.w(1))?))
 }
 
 // --- EA_DebugMessage (0x003e6070) and EA_FatalError (0x003e60e8). ------------------------------

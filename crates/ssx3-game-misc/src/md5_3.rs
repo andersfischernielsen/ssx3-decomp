@@ -16,12 +16,12 @@
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due). Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -124,15 +124,15 @@ pub fn md5_update(c: &mut Cpu, ctx: u32, data: u32, nbytes: i32) -> R<()> {
 }
 
 fn a_md5_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let ctx = arg(c, 0);
-    let data = arg(c, 1);
-    let nbytes = arg(c, 2) as i32;
-    let r = md5_update(c, ctx, data, nbytes);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_md5_update)
+}
+
+fn e_md5_update(c: &mut Cpu, a: &Args) -> Done {
+    let ctx = a.w(0);
+    let data = a.w(1);
+    let nbytes = a.w(2) as i32;
+    md5_update(c, ctx, data, nbytes)?;
+    Ok(Out::VOID)
 }
 
 // --- MD5_Final (0x0031d4d0). -------------------------------------------------------------------
@@ -168,14 +168,14 @@ pub fn md5_final(c: &mut Cpu, ctx: u32, digest: u32) -> R<()> {
 }
 
 fn a_md5_final(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let ctx = arg(c, 0);
-    let digest = arg(c, 1);
-    let r = md5_final(c, ctx, digest);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_md5_final)
+}
+
+fn e_md5_final(c: &mut Cpu, a: &Args) -> Done {
+    let ctx = a.w(0);
+    let digest = a.w(1);
+    md5_final(c, ctx, digest)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

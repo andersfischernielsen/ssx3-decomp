@@ -9,7 +9,7 @@
 //! Not reproduced on purpose: cycle charges, the stack frame and saved registers, and the registers
 //! the old bodies left behind.
 
-use crate::abi::{arg, arg64, farg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -17,6 +17,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, read_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -102,16 +103,26 @@ fn done_v(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_bank_monitor_find_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_find_instance(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_v(c, ra, r);
+    adapt(c, e_bank_monitor_find_instance)
+}
+
+fn e_bank_monitor_find_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_monitor_find_instance(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_bank_monitor_stop_handle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let fade = farg(c, 0);
-    let r = bank_monitor_stop_handle(c, arg(c, 0), arg64(c, 1), arg64(c, 2), fade);
-    done(c, ra, r);
+    adapt(c, e_bank_monitor_stop_handle)
+}
+
+fn e_bank_monitor_stop_handle(c: &mut Cpu, a: &Args) -> Done {
+    let fade = a.f(0);
+    bank_monitor_stop_handle(c, a.w(0), a.d(1), a.d(2), fade)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

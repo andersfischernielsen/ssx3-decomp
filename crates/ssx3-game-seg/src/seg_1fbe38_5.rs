@@ -21,14 +21,13 @@
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary
 //! fixtures never make an event due). Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::{the_wscript_man, wscript_inst};
@@ -543,48 +542,82 @@ pub fn world_obj_factory_conveyor(c: &mut Cpu, out_full: u64, count: u64, params
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_w_script_fn_object_slot36(c: &mut Cpu) {
+    adapt(c, e_w_script_fn_object_slot36)
 }
 
-fn a_w_script_fn_object_slot36(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = w_script_fn_object_slot36(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+fn e_w_script_fn_object_slot36(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(w_script_fn_object_slot36(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_w_script_fn_add_collect_items(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = w_script_fn_add_collect_items(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_w_script_fn_add_collect_items)
+}
+
+fn e_w_script_fn_add_collect_items(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(w_script_fn_add_collect_items(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_w_script_fn_define_collect_set(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = w_script_fn_define_collect_set(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_w_script_fn_define_collect_set)
+}
+
+fn e_w_script_fn_define_collect_set(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(w_script_fn_define_collect_set(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_factory_anim_delta(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_anim_delta(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_anim_delta)
+}
+
+fn e_world_obj_factory_anim_delta(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_anim_delta(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_factory_anim_combo(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_anim_combo(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_anim_combo)
+}
+
+fn e_world_obj_factory_anim_combo(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_anim_combo(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_obj_factory_conveyor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_obj_factory_conveyor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_obj_factory_conveyor)
+}
+
+fn e_world_obj_factory_conveyor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_obj_factory_conveyor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

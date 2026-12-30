@@ -24,14 +24,18 @@
 //! argument registers of the old bodies that the callees ignore and the scratch values left in
 //! registers.
 
-use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+#[cfg(test)]
+use ssx3_game_base::abi::ret;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_CONTROL, read_wipeout_motion, with_wipeout_control, with_wipeout_motion,
 };
@@ -388,8 +392,12 @@ fn enable_override(c: &mut Cpu, state: u32, src: Override) {
 }
 
 fn a_enable_root_pose_override(c: &mut Cpu) {
-    enable_root_pose_override(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_enable_root_pose_override)
+}
+
+fn e_enable_root_pose_override(c: &mut Cpu, a: &Args) -> Done {
+    enable_root_pose_override(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 // --- Exit. ---------------------------------------------------------------------------------------
@@ -398,8 +406,12 @@ fn a_enable_root_pose_override(c: &mut Cpu) {
 pub fn exit(_c: &mut Cpu, _state: u32) {}
 
 fn a_exit(c: &mut Cpu) {
-    exit(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_exit)
+}
+
+fn e_exit(c: &mut Cpu, a: &Args) -> Done {
+    exit(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 // --- LoadState. ----------------------------------------------------------------------------------
@@ -417,9 +429,12 @@ pub fn load_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
 }
 
 fn a_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = load_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_load_state)
+}
+
+fn e_load_state(c: &mut Cpu, a: &Args) -> Done {
+    load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- UpdateRootPose. -----------------------------------------------------------------------------
@@ -503,8 +518,12 @@ pub fn update_root_pose(c: &mut Cpu, state: u32) {
 }
 
 fn a_update_root_pose(c: &mut Cpu) {
-    update_root_pose(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_update_root_pose)
+}
+
+fn e_update_root_pose(c: &mut Cpu, a: &Args) -> Done {
+    update_root_pose(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 // --- BuildBoardSpheres. --------------------------------------------------------------------------
@@ -596,9 +615,12 @@ pub fn build_board_spheres(c: &mut Cpu, state: u32) -> R<()> {
 }
 
 fn a_build_board_spheres(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = build_board_spheres(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_build_board_spheres)
+}
+
+fn e_build_board_spheres(c: &mut Cpu, a: &Args) -> Done {
+    build_board_spheres(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- CastGroundRay. ------------------------------------------------------------------------------
@@ -707,9 +729,11 @@ fn ground_ray(c: &mut Cpu, state: u32, hit: u32, dir: Dir) -> R<FpuF32> {
 }
 
 fn a_cast_ground_ray(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cast_ground_ray(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_float(c, ra, r);
+    adapt(c, e_cast_ground_ray)
+}
+
+fn e_cast_ground_ray(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(cast_ground_ray(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 // --- PostUpdateAir. ------------------------------------------------------------------------------
@@ -950,9 +974,12 @@ fn air_relaunch(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32, found: FpuF32)
 }
 
 fn a_post_update_air(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = post_update_air(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_post_update_air)
+}
+
+fn e_post_update_air(c: &mut Cpu, a: &Args) -> Done {
+    post_update_air(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

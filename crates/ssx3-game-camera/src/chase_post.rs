@@ -25,12 +25,11 @@
 //! the last two steps (none of them reads it), the vtable / method left in `v0` / `v1` by the
 //! virtual call (the steps after it overwrite both), cycle charges. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -169,12 +168,13 @@ pub fn chase_camera_algorithm_post_update(c: &mut Cpu, algorithm: u32) -> R<()> 
 /// The adapter: `v0` / `v1` stay as `BuildOutputView` left them (the old body's epilogue only
 /// restored `s0`, `ra` and `sp`).
 fn a_chase_camera_algorithm_post_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let algorithm = arg(c, 0);
-    if chase_camera_algorithm_post_update(c, algorithm).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_chase_camera_algorithm_post_update)
+}
+
+fn e_chase_camera_algorithm_post_update(c: &mut Cpu, a: &Args) -> Done {
+    let algorithm = a.w(0);
+    chase_camera_algorithm_post_update(c, algorithm)?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[(

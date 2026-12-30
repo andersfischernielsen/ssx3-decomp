@@ -4,11 +4,11 @@
 //! float arithmetic in the compiled order. Left out on purpose: cycle charges and the scratch
 //! registers (the one caller reads `f0`).
 
-use crate::abi::{farg, ret, set_fret};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 const TABLE: Addr = Addr(0x0044_5ab0);
 const PERIOD: i32 = 160;
@@ -26,10 +26,12 @@ fn sample_1d(c: &mut Cpu, x: FpuF32) -> FpuF32 {
 }
 
 fn a_sample_1d(c: &mut Cpu) {
-    let x = farg(c, 0);
-    let v = sample_1d(c, x);
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_sample_1d)
+}
+
+fn e_sample_1d(c: &mut Cpu, a: &Args) -> Done {
+    let x = a.f(0);
+    Ok(Out::fpu(sample_1d(c, x)))
 }
 
 /// The replacement of this unit: (address, register adapter, name).

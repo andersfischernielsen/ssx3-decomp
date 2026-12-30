@@ -29,14 +29,14 @@
 //! `obj+4..obj+0x13` after the ctor), and incidental `v0` leftovers on void paths. Kernel
 //! services: none; `EA_MemFree`/`__builtin_delete` are ordinary guest calls by address.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::{set_view_in_use, streamer};
@@ -832,45 +832,66 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_game_state_warp_to_event_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = oc681_game_state_warp_to_event_enter(c);
-    done_void(c, ra, r);
+    adapt(c, e_game_state_warp_to_event_enter)
+}
+
+fn e_game_state_warp_to_event_enter(c: &mut Cpu, _: &Args) -> Done {
+    oc681_game_state_warp_to_event_enter(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_event_select_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_event_select_enter(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_state_event_select_enter)
+}
+
+fn e_game_state_event_select_enter(c: &mut Cpu, a: &Args) -> Done {
+    game_state_event_select_enter(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_event_select_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_event_select_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_state_event_select_update)
+}
+
+fn e_game_state_event_select_update(c: &mut Cpu, a: &Args) -> Done {
+    game_state_event_select_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_input_sync_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_sync_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_input_sync_dtor)
+}
+
+fn e_input_sync_dtor(c: &mut Cpu, a: &Args) -> Done {
+    input_sync_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_event_switch_load_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_event_switch_load_enter(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_state_event_switch_load_enter)
+}
+
+fn e_game_state_event_switch_load_enter(c: &mut Cpu, a: &Args) -> Done {
+    game_state_event_switch_load_enter(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_input_sync_send_sample(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_sync_send_sample(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_input_sync_send_sample)
+}
+
+fn e_input_sync_send_sample(c: &mut Cpu, a: &Args) -> Done {
+    input_sync_send_sample(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_event_switch_load_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_event_switch_load_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_state_event_switch_load_update)
+}
+
+fn e_game_state_event_switch_load_update(c: &mut Cpu, a: &Args) -> Done {
+    game_state_event_switch_load_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_state_event_switch_load_exit(c: &mut Cpu) {

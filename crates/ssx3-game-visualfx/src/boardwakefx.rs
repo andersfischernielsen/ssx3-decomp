@@ -24,14 +24,13 @@
 //! delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never make an
 //! event due), and stale argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::fx_buffers::{WAKE_LINES, WakeLine, with_wake_lines};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::cpu::{Cpu, reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{read_board_wake_fx, with_board_wake_fx};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop};
 use ssx3_game_base::scratch::lend;
@@ -745,15 +744,21 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_script_obj_unregister(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_unregister(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_script_obj_unregister)
+}
+
+fn e_script_obj_unregister(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_unregister(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_board_wake_fx_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_board_wake_fx_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_board_wake_fx_update)
+}
+
+fn e_c_board_wake_fx_update(c: &mut Cpu, a: &Args) -> Done {
+    c_board_wake_fx_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

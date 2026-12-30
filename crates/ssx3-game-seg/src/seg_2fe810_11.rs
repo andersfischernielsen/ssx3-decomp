@@ -27,14 +27,14 @@
 //! of the original functions (none of the installed bodies keeps locals there). Floats: none.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::waits::{At, MAX_WAIT, pass};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Time};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -746,14 +746,6 @@ pub fn libmpeg_ipu_to_dma(c: &mut Cpu, x: u32) -> R<u32> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_whole(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -763,15 +755,19 @@ fn done_whole(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_libmpeg_get_bits(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_get_bits(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_libmpeg_get_bits)
+}
+
+fn e_libmpeg_get_bits(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_get_bits(c, a.d(0), a.d(1))?))
 }
 
 fn a_libmpeg_get_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_get_header(c, arg64(c, 0));
-    done_whole(c, ra, r);
+    adapt(c, e_libmpeg_get_header)
+}
+
+fn e_libmpeg_get_header(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_get_header(c, a.d(0))?))
 }
 
 fn a_libmpeg_extension_and_user_data(c: &mut Cpu) {
@@ -786,45 +782,64 @@ fn a_libmpeg_extension_and_user_data(c: &mut Cpu) {
 }
 
 fn a_libmpeg_decode_picture_slices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_decode_picture_slices(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_libmpeg_decode_picture_slices)
+}
+
+fn e_libmpeg_decode_picture_slices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_decode_picture_slices(c, a.d(0))?))
 }
 
 fn a_libmpeg_output_picture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_output_picture(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_whole(c, ra, r);
+    adapt(c, e_libmpeg_output_picture)
+}
+
+fn e_libmpeg_output_picture(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_output_picture(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_libmpeg_set_output_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_set_output_done(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_libmpeg_set_output_done)
+}
+
+fn e_libmpeg_set_output_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_set_output_done(c, a.w(0))?))
 }
 
 fn a_libmpeg_output_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_output_frame(c, arg64(c, 0), arg64(c, 1));
-    done_whole(c, ra, r);
+    adapt(c, e_libmpeg_output_frame)
+}
+
+fn e_libmpeg_output_frame(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_output_frame(c, a.d(0), a.d(1))?))
 }
 
 fn a_libmpeg_output_field_pair(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_output_field_pair(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_whole(c, ra, r);
+    adapt(c, e_libmpeg_output_field_pair)
+}
+
+fn e_libmpeg_output_field_pair(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_output_field_pair(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_libmpeg_ipu_from_dma(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_ipu_from_dma(c, arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_libmpeg_ipu_from_dma)
+}
+
+fn e_libmpeg_ipu_from_dma(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_ipu_from_dma(c, a.w(1))?))
 }
 
 fn a_libmpeg_ipu_to_dma(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_ipu_to_dma(c, arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_libmpeg_ipu_to_dma)
+}
+
+fn e_libmpeg_ipu_to_dma(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_ipu_to_dma(c, a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

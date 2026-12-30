@@ -11,13 +11,12 @@
 //! leftovers of the constructors, and stale argument registers for callees that ignore them.
 //! Kernel services: none.
 
-use crate::abi::{arg64, farg, ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::world_painter::{
     WpAmbience, WpCamera, WpDanger, WpFog, WpKind, WpLightGlow, WpMix, WpMusicTrigger,
     WpScreenTint, WpSkyBox, WpSpeech, WpSun, WpSurface, WpWeather, read_kind, with_kind,
@@ -416,48 +415,139 @@ pub fn twpigd_weather_blend(c: &mut Cpu, self_full: u64, target_full: u64, t: Fp
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-macro_rules! ctor_adapter {
-    ($adapter:ident, $typed:ident $(,)?) => {
-        fn $adapter(c: &mut Cpu) {
-            let this = arg64(c, 0);
-            let v = $typed(c, this);
-            c.g[V0][0] = v;
-            ret(c);
-        }
-    };
+fn a_twpigd_music_trigger_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_music_trigger_ctor)
 }
 
-ctor_adapter!(a_twpigd_music_trigger_ctor, twpigd_music_trigger_ctor);
-ctor_adapter!(a_twpigd_mix_ctor, twpigd_mix_ctor);
-ctor_adapter!(a_twpigd_ambience_ctor, twpigd_ambience_ctor);
-ctor_adapter!(a_twpigd_speech_ctor, twpigd_speech_ctor);
-ctor_adapter!(a_twpigd_camera_ctor, twpigd_camera_ctor);
-ctor_adapter!(a_twpigd_fog_ctor, twpigd_fog_ctor);
-ctor_adapter!(a_twpigd_light_glow_ctor, twpigd_light_glow_ctor);
-ctor_adapter!(a_twpigd_screen_tint_ctor, twpigd_screen_tint_ctor);
-ctor_adapter!(a_twpigd_sky_box_ctor, twpigd_sky_box_ctor);
-ctor_adapter!(a_twpigd_sun_ctor, twpigd_sun_ctor);
-ctor_adapter!(a_twpigd_surface_ctor, twpigd_surface_ctor);
-ctor_adapter!(a_twpigd_weather_ctor, twpigd_weather_ctor);
-ctor_adapter!(a_twpigd_danger_ctor, twpigd_danger_ctor);
+fn e_twpigd_music_trigger_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_music_trigger_ctor(c, this)))
+}
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_twpigd_mix_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_mix_ctor)
+}
+
+fn e_twpigd_mix_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_mix_ctor(c, this)))
+}
+
+fn a_twpigd_ambience_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_ambience_ctor)
+}
+
+fn e_twpigd_ambience_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_ambience_ctor(c, this)))
+}
+
+fn a_twpigd_speech_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_speech_ctor)
+}
+
+fn e_twpigd_speech_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_speech_ctor(c, this)))
+}
+
+fn a_twpigd_camera_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_camera_ctor)
+}
+
+fn e_twpigd_camera_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_camera_ctor(c, this)))
+}
+
+fn a_twpigd_fog_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_fog_ctor)
+}
+
+fn e_twpigd_fog_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_fog_ctor(c, this)))
+}
+
+fn a_twpigd_light_glow_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_light_glow_ctor)
+}
+
+fn e_twpigd_light_glow_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_light_glow_ctor(c, this)))
+}
+
+fn a_twpigd_screen_tint_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_screen_tint_ctor)
+}
+
+fn e_twpigd_screen_tint_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_screen_tint_ctor(c, this)))
+}
+
+fn a_twpigd_sky_box_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_sky_box_ctor)
+}
+
+fn e_twpigd_sky_box_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_sky_box_ctor(c, this)))
+}
+
+fn a_twpigd_sun_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_sun_ctor)
+}
+
+fn e_twpigd_sun_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_sun_ctor(c, this)))
+}
+
+fn a_twpigd_surface_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_surface_ctor)
+}
+
+fn e_twpigd_surface_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_surface_ctor(c, this)))
+}
+
+fn a_twpigd_weather_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_weather_ctor)
+}
+
+fn e_twpigd_weather_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_weather_ctor(c, this)))
+}
+
+fn a_twpigd_danger_ctor(c: &mut Cpu) {
+    adapt(c, e_twpigd_danger_ctor)
+}
+
+fn e_twpigd_danger_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(twpigd_danger_ctor(c, this)))
 }
 
 fn a_weather_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = weather_save_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_weather_save_state)
+}
+
+fn e_weather_save_state(c: &mut Cpu, a: &Args) -> Done {
+    weather_save_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_weather_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_weather_blend(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_weather_blend)
+}
+
+fn e_twpigd_weather_blend(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_weather_blend(c, a.d(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

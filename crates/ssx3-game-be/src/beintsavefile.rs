@@ -26,13 +26,13 @@
 //! event back-edge delivery timing (native code charges no cycles; the 60 Hz boundary fixtures
 //! never make an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -733,85 +733,114 @@ fn done_u32_result(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_be_save_int_get_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_save_int_get_instance(c);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_save_int_get_instance)
+}
+
+fn e_be_save_int_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_save_int_get_instance(c)?))
 }
 
 fn a_be_save_int_get_save_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_save_int_get_save_buffer(c);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_save_int_get_save_buffer)
+}
+
+fn e_be_save_int_get_save_buffer(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_save_int_get_save_buffer(c)?))
 }
 
 fn a_besave_int_get_save_buffer_end(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = besave_int_get_save_buffer_end(c);
-    done_u32_result(c, ra, r);
+    adapt(c, e_besave_int_get_save_buffer_end)
+}
+
+fn e_besave_int_get_save_buffer_end(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(besave_int_get_save_buffer_end(c)?))
 }
 
 fn a_be_save_int_free_save_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_save_int_free_save_buffer(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_save_int_free_save_buffer)
+}
+
+fn e_be_save_int_free_save_buffer(c: &mut Cpu, _: &Args) -> Done {
+    be_save_int_free_save_buffer(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_besave_int_release_save_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = besave_int_release_save_buffer(c);
-    done_void(c, ra, r);
+    adapt(c, e_besave_int_release_save_buffer)
+}
+
+fn e_besave_int_release_save_buffer(c: &mut Cpu, _: &Args) -> Done {
+    besave_int_release_save_buffer(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_save_int_get_profile_save_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_be_save_int_get_profile_save_size)
+}
+
+fn e_be_save_int_get_profile_save_size(c: &mut Cpu, _: &Args) -> Done {
     let v = be_save_int_get_profile_save_size();
     set_ret(c, v);
-    c.pc = ra as u32;
+    Ok(Out::VOID)
 }
 
 fn a_be_save_int_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_save_int_destroy(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_save_int_destroy)
+}
+
+fn e_be_save_int_destroy(c: &mut Cpu, _: &Args) -> Done {
+    be_save_int_destroy(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_be_save_int_load_profile_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let buf = arg64(c, 1);
-    let idx = arg(c, 2);
-    let r = be_save_int_load_profile_save(c, this, buf, idx);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_save_int_load_profile_save)
+}
+
+fn e_be_save_int_load_profile_save(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let buf = a.d(1);
+    let idx = a.w(2);
+    Ok(Out::word(be_save_int_load_profile_save(c, this, buf, idx)?))
 }
 
 fn a_be_save_int_get_system_save_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_be_save_int_get_system_save_size)
+}
+
+fn e_be_save_int_get_system_save_size(c: &mut Cpu, _: &Args) -> Done {
     let v = be_save_int_get_system_save_size();
     set_ret(c, v);
-    c.pc = ra as u32;
+    Ok(Out::VOID)
 }
 
 fn a_be_save_int_build_system_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = be_save_int_build_system_save(c, this);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_save_int_build_system_save)
+}
+
+fn e_be_save_int_build_system_save(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::word(be_save_int_build_system_save(c, this)?))
 }
 
 fn a_be_save_int_build_profile_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let idx = arg(c, 1);
-    let r = be_save_int_build_profile_save(c, this, idx);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_save_int_build_profile_save)
+}
+
+fn e_be_save_int_build_profile_save(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let idx = a.w(1);
+    Ok(Out::word(be_save_int_build_profile_save(c, this, idx)?))
 }
 
 fn a_be_save_int_load_system_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let buf = arg64(c, 1);
-    let r = be_save_int_load_system_save(c, this, buf);
-    done_u32_result(c, ra, r);
+    adapt(c, e_be_save_int_load_system_save)
+}
+
+fn e_be_save_int_load_system_save(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let buf = a.d(1);
+    Ok(Out::word(be_save_int_load_system_save(c, this, buf)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

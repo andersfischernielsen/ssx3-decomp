@@ -28,7 +28,7 @@
 //! never make an event due), incidental `v0`/FPU/FPU-saved scratch of void bodies, and stale
 //! argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret};
+use crate::abi::{arg, arg64, ret};
 use crate::avalanche_3::{sample_history_value, words_quad};
 use crate::call::{Unwound, gvcall};
 use crate::guest::Addr;
@@ -37,7 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, with_colour_emitter, with_particle_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 
@@ -178,29 +178,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = sx(v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -1011,18 +988,12 @@ pub fn avalanche_load_state(c: &mut Cpu, stream: u32) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_avalanche_add_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_add_node(
-        c,
-        arg64(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        farg(c, 0),
-        farg(c, 1),
-        farg(c, 2),
-        farg(c, 3),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_add_node)
+}
+
+fn e_avalanche_add_node(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_add_node(c, a.d(0), a.w(1), a.d(2), a.f(0), a.f(1), a.f(2), a.f(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_set_node_emitter(c: &mut Cpu) {
@@ -1030,47 +1001,61 @@ fn a_avalanche_set_node_emitter(c: &mut Cpu) {
 }
 
 fn a_avalanche_bake_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_bake_all(c);
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_bake_all)
+}
+
+fn e_avalanche_bake_all(c: &mut Cpu, _: &Args) -> Done {
+    avalanche_bake_all(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_avalanche_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_start(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_avalanche_start)
+}
+
+fn e_avalanche_start(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(avalanche_start(c, a.d(0))?))
 }
 
 fn a_avalanche_write_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_write_data(
+    adapt(c, e_avalanche_write_data)
+}
+
+fn e_avalanche_write_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(avalanche_write_data(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-        arg64(c, 5),
-    );
-    done_u32(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.w(4),
+        a.d(5),
+    )?))
 }
 
 fn a_avalanche_get_proximity_info(c: &mut Cpu) {
-    let out = avalanche_get_proximity_info(c, arg(c, 0), arg(c, 1));
-    c.g[V0][0] = sx(out);
-    ret(c);
+    adapt(c, e_avalanche_get_proximity_info)
+}
+
+fn e_avalanche_get_proximity_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(avalanche_get_proximity_info(c, a.w(0), a.w(1))))
 }
 
 fn a_avalanche_update_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_update_instance(c, arg(c, 0), farg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_avalanche_update_instance)
+}
+
+fn e_avalanche_update_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(avalanche_update_instance(c, a.w(0), a.f(0))?))
 }
 
 fn a_avalanche_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = avalanche_load_state(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_avalanche_load_state)
+}
+
+fn e_avalanche_load_state(c: &mut Cpu, a: &Args) -> Done {
+    avalanche_load_state(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -11,7 +11,7 @@ use ssx3_ee_rt::cpu::reg::A0;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_KIND: u32 = 0x0c;
@@ -208,34 +208,34 @@ pub fn bonus_material_on_widget_action(c: &mut Cpu, this: u64, item: u64, event:
     Ok(())
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $body:ident, [$($arg:literal),*]) => {
-        fn $name(c: &mut Cpu) {
-            let args = [$(abi::arg64(c, $arg)),*];
-            let ra = c.g[RA][0];
-            if $body(c, $(args[$arg]),*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn init_a(c: &mut Cpu) {
+    adapt(c, init_a_entry)
 }
 
-void_adapter!(init_a, c_fe_state_bonus_material_init, [0]);
+fn init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0)];
+    c_fe_state_bonus_material_init(c, args[0])?;
+    Ok(Out::VOID)
+}
 
 fn widget_created_a(c: &mut Cpu) {
-    let menu = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if c_fe_state_bonus_material_on_widget_created(c, menu).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, widget_created_a_entry)
+}
+
+fn widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let menu = a.d(1);
+    c_fe_state_bonus_material_on_widget_created(c, menu)?;
+    Ok(Out::VOID)
 }
 
 fn widget_notify_a(c: &mut Cpu) {
-    let result = fe_state_bonus_material_on_widget_notify(abi::arg64(c, 2));
+    adapt(c, widget_notify_a_entry)
+}
+
+fn widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = fe_state_bonus_material_on_widget_notify(a.d(2));
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn video_ctor_a(c: &mut Cpu) {
@@ -253,21 +253,54 @@ fn video_ctor_a(c: &mut Cpu) {
     }
 }
 
-void_adapter!(set_movie_a, cfe_state_video_player_set_movie, [0, 1, 2]);
-
-fn bonus_ctor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let ra = c.g[RA][0];
-    if let Ok(result) = c_fe_state_bonus_material_ctor_2(c, this) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+fn set_movie_a(c: &mut Cpu) {
+    adapt(c, set_movie_a_entry)
 }
 
-void_adapter!(bonus_dtor_a, c_fe_state_bonus_material_dtor, [0, 1]);
-void_adapter!(activate_a, bonus_material_on_activate, [0]);
-void_adapter!(widget_action_a, bonus_material_on_widget_action, [0, 1, 2]);
+fn set_movie_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0), a.d(1), a.d(2)];
+    cfe_state_video_player_set_movie(c, args[0], args[1], args[2])?;
+    Ok(Out::VOID)
+}
+
+fn bonus_ctor_a(c: &mut Cpu) {
+    adapt(c, bonus_ctor_a_entry)
+}
+
+fn bonus_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_fe_state_bonus_material_ctor_2(c, this)?))
+}
+
+fn bonus_dtor_a(c: &mut Cpu) {
+    adapt(c, bonus_dtor_a_entry)
+}
+
+fn bonus_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0), a.d(1)];
+    c_fe_state_bonus_material_dtor(c, args[0], args[1])?;
+    Ok(Out::VOID)
+}
+
+fn activate_a(c: &mut Cpu) {
+    adapt(c, activate_a_entry)
+}
+
+fn activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0)];
+    bonus_material_on_activate(c, args[0])?;
+    Ok(Out::VOID)
+}
+
+fn widget_action_a(c: &mut Cpu) {
+    adapt(c, widget_action_a_entry)
+}
+
+fn widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0), a.d(1), a.d(2)];
+    bonus_material_on_widget_action(c, args[0], args[1], args[2])?;
+    Ok(Out::VOID)
+}
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0019_54d8, init_a, "cFEStateBonusMaterial_Init"),

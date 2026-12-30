@@ -41,7 +41,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
@@ -1232,123 +1232,173 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_item_ctor(c: &mut Cpu) {
-    let r = menu_sys_item_ctor(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_item_ctor)
+}
+
+fn e_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_ctor(c, a.w(0), a.w(1))))
 }
 
 fn a_item_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_item_dtor)
+}
+
+fn e_item_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_item_handle_input)
+}
+
+fn e_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_handle_input(c, a.w(0))?))
 }
 
 fn a_item_is_selectable(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_is_selectable(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_item_is_selectable)
+}
+
+fn e_item_is_selectable(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_is_selectable(c, a.w(0))?))
 }
 
 fn a_item_is_visible(c: &mut Cpu) {
-    let r = menu_sys_item_is_visible(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_item_is_visible)
+}
+
+fn e_item_is_visible(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_is_visible(c, a.w(0))))
 }
 
 fn a_item_set_visible(c: &mut Cpu) {
-    let r = menu_sys_item_set_visible(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_item_set_visible)
+}
+
+fn e_item_set_visible(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_set_visible(c, a.w(0), a.w(1))))
 }
 
 fn a_item_is_disabled(c: &mut Cpu) {
-    let r = menu_sys_item_is_disabled(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_item_is_disabled)
+}
+
+fn e_item_is_disabled(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_is_disabled(c, a.w(0))))
 }
 
 fn a_item_get_input_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_get_input_code(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_item_get_input_code)
+}
+
+fn e_item_get_input_code(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_get_input_code(c, a.w(0))?))
 }
 
 fn a_page_ctor(c: &mut Cpu) {
-    let r = menu_sys_page_ctor(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_page_ctor)
+}
+
+fn e_page_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_ctor(c, a.w(0))))
 }
 
 fn a_page_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_page_dtor)
+}
+
+fn e_page_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_page_validate_selection(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_validate_selection(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_page_validate_selection)
+}
+
+fn e_page_validate_selection(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_validate_selection(c, a.w(0))?))
 }
 
 fn a_page_select_next(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_select_next(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_page_select_next)
+}
+
+fn e_page_select_next(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_select_next(c, a.w(0))?))
 }
 
 fn a_page_select_prev(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_select_prev(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_page_select_prev)
+}
+
+fn e_page_select_prev(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_select_prev(c, a.w(0))?))
 }
 
 fn a_page_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_page_handle_input)
+}
+
+fn e_page_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_handle_input(c, a.w(0))?))
 }
 
 fn a_page_insert_item(c: &mut Cpu) {
-    let r = menu_sys_page_insert_item(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_page_insert_item)
+}
+
+fn e_page_insert_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_insert_item(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_page_set_row_color(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_set_row_color(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_page_set_row_color)
+}
+
+fn e_page_set_row_color(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_set_row_color(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_page_begin_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_begin_draw(c);
-    done(c, ra, r);
+    adapt(c, e_page_begin_draw)
+}
+
+fn e_page_begin_draw(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_begin_draw(c)?))
 }
 
 fn a_page_end_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_end_draw(c);
-    done(c, ra, r);
+    adapt(c, e_page_end_draw)
+}
+
+fn e_page_end_draw(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_end_draw(c)?))
 }
 
 fn a_build_quad(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_build_quad(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_build_quad)
+}
+
+fn e_build_quad(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_build_quad(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_group_item_measure(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_measure(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_group_item_measure)
+}
+
+fn e_group_item_measure(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_measure(c, a.w(0), a.w(1))?))
 }
 
 /// Finish a function with no result that made calls.
@@ -1360,121 +1410,178 @@ fn done_unit(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_page_remove_all_items(c: &mut Cpu) {
-    menu_sys_page_remove_all_items(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_page_remove_all_items)
+}
+
+fn e_page_remove_all_items(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_remove_all_items(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_page_set_selection(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_set_selection(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_page_set_selection)
+}
+
+fn e_page_set_selection(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_set_selection(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_page_get_selected_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_get_selected_index(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_page_get_selected_index)
+}
+
+fn e_page_get_selected_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_get_selected_index(c, a.w(0))?))
 }
 
 fn a_page_get_selected_item(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_get_selected_item(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_page_get_selected_item)
+}
+
+fn e_page_get_selected_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_get_selected_item(c, a.w(0))?))
 }
 
 fn a_page_on_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_on_activate(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_page_on_activate)
+}
+
+fn e_page_on_activate(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_on_activate(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_page_on_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_on_deactivate(c, arg(c, 0));
-    done_unit(c, ra, r);
+    adapt(c, e_page_on_deactivate)
+}
+
+fn e_page_on_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_on_deactivate(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sys_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_dtor(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_sys_dtor)
+}
+
+fn e_sys_dtor(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_sys_reset(c: &mut Cpu) {
-    menu_sys_reset(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_sys_reset)
+}
+
+fn e_sys_reset(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_sys_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_update(c, arg(c, 0));
-    done_unit(c, ra, r);
+    adapt(c, e_sys_update)
+}
+
+fn e_sys_update(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sys_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_draw(c, arg(c, 0));
-    done_unit(c, ra, r);
+    adapt(c, e_sys_draw)
+}
+
+fn e_sys_draw(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_draw(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sys_push_page(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_push_page(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_sys_push_page)
+}
+
+fn e_sys_push_page(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_push_page(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_sys_pop_page(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_pop_page(c, arg(c, 0));
-    done_unit(c, ra, r);
+    adapt(c, e_sys_pop_page)
+}
+
+fn e_sys_pop_page(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_pop_page(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_bool_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_bool_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_bool_item_handle_input)
+}
+
+fn e_bool_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_bool_item_handle_input(c, a.w(0))?))
 }
 
 fn a_bool_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_bool_item_draw(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_bool_item_draw)
+}
+
+fn e_bool_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_bool_item_draw(c, a.w(0), a.w(1))?))
 }
 
 fn a_enum_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_enum_item_draw(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_enum_item_draw)
+}
+
+fn e_enum_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_enum_item_draw(c, a.w(0), a.w(1))?))
 }
 
 fn a_submenu_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_submenu_item_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_submenu_item_ctor)
+}
+
+fn e_submenu_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_submenu_item_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_submenu_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_submenu_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_submenu_item_handle_input)
+}
+
+fn e_submenu_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_submenu_item_handle_input(c, a.w(0))?))
 }
 
 fn a_submenu_item_measure(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_submenu_item_measure(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_submenu_item_measure)
+}
+
+fn e_submenu_item_measure(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_submenu_item_measure(c, a.w(0), a.w(1))?))
 }
 
 fn a_back_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_back_item_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_back_item_ctor)
+}
+
+fn e_back_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_back_item_ctor(c, a.w(0), a.w(1))?))
 }
 
 fn a_back_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_back_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_back_item_handle_input)
+}
+
+fn e_back_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_back_item_handle_input(c, a.w(0))?))
 }
 
 // --- List 3 adapters. ----------------------------------------------------------------------------
@@ -1488,32 +1595,48 @@ fn a_back_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_back_item_measure);
 }
 fn a_action_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_action_item_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_action_item_ctor)
+}
+
+fn e_action_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_action_item_ctor(c, a.w(0))?))
 }
 fn a_action_item_ctor_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_action_item_ctor_3(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_action_item_ctor_3)
+}
+
+fn e_action_item_ctor_3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_action_item_ctor_3(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 fn a_action_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menusysactionitem_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_action_item_handle_input)
+}
+
+fn e_action_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menusysactionitem_handle_input(c, a.w(0))?))
 }
 fn a_action_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_action_item_measure);
 }
 fn a_action_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_action_item_draw(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_action_item_draw)
+}
+
+fn e_action_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_action_item_draw(c, a.w(0), a.w(1))?))
 }
 fn a_callback_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_callback_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_callback_item_handle_input)
+}
+
+fn e_callback_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_callback_item_handle_input(c, a.w(0))?))
 }
 fn a_callback_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_callback_item_measure);
@@ -1522,46 +1645,62 @@ fn a_label_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_label_item_measure);
 }
 fn a_spacer_item_measure(c: &mut Cpu) {
-    let r = menu_sys_spacer_item_measure(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_spacer_item_measure)
+}
+
+fn e_spacer_item_measure(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_spacer_item_measure(c, a.w(0), a.w(1))))
 }
 fn a_int8_item_reset_value(c: &mut Cpu) {
-    menu_sys_int8_item_reset_value(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_int8_item_reset_value)
+}
+
+fn e_int8_item_reset_value(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_int8_item_reset_value(c, a.w(0));
+    Ok(Out::VOID)
 }
 fn a_int8_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_int8_item_measure);
 }
 fn a_int8_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_int8_item_draw(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_int8_item_draw)
+}
+
+fn e_int8_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int8_item_draw(c, a.w(0), a.w(1))?))
 }
 fn a_int_item_ctor_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_int_item_ctor_3(
+    adapt(c, e_int_item_ctor_3)
+}
+
+fn e_int_item_ctor_3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int_item_ctor_3(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+    )?))
 }
 fn a_int_item_reset_value(c: &mut Cpu) {
-    menu_sys_int_item_reset_value(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_int_item_reset_value)
+}
+
+fn e_int_item_reset_value(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_int_item_reset_value(c, a.w(0));
+    Ok(Out::VOID)
 }
 fn a_int_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_int_item_measure);
 }
 fn a_int_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_int_item_draw(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_int_item_draw)
+}
+
+fn e_int_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int_item_draw(c, a.w(0), a.w(1))?))
 }
 fn a_float_item_ctor_2(c: &mut Cpu) {
     let ra = c.g[RA][0];
@@ -1570,8 +1709,12 @@ fn a_float_item_ctor_2(c: &mut Cpu) {
     done(c, ra, r);
 }
 fn a_float_item_reset_value(c: &mut Cpu) {
-    menu_sys_float_item_reset_value(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_float_item_reset_value)
+}
+
+fn e_float_item_reset_value(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_float_item_reset_value(c, a.w(0));
+    Ok(Out::VOID)
 }
 fn a_float_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_float_item_measure);
@@ -2024,52 +2167,92 @@ pub fn world_get_rider(c: &mut Cpu, index: u32) -> u32 {
 // --- List `list-n6-util-menu-4` adapters. -------------------------------------------------------
 
 fn a_float_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_float_item_draw(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_float_item_draw)
+}
+
+fn e_float_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_float_item_draw(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 fn a_float_range_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_float_range_item_measure);
 }
 fn a_float_range_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_float_range_item_draw(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_float_range_item_draw)
+}
+
+fn e_float_range_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_float_range_item_draw(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 fn a_text_edit_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_text_edit_item_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_text_edit_item_ctor)
+}
+
+fn e_text_edit_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_text_edit_item_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 fn a_color_channel_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_color_channel_item_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_color_channel_item_ctor)
+}
+
+fn e_color_channel_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_channel_item_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 fn a_color_swatch_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_color_swatch_item_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_color_swatch_item_ctor)
+}
+
+fn e_color_swatch_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_swatch_item_ctor(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 fn a_group_item_v08(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_v08(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_group_item_v08)
+}
+
+fn e_group_item_v08(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_v08(c, a.w(0))?))
 }
 fn a_group_item_v10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_v10(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_group_item_v10)
+}
+
+fn e_group_item_v10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_v10(c, a.w(0))?))
 }
 fn a_group_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_draw(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_group_item_draw)
+}
+
+fn e_group_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_group_item_draw(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 fn a_group_item_on_focus(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_on_focus(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_group_item_on_focus)
+}
+
+fn e_group_item_on_focus(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_group_item_on_focus(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 fn a_color_swatch_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_color_swatch_item_measure);
@@ -2078,42 +2261,66 @@ fn a_vector_label_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_vector_label_item_measure);
 }
 fn a_vector_label_item_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_vector_label_item_draw(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_vector_label_item_draw)
+}
+
+fn e_vector_label_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_vector_label_item_draw(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 fn a_point2d_item_on_focus(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_point2d_item_on_focus(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_point2d_item_on_focus)
+}
+
+fn e_point2d_item_on_focus(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_point2d_item_on_focus(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 fn a_point2d_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_point2d_item_measure);
 }
 fn a_wscript_man_obj_trigger_hook(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_obj_trigger_hook(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_obj_trigger_hook)
+}
+
+fn e_wscript_man_obj_trigger_hook(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_obj_trigger_hook(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 fn a_wscript_man_try_run_obj_script3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_try_run_obj_script3(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_try_run_obj_script3)
+}
+
+fn e_wscript_man_try_run_obj_script3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_try_run_obj_script3(c, a.w(0))?))
 }
 fn a_wscript_man_run_obj_script5_hook(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_run_obj_script5_hook(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_run_obj_script5_hook)
+}
+
+fn e_wscript_man_run_obj_script5_hook(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_run_obj_script5_hook(c, a.w(0))?))
 }
 fn a_world_get_rider_count(c: &mut Cpu) {
-    let v = world_get_rider_count(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_get_rider_count)
+}
+
+fn e_world_get_rider_count(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(world_get_rider_count(c)))
 }
 fn a_world_get_rider(c: &mut Cpu) {
-    let v = world_get_rider(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_get_rider)
+}
+
+fn e_world_get_rider(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_get_rider(c, a.w(0))))
 }
 
 // --- List `list-n6-util-menu-5`. ---------------------------------------------------------------
@@ -2471,111 +2678,155 @@ pub fn menu_sys_item_draw_row(
 }
 
 fn a_item_on_focus(c: &mut Cpu) {
-    menu_sys_item_on_focus(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_item_on_focus)
+}
+
+fn e_item_on_focus(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_item_on_focus(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 fn a_item_on_blur(c: &mut Cpu) {
-    menu_sys_item_on_blur(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_item_on_blur)
+}
+
+fn e_item_on_blur(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_item_on_blur(c, a.w(0));
+    Ok(Out::VOID)
 }
 fn a_page_on_action(c: &mut Cpu) {
-    let v = menu_sys_page_on_action(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_page_on_action)
+}
+
+fn e_page_on_action(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_page_on_action(c, a.w(0))))
 }
 fn a_mod_obj_call_slot7(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_call_slot7(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_mod_obj_call_slot7)
+}
+
+fn e_mod_obj_call_slot7(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mod_obj_call_slot7(c, a.w(0))?))
 }
 fn a_world_get_rider_position(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_get_rider_position(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_world_get_rider_position)
+}
+
+fn e_world_get_rider_position(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_get_rider_position(c, a.w(0))?))
 }
 fn a_world_get_ai_frame_count(c: &mut Cpu) {
-    let v = world_get_ai_frame_count(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_get_ai_frame_count)
+}
+
+fn e_world_get_ai_frame_count(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(world_get_ai_frame_count(c)))
 }
 fn a_world_get_flag_manager(c: &mut Cpu) {
-    let v = world_get_flag_manager(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_world_get_flag_manager)
+}
+
+fn e_world_get_flag_manager(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(world_get_flag_manager(c)))
 }
 fn a_world_get_peak_number(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_get_peak_number(c);
-    done(c, ra, r);
+    adapt(c, e_world_get_peak_number)
+}
+
+fn e_world_get_peak_number(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(world_get_peak_number(c)?))
 }
 fn a_wscript_man_try_run_kill_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_man_try_run_kill_script(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_wscript_man_try_run_kill_script)
+}
+
+fn e_wscript_man_try_run_kill_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscript_man_try_run_kill_script(c, a.w(0))?))
 }
 fn a_world_add_focus_object(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_add_focus_object(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_world_add_focus_object)
+}
+
+fn e_world_add_focus_object(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_add_focus_object(c, a.w(0))?))
 }
 fn a_wscriptman_run_obj_script0_hook(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscriptman_run_obj_script0_hook(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_wscriptman_run_obj_script0_hook)
+}
+
+fn e_wscriptman_run_obj_script0_hook(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(wscriptman_run_obj_script0_hook(c, a.w(0))?))
 }
 fn a_item_get_left_axis(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_get_left_axis(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_item_get_left_axis)
+}
+
+fn e_item_get_left_axis(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_get_left_axis(c, a.w(0))?))
 }
 fn a_item_get_right_axis(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_get_right_axis(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_item_get_right_axis)
+}
+
+fn e_item_get_right_axis(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_get_right_axis(c, a.w(0))?))
 }
 fn a_item_get_up_axis(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_get_up_axis(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_item_get_up_axis)
+}
+
+fn e_item_get_up_axis(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_get_up_axis(c, a.w(0))?))
 }
 fn a_item_get_down_axis(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_get_down_axis(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_item_get_down_axis)
+}
+
+fn e_item_get_down_axis(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_get_down_axis(c, a.w(0))?))
 }
 fn a_item_is_slow_mod_held(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_is_slow_mod_held(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_item_is_slow_mod_held)
+}
+
+fn e_item_is_slow_mod_held(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_is_slow_mod_held(c, a.w(0))?))
 }
 fn a_item_is_fine_mod_held(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_is_fine_mod_held(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_item_is_fine_mod_held)
+}
+
+fn e_item_is_fine_mod_held(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_is_fine_mod_held(c, a.w(0))?))
 }
 fn a_item_measure_row(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_measure_row(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_item_measure_row)
+}
+
+fn e_item_measure_row(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_item_measure_row(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 fn a_item_draw_row_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_draw_row_text(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_unit(c, ra, r);
+    adapt(c, e_item_draw_row_text)
+}
+
+fn e_item_draw_row_text(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_item_draw_row_text(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5), a.w(6))?;
+    Ok(Out::VOID)
 }
 fn a_item_draw_row(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_item_draw_row(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_unit(c, ra, r);
+    adapt(c, e_item_draw_row)
+}
+
+fn e_item_draw_row(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_item_draw_row(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4))?;
+    Ok(Out::VOID)
 }
 
 // --- List `list-n6-util-menu-6`: the page's draw, its frame and arrows, item removal and sort, the
@@ -3127,62 +3378,96 @@ pub fn menu_sys_bool_item_measure(c: &mut Cpu, out: u32, item: u32) -> R<u32> {
 }
 
 fn a_page_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_draw(c, arg(c, 0));
-    done_unit(c, ra, r);
+    adapt(c, e_page_draw)
+}
+
+fn e_page_draw(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_draw(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 fn a_page_v04(c: &mut Cpu) {
-    menu_sys_page_v04(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_page_v04)
+}
+
+fn e_page_v04(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_v04(c, a.w(0));
+    Ok(Out::VOID)
 }
 fn a_page_draw_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_draw_frame(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_unit(c, ra, r);
+    adapt(c, e_page_draw_frame)
+}
+
+fn e_page_draw_frame(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_draw_frame(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 fn a_page_draw_scroll_arrow_down(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_draw_scroll_arrow_down(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_page_draw_scroll_arrow_down)
+}
+
+fn e_page_draw_scroll_arrow_down(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_draw_scroll_arrow_down(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 fn a_page_draw_scroll_arrow_up(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_draw_scroll_arrow_up(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_page_draw_scroll_arrow_up)
+}
+
+fn e_page_draw_scroll_arrow_up(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_draw_scroll_arrow_up(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 fn a_page_remove_item(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_remove_item(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_page_remove_item)
+}
+
+fn e_page_remove_item(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_remove_item(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 fn a_page_sort_items(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_page_sort_items(c, arg(c, 0), arg(c, 1));
-    done_unit(c, ra, r);
+    adapt(c, e_page_sort_items)
+}
+
+fn e_page_sort_items(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_page_sort_items(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 fn a_sys_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_sys_ctor)
+}
+
+fn e_sys_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_ctor(c, a.w(0))?))
 }
 fn a_sys_set_active(c: &mut Cpu) {
-    menu_sys_set_active(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_sys_set_active)
+}
+
+fn e_sys_set_active(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_set_active(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 fn a_sys_get_input_code(c: &mut Cpu) {
-    let v = menu_sys_get_input_code(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_sys_get_input_code)
+}
+
+fn e_sys_get_input_code(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_get_input_code(c, a.w(0))))
 }
 fn a_sys_get_key_code(c: &mut Cpu) {
-    let v = menu_sys_get_key_code(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_sys_get_key_code)
+}
+
+fn e_sys_get_key_code(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_get_key_code(c, a.w(0))))
 }
 fn a_sys_get_key_char(c: &mut Cpu) {
-    let v = menu_sys_get_key_char(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_sys_get_key_char)
+}
+
+fn e_sys_get_key_char(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_get_key_char(c, a.w(0))))
 }
 fn a_sys_query(c: &mut Cpu, f: fn(&mut Cpu, u32) -> R<u32>) {
     let ra = c.g[RA][0];
@@ -3208,17 +3493,19 @@ fn a_sys_is_fine_mod_held(c: &mut Cpu) {
     a_sys_query(c, menu_sys_is_fine_mod_held);
 }
 fn a_bool_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_bool_item_ctor(
+    adapt(c, e_bool_item_ctor)
+}
+
+fn e_bool_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_bool_item_ctor(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+    )?))
 }
 fn a_bool_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_bool_item_measure);
@@ -3549,32 +3836,40 @@ pub fn menu_sys_int8_item_ctor_3(
 // --- List 7 adapters. ----------------------------------------------------------------------------
 
 fn a_enum_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_enum_item_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_enum_item_ctor)
+}
+
+fn e_enum_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_enum_item_ctor(c, a.w(0))?))
 }
 fn a_enum_item_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_enum_item_ctor_2(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_enum_item_ctor_2)
+}
+
+fn e_enum_item_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_enum_item_ctor_2(c, a.w(0), a.w(1))?))
 }
 fn a_enum_item_ctor_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_enum_item_ctor_3(
+    adapt(c, e_enum_item_ctor_3)
+}
+
+fn e_enum_item_ctor_3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_enum_item_ctor_3(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+    )?))
 }
 fn a_enum_item_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_enum_item_handle_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_enum_item_handle_input)
+}
+
+fn e_enum_item_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_enum_item_handle_input(c, a.w(0))?))
 }
 fn a_enum_item_measure(c: &mut Cpu) {
     a_measure(c, menu_sys_enum_item_measure);
@@ -3592,72 +3887,102 @@ fn a_back_item_draw(c: &mut Cpu) {
     a_draw7(c, menu_sys_back_item_draw);
 }
 fn a_action_item_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_action_item_ctor_2(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_action_item_ctor_2)
+}
+
+fn e_action_item_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_action_item_ctor_2(c, a.w(0), a.w(1))?))
 }
 fn a_callback_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_callback_item_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_callback_item_ctor)
+}
+
+fn e_callback_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_callback_item_ctor(c, a.w(0))?))
 }
 fn a_callback_item_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_callback_item_ctor_2(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_callback_item_ctor_2)
+}
+
+fn e_callback_item_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_callback_item_ctor_2(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 fn a_callback_item_draw(c: &mut Cpu) {
     a_draw7(c, menu_sys_callback_item_draw);
 }
 fn a_label_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_label_item_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_label_item_ctor)
+}
+
+fn e_label_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_label_item_ctor(c, a.w(0), a.w(1))?))
 }
 fn a_label_item_can_focus(c: &mut Cpu) {
-    let v = menu_sys_label_item_can_focus(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_label_item_can_focus)
+}
+
+fn e_label_item_can_focus(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_label_item_can_focus(c, a.w(0))))
 }
 fn a_label_item_draw(c: &mut Cpu) {
     a_draw7(c, menu_sys_label_item_draw);
 }
 fn a_spacer_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_spacer_item_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_spacer_item_ctor)
+}
+
+fn e_spacer_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_spacer_item_ctor(c, a.w(0), a.w(1))?))
 }
 fn a_spacer_item_can_focus(c: &mut Cpu) {
-    let v = menu_sys_spacer_item_can_focus(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_spacer_item_can_focus)
+}
+
+fn e_spacer_item_can_focus(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_spacer_item_can_focus(c, a.w(0))))
 }
 fn a_spacer_item_draw(c: &mut Cpu) {
-    menu_sys_spacer_item_draw(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_spacer_item_draw)
+}
+
+fn e_spacer_item_draw(c: &mut Cpu, a: &Args) -> Done {
+    menu_sys_spacer_item_draw(c, a.w(0));
+    Ok(Out::VOID)
 }
 fn a_int8_item_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_int8_item_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_int8_item_ctor)
+}
+
+fn e_int8_item_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int8_item_ctor(c, a.w(0))?))
 }
 fn a_int8_item_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_int8_item_ctor_2(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_int8_item_ctor_2)
+}
+
+fn e_int8_item_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int8_item_ctor_2(c, a.w(0), a.w(1))?))
 }
 fn a_int8_item_ctor_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_int8_item_ctor_3(
+    adapt(c, e_int8_item_ctor_3)
+}
+
+fn e_int8_item_ctor_3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int8_item_ctor_3(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+    )?))
 }
 
 /// MenuSysItem_ctor called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

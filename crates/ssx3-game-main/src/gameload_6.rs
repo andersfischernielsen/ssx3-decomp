@@ -26,12 +26,12 @@
 //! generated body; the typed adapter is the entry body. Kernel services: none. No function is
 //! held out of `TYPED`.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
 
@@ -473,50 +473,59 @@ pub fn app_module_enter() {}
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+fn a_load_screen_draw_splash(c: &mut Cpu) {
+    adapt(c, e_load_screen_draw_splash)
 }
 
-fn a_load_screen_draw_splash(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = load_screen_draw_splash(c, arg(c, 1) as u16);
-    done_void(c, ra, r);
+fn e_load_screen_draw_splash(c: &mut Cpu, a: &Args) -> Done {
+    load_screen_draw_splash(c, a.w(1) as u16)?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_reset_race(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_reset_race(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_reset_race)
+}
+
+fn e_game_module_reset_race(c: &mut Cpu, a: &Args) -> Done {
+    game_module_reset_race(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_quit_to_load_screen(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_quit_to_load_screen(c, arg64(c, 0), arg64(c, 1) != 0);
-    done_void(c, ra, r);
+    adapt(c, e_game_module_quit_to_load_screen)
+}
+
+fn e_game_module_quit_to_load_screen(c: &mut Cpu, a: &Args) -> Done {
+    game_module_quit_to_load_screen(c, a.d(0), a.d(1) != 0)?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_begin_replay_playback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_begin_replay_playback(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_begin_replay_playback)
+}
+
+fn e_game_module_begin_replay_playback(c: &mut Cpu, a: &Args) -> Done {
+    game_module_begin_replay_playback(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_load_state(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_load_state)
+}
+
+fn e_game_module_load_state(c: &mut Cpu, a: &Args) -> Done {
+    game_module_load_state(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_can_restart_from_pause(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = game_module_can_restart_from_pause(c, arg(c, 0)) {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_game_module_can_restart_from_pause)
+}
+
+fn e_game_module_can_restart_from_pause(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        game_module_can_restart_from_pause(c, a.w(0))? as u32
+    ))
 }
 
 fn a_app_module_unload(c: &mut Cpu) {

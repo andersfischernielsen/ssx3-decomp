@@ -22,14 +22,13 @@
 //! register leftovers, event delivery timing in loop back edges (the 60 Hz fixtures never make an
 //! event due), and stale argument registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::{Unwound, VSlot};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -690,43 +689,45 @@ pub fn flex_rail_node_ctor(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_flex_bridge_apply_force(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_apply_force(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_flex_bridge_apply_force)
+}
+
+fn e_flex_bridge_apply_force(c: &mut Cpu, a: &Args) -> Done {
+    flex_bridge_apply_force(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_bridge_update_intersect_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_update_intersect_info(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flex_bridge_update_intersect_info)
+}
+
+fn e_flex_bridge_update_intersect_info(c: &mut Cpu, a: &Args) -> Done {
+    flex_bridge_update_intersect_info(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_flexbridge_update_verts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flexbridge_update_verts(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_flexbridge_update_verts)
+}
+
+fn e_flexbridge_update_verts(c: &mut Cpu, a: &Args) -> Done {
+    flexbridge_update_verts(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_rail_node_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_rail_node_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_flex_rail_node_ctor)
+}
+
+fn e_flex_rail_node_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flex_rail_node_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

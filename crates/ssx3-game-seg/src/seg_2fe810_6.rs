@@ -26,14 +26,12 @@
 //! so the 60 Hz boundary fixtures never make an event due). Kernel services: none. No function is
 //! held out of `TYPED`.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -250,20 +248,14 @@ fn add_residual(c: &mut Cpu, dst: u32, pred: u32, residual: u32) -> u64 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_libmpeg_add_pred_and_store(c: &mut Cpu) {
+    adapt(c, e_libmpeg_add_pred_and_store)
 }
 
-fn a_libmpeg_add_pred_and_store(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let m = arg64(c, 0);
-    let blk = arg(c, 1);
-    let r = libmpeg_add_pred_and_store(c, m, blk);
-    done_u64(c, ra, r);
+fn e_libmpeg_add_pred_and_store(c: &mut Cpu, a: &Args) -> Done {
+    let m = a.d(0);
+    let blk = a.w(1);
+    Ok(Out::raw(libmpeg_add_pred_and_store(c, m, blk)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

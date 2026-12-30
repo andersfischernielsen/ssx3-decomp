@@ -35,7 +35,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units, ustr_sprintf_guest_format};
@@ -157,51 +157,6 @@ fn find_named(c: &mut Cpu, owner: u64, name: u32) -> R<u64> {
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
 
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A typed body that calls guest code and either returns `v0` or leaves it as the caller had it
-/// (`None`: no instruction of that path wrote `v0`).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
-
 /// A leaf that leaves `v0` alone (`jr ra; nop`).
 macro_rules! nop_adapter {
     ($adapter:ident) => {
@@ -314,7 +269,14 @@ pub fn mem_card_init(c: &mut Cpu, this: u64) -> R<u64> {
     let widget = find_named(c, this, la(0x0046_0000, -0x2380))?;
     widget_set_visible(c, widget, 0)
 }
-value_adapter!(mem_card_init_a, mem_card_init, this = 0);
+pub fn mem_card_init_a(c: &mut Cpu) {
+    adapt(c, mem_card_init_a_entry)
+}
+
+fn mem_card_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mem_card_init(c, this)?))
+}
 
 /// `cFEStateMemCard_Update(this, ..)` (0x186bf0): run the base update (the four argument lanes
 /// reach it untouched), then clear the busy markers when the manager is done or the state is 6.
@@ -336,14 +298,17 @@ pub fn mem_card_update(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u
     let widget = find_named(c, this, la(0x0046_0000, -0x2380))?;
     widget_set_visible(c, widget, 0)
 }
-value_adapter!(
-    mem_card_update_a,
-    mem_card_update,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn mem_card_update_a(c: &mut Cpu) {
+    adapt(c, mem_card_update_a_entry)
+}
+
+fn mem_card_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(mem_card_update(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStateMemCard_IsScanDoneWithCard()` (0x186f40): the manager has finished once the stage
 /// reached 4 and its "busy" query answers nonzero (`0` or `1`).
@@ -357,10 +322,13 @@ pub fn mem_card_is_scan_done_with_card(c: &mut Cpu) -> R<u64> {
     let busy = call(c, MC_MANAGER_IS_BUSY, &[manager])?;
     Ok((busy != 0) as u64)
 }
-value_adapter!(
-    mem_card_is_scan_done_with_card_a,
-    mem_card_is_scan_done_with_card
-);
+pub fn mem_card_is_scan_done_with_card_a(c: &mut Cpu) {
+    adapt(c, mem_card_is_scan_done_with_card_a_entry)
+}
+
+fn mem_card_is_scan_done_with_card_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_is_scan_done_with_card(c)?))
+}
 
 /// `cFEStateMemCard_CheckFreeSpace()` (0x186f90): once the free-space check ran, hand the card
 /// object the check callback; otherwise poll the manager, total the space the missing files need
@@ -425,7 +393,13 @@ pub fn mem_card_check_free_space(c: &mut Cpu) -> R<u64> {
     let state = gp_word(c, GP_MC_STATE);
     call(c, MC_ON_SCAN_DONE, &[state])
 }
-value_adapter!(mem_card_check_free_space_a, mem_card_check_free_space);
+pub fn mem_card_check_free_space_a(c: &mut Cpu) {
+    adapt(c, mem_card_check_free_space_a_entry)
+}
+
+fn mem_card_check_free_space_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_check_free_space(c)?))
+}
 
 /// The card object's slot `0xb0` (table at `+0`) called with the profile size: the table and
 /// the adjusted receiver are read before the size query, the function pointer after it.
@@ -447,10 +421,13 @@ pub fn mem_card_close_and_set_state6(c: &mut Cpu) -> R<u64> {
     wr(c, state, mc::STATE, 6);
     Ok(6)
 }
-value_adapter!(
-    mem_card_close_and_set_state6_a,
-    mem_card_close_and_set_state6
-);
+pub fn mem_card_close_and_set_state6_a(c: &mut Cpu) {
+    adapt(c, mem_card_close_and_set_state6_a_entry)
+}
+
+fn mem_card_close_and_set_state6_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_close_and_set_state6(c)?))
+}
 
 /// `cFEStateMemCard_UpdateCardScan()` (0x187180): poll the cards (the callee ignores its
 /// arguments), then advance the scan of the current state.
@@ -459,7 +436,13 @@ pub fn mem_card_update_card_scan(c: &mut Cpu) -> R<u64> {
     let state = gp_word(c, GP_MC_STATE);
     call(c, MC_SCAN_STEP, &[state])
 }
-value_adapter!(mem_card_update_card_scan_a, mem_card_update_card_scan);
+pub fn mem_card_update_card_scan_a(c: &mut Cpu) {
+    adapt(c, mem_card_update_card_scan_a_entry)
+}
+
+fn mem_card_update_card_scan_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_update_card_scan(c)?))
+}
 
 /// `cFEStateMemCard_RestartScan()` (0x1871a8): restart the manager's scan (mode 2, no file) and
 /// the state's stage.
@@ -478,7 +461,13 @@ pub fn mem_card_restart_scan(c: &mut Cpu) -> R<u64> {
     wr(c, state, mc::STAGE, 2);
     Ok(2)
 }
-value_adapter!(mem_card_restart_scan_a, mem_card_restart_scan);
+pub fn mem_card_restart_scan_a(c: &mut Cpu) {
+    adapt(c, mem_card_restart_scan_a_entry)
+}
+
+fn mem_card_restart_scan_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_restart_scan(c)?))
+}
 
 /// `cFEStateMemCard_ResetScan()` (0x187230): restart the manager's scan (mode 2) with no slot
 /// selected.
@@ -491,7 +480,13 @@ pub fn mem_card_reset_scan(c: &mut Cpu) -> R<u64> {
     wr(c, state, mc::FREESPACE_DONE, 0);
     call(c, MC_MANAGER_BEGIN_LOAD, &[manager, 2, state])
 }
-value_adapter!(mem_card_reset_scan_a, mem_card_reset_scan);
+pub fn mem_card_reset_scan_a(c: &mut Cpu) {
+    adapt(c, mem_card_reset_scan_a_entry)
+}
+
+fn mem_card_reset_scan_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_reset_scan(c)?))
+}
 
 /// `cFEStateMemCard_OnScanDone(this)` (0x187270): start the system load, the profile search or
 /// finish, according to the other card's missing-file flags.
@@ -513,7 +508,14 @@ pub fn mem_card_on_scan_done(c: &mut Cpu, this: u64) -> R<u64> {
         call(c, MC_START_SYSTEM_LOAD, &[])
     }
 }
-value_adapter!(mem_card_on_scan_done_a, mem_card_on_scan_done, this = 0);
+pub fn mem_card_on_scan_done_a(c: &mut Cpu) {
+    adapt(c, mem_card_on_scan_done_a_entry)
+}
+
+fn mem_card_on_scan_done_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mem_card_on_scan_done(c, this)?))
+}
 
 /// `cFEStateMemCard_Finish(this)` (0x187318): the state becomes 6; the first time, the front end
 /// is asked to start its module. Returns 1.
@@ -527,7 +529,14 @@ pub fn mem_card_finish(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, mc::STARTED, 1);
     Ok(1)
 }
-value_adapter!(mem_card_finish_a, mem_card_finish, this = 0);
+pub fn mem_card_finish_a(c: &mut Cpu) {
+    adapt(c, mem_card_finish_a_entry)
+}
+
+fn mem_card_finish_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mem_card_finish(c, this)?))
+}
 
 /// `cFEStateMemCard_v33(this)` (0x1874e8, `updateDone`): unless already started, finish when the
 /// manager has nothing pending, else start the profile search or finish.
@@ -560,7 +569,14 @@ pub fn mem_card_update_done(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, MC_FINISH, &[this])
 }
-value_adapter!(mem_card_update_done_a, mem_card_update_done, this = 0);
+pub fn mem_card_update_done_a(c: &mut Cpu) {
+    adapt(c, mem_card_update_done_a_entry)
+}
+
+fn mem_card_update_done_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mem_card_update_done(c, this)?))
+}
 
 /// `cFEStateMemCard_OnChildEvent(this, child, event, ..)` (0x187580): the base handler first (the
 /// four lanes reach it untouched); then the popup that was open decides: popup 21 restarts the
@@ -603,14 +619,17 @@ pub fn mem_card_on_child_event(c: &mut Cpu, this: u64, a1: u64, event: u64, a3: 
     call(c, MC_MANAGER_RECHECK, &[manager])?;
     call(c, MC_ON_SCAN_DONE, &[this])
 }
-value_adapter!(
-    mem_card_on_child_event_a,
-    mem_card_on_child_event,
-    this = 0,
-    a1 = 1,
-    event = 2,
-    a3 = 3
-);
+pub fn mem_card_on_child_event_a(c: &mut Cpu) {
+    adapt(c, mem_card_on_child_event_a_entry)
+}
+
+fn mem_card_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let event = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(mem_card_on_child_event(c, this, a1, event, a3)?))
+}
 
 /// `cFEStateMemCard_StartSystemLoad()` (0x187920): the stage becomes 4 (system file, mode 2),
 /// the manager is told the settings size and starts the load, the "!" object of the screen
@@ -635,7 +654,13 @@ pub fn mem_card_start_system_load(c: &mut Cpu) -> R<u64> {
     start_load_animation(c, state)?;
     Ok(1)
 }
-value_adapter!(mem_card_start_system_load_a, mem_card_start_system_load);
+pub fn mem_card_start_system_load_a(c: &mut Cpu) {
+    adapt(c, mem_card_start_system_load_a_entry)
+}
+
+fn mem_card_start_system_load_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_start_system_load(c)?))
+}
 
 /// The tail both loads share: the screen's object "06cLoading"-style object plays the animation
 /// found in the engine's table, then the buttons are set up and flag `0x1a8` is set.
@@ -689,7 +714,14 @@ pub fn mem_card_scan_step(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(3)
 }
-value_adapter!(mem_card_scan_step_a, mem_card_scan_step, this = 0);
+pub fn mem_card_scan_step_a(c: &mut Cpu) {
+    adapt(c, mem_card_scan_step_a_entry)
+}
+
+fn mem_card_scan_step_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mem_card_scan_step(c, this)?))
+}
 
 /// Clear `mask` from the missing-file flags when the card's slot `0x68` query answers nonzero.
 fn scan_clear_missing(c: &mut Cpu, this: u64, card: u64, mask: u64) -> R<()> {
@@ -756,7 +788,13 @@ fn scan_finish(c: &mut Cpu, this: u64, manager: u64) -> R<u64> {
 pub fn mem_card_handle_input(_c: &mut Cpu) -> u64 {
     0
 }
-leaf_adapter!(mem_card_handle_input_a, mem_card_handle_input);
+pub fn mem_card_handle_input_a(c: &mut Cpu) {
+    adapt(c, mem_card_handle_input_a_entry)
+}
+
+fn mem_card_handle_input_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_handle_input(c)))
+}
 
 /// `FEScreenAutosavePopup_ctor(this, ..)` (0x187c18): the UI-state base constructor (the four
 /// lanes reach it untouched), the slot at `+0x48` cleared and the popup's table installed.
@@ -767,14 +805,17 @@ pub fn autosave_popup_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) ->
     wr(c, this, VTABLE, la(0x0047_0000, -0x4b60) as u64);
     Ok(this)
 }
-value_adapter!(
-    autosave_popup_ctor_a,
-    autosave_popup_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn autosave_popup_ctor_a(c: &mut Cpu) {
+    adapt(c, autosave_popup_ctor_a_entry)
+}
+
+fn autosave_popup_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(autosave_popup_ctor(c, this, a1, a2, a3)?))
+}
 
 // `cFEStateMemCard_OnWidgetAction` (0x1de940): an empty slot (`jr ra; nop`).
 nop_adapter!(mem_card_on_widget_action_a);
@@ -789,7 +830,15 @@ pub fn mem_card_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
     wr(c, this, VTABLE, la(0x0047_0000, -0x4a90) as u64);
     Ok(this)
 }
-value_adapter!(mem_card_ctor_2_a, mem_card_ctor_2, this = 0, a3 = 3);
+pub fn mem_card_ctor_2_a(c: &mut Cpu) {
+    adapt(c, mem_card_ctor_2_a_entry)
+}
+
+fn mem_card_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a3 = a.d(3);
+    Ok(Out::raw(mem_card_ctor_2(c, this, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateBraggingRights (festatebigradio.cpp).
@@ -900,11 +949,14 @@ pub fn bragging_rights_update_row_colors(c: &mut Cpu, row: u64) -> R<u64> {
         }
     }
 }
-value_adapter!(
-    bragging_rights_update_row_colors_a,
-    bragging_rights_update_row_colors,
-    row = 0
-);
+pub fn bragging_rights_update_row_colors_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_update_row_colors_a_entry)
+}
+
+fn bragging_rights_update_row_colors_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let row = a.d(0);
+    Ok(Out::raw(bragging_rights_update_row_colors(c, row)?))
+}
 
 /// `cFEStateBraggingRights_OnActivate(this, ..)` (0x193568): online, the net state's activation;
 /// otherwise the UI-state activation (the four lanes reach both untouched), the "wait" frame of
@@ -927,14 +979,17 @@ pub fn bragging_rights_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3:
     call(c, BR_UPDATE_ROW_COLORS, &[addi(this, br::ROW0 as i32)])?;
     call(c, BR_UPDATE_ROW_COLORS, &[addi(this, br::ROW1 as i32)])
 }
-value_adapter!(
-    bragging_rights_on_activate_a,
-    bragging_rights_on_activate,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn bragging_rights_on_activate_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_on_activate_a_entry)
+}
+
+fn bragging_rights_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(bragging_rights_on_activate(c, this, a1, a2, a3)?))
+}
 
 /// Start the screen frame the named animation points to (when the lookup finds one).
 fn play_frame(c: &mut Cpu, this: u64, name: u32) -> R<()> {
@@ -997,7 +1052,14 @@ pub fn bragging_rights_update(c: &mut Cpu, this: u64) -> R<u64> {
         }
     }
 }
-value_adapter!(bragging_rights_update_a, bragging_rights_update, this = 0);
+pub fn bragging_rights_update_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_update_a_entry)
+}
+
+fn bragging_rights_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(bragging_rights_update(c, this)?))
+}
 
 /// The row index times the row stride, as `mult` leaves it.
 fn mul34(row: u64) -> u64 {
@@ -1100,12 +1162,17 @@ pub fn bragging_rights_on_widget_created(c: &mut Cpu, this: u64, widget: u64) ->
     }
     Ok(0)
 }
-value_adapter!(
-    bragging_rights_on_widget_created_a,
-    bragging_rights_on_widget_created,
-    this = 0,
-    widget = 1
-);
+pub fn bragging_rights_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_on_widget_created_a_entry)
+}
+
+fn bragging_rights_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(bragging_rights_on_widget_created(
+        c, this, widget,
+    )?))
+}
 
 /// `cFEStateBraggingRights_OnWidgetAction(this, widget, action)` (0x1938f8): actions 1 and 2
 /// recolour the row, 5 selects the row of the widget, 6 opens the confirm popup (or asks the
@@ -1144,13 +1211,18 @@ pub fn bragging_rights_on_widget_action(
         _ => Ok(TABLE),
     }
 }
-value_adapter!(
-    bragging_rights_on_widget_action_a,
-    bragging_rights_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn bragging_rights_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_on_widget_action_a_entry)
+}
+
+fn bragging_rights_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(Out::raw(bragging_rights_on_widget_action(
+        c, this, widget, action,
+    )?))
+}
 
 /// Action 5: the row that holds the widget is made visible and the wait animation starts; offline
 /// with both rows in use, the engine's object picks the state to switch to.
@@ -1297,13 +1369,18 @@ pub fn bragging_rights_on_widget_notify(c: &mut Cpu, this: u64, widget: u64, eve
         _ => Ok(0x100),
     }
 }
-value_adapter!(
-    bragging_rights_on_widget_notify_a,
-    bragging_rights_on_widget_notify,
-    this = 0,
-    widget = 1,
-    event = 2
-);
+pub fn bragging_rights_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_on_widget_notify_a_entry)
+}
+
+fn bragging_rights_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(bragging_rights_on_widget_notify(
+        c, this, widget, event,
+    )?))
+}
 
 /// `cFEStateBraggingRights_v24(..)` (0x194138): online, the net state's slot; offline, 0.
 pub fn bragging_rights_v24(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
@@ -1313,14 +1390,17 @@ pub fn bragging_rights_v24(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R
     }
     Ok(0)
 }
-value_adapter!(
-    bragging_rights_v24_a,
-    bragging_rights_v24,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn bragging_rights_v24_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_v24_a_entry)
+}
+
+fn bragging_rights_v24_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(bragging_rights_v24(c, a0, a1, a2, a3)?))
+}
 
 /// `cFEStateBraggingRights_OnChildEvent(this, child, ..)` (0x194168): offline the answer is the
 /// flag xor one; online, the quit popup's id (`0x838`) goes to the quit handler, every other
@@ -1343,14 +1423,19 @@ pub fn bragging_rights_on_child_event(
         call(c, NETFE_ON_CHILD_EVENT, &[this, child, a2, a3])
     }
 }
-value_adapter!(
-    bragging_rights_on_child_event_a,
-    bragging_rights_on_child_event,
-    this = 0,
-    child = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn bragging_rights_on_child_event_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_on_child_event_a_entry)
+}
+
+fn bragging_rights_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(bragging_rights_on_child_event(
+        c, this, child, a2, a3,
+    )?))
+}
 
 /// `cFEStateBraggingRights_OnChildEventQuit(this, child, event, ..)` (0x194440): event 15 (the
 /// quit confirmed) sounds the cue (when there is an audio object) and runs the quit handler;
@@ -1372,14 +1457,19 @@ pub fn bragging_rights_on_child_event_quit(
     call(c, AUDIO_CUE_B, &[audio, 0xf9])?;
     call(c, NETFE_QUIT_HANDLER, &[this])
 }
-value_adapter!(
-    bragging_rights_on_child_event_quit_a,
-    bragging_rights_on_child_event_quit,
-    this = 0,
-    a1 = 1,
-    event = 2,
-    a3 = 3
-);
+pub fn bragging_rights_on_child_event_quit_a(c: &mut Cpu) {
+    adapt(c, bragging_rights_on_child_event_quit_a_entry)
+}
+
+fn bragging_rights_on_child_event_quit_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let event = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(bragging_rights_on_child_event_quit(
+        c, this, a1, event, a3,
+    )?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cKeyboardPopup (ovstatetrophy.cpp).
@@ -1408,14 +1498,19 @@ pub fn keyboard_popup_set_static_text(
     }
     call(c, UI_SET_STRING, &[widget, text])
 }
-value_adapter!(
-    keyboard_popup_set_static_text_a,
-    keyboard_popup_set_static_text,
-    this = 0,
-    text = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn keyboard_popup_set_static_text_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_static_text_a_entry)
+}
+
+fn keyboard_popup_set_static_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(keyboard_popup_set_static_text(
+        c, this, text, a2, a3,
+    )?))
+}
 
 /// `cKeyboardPopup_SetFunctionKeysEnabled(this, enable)` (0x1ce468): the fourteen function keys
 /// each get `SetKeyEnabled(this, key, enable, 2)`. Returns 0.
@@ -1425,12 +1520,17 @@ pub fn keyboard_popup_set_function_keys_enabled(c: &mut Cpu, this: u64, enable: 
     }
     Ok(0)
 }
-value_adapter!(
-    keyboard_popup_set_function_keys_enabled_a,
-    keyboard_popup_set_function_keys_enabled,
-    this = 0,
-    enable = 1
-);
+pub fn keyboard_popup_set_function_keys_enabled_a(c: &mut Cpu) {
+    adapt(c, keyboard_popup_set_function_keys_enabled_a_entry)
+}
+
+fn keyboard_popup_set_function_keys_enabled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let enable = a.d(1);
+    Ok(Out::raw(keyboard_popup_set_function_keys_enabled(
+        c, this, enable,
+    )?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStatePeakRoom (ovstatelodge.cpp).
@@ -1492,20 +1592,30 @@ pub fn peak_room_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u6
     wr(c, this, 0xd0, 0);
     Ok(this)
 }
-value_adapter!(
-    peak_room_ctor_a,
-    peak_room_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn peak_room_ctor_a(c: &mut Cpu) {
+    adapt(c, peak_room_ctor_a_entry)
+}
+
+fn peak_room_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(peak_room_ctor(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStatePeakRoom_Init(this)` (0x1d3890): the screen of the state.
 pub fn peak_room_init(c: &mut Cpu, this: u64) -> R<u64> {
     create_and_start_screen(c, this, la(0x0046_0000, 0x7648))
 }
-value_adapter!(peak_room_init_a, peak_room_init, this = 0);
+pub fn peak_room_init_a(c: &mut Cpu) {
+    adapt(c, peak_room_init_a_entry)
+}
+
+fn peak_room_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(peak_room_init(c, this)?))
+}
 
 /// A widget whose name hash matches the string stored at `name_table + 4 * index` is filed
 /// under `this + base + 4 * index`: the table walk of `OnWidgetCreated` (five rows of tables).
@@ -1555,12 +1665,15 @@ pub fn peak_room_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u64
     wr(c, this, 0xd0, widget);
     wcall(c, widget, WIDGET_SET_VISIBLE, &[0])
 }
-value_adapter!(
-    peak_room_on_widget_created_a,
-    peak_room_on_widget_created,
-    this = 0,
-    widget = 1
-);
+pub fn peak_room_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, peak_room_on_widget_created_a_entry)
+}
+
+fn peak_room_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(peak_room_on_widget_created(c, this, widget)?))
+}
 
 /// The tail of `OnWidgetCreated` for a widget none of the singletons names: the four
 /// button/text pairs (`S5` = button), then the goal rows.
@@ -1631,14 +1744,17 @@ fn show_widget(c: &mut Cpu, widget: u64, flag: u64) -> R<u64> {
 pub fn peak_room_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     call(c, UISTATE_ON_ACTIVATE, &[this, a1, a2, a3])
 }
-value_adapter!(
-    peak_room_on_activate_a,
-    peak_room_on_activate,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn peak_room_on_activate_a(c: &mut Cpu) {
+    adapt(c, peak_room_on_activate_a_entry)
+}
+
+fn peak_room_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(peak_room_on_activate(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStatePeakRoom_OnWidgetAction(this, widget, action)` (0x1d3c80): without a widget `v0` is
 /// left as the caller had it. Action 1 refreshes the help text and the goal list; 5 and 6 (the
@@ -1708,13 +1824,16 @@ pub fn peak_room_on_widget_action(
     }
     Ok(Some(if action < 6 { 1 } else { 6 }))
 }
-option_adapter!(
-    peak_room_on_widget_action_a,
-    peak_room_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn peak_room_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, peak_room_on_widget_action_a_entry)
+}
+
+fn peak_room_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(peak_room_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cFEStatePeakRoom_OnWidgetNotify(this, widget, event, a3)` (0x1d3e08): events 6 asks the
 /// interface whether the entry named by the widget is available (answering `0x10` for no,
@@ -1742,14 +1861,19 @@ pub fn peak_room_on_widget_notify(
     let granted = call(c, PEAK_QUERY, &[iface, a1, a2, a3, value])?;
     Ok(if granted == 0 { 0x10 } else { 0x101 })
 }
-value_adapter!(
-    peak_room_on_widget_notify_a,
-    peak_room_on_widget_notify,
-    this = 0,
-    widget = 1,
-    event = 2,
-    a3 = 3
-);
+pub fn peak_room_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, peak_room_on_widget_notify_a_entry)
+}
+
+fn peak_room_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let event = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(peak_room_on_widget_notify(
+        c, this, widget, event, a3,
+    )?))
+}
 
 /// `cFEStatePeakRoom_UpdateHelpText(this, value)` (0x1d3ec8): the help-text widget (`+0xd0`)
 /// shows the text id for "available" or not, and is made visible.
@@ -1775,12 +1899,15 @@ pub fn peak_room_update_help_text(c: &mut Cpu, this: u64, value: u64) -> R<u64> 
     let target = rd(c, this, 0xd0);
     show_widget(c, target, 1)
 }
-value_adapter!(
-    peak_room_update_help_text_a,
-    peak_room_update_help_text,
-    this = 0,
-    value = 1
-);
+pub fn peak_room_update_help_text_a(c: &mut Cpu) {
+    adapt(c, peak_room_update_help_text_a_entry)
+}
+
+fn peak_room_update_help_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let value = a.d(1);
+    Ok(Out::raw(peak_room_update_help_text(c, this, value)?))
+}
 
 /// The six widget groups of the goal list (five widgets each): the item, name, reward, price,
 /// lock and button columns.
@@ -1844,12 +1971,15 @@ pub fn peak_room_refresh_goal_list(c: &mut Cpu, this: u64, value: u64) -> R<u64>
     }
     Ok(0)
 }
-value_adapter!(
-    peak_room_refresh_goal_list_a,
-    peak_room_refresh_goal_list,
-    this = 0,
-    value = 1
-);
+pub fn peak_room_refresh_goal_list_a(c: &mut Cpu) {
+    adapt(c, peak_room_refresh_goal_list_a_entry)
+}
+
+fn peak_room_refresh_goal_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let value = a.d(1);
+    Ok(Out::raw(peak_room_refresh_goal_list(c, this, value)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateNetHelpPopup (festatenethelppopup.cpp).
@@ -1869,7 +1999,14 @@ const EMPTY_STRING: u32 = 0x004a_1408;
 pub fn net_help_popup_init(c: &mut Cpu, this: u64) -> R<u64> {
     create_and_start_screen(c, this, la(0x0046_0000, 0x79a0))
 }
-value_adapter!(net_help_popup_init_a, net_help_popup_init, this = 0);
+pub fn net_help_popup_init_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_init_a_entry)
+}
+
+fn net_help_popup_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(net_help_popup_init(c, this)?))
+}
 
 /// `cFEStateNetHelpPopup_v24(this, a1, a2)` (0x1d9e20): with a title text (`+0x50`) and a
 /// parent (`+0x20`) the parent's slot `0xc0` is called with the two lanes and the parent in
@@ -1885,13 +2022,16 @@ pub fn net_help_popup_v24(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> R<u64> {
     }
     vcall(c, parent, VTABLE, 0xc0, &[a1, a2, parent])
 }
-value_adapter!(
-    net_help_popup_v24_a,
-    net_help_popup_v24,
-    this = 0,
-    a1 = 1,
-    a2 = 2
-);
+pub fn net_help_popup_v24_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_v24_a_entry)
+}
+
+fn net_help_popup_v24_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(net_help_popup_v24(c, this, a1, a2)?))
+}
 
 /// `cFEStateNetHelpPopup_Update(this)` (0x1d9e68): when either of the two players' controller
 /// objects is attached to a pad and the float query on it is nonzero, nothing happens;
@@ -1919,13 +2059,26 @@ pub fn net_help_popup_update(c: &mut Cpu, this: u64) -> R<u64> {
     let engine = rd(c, this, ENGINE);
     call(c, UI_ENGINE_SHOW, &[addi(engine, 0x18), 1])
 }
-value_adapter!(net_help_popup_update_a, net_help_popup_update, this = 0);
+pub fn net_help_popup_update_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_update_a_entry)
+}
+
+fn net_help_popup_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(net_help_popup_update(c, this)?))
+}
 
 /// `cFEStateNetHelpPopup_HandleInput` (0x1d9f30): answers 1.
 pub fn net_help_popup_handle_input(_c: &mut Cpu) -> u64 {
     1
 }
-leaf_adapter!(net_help_popup_handle_input_a, net_help_popup_handle_input);
+pub fn net_help_popup_handle_input_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_handle_input_a_entry)
+}
+
+fn net_help_popup_handle_input_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(net_help_popup_handle_input(c)))
+}
 
 /// `cFEStateNetHelpPopup_OnWidgetCreated(this, widget)` (0x1d9f38): file the widget by its name
 /// hash (the three text widgets also get the `0x80` flag; the others are single slots) or, for
@@ -1973,12 +2126,15 @@ pub fn net_help_popup_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> 
     }
     Ok(0)
 }
-value_adapter!(
-    net_help_popup_on_widget_created_a,
-    net_help_popup_on_widget_created,
-    this = 0,
-    widget = 1
-);
+pub fn net_help_popup_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_on_widget_created_a_entry)
+}
+
+fn net_help_popup_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(net_help_popup_on_widget_created(c, this, widget)?))
+}
 
 /// `cFEStateNetHelpPopup_BuildBodyText(this)` (0x1da110): the body widget's text is the
 /// concatenation (as wide strings) of the localised strings for up to three text ids from
@@ -2035,11 +2191,14 @@ pub fn net_help_popup_build_body_text(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, MEM_FREE, &[buffer])
 }
-value_adapter!(
-    net_help_popup_build_body_text_a,
-    net_help_popup_build_body_text,
-    this = 0
-);
+pub fn net_help_popup_build_body_text_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_build_body_text_a_entry)
+}
+
+fn net_help_popup_build_body_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(net_help_popup_build_body_text(c, this)?))
+}
 
 /// `cFEStateNetHelpPopup_TransitionIn(this, show)` (0x1da238): when shown, the title, body and
 /// footer texts are set (or cleared when their ids are 0), the nine widgets of the button group
@@ -2104,12 +2263,15 @@ pub fn net_help_popup_transition_in(c: &mut Cpu, this: u64, show: u64) -> R<u64>
     }
     Ok(1)
 }
-value_adapter!(
-    net_help_popup_transition_in_a,
-    net_help_popup_transition_in,
-    this = 0,
-    show = 1
-);
+pub fn net_help_popup_transition_in_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_transition_in_a_entry)
+}
+
+fn net_help_popup_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let show = a.d(1);
+    Ok(Out::raw(net_help_popup_transition_in(c, this, show)?))
+}
 
 /// `cFEStateNetHelpPopup_OnWidgetAction(this, widget, action)` (0x1da478): action 6 closes the
 /// popup (the engine's item `+0x18` gets 1); any other action leaves 6 in `v0`.
@@ -2120,12 +2282,15 @@ pub fn net_help_popup_on_widget_action(c: &mut Cpu, this: u64, action: u64) -> R
     let engine = rd(c, this, ENGINE);
     call(c, UI_ENGINE_SHOW, &[addi(engine, 0x18), 1])
 }
-value_adapter!(
-    net_help_popup_on_widget_action_a,
-    net_help_popup_on_widget_action,
-    this = 0,
-    action = 2
-);
+pub fn net_help_popup_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_on_widget_action_a_entry)
+}
+
+fn net_help_popup_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let action = a.d(2);
+    Ok(Out::raw(net_help_popup_on_widget_action(c, this, action)?))
+}
 
 /// `cFEStateNetHelpPopup_ClearFields(this)` (0x1da4a8): the text and button tables cleared
 /// (the help indices to -1). Leaves `this + 0x84` in `v0`.
@@ -2142,11 +2307,14 @@ pub fn net_help_popup_clear_fields(c: &mut Cpu, this: u64) -> u64 {
     }
     addi(this, 0x84)
 }
-leaf_adapter!(
-    net_help_popup_clear_fields_a,
-    net_help_popup_clear_fields,
-    this = 0
-);
+pub fn net_help_popup_clear_fields_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_clear_fields_a_entry)
+}
+
+fn net_help_popup_clear_fields_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(net_help_popup_clear_fields(c, this)))
+}
 
 /// `cFEStateNetHelpPopup_SetButtonHelp(this, index, text, help)` (0x1da510): the button's text id
 /// at `+0x68` and help index at `+0x84`. Leaves the slot's base address in `v0`.
@@ -2162,14 +2330,19 @@ pub fn net_help_popup_set_button_help(
     wr(c, base, 0x84, help);
     base
 }
-leaf_adapter!(
-    net_help_popup_set_button_help_a,
-    net_help_popup_set_button_help,
-    this = 0,
-    index = 1,
-    text = 2,
-    help = 3
-);
+pub fn net_help_popup_set_button_help_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_set_button_help_a_entry)
+}
+
+fn net_help_popup_set_button_help_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    let text = a.d(2);
+    let help = a.d(3);
+    Ok(Out::raw(net_help_popup_set_button_help(
+        c, this, index, text, help,
+    )))
+}
 
 /// `cFEStateNetHelpPopup_SetNumButtons(this, count)` (0x1da528): stores the count; `v0` untouched.
 pub fn net_help_popup_set_num_buttons(c: &mut Cpu, this: u64, count: u64) {
@@ -2234,7 +2407,14 @@ pub fn fe_format_min_sec(c: &mut Cpu, seconds: u64) -> R<u64> {
     }
     Ok(FORMAT_BUFFER as u64)
 }
-value_adapter!(fe_format_min_sec_a, fe_format_min_sec, seconds = 0);
+pub fn fe_format_min_sec_a(c: &mut Cpu) {
+    adapt(c, fe_format_min_sec_a_entry)
+}
+
+fn fe_format_min_sec_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let seconds = a.d(0);
+    Ok(Out::raw(fe_format_min_sec(c, seconds)?))
+}
 
 /// `SSXAudioSystem_ResumeGameAudio(this)` (0x289bb8): when the game audio is paused (`+0x5fb4`)
 /// the music player resumes, the audio system resumes and the flag clears; a second pause flag
@@ -2257,11 +2437,14 @@ pub fn audio_system_resume_game_audio(c: &mut Cpu, this: u64) -> R<u64> {
     with_audio(c, this as u32, |a| a.stop_speech_on_resume = 0);
     Ok(result)
 }
-value_adapter!(
-    audio_system_resume_game_audio_a,
-    audio_system_resume_game_audio,
-    this = 0
-);
+pub fn audio_system_resume_game_audio_a(c: &mut Cpu) {
+    adapt(c, audio_system_resume_game_audio_a_entry)
+}
+
+fn audio_system_resume_game_audio_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(audio_system_resume_game_audio(c, this)?))
+}
 
 /// `gp - 0x9e4`: the pause-menu template screen singleton.
 const GP_PDA_TEMPLATE: i32 = -0x9e4;
@@ -2290,7 +2473,13 @@ pub fn ov_pda_template_open(c: &mut Cpu) -> R<u64> {
     gp_set(c, GP_PDA_TEMPLATE, object);
     call(c, UI_ENGINE_PUSH_POPUP, &[addi(engine, 0x18), object])
 }
-value_adapter!(ov_pda_template_open_a, ov_pda_template_open);
+pub fn ov_pda_template_open_a(c: &mut Cpu) {
+    adapt(c, ov_pda_template_open_a_entry)
+}
+
+fn ov_pda_template_open_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(ov_pda_template_open(c)?))
+}
 
 /// `OVScreenPDATemplate_Close()` (0x20d190): unlink and destroy the template screen if it
 /// exists (its destructor with flag 3) and clear the singleton. `v0` is left alone when there
@@ -2309,21 +2498,30 @@ pub fn ov_pda_template_close(c: &mut Cpu) -> R<Option<u64>> {
     gp_set(c, GP_PDA_TEMPLATE, 0);
     Ok(result)
 }
-option_adapter!(ov_pda_template_close_a, ov_pda_template_close);
+pub fn ov_pda_template_close_a(c: &mut Cpu) {
+    adapt(c, ov_pda_template_close_a_entry)
+}
+
+fn ov_pda_template_close_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(ov_pda_template_close(c)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `OVScreenPDATemplate_dtor(this, flags, ..)` (0x21ca88): the UI-state destructor, the four
 /// lanes untouched.
 pub fn ov_pda_template_dtor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     call(c, UISTATE_DTOR, &[this, a1, a2, a3])
 }
-value_adapter!(
-    ov_pda_template_dtor_a,
-    ov_pda_template_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_pda_template_dtor_a(c: &mut Cpu) {
+    adapt(c, ov_pda_template_dtor_a_entry)
+}
+
+fn ov_pda_template_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_pda_template_dtor(c, this, a1, a2, a3)?))
+}
 
 /// `OVScreenPDATemplate_ctor(this, ..)` (0x21caa8): the UI-state constructor (four lanes
 /// untouched), the template's table. Returns `this`.
@@ -2332,14 +2530,17 @@ pub fn ov_pda_template_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -
     wr(c, this, VTABLE, la(0x0047_0000, 0x43f0) as u64);
     Ok(this)
 }
-value_adapter!(
-    ov_pda_template_ctor_a,
-    ov_pda_template_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_pda_template_ctor_a(c: &mut Cpu) {
+    adapt(c, ov_pda_template_ctor_a_entry)
+}
+
+fn ov_pda_template_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_pda_template_ctor(c, this, a1, a2, a3)?))
+}
 
 /// `OVScreenPDATemplate_Init(this)` (0x20a778): open the template's two pictures (the first is
 /// kept at `+0x40` and shown at frame 0, the second shown at frame 1), then label the first
@@ -2389,12 +2590,13 @@ pub fn ov_screen_pda_template_init(c: &mut Cpu, this: u64) -> R<()> {
 
 /// The thin adapter: `a0` is `this`, nothing is returned (`v0` stays whatever it was).
 pub fn ov_screen_pda_template_init_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if ov_screen_pda_template_init(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, ov_screen_pda_template_init_a_entry)
+}
+
+fn ov_screen_pda_template_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    ov_screen_pda_template_init(c, this)?;
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2604,10 +2806,13 @@ pub fn mem_card_show_not_formatted_msg(c: &mut Cpu) -> R<u64> {
     wr(c, state, mc::POPUP_TYPE, 4);
     popup_show(c, state, &text, 1, 1)
 }
-value_adapter!(
-    mem_card_show_not_formatted_msg_a,
-    mem_card_show_not_formatted_msg
-);
+pub fn mem_card_show_not_formatted_msg_a(c: &mut Cpu) {
+    adapt(c, mem_card_show_not_formatted_msg_a_entry)
+}
+
+fn mem_card_show_not_formatted_msg_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_show_not_formatted_msg(c)?))
+}
 
 /// `cFEStateMemCard_ShowNotDetectedMsg()` (0x186d60): the "card not detected" text with the
 /// slot's name and the profile's size need (the card object's slot `0xb0` asked with the BE
@@ -2634,10 +2839,13 @@ pub fn mem_card_show_not_detected_msg(c: &mut Cpu) -> R<u64> {
     popup_button_text(c, la(0x0046_0000, -0x2328), 1)?;
     popup_default_button(c)
 }
-value_adapter!(
-    mem_card_show_not_detected_msg_a,
-    mem_card_show_not_detected_msg
-);
+pub fn mem_card_show_not_detected_msg_a(c: &mut Cpu) {
+    adapt(c, mem_card_show_not_detected_msg_a_entry)
+}
+
+fn mem_card_show_not_detected_msg_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_show_not_detected_msg(c)?))
+}
 
 /// `cFEStateMemCard_ShowNoSpaceMsg()` (0x187360): popup type 0x14, the "no space" text with the
 /// slot's name and the size need, shown with a "retry" button (index 1) as the default.
@@ -2663,7 +2871,13 @@ pub fn mem_card_show_no_space_msg(c: &mut Cpu) -> R<u64> {
     popup_button_text(c, la(0x0046_0000, -0x2328), 1)?;
     popup_default_button(c)
 }
-value_adapter!(mem_card_show_no_space_msg_a, mem_card_show_no_space_msg);
+pub fn mem_card_show_no_space_msg_a(c: &mut Cpu) {
+    adapt(c, mem_card_show_no_space_msg_a_entry)
+}
+
+fn mem_card_show_no_space_msg_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_show_no_space_msg(c)?))
+}
 
 /// The manager states whose status line the screen shows (`v26`), in the compiled compare order.
 const MC_STATUS_KINDS: [u64; 13] = [
@@ -2692,7 +2906,13 @@ pub fn mem_card_v26(c: &mut Cpu) -> R<u64> {
         vcall(c, object, VTABLE, WIDGET_SET_VISIBLE, &[0])
     }
 }
-value_adapter!(mem_card_v26_a, mem_card_v26);
+pub fn mem_card_v26_a(c: &mut Cpu) {
+    adapt(c, mem_card_v26_a_entry)
+}
+
+fn mem_card_v26_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_v26(c)?))
+}
 
 /// `cFEStateMemCard_StartProfileSearch()` (0x1877b0): stage 5 for the state and the mode word,
 /// the BE interface 5, the manager sized for the profile and told to load file type 1 from the
@@ -2752,10 +2972,13 @@ pub fn mem_card_start_profile_search(c: &mut Cpu) -> R<u64> {
     }
     call(c, UI_PLAY_ANIMATION, &[object, animation, 9, 0, 0])
 }
-value_adapter!(
-    mem_card_start_profile_search_a,
-    mem_card_start_profile_search
-);
+pub fn mem_card_start_profile_search_a(c: &mut Cpu) {
+    adapt(c, mem_card_start_profile_search_a_entry)
+}
+
+fn mem_card_start_profile_search_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_start_profile_search(c)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Candidates.

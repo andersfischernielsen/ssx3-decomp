@@ -33,7 +33,7 @@
 const CROWD_UPDATE_PITCH_BEND: u32 = 0x002a_68b0;
 #[cfg(test)]
 const FIND_VIEW_IN_RANGE: u32 = 0x0028_8b40;
-use crate::abi::{arg, arg64, mult, ret, set_ret};
+use crate::abi::{mult, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, mul4, sub4, vu0_scratch};
@@ -43,7 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider};
 use ssx3_game_base::script_engine::{read_script_engine, script_engine};
 use ssx3_game_base::vbase::vbase;
@@ -740,38 +740,60 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_crowd_audio_instance_set_source_param(c: &mut Cpu) {
-    crowd_audio_instance_set_source_param(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    ret(c);
+    adapt(c, e_crowd_audio_instance_set_source_param)
+}
+
+fn e_crowd_audio_instance_set_source_param(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_instance_set_source_param(c, a.w(0), a.d(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_pitch_bend_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_pitch_bend_callback(c, arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_pitch_bend_callback)
+}
+
+fn e_crowd_audio_pitch_bend_callback(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_pitch_bend_callback(c, a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_is_closer_to_second_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_is_closer_to_second_view(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_is_closer_to_second_view)
+}
+
+fn e_ssx_audio_is_closer_to_second_view(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_is_closer_to_second_view(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_ssx_audio_system_start_ambience_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_start_ambience_loop(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_start_ambience_loop)
+}
+
+fn e_ssx_audio_system_start_ambience_loop(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_start_ambience_loop(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_speech_wipeout_recover(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_speech_wipeout_recover(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_speech_wipeout_recover)
+}
+
+fn e_ssx_audio_speech_wipeout_recover(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_speech_wipeout_recover(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_rider_say_207d(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_rider_say_207d(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_rider_say_207d)
+}
+
+fn e_ssx_audio_system_rider_say_207d(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_rider_say_207d(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

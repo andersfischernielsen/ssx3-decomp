@@ -16,7 +16,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, MUSIC_SYS, SPEECH_SYS, SsxAudio, audio_vbase, read_audio, read_audio_base,
     with_audio, with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::vbase::vbase;
 
 const AUDIO_PLAYER: u32 = 0x118;
@@ -181,21 +181,23 @@ pub fn play_preview(c: &mut Cpu, player: u64, index: u32) -> Flow {
 }
 
 fn unload_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let audio = abi::arg64(c, 0);
-    if unload_front_end_audio(c, audio).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, unload_adapter_entry)
+}
+
+fn unload_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let audio = a.d(0);
+    unload_front_end_audio(c, audio)?;
+    Ok(Out::VOID)
 }
 
 fn pause_game_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let audio = abi::arg64(c, 0);
-    if pause_game_audio(c, audio).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, pause_game_adapter_entry)
+}
+
+fn pause_game_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let audio = a.d(0);
+    pause_game_audio(c, audio)?;
+    Ok(Out::VOID)
 }
 
 fn resume_sfx_adapter(c: &mut Cpu) {
@@ -209,41 +211,45 @@ fn resume_sfx_adapter(c: &mut Cpu) {
 }
 
 fn stop_speech_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let speech = abi::arg64(c, 0);
-    let index = abi::arg(c, 1);
-    if stop_speech_instance(c, speech, index).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, stop_speech_adapter_entry)
+}
+
+fn stop_speech_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let speech = a.d(0);
+    let index = a.w(1);
+    stop_speech_instance(c, speech, index)?;
+    Ok(Out::VOID)
 }
 
 fn pause_music_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let player = abi::arg64(c, 0);
-    if pause_music(c, player).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, pause_music_adapter_entry)
+}
+
+fn pause_music_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    pause_music(c, player)?;
+    Ok(Out::VOID)
 }
 
 fn resume_music_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let player = abi::arg64(c, 0);
-    if resume_music(c, player).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, resume_music_adapter_entry)
+}
+
+fn resume_music_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    resume_music(c, player)?;
+    Ok(Out::VOID)
 }
 
 fn preview_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let player = abi::arg64(c, 0);
-    let index = abi::arg(c, 1);
-    if play_preview(c, player, index).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, preview_adapter_entry)
+}
+
+fn preview_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    let index = a.w(1);
+    play_preview(c, player, index)?;
+    Ok(Out::VOID)
 }
 
 /// SSXAudioSystem_PauseGameAudio called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

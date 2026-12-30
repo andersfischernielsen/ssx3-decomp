@@ -10,11 +10,13 @@
 //!
 //! Not reproduced on purpose: cycle charges, the 0x10 / 0x30 stack frames and the saved registers.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -177,68 +179,213 @@ pub fn menu_sys_color_item_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the result and the caller's return address back (nothing
-/// if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_reset_value(c: &mut Cpu) {
     menu_sys_item_reset_value_002d39f8();
     ret(c);
 }
 
-macro_rules! thunk_adapters {
-    ($(($adapter:ident, $f:ident)),* $(,)?) => {
-        $(
-            fn $adapter(c: &mut Cpu) {
-                let ra = c.g[RA][0];
-                let r = $f(c, [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)]);
-                done(c, ra, r);
-            }
-        )*
-    };
+fn a_bool_dtor(c: &mut Cpu) {
+    adapt(c, e_bool_dtor)
 }
 
-thunk_adapters!(
-    (a_bool_dtor, menu_sys_bool_item_dtor),
-    (a_enum_dtor, menu_sys_enum_item_dtor),
-    (a_submenu_dtor, menu_sys_submenu_item_dtor),
-    (a_back_dtor, menu_sys_back_item_dtor),
-    (a_action_dtor, menu_sys_action_item_dtor),
-    (a_callback_dtor, menu_sys_callback_item_dtor),
-    (a_label_dtor, menu_sys_label_item_dtor),
-    (a_spacer_dtor, menu_sys_spacer_item_dtor),
-    (a_int8_dtor, menu_sys_int8_item_dtor),
-    (a_int_dtor, menu_sys_int_item_dtor),
-    (a_float_dtor, menu_sys_float_item_dtor),
-    (a_float_range_dtor, menu_sys_float_range_item_dtor),
-    (a_text_edit_dtor, menu_sys_text_edit_item_dtor),
-    (a_color_channel_dtor, menu_sys_color_channel_item_dtor),
-    (a_group_page_dtor, menu_sys_group_item_page_dtor),
-    (a_color_swatch_dtor, menu_sys_color_swatch_item_dtor),
-);
+fn e_bool_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_bool_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_enum_dtor(c: &mut Cpu) {
+    adapt(c, e_enum_dtor)
+}
+
+fn e_enum_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_enum_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_submenu_dtor(c: &mut Cpu) {
+    adapt(c, e_submenu_dtor)
+}
+
+fn e_submenu_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_submenu_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_back_dtor(c: &mut Cpu) {
+    adapt(c, e_back_dtor)
+}
+
+fn e_back_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_back_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_action_dtor(c: &mut Cpu) {
+    adapt(c, e_action_dtor)
+}
+
+fn e_action_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_action_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_callback_dtor(c: &mut Cpu) {
+    adapt(c, e_callback_dtor)
+}
+
+fn e_callback_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_callback_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_label_dtor(c: &mut Cpu) {
+    adapt(c, e_label_dtor)
+}
+
+fn e_label_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_label_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_spacer_dtor(c: &mut Cpu) {
+    adapt(c, e_spacer_dtor)
+}
+
+fn e_spacer_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_spacer_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_int8_dtor(c: &mut Cpu) {
+    adapt(c, e_int8_dtor)
+}
+
+fn e_int8_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int8_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_int_dtor(c: &mut Cpu) {
+    adapt(c, e_int_dtor)
+}
+
+fn e_int_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_int_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_float_dtor(c: &mut Cpu) {
+    adapt(c, e_float_dtor)
+}
+
+fn e_float_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_float_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_float_range_dtor(c: &mut Cpu) {
+    adapt(c, e_float_range_dtor)
+}
+
+fn e_float_range_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_float_range_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_text_edit_dtor(c: &mut Cpu) {
+    adapt(c, e_text_edit_dtor)
+}
+
+fn e_text_edit_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_text_edit_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_color_channel_dtor(c: &mut Cpu) {
+    adapt(c, e_color_channel_dtor)
+}
+
+fn e_color_channel_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_channel_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_group_page_dtor(c: &mut Cpu) {
+    adapt(c, e_group_page_dtor)
+}
+
+fn e_group_page_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_page_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
+
+fn a_color_swatch_dtor(c: &mut Cpu) {
+    adapt(c, e_color_swatch_dtor)
+}
+
+fn e_color_swatch_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_swatch_item_dtor(
+        c,
+        [a.w(0), a.w(1), a.w(2), a.w(3)],
+    )?))
+}
 
 fn a_text_edit_set_text(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_text_edit_item_set_text(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_text_edit_set_text)
+}
+
+fn e_text_edit_set_text(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_text_edit_item_set_text(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_group_item_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_group_item_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_group_item_dtor)
+}
+
+fn e_group_item_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_group_item_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_color_item_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = menu_sys_color_item_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_color_item_dtor)
+}
+
+fn e_color_item_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(menu_sys_color_item_dtor(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

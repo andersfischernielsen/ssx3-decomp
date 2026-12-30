@@ -26,13 +26,12 @@
 //! 60 Hz fixtures never make an event due), and stale argument registers for callees that ignore
 //! them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::{Unwound, VSlot};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 
@@ -742,65 +741,75 @@ pub fn flex_rail_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, v: u64) {
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_flex_bridge_init_segment_midpoints(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = flex_bridge_init_segment_midpoints(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_flex_bridge_init_segment_midpoints)
+}
+
+fn e_flex_bridge_init_segment_midpoints(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flex_bridge_init_segment_midpoints(c, a.d(0))))
 }
 
 fn a_flex_bridge_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_flex_bridge_render)
+}
+
+fn e_flex_bridge_render(c: &mut Cpu, a: &Args) -> Done {
+    flex_bridge_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_bridge_build_mesh(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_build_mesh(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_flex_bridge_build_mesh)
+}
+
+fn e_flex_bridge_build_mesh(c: &mut Cpu, a: &Args) -> Done {
+    flex_bridge_build_mesh(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_bridge_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_flex_bridge_update)
+}
+
+fn e_flex_bridge_update(c: &mut Cpu, a: &Args) -> Done {
+    flex_bridge_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_bridge_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flex_bridge_save)
+}
+
+fn e_flex_bridge_save(c: &mut Cpu, a: &Args) -> Done {
+    flex_bridge_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_rail_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_rail_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_flex_rail_update)
+}
+
+fn e_flex_rail_update(c: &mut Cpu, a: &Args) -> Done {
+    flex_rail_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_rail_update_space_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_rail_update_space_node(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_flex_rail_update_space_node)
+}
+
+fn e_flex_rail_update_space_node(c: &mut Cpu, a: &Args) -> Done {
+    flex_rail_update_space_node(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_flex_rail_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_rail_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_flex_rail_save)
+}
+
+fn e_flex_rail_save(c: &mut Cpu, a: &Args) -> Done {
+    flex_rail_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

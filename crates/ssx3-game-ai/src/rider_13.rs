@@ -31,6 +31,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::anim::{read_sequence, with_anim, with_sequence};
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::nash::read_hash;
 use ssx3_game_base::race::rider_handler::{CHEAT_FX, WIPEOUT_MOTION, read_wipeout_motion};
 use ssx3_game_base::race::{GameModule, OverlapList, read_air_predictor, read_rider, with_rider};
@@ -664,9 +665,12 @@ fn board_bone_pos(c: &mut Cpu, model: u32, bone: u32) -> V4 {
 }
 
 fn a_rider_begin_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let res = rider_begin_frame(c, arg(c, 0));
-    done_void(c, ra, res);
+    adapt(c, e_rider_begin_frame)
+}
+
+fn e_rider_begin_frame(c: &mut Cpu, a: &Args) -> Done {
+    rider_begin_frame(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_UpdateImpacts. ----------------------------------------------------------------------
@@ -725,9 +729,12 @@ pub fn rider_update_impacts(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_update_impacts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let res = rider_update_impacts(c, arg(c, 0));
-    done_void(c, ra, res);
+    adapt(c, e_rider_update_impacts)
+}
+
+fn e_rider_update_impacts(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_impacts(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

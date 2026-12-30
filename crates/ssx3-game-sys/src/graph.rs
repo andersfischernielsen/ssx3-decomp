@@ -45,6 +45,7 @@ use crate::ps2f::{Vec4, vu0_scratch};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Hardware};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -752,81 +753,117 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn libdev_vif0_get_state_a(c: &mut Cpu) {
-    let r = libdev_vif0_get_state(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, libdev_vif0_get_state_a_entry)
+}
+
+fn libdev_vif0_get_state_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(libdev_vif0_get_state(c)))
 }
 fn sce_dev_vif0_reset_a(c: &mut Cpu) {
+    adapt(c, sce_dev_vif0_reset_a_entry)
+}
+
+fn sce_dev_vif0_reset_a_entry(c: &mut Cpu, _: &Args) -> Done {
     sce_dev_vif0_reset(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 fn sce_dev_vif0_continue_a(c: &mut Cpu) {
-    let r = sce_dev_vif0_continue(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vif0_continue_a_entry)
+}
+
+fn sce_dev_vif0_continue_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_dev_vif0_continue(c)))
 }
 fn sce_dev_vif0_pause_a(c: &mut Cpu) {
-    let mode = arg(c, 0);
-    let r = sce_dev_vif0_pause(c, mode);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vif0_pause_a_entry)
+}
+
+fn sce_dev_vif0_pause_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let mode = a.w(0);
+    Ok(Out::word(sce_dev_vif0_pause(c, mode)))
 }
 fn sce_dev_vif0_get_cnd_a(c: &mut Cpu) {
-    let out = arg(c, 0);
-    let r = sce_dev_vif0_get_cnd(c, out);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vif0_get_cnd_a_entry)
+}
+
+fn sce_dev_vif0_get_cnd_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.w(0);
+    Ok(Out::word(sce_dev_vif0_get_cnd(c, out)))
 }
 fn libdev_vu0_is_running_a(c: &mut Cpu) {
-    let r = libdev_vu0_is_running(c);
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, libdev_vu0_is_running_a_entry)
+}
+
+fn libdev_vu0_is_running_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(libdev_vu0_is_running(c) as u32))
 }
 fn libdev_vu0_get_state_a(c: &mut Cpu) {
-    let r = libdev_vu0_get_state(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, libdev_vu0_get_state_a_entry)
+}
+
+fn libdev_vu0_get_state_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(libdev_vu0_get_state(c)))
 }
 fn sce_dev_vu0_reset_a(c: &mut Cpu) {
+    adapt(c, sce_dev_vu0_reset_a_entry)
+}
+
+fn sce_dev_vu0_reset_a_entry(c: &mut Cpu, _: &Args) -> Done {
     sce_dev_vu0_reset(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 fn sce_dev_vu0_exec_a(c: &mut Cpu) {
-    let tpc = arg(c, 0);
+    adapt(c, sce_dev_vu0_exec_a_entry)
+}
+
+fn sce_dev_vu0_exec_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let tpc = a.w(0);
     sce_dev_vu0_exec(c, tpc);
-    ret(c);
+    Ok(Out::VOID)
 }
 fn sce_dev_vu0_get_tpc_a(c: &mut Cpu) {
-    let r = sce_dev_vu0_get_tpc(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vu0_get_tpc_a_entry)
+}
+
+fn sce_dev_vu0_get_tpc_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_dev_vu0_get_tpc(c)))
 }
 fn sce_dev_vu0_continue_a(c: &mut Cpu) {
-    let r = sce_dev_vu0_continue(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vu0_continue_a_entry)
+}
+
+fn sce_dev_vu0_continue_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_dev_vu0_continue(c)))
 }
 fn sce_dev_vu0_pause_a(c: &mut Cpu) {
-    let r = sce_dev_vu0_pause(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vu0_pause_a_entry)
+}
+
+fn sce_dev_vu0_pause_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_dev_vu0_pause(c)))
 }
 fn sce_dev_vu0_get_cnd_a(c: &mut Cpu) {
-    let out = arg(c, 0);
-    let r = sce_dev_vu0_get_cnd(c, out);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vu0_get_cnd_a_entry)
+}
+
+fn sce_dev_vu0_get_cnd_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.w(0);
+    Ok(Out::word(sce_dev_vu0_get_cnd(c, out)))
 }
 fn sce_dev_vu0_put_cnd_a(c: &mut Cpu) {
-    let inp = arg(c, 0);
-    let r = sce_dev_vu0_put_cnd(c, inp);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vu0_put_cnd_a_entry)
+}
+
+fn sce_dev_vu0_put_cnd_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let inp = a.w(0);
+    Ok(Out::word(sce_dev_vu0_put_cnd(c, inp)))
 }
 fn libdev_vu1_is_running_a(c: &mut Cpu) {
-    let r = libdev_vu1_is_running(c);
-    set_ret(c, r as u32);
-    ret(c);
+    adapt(c, libdev_vu1_is_running_a_entry)
+}
+
+fn libdev_vu1_is_running_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(libdev_vu1_is_running(c) as u32))
 }
 fn libdev_vu1_put_reg_a(c: &mut Cpu) {
     let (reg, val) = (arg(c, 0), arg(c, 1));
@@ -840,45 +877,65 @@ fn libdev_vu1_get_reg_a(c: &mut Cpu) {
     ret(c);
 }
 fn sce_dev_vu1_reset_a(c: &mut Cpu) {
+    adapt(c, sce_dev_vu1_reset_a_entry)
+}
+
+fn sce_dev_vu1_reset_a_entry(c: &mut Cpu, _: &Args) -> Done {
     sce_dev_vu1_reset(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 fn sce_dev_vu1_pause_a(c: &mut Cpu) {
-    let r = sce_dev_vu1_pause(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vu1_pause_a_entry)
+}
+
+fn sce_dev_vu1_pause_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_dev_vu1_pause(c)))
 }
 fn sce_dev_vu1_continue_a(c: &mut Cpu) {
-    let r = sce_dev_vu1_continue(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vu1_continue_a_entry)
+}
+
+fn sce_dev_vu1_continue_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_dev_vu1_continue(c)))
 }
 fn libdev_vu1_get_state_a(c: &mut Cpu) {
-    let r = libdev_vu1_get_state(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, libdev_vu1_get_state_a_entry)
+}
+
+fn libdev_vu1_get_state_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(libdev_vu1_get_state(c)))
 }
 fn sce_dev_vu1_exec_a(c: &mut Cpu) {
-    let tpc = arg(c, 0);
+    adapt(c, sce_dev_vu1_exec_a_entry)
+}
+
+fn sce_dev_vu1_exec_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let tpc = a.w(0);
     sce_dev_vu1_exec(c, tpc);
-    ret(c);
+    Ok(Out::VOID)
 }
 fn sce_dev_vu1_get_tpc_a(c: &mut Cpu) {
-    let r = sce_dev_vu1_get_tpc(c);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vu1_get_tpc_a_entry)
+}
+
+fn sce_dev_vu1_get_tpc_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_dev_vu1_get_tpc(c)))
 }
 fn sce_dev_vu1_get_cnd_a(c: &mut Cpu) {
-    let out = arg(c, 0);
-    let r = sce_dev_vu1_get_cnd(c, out);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vu1_get_cnd_a_entry)
+}
+
+fn sce_dev_vu1_get_cnd_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.w(0);
+    Ok(Out::word(sce_dev_vu1_get_cnd(c, out)))
 }
 fn sce_dev_vu1_put_cnd_a(c: &mut Cpu) {
-    let inp = arg(c, 0);
-    let r = sce_dev_vu1_put_cnd(c, inp);
-    set_ret(c, r);
-    ret(c);
+    adapt(c, sce_dev_vu1_put_cnd_a_entry)
+}
+
+fn sce_dev_vu1_put_cnd_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let inp = a.w(0);
+    Ok(Out::word(sce_dev_vu1_put_cnd(c, inp)))
 }
 fn sce_gs_reset_graph_a(c: &mut Cpu) {
     // The four arguments are `short`s: only their low halfwords count.
@@ -889,14 +946,20 @@ fn sce_gs_reset_graph_a(c: &mut Cpu) {
     done(c, ra, r);
 }
 fn sce_gs_reset_path_a(c: &mut Cpu) {
+    adapt(c, sce_gs_reset_path_a_entry)
+}
+
+fn sce_gs_reset_path_a_entry(c: &mut Cpu, _: &Args) -> Done {
     sce_gs_reset_path(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 fn sce_gs_sync_path_a(c: &mut Cpu) {
-    let mode = arg(c, 0);
-    let ra = c.g[RA][0];
-    let r = sce_gs_sync_path(c, mode);
-    done(c, ra, r);
+    adapt(c, sce_gs_sync_path_a_entry)
+}
+
+fn sce_gs_sync_path_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let mode = a.w(0);
+    Ok(Out::word(sce_gs_sync_path(c, mode)?))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

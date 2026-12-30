@@ -18,18 +18,17 @@
 //! them, and the incidental `v0` leftovers of the void `QuadTree_InsertRecursive`. Kernel
 //! services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2};
-use ssx3_ee_rt::cpu::{
-    reg::{RA, V0},
-    sx,
-};
+use ssx3_ee_rt::cpu::{reg::RA, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
@@ -516,21 +515,6 @@ fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
     c.pc = ra as u32;
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ps2_mem_card_v50(c: &mut Cpu) {
     let ra = c.g[RA][0];
     done_u32(c, ra, ps2_mem_card_v50());
@@ -542,9 +526,11 @@ fn a_ps2_mem_card_v25(c: &mut Cpu) {
 }
 
 fn a_ps2_mem_card_get_current_port(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_get_current_port(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_get_current_port)
+}
+
+fn e_ps2_mem_card_get_current_port(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_get_current_port(c, a.w(0))))
 }
 
 fn a_ps2_mem_card_v59(c: &mut Cpu) {
@@ -558,9 +544,11 @@ fn a_ps2_mem_card_v60(c: &mut Cpu) {
 }
 
 fn a_ps2_mem_card_get_14(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_get_14(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_get_14)
+}
+
+fn e_ps2_mem_card_get_14(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_get_14(c, a.w(0))))
 }
 
 fn a_ps2_mem_card_v69(c: &mut Cpu) {
@@ -574,66 +562,89 @@ fn a_ps2_mem_card_v72(c: &mut Cpu) {
 }
 
 fn a_ps2_mem_card_is_sync_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_mem_card_is_sync_done(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_mem_card_is_sync_done)
+}
+
+fn e_ps2_mem_card_is_sync_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_mem_card_is_sync_done(c, a.w(0))))
 }
 
 fn a_quad_tree_insert_recursive(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = quad_tree_insert_recursive_oc1599(
+    adapt(c, e_quad_tree_insert_recursive)
+}
+
+fn e_quad_tree_insert_recursive(c: &mut Cpu, a: &Args) -> Done {
+    quad_tree_insert_recursive_oc1599(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg(c, 2) as u16,
-        arg(c, 3) as u16,
-        arg64(c, 4) as i64,
-        arg64(c, 5),
-        arg64(c, 6),
-    );
-    done_void(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.w(2) as u16,
+        a.w(3) as u16,
+        a.d(4) as i64,
+        a.d(5),
+        a.d(6),
+    )?;
+    Ok(Out::VOID)
 }
 
 fn a_istr_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = istr_alloc(c, arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_istr_alloc)
+}
+
+fn e_istr_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(istr_alloc(c, a.d(1), a.d(2))?))
 }
 
 fn a_istr_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = istr_free(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_istr_free)
+}
+
+fn e_istr_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(istr_free(c, a.d(0))?))
 }
 
 fn a_istr_mem_copy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = istr_mem_copy(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_istr_mem_copy)
+}
+
+fn e_istr_mem_copy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(istr_mem_copy(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_istr_realloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = istr_realloc(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_istr_realloc)
+}
+
+fn e_istr_realloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(istr_realloc(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_loc_string_table_get_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = loc_string_table_get_info(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_loc_string_table_get_info)
+}
+
+fn e_loc_string_table_get_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(loc_string_table_get_info(c, a.d(0), a.d(1))))
 }
 
 fn a_loc_string_table_compare_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = loc_string_table_compare_id_003dbac8(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, v);
+    adapt(c, e_loc_string_table_compare_id)
+}
+
+fn e_loc_string_table_compare_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(loc_string_table_compare_id_003dbac8(
+        c,
+        a.d(0),
+        a.d(1),
+    )))
 }
 
 fn a_loc_string_table_remap_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = loc_string_table_remap_id(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_loc_string_table_remap_id)
+}
+
+fn e_loc_string_table_remap_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(loc_string_table_remap_id(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

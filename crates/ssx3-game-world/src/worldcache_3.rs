@@ -38,7 +38,7 @@ use crate::worldview::{set_streamer_section_priority, set_streamer_section_state
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HullSlot, MAX_HULLS, MAX_SECTIONS,
     SectionCache, Streamer, cache_mut, hull_slot, hull_slot_address, set_section_tables,
@@ -483,9 +483,12 @@ pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
 }
 
 fn a_world_cache_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_cache_free(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_world_cache_free)
+}
+
+fn e_world_cache_free(c: &mut Cpu, a: &Args) -> Done {
+    world_cache_free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- cWorldCache_Load (0x003a7fc0). -----------------------------------------------------------
@@ -633,9 +636,11 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
 }
 
 fn a_world_cache_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_cache_load(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_world_cache_load)
+}
+
+fn e_world_cache_load(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_cache_load(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 // --- cWorldCache_ReleaseAllHulls (0x003a8330). -------------------------------------------------
@@ -688,9 +693,12 @@ pub fn c_world_cache_release_all_hulls(c: &mut Cpu, self_low: u32) -> R<()> {
 }
 
 fn a_c_world_cache_release_all_hulls(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_cache_release_all_hulls(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_world_cache_release_all_hulls)
+}
+
+fn e_c_world_cache_release_all_hulls(c: &mut Cpu, a: &Args) -> Done {
+    c_world_cache_release_all_hulls(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- cWorldCache_FlushHullPages (0x003a88a8). --------------------------------------------------
@@ -864,11 +872,16 @@ pub fn cworld_cache_streamer_attach_sdb(c: &mut Cpu, this: u32, hdr: u32, id: u3
 }
 
 fn a_cworld_cache_streamer_attach_sdb(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = cworld_cache_streamer_attach_sdb(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_cworld_cache_streamer_attach_sdb)
+}
+
+fn e_cworld_cache_streamer_attach_sdb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cworld_cache_streamer_attach_sdb(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 // --- cWorldCache_ctor (0x003a7dd0). -----------------------------------------------------------
@@ -919,10 +932,12 @@ pub fn cworld_cache_streamer_ctor(c: &mut Cpu, self_full: u64) -> R<u64> {
 }
 
 fn a_cworld_cache_streamer_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_full = arg64(c, 0);
-    let r = cworld_cache_streamer_ctor(c, self_full);
-    done_u64(c, ra, r);
+    adapt(c, e_cworld_cache_streamer_ctor)
+}
+
+fn e_cworld_cache_streamer_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let self_full = a.d(0);
+    Ok(Out::raw(cworld_cache_streamer_ctor(c, self_full)?))
 }
 
 // --- SectionAllocator_FreeAll (0x003a7818). ---------------------------------------------------
@@ -958,9 +973,12 @@ pub fn section_allocator_free_all(c: &mut Cpu, self_low: u32) -> R<()> {
 }
 
 fn a_section_allocator_free_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_allocator_free_all(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_section_allocator_free_all)
+}
+
+fn e_section_allocator_free_all(c: &mut Cpu, a: &Args) -> Done {
+    section_allocator_free_all(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- cWorldCache_FreeSectionTable (0x003a8230). -----------------------------------------------
@@ -995,9 +1013,15 @@ pub fn world_cache_free_section_table(c: &mut Cpu, self_low: u32, index_full: u6
 }
 
 fn a_world_cache_free_section_table_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_cache_free_section_table(c, arg(c, 0), arg64(c, 1));
-    done_word(c, ra, r);
+    adapt(c, e_world_cache_free_section_table_2)
+}
+
+fn e_world_cache_free_section_table_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_cache_free_section_table(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 // --- cWorldCache_EvictLowestPriorityHull (0x003a89c8). ----------------------------------------
@@ -1051,9 +1075,12 @@ pub fn cworld_cache_evict_lowest_priority_hull(c: &mut Cpu, self_full: u64) -> R
 }
 
 fn a_cworld_cache_evict_lowest_priority_hull(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cworld_cache_evict_lowest_priority_hull(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cworld_cache_evict_lowest_priority_hull)
+}
+
+fn e_cworld_cache_evict_lowest_priority_hull(c: &mut Cpu, a: &Args) -> Done {
+    cworld_cache_evict_lowest_priority_hull(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 // --- cWorldCache_StreamerDtorStub (0x003a9180). -----------------------------------------------
@@ -1065,9 +1092,12 @@ pub fn cworld_cache_streamer_dtor_stub(_c: &mut Cpu) -> R<()> {
 }
 
 fn a_cworld_cache_streamer_dtor_stub(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cworld_cache_streamer_dtor_stub(c);
-    done_void(c, ra, r);
+    adapt(c, e_cworld_cache_streamer_dtor_stub)
+}
+
+fn e_cworld_cache_streamer_dtor_stub(c: &mut Cpu, _: &Args) -> Done {
+    cworld_cache_streamer_dtor_stub(c)?;
+    Ok(Out::VOID)
 }
 
 // --- Adapters table. --------------------------------------------------------------------------

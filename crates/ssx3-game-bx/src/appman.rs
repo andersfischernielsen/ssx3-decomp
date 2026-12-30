@@ -33,13 +33,13 @@
 //! (the load-timer helpers and `App_v02` only call guest methods; the held main loops keep their
 //! old bodies).
 
-use crate::abi::{arg, arg64, farg, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -324,13 +324,6 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 /// The message a guest call to one of the main-thread loops halts with.
 const LOOP_IS_A_JOB: &str = "the main-thread loop runs as the native main job (appmain.rs app_run); a guest call to it is a bug";
 
@@ -345,70 +338,99 @@ fn a_app_run_module_loop(c: &mut Cpu) {
 }
 
 fn a_app_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = app_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_app_ctor)
+}
+
+fn e_app_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(app_ctor(c, a.d(0))))
 }
 
 fn a_app_set_next_state(c: &mut Cpu) {
-    app_set_next_state(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_app_set_next_state)
+}
+
+fn e_app_set_next_state(c: &mut Cpu, a: &Args) -> Done {
+    app_set_next_state(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_app_v02(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = app_v02(c, arg(c, 0), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_app_v02)
+}
+
+fn e_app_v02(c: &mut Cpu, a: &Args) -> Done {
+    app_v02(c, a.w(0), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_exec_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_exec_man_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ps2_exec_man_ctor)
+}
+
+fn e_ps2_exec_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_exec_man_ctor(c, a.d(0))))
 }
 
 fn a_app_load_progress_init(c: &mut Cpu) {
-    app_load_progress_init(c, arg(c, 0), farg(c, 0));
-    ret(c);
+    adapt(c, e_app_load_progress_init)
+}
+
+fn e_app_load_progress_init(c: &mut Cpu, a: &Args) -> Done {
+    app_load_progress_init(c, a.w(0), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_app_load_progress_set_target(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = app_load_progress_set_target(c, arg(c, 0), farg(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_app_load_progress_set_target)
+}
+
+fn e_app_load_progress_set_target(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(app_load_progress_set_target(c, a.w(0), a.f(0))))
 }
 
 fn a_app_load_progress_complete(c: &mut Cpu) {
-    app_load_progress_complete(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_app_load_progress_complete)
+}
+
+fn e_app_load_progress_complete(c: &mut Cpu, a: &Args) -> Done {
+    app_load_progress_complete(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_app_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = app_dtor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_app_dtor)
+}
+
+fn e_app_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(app_dtor(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_app_set_exec_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = app_set_exec_callback(
+    adapt(c, e_app_set_exec_callback)
+}
+
+fn e_app_set_exec_callback(c: &mut Cpu, a: &Args) -> Done {
+    app_set_exec_callback(
         c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_void(c, ra, r);
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?;
+    Ok(Out::VOID)
 }
 
 fn a_app_load_progress_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = app_load_progress_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_app_load_progress_update)
+}
+
+fn e_app_load_progress_update(c: &mut Cpu, a: &Args) -> Done {
+    app_load_progress_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

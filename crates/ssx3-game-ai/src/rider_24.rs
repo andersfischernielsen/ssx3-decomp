@@ -32,7 +32,7 @@ use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::{
     GameModule, IntHint, OverlapList, PathIntersectInfo, read_rider, with_rider,
@@ -252,13 +252,12 @@ pub fn rider_get_start_pose_angle(c: &mut Cpu, r: u32) -> R<FpuF32> {
 }
 
 fn a_rider_get_start_pose_angle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = arg(c, 0);
-    if let Ok(v) = rider_get_start_pose_angle(c, r) {
-        c.f[0] = v.0;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_get_start_pose_angle)
+}
+
+fn e_rider_get_start_pose_angle(c: &mut Cpu, a: &Args) -> Done {
+    let r = a.w(0);
+    Ok(Out::fpu(rider_get_start_pose_angle(c, r)?))
 }
 
 // --- Rider_ctor (0x11b698). ------------------------------------------------------------------
@@ -397,10 +396,12 @@ pub fn rider_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 }
 
 fn a_rider_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let v = rider_ctor(c, this);
-    done_word(c, ra, v);
+    adapt(c, e_rider_ctor)
+}
+
+fn e_rider_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(rider_ctor(c, this)?))
 }
 
 // --- The anim-name table. --------------------------------------------------------------------

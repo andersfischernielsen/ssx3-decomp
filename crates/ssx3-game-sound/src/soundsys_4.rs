@@ -17,7 +17,7 @@
 //! callees that do not read them. Kernel services: none (no semaphore, alarm, thread or handler
 //! calls in this list).
 
-use crate::abi::{arg, arg64, ret, set_fcc, set_ret};
+use crate::abi::{ret, set_fcc, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -26,7 +26,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, read_metrix, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -665,168 +665,247 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_ssx_audio_system_dj_say212e(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dj_say212e(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say212e)
+}
+
+fn e_ssx_audio_system_dj_say212e(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dj_say212e(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_dj_say212f(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_dj_say212f(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_dj_say212f)
+}
+
+fn e_ssx_audio_system_dj_say212f(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_dj_say212f(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_dj_song_intro(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_dj_song_intro(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_dj_song_intro)
+}
+
+fn e_ssx_audio_system_play_dj_song_intro(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_dj_song_intro(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_pa_say_20c1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_pa_say_20c1(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_pa_say_20c1)
+}
+
+fn e_ssx_audio_system_pa_say_20c1(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_pa_say_20c1(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_pa_say_20c2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_pa_say_20c2(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_pa_say_20c2)
+}
+
+fn e_ssx_audio_system_pa_say_20c2(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_pa_say_20c2(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_pa_say20c5(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_pa_say20c5(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_pa_say20c5)
+}
+
+fn e_ssx_audio_system_pa_say20c5(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_pa_say20c5(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_arcade_say20a7(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_arcade_say20a7(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_arcade_say20a7)
+}
+
+fn e_ssx_audio_system_arcade_say20a7(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_arcade_say20a7(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_is_track_id_group5(c: &mut Cpu) {
-    set_ret(c, ssx_audio_system_is_track_id_group5(arg(c, 1)));
-    ret(c);
+    adapt(c, e_ssx_audio_system_is_track_id_group5)
+}
+
+fn e_ssx_audio_system_is_track_id_group5(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, ssx_audio_system_is_track_id_group5(a.w(1)));
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_is_event_mode4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_event_mode4(c);
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_event_mode4)
+}
+
+fn e_ssx_audio_system_is_event_mode4(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_event_mode4(c)?))
 }
 
 fn a_ssx_audio_system_is_track_group0_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_track_group0_event(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_track_group0_event)
+}
+
+fn e_ssx_audio_system_is_track_group0_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_track_group0_event(
+        c,
+        a.d(0),
+    )?))
 }
 
 fn a_ssx_audio_system_is_track_group1_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_track_group1_event(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_track_group1_event)
+}
+
+fn e_ssx_audio_system_is_track_group1_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_track_group1_event(
+        c,
+        a.d(0),
+    )?))
 }
 
 fn a_ssx_audio_system_is_track_group2_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_track_group2_event(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_track_group2_event)
+}
+
+fn e_ssx_audio_system_is_track_group2_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_track_group2_event(
+        c,
+        a.d(0),
+    )?))
 }
 
 fn a_ssx_audio_system_is_track_group3_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_track_group3_event(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_track_group3_event)
+}
+
+fn e_ssx_audio_system_is_track_group3_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_track_group3_event(
+        c,
+        a.d(0),
+    )?))
 }
 
 fn a_ssx_audio_system_is_race_type4_or5(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_race_type4_or5(c);
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_race_type4_or5)
+}
+
+fn e_ssx_audio_system_is_race_type4_or5(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_race_type4_or5(c)?))
 }
 
 fn a_ssx_audio_system_is_race_type4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_race_type4(c);
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_race_type4)
+}
+
+fn e_ssx_audio_system_is_race_type4(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_race_type4(c)?))
 }
 
 fn a_ssx_audio_system_is_race_type6_to8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_race_type6_to8(c);
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_race_type6_to8)
+}
+
+fn e_ssx_audio_system_is_race_type6_to8(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_race_type6_to8(c)?))
 }
 
 fn a_ssx_audio_system_is_race_type9_to11(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_race_type9_to11(c);
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_race_type9_to11)
+}
+
+fn e_ssx_audio_system_is_race_type9_to11(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_race_type9_to11(c)?))
 }
 
 fn a_ssx_audio_system_clear_pending_speech(c: &mut Cpu) {
-    ssx_audio_system_clear_pending_speech(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_ssx_audio_system_clear_pending_speech)
+}
+
+fn e_ssx_audio_system_clear_pending_speech(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_clear_pending_speech(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_reset_race_result_state(c: &mut Cpu) {
-    ssx_audio_system_reset_race_result_state(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_ssx_audio_system_reset_race_result_state)
+}
+
+fn e_ssx_audio_system_reset_race_result_state(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_reset_race_result_state(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_record_race_result(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_record_race_result(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_record_race_result)
+}
+
+fn e_ssx_audio_system_record_race_result(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_record_race_result(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_store_race_result(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_store_race_result(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg64(c, 4),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_store_race_result)
+}
+
+fn e_ssx_audio_system_store_race_result(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_store_race_result(c, a.w(0), a.w(1), a.w(2), a.w(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_has_track_changed(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_has_track_changed(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_has_track_changed)
+}
+
+fn e_ssx_audio_system_has_track_changed(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_has_track_changed(c, a.w(0))?))
 }
 
 fn a_ssx_audio_system_start_section_speech_timer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_start_section_speech_timer(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_start_section_speech_timer)
+}
+
+fn e_ssx_audio_system_start_section_speech_timer(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_start_section_speech_timer(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_stop_speech_on_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_stop_speech_on_reset(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_stop_speech_on_reset)
+}
+
+fn e_ssx_audio_system_stop_speech_on_reset(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_stop_speech_on_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_init_sample_list(c: &mut Cpu) {
-    crowd_audio_init_sample_list(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_crowd_audio_init_sample_list)
+}
+
+fn e_crowd_audio_init_sample_list(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_init_sample_list(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_delete_sample_list(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_delete_sample_list(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_delete_sample_list)
+}
+
+fn e_crowd_audio_delete_sample_list(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_delete_sample_list(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_audio_pick_random_sample(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_pick_random_sample(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_crowd_audio_pick_random_sample)
+}
+
+fn e_crowd_audio_pick_random_sample(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crowd_audio_pick_random_sample(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

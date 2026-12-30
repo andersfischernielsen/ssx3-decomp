@@ -28,7 +28,6 @@
 //! delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never make
 //! an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, madd4, mul4};
@@ -36,7 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lighting::with_irradiance;
 use ssx3_game_base::scratch::lend;
 
@@ -831,51 +830,50 @@ pub fn ps2_graphics_man_clip_code(c: &mut Cpu, gfx_full: u64, p: u32) -> R<u32> 
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_ps2_graphics_man_set_perspective(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let g = arg64(c, 0);
-    let fov = farg(c, 0);
-    let near = farg(c, 1);
-    let far = farg(c, 2);
-    let r = ps2_graphics_man_set_perspective(c, g, fov, near, far);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_set_perspective)
+}
+
+fn e_ps2_graphics_man_set_perspective(c: &mut Cpu, a: &Args) -> Done {
+    let g = a.d(0);
+    let fov = a.f(0);
+    let near = a.f(1);
+    let far = a.f(2);
+    ps2_graphics_man_set_perspective(c, g, fov, near, far)?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_blend_bone_matrices(c: &mut Cpu) {
-    ps2_graphics_man_blend_bone_matrices(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    ret(c);
+    adapt(c, e_ps2_graphics_man_blend_bone_matrices)
+}
+
+fn e_ps2_graphics_man_blend_bone_matrices(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_blend_bone_matrices(c, a.w(0), a.w(1), a.w(3), a.d(4), a.d(5));
+    Ok(Out::VOID)
 }
 
 fn a_irradiance_add_directional_scaled(c: &mut Cpu) {
-    let sh = arg(c, 0);
-    let rgb = arg(c, 1);
-    let scale = farg(c, 0);
-    let x = farg(c, 1);
-    let y = farg(c, 2);
-    let z = farg(c, 3);
+    adapt(c, e_irradiance_add_directional_scaled)
+}
+
+fn e_irradiance_add_directional_scaled(c: &mut Cpu, a: &Args) -> Done {
+    let sh = a.w(0);
+    let rgb = a.w(1);
+    let scale = a.f(0);
+    let x = a.f(1);
+    let y = a.f(2);
+    let z = a.f(3);
     irradiance_add_directional_scaled(c, sh, rgb, scale, x, y, z);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_clip_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let gfx = arg64(c, 0);
-    let p = arg(c, 1);
-    let r = ps2_graphics_man_clip_code(c, gfx, p);
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2_graphics_man_clip_code)
+}
+
+fn e_ps2_graphics_man_clip_code(c: &mut Cpu, a: &Args) -> Done {
+    let gfx = a.d(0);
+    let p = a.w(1);
+    Ok(Out::word(ps2_graphics_man_clip_code(c, gfx, p)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

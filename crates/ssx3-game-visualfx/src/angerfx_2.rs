@@ -46,6 +46,7 @@ use ssx3_game_base::view_man::{current_view, view_camera, view_count};
 use ssx3_game_base::world_painter::{WpLighting, WpWeather, query_data, read_kind};
 
 use crate::fx_buffers::{ANGER_SLOTS, AngerSlot, read_anger_slots, with_anger_slots};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1176,16 +1177,6 @@ fn done_float(c: &mut Cpu, ra: u64, r: R<(u32, FpuF32)>) {
     }
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0));
-            done_void(c, ra, r);
-        }
-    };
-}
-
 macro_rules! float_adapter {
     ($name:ident, $f:ident) => {
         fn $name(c: &mut Cpu) {
@@ -1199,17 +1190,104 @@ macro_rules! float_adapter {
 float_adapter!(a_get_weather20, world_painter_get_weather20);
 float_adapter!(a_get_lighting30, world_painter_get_lighting30);
 float_adapter!(a_get_weather28, world_painter_get_weather28);
-void_adapter!(a_save_view_state, world_painter_save_view_state);
-void_adapter!(a_load_view_state, world_painter_load_view_state);
-void_adapter!(a_transition_stop, transition_stop);
-void_adapter!(a_board_trail_render, board_trail_render);
-void_adapter!(a_pulse_update, pulse_update);
-void_adapter!(a_cheat_code, rider_base_update_cheat_code);
-void_adapter!(a_anger_reset, anger_reset);
-void_adapter!(a_anger_update, anger_update);
-void_adapter!(a_anger_render, anger_render);
-void_adapter!(a_pulse_render, pulse_render);
-void_adapter!(a_spray_update, spray_update);
+fn a_save_view_state(c: &mut Cpu) {
+    adapt(c, e_save_view_state)
+}
+
+fn e_save_view_state(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_save_view_state(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_load_view_state(c: &mut Cpu) {
+    adapt(c, e_load_view_state)
+}
+
+fn e_load_view_state(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_load_view_state(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_transition_stop(c: &mut Cpu) {
+    adapt(c, e_transition_stop)
+}
+
+fn e_transition_stop(c: &mut Cpu, a: &Args) -> Done {
+    transition_stop(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_board_trail_render(c: &mut Cpu) {
+    adapt(c, e_board_trail_render)
+}
+
+fn e_board_trail_render(c: &mut Cpu, a: &Args) -> Done {
+    board_trail_render(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_pulse_update(c: &mut Cpu) {
+    adapt(c, e_pulse_update)
+}
+
+fn e_pulse_update(c: &mut Cpu, a: &Args) -> Done {
+    pulse_update(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_cheat_code(c: &mut Cpu) {
+    adapt(c, e_cheat_code)
+}
+
+fn e_cheat_code(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_update_cheat_code(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_anger_reset(c: &mut Cpu) {
+    adapt(c, e_anger_reset)
+}
+
+fn e_anger_reset(c: &mut Cpu, a: &Args) -> Done {
+    anger_reset(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_anger_update(c: &mut Cpu) {
+    adapt(c, e_anger_update)
+}
+
+fn e_anger_update(c: &mut Cpu, a: &Args) -> Done {
+    anger_update(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_anger_render(c: &mut Cpu) {
+    adapt(c, e_anger_render)
+}
+
+fn e_anger_render(c: &mut Cpu, a: &Args) -> Done {
+    anger_render(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_pulse_render(c: &mut Cpu) {
+    adapt(c, e_pulse_render)
+}
+
+fn e_pulse_render(c: &mut Cpu, a: &Args) -> Done {
+    pulse_render(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_spray_update(c: &mut Cpu) {
+    adapt(c, e_spray_update)
+}
+
+fn e_spray_update(c: &mut Cpu, a: &Args) -> Done {
+    spray_update(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// cTransitionMan_Stop called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

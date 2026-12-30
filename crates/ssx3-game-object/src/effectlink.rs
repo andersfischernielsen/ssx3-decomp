@@ -36,7 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{read_dyn_emitter, read_static_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     adopt_mod_link, mod_link_next, mod_link_prev, set_mod_link_next, set_mod_link_prev,
     with_mod_link,
@@ -1221,27 +1221,12 @@ pub fn dynamic_particle_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_modifier_list_push_front(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = modifier_list_push_front(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_modifier_list_push_front)
+}
+
+fn e_modifier_list_push_front(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(modifier_list_push_front(c, a.d(0), a.d(1))))
 }
 
 fn a_modifier_list_unlink(c: &mut Cpu) {
@@ -1254,153 +1239,213 @@ fn a_modifier_list_unlink(c: &mut Cpu) {
 }
 
 fn a_particle_modifier_base_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = particle_modifier_base_ctor(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_particle_modifier_base_ctor)
+}
+
+fn e_particle_modifier_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(particle_modifier_base_ctor(c, a.d(0), a.d(1))))
 }
 
 fn a_particle_modifier_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_modifier_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_particle_modifier_base_dtor)
+}
+
+fn e_particle_modifier_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    particle_modifier_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_particle_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_particle_modifier_ctor_2)
+}
+
+fn e_particle_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(particle_modifier_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_particle_modifier_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_modifier_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_particle_modifier_dtor)
+}
+
+fn e_particle_modifier_dtor(c: &mut Cpu, a: &Args) -> Done {
+    particle_modifier_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_particle_modifier_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_modifier_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_particle_modifier_update)
+}
+
+fn e_particle_modifier_update(c: &mut Cpu, a: &Args) -> Done {
+    particle_modifier_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_particle_modifier_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_modifier_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_particle_modifier_render)
+}
+
+fn e_particle_modifier_render(c: &mut Cpu, a: &Args) -> Done {
+    particle_modifier_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_particle_modifier_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_particle_modifier_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_particle_modifier_dtor)
+}
+
+fn e_dynamic_particle_modifier_dtor(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_particle_modifier_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_halo_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = halo_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_halo_modifier_ctor_2)
+}
+
+fn e_halo_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(halo_modifier_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_halo_modifier_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = halo_modifier_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_halo_modifier_dtor)
+}
+
+fn e_halo_modifier_dtor(c: &mut Cpu, a: &Args) -> Done {
+    halo_modifier_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_halo_modifier_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    halo_modifier_update(c, arg64(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_halo_modifier_update)
+}
+
+fn e_halo_modifier_update(c: &mut Cpu, a: &Args) -> Done {
+    halo_modifier_update(c, a.d(0));
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_particle_modifier_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_particle_modifier_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_particle_modifier_update)
+}
+
+fn e_dynamic_particle_modifier_update(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_particle_modifier_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_particle_modifier_transform_points(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_particle_modifier_transform_points(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_particle_modifier_transform_points)
+}
+
+fn e_dynamic_particle_modifier_transform_points(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_particle_modifier_transform_points(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_particle_modifier_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_particle_modifier_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_particle_modifier_render)
+}
+
+fn e_dynamic_particle_modifier_render(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_particle_modifier_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_halo_modifier_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = halo_modifier_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_halo_modifier_render)
+}
+
+fn e_halo_modifier_render(c: &mut Cpu, a: &Args) -> Done {
+    halo_modifier_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_particle_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_particle_modifier_save)
+}
+
+fn e_particle_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    particle_modifier_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_particle_modifier_base_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_modifier_base_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_particle_modifier_base_save)
+}
+
+fn e_particle_modifier_base_save(c: &mut Cpu, a: &Args) -> Done {
+    particle_modifier_base_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_particle_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_particle_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_particle_modifier_save)
+}
+
+fn e_dynamic_particle_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_particle_modifier_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_particle_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_modifier_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_particle_modifier_ctor)
+}
+
+fn e_particle_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(particle_modifier_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_halo_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = halo_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_halo_modifier_save)
+}
+
+fn e_halo_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    halo_modifier_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_particle_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_particle_modifier_ctor(
+    adapt(c, e_dynamic_particle_modifier_ctor)
+}
+
+fn e_dynamic_particle_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dynamic_particle_modifier_ctor(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_modifier_list_push_back(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = modifier_list_push_back(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_modifier_list_push_back)
+}
+
+fn e_modifier_list_push_back(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(modifier_list_push_back(c, a.d(0), a.d(1))))
 }
 
 fn a_halo_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = halo_modifier_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_halo_modifier_ctor)
+}
+
+fn e_halo_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(halo_modifier_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_dynamic_particle_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_particle_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_dynamic_particle_modifier_ctor_2)
+}
+
+fn e_dynamic_particle_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dynamic_particle_modifier_ctor_2(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

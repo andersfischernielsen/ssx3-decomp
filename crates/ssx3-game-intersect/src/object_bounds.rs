@@ -21,15 +21,16 @@
 //! `this`), and in `ModObj_v44` the `sltu` the compiler used for "nonzero" (the typed side
 //! compares the whole register to zero).
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::mod_state::{block_of, transform_of};
 use crate::transform_modifiers::MultiSplineModifier;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{MAGNET_BOX_AT, MODIFIER_BOX_AT, NODE_BOX_AT};
 
 type R<T> = Result<T, Unwound>;
@@ -195,115 +196,161 @@ fn roller_modifier_get_transform_bounds(this: u32) -> u32 {
 
 // --- Adapters. -----------------------------------------------------------------------------------
 
-/// Finish a function that made a call: the whole 64-bit result and the caller's return address
-/// back (nothing if the callee unwound).
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_modifier_block_get_transform_bounds(c: &mut Cpu) {
+    adapt(c, e_modifier_block_get_transform_bounds)
 }
 
-fn a_modifier_block_get_transform_bounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let block = arg(c, 0);
-    let r = modifier_block_get_transform_bounds(c, block);
-    done64(c, ra, r);
+fn e_modifier_block_get_transform_bounds(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.w(0);
+    Ok(Out::raw(modifier_block_get_transform_bounds(c, block)?))
 }
 
 fn a_mod_obj_v44(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = move_node_has_bound_box(c, this);
-    done64(c, ra, r.map(u64::from));
+    adapt(c, e_mod_obj_v44)
+}
+
+fn e_mod_obj_v44(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::raw(move_node_has_bound_box(c, this).map(u64::from)?))
 }
 
 fn a_mod_obj_v45(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = move_node_get_bound_box(c, this);
-    done64(c, ra, r);
+    adapt(c, e_mod_obj_v45)
+}
+
+fn e_mod_obj_v45(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::raw(move_node_get_bound_box(c, this)?))
 }
 
 fn a_world_obj_v44(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_world_obj_v44)
+}
+
+fn e_world_obj_v44(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, u32::from(world_obj_has_bound_box(this)));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_world_obj_v45(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_world_obj_v45)
+}
+
+fn e_world_obj_v45(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, world_obj_get_bound_box(this));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_transform_modifier_get_transform_bounds(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_transform_modifier_get_transform_bounds)
+}
+
+fn e_transform_modifier_get_transform_bounds(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, transform_modifier_get_transform_bounds(this));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_flex_bridge_v44(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_flex_bridge_v44)
+}
+
+fn e_flex_bridge_v44(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, u32::from(flex_bridge_has_bound_box(this)));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_flex_bridge_v45(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_flex_bridge_v45)
+}
+
+fn e_flex_bridge_v45(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, flex_bridge_get_bound_box(this));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_floating_v44(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_floating_v44)
+}
+
+fn e_floating_v44(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, u32::from(floating_has_bound_box(this)));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_floating_v45(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = floating_get_bound_box(c, this);
-    done64(c, ra, r);
+    adapt(c, e_floating_v45)
+}
+
+fn e_floating_v45(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::raw(floating_get_bound_box(c, this)?))
 }
 
 fn a_position_modifier_get_transform_bounds(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_position_modifier_get_transform_bounds)
+}
+
+fn e_position_modifier_get_transform_bounds(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, position_modifier_get_transform_bounds(this));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_magnet_modifier_get_transform_bounds(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_magnet_modifier_get_transform_bounds)
+}
+
+fn e_magnet_modifier_get_transform_bounds(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, magnet_modifier_get_transform_bounds(this));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_ava_spline_modifier_get_transform_bounds(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_ava_spline_modifier_get_transform_bounds)
+}
+
+fn e_ava_spline_modifier_get_transform_bounds(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, ava_spline_modifier_get_transform_bounds(this));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_spline_modifier_get_transform_bounds(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_spline_modifier_get_transform_bounds)
+}
+
+fn e_spline_modifier_get_transform_bounds(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, spline_modifier_get_transform_bounds(this));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_multi_spline_modifier_get_transform_bounds(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let bounds = multi_spline_modifier_get_transform_bounds(c, this);
-    set_ret(c, bounds);
-    ret(c);
+    adapt(c, e_multi_spline_modifier_get_transform_bounds)
+}
+
+fn e_multi_spline_modifier_get_transform_bounds(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(multi_spline_modifier_get_transform_bounds(
+        c, this,
+    )))
 }
 
 fn a_roller_modifier_get_transform_bounds(c: &mut Cpu) {
-    let this = arg(c, 0);
+    adapt(c, e_roller_modifier_get_transform_bounds)
+}
+
+fn e_roller_modifier_get_transform_bounds(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
     set_ret(c, roller_modifier_get_transform_bounds(this));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

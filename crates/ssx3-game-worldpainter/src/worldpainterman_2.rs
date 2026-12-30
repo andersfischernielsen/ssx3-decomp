@@ -25,12 +25,11 @@
 //! priority, `1` for `initialize == 0`, `0x004d_0000` after the full initialise).
 //! Kernel services: none.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -450,23 +449,23 @@ pub fn wp_man_global_ctors(c: &mut Cpu) -> R<u64> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_c_world_painter_man_static_init_destroy(c: &mut Cpu) {
-    let v = c_world_painter_man_static_init_destroy(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_c_world_painter_man_static_init_destroy)
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn e_c_world_painter_man_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_world_painter_man_static_init_destroy(
+        c,
+        a.d(0),
+        a.d(1),
+    )))
 }
 
 fn a_wp_man_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wp_man_global_ctors(c);
-    done_u64(c, ra, r);
+    adapt(c, e_wp_man_global_ctors)
+}
+
+fn e_wp_man_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(wp_man_global_ctors(c)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

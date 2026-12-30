@@ -3,7 +3,6 @@
 //! The UI and state fields remain shared with legacy readers. Names and characters remain
 //! Rust values through the native text boundary.
 
-use crate::abi;
 use crate::call::{Flow, Unwound};
 use crate::keyboard_support::{keyboard_cursor_name, keyboard_key_name, keyboard_screen_set_text};
 use crate::text_support::{set_string, set_string_bytes};
@@ -11,10 +10,11 @@ use crate::ui_boundaries::{str_hash, str_hash_bytes};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const STATE_VTABLE: u32 = 0x08;
 const STATE_KIND: u32 = 0x0c;
@@ -189,36 +189,35 @@ pub fn keyboard_screen_handle_input(c: &mut Cpu, this: u64, input: u64) -> Resul
 }
 
 fn fe_state_char_select_ctor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let owner = abi::arg64(c, 1);
-    let count = abi::arg(c, 2) as i8;
-    let ra = c.g[RA][0];
-    if let Ok(result) = fe_state_char_select_ctor(c, this, owner, count) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, fe_state_char_select_ctor_a_entry)
+}
+
+fn fe_state_char_select_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let owner = a.d(1);
+    let count = a.w(2) as i8;
+    Ok(Out::raw(fe_state_char_select_ctor(c, this, owner, count)?))
 }
 
 fn keyboard_screen_init_keys_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let screen = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if keyboard_screen_init_keys(c, this, screen).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, keyboard_screen_init_keys_a_entry)
+}
+
+fn keyboard_screen_init_keys_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let screen = a.d(1);
+    keyboard_screen_init_keys(c, this, screen)?;
+    Ok(Out::VOID)
 }
 
 fn keyboard_screen_handle_input_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let input = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if let Ok(result) = keyboard_screen_handle_input(c, this, input) {
-        abi::set_ret(c, result);
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, keyboard_screen_handle_input_a_entry)
+}
+
+fn keyboard_screen_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    Ok(Out::word(keyboard_screen_handle_input(c, this, input)?))
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

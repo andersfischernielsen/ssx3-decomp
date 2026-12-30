@@ -18,6 +18,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -406,10 +407,12 @@ pub fn async_file_from_handle(c: &mut Cpu, handle: u64) -> u32 {
 }
 
 fn a_from_handle(c: &mut Cpu) {
-    let handle = arg64(c, 0);
-    let slot = async_file_from_handle(c, handle);
-    set_ret(c, slot);
-    ret(c);
+    adapt(c, e_from_handle)
+}
+
+fn e_from_handle(c: &mut Cpu, a: &Args) -> Done {
+    let handle = a.d(0);
+    Ok(Out::word(async_file_from_handle(c, handle)))
 }
 
 /// `int AsyncFile_IsDone(int handle)` (0x3df980): 1 when the request has finished, 0 while an
@@ -615,9 +618,13 @@ pub fn stream_file_ring_in_range(start: u64, end: u64, pos: u64) -> bool {
 }
 
 fn a_ring_in_range(c: &mut Cpu) {
-    let inside = stream_file_ring_in_range(arg64(c, 0), arg64(c, 1), arg64(c, 2));
+    adapt(c, e_ring_in_range)
+}
+
+fn e_ring_in_range(c: &mut Cpu, a: &Args) -> Done {
+    let inside = stream_file_ring_in_range(a.d(0), a.d(1), a.d(2));
     set_ret(c, inside as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// `void StreamFile_OnOpen(int, int, StreamFile* stream)` (0x3e00d8): the callback of a stream's
@@ -675,10 +682,12 @@ pub fn big_file_get_type(c: &mut Cpu, header: u32) -> BigFileType {
 }
 
 fn a_get_type(c: &mut Cpu) {
-    let header = arg(c, 0);
-    let kind = big_file_get_type(c, header);
-    set_ret(c, kind as u32);
-    ret(c);
+    adapt(c, e_get_type)
+}
+
+fn e_get_type(c: &mut Cpu, a: &Args) -> Done {
+    let header = a.w(0);
+    Ok(Out::word(big_file_get_type(c, header) as u32))
 }
 
 // --- Platform read and time. -------------------------------------------------------------------
@@ -723,9 +732,11 @@ pub fn ea_timer_get_ticks(c: &mut Cpu) -> u32 {
 }
 
 fn a_get_ticks(c: &mut Cpu) {
-    let ticks = ea_timer_get_ticks(c);
-    set_ret(c, ticks);
-    ret(c);
+    adapt(c, e_get_ticks)
+}
+
+fn e_get_ticks(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ea_timer_get_ticks(c)))
 }
 
 #[cfg(test)]

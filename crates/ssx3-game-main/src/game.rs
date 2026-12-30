@@ -28,7 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::fog::read_fog_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lens::with_lens_views;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
@@ -730,36 +730,38 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_game_module_draw_bezier_patch(c: &mut Cpu) {
+    adapt(c, e_game_module_draw_bezier_patch)
 }
 
-fn a_game_module_draw_bezier_patch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_draw_bezier_patch(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+fn e_game_module_draw_bezier_patch(c: &mut Cpu, a: &Args) -> Done {
+    game_module_draw_bezier_patch(c, a.w(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_section_man_ctor)
+}
+
+fn e_section_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(section_man_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_section_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_section_man_dtor)
+}
+
+fn e_section_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    section_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_is_event_ready(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_is_event_ready(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_section_man_is_event_ready)
+}
+
+fn e_section_man_is_event_ready(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_man_is_event_ready(c, a.d(0), a.d(1))?))
 }
 
 fn a_section_man_start_event_switch(c: &mut Cpu) {
@@ -771,63 +773,96 @@ fn a_section_man_start_event_switch(c: &mut Cpu) {
 }
 
 fn a_section_man_request_sky(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_request_sky(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_section_man_request_sky)
+}
+
+fn e_section_man_request_sky(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(section_man_request_sky(c, a.d(0), a.d(1))?))
 }
 
 fn a_section_man_begin_event_switch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_begin_event_switch(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_section_man_begin_event_switch)
+}
+
+fn e_section_man_begin_event_switch(c: &mut Cpu, a: &Args) -> Done {
+    section_man_begin_event_switch(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_finish_event_switch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_finish_event_switch(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_section_man_finish_event_switch)
+}
+
+fn e_section_man_finish_event_switch(c: &mut Cpu, a: &Args) -> Done {
+    section_man_finish_event_switch(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_section_man_is_section_loaded(c: &mut Cpu) {
-    let v = section_man_is_section_loaded(c, arg(c, 1));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_section_man_is_section_loaded)
+}
+
+fn e_section_man_is_section_loaded(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_man_is_section_loaded(c, a.w(1))))
 }
 
 fn a_section_man_get_event_world_section(c: &mut Cpu) {
-    let v = section_man_get_event_world_section(c, arg(c, 1));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_section_man_get_event_world_section)
+}
+
+fn e_section_man_get_event_world_section(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_man_get_event_world_section(c, a.w(1))))
 }
 
 fn a_section_man_get_world_section_index(c: &mut Cpu) {
-    let v = section_man_get_world_section_index(c, arg(c, 1));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_section_man_get_world_section_index)
+}
+
+fn e_section_man_get_world_section_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_man_get_world_section_index(c, a.w(1))))
 }
 
 fn a_section_man_dequeue_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_dequeue_section(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_section_man_dequeue_section)
+}
+
+fn e_section_man_dequeue_section(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(section_man_dequeue_section(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_game_module_begin_bezier_pass(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_begin_bezier_pass(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_begin_bezier_pass)
+}
+
+fn e_game_module_begin_bezier_pass(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_begin_bezier_pass(c, a.d(0))?))
 }
 
 fn a_game_module_render_fog_particles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_render_fog_particles(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_module_render_fog_particles)
+}
+
+fn e_game_module_render_fog_particles(c: &mut Cpu, a: &Args) -> Done {
+    game_module_render_fog_particles(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_module_render_lens_flares(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_render_lens_flares(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_game_module_render_lens_flares)
+}
+
+fn e_game_module_render_lens_flares(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_module_render_lens_flares(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

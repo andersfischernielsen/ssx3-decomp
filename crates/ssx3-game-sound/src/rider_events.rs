@@ -18,7 +18,6 @@
 //! unaligned 8-byte copies of the manager's template (six word copies), and the loops' `wc == 0`
 //! case (the old body checked the pointer after it had already read through it: unreachable).
 
-use crate::abi::{arg, arg64};
 use crate::bank_lookup::bank_monitor_stop_handle;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
@@ -172,6 +171,7 @@ mod guest_offsets {
 }
 #[cfg(test)]
 use guest_offsets::*;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 const SIGNED_MINUS_ONE: u32 = 0xffff_ffff;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -682,45 +682,66 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_ssx_audio_system_rider_release(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_rider_release(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_ssx_audio_system_rider_release)
+}
+
+fn e_ssx_audio_system_rider_release(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_rider_release(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_stop_trick_meter_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stop_trick_meter_sound(c, arg(c, 0), arg64(c, 1));
-    done(c, ra, r);
+    adapt(c, e_stop_trick_meter_sound)
+}
+
+fn e_stop_trick_meter_sound(c: &mut Cpu, a: &Args) -> Done {
+    stop_trick_meter_sound(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_update_rider_world_paint(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = update_rider_world_paint(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_update_rider_world_paint)
+}
+
+fn e_update_rider_world_paint(c: &mut Cpu, a: &Args) -> Done {
+    update_rider_world_paint(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_play_wipeout_impact(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = play_wipeout_impact(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_play_wipeout_impact)
+}
+
+fn e_play_wipeout_impact(c: &mut Cpu, a: &Args) -> Done {
+    play_wipeout_impact(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_start_wipeout_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = start_wipeout_loop(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_start_wipeout_loop)
+}
+
+fn e_start_wipeout_loop(c: &mut Cpu, a: &Args) -> Done {
+    start_wipeout_loop(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_start_wipeout_loop2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = start_wipeout_loop2(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_start_wipeout_loop2)
+}
+
+fn e_start_wipeout_loop2(c: &mut Cpu, a: &Args) -> Done {
+    start_wipeout_loop2(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_play_rider_collision_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = play_rider_collision_sound(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_play_rider_collision_sound)
+}
+
+fn e_play_rider_collision_sound(c: &mut Cpu, a: &Args) -> Done {
+    play_rider_collision_sound(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

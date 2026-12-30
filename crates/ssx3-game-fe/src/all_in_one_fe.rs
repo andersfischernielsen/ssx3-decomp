@@ -9,7 +9,7 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 const UI_STATE_CTOR: u32 = 0x0039_e2a0;
 const UI_STATE_DTOR: u32 = 0x0039_e390;
@@ -91,16 +91,22 @@ fn pause_ctor(
 }
 
 fn ui_icon_flags_ctor_a(c: &mut Cpu) {
-    let flags = abi::arg64(c, 0);
-    let result = ui_icon_flags_ctor(c, flags);
-    c.g[V0][0] = result;
-    abi::ret(c);
+    adapt(c, ui_icon_flags_ctor_a_entry)
+}
+
+fn ui_icon_flags_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let flags = a.d(0);
+    Ok(Out::raw(ui_icon_flags_ctor(c, flags)))
 }
 
 fn ov_state_static_init_record_a(c: &mut Cpu) {
-    let record = abi::arg(c, 0);
+    adapt(c, ov_state_static_init_record_a_entry)
+}
+
+fn ov_state_static_init_record_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let record = a.w(0);
     ov_state_static_init_record(c, record);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 macro_rules! overlay_destructors {

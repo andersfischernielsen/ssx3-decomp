@@ -27,7 +27,6 @@
 //! passed its two arguments), and event back-edge timing (native code charges no cycles; the
 //! 60 Hz boundary fixture never makes an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::graphicsman_3::ps2_graphics_man_reset_bloom_params;
@@ -35,7 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -366,13 +365,17 @@ pub fn ps2gfx_render_bloom(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_ps2gfx_render_bloom(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2gfx_render_bloom(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_ps2gfx_render_bloom)
+}
+
+fn e_ps2gfx_render_bloom(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2gfx_render_bloom(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

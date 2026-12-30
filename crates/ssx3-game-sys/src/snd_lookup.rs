@@ -15,6 +15,7 @@ use crate::snd_state::{max_banks, max_streams};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -165,24 +166,30 @@ pub fn make_id(a: u32, b: u32, c: u32) -> u32 {
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_bank_validate(c: &mut Cpu) {
-    let id = arg64(c, 0);
-    let v = bank_validate(c, id);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_bank_validate)
+}
+
+fn e_bank_validate(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(0);
+    Ok(Out::word(bank_validate(c, id)))
 }
 
 fn a_bank_get_size(c: &mut Cpu) {
-    let id = arg(c, 0);
-    let v = bank_get_size(c, id);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_bank_get_size)
+}
+
+fn e_bank_get_size(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.w(0);
+    Ok(Out::word(bank_get_size(c, id)))
 }
 
 fn a_get_stream(c: &mut Cpu) {
-    let id = arg64(c, 0);
-    let v = get_stream(c, id);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_get_stream)
+}
+
+fn e_get_stream(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(0);
+    Ok(Out::word(get_stream(c, id)))
 }
 
 fn a_queue(c: &mut Cpu) {
@@ -196,10 +203,12 @@ fn a_queue(c: &mut Cpu) {
 }
 
 fn a_midi_get_slot(c: &mut Cpu) {
-    let handle = arg64(c, 0);
-    let v = midi_get_slot(c, handle);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_midi_get_slot)
+}
+
+fn e_midi_get_slot(c: &mut Cpu, a: &Args) -> Done {
+    let handle = a.d(0);
+    Ok(Out::word(midi_get_slot(c, handle)))
 }
 
 fn a_bank_get_patch(c: &mut Cpu) {
@@ -210,9 +219,13 @@ fn a_bank_get_patch(c: &mut Cpu) {
 }
 
 fn a_make_id(c: &mut Cpu) {
-    let v = make_id(arg(c, 0), arg(c, 1), arg(c, 2));
+    adapt(c, e_make_id)
+}
+
+fn e_make_id(c: &mut Cpu, a: &Args) -> Done {
+    let v = make_id(a.w(0), a.w(1), a.w(2));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// Every replacement of this unit: (address, function, name).

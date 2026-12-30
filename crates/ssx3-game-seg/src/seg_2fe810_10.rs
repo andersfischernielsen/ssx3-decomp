@@ -25,7 +25,6 @@
 //! `EnableDmac`/`DisableDmac` wrappers stay guest calls. The chunk wait lets time pass to the
 //! next event (`waits::wait_round`) and halts after about a second of scanlines.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::seg_2fe810_5::{read_words, write_words};
@@ -34,7 +33,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -739,45 +738,30 @@ pub fn libmpeg_flush_bits(c: &mut Cpu, dec_full: u64, n_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_libmpeg_ipu_csc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_ipu_csc(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_ipu_csc)
+}
+
+fn e_libmpeg_ipu_csc(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_ipu_csc(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_ipu_csc_dma(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_ipu_csc_dma(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_ipu_csc_dma)
+}
+
+fn e_libmpeg_ipu_csc_dma(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_ipu_csc_dma(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_clear_frame_flags(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_clear_frame_flags(c, arg(c, 0));
-    done_u32(c, ra, Ok(r));
+    adapt(c, e_libmpeg_clear_frame_flags)
+}
+
+fn e_libmpeg_clear_frame_flags(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_clear_frame_flags(c, a.w(0))))
 }
 
 fn a_leaf_003fd908(c: &mut Cpu) {
@@ -788,92 +772,133 @@ fn a_leaf_003fd908(c: &mut Cpu) {
 }
 
 fn a_libmpeg_setup_frame_buffers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_libmpeg_setup_frame_buffers)
+}
+
+fn e_libmpeg_setup_frame_buffers(c: &mut Cpu, a: &Args) -> Done {
     libmpeg_setup_frame_buffers(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-        arg(c, 7),
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+        a.w(7),
     );
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_load_iq_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_load_iq_matrix(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_load_iq_matrix)
 }
 
-macro_rules! stub_adapter {
-    ($name:ident, $core:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $core(c, arg64(c, 0));
-            done_u64(c, ra, r);
-        }
-    };
+fn e_libmpeg_load_iq_matrix(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_load_iq_matrix(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
-stub_adapter!(
-    a_libmpeg_sequence_scalable_extension,
-    libmpeg_sequence_scalable_extension
-);
-stub_adapter!(a_libmpeg_unknown_extension, libmpeg_unknown_extension);
-stub_adapter!(
-    a_libmpeg_picture_spatial_scalable_extension,
-    libmpeg_picture_spatial_scalable_extension
-);
-stub_adapter!(
-    a_libmpeg_picture_temporal_scalable_extension,
-    libmpeg_picture_temporal_scalable_extension
-);
+fn a_libmpeg_sequence_scalable_extension(c: &mut Cpu) {
+    adapt(c, e_libmpeg_sequence_scalable_extension)
+}
+
+fn e_libmpeg_sequence_scalable_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_sequence_scalable_extension(c, a.d(0))?))
+}
+
+fn a_libmpeg_unknown_extension(c: &mut Cpu) {
+    adapt(c, e_libmpeg_unknown_extension)
+}
+
+fn e_libmpeg_unknown_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_unknown_extension(c, a.d(0))?))
+}
+
+fn a_libmpeg_picture_spatial_scalable_extension(c: &mut Cpu) {
+    adapt(c, e_libmpeg_picture_spatial_scalable_extension)
+}
+
+fn e_libmpeg_picture_spatial_scalable_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_picture_spatial_scalable_extension(
+        c,
+        a.d(0),
+    )?))
+}
+
+fn a_libmpeg_picture_temporal_scalable_extension(c: &mut Cpu) {
+    adapt(c, e_libmpeg_picture_temporal_scalable_extension)
+}
+
+fn e_libmpeg_picture_temporal_scalable_extension(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_picture_temporal_scalable_extension(
+        c,
+        a.d(0),
+    )?))
+}
 
 fn a_libmpeg_stop_dma_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_stop_dma_callback(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_libmpeg_stop_dma_callback)
+}
+
+fn e_libmpeg_stop_dma_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_stop_dma_callback(c, a.w(0))?))
 }
 
 fn a_libmpeg_slice_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_slice_header(c, arg64(c, 0), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_u32(c, ra, r);
+    adapt(c, e_libmpeg_slice_header)
+}
+
+fn e_libmpeg_slice_header(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_slice_header(
+        c,
+        a.d(0),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_libmpeg_ipu_command(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = libmpeg_ipu_command(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_libmpeg_ipu_command)
+}
+
+fn e_libmpeg_ipu_command(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_ipu_command(c, a.w(0), a.w(1))))
 }
 
 fn a_libmpeg_ipu_wait_busy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_ipu_wait_busy(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_ipu_wait_busy)
+}
+
+fn e_libmpeg_ipu_wait_busy(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_ipu_wait_busy(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_libmpeg_ipu_vdec(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_ipu_vdec(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_libmpeg_ipu_vdec)
+}
+
+fn e_libmpeg_ipu_vdec(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_ipu_vdec(c, a.w(0), a.w(1))?))
 }
 
 fn a_libmpeg_show_bits(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_show_bits(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_libmpeg_show_bits)
+}
+
+fn e_libmpeg_show_bits(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_show_bits(c, a.d(0), a.d(1))?))
 }
 
 fn a_libmpeg_flush_bits(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_flush_bits(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_libmpeg_flush_bits)
+}
+
+fn e_libmpeg_flush_bits(c: &mut Cpu, a: &Args) -> Done {
+    libmpeg_flush_bits(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

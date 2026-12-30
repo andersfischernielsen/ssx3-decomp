@@ -38,11 +38,12 @@ const PLAYER_OPEN: u32 = 0x0025_34a8;
 /// `VidEnginePlayer_dtor(player, 3)`.
 #[cfg(test)]
 const PLAYER_DTOR: u32 = 0x0025_3418;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{read_vid_engine, with_vid_engine};
@@ -447,97 +448,139 @@ pub fn script_cmd_queue_push(c: &mut Cpu, this: u32, cmd: u32) -> R<u32> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_open(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_movie_open(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_open)
+}
+
+fn e_open(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_movie_open(c, a.w(0), a.w(1))?))
 }
 
 fn a_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_movie_start(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_start)
+}
+
+fn e_start(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_movie_start(c, a.w(0))?))
 }
 
 fn a_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_movie_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_update)
+}
+
+fn e_update(c: &mut Cpu, a: &Args) -> Done {
+    script_movie_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_toggle_pause(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_movie_toggle_pause(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_toggle_pause)
+}
+
+fn e_toggle_pause(c: &mut Cpu, a: &Args) -> Done {
+    script_movie_toggle_pause(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_set_paused(c: &mut Cpu) {
-    script_movie_set_paused(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_set_paused)
+}
+
+fn e_set_paused(c: &mut Cpu, a: &Args) -> Done {
+    script_movie_set_paused(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_get_id(c: &mut Cpu) {
-    let v = script_movie_get_id(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_get_id)
+}
+
+fn e_get_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_movie_get_id(c, a.w(0))))
 }
 
 fn a_debug_printf(c: &mut Cpu) {
-    let v = script_movie_debug_printf(arg(c, 0));
+    adapt(c, e_debug_printf)
+}
+
+fn e_debug_printf(c: &mut Cpu, a: &Args) -> Done {
+    let v = script_movie_debug_printf(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_queue_clear(c: &mut Cpu) {
-    script_cmd_queue_clear(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_queue_clear)
+}
+
+fn e_queue_clear(c: &mut Cpu, a: &Args) -> Done {
+    script_cmd_queue_clear(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_queue_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cmd_queue_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_queue_ctor)
+}
+
+fn e_queue_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cmd_queue_ctor(c, a.w(0))?))
 }
 
 fn a_queue_next_index(c: &mut Cpu) {
-    let v = script_cmd_queue_next_index(arg(c, 0), arg(c, 1));
+    adapt(c, e_queue_next_index)
+}
+
+fn e_queue_next_index(c: &mut Cpu, a: &Args) -> Done {
+    let v = script_cmd_queue_next_index(a.w(0), a.w(1));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_queue_is_full(c: &mut Cpu) {
-    let v = script_cmd_queue_is_full(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_queue_is_full)
+}
+
+fn e_queue_is_full(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cmd_queue_is_full(c, a.w(0))))
 }
 
 fn a_queue_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cmd_queue_count(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_queue_count)
+}
+
+fn e_queue_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cmd_queue_count(c, a.w(0))?))
 }
 
 fn a_queue_at(c: &mut Cpu) {
-    let v = script_cmd_queue_at(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_queue_at)
+}
+
+fn e_queue_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cmd_queue_at(c, a.w(0), a.w(1))))
 }
 
 fn a_queue_is_empty(c: &mut Cpu) {
-    let v = script_cmd_queue_is_empty(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_queue_is_empty)
+}
+
+fn e_queue_is_empty(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cmd_queue_is_empty(c, a.w(0))))
 }
 
 fn a_queue_pop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cmd_queue_pop(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_queue_pop)
+}
+
+fn e_queue_pop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cmd_queue_pop(c, a.w(0), a.w(1))?))
 }
 
 fn a_queue_push(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cmd_queue_push(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_queue_push)
+}
+
+fn e_queue_push(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cmd_queue_push(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -1206,9 +1206,13 @@ pub fn delay_thread(c: &mut Cpu, ticks: u32) {
 
 /// Void: `v0` (the old body's `DeleteSema` answer) is not written.
 fn a_delay_thread(c: &mut Cpu) {
-    let ticks = abi::arg(c, 0);
+    adapt(c, e_delay_thread)
+}
+
+fn e_delay_thread(c: &mut Cpu, a: &Args) -> Done {
+    let ticks = a.w(0);
     delay_thread(c, ticks);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// `libcdvd_AlarmHandler` (0x400810, `libcdvd_onDelayAlarm`): the handler of the alarm the old

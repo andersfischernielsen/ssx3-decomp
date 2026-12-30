@@ -41,14 +41,14 @@
 //! `Q`, the FPU leftovers and condition bit, the `v0` of the void functions, and the stale
 //! `t2`/`t3` the old bodies leave for the callees that do not read them.
 
-use crate::abi::{arg, arg64, farg, ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -496,84 +496,87 @@ pub fn sphere_tree_point_in_triangle(c: &mut Cpu, a: u64, b: u64, tc: u64, p: u6
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_sphere_tree_set_transform(c: &mut Cpu) {
-    sphere_tree_set_transform(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    ret(c);
+    adapt(c, e_sphere_tree_set_transform)
+}
+
+fn e_sphere_tree_set_transform(c: &mut Cpu, a: &Args) -> Done {
+    sphere_tree_set_transform(c, a.w(0), a.w(1), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_sphere_tree_apply_transform(c: &mut Cpu) {
-    sphere_tree_apply_transform(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    ret(c);
+    adapt(c, e_sphere_tree_apply_transform)
+}
+
+fn e_sphere_tree_apply_transform(c: &mut Cpu, a: &Args) -> Done {
+    sphere_tree_apply_transform(c, a.w(0), a.w(1), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_sphere_tree_collide_sphere_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_collide_sphere_node(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        farg(c, 0),
-    );
-    done(c, ra, r.map(u64::from));
+    adapt(c, e_sphere_tree_collide_sphere_node)
+}
+
+fn e_sphere_tree_collide_sphere_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        sphere_tree_collide_sphere_node(
+            c,
+            a.d(0),
+            a.d(1),
+            a.w(2),
+            a.d(3),
+            a.w(4),
+            a.d(5),
+            a.d(6),
+            a.f(0),
+        )
+        .map(u64::from)?,
+    ))
 }
 
 fn a_sphere_tree_collide_aabb_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_collide_aabb_node(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-        arg64(c, 7),
-    );
-    done(c, ra, r.map(u64::from));
+    adapt(c, e_sphere_tree_collide_aabb_node)
+}
+
+fn e_sphere_tree_collide_aabb_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        sphere_tree_collide_aabb_node(
+            c,
+            a.d(0),
+            a.d(1),
+            a.d(2),
+            a.d(3),
+            a.d(4),
+            a.w(5),
+            a.w(6),
+            a.d(7),
+        )
+        .map(u64::from)?,
+    ))
 }
 
 fn a_sphere_tree_collide_plane_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_collide_plane_node(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg(c, 2),
-        arg64(c, 3),
-        arg(c, 4),
-        arg64(c, 5),
-        arg(c, 6),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_sphere_tree_collide_plane_node)
+}
+
+fn e_sphere_tree_collide_plane_node(c: &mut Cpu, a: &Args) -> Done {
+    sphere_tree_collide_plane_node(c, a.d(0), a.d(1), a.w(2), a.d(3), a.w(4), a.d(5), a.w(6))?;
+    Ok(Out::VOID)
 }
 
 fn a_sphere_tree_point_in_triangle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sphere_tree_point_in_triangle(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
-    done(c, ra, r);
+    adapt(c, e_sphere_tree_point_in_triangle)
+}
+
+fn e_sphere_tree_point_in_triangle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sphere_tree_point_in_triangle(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

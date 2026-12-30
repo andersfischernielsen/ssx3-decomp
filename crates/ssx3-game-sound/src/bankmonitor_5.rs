@@ -19,7 +19,7 @@
 //! delivery timing aside from the same loop-head checks, scratch registers the old bodies leave
 //! behind, and stale argument registers a callee ignores. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -28,7 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::vbase::vbase;
 
@@ -631,83 +631,128 @@ pub fn speech_system_stream_start_callback(c: &mut Cpu, self_: u32, msg: u32) ->
 // --- Adapters. -------------------------------------------------------------------------------
 
 fn a_path_set_volume_percent(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_set_volume_percent(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_path_set_volume_percent)
+}
+
+fn e_path_set_volume_percent(c: &mut Cpu, a: &Args) -> Done {
+    path_set_volume_percent(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_bankmonitor_timer_set(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let timer = arg(c, 0);
-    let period = arg(c, 1);
-    let key = arg64(c, 2);
-    let b = arg(c, 3);
-    let cc = arg(c, 4);
-    let d = arg(c, 5);
-    let e = arg(c, 6);
-    let f = arg(c, 7);
-    let r = bankmonitor_timer_set(c, timer, period, key, b, cc, d, e, f);
-    done_void(c, ra, r);
+    adapt(c, e_bankmonitor_timer_set)
+}
+
+fn e_bankmonitor_timer_set(c: &mut Cpu, a: &Args) -> Done {
+    let timer = a.w(0);
+    let period = a.w(1);
+    let key = a.d(2);
+    let b = a.w(3);
+    let cc = a.w(4);
+    let d = a.w(5);
+    let e = a.w(6);
+    let f = a.w(7);
+    bankmonitor_timer_set(c, timer, period, key, b, cc, d, e, f)?;
+    Ok(Out::VOID)
 }
 
 fn a_bank_monitor_find_free_timer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_find_free_timer(c, arg(c, 0), arg(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_bank_monitor_find_free_timer)
+}
+
+fn e_bank_monitor_find_free_timer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_monitor_find_free_timer(c, a.w(0), a.w(1))?))
 }
 
 fn a_speech_get_language_from_suffix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_get_language_from_suffix(c, arg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_speech_get_language_from_suffix)
+}
+
+fn e_speech_get_language_from_suffix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_get_language_from_suffix(c, a.w(0))?))
 }
 
 fn a_speech_system_stream_wait_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_stream_wait_callback(c, arg(c, 0), arg(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_speech_system_stream_wait_callback)
+}
+
+fn e_speech_system_stream_wait_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_stream_wait_callback(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_speech_system_apply_event_context(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_apply_event_context(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_ret(c, ra, r);
+    adapt(c, e_speech_system_apply_event_context)
+}
+
+fn e_speech_system_apply_event_context(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_apply_event_context(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_bank_monitor_timer_kill(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_timer_kill(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_bank_monitor_timer_kill)
+}
+
+fn e_bank_monitor_timer_kill(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_timer_kill(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_system_is_instance_ready(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_is_instance_ready(c, arg(c, 0), arg(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_speech_system_is_instance_ready)
+}
+
+fn e_speech_system_is_instance_ready(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_is_instance_ready(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_speech_system_on_spch_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_on_spch_event(c, arg(c, 0), arg(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_speech_system_on_spch_event)
+}
+
+fn e_speech_system_on_spch_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_on_spch_event(c, a.w(0), a.w(1))?))
 }
 
 fn a_speech_system_spch_event_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_spch_event_callback(c, arg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_speech_system_spch_event_callback)
+}
+
+fn e_speech_system_spch_event_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_spch_event_callback(c, a.w(0))?))
 }
 
 fn a_speech_system_clear_prebuffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_clear_prebuffer(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_speech_system_clear_prebuffer)
+}
+
+fn e_speech_system_clear_prebuffer(c: &mut Cpu, a: &Args) -> Done {
+    speech_system_clear_prebuffer(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_system_stream_start_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = speech_system_stream_start_callback(c, arg(c, 0), arg(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_speech_system_stream_start_callback)
+}
+
+fn e_speech_system_stream_start_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(speech_system_stream_start_callback(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

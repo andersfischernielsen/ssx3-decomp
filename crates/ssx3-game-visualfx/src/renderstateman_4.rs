@@ -25,14 +25,13 @@
 //! only installed caller, `cWorldPainterMan_DebugDrawCurrent`, reads no VU0 state after it
 //! returns). Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::{Unwound, VSlot};
 use crate::ps2f::{Vec4, VuF32};
 use crate::vfx_state::{read_vfx_man, with_vfx_man};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
 
@@ -417,46 +416,44 @@ pub fn world_painter_debug_draw_node(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_visual_effects_man_dtor(c: &mut Cpu) {
+    adapt(c, e_ps2_visual_effects_man_dtor)
 }
 
-fn a_ps2_visual_effects_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_visual_effects_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+fn e_ps2_visual_effects_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_visual_effects_man_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_world_painter_static_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = world_painter_static_init(c, arg64(c, 0), arg64(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_world_painter_static_init)
+}
+
+fn e_world_painter_static_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_static_init(c, a.d(0), a.d(1))))
 }
 
 fn a_world_painter_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_global_ctors(c);
-    done_u64(c, ra, r);
+    adapt(c, e_world_painter_global_ctors)
+}
+
+fn e_world_painter_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(world_painter_global_ctors(c)?))
 }
 
 fn a_world_painter_debug_draw_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_debug_draw_node(
+    adapt(c, e_world_painter_debug_draw_node)
+}
+
+fn e_world_painter_debug_draw_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_debug_draw_node(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

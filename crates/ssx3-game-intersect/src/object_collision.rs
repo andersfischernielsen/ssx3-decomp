@@ -59,15 +59,16 @@
 //! word is zero or beyond the 16-bit triangle count of a mesh (the old loop counts a 32-bit
 //! register down from there and runs away over RAM): the machine stops with a message.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, VSlot};
 use crate::mod_state::{block_of, transform_of};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::scratch::lend;
 
@@ -477,50 +478,52 @@ fn hit_to_node_space(c: &mut Cpu, node: u32, matrix_at: u32, hit: u32) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the whole 64-bit result and the caller's return address
-/// back (nothing if a callee unwound).
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_floating_has_anim_mats(c: &mut Cpu) {
+    adapt(c, e_floating_has_anim_mats)
 }
 
-fn a_floating_has_anim_mats(c: &mut Cpu) {
+fn e_floating_has_anim_mats(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, floating_has_anim_mats() as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_mod_obj_has_intersect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_has_intersect(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_mod_obj_has_intersect)
+}
+
+fn e_mod_obj_has_intersect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_has_intersect(c, a.d(0))?))
 }
 
 fn a_mod_obj_get_root_transform1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_get_root_transform1(c, arg64(c, 0), arg64(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_mod_obj_get_root_transform1)
+}
+
+fn e_mod_obj_get_root_transform1(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_get_root_transform1(c, a.d(0), a.d(1))?))
 }
 
 fn a_mod_obj_get_inst_anim_mats(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_get_inst_anim_mats(c, arg64(c, 0), arg64(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_mod_obj_get_inst_anim_mats)
+}
+
+fn e_mod_obj_get_inst_anim_mats(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_get_inst_anim_mats(c, a.d(0), a.d(1))?))
 }
 
 fn a_flex_bridge_intersect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = flex_bridge_intersect(
+    adapt(c, e_flex_bridge_intersect)
+}
+
+fn e_flex_bridge_intersect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(flex_bridge_intersect(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

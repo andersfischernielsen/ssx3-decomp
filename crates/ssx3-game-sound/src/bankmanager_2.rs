@@ -13,13 +13,14 @@
 //! argument registers the old bodies leave behind for callees that do not read them, and the
 //! leftover values the old bodies leave in `v0`/`v1` and `s0`..`s5`.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio, read_volume_at, with_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -547,100 +548,115 @@ fn done_value(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ssx_audio_system_play_char_select_music(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_play_char_select_music)
 }
 
-macro_rules! value_adapter {
-    ($name:ident, $f:ident $(, $i:expr)* $(,)?) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c $(, arg(c, $i))*);
-            done_value(c, ra, r);
-        }
-    };
+fn e_ssx_audio_system_play_char_select_music(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_char_select_music(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $f:ident $(, $i:expr)* $(,)?) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c $(, arg(c, $i))*);
-            done_void(c, ra, r);
-        }
-    };
+fn a_ssx_audio_system_is_track_group5(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_is_track_group5)
 }
 
-void_adapter!(
-    a_ssx_audio_system_play_char_select_music,
-    ssx_audio_system_play_char_select_music,
-    0
-);
-value_adapter!(
-    a_ssx_audio_system_is_track_group5,
-    ssx_audio_system_is_track_group5,
-    0
-);
-value_adapter!(
-    a_ssx_audio_system_is_track_group4,
-    ssx_audio_system_is_track_group4,
-    0
-);
-value_adapter!(
-    a_ssx_audio_system_is_race_type6_to11,
-    ssx_audio_system_is_race_type6_to11
-);
-void_adapter!(
-    a_ssx_audio_system_update_music_intensity,
-    ssx_audio_system_update_music_intensity,
-    0
-);
-void_adapter!(
-    a_ssx_audio_system_update_peak_music,
-    ssx_audio_system_update_peak_music,
-    0
-);
+fn e_ssx_audio_system_is_track_group5(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_track_group5(c, a.w(0))?))
+}
+
+fn a_ssx_audio_system_is_track_group4(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_is_track_group4)
+}
+
+fn e_ssx_audio_system_is_track_group4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_track_group4(c, a.w(0))?))
+}
+
+fn a_ssx_audio_system_is_race_type6_to11(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_is_race_type6_to11)
+}
+
+fn e_ssx_audio_system_is_race_type6_to11(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_race_type6_to11(c)?))
+}
+
+fn a_ssx_audio_system_update_music_intensity(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_update_music_intensity)
+}
+
+fn e_ssx_audio_system_update_music_intensity(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_update_music_intensity(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_update_peak_music(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_update_peak_music)
+}
+
+fn e_ssx_audio_system_update_peak_music(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_update_peak_music(c, a.w(0))?;
+    Ok(Out::VOID)
+}
 
 fn a_music_player_clear_loops_active(c: &mut Cpu) {
-    music_player_clear_loops_active(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_music_player_clear_loops_active)
+}
+
+fn e_music_player_clear_loops_active(c: &mut Cpu, a: &Args) -> Done {
+    music_player_clear_loops_active(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_is_track_id_group0(c: &mut Cpu) {
-    let v = ssx_audio_system_is_track_id_group0(arg64(c, 1));
+    adapt(c, e_ssx_audio_system_is_track_id_group0)
+}
+
+fn e_ssx_audio_system_is_track_id_group0(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_is_track_id_group0(a.d(1));
     set_ret(c, v as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
-macro_rules! track_id_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let v = $f(arg(c, 1));
-            set_ret(c, v as u32);
-            ret(c);
-        }
-    };
+fn a_ssx_audio_system_is_track_id_group4(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_is_track_id_group4)
 }
 
-track_id_adapter!(
-    a_ssx_audio_system_is_track_id_group4,
-    ssx_audio_system_is_track_id_group4
-);
-track_id_adapter!(
-    a_ssx_audio_system_is_track_id_group1,
-    ssx_audio_system_is_track_id_group1
-);
-track_id_adapter!(
-    a_ssx_audio_system_is_track_id_group2,
-    ssx_audio_system_is_track_id_group2
-);
-track_id_adapter!(
-    a_ssx_audio_system_is_track_id_group3,
-    ssx_audio_system_is_track_id_group3
-);
+fn e_ssx_audio_system_is_track_id_group4(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_is_track_id_group4(a.w(1));
+    set_ret(c, v as u32);
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_is_track_id_group1(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_is_track_id_group1)
+}
+
+fn e_ssx_audio_system_is_track_id_group1(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_is_track_id_group1(a.w(1));
+    set_ret(c, v as u32);
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_is_track_id_group2(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_is_track_id_group2)
+}
+
+fn e_ssx_audio_system_is_track_id_group2(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_is_track_id_group2(a.w(1));
+    set_ret(c, v as u32);
+    Ok(Out::VOID)
+}
+
+fn a_ssx_audio_system_is_track_id_group3(c: &mut Cpu) {
+    adapt(c, e_ssx_audio_system_is_track_id_group3)
+}
+
+fn e_ssx_audio_system_is_track_id_group3(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_is_track_id_group3(a.w(1));
+    set_ret(c, v as u32);
+    Ok(Out::VOID)
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// MusicPlayer_ClearLoopsActive called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

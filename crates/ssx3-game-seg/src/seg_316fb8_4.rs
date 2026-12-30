@@ -19,12 +19,13 @@
 //! cycles, so the boundary fixtures never make an event due). Kernel services: none. No function
 //! is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, ret, set_reg, set_ret};
+use crate::abi::{ret, set_reg, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -45,9 +46,11 @@ pub fn tolower(c: &mut Cpu, ch: u64) -> u64 {
 }
 
 fn a_tolower(c: &mut Cpu) {
-    let r = tolower(c, arg64(c, 0));
-    set_reg(c, V0, r);
-    ret(c);
+    adapt(c, e_tolower)
+}
+
+fn e_tolower(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tolower(c, a.d(0))))
 }
 
 // --- strcasecmp (0x41aa88). --------------------------------------------------------------------
@@ -88,9 +91,11 @@ fn done_i32(c: &mut Cpu, ra: u64, r: R<i32>) {
 }
 
 fn a_strcasecmp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = strcasecmp(c, arg(c, 0), arg(c, 1));
-    done_i32(c, ra, r);
+    adapt(c, e_strcasecmp)
+}
+
+fn e_strcasecmp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strcasecmp(c, a.w(0), a.w(1))? as u32))
 }
 
 // --- strncasecmp (0x41ab78). -------------------------------------------------------------------
@@ -134,9 +139,11 @@ pub fn strncasecmp(c: &mut Cpu, a: u32, b: u32, n: u64) -> R<i32> {
 }
 
 fn a_strncasecmp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = strncasecmp(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    done_i32(c, ra, r);
+    adapt(c, e_strncasecmp)
+}
+
+fn e_strncasecmp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(strncasecmp(c, a.w(0), a.w(1), a.d(2))? as u32))
 }
 
 /// The replacements of this unit: (address, adapter, name).

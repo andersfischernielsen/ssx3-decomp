@@ -19,17 +19,19 @@
 //! charges, guest stack frames and saved registers (apart from the key cell above), the varargs
 //! save area of `cWorldSound_DebugPrintf`, and stale register leftovers. Kernel services: none.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::worldtriggermanager_6::region_bounds_value;
 use ssx3_ee_rt::Cpu;
-use ssx3_game_base::icall::{Args, icall};
 
 type Wtm = crate::sound_state::WorldTriggerManager;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
+use ssx3_game_base::abi::arg64;
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_intersect::nash::{self, List};
 
@@ -440,43 +442,39 @@ pub fn c_world_sound_debug_printf(_c: &mut Cpu) {}
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_c_world_sound_unlink_emitters(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_world_sound_unlink_emitters(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_c_world_sound_unlink_emitters)
+}
+
+fn e_c_world_sound_unlink_emitters(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_world_sound_unlink_emitters(c, a.d(0), a.d(1))?))
 }
 
 fn a_world_sound_unlink_emitter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_sound_unlink_emitter(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_world_sound_unlink_emitter)
+}
+
+fn e_world_sound_unlink_emitter(c: &mut Cpu, a: &Args) -> Done {
+    world_sound_unlink_emitter(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cworldsound_static_init(c: &mut Cpu) {
-    cworldsound_static_init(c, arg64(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_cworldsound_static_init)
+}
+
+fn e_cworldsound_static_init(c: &mut Cpu, a: &Args) -> Done {
+    cworldsound_static_init(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_world_trigger_manager_set_enabled(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        world_trigger_manager_set_enabled(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_world_trigger_manager_set_enabled)
+}
+
+fn e_world_trigger_manager_set_enabled(c: &mut Cpu, a: &Args) -> Done {
+    world_trigger_manager_set_enabled(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_world_sound_debug_printf(c: &mut Cpu) {

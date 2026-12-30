@@ -24,7 +24,6 @@
 //! call and stays there (the old body left it), so the `GetLayerAnimId` calls of the later
 //! channels see it. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
@@ -32,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::anim::with_sequence;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::with_rider;
 use ssx3_game_base::tick;
@@ -414,12 +414,12 @@ pub fn rider_update_speed_anims(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_update_speed_anims(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_speed_anims(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_update_speed_anims)
+}
+
+fn e_rider_update_speed_anims(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_speed_anims(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_UpdateLegIKBlend. -------------------------------------------------------------------
@@ -477,12 +477,12 @@ pub fn rider_update_leg_ik_blend(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_update_leg_ik_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_leg_ik_blend(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_update_leg_ik_blend)
+}
+
+fn e_rider_update_leg_ik_blend(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_leg_ik_blend(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_RefreshOverlaps. --------------------------------------------------------------------
@@ -499,12 +499,12 @@ pub fn rider_refresh_overlaps(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_refresh_overlaps(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_refresh_overlaps(c, arg(c, 0));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_refresh_overlaps)
+}
+
+fn e_rider_refresh_overlaps(c: &mut Cpu, a: &Args) -> Done {
+    rider_refresh_overlaps(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

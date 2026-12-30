@@ -13,12 +13,13 @@
 //! Not reproduced on purpose: cycle charges, the guest stack frame and callee-saved spills, and
 //! the stale `a1`/`a2` registers the old body left at the rider call. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
+#[cfg(test)]
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,19 +66,13 @@ fn bounded_camera_algorithm_reset(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Restore the caller's return address on success (a callee that unwound leaves its own
-/// `pc`/`ra` untouched); `v0` keeps the last callee's answer.
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_bounded_camera_algorithm_reset(c: &mut Cpu) {
+    adapt(c, e_bounded_camera_algorithm_reset)
 }
 
-fn a_bounded_camera_algorithm_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_reset(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_bounded_camera_algorithm_reset(c: &mut Cpu, a: &Args) -> Done {
+    bounded_camera_algorithm_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

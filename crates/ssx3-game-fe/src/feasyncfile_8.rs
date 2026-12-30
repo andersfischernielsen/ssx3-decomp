@@ -18,11 +18,13 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::RA;
+use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring::{
     bx_string_alloc_buffer_value, bx_string_append_cstr_value, bx_string_ctor_cstr_value,
@@ -3095,44 +3097,6 @@ pub fn lobby_man_get_error_string(
 
 // ---------------------------------------------------------------- register adapters
 
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $argument:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let return_address = c.g[RA][0];
-            $(let $argument = abi::arg64(c, $index);)*
-            if $native(c $(, $argument)*).is_ok() {
-                c.g[RA][0] = return_address;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $argument:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let return_address = c.g[RA][0];
-            $(let $argument = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $argument)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = return_address;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $argument:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $argument = abi::arg64(c, $index);)*
-            let value = $native(c $(, $argument)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
-
 macro_rules! pure_adapter {
     ($adapter:ident, $native:ident $(, $argument:ident = $index:literal)*) => {
         pub fn $adapter(c: &mut Cpu) {
@@ -3143,223 +3107,503 @@ macro_rules! pure_adapter {
     };
 }
 
-value_adapter!(
-    account_mem_ctor_a,
-    account_mem_ctor,
-    this = 0,
-    ui = 1,
-    owner = 2,
-    mode = 3,
-    name = 4,
-    password = 5
-);
-flow_adapter!(account_mem_dtor_a, account_mem_dtor, this = 0, flags = 1);
-value_adapter!(account_mem_init_a, account_mem_init, this = 0);
-value_adapter!(
-    account_mem_clear_account_strings_a,
-    account_mem_clear_account_strings,
-    this = 0
-);
-flow_adapter!(
-    account_mem_set_state_a,
-    account_mem_set_state,
-    this = 0,
-    state = 1
-);
-flow_adapter!(
-    account_mem_show_popup_a,
-    account_mem_show_popup,
-    this = 0,
-    id = 1,
-    a2 = 2,
-    first_text = 3,
-    second_text = 4,
-    a5 = 5,
-    a6 = 6
-);
-value_adapter!(
-    account_mem_store_account_strings_a,
-    account_mem_store_account_strings,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_01_a,
-    account_mem_update_state_01,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_02_a,
-    account_mem_update_state_02,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_06_a,
-    account_mem_update_state_06,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_08_a,
-    account_mem_update_state_08,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_0c_a,
-    account_mem_update_state_0c,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_0e_a,
-    account_mem_update_state_0e,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_10_a,
-    account_mem_update_state_10,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_14_a,
-    account_mem_update_state_14,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_16_a,
-    account_mem_update_state_16,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_1a_a,
-    account_mem_update_state_1a,
-    this = 0
-);
-flow_adapter!(
-    account_mem_update_state_1b_a,
-    account_mem_update_state_1b,
-    this = 0
-);
-flow_adapter!(account_mem_update_a, account_mem_update, this = 0);
-flow_adapter!(
-    account_mem_show_error_popup_a,
-    account_mem_show_error_popup,
-    this = 0,
-    kind = 1
-);
-flow_adapter!(
-    account_mem_format_not_detected_text_a,
-    account_mem_format_not_detected_text,
-    this = 0
-);
-flow_adapter!(
-    account_mem_format_failed_text_a,
-    account_mem_format_failed_text,
-    this = 0
-);
-flow_adapter!(
-    account_mem_on_child_event_a,
-    account_mem_on_child_event,
-    this = 0,
-    child = 1,
-    message = 2
-);
-value_adapter!(account_mem_v24_a, account_mem_v24, this = 0, a1 = 1, a2 = 2);
+pub fn account_mem_ctor_a(c: &mut Cpu) {
+    adapt(c, account_mem_ctor_a_entry)
+}
+
+fn account_mem_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    let owner = a.d(2);
+    let mode = a.d(3);
+    let name = a.d(4);
+    let password = a.d(5);
+    Ok(Out::raw(account_mem_ctor(
+        c, this, ui, owner, mode, name, password,
+    )?))
+}
+
+pub fn account_mem_dtor_a(c: &mut Cpu) {
+    adapt(c, account_mem_dtor_a_entry)
+}
+
+fn account_mem_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    account_mem_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_init_a(c: &mut Cpu) {
+    adapt(c, account_mem_init_a_entry)
+}
+
+fn account_mem_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(account_mem_init(c, this)?))
+}
+
+pub fn account_mem_clear_account_strings_a(c: &mut Cpu) {
+    adapt(c, account_mem_clear_account_strings_a_entry)
+}
+
+fn account_mem_clear_account_strings_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(account_mem_clear_account_strings(c, this)?))
+}
+
+pub fn account_mem_set_state_a(c: &mut Cpu) {
+    adapt(c, account_mem_set_state_a_entry)
+}
+
+fn account_mem_set_state_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let state = a.d(1);
+    account_mem_set_state(c, this, state)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_show_popup_a(c: &mut Cpu) {
+    adapt(c, account_mem_show_popup_a_entry)
+}
+
+fn account_mem_show_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let id = a.d(1);
+    let a2 = a.d(2);
+    let first_text = a.d(3);
+    let second_text = a.d(4);
+    let a5 = a.d(5);
+    let a6 = a.d(6);
+    account_mem_show_popup(c, this, id, a2, first_text, second_text, a5, a6)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_store_account_strings_a(c: &mut Cpu) {
+    adapt(c, account_mem_store_account_strings_a_entry)
+}
+
+fn account_mem_store_account_strings_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(account_mem_store_account_strings(c, this)?))
+}
+
+pub fn account_mem_update_state_01_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_01_a_entry)
+}
+
+fn account_mem_update_state_01_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_01(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_state_02_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_02_a_entry)
+}
+
+fn account_mem_update_state_02_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_02(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_state_06_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_06_a_entry)
+}
+
+fn account_mem_update_state_06_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_06(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_state_08_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_08_a_entry)
+}
+
+fn account_mem_update_state_08_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_08(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_state_0c_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_0c_a_entry)
+}
+
+fn account_mem_update_state_0c_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_0c(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_state_0e_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_0e_a_entry)
+}
+
+fn account_mem_update_state_0e_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_0e(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_state_10_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_10_a_entry)
+}
+
+fn account_mem_update_state_10_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_10(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_state_14_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_14_a_entry)
+}
+
+fn account_mem_update_state_14_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_14(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_state_16_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_16_a_entry)
+}
+
+fn account_mem_update_state_16_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_16(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_state_1a_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_1a_a_entry)
+}
+
+fn account_mem_update_state_1a_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_1a(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_state_1b_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_state_1b_a_entry)
+}
+
+fn account_mem_update_state_1b_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update_state_1b(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_update_a(c: &mut Cpu) {
+    adapt(c, account_mem_update_a_entry)
+}
+
+fn account_mem_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_show_error_popup_a(c: &mut Cpu) {
+    adapt(c, account_mem_show_error_popup_a_entry)
+}
+
+fn account_mem_show_error_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let kind = a.d(1);
+    account_mem_show_error_popup(c, this, kind)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_format_not_detected_text_a(c: &mut Cpu) {
+    adapt(c, account_mem_format_not_detected_text_a_entry)
+}
+
+fn account_mem_format_not_detected_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_format_not_detected_text(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_format_failed_text_a(c: &mut Cpu) {
+    adapt(c, account_mem_format_failed_text_a_entry)
+}
+
+fn account_mem_format_failed_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    account_mem_format_failed_text(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_on_child_event_a(c: &mut Cpu) {
+    adapt(c, account_mem_on_child_event_a_entry)
+}
+
+fn account_mem_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let message = a.d(2);
+    account_mem_on_child_event(c, this, child, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn account_mem_v24_a(c: &mut Cpu) {
+    adapt(c, account_mem_v24_a_entry)
+}
+
+fn account_mem_v24_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(account_mem_v24(c, this, a1, a2)?))
+}
+
 pure_adapter!(
     account_mem_popup_id_to_state_a,
     account_mem_popup_id_to_state,
     id = 1
 );
-value_adapter!(step1_ctor_a, step1_ctor, this = 0, ui = 1, online = 2);
-value_adapter!(step1_init_a, step1_init, this = 0);
-value_adapter!(step1_update_a, step1_update, this = 0);
-value_adapter!(
-    step1_transition_in_a,
-    step1_transition_in,
-    this = 0,
-    active = 1
-);
-flow_adapter!(
-    step1_on_widget_created_a,
-    step1_on_widget_created,
-    this = 0,
-    widget = 1
-);
-flow_adapter!(
-    step1_on_widget_action_a,
-    step1_on_widget_action,
-    this = 0,
-    widget = 1,
-    message = 2
-);
-flow_adapter!(step1_fill_help_popup_a, step1_fill_help_popup, menu = 1);
-flow_adapter!(
-    step1_on_save_account_answer_a,
-    step1_on_save_account_answer,
-    this = 0,
-    child = 1,
-    kind = 2
-);
-flow_adapter!(
-    step1_on_edit_done_popup_event_a,
-    step1_on_edit_done_popup_event,
-    this = 0,
-    child = 1,
-    message = 2
-);
-flow_adapter!(
-    step1_on_child_event_a,
-    step1_on_child_event,
-    this = 0,
-    child = 1,
-    message = 2
-);
-value_adapter!(
-    step1_on_net_event_a,
-    step1_on_net_event,
-    this = 0,
-    event = 1,
-    a2 = 2
-);
-leaf_adapter!(step1_all_fields_filled_a, step1_all_fields_filled, this = 0);
-flow_adapter!(
-    step1_set_account_name_text_a,
-    step1_set_account_name_text,
-    this = 0
-);
-flow_adapter!(step1_set_password_text_a, step1_set_password_text, this = 0);
-flow_adapter!(
-    step1_set_confirm_password_text_a,
-    step1_set_confirm_password_text,
-    this = 0
-);
-flow_adapter!(step1_set_email_text_a, step1_set_email_text, this = 0);
-flow_adapter!(
-    step1_set_inform_selection_a,
-    step1_set_inform_selection,
-    this = 0
-);
-flow_adapter!(
-    step1_set_share_info_selection_a,
-    step1_set_share_info_selection,
-    this = 0
-);
-flow_adapter!(step1_on_keyboard_done_a, step1_on_keyboard_done, this = 0);
-flow_adapter!(
-    step1_set_truncated_text_a,
-    step1_set_truncated_text,
-    text = 1,
-    string = 2
-);
-value_adapter!(step1_validate_email_a, step1_validate_email, this = 0);
-value_adapter!(
-    step1_is_email_format_valid_a,
-    step1_is_email_format_valid,
-    this = 0,
-    email = 1
-);
-value_adapter!(
-    step1_validate_account_name_a,
-    step1_validate_account_name,
-    this = 0
-);
+pub fn step1_ctor_a(c: &mut Cpu) {
+    adapt(c, step1_ctor_a_entry)
+}
+
+fn step1_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    let online = a.d(2);
+    Ok(Out::raw(step1_ctor(c, this, ui, online)?))
+}
+
+pub fn step1_init_a(c: &mut Cpu) {
+    adapt(c, step1_init_a_entry)
+}
+
+fn step1_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(step1_init(c, this)?))
+}
+
+pub fn step1_update_a(c: &mut Cpu) {
+    adapt(c, step1_update_a_entry)
+}
+
+fn step1_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(step1_update(c, this)?))
+}
+
+pub fn step1_transition_in_a(c: &mut Cpu) {
+    adapt(c, step1_transition_in_a_entry)
+}
+
+fn step1_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    Ok(Out::raw(step1_transition_in(c, this, active)?))
+}
+
+pub fn step1_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, step1_on_widget_created_a_entry)
+}
+
+fn step1_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    step1_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, step1_on_widget_action_a_entry)
+}
+
+fn step1_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let message = a.d(2);
+    step1_on_widget_action(c, this, widget, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_fill_help_popup_a(c: &mut Cpu) {
+    adapt(c, step1_fill_help_popup_a_entry)
+}
+
+fn step1_fill_help_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let menu = a.d(1);
+    step1_fill_help_popup(c, menu)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_on_save_account_answer_a(c: &mut Cpu) {
+    adapt(c, step1_on_save_account_answer_a_entry)
+}
+
+fn step1_on_save_account_answer_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let kind = a.d(2);
+    step1_on_save_account_answer(c, this, child, kind)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_on_edit_done_popup_event_a(c: &mut Cpu) {
+    adapt(c, step1_on_edit_done_popup_event_a_entry)
+}
+
+fn step1_on_edit_done_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let message = a.d(2);
+    step1_on_edit_done_popup_event(c, this, child, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_on_child_event_a(c: &mut Cpu) {
+    adapt(c, step1_on_child_event_a_entry)
+}
+
+fn step1_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let message = a.d(2);
+    step1_on_child_event(c, this, child, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_on_net_event_a(c: &mut Cpu) {
+    adapt(c, step1_on_net_event_a_entry)
+}
+
+fn step1_on_net_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(step1_on_net_event(c, this, event, a2)?))
+}
+
+pub fn step1_all_fields_filled_a(c: &mut Cpu) {
+    adapt(c, step1_all_fields_filled_a_entry)
+}
+
+fn step1_all_fields_filled_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(step1_all_fields_filled(c, this)))
+}
+
+pub fn step1_set_account_name_text_a(c: &mut Cpu) {
+    adapt(c, step1_set_account_name_text_a_entry)
+}
+
+fn step1_set_account_name_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_set_account_name_text(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_set_password_text_a(c: &mut Cpu) {
+    adapt(c, step1_set_password_text_a_entry)
+}
+
+fn step1_set_password_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_set_password_text(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_set_confirm_password_text_a(c: &mut Cpu) {
+    adapt(c, step1_set_confirm_password_text_a_entry)
+}
+
+fn step1_set_confirm_password_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_set_confirm_password_text(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_set_email_text_a(c: &mut Cpu) {
+    adapt(c, step1_set_email_text_a_entry)
+}
+
+fn step1_set_email_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_set_email_text(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_set_inform_selection_a(c: &mut Cpu) {
+    adapt(c, step1_set_inform_selection_a_entry)
+}
+
+fn step1_set_inform_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_set_inform_selection(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_set_share_info_selection_a(c: &mut Cpu) {
+    adapt(c, step1_set_share_info_selection_a_entry)
+}
+
+fn step1_set_share_info_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_set_share_info_selection(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_on_keyboard_done_a(c: &mut Cpu) {
+    adapt(c, step1_on_keyboard_done_a_entry)
+}
+
+fn step1_on_keyboard_done_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_on_keyboard_done(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_set_truncated_text_a(c: &mut Cpu) {
+    adapt(c, step1_set_truncated_text_a_entry)
+}
+
+fn step1_set_truncated_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let text = a.d(1);
+    let string = a.d(2);
+    step1_set_truncated_text(c, text, string)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_validate_email_a(c: &mut Cpu) {
+    adapt(c, step1_validate_email_a_entry)
+}
+
+fn step1_validate_email_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(step1_validate_email(c, this)?))
+}
+
+pub fn step1_is_email_format_valid_a(c: &mut Cpu) {
+    adapt(c, step1_is_email_format_valid_a_entry)
+}
+
+fn step1_is_email_format_valid_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let email = a.d(1);
+    Ok(Out::raw(step1_is_email_format_valid(c, this, email)?))
+}
+
+pub fn step1_validate_account_name_a(c: &mut Cpu) {
+    adapt(c, step1_validate_account_name_a_entry)
+}
+
+fn step1_validate_account_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(step1_validate_account_name(c, this)?))
+}
+
 pure_adapter!(
     step1_char_in_range_a,
     step1_char_in_range,
@@ -3367,125 +3611,297 @@ pure_adapter!(
     lo = 2,
     hi = 3
 );
-value_adapter!(step1_validate_password_a, step1_validate_password, this = 0);
-value_adapter!(step1_validate_fields_a, step1_validate_fields, this = 0);
-flow_adapter!(
-    step1_backup_account_info_a,
-    step1_backup_account_info,
-    this = 0
-);
-flow_adapter!(
-    step1_restore_account_info_a,
-    step1_restore_account_info,
-    this = 0
-);
-flow_adapter!(step1_submit_edits_a, step1_submit_edits, this = 0);
-flow_adapter!(step1_detect_changes_a, step1_detect_changes, this = 0);
-value_adapter!(ssx_world_ctor_a, ssx_world_ctor, this = 0, ui = 1);
-flow_adapter!(ssx_world_init_a, ssx_world_init, this = 0);
-value_adapter!(ssx_world_update_a, ssx_world_update, this = 0);
-flow_adapter!(
-    ssx_world_fill_help_popup_a,
-    ssx_world_fill_help_popup,
-    popup = 1
-);
-flow_adapter!(
-    ssx_world_on_widget_created_a,
-    ssx_world_on_widget_created,
-    widget = 1
-);
-flow_adapter!(
-    ssx_world_on_widget_action_a,
-    ssx_world_on_widget_action,
-    this = 0,
-    widget = 1,
-    message = 2
-);
-value_adapter!(quick_messages_ctor_a, quick_messages_ctor, this = 0, ui = 1);
-flow_adapter!(quick_messages_init_a, quick_messages_init, this = 0);
-value_adapter!(quick_messages_update_a, quick_messages_update, this = 0);
-flow_adapter!(
-    quick_messages_fill_help_popup_a,
-    quick_messages_fill_help_popup,
-    popup = 1
-);
-flow_adapter!(
-    quick_messages_on_widget_created_a,
-    quick_messages_on_widget_created,
-    this = 0,
-    widget = 1
-);
-value_adapter!(
-    quick_messages_transition_in_a,
-    quick_messages_transition_in,
-    this = 0,
-    active = 1
-);
-flow_adapter!(
-    quick_messages_refresh_all_a,
-    quick_messages_refresh_all,
-    this = 0
-);
-flow_adapter!(
-    quick_messages_refresh_message_a,
-    quick_messages_refresh_message,
-    this = 0,
-    index = 1
-);
-flow_adapter!(
-    quick_messages_set_text_ellipsized_a,
-    quick_messages_set_text_ellipsized,
-    text = 1,
-    string = 2
-);
-flow_adapter!(
-    quick_messages_on_widget_action_a,
-    quick_messages_on_widget_action,
-    this = 0,
-    widget = 1,
-    message = 2
-);
-flow_adapter!(
-    quick_messages_store_edited_message_a,
-    quick_messages_store_edited_message,
-    this = 0
-);
-flow_adapter!(
-    quick_messages_on_child_event_a,
-    quick_messages_on_child_event,
-    this = 0,
-    child = 1,
-    message = 2
-);
-flow_adapter!(
-    quick_messages_on_reset_popup_event_a,
-    quick_messages_on_reset_popup_event,
-    this = 0,
-    child = 1,
-    message = 2
-);
-flow_adapter!(
-    quick_messages_on_save_popup_event_a,
-    quick_messages_on_save_popup_event,
-    this = 0,
-    child = 1,
-    message = 2
-);
+pub fn step1_validate_password_a(c: &mut Cpu) {
+    adapt(c, step1_validate_password_a_entry)
+}
+
+fn step1_validate_password_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(step1_validate_password(c, this)?))
+}
+
+pub fn step1_validate_fields_a(c: &mut Cpu) {
+    adapt(c, step1_validate_fields_a_entry)
+}
+
+fn step1_validate_fields_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(step1_validate_fields(c, this)?))
+}
+
+pub fn step1_backup_account_info_a(c: &mut Cpu) {
+    adapt(c, step1_backup_account_info_a_entry)
+}
+
+fn step1_backup_account_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_backup_account_info(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_restore_account_info_a(c: &mut Cpu) {
+    adapt(c, step1_restore_account_info_a_entry)
+}
+
+fn step1_restore_account_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_restore_account_info(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_submit_edits_a(c: &mut Cpu) {
+    adapt(c, step1_submit_edits_a_entry)
+}
+
+fn step1_submit_edits_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_submit_edits(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn step1_detect_changes_a(c: &mut Cpu) {
+    adapt(c, step1_detect_changes_a_entry)
+}
+
+fn step1_detect_changes_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    step1_detect_changes(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn ssx_world_ctor_a(c: &mut Cpu) {
+    adapt(c, ssx_world_ctor_a_entry)
+}
+
+fn ssx_world_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    Ok(Out::raw(ssx_world_ctor(c, this, ui)?))
+}
+
+pub fn ssx_world_init_a(c: &mut Cpu) {
+    adapt(c, ssx_world_init_a_entry)
+}
+
+fn ssx_world_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    ssx_world_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn ssx_world_update_a(c: &mut Cpu) {
+    adapt(c, ssx_world_update_a_entry)
+}
+
+fn ssx_world_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ssx_world_update(c, this)?))
+}
+
+pub fn ssx_world_fill_help_popup_a(c: &mut Cpu) {
+    adapt(c, ssx_world_fill_help_popup_a_entry)
+}
+
+fn ssx_world_fill_help_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let popup = a.d(1);
+    ssx_world_fill_help_popup(c, popup)?;
+    Ok(Out::VOID)
+}
+
+pub fn ssx_world_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, ssx_world_on_widget_created_a_entry)
+}
+
+fn ssx_world_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    ssx_world_on_widget_created(c, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn ssx_world_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, ssx_world_on_widget_action_a_entry)
+}
+
+fn ssx_world_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let message = a.d(2);
+    ssx_world_on_widget_action(c, this, widget, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_ctor_a(c: &mut Cpu) {
+    adapt(c, quick_messages_ctor_a_entry)
+}
+
+fn quick_messages_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let ui = a.d(1);
+    Ok(Out::raw(quick_messages_ctor(c, this, ui)?))
+}
+
+pub fn quick_messages_init_a(c: &mut Cpu) {
+    adapt(c, quick_messages_init_a_entry)
+}
+
+fn quick_messages_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    quick_messages_init(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_update_a(c: &mut Cpu) {
+    adapt(c, quick_messages_update_a_entry)
+}
+
+fn quick_messages_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(quick_messages_update(c, this)?))
+}
+
+pub fn quick_messages_fill_help_popup_a(c: &mut Cpu) {
+    adapt(c, quick_messages_fill_help_popup_a_entry)
+}
+
+fn quick_messages_fill_help_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let popup = a.d(1);
+    quick_messages_fill_help_popup(c, popup)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, quick_messages_on_widget_created_a_entry)
+}
+
+fn quick_messages_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    quick_messages_on_widget_created(c, this, widget)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_transition_in_a(c: &mut Cpu) {
+    adapt(c, quick_messages_transition_in_a_entry)
+}
+
+fn quick_messages_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let active = a.d(1);
+    Ok(Out::raw(quick_messages_transition_in(c, this, active)?))
+}
+
+pub fn quick_messages_refresh_all_a(c: &mut Cpu) {
+    adapt(c, quick_messages_refresh_all_a_entry)
+}
+
+fn quick_messages_refresh_all_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    quick_messages_refresh_all(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_refresh_message_a(c: &mut Cpu) {
+    adapt(c, quick_messages_refresh_message_a_entry)
+}
+
+fn quick_messages_refresh_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    quick_messages_refresh_message(c, this, index)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_set_text_ellipsized_a(c: &mut Cpu) {
+    adapt(c, quick_messages_set_text_ellipsized_a_entry)
+}
+
+fn quick_messages_set_text_ellipsized_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let text = a.d(1);
+    let string = a.d(2);
+    quick_messages_set_text_ellipsized(c, text, string)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, quick_messages_on_widget_action_a_entry)
+}
+
+fn quick_messages_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let message = a.d(2);
+    quick_messages_on_widget_action(c, this, widget, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_store_edited_message_a(c: &mut Cpu) {
+    adapt(c, quick_messages_store_edited_message_a_entry)
+}
+
+fn quick_messages_store_edited_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    quick_messages_store_edited_message(c, this)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_on_child_event_a(c: &mut Cpu) {
+    adapt(c, quick_messages_on_child_event_a_entry)
+}
+
+fn quick_messages_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let message = a.d(2);
+    quick_messages_on_child_event(c, this, child, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_on_reset_popup_event_a(c: &mut Cpu) {
+    adapt(c, quick_messages_on_reset_popup_event_a_entry)
+}
+
+fn quick_messages_on_reset_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let message = a.d(2);
+    quick_messages_on_reset_popup_event(c, this, child, message)?;
+    Ok(Out::VOID)
+}
+
+pub fn quick_messages_on_save_popup_event_a(c: &mut Cpu) {
+    adapt(c, quick_messages_on_save_popup_event_a_entry)
+}
+
+fn quick_messages_on_save_popup_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let message = a.d(2);
+    quick_messages_on_save_popup_event(c, this, child, message)?;
+    Ok(Out::VOID)
+}
+
 pub fn account_mem_v29_a(c: &mut Cpu) {
+    adapt(c, account_mem_v29_a_entry)
+}
+
+fn account_mem_v29_a_entry(c: &mut Cpu, _: &Args) -> Done {
     abi::set_ret(c, 0);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 pub fn account_mem_v32_a(c: &mut Cpu) {
     account_mem_v32();
     abi::ret(c);
 }
-value_adapter!(
-    lobby_man_get_error_string_a,
-    lobby_man_get_error_string,
-    result = 0,
-    lobby = 1,
-    tag = 2
-);
+pub fn lobby_man_get_error_string_a(c: &mut Cpu) {
+    adapt(c, lobby_man_get_error_string_a_entry)
+}
+
+fn lobby_man_get_error_string_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = a.d(0);
+    let lobby = a.d(1);
+    let tag = a.d(2);
+    Ok(Out::raw(lobby_man_get_error_string(c, result, lobby, tag)?))
+}
 
 /// Authored adapters of this unit, held back from `TYPED` until the n15 argument audit closes.
 #[cfg(test)]

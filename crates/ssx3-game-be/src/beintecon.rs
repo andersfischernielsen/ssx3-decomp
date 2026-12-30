@@ -32,7 +32,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
@@ -750,71 +750,96 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_be_econ_int_get_instance(c: &mut Cpu) {
+    adapt(c, e_be_econ_int_get_instance)
 }
 
-fn a_be_econ_int_get_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_econ_int_get_instance(c);
-    done_u32(c, ra, r);
+fn e_be_econ_int_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_econ_int_get_instance(c)?))
 }
 
 fn a_be_econ_int_get_money(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_econ_int_get_money(c, arg64(c, 1), arg(c, 2));
-    done_value(c, ra, v);
+    adapt(c, e_be_econ_int_get_money)
+}
+
+fn e_be_econ_int_get_money(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_econ_int_get_money(c, a.d(1), a.w(2))))
 }
 
 fn a_be_econ_int_get_rider_money(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_econ_int_get_rider_money(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_econ_int_get_rider_money)
+}
+
+fn e_be_econ_int_get_rider_money(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_econ_int_get_rider_money(c, a.d(1))?))
 }
 
 fn a_be_econ_int_get_total_earned(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_econ_int_get_total_earned(c, arg64(c, 1), arg(c, 2));
-    done_value(c, ra, v);
+    adapt(c, e_be_econ_int_get_total_earned)
+}
+
+fn e_be_econ_int_get_total_earned(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_econ_int_get_total_earned(c, a.d(1), a.w(2))))
 }
 
 fn a_be_econ_int_get_rider_total_earned(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_econ_int_get_rider_total_earned(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_be_econ_int_get_rider_total_earned)
+}
+
+fn e_be_econ_int_get_rider_total_earned(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_econ_int_get_rider_total_earned(c, a.d(1))?))
 }
 
 fn a_be_econ_int_add_money(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_econ_int_add_money(c, arg64(c, 1), arg(c, 2), arg(c, 3));
-    done_value(c, ra, v);
+    adapt(c, e_be_econ_int_add_money)
+}
+
+fn e_be_econ_int_add_money(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_econ_int_add_money(c, a.d(1), a.w(2), a.w(3))))
 }
 
 fn a_be_econ_int_add_rider_money(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_econ_int_add_rider_money(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_be_econ_int_add_rider_money)
+}
+
+fn e_be_econ_int_add_rider_money(c: &mut Cpu, a: &Args) -> Done {
+    be_econ_int_add_rider_money(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_be_econ_int_spend_money(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_econ_int_spend_money(c, arg64(c, 1), arg(c, 2), arg(c, 3));
-    done_value(c, ra, v);
+    adapt(c, e_be_econ_int_spend_money)
+}
+
+fn e_be_econ_int_spend_money(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_econ_int_spend_money(
+        c,
+        a.d(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_be_set_char_state_flag_cheat(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_set_char_state_flag_cheat(c, arg64(c, 1), arg(c, 2), arg64(c, 3), arg64(c, 4));
-    done_value(c, ra, v);
+    adapt(c, e_be_set_char_state_flag_cheat)
+}
+
+fn e_be_set_char_state_flag_cheat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_set_char_state_flag_cheat(
+        c,
+        a.d(1),
+        a.w(2),
+        a.d(3),
+        a.d(4),
+    )))
 }
 
 fn a_be_econ_int_get_attribute_cost(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_econ_int_get_attribute_cost(c, arg(c, 1));
-    done_value(c, ra, v);
+    adapt(c, e_be_econ_int_get_attribute_cost)
+}
+
+fn e_be_econ_int_get_attribute_cost(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_econ_int_get_attribute_cost(c, a.w(1))))
 }
 
 fn a_be_reward_get_collect_item_points(c: &mut Cpu) {
@@ -844,10 +869,12 @@ fn a_be_char_profile_dtor(c: &mut Cpu) {
 }
 
 fn a_be_restore_char_profile_equip_flags(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    be_restore_char_profile_equip_flags(c, arg(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_be_restore_char_profile_equip_flags)
+}
+
+fn e_be_restore_char_profile_equip_flags(c: &mut Cpu, a: &Args) -> Done {
+    be_restore_char_profile_equip_flags(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_be_reset_char_rivalries(c: &mut Cpu) {
@@ -859,23 +886,35 @@ fn a_be_reset_char_rivalries(c: &mut Cpu) {
 }
 
 fn a_be_set_char_profile_bolt_owned(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_set_char_profile_bolt_owned(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    c.g[V0][0] = v as u64;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_be_set_char_profile_bolt_owned)
+}
+
+fn e_be_set_char_profile_bolt_owned(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        be_set_char_profile_bolt_owned(c, a.w(0), a.w(1), a.d(2)) as u64,
+    ))
 }
 
 fn a_be_set_char_profile_bolt_equipped(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_set_char_profile_bolt_equipped(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_be_set_char_profile_bolt_equipped)
+}
+
+fn e_be_set_char_profile_bolt_equipped(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_set_char_profile_bolt_equipped(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_apply_default_char_profile_bolts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_apply_default_char_profile_bolts(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_be_apply_default_char_profile_bolts)
+}
+
+fn e_be_apply_default_char_profile_bolts(c: &mut Cpu, a: &Args) -> Done {
+    be_apply_default_char_profile_bolts(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

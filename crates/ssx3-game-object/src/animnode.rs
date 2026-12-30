@@ -37,13 +37,12 @@
 //! accumulator leftovers, event delivery inside the velocity loop, and stale `a1`..`a3`/`t0`..`t3`
 //! values the virtual callees ignore. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{Unwound, VSlot, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     node_flags, node_instance, read_anim_node, read_frame, with_anim_node,
 };
@@ -636,20 +635,6 @@ pub fn floating_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: u32) {
-    set_ret(c, r);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -658,63 +643,81 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_anim_object_is_time_in_window(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let t = farg(c, 0);
-    let r = anim_object_is_time_in_window(c, this, t);
-    done_u32(c, ra, r);
+    adapt(c, e_anim_object_is_time_in_window)
+}
+
+fn e_anim_object_is_time_in_window(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let t = a.f(0);
+    Ok(Out::word(anim_object_is_time_in_window(c, this, t)))
 }
 
 fn a_floating_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let flags = arg64(c, 1);
-    let r = floating_v01(c, this, flags);
-    done_void(c, ra, r);
+    adapt(c, e_floating_v01)
+}
+
+fn e_floating_v01(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    floating_v01(c, this, flags)?;
+    Ok(Out::VOID)
 }
 
 fn a_floating_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let a2 = arg64(c, 2);
-    let info = arg64(c, 3);
-    let r = floating_ctor(c, this, a1, a2, info);
-    done_u64(c, ra, r);
+    adapt(c, e_floating_ctor)
+}
+
+fn e_floating_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let info = a.d(3);
+    Ok(Out::raw(floating_ctor(c, this, a1, a2, info)?))
 }
 
 fn a_anim_object_get_node_position(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let obj = arg(c, 0);
-    let node = arg64(c, 1);
-    let idx = arg64(c, 2);
-    let out = arg(c, 3);
-    let r = anim_object_get_node_position(c, obj, node, idx, out);
-    done_void(c, ra, r);
+    adapt(c, e_anim_object_get_node_position)
+}
+
+fn e_anim_object_get_node_position(c: &mut Cpu, a: &Args) -> Done {
+    let obj = a.w(0);
+    let node = a.d(1);
+    let idx = a.d(2);
+    let out = a.w(3);
+    anim_object_get_node_position(c, obj, node, idx, out)?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_v42(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let body = arg(c, 1);
-    let r = anim_object_v42(c, this, body);
-    done_void(c, ra, r);
+    adapt(c, e_anim_object_v42)
+}
+
+fn e_anim_object_v42(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let body = a.w(1);
+    anim_object_v42(c, this, body)?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_compute_node_velocities(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = anim_object_compute_node_velocities(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_anim_object_compute_node_velocities)
+}
+
+fn e_anim_object_compute_node_velocities(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    anim_object_compute_node_velocities(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_floating_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let stream = arg64(c, 2);
-    let r = floating_ctor_2(c, this, a1, stream);
-    done_u64(c, ra, r);
+    adapt(c, e_floating_ctor_2)
+}
+
+fn e_floating_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let stream = a.d(2);
+    Ok(Out::raw(floating_ctor_2(c, this, a1, stream)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

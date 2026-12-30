@@ -20,12 +20,11 @@
 //! incidental `v0` of void paths (the adapter leaves the last callee result untouched). Kernel
 //! services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg64, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::Input;
 
 type R<T> = Result<T, Unwound>;
@@ -530,17 +529,13 @@ pub fn ssxapp_boot_load(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+fn a_ssxapp_boot_load(c: &mut Cpu) {
+    adapt(c, e_ssxapp_boot_load)
 }
 
-fn a_ssxapp_boot_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxapp_boot_load(c, arg64(c, 0));
-    done_void(c, ra, r);
+fn e_ssxapp_boot_load(c: &mut Cpu, a: &Args) -> Done {
+    ssxapp_boot_load(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

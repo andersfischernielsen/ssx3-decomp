@@ -26,13 +26,14 @@ const GET_CONFIG: u32 = 0x003b_4dd8;
 /// `SND_SetConfig(const SndOptions* cfg)`.
 #[cfg(test)]
 const SET_CONFIG: u32 = 0x003b_4fc0;
-use crate::abi::{arg, farg, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::call::gcall;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -421,60 +422,164 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-macro_rules! adapter_u32 {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0));
-            done(c, ra, r);
-        }
-    };
+fn a_set_config_3c(c: &mut Cpu) {
+    adapt(c, e_set_config_3c)
 }
 
-macro_rules! adapter_u32_u32 {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, arg(c, 0), arg(c, 1));
-            done(c, ra, r);
-        }
-    };
+fn e_set_config_3c(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_3c(c, a.w(0))?))
 }
 
-adapter_u32!(a_set_config_3c, set_config_3c);
-adapter_u32!(a_set_config_24, set_config_24);
-adapter_u32!(a_set_config_3f, set_config_3f);
-adapter_u32!(a_set_config_6c, set_config_6c);
-adapter_u32!(a_set_config_42, set_config_42);
-adapter_u32!(a_set_config_43, set_config_43);
-adapter_u32!(a_set_config_c8, set_config_c8);
-adapter_u32!(a_get_service_rate, get_service_rate);
-adapter_u32!(a_set_output_mode, set_output_mode);
-adapter_u32!(a_init_with_output_mode, init_with_output_mode);
-adapter_u32_u32!(a_is_output_mode_supported, is_output_mode_supported);
-adapter_u32_u32!(a_set_sample_rate, set_sample_rate);
-adapter_u32_u32!(a_get_sample_rate, get_sample_rate);
-adapter_u32_u32!(a_get_config_core_byte, get_config_core_byte);
-adapter_u32_u32!(a_set_config_core_param, set_config_core_param);
-adapter_u32_u32!(a_get_config_core_param, get_config_core_param);
-adapter_u32_u32!(a_get_config_percent_pair, get_config_percent_pair);
+fn a_set_config_24(c: &mut Cpu) {
+    adapt(c, e_set_config_24)
+}
+
+fn e_set_config_24(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_24(c, a.w(0))?))
+}
+
+fn a_set_config_3f(c: &mut Cpu) {
+    adapt(c, e_set_config_3f)
+}
+
+fn e_set_config_3f(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_3f(c, a.w(0))?))
+}
+
+fn a_set_config_6c(c: &mut Cpu) {
+    adapt(c, e_set_config_6c)
+}
+
+fn e_set_config_6c(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_6c(c, a.w(0))?))
+}
+
+fn a_set_config_42(c: &mut Cpu) {
+    adapt(c, e_set_config_42)
+}
+
+fn e_set_config_42(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_42(c, a.w(0))?))
+}
+
+fn a_set_config_43(c: &mut Cpu) {
+    adapt(c, e_set_config_43)
+}
+
+fn e_set_config_43(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_43(c, a.w(0))?))
+}
+
+fn a_set_config_c8(c: &mut Cpu) {
+    adapt(c, e_set_config_c8)
+}
+
+fn e_set_config_c8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_c8(c, a.w(0))?))
+}
+
+fn a_get_service_rate(c: &mut Cpu) {
+    adapt(c, e_get_service_rate)
+}
+
+fn e_get_service_rate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_service_rate(c, a.w(0))?))
+}
+
+fn a_set_output_mode(c: &mut Cpu) {
+    adapt(c, e_set_output_mode)
+}
+
+fn e_set_output_mode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_output_mode(c, a.w(0))?))
+}
+
+fn a_init_with_output_mode(c: &mut Cpu) {
+    adapt(c, e_init_with_output_mode)
+}
+
+fn e_init_with_output_mode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(init_with_output_mode(c, a.w(0))?))
+}
+
+fn a_is_output_mode_supported(c: &mut Cpu) {
+    adapt(c, e_is_output_mode_supported)
+}
+
+fn e_is_output_mode_supported(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(is_output_mode_supported(c, a.w(0), a.w(1))?))
+}
+
+fn a_set_sample_rate(c: &mut Cpu) {
+    adapt(c, e_set_sample_rate)
+}
+
+fn e_set_sample_rate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_sample_rate(c, a.w(0), a.w(1))?))
+}
+
+fn a_get_sample_rate(c: &mut Cpu) {
+    adapt(c, e_get_sample_rate)
+}
+
+fn e_get_sample_rate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_sample_rate(c, a.w(0), a.w(1))?))
+}
+
+fn a_get_config_core_byte(c: &mut Cpu) {
+    adapt(c, e_get_config_core_byte)
+}
+
+fn e_get_config_core_byte(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_config_core_byte(c, a.w(0), a.w(1))?))
+}
+
+fn a_set_config_core_param(c: &mut Cpu) {
+    adapt(c, e_set_config_core_param)
+}
+
+fn e_set_config_core_param(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_core_param(c, a.w(0), a.w(1))?))
+}
+
+fn a_get_config_core_param(c: &mut Cpu) {
+    adapt(c, e_get_config_core_param)
+}
+
+fn e_get_config_core_param(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_config_core_param(c, a.w(0), a.w(1))?))
+}
+
+fn a_get_config_percent_pair(c: &mut Cpu) {
+    adapt(c, e_get_config_percent_pair)
+}
+
+fn e_get_config_percent_pair(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_config_percent_pair(c, a.w(0), a.w(1))?))
+}
 
 fn a_set_service_rate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_service_rate(c, farg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_set_service_rate)
+}
+
+fn e_set_service_rate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_service_rate(c, a.f(0))?))
 }
 
 fn a_set_config_percent_4a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_config_percent_4a(c, farg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_set_config_percent_4a)
+}
+
+fn e_set_config_percent_4a(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_percent_4a(c, a.f(0))?))
 }
 
 fn a_set_config_percent_pair(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_config_percent_pair(c, arg(c, 0), farg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_set_config_percent_pair)
+}
+
+fn e_set_config_percent_pair(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config_percent_pair(c, a.w(0), a.f(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

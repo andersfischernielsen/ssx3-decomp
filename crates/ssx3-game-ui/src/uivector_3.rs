@@ -42,7 +42,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1283,255 +1283,349 @@ fn a_c_ui_group_set_offset(c: &mut Cpu) {
 }
 
 fn a_c_ui_group_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_group_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_group_ctor_2)
+}
+
+fn e_c_ui_group_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_group_ctor_2(c, a.d(0))?))
 }
 
 fn a_c_ui_group_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_group_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_group_ctor)
+}
+
+fn e_c_ui_group_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_group_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_c_ui_group_first_child(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_group_first_child(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_group_first_child)
+}
+
+fn e_c_ui_group_first_child(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_group_first_child(c, a.d(0))?))
 }
 
 fn a_c_ui_group_last_child(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ui_group_last_child(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ui_group_last_child)
+}
+
+fn e_c_ui_group_last_child(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_group_last_child(c, a.d(0))?))
 }
 
 fn a_ui_group_get_child_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_group_get_child_at(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_group_get_child_at)
+}
+
+fn e_ui_group_get_child_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_group_get_child_at(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_group_push_front_child(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_group_push_front_child(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_group_push_front_child)
+}
+
+fn e_ui_group_push_front_child(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_group_push_front_child(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_group_push_back_child(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_group_push_back_child(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_group_push_back_child)
+}
+
+fn e_ui_group_push_back_child(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_group_push_back_child(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_menu_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_menu_ctor)
+}
+
+fn e_ui_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_menu_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_ui_pair_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_pair_ctor_2)
+}
+
+fn e_ui_pair_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_pair_ctor_2(c, a.d(0))?))
 }
 
 fn a_ui_pair_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_pair_ctor)
+}
+
+fn e_ui_pair_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_pair_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_ui_pair_set_first(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_set_first(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_pair_set_first)
+}
+
+fn e_ui_pair_set_first(c: &mut Cpu, a: &Args) -> Done {
+    ui_pair_set_first(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_pair_set_second(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_pair_set_second(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_pair_set_second)
+}
+
+fn e_ui_pair_set_second(c: &mut Cpu, a: &Args) -> Done {
+    ui_pair_set_second(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_list_box_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_list_box_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_list_box_ctor_2)
+}
+
+fn e_ui_list_box_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_box_ctor_2(c, a.d(0))?))
 }
 
 fn a_ui_state_ctor_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_state_ctor_3(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_state_ctor_3)
+}
+
+fn e_ui_state_ctor_3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_state_ctor_3(c, a.d(0))?))
 }
 
 fn a_ui_screen_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_screen_ctor)
+}
+
+fn e_ui_screen_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_screen_ctor(c, a.d(0))?))
 }
 
 fn a_ui_screen_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_screen_ctor_2)
+}
+
+fn e_ui_screen_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_screen_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_screen_add_root_child(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_screen_add_root_child(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_screen_add_root_child)
+}
+
+fn e_ui_screen_add_root_child(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_screen_add_root_child(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_text_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_text_ctor_2)
+}
+
+fn e_ui_text_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_text_ctor_2(c, a.d(0))?))
 }
 
 fn a_cui_scroll_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_scroll_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_cui_scroll_ctor_2)
+}
+
+fn e_cui_scroll_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cui_scroll_ctor_2(c, a.d(0))?))
 }
 
 fn a_cui_scroll_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_scroll_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_cui_scroll_ctor)
+}
+
+fn e_cui_scroll_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cui_scroll_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_ui_scroll_set_up_thread_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_scroll_set_up_thread_name(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_scroll_set_up_thread_name)
+}
+
+fn e_ui_scroll_set_up_thread_name(c: &mut Cpu, a: &Args) -> Done {
+    ui_scroll_set_up_thread_name(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_scroll_set_down_thread_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_scroll_set_down_thread_name(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ui_scroll_set_down_thread_name)
+}
+
+fn e_ui_scroll_set_down_thread_name(c: &mut Cpu, a: &Args) -> Done {
+    ui_scroll_set_down_thread_name(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_progress_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_progress_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_progress_ctor_2)
+}
+
+fn e_ui_progress_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_progress_ctor_2(c, a.d(0))?))
 }
 
 fn a_ui_progress_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_progress_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_progress_ctor)
+}
+
+fn e_ui_progress_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_progress_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_ui_slider_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_slider_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_slider_ctor_2)
+}
+
+fn e_ui_slider_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_slider_ctor_2(c, a.d(0))?))
 }
 
 fn a_ui_slider_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_slider_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_slider_ctor)
+}
+
+fn e_ui_slider_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_slider_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_ui_text_scroll_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_scroll_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_text_scroll_ctor_2)
+}
+
+fn e_ui_text_scroll_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_text_scroll_ctor_2(c, a.d(0))?))
 }
 
 fn a_ui_text_scroll_list_first(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_text_scroll_list_first(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_text_scroll_list_first)
+}
+
+fn e_ui_text_scroll_list_first(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_text_scroll_list_first(c, a.d(0))?))
 }
 
 fn a_cui_text_scroll_list_last(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_text_scroll_list_last(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_cui_text_scroll_list_last)
+}
+
+fn e_cui_text_scroll_list_last(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cui_text_scroll_list_last(c, a.d(0))?))
 }
 
 fn a_cui_text_scroll_list_get_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_text_scroll_list_get_at(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_cui_text_scroll_list_get_at)
+}
+
+fn e_cui_text_scroll_list_get_at(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cui_text_scroll_list_get_at(c, a.d(0), a.d(1))?))
 }
 
 fn a_cui_text_scroll_list_push_front(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_text_scroll_list_push_front(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_cui_text_scroll_list_push_front)
+}
+
+fn e_cui_text_scroll_list_push_front(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cui_text_scroll_list_push_front(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_cui_text_scroll_list_push_back(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cui_text_scroll_list_push_back(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_cui_text_scroll_list_push_back)
+}
+
+fn e_cui_text_scroll_list_push_back(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cui_text_scroll_list_push_back(c, a.d(0), a.d(1))?))
 }
 
 fn a_ui_vector_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_vector_ctor_2(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ui_vector_ctor_2)
+}
+
+fn e_ui_vector_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_vector_ctor_2(c, a.d(0))?))
 }
 
 fn a_ui_object_flags_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_object_flags_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_object_flags_ctor)
+}
+
+fn e_ui_object_flags_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_object_flags_ctor(c, a.d(0))))
 }
 
 fn a_ui_list_box_flags_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_list_box_flags_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_list_box_flags_ctor)
+}
+
+fn e_ui_list_box_flags_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_box_flags_ctor(c, a.d(0))))
 }
 
 fn a_ui_list_box_scroll_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_list_box_scroll_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_list_box_scroll_ctor)
+}
+
+fn e_ui_list_box_scroll_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_box_scroll_ctor(c, a.d(0))))
 }
 
 fn a_ui_state_flags_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_state_flags_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_state_flags_ctor)
+}
+
+fn e_ui_state_flags_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_state_flags_ctor(c, a.d(0))))
 }
 
 fn a_ui_text_flags_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_text_flags_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_text_flags_ctor)
+}
+
+fn e_ui_text_flags_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_text_flags_ctor(c, a.d(0))))
 }
 
 fn a_c_ui_text_scroll_flags_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_ui_text_scroll_flags_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_c_ui_text_scroll_flags_ctor)
+}
+
+fn e_c_ui_text_scroll_flags_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ui_text_scroll_flags_ctor(c, a.d(0))))
 }
 
 fn a_ui_vector_flags_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_vector_flags_ctor(c, arg64(c, 0));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_vector_flags_ctor)
+}
+
+fn e_ui_vector_flags_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_vector_flags_ctor(c, a.d(0))))
 }
 
 fn a_ui_engine_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_engine_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_ui_engine_global_ctors)
+}
+
+fn e_ui_engine_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    ui_engine_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_engine_global_dtors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ui_engine_global_dtors(c);
-    done_void(c, ra, r);
+    adapt(c, e_ui_engine_global_dtors)
+}
+
+fn e_ui_engine_global_dtors(c: &mut Cpu, _: &Args) -> Done {
+    ui_engine_global_dtors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_ui_object_handle_input_003a4bd8(c: &mut Cpu) {
@@ -1589,9 +1683,11 @@ fn a_ui_list_box_get_type_003a56a0(c: &mut Cpu) {
 }
 
 fn a_ui_list_box_v23_003a56d8(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ui_list_box_v23_003a56d8(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, Ok(v));
+    adapt(c, e_ui_list_box_v23_003a56d8)
+}
+
+fn e_ui_list_box_v23_003a56d8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ui_list_box_v23_003a56d8(c, a.d(0), a.d(1))))
 }
 
 fn a_ui_state_init_003a5aa8(c: &mut Cpu) {

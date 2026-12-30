@@ -22,7 +22,7 @@
 //! lent path and ninth argument) and stale argument registers for callees that ignore them. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, mult, ret, set_ret};
+use crate::abi::{mult, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -31,7 +31,10 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
 use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, read_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{
     read_player, read_request, read_track, with_player, with_request, with_track,
 };
@@ -851,95 +854,129 @@ fn done_value(c: &mut Cpu, ra: u64, r: R<i32>) {
 }
 
 fn a_song_instance_set_volume_percent(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = song_instance_set_volume_percent(c, arg(c, 0), arg(c, 1) as u8 as i8);
-    done_void(c, ra, r);
+    adapt(c, e_song_instance_set_volume_percent)
+}
+
+fn e_song_instance_set_volume_percent(c: &mut Cpu, a: &Args) -> Done {
+    song_instance_set_volume_percent(c, a.w(0), a.w(1) as u8 as i8)?;
+    Ok(Out::VOID)
 }
 
 fn a_music_player_path_cmd_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_path_cmd_a(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_music_player_path_cmd_a)
+}
+
+fn e_music_player_path_cmd_a(c: &mut Cpu, a: &Args) -> Done {
+    music_player_path_cmd_a(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_music_player_set_volume_percent(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_player_set_volume_percent(c, arg(c, 0), arg(c, 1) as u8 as i8);
-    done_void(c, ra, r);
+    adapt(c, e_music_player_set_volume_percent)
+}
+
+fn e_music_player_set_volume_percent(c: &mut Cpu, a: &Args) -> Done {
+    music_player_set_volume_percent(c, a.w(0), a.w(1) as u8 as i8)?;
+    Ok(Out::VOID)
 }
 
 fn a_path_update_tick42(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_update_tick42(c);
-    done_void(c, ra, r);
+    adapt(c, e_path_update_tick42)
+}
+
+fn e_path_update_tick42(c: &mut Cpu, _: &Args) -> Done {
+    path_update_tick42(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_path_plat_get_track_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_get_track_state(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_path_plat_get_track_state)
+}
+
+fn e_path_plat_get_track_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_get_track_state(c, a.w(0))? as u32))
 }
 
 fn a_path_track_get_queued_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_track_get_queued_count(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_path_track_get_queued_count)
+}
+
+fn e_path_track_get_queued_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_track_get_queued_count(c, a.w(0))? as u32))
 }
 
 fn a_bank_monitor_find_free_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_find_free_instance(c, arg(c, 0), arg(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_bank_monitor_find_free_instance)
+}
+
+fn e_bank_monitor_find_free_instance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        bank_monitor_find_free_instance(c, a.w(0), a.w(1))? as u32,
+    ))
 }
 
 fn a_path_plat_queue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_queue(
+    adapt(c, e_path_plat_queue)
+}
+
+fn e_path_plat_queue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_queue(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5) as u8 as i8,
-        arg64(c, 6) as i64,
-        arg(c, 7),
-    );
-    done_value(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.w(5) as u8 as i8,
+        a.d(6) as i64,
+        a.w(7),
+    )? as u32))
 }
 
 fn a_path_select_branch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = path_select_branch(c, arg64(c, 0) as i64, arg64(c, 1) as i64);
-    set_ret(c, v as u32);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_path_select_branch)
+}
+
+fn e_path_select_branch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        path_select_branch(c, a.d(0) as i64, a.d(1) as i64) as u32,
+    ))
 }
 
 fn a_path_update_tick20(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_update_tick20(c);
-    done_void(c, ra, r);
+    adapt(c, e_path_update_tick20)
+}
+
+fn e_path_update_tick20(c: &mut Cpu, _: &Args) -> Done {
+    path_update_tick20(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_speech_instance_play_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = speech_instance_play_event(c, arg64(c, 0), arg(c, 1)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_speech_instance_play_event)
+}
+
+fn e_speech_instance_play_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(speech_instance_play_event(c, a.d(0), a.w(1))?))
 }
 
 fn a_path_set_track_control_value(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_set_track_control_value(c, arg(c, 0), arg(c, 1));
-    done_value(c, ra, r);
+    adapt(c, e_path_set_track_control_value)
+}
+
+fn e_path_set_track_control_value(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        path_set_track_control_value(c, a.w(0), a.w(1))? as u32
+    ))
 }
 
 fn a_path_select_master_track(c: &mut Cpu) {
+    adapt(c, e_path_select_master_track)
+}
+
+fn e_path_select_master_track(c: &mut Cpu, _: &Args) -> Done {
     path_select_master_track(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

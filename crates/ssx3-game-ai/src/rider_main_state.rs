@@ -24,12 +24,13 @@
 //! typed body lends the 0x10-byte record as guest memory (`scratch::lend`) for the two calls; the
 //! record becomes a Rust value when those two callees are native.
 
-use crate::abi::{arg, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::RIDER_HANDLER_STATE;
 
@@ -140,33 +141,48 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_rider_set_main_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_set_main_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_rider_set_main_state)
+}
+
+fn e_rider_set_main_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_set_main_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_set_sub_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_set_sub_state(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_rider_set_sub_state)
+}
+
+fn e_rider_set_sub_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_set_sub_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_update_main_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_main_state(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_rider_update_main_state)
+}
+
+fn e_rider_update_main_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_main_state(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_process_control_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_process_control_input(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_rider_process_control_input)
+}
+
+fn e_rider_process_control_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_process_control_input(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_post_update_main_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_post_update_main_state(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_rider_post_update_main_state)
+}
+
+fn e_rider_post_update_main_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_post_update_main_state(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

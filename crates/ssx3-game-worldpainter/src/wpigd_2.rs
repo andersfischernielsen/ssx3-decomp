@@ -25,14 +25,13 @@
 //! reads them with `read_name_field`); `IsEqual` reads the record's pairs typed and calls it
 //! directly.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::world_painter::{
     WpKind, WpLightGlow, WpLighting, WpMix, WpMusicTrigger, WpScreenTint, WpSkyBox, WpSun,
     WpSurface, read_kind, read_name_field, with_kind,
@@ -561,121 +560,145 @@ pub fn wpigd_skybox_load_state(c: &mut Cpu, state_full: u64, frame_full: u64) ->
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_ret(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, v: u64) {
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
 fn a_twpigd_screen_tint_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_screen_tint_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_screen_tint_blend)
+}
+
+fn e_twpigd_screen_tint_blend(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_screen_tint_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_sun_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_sun_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_sun_blend)
+}
+
+fn e_twpigd_sun_blend(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_sun_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_lighting_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_lighting_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_lighting_blend)
+}
+
+fn e_twpigd_lighting_blend(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_lighting_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_lighting_is_equal(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_lighting_is_equal(c, arg(c, 0), arg(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_twpigd_lighting_is_equal)
+}
+
+fn e_twpigd_lighting_is_equal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(twpigd_lighting_is_equal(c, a.w(0), a.w(1))?))
 }
 
 fn a_t_wpigd_lighting_pair_differs(c: &mut Cpu) {
-    let v = t_wpigd_lighting_pair_differs(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_t_wpigd_lighting_pair_differs)
+}
+
+fn e_t_wpigd_lighting_pair_differs(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(t_wpigd_lighting_pair_differs(c, a.w(0), a.w(1))))
 }
 
 fn a_music_trigger_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = music_trigger_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_music_trigger_blend)
+}
+
+fn e_music_trigger_blend(c: &mut Cpu, a: &Args) -> Done {
+    music_trigger_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_mix_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_mix_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_mix_blend)
+}
+
+fn e_twpigd_mix_blend(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_mix_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_t_wpigd_light_glow_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = t_wpigd_light_glow_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_t_wpigd_light_glow_blend)
+}
+
+fn e_t_wpigd_light_glow_blend(c: &mut Cpu, a: &Args) -> Done {
+    t_wpigd_light_glow_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_sky_box_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_sky_box_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_sky_box_blend)
+}
+
+fn e_twpigd_sky_box_blend(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_sky_box_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_twpigd_surface_blend(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = twpigd_surface_blend(c, arg(c, 0), arg(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_twpigd_surface_blend)
+}
+
+fn e_twpigd_surface_blend(c: &mut Cpu, a: &Args) -> Done {
+    twpigd_surface_blend(c, a.w(0), a.w(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_wpigd_lighting_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = wpigd_lighting_ctor(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_wpigd_lighting_ctor)
+}
+
+fn e_wpigd_lighting_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wpigd_lighting_ctor(c, a.d(0))))
 }
 
 fn a_wpigd_mix_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wpigd_mix_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_wpigd_mix_load_state)
+}
+
+fn e_wpigd_mix_load_state(c: &mut Cpu, a: &Args) -> Done {
+    wpigd_mix_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_wpigd_ambience_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wpigd_ambience_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_wpigd_ambience_load_state)
+}
+
+fn e_wpigd_ambience_load_state(c: &mut Cpu, a: &Args) -> Done {
+    wpigd_ambience_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_wpigd_speech_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wpigd_speech_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_wpigd_speech_load_state)
+}
+
+fn e_wpigd_speech_load_state(c: &mut Cpu, a: &Args) -> Done {
+    wpigd_speech_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_wpigd_camera_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wpigd_camera_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_wpigd_camera_load_state)
+}
+
+fn e_wpigd_camera_load_state(c: &mut Cpu, a: &Args) -> Done {
+    wpigd_camera_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_wpigd_skybox_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wpigd_skybox_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_wpigd_skybox_load_state)
+}
+
+fn e_wpigd_skybox_load_state(c: &mut Cpu, a: &Args) -> Done {
+    wpigd_skybox_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -8,6 +8,7 @@ use ssx3_ee_rt::cpu::reg::{A2, A3, SP, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{Font, read_font};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 mod glyph {
     pub const SIZE: u32 = 12;
@@ -225,12 +226,16 @@ fn measure_into(
 }
 
 fn font_measure_text_w_a(c: &mut Cpu) {
-    let font = abi::arg(c, 0);
-    let text = abi::arg(c, 1);
-    let output = abi::arg64(c, 2);
-    let monospaced = abi::arg64(c, 3) != 0;
-    let scale_x = abi::farg(c, 0);
-    let scale_y = abi::farg(c, 1);
+    adapt(c, font_measure_text_w_a_entry)
+}
+
+fn font_measure_text_w_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let font = a.w(0);
+    let text = a.w(1);
+    let output = a.d(2);
+    let monospaced = a.d(3) != 0;
+    let scale_x = a.f(0);
+    let scale_y = a.f(1);
     let result = if output == 0 {
         font_measure_text_w(c, font, text, monospaced, scale_x, scale_y).x1
     } else {
@@ -245,7 +250,7 @@ fn font_measure_text_w_a(c: &mut Cpu) {
         )
     };
     abi::set_fret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// The ordinary sprintf wrapper's register arguments. Integer words are a2, a3, t0..t3; the

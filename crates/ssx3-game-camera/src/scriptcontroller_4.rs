@@ -43,6 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::read_script_player_entity;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::script_engine::{read_script_obj_camera, with_script_obj_camera};
@@ -698,15 +699,21 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_script_cam_controller_start_script_camera(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_controller_start_script_camera(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_script_cam_controller_start_script_camera)
+}
+
+fn e_script_cam_controller_start_script_camera(c: &mut Cpu, a: &Args) -> Done {
+    script_cam_controller_start_script_camera(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_algorithmic_script_camera_algo_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = algorithmic_script_camera_algo_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_algorithmic_script_camera_algo_update)
+}
+
+fn e_algorithmic_script_camera_algo_update(c: &mut Cpu, a: &Args) -> Done {
+    algorithmic_script_camera_algo_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_list_ctor(c: &mut Cpu) {
@@ -716,9 +723,12 @@ fn a_camera_trigger_list_ctor(c: &mut Cpu) {
 }
 
 fn a_subject_script_camera_algo_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = subject_script_camera_algo_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_subject_script_camera_algo_update)
+}
+
+fn e_subject_script_camera_algo_update(c: &mut Cpu, a: &Args) -> Done {
+    subject_script_camera_algo_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

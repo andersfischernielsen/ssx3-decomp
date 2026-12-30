@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_air_predictor, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -500,22 +501,22 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 
 #[allow(dead_code)]
 fn a_ssx_audio_system_play_rider_grunt(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_play_rider_grunt(
-        c,
-        crate::abi::arg(c, 0),
-        crate::abi::arg(c, 1),
-        crate::abi::arg64(c, 2),
-        crate::abi::arg64(c, 3),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_rider_grunt)
+}
+
+fn e_ssx_audio_system_play_rider_grunt(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_rider_grunt(c, a.w(0), a.w(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 #[allow(dead_code)]
 fn a_ssxaudio_rider_say_2083(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssxaudio_rider_say_2083(c, crate::abi::arg(c, 0), crate::abi::arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssxaudio_rider_say_2083)
+}
+
+fn e_ssxaudio_rider_say_2083(c: &mut Cpu, a: &Args) -> Done {
+    ssxaudio_rider_say_2083(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

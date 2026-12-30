@@ -25,14 +25,14 @@
 //! the VU0 registers (ACC, Q, `vf3`..`vf6`), the stale `a1`..`a3`/`t1`..`t3` the callees do not
 //! read, the `v0` of the void methods and the event check at the loops' back-edges.
 
-use crate::abi::{arg, arg64, set_fret, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::nash::read_hash;
 use ssx3_game_base::obj_node::read_box;
 use ssx3_game_base::race::{OverlapKind, OverlapList, overlaps};
@@ -616,96 +616,113 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-/// As `done`, for a result that keeps all 64 bits of `v0`.
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// As `done`, for a function with no result.
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// As `done`, for a float result (`f0`).
-fn done_f(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
-    if let Ok(v) = r {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_coll_sphere_tree_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_tree_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_coll_sphere_tree_dtor)
+}
+
+fn e_coll_sphere_tree_dtor(c: &mut Cpu, a: &Args) -> Done {
+    coll_sphere_tree_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_coll_sphere_tree_overlaps_aabb(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_tree_overlaps_aabb(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_coll_sphere_tree_overlaps_aabb)
+}
+
+fn e_coll_sphere_tree_overlaps_aabb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(coll_sphere_tree_overlaps_aabb(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_coll_sphere_tree_get_diameter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_tree_get_diameter(c, arg(c, 0));
-    done_f(c, ra, r);
+    adapt(c, e_coll_sphere_tree_get_diameter)
+}
+
+fn e_coll_sphere_tree_get_diameter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(coll_sphere_tree_get_diameter(c, a.w(0))?))
 }
 
 fn a_coll_sphere_tree_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_tree_transform(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_coll_sphere_tree_transform)
+}
+
+fn e_coll_sphere_tree_transform(c: &mut Cpu, a: &Args) -> Done {
+    coll_sphere_tree_transform(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_coll_sphere_tree_collide_triangle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_tree_collide_triangle(
+    adapt(c, e_coll_sphere_tree_collide_triangle)
+}
+
+fn e_coll_sphere_tree_collide_triangle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(coll_sphere_tree_collide_triangle(
         c,
         TREE_COLLIDE_TRIANGLE,
-        arg(c, 0),
-        [arg64(c, 1), arg64(c, 2), arg64(c, 3)],
-        [arg64(c, 4), arg64(c, 5), arg64(c, 6), arg64(c, 7)],
-    );
-    done64(c, ra, r);
+        a.w(0),
+        [a.d(1), a.d(2), a.d(3)],
+        [a.d(4), a.d(5), a.d(6), a.d(7)],
+    )?))
 }
 
 fn a_coll_sphere_tree_collide_triangle2_sided(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_tree_collide_triangle(
+    adapt(c, e_coll_sphere_tree_collide_triangle2_sided)
+}
+
+fn e_coll_sphere_tree_collide_triangle2_sided(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(coll_sphere_tree_collide_triangle(
         c,
         TREE_COLLIDE_TRIANGLE_2SIDED,
-        arg(c, 0),
-        [arg64(c, 1), arg64(c, 2), arg64(c, 3)],
-        [arg64(c, 4), arg64(c, 5), arg64(c, 6), arg64(c, 7)],
-    );
-    done64(c, ra, r);
+        a.w(0),
+        [a.d(1), a.d(2), a.d(3)],
+        [a.d(4), a.d(5), a.d(6), a.d(7)],
+    )?))
 }
 
 fn a_coll_sphere_tree_collide_sphere_tree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_tree_collide_sphere_tree(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done(c, ra, r);
+    adapt(c, e_coll_sphere_tree_collide_sphere_tree)
+}
+
+fn e_coll_sphere_tree_collide_sphere_tree(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(coll_sphere_tree_collide_sphere_tree(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_coll_sphere_tree_collide_aabb(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_sphere_tree_collide_aabb(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done(c, ra, r);
+    adapt(c, e_coll_sphere_tree_collide_aabb)
+}
+
+fn e_coll_sphere_tree_collide_aabb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(coll_sphere_tree_collide_aabb(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_overlap_list_collide_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = overlap_list_collide_volume(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_overlap_list_collide_volume)
+}
+
+fn e_overlap_list_collide_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(overlap_list_collide_volume(
+        c,
+        a.w(0),
+        a.d(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -20,7 +20,7 @@
 //! destructor's vtable frame), stale argument registers left for callees that do not read
 //! them, and `v0` leftovers of void functions. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::back_edge_unwinds;
 use ssx3_ee_rt::Cpu;
@@ -31,12 +31,12 @@ use ssx3_game_base::audio::{
     BANK_MONITOR, Ps2SoundManager, SsxAudio, audio_vbase, read_audio, read_audio_base,
     read_ps2_sound_manager, with_audio, with_ps2_sound_manager,
 };
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -790,25 +790,31 @@ fn a_ssx_audio_system_pa_say20_c4(c: &mut Cpu) {
 }
 
 fn a_ssx_audio_system_section_speech_timer_callback(c: &mut Cpu) {
-    let v = ssx_audio_system_section_speech_timer_callback(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssx_audio_system_section_speech_timer_callback)
+}
+
+fn e_ssx_audio_system_section_speech_timer_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_section_speech_timer_callback(
+        c,
+        a.w(0),
+    )))
 }
 
 fn a_midi_banks_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = midi_banks_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_midi_banks_dtor)
+}
+
+fn e_midi_banks_dtor(c: &mut Cpu, a: &Args) -> Done {
+    midi_banks_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_midibanks_play_timer_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = midibanks_play_timer_callback(c, arg(c, 1));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_midibanks_play_timer_callback)
+}
+
+fn e_midibanks_play_timer_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(midibanks_play_timer_callback(c, a.w(1))?))
 }
 
 fn a_ps2_sound_manager_release_spu_block(c: &mut Cpu) {
@@ -823,15 +829,21 @@ fn a_ps2_sound_manager_release_spu_block(c: &mut Cpu) {
 }
 
 fn a_audio_push_default_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_push_default_params(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_audio_push_default_params)
+}
+
+fn e_audio_push_default_params(c: &mut Cpu, a: &Args) -> Done {
+    audio_push_default_params(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_audio_push_params_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_push_params_bank(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_audio_push_params_bank)
+}
+
+fn e_audio_push_params_bank(c: &mut Cpu, a: &Args) -> Done {
+    audio_push_params_bank(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

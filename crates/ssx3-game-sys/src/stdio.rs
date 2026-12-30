@@ -36,7 +36,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -3090,116 +3090,163 @@ fn vfprintf_r_body(c: &mut Cpu, base: u32, fp: u32, mut fmt: u32, mut ap: u32) -
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_sread(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sread(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_sread)
+}
+
+fn e_sread(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sread(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_swrite(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = swrite(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_swrite)
+}
+
+fn e_swrite(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(swrite(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_sseek(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sseek(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_sseek)
+}
+
+fn e_sseek(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sseek(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_sclose(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sclose(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_sclose)
+}
+
+fn e_sclose(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sclose(c, a.w(0))?))
 }
 
 fn a_sflags(c: &mut Cpu) {
-    let r = sflags(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_sflags)
+}
+
+fn e_sflags(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sflags(c, a.w(0), a.w(1), a.w(2))))
 }
 
 fn a_mbtowc_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mbtowc_r(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_mbtowc_r)
+}
+
+fn e_mbtowc_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mbtowc_r(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_vfprintf_dispatch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfprintf_dispatch(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_vfprintf_dispatch)
+}
+
+fn e_vfprintf_dispatch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfprintf_dispatch(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_vfiprintf_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfiprintf_r(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_vfiprintf_r)
+}
+
+fn e_vfiprintf_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfiprintf_r(c, a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_localeconv_r(c: &mut Cpu) {
+    adapt(c, e_localeconv_r)
+}
+
+fn e_localeconv_r(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, localeconv_r());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_close_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = close_r(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_close_r)
+}
+
+fn e_close_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(close_r(c, a.w(0), a.w(1))?))
 }
 
 fn a_fstat_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fstat_r(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_fstat_r)
+}
+
+fn e_fstat_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fstat_r(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_lseek_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lseek_r(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_lseek_r)
+}
+
+fn e_lseek_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lseek_r(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_open_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = open_r(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_open_r)
+}
+
+fn e_open_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(open_r(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_read_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_r(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_read_r)
+}
+
+fn e_read_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(read_r(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_write_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = write_r(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_write_r)
+}
+
+fn e_write_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(write_r(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_fstat(c: &mut Cpu) {
-    let r = fstat(c, arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_fstat)
+}
+
+fn e_fstat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fstat(c, a.w(1))))
 }
 
 fn a_kill(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = kill(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_kill)
+}
+
+fn e_kill(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(kill(c, a.w(0), a.w(1))?))
 }
 
 fn a_fopen_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fopen_r(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_fopen_r)
+}
+
+fn e_fopen_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fopen_r(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_fwalk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fwalk(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_fwalk)
+}
+
+fn e_fwalk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fwalk(c, a.w(0), a.w(1))?))
 }
 
 fn a_printf_r(c: &mut Cpu) {
@@ -3221,57 +3268,87 @@ pub(crate) fn a_sprintf_r(c: &mut Cpu) {
 }
 
 fn a_strtoul_r(c: &mut Cpu) {
-    let r = strtoul_r(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    c.g[V0][0] = r;
-    ret(c);
+    adapt(c, e_strtoul_r)
+}
+
+fn e_strtoul_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(strtoul_r(c, a.w(0), a.w(1), a.w(2), a.w(3))))
 }
 
 fn a_str_reverse(c: &mut Cpu) {
-    let r = vfprintf_str_reverse(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_str_reverse)
+}
+
+fn e_str_reverse(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfprintf_str_reverse(c, a.w(0))))
 }
 
 fn a_int_to_str(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfprintf_int_to_str(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_int_to_str)
+}
+
+fn e_int_to_str(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfprintf_int_to_str(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_flush_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfprintf_flush_file(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_flush_file)
+}
+
+fn e_flush_file(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfprintf_flush_file(c, a.w(0))?))
 }
 
 fn a_vfprintf_buffered_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfprintf_buffered_write(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_vfprintf_buffered_write)
+}
+
+fn e_vfprintf_buffered_write(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfprintf_buffered_write(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_insert_thousands_sep(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfprintf_insert_thousands_sep(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_insert_thousands_sep)
+}
+
+fn e_insert_thousands_sep(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfprintf_insert_thousands_sep(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_strtol_r(c: &mut Cpu) {
-    let r = strtol_r(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    c.g[V0][0] = r;
-    ret(c);
+    adapt(c, e_strtol_r)
+}
+
+fn e_strtol_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(strtol_r(c, a.w(0), a.w(1), a.w(2), a.w(3))))
 }
 
 fn a_setlocale_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = setlocale_r(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_setlocale_r)
+}
+
+fn e_setlocale_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(setlocale_r(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_fseek(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fseek(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_fseek)
+}
+
+fn e_fseek(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fseek(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_smakebuf(c: &mut Cpu) {
@@ -3291,15 +3368,19 @@ fn a_printf(c: &mut Cpu) {
 }
 
 fn a_lflush(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lflush(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_lflush)
+}
+
+fn e_lflush(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lflush(c, a.w(0))?))
 }
 
 fn a_srefill(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = srefill(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_srefill)
+}
+
+fn e_srefill(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(srefill(c, a.w(0))?))
 }
 
 fn a_sscanf(c: &mut Cpu) {
@@ -3313,56 +3394,82 @@ fn a_sscanf(c: &mut Cpu) {
 }
 
 fn a_sccl(c: &mut Cpu) {
-    let r = sccl(c, arg(c, 0), arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_sccl)
+}
+
+fn e_sccl(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sccl(c, a.w(0), a.w(1))))
 }
 
 pub(crate) fn a_vsprintf(c: &mut Cpu) {
-    let r = vsprintf(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_vsprintf)
+}
+
+fn e_vsprintf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vsprintf(c, a.w(0), a.w(1), a.w(2))))
 }
 
 pub(crate) fn a_vsnprintf(c: &mut Cpu) {
-    let r = vsnprintf(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_vsnprintf)
+}
+
+fn e_vsnprintf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vsnprintf(c, a.w(0), a.w(1), a.w(2), a.w(3))))
 }
 
 fn a_vfiprintf_buffered_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfiprintf_buffered_write(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_vfiprintf_buffered_write)
+}
+
+fn e_vfiprintf_buffered_write(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfiprintf_buffered_write(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_vfiprintf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfiprintf(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_vfiprintf)
+}
+
+fn e_vfiprintf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfiprintf(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_fflush(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fflush(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_fflush)
+}
+
+fn e_fflush(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fflush(c, a.w(0))?))
 }
 
 fn a_std(c: &mut Cpu) {
-    file_std(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_std)
+}
+
+fn e_std(c: &mut Cpu, a: &Args) -> Done {
+    file_std(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_sfmoreglue(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sfmoreglue(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_sfmoreglue)
+}
+
+fn e_sfmoreglue(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sfmoreglue(c, a.w(0), a.w(1))?))
 }
 
 fn a_sfp(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sfp(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_sfp)
+}
+
+fn e_sfp(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sfp(c, a.w(0))?))
 }
 
 fn a_sinit(c: &mut Cpu) {
@@ -3372,50 +3479,70 @@ fn a_sinit(c: &mut Cpu) {
 }
 
 fn a_fread_bcopy(c: &mut Cpu) {
-    fread_bcopy(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_fread_bcopy)
+}
+
+fn e_fread_bcopy(c: &mut Cpu, a: &Args) -> Done {
+    fread_bcopy(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_fread(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fread(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_fread)
+}
+
+fn e_fread(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fread(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_ungetc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ungetc(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_ungetc)
+}
+
+fn e_ungetc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ungetc(c, a.w(0), a.w(1))?))
 }
 
 fn a_sys_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sys_write(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_sys_write)
+}
+
+fn e_sys_write(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sys_write(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_sys_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sys_read(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_sys_read)
+}
+
+fn e_sys_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sys_read(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_sys_open(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sys_open(c);
-    done(c, ra, r);
+    adapt(c, e_sys_open)
+}
+
+fn e_sys_open(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sys_open(c)?))
 }
 
 /// `_close` and `_lseek`: nothing to close or seek, -1.
 fn a_sys_fail(c: &mut Cpu) {
+    adapt(c, e_sys_fail)
+}
+
+fn e_sys_fail(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, u32::MAX);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_vfprintf_r(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfprintf_r(c, arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_vfprintf_r)
+}
+
+fn e_vfprintf_r(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vfprintf_r(c, a.w(1), a.w(2), a.w(3))?))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

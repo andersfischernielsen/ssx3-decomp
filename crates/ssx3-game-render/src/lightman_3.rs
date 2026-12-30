@@ -25,13 +25,12 @@
 //! and GPR leftovers of the old bodies; stale argument registers for the draw method that it
 //! does not read. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -311,60 +310,76 @@ pub fn render2d_draw_quad_uv_rot90_xform(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_render2d_draw_quad(c: &mut Cpu) {
+    adapt(c, e_render2d_draw_quad)
 }
 
-fn a_render2d_draw_quad(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render2d_draw_quad(c, arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+fn e_render2d_draw_quad(c: &mut Cpu, a: &Args) -> Done {
+    render2d_draw_quad(c, a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_render2d_draw_quad_rot90(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render2d_draw_quad_rot90(c, arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_render2d_draw_quad_rot90)
+}
+
+fn e_render2d_draw_quad_rot90(c: &mut Cpu, a: &Args) -> Done {
+    render2d_draw_quad_rot90(c, a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_render2d_draw_quad_uv(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render2d_draw_quad_uv(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_render2d_draw_quad_uv)
+}
+
+fn e_render2d_draw_quad_uv(c: &mut Cpu, a: &Args) -> Done {
+    render2d_draw_quad_uv(c, a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_render2d_draw_quad_uv_rot90(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render2d_draw_quad_uv_rot90(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_render2d_draw_quad_uv_rot90)
+}
+
+fn e_render2d_draw_quad_uv_rot90(c: &mut Cpu, a: &Args) -> Done {
+    render2d_draw_quad_uv_rot90(c, a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_render2d_draw_quad_xform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render2d_draw_quad_xform(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_render2d_draw_quad_xform)
+}
+
+fn e_render2d_draw_quad_xform(c: &mut Cpu, a: &Args) -> Done {
+    render2d_draw_quad_xform(c, a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_render2d_draw_quad_rot90_xform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render2d_draw_quad_rot90_xform(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_render2d_draw_quad_rot90_xform)
+}
+
+fn e_render2d_draw_quad_rot90_xform(c: &mut Cpu, a: &Args) -> Done {
+    render2d_draw_quad_rot90_xform(c, a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_render2d_draw_quad_uv_xform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = render2d_draw_quad_uv_xform(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_render2d_draw_quad_uv_xform)
+}
+
+fn e_render2d_draw_quad_uv_xform(c: &mut Cpu, a: &Args) -> Done {
+    render2d_draw_quad_uv_xform(c, a.d(1), a.d(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_render2d_draw_quad_uv_rot90_xform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        render2d_draw_quad_uv_rot90_xform(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_render2d_draw_quad_uv_rot90_xform)
+}
+
+fn e_render2d_draw_quad_uv_rot90_xform(c: &mut Cpu, a: &Args) -> Done {
+    render2d_draw_quad_uv_rot90_xform(c, a.d(1), a.d(2), a.d(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

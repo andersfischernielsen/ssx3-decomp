@@ -25,7 +25,6 @@
 //! in loops (native code charges no cycles, so the 60 Hz boundary fixtures never make an event
 //! due; the old event checks stay at the same back edges). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -37,7 +36,7 @@ use ssx3_game_base::emitter::{
     with_dyn_emitter, with_particle_emitter,
 };
 use ssx3_game_base::emitter_rings::{read_quad, write_colour, write_quad};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -791,109 +790,125 @@ pub fn boader_shadow_set_params(
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_dynamic_emitter_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_emitter_load(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_emitter_load)
+}
+
+fn e_dynamic_emitter_load(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_emitter_load(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_emitter_spawn(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_emitter_spawn(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        farg(c, 0),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_emitter_spawn)
+}
+
+fn e_dynamic_emitter_spawn(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_emitter_spawn(c, a.d(0), a.d(1), a.d(2), a.d(3), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_emitter_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_ctor(c, arg64(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_emitter_ctor)
+}
+
+fn e_emitter_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(emitter_ctor(c, a.d(0))?))
 }
 
 fn a_memitter_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = memitter_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_memitter_dtor)
+}
+
+fn e_memitter_dtor(c: &mut Cpu, a: &Args) -> Done {
+    memitter_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_memitter_reset_particles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = memitter_reset_particles(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_memitter_reset_particles)
+}
+
+fn e_memitter_reset_particles(c: &mut Cpu, a: &Args) -> Done {
+    memitter_reset_particles(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_m_emitter_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = m_emitter_render(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_m_emitter_render)
+}
+
+fn e_m_emitter_render(c: &mut Cpu, a: &Args) -> Done {
+    m_emitter_render(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_emitter_spawn_at(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_emitter_spawn_at(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        farg(c, 0),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_emitter_spawn_at)
+}
+
+fn e_dynamic_emitter_spawn_at(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_emitter_spawn_at(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_tube_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_tube_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rail_tube_dtor)
+}
+
+fn e_rail_tube_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rail_tube_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_arrow_ctor(c: &mut Cpu) {
-    let v = path_arrow_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_path_arrow_ctor)
+}
+
+fn e_path_arrow_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_arrow_ctor(c, a.d(0))))
 }
 
 fn a_bezier_patch_cache_ctor(c: &mut Cpu) {
-    let v = bezier_patch_cache_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_bezier_patch_cache_ctor)
+}
+
+fn e_bezier_patch_cache_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bezier_patch_cache_ctor(c, a.d(0))))
 }
 
 fn a_bezier_patch_cache_mark_used(c: &mut Cpu) {
-    bezier_patch_cache_mark_used(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    ret(c);
+    adapt(c, e_bezier_patch_cache_mark_used)
+}
+
+fn e_bezier_patch_cache_mark_used(c: &mut Cpu, a: &Args) -> Done {
+    bezier_patch_cache_mark_used(c, a.w(0), a.d(1), a.w(2), a.w(3), a.w(4));
+    Ok(Out::VOID)
 }
 
 fn a_bezier_man_base_ctor(c: &mut Cpu) {
-    let v = bezier_man_base_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_bezier_man_base_ctor)
+}
+
+fn e_bezier_man_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bezier_man_base_ctor(c, a.d(0))))
 }
 
 fn a_bezier_man_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bezier_man_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_bezier_man_base_dtor)
+}
+
+fn e_bezier_man_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    bezier_man_base_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_boader_shadow_set_params(c: &mut Cpu) {
-    boader_shadow_set_params(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    ret(c);
+    adapt(c, e_boader_shadow_set_params)
+}
+
+fn e_boader_shadow_set_params(c: &mut Cpu, a: &Args) -> Done {
+    boader_shadow_set_params(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5), a.w(6));
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

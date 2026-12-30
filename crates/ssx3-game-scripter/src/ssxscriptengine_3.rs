@@ -39,6 +39,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{
     BANK_SLOT_COUNT, ScriptEngine, bank_slot_at, read_bank_slot, read_script_engine,
@@ -525,60 +526,77 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_load_bank_async(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_load_bank_async(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_load_bank_async)
+}
+
+fn e_load_bank_async(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_load_bank_async(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5), a.w(6))?;
+    Ok(Out::VOID)
 }
 
 fn a_unload_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_unload_bank(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_unload_bank)
+}
+
+fn e_unload_bank(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_unload_bank(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cancel_bank_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_cancel_bank_load(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cancel_bank_load)
+}
+
+fn e_cancel_bank_load(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_cancel_bank_load(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_find_free_bank_slot(c: &mut Cpu) {
-    let v = script_engine_find_free_bank_slot(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_find_free_bank_slot)
+}
+
+fn e_find_free_bank_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_find_free_bank_slot(c, a.w(0))))
 }
 
 fn a_find_bank_slot_by_id(c: &mut Cpu) {
-    let v = script_engine_find_bank_slot_by_id(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_find_bank_slot_by_id)
+}
+
+fn e_find_bank_slot_by_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_find_bank_slot_by_id(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_on_bank_loaded(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_on_bank_loaded(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_on_bank_loaded)
+}
+
+fn e_on_bank_loaded(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_on_bank_loaded(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_on_filter_loaded(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_on_filter_loaded(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_on_filter_loaded)
+}
+
+fn e_on_filter_loaded(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_on_filter_loaded(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_pop_free_node(c: &mut Cpu) {
-    let v = script_engine_pop_free_node(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_pop_free_node)
+}
+
+fn e_pop_free_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_pop_free_node(c, a.w(0))))
 }
 
 fn a_push_free_node(c: &mut Cpu) {
@@ -589,69 +607,104 @@ fn a_push_free_node(c: &mut Cpu) {
 }
 
 fn a_is_bank_slot_loaded(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_is_bank_slot_loaded(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_is_bank_slot_loaded)
+}
+
+fn e_is_bank_slot_loaded(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_is_bank_slot_loaded(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_exit_script_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_exit_script_mode(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_exit_script_mode)
+}
+
+fn e_exit_script_mode(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_exit_script_mode(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dummy_obj_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_dummy_obj_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_dummy_obj_ctor)
+}
+
+fn e_dummy_obj_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_dummy_obj_ctor(c, a.w(0))?))
 }
 
 fn a_dummy_obj_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_dummy_obj_deactivate(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_dummy_obj_deactivate)
+}
+
+fn e_dummy_obj_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_dummy_obj_deactivate(c, a.w(0))?))
 }
 
 fn a_dummy_obj_accept_command(c: &mut Cpu) {
-    let v = script_dummy_obj_accept_command(arg(c, 2));
+    adapt(c, e_dummy_obj_accept_command)
+}
+
+fn e_dummy_obj_accept_command(c: &mut Cpu, a: &Args) -> Done {
+    let v = script_dummy_obj_accept_command(a.w(2));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_dummy_obj_apply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_dummy_obj_apply(c, arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dummy_obj_apply)
+}
+
+fn e_dummy_obj_apply(c: &mut Cpu, a: &Args) -> Done {
+    script_dummy_obj_apply(c, a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_read_manual_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_read_manual_fields(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cam_read_manual_fields)
+}
+
+fn e_cam_read_manual_fields(c: &mut Cpu, a: &Args) -> Done {
+    script_cam_read_manual_fields(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_read_target_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_read_target_fields(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cam_read_target_fields)
+}
+
+fn e_cam_read_target_fields(c: &mut Cpu, a: &Args) -> Done {
+    script_cam_read_target_fields(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_read_subject_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_read_subject_fields(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cam_read_subject_fields)
+}
+
+fn e_cam_read_subject_fields(c: &mut Cpu, a: &Args) -> Done {
+    script_cam_read_subject_fields(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_read_algorithmic_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_cam_read_algorithmic_fields(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cam_read_algorithmic_fields)
+}
+
+fn e_cam_read_algorithmic_fields(c: &mut Cpu, a: &Args) -> Done {
+    script_cam_read_algorithmic_fields(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_view_read_fields(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_read_fields(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_view_read_fields)
+}
+
+fn e_view_read_fields(c: &mut Cpu, a: &Args) -> Done {
+    script_view_read_fields(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -31,6 +31,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Hardware};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -599,9 +600,13 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_phys_addr(c: &mut Cpu) {
-    let v = libdma_phys_addr(arg(c, 0));
+    adapt(c, e_phys_addr)
+}
+
+fn e_phys_addr(c: &mut Cpu, a: &Args) -> Done {
+    let v = libdma_phys_addr(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_wait_chan_idle(c: &mut Cpu) {
@@ -625,24 +630,30 @@ fn a_zero_bytes(c: &mut Cpu) {
 }
 
 fn a_get_chan(c: &mut Cpu) {
-    let a0 = arg(c, 0);
-    let v = sce_dma_get_chan(c, a0);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_get_chan)
+}
+
+fn e_get_chan(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(sce_dma_get_chan(c, a0)))
 }
 
 fn a_reset(c: &mut Cpu) {
-    let a0 = arg(c, 0);
-    let v = sce_dma_reset(c, a0);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_reset)
+}
+
+fn e_reset(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(sce_dma_reset(c, a0)))
 }
 
 fn a_put_env(c: &mut Cpu) {
-    let a0 = arg(c, 0);
-    let v = sce_dma_put_env(c, a0);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_put_env)
+}
+
+fn e_put_env(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(sce_dma_put_env(c, a0) as u32))
 }
 
 fn a_send(c: &mut Cpu) {
@@ -702,10 +713,12 @@ fn a_watch(c: &mut Cpu) {
 }
 
 fn a_pause(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let r = sce_dma_pause(c, a0);
-    done(c, ra, r);
+    adapt(c, e_pause)
+}
+
+fn e_pause(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(sce_dma_pause(c, a0)?))
 }
 
 fn a_set_from_chcr(c: &mut Cpu) {
@@ -737,10 +750,12 @@ fn a_restart_dma(c: &mut Cpu) {
 }
 
 fn a_ipu_sync(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let a0 = arg(c, 0);
-    let r = sce_ipu_sync(c, a0);
-    done(c, ra, r);
+    adapt(c, e_ipu_sync)
+}
+
+fn e_ipu_sync(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.w(0);
+    Ok(Out::word(sce_ipu_sync(c, a0)?))
 }
 
 fn a_init_to_chcr(c: &mut Cpu) {

@@ -24,13 +24,14 @@
 //! calls, `a2`/`a3` of the trig and pose calls, the vtable method word the virtual calls leave in
 //! `a1`/`a2`).
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use crate::scriptcontroller::{mat4_to_pos_quat, sin_cos, wobble_offset};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::script_engine::read_script_obj_camera;
 
 type R<T> = Result<T, Unwound>;
@@ -385,55 +386,47 @@ pub fn subject_script_camera_algo_reset(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that returns a 32-bit value.
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// Finish a function that returns nothing, leaving the last callee's `v0` intact.
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_target_script_camera_algo_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = target_script_camera_algo_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_target_script_camera_algo_update)
+}
+
+fn e_target_script_camera_algo_update(c: &mut Cpu, a: &Args) -> Done {
+    target_script_camera_algo_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_target_script_camera_get_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = target_script_camera_get_view(c, arg64(c, 0), arg(c, 1));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_target_script_camera_get_view)
+}
+
+fn e_target_script_camera_get_view(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(target_script_camera_get_view(c, a.d(0), a.w(1))?))
 }
 
 fn a_subject_script_camera_algo_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = subject_script_camera_algo_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_subject_script_camera_algo_ctor)
+}
+
+fn e_subject_script_camera_algo_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(subject_script_camera_algo_ctor(c, a.w(0))?))
 }
 
 fn a_subject_script_camera_algo_reset_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = subject_script_camera_algo_reset_for_rider(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_subject_script_camera_algo_reset_for_rider)
+}
+
+fn e_subject_script_camera_algo_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    subject_script_camera_algo_reset_for_rider(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_subject_script_camera_algo_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = subject_script_camera_algo_reset(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_subject_script_camera_algo_reset)
+}
+
+fn e_subject_script_camera_algo_reset(c: &mut Cpu, a: &Args) -> Done {
+    subject_script_camera_algo_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

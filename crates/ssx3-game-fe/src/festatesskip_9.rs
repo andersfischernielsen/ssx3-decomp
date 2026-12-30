@@ -29,11 +29,13 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::splash::{
@@ -935,29 +937,34 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
 
 // Adapters.
 
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+pub fn draw_progress_meter_mp_a(c: &mut Cpu) {
+    adapt(c, draw_progress_meter_mp_a_entry)
 }
 
-value_adapter!(
-    draw_progress_meter_mp_a,
-    draw_progress_meter_mp,
-    this = 0,
-    rider = 1,
-    right = 2
-);
-value_adapter!(splash_update_a, splash_update, this = 0);
-value_adapter!(splash_render_a, splash_render, this = 0);
+fn draw_progress_meter_mp_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let rider = a.d(1);
+    let right = a.d(2);
+    Ok(Out::raw(draw_progress_meter_mp(c, this, rider, right)?))
+}
+
+pub fn splash_update_a(c: &mut Cpu) {
+    adapt(c, splash_update_a_entry)
+}
+
+fn splash_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(splash_update(c, this)?))
+}
+
+pub fn splash_render_a(c: &mut Cpu) {
+    adapt(c, splash_render_a_entry)
+}
+
+fn splash_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(splash_render(c, this)?))
+}
 
 /// Authored adapters, installed by tests only (address, adapter, name).
 #[cfg(test)]

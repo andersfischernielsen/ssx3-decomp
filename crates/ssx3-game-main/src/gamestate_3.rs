@@ -23,13 +23,12 @@
 //! old signed 64-bit count comparison and is driven only by the guest race-settings word. Kernel
 //! services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::with_audio;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::Input;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::section_cache::{VIEW_SIZE, set_view_in_use};
@@ -580,81 +579,127 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_game_state_countdown_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_countdown_enter(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_countdown_enter)
+}
+
+fn e_game_state_countdown_enter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_countdown_enter(c, a.d(0))?))
 }
 
 fn a_game_state_reset_overlay_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_reset_overlay_enter(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_reset_overlay_enter)
+}
+
+fn e_game_state_reset_overlay_enter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_reset_overlay_enter(c, a.d(0))?))
 }
 
 fn a_game_state_reset_exit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_reset_exit(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_reset_exit)
+}
+
+fn e_game_state_reset_exit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_reset_exit(c, a.d(0))?))
 }
 
 fn a_game_state_results_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_results_enter(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_results_enter)
+}
+
+fn e_game_state_results_enter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_results_enter(c, a.d(0))?))
 }
 
 fn a_game_state_countdown_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_countdown_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_countdown_load_state)
+}
+
+fn e_game_state_countdown_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_countdown_load_state(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_game_state_race_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_race_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_race_load_state)
+}
+
+fn e_game_state_race_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_race_load_state(c, a.d(0), a.d(1))?))
 }
 
 fn a_game_state_warp_to_event_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_warp_to_event_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_warp_to_event_load_state)
+}
+
+fn e_game_state_warp_to_event_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_warp_to_event_load_state(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_game_state_event_switch_load_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_event_switch_load_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_event_switch_load_load_state)
+}
+
+fn e_game_state_event_switch_load_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_event_switch_load_load_state(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_game_state_reset_ai_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_reset_ai_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_reset_ai_load_state)
+}
+
+fn e_game_state_reset_ai_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_reset_ai_load_state(c, a.d(0), a.d(1))?))
 }
 
 fn a_game_state_pre_race_menu_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_pre_race_menu_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_pre_race_menu_load_state)
+}
+
+fn e_game_state_pre_race_menu_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_pre_race_menu_load_state(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_game_state_results_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_results_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_results_load_state)
+}
+
+fn e_game_state_results_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_results_load_state(c, a.d(0), a.d(1))?))
 }
 
 fn a_game_state_finish_cinematic_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_state_finish_cinematic_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_game_state_finish_cinematic_load_state)
+}
+
+fn e_game_state_finish_cinematic_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(game_state_finish_cinematic_load_state(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_input_sync_add_remote_pad(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = input_sync_add_remote_pad(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_input_sync_add_remote_pad)
+}
+
+fn e_input_sync_add_remote_pad(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(input_sync_add_remote_pad(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

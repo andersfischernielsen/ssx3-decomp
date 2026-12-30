@@ -15,13 +15,12 @@
 //! 60 Hz boundary fixtures never make an event due). Floats: none. Kernel services: none. No
 //! function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -234,50 +233,44 @@ pub fn section_man_select_peak_lighting(c: &mut Cpu, sky_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_section_man_init_node_pool(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = section_man_init_node_pool(c, arg(c, 0));
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_section_man_init_node_pool)
+}
+
+fn e_section_man_init_node_pool(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_man_init_node_pool(c, a.w(0))))
 }
 
 fn a_section_man_pop_free_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = section_man_pop_free_node(c, arg(c, 0));
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_section_man_pop_free_node)
+}
+
+fn e_section_man_pop_free_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_man_pop_free_node(c, a.w(0))))
 }
 
 fn a_section_man_push_free_node(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = section_man_push_free_node(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_section_man_push_free_node)
+}
+
+fn e_section_man_push_free_node(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_man_push_free_node(c, a.w(0), a.w(1))))
 }
 
 fn a_section_man_queue_section(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_queue_section(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_section_man_queue_section)
+}
+
+fn e_section_man_queue_section(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(section_man_queue_section(c, a.d(0), a.d(1))?))
 }
 
 fn a_section_man_select_peak_lighting(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = section_man_select_peak_lighting(c, arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_section_man_select_peak_lighting)
+}
+
+fn e_section_man_select_peak_lighting(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(section_man_select_peak_lighting(c, a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

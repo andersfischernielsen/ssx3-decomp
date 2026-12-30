@@ -21,6 +21,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -163,20 +164,30 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_ai_anim_event_map_ctor(c: &mut Cpu) {
-    ai_anim_event_map_ctor(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_ai_anim_event_map_ctor)
+}
+
+fn e_ai_anim_event_map_ctor(c: &mut Cpu, a: &Args) -> Done {
+    ai_anim_event_map_ctor(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_ai_anim_event_map_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_anim_event_map_create(c);
-    done(c, ra, r);
+    adapt(c, e_ai_anim_event_map_create)
+}
+
+fn e_ai_anim_event_map_create(c: &mut Cpu, _: &Args) -> Done {
+    ai_anim_event_map_create(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_anim_event_map_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_anim_event_map_destroy(c);
-    done(c, ra, r);
+    adapt(c, e_ai_anim_event_map_destroy)
+}
+
+fn e_ai_anim_event_map_destroy(c: &mut Cpu, _: &Args) -> Done {
+    ai_anim_event_map_destroy(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_anim_event_map_pick_anim(c: &mut Cpu) {

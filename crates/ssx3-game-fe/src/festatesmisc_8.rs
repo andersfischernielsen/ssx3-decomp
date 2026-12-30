@@ -23,20 +23,21 @@
 //! here (the credits' size boxes and the card device's text buffer are lent to virtual slots, real
 //! boundaries; the card text, the default player name and the measured rectangles are Rust values).
 
-use crate::abi;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use crate::text_layout;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::gamemode::read_game_mode_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_bytes, sprintf_guest_format};
 
@@ -129,51 +130,6 @@ fn hash_of(c: &mut Cpu, address: u32) -> R<u64> {
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A typed body that calls guest code and either returns `v0` or leaves it as the caller had it
-/// (`None`: no instruction of that path wrote `v0`).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts.
@@ -328,14 +284,17 @@ pub fn mountain_room_ctor(c: &mut Cpu, this: u64, owner: u64, a2: u64, a3: u64) 
     call(c, MOUNTAIN_ROOM_REQUEST_IMAGE, &[this])?;
     Ok(this)
 }
-value_adapter!(
-    mountain_room_ctor_a,
-    mountain_room_ctor,
-    this = 0,
-    owner = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn mountain_room_ctor_a(c: &mut Cpu) {
+    adapt(c, mountain_room_ctor_a_entry)
+}
+
+fn mountain_room_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let owner = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(mountain_room_ctor(c, this, owner, a2, a3)?))
+}
 
 /// The two icon texture names the constructor looks up (`+0xac`, then `+0xa8`).
 const STR_ICON_DONE: u32 = la(0x0046_0000, 0x7208);
@@ -366,12 +325,15 @@ pub fn mountain_room_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
     wr(c, this, VTABLE, UISTATE_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, flags, gfx])
 }
-value_adapter!(
-    mountain_room_dtor_a,
-    mountain_room_dtor,
-    this = 0,
-    flags = 1
-);
+pub fn mountain_room_dtor_a(c: &mut Cpu) {
+    adapt(c, mountain_room_dtor_a_entry)
+}
+
+fn mountain_room_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(mountain_room_dtor(c, this, flags)?))
+}
 
 /// `cFEStateMountainRoom_Init` (0x1d2990): creates and starts the room's screen on the state's
 /// engine (the engine word is read before the hash call), sets the three button texts, and selects
@@ -399,7 +361,14 @@ pub fn mountain_room_init(c: &mut Cpu, this: u64) -> R<u64> {
     let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
     call(c, AUDIO_SET_FE_MUSIC_SCREEN, &[audio, 7])
 }
-value_adapter!(mountain_room_init_a, mountain_room_init, this = 0);
+pub fn mountain_room_init_a(c: &mut Cpu) {
+    adapt(c, mountain_room_init_a_entry)
+}
+
+fn mountain_room_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mountain_room_init(c, this)?))
+}
 
 const STR_MOUNTAIN_SCREEN: u32 = la(0x0046_0000, 0x7228);
 const STR_BUTTON_NAME_1: u32 = la(0x004a_0000, 0x1f08);
@@ -415,12 +384,15 @@ pub fn mountain_room_on_activate(c: &mut Cpu, this: u64, a1: u64) -> R<u64> {
     call(c, MOUNTAIN_ROOM_UPDATE_EVENT_ICONS, &[this])?;
     call(c, CFESTATE_ON_ACTIVATE, &[this, a1])
 }
-value_adapter!(
-    mountain_room_on_activate_a,
-    mountain_room_on_activate,
-    this = 0,
-    a1 = 1
-);
+pub fn mountain_room_on_activate_a(c: &mut Cpu) {
+    adapt(c, mountain_room_on_activate_a_entry)
+}
+
+fn mountain_room_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(mountain_room_on_activate(c, this, a1)?))
+}
 
 /// Bit 6 of the widget flags word (`+0x14`) of the widget at `widget`, 0 for no widget.
 fn flag_bit6(c: &mut Cpu, widget: u64) -> u64 {
@@ -453,12 +425,15 @@ pub fn mountain_room_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> 
     }
     Ok(1)
 }
-value_adapter!(
-    mountain_room_handle_input_a,
-    mountain_room_handle_input,
-    this = 0,
-    input = 1
-);
+pub fn mountain_room_handle_input_a(c: &mut Cpu) {
+    adapt(c, mountain_room_handle_input_a_entry)
+}
+
+fn mountain_room_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    Ok(Out::raw(mountain_room_handle_input(c, this, input)?))
+}
 
 /// `cFEStateMountainRoom_OnWidgetNotify` (0x1d2f40): `0x100` for notifications 8 and 9, `0x101`
 /// for everything else (whole-register unsigned compares).
@@ -469,11 +444,14 @@ pub fn mountain_room_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
         0x101
     }
 }
-leaf_adapter!(
-    mountain_room_on_widget_notify_a,
-    mountain_room_on_widget_notify,
-    notification = 2
-);
+pub fn mountain_room_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, mountain_room_on_widget_notify_a_entry)
+}
+
+fn mountain_room_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let notification = a.d(2);
+    Ok(Out::raw(mountain_room_on_widget_notify(c, notification)))
+}
 
 /// How `cFEStateMountainRoom_OnWidgetCreated` treats a widget whose name matches.
 enum Created {
@@ -561,12 +539,15 @@ pub fn mountain_room_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R
     }
     Ok(hash)
 }
-value_adapter!(
-    mountain_room_on_widget_created_a,
-    mountain_room_on_widget_created,
-    this = 0,
-    widget = 1
-);
+pub fn mountain_room_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, mountain_room_on_widget_created_a_entry)
+}
+
+fn mountain_room_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(mountain_room_on_widget_created(c, this, widget)?))
+}
 
 /// The rating icon of `OnWidgetCreated`: the texture named `nm<rating>w` of the engine's texture
 /// set goes to the widget's `+0x7c` (and `-1` to `+0x78`). The private name buffer (a 20-byte
@@ -667,13 +648,16 @@ pub fn mountain_room_on_widget_action(
     let label = rd(c, this, mr::WIDGET_54);
     Ok(Some(call(c, UI_TEXT_SET_TEXT_ID, &[label, text])?))
 }
-option_adapter!(
-    mountain_room_on_widget_action_a,
-    mountain_room_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn mountain_room_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, mountain_room_on_widget_action_a_entry)
+}
+
+fn mountain_room_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(mountain_room_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 const STR_TITLE_0: u32 = la(0x0046_0000, 0x7450);
 const STR_TITLE_1: u32 = la(0x0046_0000, 0x7460);
@@ -688,7 +672,14 @@ pub fn mountain_room_update(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, UISTATE_UPDATE, &[this])
 }
-value_adapter!(mountain_room_update_a, mountain_room_update, this = 0);
+pub fn mountain_room_update_a(c: &mut Cpu) {
+    adapt(c, mountain_room_update_a_entry)
+}
+
+fn mountain_room_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mountain_room_update(c, this)?))
+}
 
 /// `cFEStateMountainRoom_RequestImage` (0x1d3160): with no image requested (handle word negative)
 /// and a section entry, acquires the bolt file (`entry + 4`, flags `0xa`, priority 1, none).
@@ -715,11 +706,14 @@ pub fn mountain_room_request_image(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, mr::FILE_HANDLE, handle);
     Ok(handle)
 }
-value_adapter!(
-    mountain_room_request_image_a,
-    mountain_room_request_image,
-    this = 0
-);
+pub fn mountain_room_request_image_a(c: &mut Cpu) {
+    adapt(c, mountain_room_request_image_a_entry)
+}
+
+fn mountain_room_request_image_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mountain_room_request_image(c, this)?))
+}
 
 /// `cFEStateMountainRoom_ShowImage` (0x1d32e0): shows the state's widgets `+0x48` and, when a
 /// texture is loaded (`+0xc4` not negative), `+0x4c`. Returns the texture word when it is negative
@@ -734,11 +728,14 @@ pub fn mountain_room_show_image(c: &mut Cpu, this: u64) -> R<u64> {
     let widget = rd(c, this, mr::WIDGET_4C);
     vcall(c, widget, VTABLE, WIDGET_SET_VISIBLE, &[1])
 }
-value_adapter!(
-    mountain_room_show_image_a,
-    mountain_room_show_image,
-    this = 0
-);
+pub fn mountain_room_show_image_a(c: &mut Cpu) {
+    adapt(c, mountain_room_show_image_a_entry)
+}
+
+fn mountain_room_show_image_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mountain_room_show_image(c, this)?))
+}
 
 /// `cFEStateMountainRoom_PollImageLoad` (0x1d31c0): once the bolt file is loaded, makes the
 /// image's texture through the graphics manager (slot `0x170`: the file data's pixel pointer, the
@@ -790,11 +787,14 @@ pub fn mountain_room_poll_image_load(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, mr::FILE_HANDLE, u64::MAX);
     Ok(u64::MAX)
 }
-value_adapter!(
-    mountain_room_poll_image_load_a,
-    mountain_room_poll_image_load,
-    this = 0
-);
+pub fn mountain_room_poll_image_load_a(c: &mut Cpu) {
+    adapt(c, mountain_room_poll_image_load_a_entry)
+}
+
+fn mountain_room_poll_image_load_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mountain_room_poll_image_load(c, this)?))
+}
 
 const STR_PICTURE_NAME: u32 = la(0x004a_0000, 0x1f40);
 
@@ -853,11 +853,14 @@ pub fn mountain_room_update_event_icons(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    mountain_room_update_event_icons_a,
-    mountain_room_update_event_icons,
-    this = 0
-);
+pub fn mountain_room_update_event_icons_a(c: &mut Cpu) {
+    adapt(c, mountain_room_update_event_icons_a_entry)
+}
+
+fn mountain_room_update_event_icons_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mountain_room_update_event_icons(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // MemCardUI (festatetrophyroom.cpp, `cFEMemCard`): the save/load helpers around the global
@@ -970,11 +973,14 @@ pub fn mem_card_ui_read_save_chunk(c: &mut Cpu, size: u64) -> R<u64> {
     }
     Ok(1)
 }
-value_adapter!(
-    mem_card_ui_read_save_chunk_a,
-    mem_card_ui_read_save_chunk,
-    size = 0
-);
+pub fn mem_card_ui_read_save_chunk_a(c: &mut Cpu) {
+    adapt(c, mem_card_ui_read_save_chunk_a_entry)
+}
+
+fn mem_card_ui_read_save_chunk_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let size = a.d(0);
+    Ok(Out::raw(mem_card_ui_read_save_chunk(c, size)?))
+}
 
 /// `MemCardUI_BeginLoad` (0x1d5df0): starts reading the save the memory-card UI is set up for.
 /// Resets the begin words and hands the slot to the card manager; by type: 1 (replay) uses the save
@@ -1014,7 +1020,13 @@ pub fn mem_card_ui_begin_load(c: &mut Cpu) -> R<u64> {
         _ => Ok(2),
     }
 }
-value_adapter!(mem_card_ui_begin_load_a, mem_card_ui_begin_load);
+pub fn mem_card_ui_begin_load_a(c: &mut Cpu) {
+    adapt(c, mem_card_ui_begin_load_a_entry)
+}
+
+fn mem_card_ui_begin_load_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_ui_begin_load(c)?))
+}
 
 /// The profile / game-options half of `BeginLoad`: allocates the read buffer of the size the save
 /// interface reports and starts reading the slot into it.
@@ -1073,10 +1085,13 @@ pub fn mem_card_ui_apply_loaded_data(c: &mut Cpu) -> R<u64> {
     wr(c, ui, mcu::START_BUFFER, 0);
     Ok(1)
 }
-value_adapter!(
-    mem_card_ui_apply_loaded_data_a,
-    mem_card_ui_apply_loaded_data
-);
+pub fn mem_card_ui_apply_loaded_data_a(c: &mut Cpu) {
+    adapt(c, mem_card_ui_apply_loaded_data_a_entry)
+}
+
+fn mem_card_ui_apply_loaded_data_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mem_card_ui_apply_loaded_data(c)?))
+}
 
 /// The sound half of `ApplyLoadedData`: the old body copies the whole options block to its frame
 /// before every use; the fields are read from the block itself at the same points (after the
@@ -1166,24 +1181,33 @@ pub fn ov_screen_overlay_menu_init(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3:
     }
     Ok(0)
 }
-value_adapter!(
-    ov_screen_overlay_menu_init_a,
-    ov_screen_overlay_menu_init,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_screen_overlay_menu_init_a(c: &mut Cpu) {
+    adapt(c, ov_screen_overlay_menu_init_a_entry)
+}
+
+fn ov_screen_overlay_menu_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_screen_overlay_menu_init(c, this, a1, a2, a3)?))
+}
 
 /// `OVScreenOverlayMenu_OnWidgetNotify` (0x20d308): `0x101` for notification 6, else 0.
 pub fn ov_screen_overlay_menu_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
     if notification == 6 { 0x101 } else { 0 }
 }
-leaf_adapter!(
-    ov_screen_overlay_menu_on_widget_notify_a,
-    ov_screen_overlay_menu_on_widget_notify,
-    notification = 2
-);
+pub fn ov_screen_overlay_menu_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, ov_screen_overlay_menu_on_widget_notify_a_entry)
+}
+
+fn ov_screen_overlay_menu_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let notification = a.d(2);
+    Ok(Out::raw(ov_screen_overlay_menu_on_widget_notify(
+        c,
+        notification,
+    )))
+}
 
 /// `OVScreenOverlayMenu_OnWidgetAction` (0x20d318): 5 without a widget; action 5 raises the
 /// "action chosen" flag at `gp - 0x9f4`; returns 1 for every action of a widget.
@@ -1197,12 +1221,17 @@ pub fn ov_screen_overlay_menu_on_widget_action(c: &mut Cpu, widget: u64, action:
     }
     1
 }
-leaf_adapter!(
-    ov_screen_overlay_menu_on_widget_action_a,
-    ov_screen_overlay_menu_on_widget_action,
-    widget = 1,
-    action = 2
-);
+pub fn ov_screen_overlay_menu_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, ov_screen_overlay_menu_on_widget_action_a_entry)
+}
+
+fn ov_screen_overlay_menu_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(Out::raw(ov_screen_overlay_menu_on_widget_action(
+        c, widget, action,
+    )))
+}
 
 /// `OVScreenYNDialogQuitGame_Update` (0x20dbd0): `cOVStateOverlay::Update(this)`; when the
 /// dialog's choice object (`gp - 0x204`) is not both flagged at `+0x64` and `+0x68`, looks up the
@@ -1231,11 +1260,14 @@ pub fn ov_screen_yn_dialog_quit_game_update(c: &mut Cpu, this: u64) -> R<u64> {
     let engine = rd(c, this, ENGINE);
     call(c, UI_STATE_MGR_CLOSE_TOP_STATES, &[addi(engine, 0x18), 1])
 }
-value_adapter!(
-    ov_screen_yn_dialog_quit_game_update_a,
-    ov_screen_yn_dialog_quit_game_update,
-    this = 0
-);
+pub fn ov_screen_yn_dialog_quit_game_update_a(c: &mut Cpu) {
+    adapt(c, ov_screen_yn_dialog_quit_game_update_a_entry)
+}
+
+fn ov_screen_yn_dialog_quit_game_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ov_screen_yn_dialog_quit_game_update(c, this)?))
+}
 
 /// `OVScreenOverlayMenu_dtor` / `OVScreenYNDialogQuitGame_dtor` (0x21c708, 0x21c928): the overlay
 /// base vtable, then the `cUIState` destructor with the caller's lanes. Returns its `v0`.
@@ -1247,14 +1279,17 @@ fn overlay_dtor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
 pub fn ov_screen_overlay_menu_dtor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     overlay_dtor(c, this, a1, a2, a3)
 }
-value_adapter!(
-    ov_screen_overlay_menu_dtor_a,
-    ov_screen_overlay_menu_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_screen_overlay_menu_dtor_a(c: &mut Cpu) {
+    adapt(c, ov_screen_overlay_menu_dtor_a_entry)
+}
+
+fn ov_screen_overlay_menu_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_screen_overlay_menu_dtor(c, this, a1, a2, a3)?))
+}
 
 pub fn ov_screen_yn_dialog_quit_game_dtor(
     c: &mut Cpu,
@@ -1265,14 +1300,19 @@ pub fn ov_screen_yn_dialog_quit_game_dtor(
 ) -> R<u64> {
     overlay_dtor(c, this, a1, a2, a3)
 }
-value_adapter!(
-    ov_screen_yn_dialog_quit_game_dtor_a,
-    ov_screen_yn_dialog_quit_game_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_screen_yn_dialog_quit_game_dtor_a(c: &mut Cpu) {
+    adapt(c, ov_screen_yn_dialog_quit_game_dtor_a_entry)
+}
+
+fn ov_screen_yn_dialog_quit_game_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_screen_yn_dialog_quit_game_dtor(
+        c, this, a1, a2, a3,
+    )?))
+}
 
 /// The shared constructor body: the `cUIState` constructor with the caller's lanes, the dialog's
 /// third argument at `+0x98`, three words cleared, the overlay base vtable then the screen's own,
@@ -1297,14 +1337,17 @@ const OVERLAY_DEFAULT_TEXT: u32 = la(0x004a_0000, 0x2088);
 pub fn ov_screen_overlay_menu_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     overlay_ctor(c, this, a1, a2, a3, OVERLAY_MENU_VTABLE)
 }
-value_adapter!(
-    ov_screen_overlay_menu_ctor_a,
-    ov_screen_overlay_menu_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_screen_overlay_menu_ctor_a(c: &mut Cpu) {
+    adapt(c, ov_screen_overlay_menu_ctor_a_entry)
+}
+
+fn ov_screen_overlay_menu_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_screen_overlay_menu_ctor(c, this, a1, a2, a3)?))
+}
 
 /// `OVScreenYNDialogQuitGame_ctor` (0x21c950): the shared body, its own vtable, and `+0x9c = 1`.
 pub fn ov_screen_yn_dialog_quit_game_ctor(
@@ -1318,14 +1361,19 @@ pub fn ov_screen_yn_dialog_quit_game_ctor(
     wr(c, this, 0x9c, 1);
     Ok(this)
 }
-value_adapter!(
-    ov_screen_yn_dialog_quit_game_ctor_a,
-    ov_screen_yn_dialog_quit_game_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_screen_yn_dialog_quit_game_ctor_a(c: &mut Cpu) {
+    adapt(c, ov_screen_yn_dialog_quit_game_ctor_a_entry)
+}
+
+fn ov_screen_yn_dialog_quit_game_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_screen_yn_dialog_quit_game_ctor(
+        c, this, a1, a2, a3,
+    )?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenProfileSavePDA (ovstateprofile.cpp): the profile-save PDA overlay over the memory-card
@@ -1425,14 +1473,19 @@ pub fn ov_screen_profile_save_pda_ctor(
     }
     Ok(this)
 }
-value_adapter!(
-    ov_screen_profile_save_pda_ctor_a,
-    ov_screen_profile_save_pda_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_screen_profile_save_pda_ctor_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_ctor_a_entry)
+}
+
+fn ov_screen_profile_save_pda_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_screen_profile_save_pda_ctor(
+        c, this, a1, a2, a3,
+    )?))
+}
 
 /// `OVScreenProfileSavePDA_Init` (0x2111a0): creates and starts the `"121Profilesave_pda"` screen on
 /// the state's engine (the engine word is read before the hash call), opens the PDA template, sets
@@ -1449,11 +1502,14 @@ pub fn ov_screen_profile_save_pda_init(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, PDA_INIT_SLOT_LABELS, &[this])?;
     call(c, OV_STATE_OVERLAY_INIT, &[this])
 }
-value_adapter!(
-    ov_screen_profile_save_pda_init_a,
-    ov_screen_profile_save_pda_init,
-    this = 0
-);
+pub fn ov_screen_profile_save_pda_init_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_init_a_entry)
+}
+
+fn ov_screen_profile_save_pda_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ov_screen_profile_save_pda_init(c, this)?))
+}
 
 /// `OVScreenProfileSavePDA_v26` (0x211220): flags the card info for display when a save is pending
 /// (`+0x1c0`), then refreshes the card info (screen mode 3) or resets the slot list. Returns the
@@ -1468,11 +1524,14 @@ pub fn ov_screen_profile_save_pda_v26(c: &mut Cpu, this: u64) -> R<u64> {
         call(c, PDA_RESET_SLOT_LIST, &[this])
     }
 }
-value_adapter!(
-    ov_screen_profile_save_pda_v26_a,
-    ov_screen_profile_save_pda_v26,
-    this = 0
-);
+pub fn ov_screen_profile_save_pda_v26_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_v26_a_entry)
+}
+
+fn ov_screen_profile_save_pda_v26_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ov_screen_profile_save_pda_v26(c, this)?))
+}
 
 /// `OVScreenProfileSavePDA_ResetSlotList` (0x211270): when the state says (virtual slot `0x150`)
 /// and the card manager's device answers (slot `0x1a8`), sets the state's mode 3 (slot `0x118`) and
@@ -1497,11 +1556,16 @@ pub fn ov_screen_profile_save_pda_reset_slot_list(c: &mut Cpu, this: u64) -> R<u
     }
     Ok(0)
 }
-value_adapter!(
-    ov_screen_profile_save_pda_reset_slot_list_a,
-    ov_screen_profile_save_pda_reset_slot_list,
-    this = 0
-);
+pub fn ov_screen_profile_save_pda_reset_slot_list_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_reset_slot_list_a_entry)
+}
+
+fn ov_screen_profile_save_pda_reset_slot_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ov_screen_profile_save_pda_reset_slot_list(
+        c, this,
+    )?))
+}
 
 /// `OVScreenProfileSavePDA_v37` (0x211850): `show` (1, or the caller's `a1` while the show flag
 /// `+0x22c` is set) becomes the new shown state at `+0x230`; when it changed, the four buttons are
@@ -1540,12 +1604,15 @@ pub fn ov_state_profile_hide_action_buttons(c: &mut Cpu, this: u64, a1: u64) -> 
     wr(c, this, pda::SHOWN, show);
     Ok(result)
 }
-value_adapter!(
-    ov_state_profile_hide_action_buttons_a,
-    ov_state_profile_hide_action_buttons,
-    this = 0,
-    a1 = 1
-);
+pub fn ov_state_profile_hide_action_buttons_a(c: &mut Cpu) {
+    adapt(c, ov_state_profile_hide_action_buttons_a_entry)
+}
+
+fn ov_state_profile_hide_action_buttons_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(ov_state_profile_hide_action_buttons(c, this, a1)?))
+}
 
 /// `OVScreenProfileSavePDA_v38` (0x211970): `hide = a1 ^ 1` goes to the third and fourth buttons
 /// (no null checks) and to `+0x220`. Returns the last button call's answer.
@@ -1562,12 +1629,15 @@ pub fn ov_screen_profile_save_pda_v38(c: &mut Cpu, this: u64, a1: u64) -> R<u64>
     wr(c, this, pda::HIDE_C, hide);
     Ok(result)
 }
-value_adapter!(
-    ov_screen_profile_save_pda_v38_a,
-    ov_screen_profile_save_pda_v38,
-    this = 0,
-    a1 = 1
-);
+pub fn ov_screen_profile_save_pda_v38_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_v38_a_entry)
+}
+
+fn ov_screen_profile_save_pda_v38_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(ov_screen_profile_save_pda_v38(c, this, a1)?))
+}
 
 /// `OVScreenProfileSavePDA_v39` (0x211a08): `hide = a2 ^ 1` goes to the second button, `+0x224`,
 /// and the first button (looked up first; no null checks). Returns the last call's answer.
@@ -1583,12 +1653,15 @@ pub fn ov_state_profile_hide_main_button(c: &mut Cpu, this: u64, a2: u64) -> R<u
     wr(c, this, pda::HIDE_B, hide);
     wcall(c, first, WIDGET_SET_VISIBLE, &[hide])
 }
-value_adapter!(
-    ov_state_profile_hide_main_button_a,
-    ov_state_profile_hide_main_button,
-    this = 0,
-    a2 = 2
-);
+pub fn ov_state_profile_hide_main_button_a(c: &mut Cpu) {
+    adapt(c, ov_state_profile_hide_main_button_a_entry)
+}
+
+fn ov_state_profile_hide_main_button_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a2 = a.d(2);
+    Ok(Out::raw(ov_state_profile_hide_main_button(c, this, a2)?))
+}
 
 /// `OVScreenProfileSavePDA_v33` (0x211aa8): the close action, once: unless done (`+0x1ac`), quits
 /// to the load screen when the owner word (`+0x278`) is `0x18`, else closes the engine's top
@@ -1611,11 +1684,14 @@ pub fn ov_screen_profile_save_pda_v33(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, pda::CLOSE_DONE, 1);
     Ok(1)
 }
-value_adapter!(
-    ov_screen_profile_save_pda_v33_a,
-    ov_screen_profile_save_pda_v33,
-    this = 0
-);
+pub fn ov_screen_profile_save_pda_v33_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_v33_a_entry)
+}
+
+fn ov_screen_profile_save_pda_v33_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ov_screen_profile_save_pda_v33(c, this)?))
+}
 
 /// `OVScreenProfileSavePDA_Shutdown` (0x211b10): the memory-card state base shutdown (the entry
 /// lanes), then `+0x1a4` cleared. Returns the shutdown's `v0`.
@@ -1630,14 +1706,19 @@ pub fn ov_screen_profile_save_pda_shutdown(
     wr(c, this, pda::SHUTDOWN_WORD, 0);
     Ok(result)
 }
-value_adapter!(
-    ov_screen_profile_save_pda_shutdown_a,
-    ov_screen_profile_save_pda_shutdown,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_screen_profile_save_pda_shutdown_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_shutdown_a_entry)
+}
+
+fn ov_screen_profile_save_pda_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_screen_profile_save_pda_shutdown(
+        c, this, a1, a2, a3,
+    )?))
+}
 
 /// `OVScreenProfileSavePDA_OnWidgetNotify` (0x211b38): for notifications 6 and 8 asks the card
 /// manager's device (`+0x434`, slot `0x1b0`, with the word at `+0x428`) and answers `0x101` when it
@@ -1656,11 +1737,17 @@ pub fn ov_screen_profile_save_pda_on_widget_notify(c: &mut Cpu, notification: u6
         _ => Ok(0x101),
     }
 }
-value_adapter!(
-    ov_screen_profile_save_pda_on_widget_notify_a,
-    ov_screen_profile_save_pda_on_widget_notify,
-    notification = 2
-);
+pub fn ov_screen_profile_save_pda_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_on_widget_notify_a_entry)
+}
+
+fn ov_screen_profile_save_pda_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let notification = a.d(2);
+    Ok(Out::raw(ov_screen_profile_save_pda_on_widget_notify(
+        c,
+        notification,
+    )?))
+}
 
 /// `OVScreenProfileSavePDA_InitSlotLabels` (0x212080): for the six slots, sets the text of the
 /// `"<n>"` object (the native text lent as scratch) and the index `n - 1` into the `"player<n>"`
@@ -1681,22 +1768,30 @@ pub fn ov_screen_profile_save_pda_init_slot_labels(c: &mut Cpu, this: u64) -> R<
     }
     Ok(0)
 }
-value_adapter!(
-    ov_screen_profile_save_pda_init_slot_labels_a,
-    ov_screen_profile_save_pda_init_slot_labels,
-    this = 0
-);
+pub fn ov_screen_profile_save_pda_init_slot_labels_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_init_slot_labels_a_entry)
+}
+
+fn ov_screen_profile_save_pda_init_slot_labels_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ov_screen_profile_save_pda_init_slot_labels(
+        c, this,
+    )?))
+}
 
 /// `OVScreen_DebugPrintfStub` (0x212680): a stub that only spills its registers into its own dead
 /// frame; returns its first argument.
 pub fn ov_screen_debug_printf_stub(_c: &mut Cpu, a0: u64) -> u64 {
     a0
 }
-leaf_adapter!(
-    ov_screen_debug_printf_stub_a,
-    ov_screen_debug_printf_stub,
-    a0 = 0
-);
+pub fn ov_screen_debug_printf_stub_a(c: &mut Cpu) {
+    adapt(c, ov_screen_debug_printf_stub_a_entry)
+}
+
+fn ov_screen_debug_printf_stub_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    Ok(Out::raw(ov_screen_debug_printf_stub(c, a0)))
+}
 
 /// `OVScreenProfileSavePDA_dtor` (0x221d88): the PDA vtable, then the memory-card state base
 /// destructor with the caller's lanes. Returns its `v0`.
@@ -1710,14 +1805,19 @@ pub fn ov_screen_profile_save_pda_dtor(
     wr(c, this, VTABLE, PDA_VTABLE as u64);
     call(c, MEM_CARD_STATE_BASE_DTOR, &[this, a1, a2, a3])
 }
-value_adapter!(
-    ov_screen_profile_save_pda_dtor_a,
-    ov_screen_profile_save_pda_dtor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn ov_screen_profile_save_pda_dtor_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_dtor_a_entry)
+}
+
+fn ov_screen_profile_save_pda_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_screen_profile_save_pda_dtor(
+        c, this, a1, a2, a3,
+    )?))
+}
 
 /// `OVScreenProfileSavePDA_ctor_2` (0x221db0): the memory-card state base constructor (`a1 = a2 =
 /// 0`, the entry `a3`), then the PDA vtable. Returns `this`.
@@ -1726,29 +1826,18 @@ pub fn ov_screen_profile_save_pda_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u
     wr(c, this, VTABLE, PDA_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(
-    ov_screen_profile_save_pda_ctor_2_a,
-    ov_screen_profile_save_pda_ctor_2,
-    this = 0,
-    a3 = 3
-);
+pub fn ov_screen_profile_save_pda_ctor_2_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_ctor_2_a_entry)
+}
+
+fn ov_screen_profile_save_pda_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a3 = a.d(3);
+    Ok(Out::raw(ov_screen_profile_save_pda_ctor_2(c, this, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenProfileSavePDA_RefreshCardInfo and _OnWidgetAction (ovstateprofile.cpp).
-
-/// A typed body that calls guest code and returns nothing (`v0` is whatever the last call left).
-macro_rules! void_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 /// Runs `f` with `text` (UTF-16, NUL-terminated) lent as read-only scratch below `sp`.
 fn with_wide<T>(c: &mut Cpu, text: &[u16], f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
@@ -1915,11 +2004,15 @@ pub fn ov_screen_profile_save_pda_refresh_card_info(c: &mut Cpu, this: u64) -> R
     }
     Ok(())
 }
-void_adapter!(
-    ov_screen_profile_save_pda_refresh_card_info_a,
-    ov_screen_profile_save_pda_refresh_card_info,
-    this = 0
-);
+pub fn ov_screen_profile_save_pda_refresh_card_info_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_refresh_card_info_a_entry)
+}
+
+fn ov_screen_profile_save_pda_refresh_card_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    ov_screen_profile_save_pda_refresh_card_info(c, this)?;
+    Ok(Out::VOID)
+}
 
 /// `OVScreenProfileSavePDA` fields `OnWidgetAction` uses.
 mod pdaw {
@@ -1989,13 +2082,17 @@ pub fn ov_screen_profile_save_pda_on_widget_action(
         _ => Ok(()),
     }
 }
-void_adapter!(
-    ov_screen_profile_save_pda_on_widget_action_a,
-    ov_screen_profile_save_pda_on_widget_action,
-    this = 0,
-    item = 1,
-    event = 2
-);
+pub fn ov_screen_profile_save_pda_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, ov_screen_profile_save_pda_on_widget_action_a_entry)
+}
+
+fn ov_screen_profile_save_pda_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    let event = a.d(2);
+    ov_screen_profile_save_pda_on_widget_action(c, this, item, event)?;
+    Ok(Out::VOID)
+}
 
 fn pda_slot_picked(c: &mut Cpu, this: u64, item: u64) -> R<()> {
     if item == 0 || rd(c, this, pdaw::BUSY) != 0 {
@@ -2254,7 +2351,14 @@ pub fn fe_load_screen_load(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, ls::TEXTURE, u64::MAX);
     Ok(u64::MAX)
 }
-value_adapter!(fe_load_screen_load_a, fe_load_screen_load, this = 0);
+pub fn fe_load_screen_load_a(c: &mut Cpu) {
+    adapt(c, fe_load_screen_load_a_entry)
+}
+
+fn fe_load_screen_load_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_load_screen_load(c, this)?))
+}
 
 /// `cFELoadScreen_Unload` (0x233930): releases the load screen's graphics (the manager's `0x98`
 /// slot, the loading texture when valid, the engine with flags 3, the two pictures), frees all
@@ -2295,7 +2399,14 @@ pub fn fe_load_screen_unload(c: &mut Cpu, this: u64) -> R<u64> {
     let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
     call_f12(c, AUDIO_STOP_LOADING_SCREEN_LOOP, &[audio], 0x3f80_0000)
 }
-value_adapter!(fe_load_screen_unload_a, fe_load_screen_unload, this = 0);
+pub fn fe_load_screen_unload_a(c: &mut Cpu) {
+    adapt(c, fe_load_screen_unload_a_entry)
+}
+
+fn fe_load_screen_unload_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_load_screen_unload(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateProgressiveVerifyPS2.
@@ -2363,11 +2474,14 @@ pub fn progressive_verify_ps2_init(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, pv::COUNTDOWN, 0x12c);
     Ok(0x12c)
 }
-value_adapter!(
-    progressive_verify_ps2_init_a,
-    progressive_verify_ps2_init,
-    this = 0
-);
+pub fn progressive_verify_ps2_init_a(c: &mut Cpu) {
+    adapt(c, progressive_verify_ps2_init_a_entry)
+}
+
+fn progressive_verify_ps2_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(progressive_verify_ps2_init(c, this)?))
+}
 
 /// `cFEStateProgressiveVerifyPS2_Update` (0x246098): counts the countdown down; when it reaches
 /// zero (and nothing was shown yet) marks the screen shown, updates the widgets and hides the
@@ -2386,11 +2500,14 @@ pub fn progressive_verify_ps2_update(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, UISTATE_UPDATE, &[this])
 }
-value_adapter!(
-    progressive_verify_ps2_update_a,
-    progressive_verify_ps2_update,
-    this = 0
-);
+pub fn progressive_verify_ps2_update_a(c: &mut Cpu) {
+    adapt(c, progressive_verify_ps2_update_a_entry)
+}
+
+fn progressive_verify_ps2_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(progressive_verify_ps2_update(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEOptionsCredits (festatecredits.cpp).
@@ -2480,7 +2597,15 @@ pub fn credits_on_activate(c: &mut Cpu, this: u64, a1: u64) -> R<u64> {
     }
     call(c, CFESTATE_ON_ACTIVATE, &[this, a1])
 }
-value_adapter!(credits_on_activate_a, credits_on_activate, this = 0, a1 = 1);
+pub fn credits_on_activate_a(c: &mut Cpu) {
+    adapt(c, credits_on_activate_a_entry)
+}
+
+fn credits_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(credits_on_activate(c, this, a1)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEOptionsCredits_Render (festatecredits.cpp).
@@ -2702,7 +2827,14 @@ fn credits_draw(c: &mut Cpu, this: u64, widget: u64) -> R<()> {
     }
     Ok(())
 }
-value_adapter!(credits_render_a, credits_render, this = 0);
+pub fn credits_render_a(c: &mut Cpu) {
+    adapt(c, credits_render_a_entry)
+}
+
+fn credits_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(credits_render(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Candidates.

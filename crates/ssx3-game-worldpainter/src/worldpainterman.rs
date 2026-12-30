@@ -33,7 +33,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::scratch;
 use ssx3_game_base::world::world_painter_man;
@@ -475,61 +475,75 @@ pub fn world_painter_man_debug_printf(first: u64) -> u64 {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_cworld_painter_man_ctor(c: &mut Cpu) {
+    adapt(c, e_cworld_painter_man_ctor)
 }
 
-fn a_cworld_painter_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = world_painter_man_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+fn e_cworld_painter_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(world_painter_man_ctor(c, a.d(0))))
 }
 
 fn a_world_painter_man_debug_draw_current(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_man_debug_draw_current(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_world_painter_man_debug_draw_current)
+}
+
+fn e_world_painter_man_debug_draw_current(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_man_debug_draw_current(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_world_painter_man_debug_draw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_man_debug_draw(c);
-    done_void(c, ra, r);
+    adapt(c, e_c_world_painter_man_debug_draw)
+}
+
+fn e_c_world_painter_man_debug_draw(c: &mut Cpu, _: &Args) -> Done {
+    world_painter_man_debug_draw(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_cworld_painter_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cworld_painter_man_dtor)
+}
+
+fn e_cworld_painter_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cworld_painter_man_alloc_files(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_man_alloc_files(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_cworld_painter_man_alloc_files)
+}
+
+fn e_cworld_painter_man_alloc_files(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_man_alloc_files(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cworld_painter_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_man_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cworld_painter_man_update)
+}
+
+fn e_cworld_painter_man_update(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_man_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cworld_painter_man_load_file(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_man_load_file(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_cworld_painter_man_load_file)
+}
+
+fn e_cworld_painter_man_load_file(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_man_load_file(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_cworld_painter_man_set_file_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_man_set_file_data(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_cworld_painter_man_set_file_data)
+}
+
+fn e_cworld_painter_man_set_file_data(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_man_set_file_data(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_world_painter_man_debug_printf(c: &mut Cpu) {

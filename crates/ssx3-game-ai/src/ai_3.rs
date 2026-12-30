@@ -41,6 +41,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{with_anim, with_sequence};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     UBER_GRIND_CONTROL, read_board_press_control, read_railslide_control, read_spin_control,
     read_wipeout_control, with_board_press_control, with_railslide_control, with_reset_control,
@@ -640,48 +641,22 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-/// A function with calls and no result.
-macro_rules! void_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done_void(c, ra, r);
-        }
-    };
-}
-
-/// A function with calls and a result.
-macro_rules! value_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let r = $f(c, $(arg(c, $i)),*);
-            done(c, ra, r);
-        }
-    };
-}
-
-/// A leaf with no result.
-macro_rules! leaf_adapter {
-    ($name:ident, $f:ident, $($i:expr),*) => {
-        fn $name(c: &mut Cpu) {
-            $f(c, $(arg(c, $i)),*);
-            ret(c);
-        }
-    };
-}
-
 fn a_rider_prewind_sub_exit(c: &mut Cpu) {
+    adapt(c, e_rider_prewind_sub_exit)
+}
+
+fn e_rider_prewind_sub_exit(c: &mut Cpu, _: &Args) -> Done {
     rider_prewind_sub_exit(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_rider_reset_sub_is_local_player(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let v = rider_reset_sub_is_local_player(c, this);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rider_reset_sub_is_local_player)
+}
+
+fn e_rider_reset_sub_is_local_player(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    Ok(Out::word(rider_reset_sub_is_local_player(c, this)))
 }
 
 fn a_rider_board_press_sub_check_release(c: &mut Cpu) {
@@ -691,102 +666,201 @@ fn a_rider_board_press_sub_check_release(c: &mut Cpu) {
     ret(c);
 }
 
-void_adapter!(
-    a_rider_wipeout_sub_select_tumble_anim,
-    rider_wipeout_sub_select_tumble_anim,
-    0
-);
-void_adapter!(
-    a_rider_wipeout_sub_switch_to_anim_set_a,
-    rider_wipeout_sub_switch_to_anim_set_a,
-    0
-);
-void_adapter!(
-    a_rider_wipeout_sub_play_end_anim_a,
-    rider_wipeout_sub_play_end_anim_a,
-    0
-);
-value_adapter!(
-    a_rider_wipeout_sub_load_state,
-    rider_wipeout_sub_load_state,
-    0,
-    1
-);
-void_adapter!(a_rider_reset_sub_enter, rider_reset_sub_enter, 0);
-value_adapter!(
-    a_rider_reset_sub_load_state,
-    rider_reset_sub_load_state,
-    0,
-    1
-);
-value_adapter!(
-    a_rider_natural_air_sub_load_state,
-    rider_natural_air_sub_load_state,
-    0,
-    1
-);
-leaf_adapter!(
-    a_rider_board_press_sub_enter,
-    rider_board_press_sub_enter,
-    0
-);
-void_adapter!(
-    a_rider_board_press_sub_flip_stance,
-    rider_board_press_sub_flip_stance,
-    0
-);
-leaf_adapter!(
-    a_rider_board_press_sub_update_phase2,
-    rider_board_press_sub_update_phase2,
-    0
-);
-void_adapter!(
-    a_rider_board_press_sub_cancel,
-    rider_board_press_sub_cancel,
-    0
-);
-leaf_adapter!(
-    a_rider_board_press_sub_settle_slew,
-    rider_board_press_sub_settle_slew,
-    0
-);
-value_adapter!(
-    a_rider_board_press_sub_load_state,
-    rider_board_press_sub_load_state,
-    0,
-    1
-);
-leaf_adapter!(a_rider_cruise_sub_enter, rider_cruise_sub_enter, 0);
-leaf_adapter!(a_rider_railslide_sub_exit, rider_railslide_sub_exit, 0);
-value_adapter!(
-    a_rider_railslide_sub_set_rail,
-    rider_railslide_sub_set_rail,
-    0,
-    1
-);
-value_adapter!(
-    a_rider_railslide_sub_load_state,
-    rider_railslide_sub_load_state,
-    0,
-    1
-);
-leaf_adapter!(a_rider_handplant_sub_exit, rider_handplant_sub_exit, 0);
-value_adapter!(
-    a_rider_handplant_sub_load_state,
-    rider_handplant_sub_load_state,
-    0,
-    1
-);
-value_adapter!(
-    a_rider_spin_sub_is_trick_anim12,
-    rider_spin_sub_is_trick_anim12,
-    0
-);
-value_adapter!(
-    a_rider_spin_sub_is_trick_anim13,
-    rider_spin_sub_is_trick_anim13,
-    0
-);
+fn a_rider_wipeout_sub_select_tumble_anim(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_select_tumble_anim)
+}
+
+fn e_rider_wipeout_sub_select_tumble_anim(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_select_tumble_anim(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_wipeout_sub_switch_to_anim_set_a(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_switch_to_anim_set_a)
+}
+
+fn e_rider_wipeout_sub_switch_to_anim_set_a(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_switch_to_anim_set_a(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_wipeout_sub_play_end_anim_a(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_play_end_anim_a)
+}
+
+fn e_rider_wipeout_sub_play_end_anim_a(c: &mut Cpu, a: &Args) -> Done {
+    rider_wipeout_sub_play_end_anim_a(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_wipeout_sub_load_state(c: &mut Cpu) {
+    adapt(c, e_rider_wipeout_sub_load_state)
+}
+
+fn e_rider_wipeout_sub_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_wipeout_sub_load_state(c, a.w(0), a.w(1))?))
+}
+
+fn a_rider_reset_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_reset_sub_enter)
+}
+
+fn e_rider_reset_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_reset_sub_enter(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_reset_sub_load_state(c: &mut Cpu) {
+    adapt(c, e_rider_reset_sub_load_state)
+}
+
+fn e_rider_reset_sub_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_reset_sub_load_state(c, a.w(0), a.w(1))?))
+}
+
+fn a_rider_natural_air_sub_load_state(c: &mut Cpu) {
+    adapt(c, e_rider_natural_air_sub_load_state)
+}
+
+fn e_rider_natural_air_sub_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_natural_air_sub_load_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_rider_board_press_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_enter)
+}
+
+fn e_rider_board_press_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_enter(c, a.w(0));
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_flip_stance(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_flip_stance)
+}
+
+fn e_rider_board_press_sub_flip_stance(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_flip_stance(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_update_phase2(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_update_phase2)
+}
+
+fn e_rider_board_press_sub_update_phase2(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_update_phase2(c, a.w(0));
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_cancel(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_cancel)
+}
+
+fn e_rider_board_press_sub_cancel(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_cancel(c, a.w(0))?;
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_settle_slew(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_settle_slew)
+}
+
+fn e_rider_board_press_sub_settle_slew(c: &mut Cpu, a: &Args) -> Done {
+    rider_board_press_sub_settle_slew(c, a.w(0));
+    Ok(Out::VOID)
+}
+
+fn a_rider_board_press_sub_load_state(c: &mut Cpu) {
+    adapt(c, e_rider_board_press_sub_load_state)
+}
+
+fn e_rider_board_press_sub_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_board_press_sub_load_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_rider_cruise_sub_enter(c: &mut Cpu) {
+    adapt(c, e_rider_cruise_sub_enter)
+}
+
+fn e_rider_cruise_sub_enter(c: &mut Cpu, a: &Args) -> Done {
+    rider_cruise_sub_enter(c, a.w(0));
+    Ok(Out::VOID)
+}
+
+fn a_rider_railslide_sub_exit(c: &mut Cpu) {
+    adapt(c, e_rider_railslide_sub_exit)
+}
+
+fn e_rider_railslide_sub_exit(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_sub_exit(c, a.w(0));
+    Ok(Out::VOID)
+}
+
+fn a_rider_railslide_sub_set_rail(c: &mut Cpu) {
+    adapt(c, e_rider_railslide_sub_set_rail)
+}
+
+fn e_rider_railslide_sub_set_rail(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_railslide_sub_set_rail(c, a.w(0), a.w(1))?))
+}
+
+fn a_rider_railslide_sub_load_state(c: &mut Cpu) {
+    adapt(c, e_rider_railslide_sub_load_state)
+}
+
+fn e_rider_railslide_sub_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_railslide_sub_load_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_rider_handplant_sub_exit(c: &mut Cpu) {
+    adapt(c, e_rider_handplant_sub_exit)
+}
+
+fn e_rider_handplant_sub_exit(c: &mut Cpu, a: &Args) -> Done {
+    rider_handplant_sub_exit(c, a.w(0));
+    Ok(Out::VOID)
+}
+
+fn a_rider_handplant_sub_load_state(c: &mut Cpu) {
+    adapt(c, e_rider_handplant_sub_load_state)
+}
+
+fn e_rider_handplant_sub_load_state(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_handplant_sub_load_state(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
+}
+
+fn a_rider_spin_sub_is_trick_anim12(c: &mut Cpu) {
+    adapt(c, e_rider_spin_sub_is_trick_anim12)
+}
+
+fn e_rider_spin_sub_is_trick_anim12(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_spin_sub_is_trick_anim12(c, a.w(0))?))
+}
+
+fn a_rider_spin_sub_is_trick_anim13(c: &mut Cpu) {
+    adapt(c, e_rider_spin_sub_is_trick_anim13)
+}
+
+fn e_rider_spin_sub_is_trick_anim13(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_spin_sub_is_trick_anim13(c, a.w(0))?))
+}
 
 /// The replacements of this unit: (address, adapter, name).
 /// RiderResetSub_IsLocalPlayer called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

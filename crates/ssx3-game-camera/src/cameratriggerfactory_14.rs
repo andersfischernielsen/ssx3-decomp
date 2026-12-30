@@ -18,7 +18,6 @@
 //! slots, and the scratch values the old bodies leave in registers and FPU registers. Kernel
 //! services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -109,6 +108,7 @@ enum Value {
 }
 
 use Value::{Bits, Pool};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 const BITS_ONE: Value = Bits(0x3f80_0000);
 const BITS_HALF: Value = Bits(0x3f00_0000);
 const BITS_ZERO: Value = Bits(0);
@@ -265,24 +265,22 @@ pub fn post_race_1_chase_camera_global_ctor(c: &mut Cpu) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_post_race_1chase_camera_algorithm_static_init(c: &mut Cpu) {
+    adapt(c, e_post_race_1chase_camera_algorithm_static_init)
 }
 
-fn a_post_race_1chase_camera_algorithm_static_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    post_race_1chase_camera_algorithm_static_init(c, arg64(c, 0), arg64(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+fn e_post_race_1chase_camera_algorithm_static_init(c: &mut Cpu, a: &Args) -> Done {
+    post_race_1chase_camera_algorithm_static_init(c, a.d(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_post_race_1_chase_camera_global_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = post_race_1_chase_camera_global_ctor(c);
-    done_void(c, ra, r);
+    adapt(c, e_post_race_1_chase_camera_global_ctor)
+}
+
+fn e_post_race_1_chase_camera_global_ctor(c: &mut Cpu, _: &Args) -> Done {
+    post_race_1_chase_camera_global_ctor(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

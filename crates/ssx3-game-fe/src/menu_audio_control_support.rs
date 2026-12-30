@@ -14,14 +14,16 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{A2, GP, RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
+use ssx3_ee_rt::cpu::reg::{A2, GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, BANK_MONITOR, SOUND_SYS, SPEECH_SYS, SsxAudio, audio_vbase, read_audio,
     read_audio_base, with_audio, with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::vbase::vbase;
 
 const BANK_SIZE: u32 = 0x60;
@@ -233,47 +235,55 @@ pub fn fade_out(c: &mut Cpu, player: u64, duration: FpuF32) -> Flow {
     Ok(())
 }
 
-macro_rules! adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let return_address = c.g[RA][0];
-            let object = abi::arg64(c, 0);
-            if $body(c, object).is_ok() {
-                c.g[RA][0] = return_address;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 fn unload_bank_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let manager = abi::arg64(c, 0);
-    let bank = abi::arg(c, 1);
-    if unload_bank(c, manager, bank).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, unload_bank_adapter_entry)
 }
 
-adapter!(pause_sfx_adapter, pause_sfx);
-adapter!(resume_all_adapter, resume_all);
+fn unload_bank_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let manager = a.d(0);
+    let bank = a.w(1);
+    unload_bank(c, manager, bank)?;
+    Ok(Out::VOID)
+}
+
+fn pause_sfx_adapter(c: &mut Cpu) {
+    adapt(c, pause_sfx_adapter_entry)
+}
+
+fn pause_sfx_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    pause_sfx(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn resume_all_adapter(c: &mut Cpu) {
+    adapt(c, resume_all_adapter_entry)
+}
+
+fn resume_all_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    resume_all(c, object)?;
+    Ok(Out::VOID)
+}
 
 fn reset_distances_adapter(c: &mut Cpu) {
-    let monitor = abi::arg64(c, 0);
+    adapt(c, reset_distances_adapter_entry)
+}
+
+fn reset_distances_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let monitor = a.d(0);
     reset_distances(c, monitor);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn sound_manager_ref_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let reference = abi::arg64(c, 0);
-    let mode = abi::arg64(c, 1);
-    if let Ok(result) = sound_manager_ref_stop_all(c, reference, mode) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, sound_manager_ref_adapter_entry)
+}
+
+fn sound_manager_ref_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let reference = a.d(0);
+    let mode = a.d(1);
+    Ok(Out::raw(sound_manager_ref_stop_all(c, reference, mode)?))
 }
 
 fn stop_stream_adapter(c: &mut Cpu) {
@@ -286,18 +296,45 @@ fn stop_stream_adapter(c: &mut Cpu) {
     }
 }
 
-adapter!(pause_song_adapter, pause_song);
-adapter!(resume_song_adapter, resume_song);
-adapter!(stop_song_adapter, stop_song);
+fn pause_song_adapter(c: &mut Cpu) {
+    adapt(c, pause_song_adapter_entry)
+}
+
+fn pause_song_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    pause_song(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn resume_song_adapter(c: &mut Cpu) {
+    adapt(c, resume_song_adapter_entry)
+}
+
+fn resume_song_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    resume_song(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn stop_song_adapter(c: &mut Cpu) {
+    adapt(c, stop_song_adapter_entry)
+}
+
+fn stop_song_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    stop_song(c, object)?;
+    Ok(Out::VOID)
+}
 
 fn fade_out_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let player = abi::arg64(c, 0);
-    let duration = abi::farg(c, 0);
-    if fade_out(c, player, duration).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, fade_out_adapter_entry)
+}
+
+fn fade_out_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    let duration = a.f(0);
+    fade_out(c, player, duration)?;
+    Ok(Out::VOID)
 }
 
 /// SndBankMan_UnloadBank called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

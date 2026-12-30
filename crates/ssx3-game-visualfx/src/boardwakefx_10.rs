@@ -33,7 +33,6 @@
 //! callee/loaded word), and `SnowFall_Render`'s VU0 leftovers (`vf1`..`vf5` of the movement
 //! subtract and the matrix copy). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use crate::lensfx_state::{FlareElement, FlareSet, LensFx, element_addr, list_count, set_addr};
 use crate::ps2f::{FpuF32, VuF32};
@@ -41,7 +40,7 @@ use crate::snowstate::{SnowBox, SnowFall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lens::{lens_vptr, read_lens_views};
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_base::scratch::lend;
@@ -738,43 +737,38 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_lens_fx_project_source(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_project_source(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_lens_fx_project_source)
+}
+
+fn e_lens_fx_project_source(c: &mut Cpu, a: &Args) -> Done {
+    lens_fx_project_source(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_lens_fx_update_source_visibility(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_update_source_visibility(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_update_source_visibility)
+}
+
+fn e_lens_fx_update_source_visibility(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lens_fx_update_source_visibility(c, a.d(0))?))
 }
 
 fn a_snowfall_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snowfall_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_snowfall_update)
+}
+
+fn e_snowfall_update(c: &mut Cpu, a: &Args) -> Done {
+    snowfall_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_snow_fall_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snow_fall_render(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_snow_fall_render)
+}
+
+fn e_snow_fall_render(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snow_fall_render(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

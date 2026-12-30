@@ -17,7 +17,7 @@
 //! argument registers the old bodies leave behind for callees that do not read them, the `v0`
 //! leftovers of void functions, and the FPU scratch registers (`f1`/`f20`).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -29,7 +29,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_of, audio_vbase, read_audio, with_audio,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, ai_table_word, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -602,122 +602,185 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_stop_all_object_loops(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stop_all_object_loops(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_stop_all_object_loops)
+}
+
+fn e_stop_all_object_loops(c: &mut Cpu, a: &Args) -> Done {
+    stop_all_object_loops(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_play_hit_boost_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = play_hit_boost_sound(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_play_hit_boost_sound)
+}
+
+fn e_play_hit_boost_sound(c: &mut Cpu, a: &Args) -> Done {
+    play_hit_boost_sound(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_play_rail_change_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = play_rail_change_sound(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_play_rail_change_sound)
+}
+
+fn e_play_rail_change_sound(c: &mut Cpu, a: &Args) -> Done {
+    play_rail_change_sound(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_on_bonus_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = on_bonus_trick(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_on_bonus_trick)
+}
+
+fn e_on_bonus_trick(c: &mut Cpu, a: &Args) -> Done {
+    on_bonus_trick(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_start_loop_sfx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = start_loop_sfx(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_start_loop_sfx)
+}
+
+fn e_start_loop_sfx(c: &mut Cpu, a: &Args) -> Done {
+    start_loop_sfx(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_stop_loop_sfx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stop_loop_sfx_args(c, arg(c, 0), crate::abi::farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_stop_loop_sfx)
+}
+
+fn e_stop_loop_sfx(c: &mut Cpu, a: &Args) -> Done {
+    stop_loop_sfx_args(c, a.w(0), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_on_mission_abort(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = on_mission_abort(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_on_mission_abort)
+}
+
+fn e_on_mission_abort(c: &mut Cpu, a: &Args) -> Done {
+    on_mission_abort(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_reset_wipeout_sfx(c: &mut Cpu) {
-    reset_wipeout_sfx(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_reset_wipeout_sfx)
+}
+
+fn e_reset_wipeout_sfx(c: &mut Cpu, a: &Args) -> Done {
+    reset_wipeout_sfx(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_stop_rider_loops(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stop_rider_loops(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_stop_rider_loops)
+}
+
+fn e_stop_rider_loops(c: &mut Cpu, a: &Args) -> Done {
+    stop_rider_loops(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_current_speech_category(c: &mut Cpu) {
-    let v = get_current_speech_category(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_get_current_speech_category)
+}
+
+fn e_get_current_speech_category(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_current_speech_category(c, a.w(0), a.d(1))))
 }
 
 fn a_is_dj_speech_on(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = is_dj_speech_on(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_is_dj_speech_on)
+}
+
+fn e_is_dj_speech_on(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(is_dj_speech_on(c, a.w(0))?))
 }
 
 fn a_audio_is_pa_speech_on(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_is_pa_speech_on(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_audio_is_pa_speech_on)
+}
+
+fn e_audio_is_pa_speech_on(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(audio_is_pa_speech_on(c, a.w(0))?))
 }
 
 fn a_audio_is_arcade_speech_on(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_is_arcade_speech_on(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_audio_is_arcade_speech_on)
+}
+
+fn e_audio_is_arcade_speech_on(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(audio_is_arcade_speech_on(c, a.w(0))?))
 }
 
 fn a_character_to_speech_mask(c: &mut Cpu) {
-    let v = character_to_speech_mask(c, arg64(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_character_to_speech_mask)
+}
+
+fn e_character_to_speech_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(character_to_speech_mask(c, a.d(0), a.d(1))))
 }
 
 fn a_unload_grunt_banks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = unload_grunt_banks(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_unload_grunt_banks)
+}
+
+fn e_unload_grunt_banks(c: &mut Cpu, a: &Args) -> Done {
+    unload_grunt_banks(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_say_20b9_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_say_20b9_callback(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_rider_say_20b9_callback)
+}
+
+fn e_rider_say_20b9_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_say_20b9_callback(c, a.w(0), a.w(1))?))
 }
 
 fn a_rider_say_20bd(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_say_20bd(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_say_20bd)
+}
+
+fn e_rider_say_20bd(c: &mut Cpu, a: &Args) -> Done {
+    rider_say_20bd(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_on_script_rider_speech2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = on_script_rider_speech2(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_on_script_rider_speech2)
+}
+
+fn e_on_script_rider_speech2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(on_script_rider_speech2(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_on_script_rider_speech01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = on_script_rider_speech01(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_on_script_rider_speech01)
+}
+
+fn e_on_script_rider_speech01(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(on_script_rider_speech01(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_character_to_voice_mask(c: &mut Cpu) {
-    let v = character_to_voice_mask(c, arg64(c, 1), arg64(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_character_to_voice_mask)
+}
+
+fn e_character_to_voice_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(character_to_voice_mask(c, a.d(1), a.d(2))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

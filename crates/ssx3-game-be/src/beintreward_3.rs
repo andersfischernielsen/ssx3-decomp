@@ -19,12 +19,12 @@
 //! charges no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services:
 //! none.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -572,139 +572,153 @@ pub fn reward_unlock_poster(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_leaf_u32(c: &mut Cpu, v: u32) {
-    set_ret(c, v);
-    ret(c);
-}
-
 fn done_leaf_u64(c: &mut Cpu, v: u64) {
     c.g[V0][0] = v;
     ret(c);
 }
 
 fn a_reward_new_rewards_test_bit(c: &mut Cpu) {
-    let v = reward_new_rewards_test_bit(c, arg64(c, 1), arg64(c, 2));
-    done_leaf_u32(c, v);
+    adapt(c, e_reward_new_rewards_test_bit)
+}
+
+fn e_reward_new_rewards_test_bit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(reward_new_rewards_test_bit(c, a.d(1), a.d(2))))
 }
 
 fn a_be_reward_int_add_new_reward(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_add_new_reward(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_be_reward_int_add_new_reward)
+}
+
+fn e_be_reward_int_add_new_reward(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_add_new_reward(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_count_new_rewards(c: &mut Cpu) {
-    let v = be_reward_int_count_new_rewards(c, arg64(c, 0));
-    done_leaf_u32(c, v);
+    adapt(c, e_be_reward_int_count_new_rewards)
+}
+
+fn e_be_reward_int_count_new_rewards(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_count_new_rewards(c, a.d(0))))
 }
 
 fn a_be_reward_int_get_new_reward_count(c: &mut Cpu) {
-    let v = be_reward_int_get_new_reward_count(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_leaf_u32(c, v);
+    adapt(c, e_be_reward_int_get_new_reward_count)
+}
+
+fn e_be_reward_int_get_new_reward_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_new_reward_count(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )))
 }
 
 fn a_be_reward_int_get_new_reward_bits(c: &mut Cpu) {
-    let v = be_reward_int_get_new_reward_bits(c, arg64(c, 0), arg64(c, 1));
-    done_leaf_u32(c, v);
+    adapt(c, e_be_reward_int_get_new_reward_bits)
+}
+
+fn e_be_reward_int_get_new_reward_bits(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_new_reward_bits(
+        c,
+        a.d(0),
+        a.d(1),
+    )))
 }
 
 fn a_rewards_file_ctor(c: &mut Cpu) {
-    let v = rewards_file_ctor(c, arg64(c, 0));
-    done_leaf_u64(c, v);
+    adapt(c, e_rewards_file_ctor)
+}
+
+fn e_rewards_file_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rewards_file_ctor(c, a.d(0))))
 }
 
 fn a_rewards_file_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rewards_file_dtor(c, arg64(c, 0), arg64(c, 1));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_rewards_file_dtor)
+}
+
+fn e_rewards_file_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rewards_file_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_rewards_file_parse(c: &mut Cpu) {
-    let v = rewards_file_parse(c, arg64(c, 0), arg64(c, 1));
-    done_leaf_u64(c, v);
+    adapt(c, e_rewards_file_parse)
+}
+
+fn e_rewards_file_parse(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rewards_file_parse(c, a.d(0), a.d(1))))
 }
 
 fn a_be_reward_int_get_next_collectible_threshold(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_next_collectible_threshold(
+    adapt(c, e_be_reward_int_get_next_collectible_threshold)
+}
+
+fn e_be_reward_int_get_next_collectible_threshold(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_get_next_collectible_threshold(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_get_next_mission_threshold(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_next_mission_threshold(
+    adapt(c, e_be_reward_int_get_next_mission_threshold)
+}
+
+fn e_be_reward_int_get_next_mission_threshold(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_get_next_mission_threshold(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_begin_reward_tracking(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_begin_reward_tracking(c, arg64(c, 0));
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_be_reward_int_begin_reward_tracking)
+}
+
+fn e_be_reward_int_begin_reward_tracking(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_begin_reward_tracking(c, a.d(0))?))
 }
 
 fn a_be_reward_int_get_audio_system_field504(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_audio_system_field504(
+    adapt(c, e_be_reward_int_get_audio_system_field504)
+}
+
+fn e_be_reward_int_get_audio_system_field504(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_get_audio_system_field504(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_reward_unlock_poster(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = reward_unlock_poster(
+    adapt(c, e_reward_unlock_poster)
+}
+
+fn e_reward_unlock_poster(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(reward_unlock_poster(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

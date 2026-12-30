@@ -18,14 +18,13 @@
 //! behind, the `v0` of the `void` functions (the constructor returns `this` whole), and the stale
 //! registers of callees that take fewer.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -314,54 +313,46 @@ fn boost_modifier_v07(c: &mut Cpu, this: u32, obj: u64) -> R<()> {
 
 // --- Adapters. --------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the whole 64-bit result and the caller's return address
-/// back (nothing if a callee unwound).
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// Finish a `void` function that made calls: the caller's return address back (nothing if a
-/// callee unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_collision_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = collision_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_collision_global_ctors)
+}
+
+fn e_collision_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    collision_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_boost_node_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_node_ctor(
+    adapt(c, e_boost_node_ctor)
+}
+
+fn e_boost_node_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(boost_node_ctor(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_boost_node_apply_boost(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_node_apply_boost(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boost_node_apply_boost)
+}
+
+fn e_boost_node_apply_boost(c: &mut Cpu, a: &Args) -> Done {
+    boost_node_apply_boost(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_boost_modifier_v07(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_modifier_v07(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boost_modifier_v07)
+}
+
+fn e_boost_modifier_v07(c: &mut Cpu, a: &Args) -> Done {
+    boost_modifier_v07(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

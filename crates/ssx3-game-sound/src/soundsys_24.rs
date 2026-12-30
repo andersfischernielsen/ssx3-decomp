@@ -32,7 +32,7 @@
 //! doubleword-aligned, so the generated unaligned branch is never taken); the typed body reads
 //! the first word directly. Kernel services: none (all calls are guest calls).
 
-use crate::abi::{arg, arg64, farg, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -42,6 +42,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -547,28 +548,38 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_ssx_audio_system_on_start_gate_open(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_on_start_gate_open(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_on_start_gate_open)
+}
+
+fn e_ssx_audio_system_on_start_gate_open(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_on_start_gate_open(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_play_multiplier_sfx(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        ssx_audio_system_play_multiplier_sfx(c, arg(c, 0), arg64(c, 1), arg64(c, 2), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_play_multiplier_sfx)
+}
+
+fn e_ssx_audio_system_play_multiplier_sfx(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_play_multiplier_sfx(c, a.w(0), a.d(1), a.d(2), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_set_language(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_set_language(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_set_language)
+}
+
+fn e_ssx_audio_system_set_language(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_set_language(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_get_language_mask(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_get_language_mask(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_get_language_mask)
+}
+
+fn e_ssx_audio_get_language_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_get_language_mask(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

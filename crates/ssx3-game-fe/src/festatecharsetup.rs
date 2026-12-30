@@ -10,10 +10,12 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
 const STATE_VTABLE: u32 = 0x08;
@@ -446,44 +448,105 @@ fn init_preview(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
-macro_rules! void_adapter {
-    ($name:ident, $body:ident, [$($arg:literal),*]) => {
-        fn $name(c: &mut Cpu) {
-            let args = [$(abi::arg64(c, $arg)),*];
-            let ra = c.g[RA][0];
-            if $body(c, $(args[$arg]),*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn update_a(c: &mut Cpu) {
+    adapt(c, update_a_entry)
 }
 
-void_adapter!(update_a, update, [0]);
-void_adapter!(set_active_a, set_preview_active, [0, 1]);
-void_adapter!(dtor_a, dtor, [0, 1]);
-void_adapter!(init_a, init, [0]);
-void_adapter!(shutdown_a, shutdown, [0]);
-void_adapter!(widget_action_a, on_widget_action, [0, 1, 2]);
-void_adapter!(update_preview_a, update_preview, [0]);
-void_adapter!(init_preview_a, init_preview, [0]);
+fn update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0)];
+    update(c, args[0])?;
+    Ok(Out::VOID)
+}
+
+fn set_active_a(c: &mut Cpu) {
+    adapt(c, set_active_a_entry)
+}
+
+fn set_active_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0), a.d(1)];
+    set_preview_active(c, args[0], args[1])?;
+    Ok(Out::VOID)
+}
+
+fn dtor_a(c: &mut Cpu) {
+    adapt(c, dtor_a_entry)
+}
+
+fn dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0), a.d(1)];
+    dtor(c, args[0], args[1])?;
+    Ok(Out::VOID)
+}
+
+fn init_a(c: &mut Cpu) {
+    adapt(c, init_a_entry)
+}
+
+fn init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0)];
+    init(c, args[0])?;
+    Ok(Out::VOID)
+}
+
+fn shutdown_a(c: &mut Cpu) {
+    adapt(c, shutdown_a_entry)
+}
+
+fn shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0)];
+    shutdown(c, args[0])?;
+    Ok(Out::VOID)
+}
+
+fn widget_action_a(c: &mut Cpu) {
+    adapt(c, widget_action_a_entry)
+}
+
+fn widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0), a.d(1), a.d(2)];
+    on_widget_action(c, args[0], args[1], args[2])?;
+    Ok(Out::VOID)
+}
+
+fn update_preview_a(c: &mut Cpu) {
+    adapt(c, update_preview_a_entry)
+}
+
+fn update_preview_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0)];
+    update_preview(c, args[0])?;
+    Ok(Out::VOID)
+}
+
+fn init_preview_a(c: &mut Cpu) {
+    adapt(c, init_preview_a_entry)
+}
+
+fn init_preview_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.d(0)];
+    init_preview(c, args[0])?;
+    Ok(Out::VOID)
+}
 
 fn notify_a(c: &mut Cpu) {
-    let result = on_widget_notify(abi::arg64(c, 2));
+    adapt(c, notify_a_entry)
+}
+
+fn notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let result = on_widget_notify(a.d(2));
     abi::set_ret(c, result);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn rider_detail_ctor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let engine = abi::arg64(c, 1);
-    let player = abi::arg64(c, 2) as i8;
-    let ra = c.g[RA][0];
-    if let Ok(result) = rider_detail_ctor(c, this, engine, player) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, rider_detail_ctor_a_entry)
+}
+
+fn rider_detail_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let player = a.d(2) as i8;
+    Ok(Out::raw(rider_detail_ctor(c, this, engine, player)?))
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

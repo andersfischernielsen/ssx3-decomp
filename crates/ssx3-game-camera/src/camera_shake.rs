@@ -6,6 +6,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_base::replay::{is_playback, replay_state};
 
@@ -163,10 +164,12 @@ fn wobble_angle(c: &mut Cpu, wobble: Addr) -> FpuF32 {
 }
 
 fn a_wobble_angle(c: &mut Cpu) {
-    let wobble = Addr(abi::arg(c, 0));
-    let angle = wobble_angle(c, wobble);
-    abi::set_fret(c, angle);
-    abi::ret(c);
+    adapt(c, e_wobble_angle)
+}
+
+fn e_wobble_angle(c: &mut Cpu, a: &Args) -> Done {
+    let wobble = Addr(a.w(0));
+    Ok(Out::fpu(wobble_angle(c, wobble)))
 }
 
 /// CameraWobble_GetAngle called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

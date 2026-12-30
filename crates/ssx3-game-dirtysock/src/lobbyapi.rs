@@ -39,7 +39,7 @@
 //! loop heads), and stale argument registers for callees that ignore them. Kernel services:
 //! none (the RPC/libc calls are guest calls by address).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, arg64, ret};
 use crate::buddyapi_4::{Request, answer_at};
 use crate::buddyapi_5::received;
 use crate::call::Unwound;
@@ -51,7 +51,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -617,13 +617,6 @@ pub fn net_game_util_locate(c: &mut Cpu, util: u64, name: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -633,9 +626,12 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_net_game_link_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_link_destroy(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_net_game_link_destroy)
+}
+
+fn e_net_game_link_destroy(c: &mut Cpu, a: &Args) -> Done {
+    net_game_link_destroy(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_net_game_link_copy_stats(c: &mut Cpu) {
@@ -646,35 +642,35 @@ fn a_net_game_link_copy_stats(c: &mut Cpu) {
 }
 
 fn a_net_game_link_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_link_status(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_link_status)
+}
+
+fn e_net_game_link_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_link_status(c, a.w(0))?))
 }
 
 fn a_net_game_link_peek_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_link_peek_packet(c, arg(c, 0), arg64(c, 1));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_net_game_link_peek_packet)
+}
+
+fn e_net_game_link_peek_packet(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(net_game_link_peek_packet(c, a.w(0), a.d(1))?))
 }
 
 fn a_net_game_link_send(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_link_send(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_net_game_link_send)
+}
+
+fn e_net_game_link_send(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(net_game_link_send(c, a.w(0), a.d(1), a.d(2))?))
 }
 
 fn a_net_game_link_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_link_create(c, arg64(c, 0), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_link_create)
+}
+
+fn e_net_game_link_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_link_create(c, a.d(0), a.d(2))?))
 }
 
 fn a_net_game_link_recv(c: &mut Cpu) {
@@ -686,69 +682,91 @@ fn a_net_game_link_recv(c: &mut Cpu) {
 }
 
 fn a_net_game_link_control(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_link_control(c, arg(c, 0), arg64(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_link_control)
+}
+
+fn e_net_game_link_control(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_link_control(c, a.w(0), a.d(1), a.w(2))?))
 }
 
 fn a_net_game_util_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_reset(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_reset)
+}
+
+fn e_net_game_util_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_util_reset(c, a.d(0))?))
 }
 
 fn a_net_game_util_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_status(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_status)
+}
+
+fn e_net_game_util_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_util_status(c, a.d(0), a.d(1))?))
 }
 
 fn a_net_game_util_stat(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_stat(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_stat)
+}
+
+fn e_net_game_util_stat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_util_stat(c, a.d(0))?))
 }
 
 fn a_net_game_util_withdraw(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_withdraw(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_withdraw)
+}
+
+fn e_net_game_util_withdraw(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_util_withdraw(c, a.d(0))?))
 }
 
 fn a_net_game_util_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_create(c);
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_create)
+}
+
+fn e_net_game_util_create(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(net_game_util_create(c)?))
 }
 
 fn a_net_game_util_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_destroy(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_destroy)
+}
+
+fn e_net_game_util_destroy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_util_destroy(c, a.d(0))?))
 }
 
 fn a_net_game_util_connect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_connect(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_connect)
+}
+
+fn e_net_game_util_connect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_util_connect(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_net_game_util_complete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_complete(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_complete)
+}
+
+fn e_net_game_util_complete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_util_complete(c, a.d(0))?))
 }
 
 fn a_net_game_util_advert(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_advert(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_advert)
+}
+
+fn e_net_game_util_advert(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_util_advert(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_net_game_util_locate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_game_util_locate(c, arg64(c, 0), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_net_game_util_locate)
+}
+
+fn e_net_game_util_locate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_game_util_locate(c, a.d(0), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

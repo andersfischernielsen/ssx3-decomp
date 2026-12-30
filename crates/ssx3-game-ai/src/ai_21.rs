@@ -22,12 +22,12 @@
 //! 64-bit compare of callee results (the typed side compares the low 32 bits; the callees answer
 //! sign-extended words).
 
-use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     RAILSLIDE_MOTION, read_board_press_control, read_railslide_motion, with_board_press_control,
 };
@@ -483,33 +483,25 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_rider_board_press_sub_update_balance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_board_press_sub_update_balance(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_rider_board_press_sub_update_balance)
+}
+
+fn e_rider_board_press_sub_update_balance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_board_press_sub_update_balance(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_rider_railslide_sub_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_railslide_sub_handle_input(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_railslide_sub_handle_input)
+}
+
+fn e_rider_railslide_sub_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_railslide_sub_handle_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -69,7 +69,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{read_frame, with_frame, with_frame_matrix};
 use ssx3_game_util::math_sincos::sin_cos;
 
@@ -168,14 +168,6 @@ fn call_regs(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
 fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// [`done64`] for a function with no result.
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -360,21 +352,30 @@ pub fn intersect_info_find_key_segment(
 // --- Override adapters. ------------------------------------------------------------------------
 
 fn a_anim_combo_v52(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_combo_v52(c, arg64(c, 0) as u32);
-    done_void(c, ra, r);
+    adapt(c, e_anim_combo_v52)
+}
+
+fn e_anim_combo_v52(c: &mut Cpu, a: &Args) -> Done {
+    anim_combo_v52(c, a.d(0) as u32)?;
+    Ok(Out::VOID)
 }
 
 fn a_intersect_info_evaluate_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_evaluate_matrix(c, arg64(c, 0), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_intersect_info_evaluate_matrix)
+}
+
+fn e_intersect_info_evaluate_matrix(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_evaluate_matrix(c, a.d(0), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_intersect_info_evaluate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intersect_info_evaluate(c, arg64(c, 0), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_intersect_info_evaluate)
+}
+
+fn e_intersect_info_evaluate(c: &mut Cpu, a: &Args) -> Done {
+    intersect_info_evaluate(c, a.d(0), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_intersect_info_find_key_segment(c: &mut Cpu) {

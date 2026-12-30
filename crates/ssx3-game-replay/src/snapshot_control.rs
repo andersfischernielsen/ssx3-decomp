@@ -13,7 +13,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::{
     FRAME_LIST_AT, FREE_FRAME_LIST_AT, read_frame, read_frame_list, read_replay, replay_state,
@@ -144,9 +144,12 @@ fn done(c: &mut Cpu, ra: u64, flow: Flow) {
 }
 
 fn a_add_snapshot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flow = add_snapshot(c, arg64(c, 0));
-    done(c, ra, flow);
+    adapt(c, e_add_snapshot)
+}
+
+fn e_add_snapshot(c: &mut Cpu, a: &Args) -> Done {
+    add_snapshot(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_find_snapshot(c: &mut Cpu) {
@@ -162,15 +165,21 @@ fn a_stop_recording(c: &mut Cpu) {
 }
 
 fn a_free_snapshot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flow = free_snapshot(c, arg64(c, 0), arg64(c, 1));
-    done(c, ra, flow);
+    adapt(c, e_free_snapshot)
+}
+
+fn e_free_snapshot(c: &mut Cpu, a: &Args) -> Done {
+    free_snapshot(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_seek_to_snapshot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flow = seek_to_snapshot(c, arg(c, 0), arg64(c, 1));
-    done(c, ra, flow);
+    adapt(c, e_seek_to_snapshot)
+}
+
+fn e_seek_to_snapshot(c: &mut Cpu, a: &Args) -> Done {
+    seek_to_snapshot(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cancel_instant_replay(c: &mut Cpu) {
@@ -180,9 +189,12 @@ fn a_cancel_instant_replay(c: &mut Cpu) {
 }
 
 fn a_finish(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let flow = finish(c, arg64(c, 0));
-    done(c, ra, flow);
+    adapt(c, e_finish)
+}
+
+fn e_finish(c: &mut Cpu, a: &Args) -> Done {
+    finish(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

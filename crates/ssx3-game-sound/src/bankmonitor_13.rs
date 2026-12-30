@@ -33,7 +33,7 @@
 //! void functions, and the dead stack read of `PATH_AddTrack` at `sp+8` (its value is masked to
 //! the constant `0xffff00ff` in the old body). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use crate::sound_state::BankMonitorInstance;
@@ -42,6 +42,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, read_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::pathfinder::{PathTrack, read_player, read_request, read_track, with_track};
 use ssx3_game_base::scratch::lend;
 
@@ -722,14 +723,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_i32(c: &mut Cpu, ra: u64, r: R<i32>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = sx(v as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
@@ -738,57 +731,65 @@ fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_path_add_track(c: &mut Cpu) {
+    adapt(c, e_path_add_track)
 }
 
-fn a_path_add_track(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_add_track(
+fn e_path_add_track(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_add_track(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-        arg(c, 7),
-    );
-    done_i32(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.w(3),
+        a.w(4),
+        a.w(5),
+        a.w(6),
+        a.w(7),
+    )? as u32))
 }
 
 fn a_path_stop_tracks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_stop_tracks(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_path_stop_tracks)
+}
+
+fn e_path_stop_tracks(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_stop_tracks(c, a.w(0))?))
 }
 
 fn a_music_player_empty_playlist_hook(c: &mut Cpu) {
+    adapt(c, e_music_player_empty_playlist_hook)
+}
+
+fn e_music_player_empty_playlist_hook(c: &mut Cpu, _: &Args) -> Done {
     music_player_empty_playlist_hook(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_music_player_get_song_data_buffer(c: &mut Cpu) {
-    let v = music_player_get_song_data_buffer(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_music_player_get_song_data_buffer)
+}
+
+fn e_music_player_get_song_data_buffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(music_player_get_song_data_buffer(c, a.w(0))))
 }
 
 fn a_bank_monitor_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_bank_monitor_dtor)
+}
+
+fn e_bank_monitor_dtor(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_bank_monitor_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_base_dtor(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_bank_monitor_base_dtor)
+}
+
+fn e_bank_monitor_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    bank_monitor_base_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_bank_monitor_fade_out_handle(c: &mut Cpu) {
@@ -798,39 +799,54 @@ fn a_bank_monitor_fade_out_handle(c: &mut Cpu) {
 }
 
 fn a_bank_monitor_count_playing(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_count_playing(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_bank_monitor_count_playing)
+}
+
+fn e_bank_monitor_count_playing(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_monitor_count_playing(c, a.w(0))?))
 }
 
 fn a_bank_monitor_count_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_monitor_count_active(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_bank_monitor_count_active)
+}
+
+fn e_bank_monitor_count_active(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_monitor_count_active(c, a.w(0))?))
 }
 
 fn a_path_plat_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_alloc(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_path_plat_alloc)
+}
+
+fn e_path_plat_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(path_plat_alloc(c, a.w(0))?))
 }
 
 fn a_path_plat_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_free(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_path_plat_free)
+}
+
+fn e_path_plat_free(c: &mut Cpu, a: &Args) -> Done {
+    path_plat_free(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_path_plat_get_track_position(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_get_track_position(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_path_plat_get_track_position)
+}
+
+fn e_path_plat_get_track_position(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(path_plat_get_track_position(c, a.w(0))?))
 }
 
 fn a_path_plat_find_queued_by_id(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = path_plat_find_queued_by_id(c, arg(c, 0), arg64(c, 1));
-    done_i32(c, ra, r);
+    adapt(c, e_path_plat_find_queued_by_id)
+}
+
+fn e_path_plat_find_queued_by_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        path_plat_find_queued_by_id(c, a.w(0), a.d(1))? as u32
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -24,13 +24,13 @@
 //! callee-saved register spills, and the stale argument registers the old bodies leave for callees
 //! that do not read them. Floats: none. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_reg, set_ret};
+use crate::abi::{ret, set_reg, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -386,62 +386,104 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_active_camera_trigger_list_clear(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = active_camera_trigger_list_clear(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_active_camera_trigger_list_clear)
+}
+
+fn e_active_camera_trigger_list_clear(c: &mut Cpu, a: &Args) -> Done {
+    active_camera_trigger_list_clear(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_active_camera_trigger_list_clear_flags(c: &mut Cpu) {
-    active_camera_trigger_list_clear_flags(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_active_camera_trigger_list_clear_flags)
+}
+
+fn e_active_camera_trigger_list_clear_flags(c: &mut Cpu, a: &Args) -> Done {
+    active_camera_trigger_list_clear_flags(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_active_camera_trigger_list_find(c: &mut Cpu) {
-    let v = active_camera_trigger_list_find(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_active_camera_trigger_list_find)
+}
+
+fn e_active_camera_trigger_list_find(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(active_camera_trigger_list_find(
+        c,
+        a.w(0),
+        a.d(1),
+    )))
 }
 
 fn a_active_camera_trigger_list_find_by_id(c: &mut Cpu) {
-    let v = active_camera_trigger_list_find_by_id(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_active_camera_trigger_list_find_by_id)
+}
+
+fn e_active_camera_trigger_list_find_by_id(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(active_camera_trigger_list_find_by_id(
+        c,
+        a.w(0),
+        a.d(1),
+    )))
 }
 
 fn a_active_camera_trigger_list_add(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = active_camera_trigger_list_add(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_active_camera_trigger_list_add)
+}
+
+fn e_active_camera_trigger_list_add(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(active_camera_trigger_list_add(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_active_camera_trigger_list_remove(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = active_camera_trigger_list_remove(c, arg(c, 0), arg64(c, 1));
-    done(c, ra, r);
+    adapt(c, e_active_camera_trigger_list_remove)
+}
+
+fn e_active_camera_trigger_list_remove(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(active_camera_trigger_list_remove(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 fn a_camera_trigger_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_ctor(c, arg64(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_camera_trigger_man_ctor)
+}
+
+fn e_camera_trigger_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(camera_trigger_man_ctor(c, a.d(0))?))
 }
 
 fn a_camera_trigger_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_dtor)
+}
+
+fn e_camera_trigger_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_reset)
+}
+
+fn e_camera_trigger_man_reset(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_man_reset_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_reset_active(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_camera_trigger_man_reset_active)
+}
+
+fn e_camera_trigger_man_reset_active(c: &mut Cpu, a: &Args) -> Done {
+    camera_trigger_man_reset_active(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

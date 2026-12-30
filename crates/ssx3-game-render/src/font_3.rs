@@ -17,11 +17,11 @@
 //! delivery at the empty-loop back edges (native code charges no cycles, so the 60 Hz boundary
 //! fixtures never make an event due). Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -394,18 +394,12 @@ fn renderer_construct_statics(c: &mut Cpu) -> R<()> {
 
 // --- Adapter. ----------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_renderer_static_init_destroy(c: &mut Cpu) {
+    adapt(c, e_renderer_static_init_destroy)
 }
 
-fn a_renderer_static_init_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = renderer_static_init_destroy(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+fn e_renderer_static_init_destroy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(renderer_static_init_destroy(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

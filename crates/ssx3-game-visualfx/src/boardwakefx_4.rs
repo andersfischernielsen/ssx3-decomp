@@ -20,14 +20,13 @@
 //! fixtures never make an event due), and FPU/VU leftovers outside what the
 //! old body's callers observe. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use crate::snowstate::SnowBox;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::race::rider_handler::with_player_indicator_fx;
 use ssx3_game_base::view_man::current_view;
@@ -895,13 +894,6 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_plain_u64(c: &mut Cpu, ra: u64, v: u64) {
     c.g[V0][0] = v;
     c.g[RA][0] = ra;
@@ -915,129 +907,175 @@ fn done_fpu(c: &mut Cpu, ra: u64, v: FpuF32) {
 }
 
 fn a_c_player_pulse_fx_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    c_player_pulse_fx_reset(c, arg(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_c_player_pulse_fx_reset)
+}
+
+fn e_c_player_pulse_fx_reset(c: &mut Cpu, a: &Args) -> Done {
+    c_player_pulse_fx_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_c_transition_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_c_transition_man_ctor)
+}
+
+fn e_c_transition_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_transition_man_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_c_transition_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_transition_man_dtor)
+}
+
+fn e_c_transition_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_transition_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_transition_man_start_out(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_start_out(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), farg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_transition_man_start_out)
+}
+
+fn e_c_transition_man_start_out(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_transition_man_start_out(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.f(0),
+    )?))
 }
 
 fn a_c_transition_man_start_captured(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_start_captured(
+    adapt(c, e_c_transition_man_start_captured)
+}
+
+fn e_c_transition_man_start_captured(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_transition_man_start_captured(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        farg(c, 0),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.f(0),
+    )?))
 }
 
 fn a_c_transition_man_set_paused(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_transition_man_set_paused(c, arg(c, 0), arg64(c, 1));
-    done_plain_u64(c, ra, v);
+    adapt(c, e_c_transition_man_set_paused)
+}
+
+fn e_c_transition_man_set_paused(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_transition_man_set_paused(c, a.w(0), a.d(1))))
 }
 
 fn a_c_transition_man_get_time_remaining(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_transition_man_get_time_remaining(c, arg(c, 0));
-    done_fpu(c, ra, v);
+    adapt(c, e_c_transition_man_get_time_remaining)
+}
+
+fn e_c_transition_man_get_time_remaining(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(c_transition_man_get_time_remaining(c, a.w(0))))
 }
 
 fn a_c_transition_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_transition_man_update)
+}
+
+fn e_c_transition_man_update(c: &mut Cpu, a: &Args) -> Done {
+    c_transition_man_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_transition_man_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_man_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_transition_man_render)
+}
+
+fn e_transition_man_render(c: &mut Cpu, a: &Args) -> Done {
+    transition_man_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_transition_man_script_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_script_activate(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_transition_man_script_activate)
+}
+
+fn e_c_transition_man_script_activate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_transition_man_script_activate(c, a.d(0))?))
 }
 
 fn a_c_transition_man_script_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_script_deactivate(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_transition_man_script_deactivate)
+}
+
+fn e_c_transition_man_script_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_transition_man_script_deactivate(c, a.d(0))?))
 }
 
 fn a_c_transition_man_script_is_running(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_transition_man_script_is_running(c, arg(c, 0));
-    done_plain_u64(c, ra, v);
+    adapt(c, e_c_transition_man_script_is_running)
+}
+
+fn e_c_transition_man_script_is_running(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_transition_man_script_is_running(c, a.w(0))))
 }
 
 fn a_c_transition_man_reset_effect_pool(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = c_transition_man_reset_effect_pool(c);
-    done_plain_u64(c, ra, v);
+    adapt(c, e_c_transition_man_reset_effect_pool)
+}
+
+fn e_c_transition_man_reset_effect_pool(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(c_transition_man_reset_effect_pool(c)))
 }
 
 fn a_transition_effect_free_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    transition_effect_free_data(c, arg64(c, 0));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_transition_effect_free_data)
+}
+
+fn e_transition_effect_free_data(c: &mut Cpu, a: &Args) -> Done {
+    transition_effect_free_data(c, a.d(0));
+    Ok(Out::VOID)
 }
 
 fn a_transition_effect_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = transition_effect_ctor(c, arg64(c, 0));
-    done_plain_u64(c, ra, v);
+    adapt(c, e_transition_effect_ctor)
+}
+
+fn e_transition_effect_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(transition_effect_ctor(c, a.d(0))))
 }
 
 fn a_snow_box_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snow_box_ctor(
+    adapt(c, e_snow_box_ctor)
+}
+
+fn e_snow_box_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snow_box_ctor(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        farg(c, 0),
-        farg(c, 1),
-        farg(c, 2),
-        farg(c, 3),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.f(0),
+        a.f(1),
+        a.f(2),
+        a.f(3),
+    )?))
 }
 
 fn a_snow_box_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = snow_box_reset(c, arg(c, 0));
-    done_plain_u64(c, ra, v);
+    adapt(c, e_snow_box_reset)
+}
+
+fn e_snow_box_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snow_box_reset(c, a.w(0))))
 }
 
 fn a_snow_box_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snow_box_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_snow_box_dtor)
+}
+
+fn e_snow_box_dtor(c: &mut Cpu, a: &Args) -> Done {
+    snow_box_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

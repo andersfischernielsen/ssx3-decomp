@@ -24,14 +24,13 @@
 //! leftovers on void paths, and the cloning loop's event back-edge (native code charges no
 //! cycles, so no event becomes due inside it). Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::multiparticle::rail_ref_part;
 use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     NODE_BOX_AT, adopt_box, adopt_mod_link, read_box, with_box, with_mod_link,
 };
@@ -711,55 +710,61 @@ pub fn rail_modifier_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_multi_spline_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_ctor(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_multi_spline_modifier_ctor)
+}
+
+fn e_multi_spline_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(multi_spline_modifier_ctor(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_multi_spline_modifier_alloc_arrays(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_alloc_arrays(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_spline_modifier_alloc_arrays)
+}
+
+fn e_multi_spline_modifier_alloc_arrays(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_alloc_arrays(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_multi_spline_modifier_clone_instances(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_clone_instances(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_spline_modifier_clone_instances)
+}
+
+fn e_multi_spline_modifier_clone_instances(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_clone_instances(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_modifier_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_modifier_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_rail_modifier_ctor)
+}
+
+fn e_rail_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rail_modifier_ctor(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_multi_spline_modifier_insert_node_instances(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_insert_node_instances(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_multi_spline_modifier_insert_node_instances)
+}
+
+fn e_multi_spline_modifier_insert_node_instances(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_insert_node_instances(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_modifier_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_modifier_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rail_modifier_v01)
+}
+
+fn e_rail_modifier_v01(c: &mut Cpu, a: &Args) -> Done {
+    rail_modifier_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

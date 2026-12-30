@@ -23,13 +23,13 @@
 //! them, and event back-edge delivery timing in the 60 Hz boundary fixtures (native code charges
 //! no cycles, so no event is due there). Kernel services: none. Held out of `TYPED`: none.
 
-use crate::abi::{arg64, set_ret};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -641,12 +641,11 @@ fn a_av_parse_justify(c: &mut Cpu) {
 }
 
 fn a_av_parse_int_field(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = av_parse_int_field(c, arg64(c, 0), arg64(c, 1), arg64(c, 2)) {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_av_parse_int_field)
+}
+
+fn e_av_parse_int_field(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(av_parse_int_field(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_av_find_token(c: &mut Cpu) {

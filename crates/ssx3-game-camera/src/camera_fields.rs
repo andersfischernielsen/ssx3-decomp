@@ -6,6 +6,7 @@ use crate::ps2f::{Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A1, A2, A3, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_chase, with_chase};
 
 /// `ChaseCamController` fields.
@@ -70,9 +71,13 @@ fn a_reset_state(c: &mut Cpu) {
 }
 
 fn a_set_target(c: &mut Cpu) {
-    let target = abi::arg(c, 1);
-    with_chase(c, abi::arg(c, 0), |a| a.target = target);
-    abi::ret(c);
+    adapt(c, e_set_target)
+}
+
+fn e_set_target(c: &mut Cpu, a: &Args) -> Done {
+    let target = a.w(1);
+    with_chase(c, a.w(0), |a| a.target = target);
+    Ok(Out::VOID)
 }
 
 /// Look at the rider's position.
@@ -83,11 +88,15 @@ fn set_look_at_from_rider(c: &mut Cpu, algorithm: Addr, state: Addr) -> Vec4 {
 }
 
 fn a_set_look_at_from_rider(c: &mut Cpu) {
-    let algorithm = Addr(abi::arg(c, 0));
-    let state = Addr(abi::arg(c, 1));
+    adapt(c, e_set_look_at_from_rider)
+}
+
+fn e_set_look_at_from_rider(c: &mut Cpu, a: &Args) -> Done {
+    let algorithm = Addr(a.w(0));
+    let state = Addr(a.w(1));
     let position = set_look_at_from_rider(c, algorithm, state);
     abi::set_gpr128(c, V0, position.to_bits());
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// Copy the eye, then the rotation. `out` can overlap the algorithm's rotation.
@@ -120,9 +129,13 @@ fn a_set_script_object(c: &mut Cpu) {
 }
 
 fn a_get_script_object(c: &mut Cpu) {
-    let object = Addr(abi::arg(c, 0)).off(SCRIPT_OBJECT).read_u32(c);
+    adapt(c, e_get_script_object)
+}
+
+fn e_get_script_object(c: &mut Cpu, a: &Args) -> Done {
+    let object = Addr(a.w(0)).off(SCRIPT_OBJECT).read_u32(c);
     abi::set_ret(c, object);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// Empty the trigger list and set its kind, which is also the result.
@@ -135,10 +148,12 @@ fn reset_trigger_header(c: &mut Cpu, manager: Addr) -> u32 {
 }
 
 fn a_reset_trigger_header(c: &mut Cpu) {
-    let manager = Addr(abi::arg(c, 0));
-    let kind = reset_trigger_header(c, manager);
-    abi::set_ret(c, kind);
-    abi::ret(c);
+    adapt(c, e_reset_trigger_header)
+}
+
+fn e_reset_trigger_header(c: &mut Cpu, a: &Args) -> Done {
+    let manager = Addr(a.w(0));
+    Ok(Out::word(reset_trigger_header(c, manager)))
 }
 
 /// ChaseCameraAlgorithm_SetLookAtFromRider called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

@@ -28,13 +28,12 @@
 //! registers for callees that ignore them. Kernel services: none called directly; the
 //! `InvalidDCache`/`SyncDCache` calls are forwarded by address to the installed kernel wrappers.
 
-use crate::abi::{arg64, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_sort_index, read_box, with_frame_matrix};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::mod_state::{ModifierBlock, tex_flip_of, uv_scroll_of};
@@ -793,132 +792,162 @@ pub fn spline_modifier_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u6
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_defer_man_sort_buckets(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = defer_man_sort_buckets(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_defer_man_sort_buckets)
+}
+
+fn e_defer_man_sort_buckets(c: &mut Cpu, a: &Args) -> Done {
+    defer_man_sort_buckets(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_modifier_update_bounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_modifier_update_bounds(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rail_modifier_update_bounds)
+}
+
+fn e_rail_modifier_update_bounds(c: &mut Cpu, a: &Args) -> Done {
+    rail_modifier_update_bounds(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_tex_man_reset_usage_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_reset_usage_table(c);
-    done_u64(c, ra, r);
+    adapt(c, e_tex_man_reset_usage_table)
+}
+
+fn e_tex_man_reset_usage_table(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(tex_man_reset_usage_table(c)?))
 }
 
 fn a_rail_modifier_v03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_modifier_v03(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rail_modifier_v03)
+}
+
+fn e_rail_modifier_v03(c: &mut Cpu, a: &Args) -> Done {
+    rail_modifier_v03(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vram_heap_nodes_to_scratchpad(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vram_heap_nodes_to_scratchpad(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vram_heap_nodes_to_scratchpad)
+}
+
+fn e_vram_heap_nodes_to_scratchpad(c: &mut Cpu, a: &Args) -> Done {
+    vram_heap_nodes_to_scratchpad(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vram_heap_nodes_from_scratchpad(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vram_heap_nodes_from_scratchpad(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vram_heap_nodes_from_scratchpad)
+}
+
+fn e_vram_heap_nodes_from_scratchpad(c: &mut Cpu, a: &Args) -> Done {
+    vram_heap_nodes_from_scratchpad(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_uv_scroll_modifier_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = uv_scroll_modifier_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_uv_scroll_modifier_save)
+}
+
+fn e_uv_scroll_modifier_save(c: &mut Cpu, a: &Args) -> Done {
+    uv_scroll_modifier_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_sync_process_id_equals(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = sync_process_id_equals(c, arg64(c, 0), arg64(c, 1)) {
-        set_ret(c, v as u32);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_sync_process_id_equals)
+}
+
+fn e_sync_process_id_equals(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sync_process_id_equals(c, a.d(0), a.d(1))? as u32))
 }
 
 fn a_modifier_block_free_uv_scroll(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_free_uv_scroll(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_free_uv_scroll)
+}
+
+fn e_modifier_block_free_uv_scroll(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_free_uv_scroll(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_free_tex_flip(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = modifier_block_free_tex_flip(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_free_tex_flip)
+}
+
+fn e_modifier_block_free_tex_flip(c: &mut Cpu, a: &Args) -> Done {
+    modifier_block_free_tex_flip(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_modifier_v02(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_modifier_v02(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rail_modifier_v02)
+}
+
+fn e_rail_modifier_v02(c: &mut Cpu, a: &Args) -> Done {
+    rail_modifier_v02(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rail_modifier_build_rail_nodes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_modifier_build_rail_nodes(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rail_modifier_build_rail_nodes)
+}
+
+fn e_rail_modifier_build_rail_nodes(c: &mut Cpu, a: &Args) -> Done {
+    rail_modifier_build_rail_nodes(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_object_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = object_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_object_v01)
+}
+
+fn e_object_v01(c: &mut Cpu, a: &Args) -> Done {
+    object_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_intersect_info_reset_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = intersect_info_reset_matrix(c, arg64(c, 0));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_intersect_info_reset_matrix)
+}
+
+fn e_intersect_info_reset_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(intersect_info_reset_matrix(c, a.d(0))))
 }
 
 fn a_particle_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = particle_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_particle_v01)
+}
+
+fn e_particle_v01(c: &mut Cpu, a: &Args) -> Done {
+    particle_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_restore_node_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = restore_node_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_restore_node_dtor)
+}
+
+fn e_restore_node_dtor(c: &mut Cpu, a: &Args) -> Done {
+    restore_node_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_debounce_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debounce_v01(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_debounce_v01)
+}
+
+fn e_debounce_v01(c: &mut Cpu, a: &Args) -> Done {
+    debounce_v01(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_spline_modifier_v01(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_v01(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_spline_modifier_v01)
+}
+
+fn e_spline_modifier_v01(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(spline_modifier_v01(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

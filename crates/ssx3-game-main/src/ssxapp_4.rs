@@ -20,13 +20,12 @@
 //! charges no cycles; at 60 Hz no event is due in the boundary fixtures). Kernel services: none.
 //! No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::ssxapp::CrowdMan2d;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -622,53 +621,70 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_ssx_app_load_locale(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = ssx_app_load_locale(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_app_load_locale)
+}
+
+fn e_ssx_app_load_locale(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    ssx_app_load_locale(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = crowd_man2d_ctor(c, this);
-    done_u64(c, ra, r);
+    adapt(c, e_crowd_man2d_ctor)
+}
+
+fn e_crowd_man2d_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(crowd_man2d_ctor(c, this)?))
 }
 
 fn a_ssxapp_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = ssxapp_ctor(c, this);
-    done_u64(c, ra, r);
+    adapt(c, e_ssxapp_ctor)
+}
+
+fn e_ssxapp_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ssxapp_ctor(c, this)?))
 }
 
 fn a_mc_manager_exists_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mc_manager_exists_wrapper(c);
-    done_u64(c, ra, r);
+    adapt(c, e_mc_manager_exists_wrapper)
+}
+
+fn e_mc_manager_exists_wrapper(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(mc_manager_exists_wrapper(c)?))
 }
 
 fn a_ssxapp_v02(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = ssxapp_v02(c, this);
-    done_u64(c, ra, r);
+    adapt(c, e_ssxapp_v02)
+}
+
+fn e_ssxapp_v02(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(ssxapp_v02(c, this)?))
 }
 
 fn a_ssxapp_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = ssxapp_shutdown(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_ssxapp_shutdown)
+}
+
+fn e_ssxapp_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    ssxapp_shutdown(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_ssx_app_init_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let argc = arg64(c, 1);
-    let argv = arg64(c, 2);
-    let r = ssx_app_init_3(c, this, argc, argv);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_app_init_3)
+}
+
+fn e_ssx_app_init_3(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let argc = a.d(1);
+    let argv = a.d(2);
+    ssx_app_init_3(c, this, argc, argv)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

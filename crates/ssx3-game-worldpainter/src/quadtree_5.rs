@@ -17,12 +17,12 @@
 //! never makes an event due). The two leftover float call lanes the oracle compares, `f12` and
 //! `f13`, are set to the tuned tail's constants before the copy calls. Kernel services: none.
 
-use crate::abi::arg;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{SurfData, with_surf_prop};
 
 type R<T> = Result<T, Unwound>;
@@ -908,13 +908,13 @@ pub fn surf_prop_cache_init_defaults(c: &mut Cpu, this: u32) -> R<()> {
 // --- Adapter. ----------------------------------------------------------------------------------
 
 fn a_surf_prop_cache_init_defaults(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = surf_prop_cache_init_defaults(c, this);
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_surf_prop_cache_init_defaults)
+}
+
+fn e_surf_prop_cache_init_defaults(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    surf_prop_cache_init_defaults(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

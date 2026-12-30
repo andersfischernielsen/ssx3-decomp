@@ -27,12 +27,12 @@
 //! wrapping `u32`). The unreachable `n == 0` guards inside the purge/delete walks are the loop's
 //! non-null invariant. Kernel services: none.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     BUCKET_ADD_TAIL, BUCKET_HEAD, BUCKET_SENTINELS, BUCKET_SIZE, BUCKET_TAIL, adopt_bucket,
     adopt_bucket_man, bucket_addr, is_typed_node, node_flags, node_next, node_prev, node_type,
@@ -458,9 +458,11 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_process_list_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_list_shutdown(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_process_list_shutdown)
+}
+
+fn e_process_list_shutdown(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(process_list_shutdown(c, a.d(0))?))
 }
 
 fn a_process_list_remove(c: &mut Cpu) {
@@ -512,39 +514,56 @@ fn a_process_list_pending_next(c: &mut Cpu) {
 }
 
 fn a_process_list_delete_priority(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_list_delete_priority(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_process_list_delete_priority)
+}
+
+fn e_process_list_delete_priority(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(process_list_delete_priority(c, a.d(0), a.d(1))?))
 }
 
 fn a_process_list_delete_section_objects(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_list_delete_section_objects(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_process_list_delete_section_objects)
+}
+
+fn e_process_list_delete_section_objects(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(process_list_delete_section_objects(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_process_list_set_sorted_insert(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_list_set_sorted_insert(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, Ok(r));
+    adapt(c, e_process_list_set_sorted_insert)
+}
+
+fn e_process_list_set_sorted_insert(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(process_list_set_sorted_insert(c, a.w(0), a.w(1))))
 }
 
 fn a_mod_obj_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mod_obj_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_mod_obj_ctor)
+}
+
+fn e_mod_obj_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mod_obj_ctor(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_process_list_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_list_init(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_process_list_init)
+}
+
+fn e_process_list_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(process_list_init(c, a.d(0), a.d(1))?))
 }
 
 fn a_process_list_remove_and_unlink(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_list_remove_and_unlink(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_process_list_remove_and_unlink)
+}
+
+fn e_process_list_remove_and_unlink(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(process_list_remove_and_unlink(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

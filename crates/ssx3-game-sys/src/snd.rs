@@ -26,7 +26,7 @@
 //! values the old bodies left in argument registers for their callees are not passed on either
 //! (`gcall` zeroes them; the boundary oracle ignores trailing zero arguments).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
@@ -40,6 +40,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::{SifRpc, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Time};
+#[cfg(test)]
+use ssx3_game_base::abi::arg;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -2304,34 +2307,56 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_add_tick_callback(c: &mut Cpu) {
-    add_tick_callback(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_add_tick_callback)
+}
+
+fn e_add_tick_callback(c: &mut Cpu, a: &Args) -> Done {
+    add_tick_callback(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_add_event_callback(c: &mut Cpu) {
-    add_event_callback(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_add_event_callback)
+}
+
+fn e_add_event_callback(c: &mut Cpu, a: &Args) -> Done {
+    add_event_callback(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_mem_clamp_block(c: &mut Cpu) {
-    mem_clamp_block(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_mem_clamp_block)
+}
+
+fn e_mem_clamp_block(c: &mut Cpu, a: &Args) -> Done {
+    mem_clamp_block(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_mem_init_heap(c: &mut Cpu) {
-    mem_init_heap(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_mem_init_heap)
+}
+
+fn e_mem_init_heap(c: &mut Cpu, a: &Args) -> Done {
+    mem_init_heap(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_random(c: &mut Cpu) {
-    let v = random(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_random)
+}
+
+fn e_random(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(random(c)))
 }
 
 fn a_get_group_voice_range(c: &mut Cpu) {
-    get_group_voice_range(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_get_group_voice_range)
+}
+
+fn e_get_group_voice_range(c: &mut Cpu, a: &Args) -> Done {
+    get_group_voice_range(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_tick_stub(c: &mut Cpu) {
@@ -2340,216 +2365,293 @@ fn a_tick_stub(c: &mut Cpu) {
 }
 
 fn a_channel_apply_pitch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_apply_pitch(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_channel_apply_pitch)
+}
+
+fn e_channel_apply_pitch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(channel_apply_pitch(c, a.w(0))?))
 }
 
 fn a_channel_apply_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_apply_volume(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_channel_apply_volume)
+}
+
+fn e_channel_apply_volume(c: &mut Cpu, a: &Args) -> Done {
+    channel_apply_volume(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_set_spu_reverb_mode(c: &mut Cpu) {
-    set_spu_reverb_mode(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_set_spu_reverb_mode)
+}
+
+fn e_set_spu_reverb_mode(c: &mut Cpu, a: &Args) -> Done {
+    set_spu_reverb_mode(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_set_spu_fx_volume(c: &mut Cpu) {
-    set_spu_fx_volume(c, arg(c, 1));
-    ret(c);
+    adapt(c, e_set_spu_fx_volume)
+}
+
+fn e_set_spu_fx_volume(c: &mut Cpu, a: &Args) -> Done {
+    set_spu_fx_volume(c, a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_spu_mem_set_base(c: &mut Cpu) {
-    let v = spu_mem_set_base(c, arg(c, 0) as i32, arg(c, 1) as i32);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_spu_mem_set_base)
+}
+
+fn e_spu_mem_set_base(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        spu_mem_set_base(c, a.w(0) as i32, a.w(1) as i32) as u32
+    ))
 }
 
 fn a_cents_to_pitch(c: &mut Cpu) {
-    let v = cents_to_pitch(c, arg(c, 0) as i32);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_cents_to_pitch)
+}
+
+fn e_cents_to_pitch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(cents_to_pitch(c, a.w(0) as i32)))
 }
 
 fn a_umul32x32(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = umul32x32(c, arg(c, 0), arg(c, 1)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_umul32x32)
+}
+
+fn e_umul32x32(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(umul32x32(c, a.w(0), a.w(1))?))
 }
 
 fn a_tick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tick(c);
-    done_void(c, ra, r);
+    adapt(c, e_tick)
+}
+
+fn e_tick(c: &mut Cpu, _: &Args) -> Done {
+    tick(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_release_finished_voices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = release_finished_voices(c);
-    done_void(c, ra, r);
+    adapt(c, e_release_finished_voices)
+}
+
+fn e_release_finished_voices(c: &mut Cpu, _: &Args) -> Done {
+    release_finished_voices(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_channel_apply_pan(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_apply_pan(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_channel_apply_pan)
+}
+
+fn e_channel_apply_pan(c: &mut Cpu, a: &Args) -> Done {
+    channel_apply_pan(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_set_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_volume(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_set_volume)
+}
+
+fn e_set_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_volume(c, a.w(0), a.w(1))?))
 }
 
 fn a_udiv64by32(c: &mut Cpu) {
-    let v = udiv64by32(arg64(c, 0), arg(c, 1));
+    adapt(c, e_udiv64by32)
+}
+
+fn e_udiv64by32(c: &mut Cpu, a: &Args) -> Done {
+    let v = udiv64by32(a.d(0), a.w(1));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_restore_vu0_flags(c: &mut Cpu) {
-    restore_vu0_flags(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_restore_vu0_flags)
+}
+
+fn e_restore_vu0_flags(c: &mut Cpu, a: &Args) -> Done {
+    restore_vu0_flags(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_restore_vu0_context(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = restore_vu0_context(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_restore_vu0_context)
+}
+
+fn e_restore_vu0_context(c: &mut Cpu, a: &Args) -> Done {
+    restore_vu0_context(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_read_big_endian(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = read_big_endian(c, arg(c, 0), arg(c, 1) as i32);
-    done(c, ra, r);
+    adapt(c, e_read_big_endian)
+}
+
+fn e_read_big_endian(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(read_big_endian(c, a.w(0), a.w(1) as i32)?))
 }
 
 fn a_parse_next_tag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parse_next_tag(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_parse_next_tag)
+}
+
+fn e_parse_next_tag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(parse_next_tag(c, a.w(0))?))
 }
 
 fn a_parse_stream_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parse_stream_header(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_parse_stream_header)
+}
+
+fn e_parse_stream_header(c: &mut Cpu, a: &Args) -> Done {
+    parse_stream_header(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5))?;
+    Ok(Out::VOID)
 }
 
 fn a_run_change_callbacks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = run_change_callbacks(c);
-    done_void(c, ra, r);
+    adapt(c, e_run_change_callbacks)
+}
+
+fn e_run_change_callbacks(c: &mut Cpu, _: &Args) -> Done {
+    run_change_callbacks(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_run_service_callbacks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = run_service_callbacks(c);
-    done_void(c, ra, r);
+    adapt(c, e_run_service_callbacks)
+}
+
+fn e_run_service_callbacks(c: &mut Cpu, _: &Args) -> Done {
+    run_service_callbacks(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_timer_service_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = timer_service_callback(c);
-    done(c, ra, r);
+    adapt(c, e_timer_service_callback)
+}
+
+fn e_timer_service_callback(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(timer_service_callback(c)?))
 }
 
 fn a_get_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_volume(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_get_volume)
+}
+
+fn e_get_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_volume(c, a.w(0))?))
 }
 
 fn a_is_voice_reserved(c: &mut Cpu) {
-    let v = is_voice_reserved(c, arg(c, 0) as i32, arg(c, 1) as i32);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_is_voice_reserved)
+}
+
+fn e_is_voice_reserved(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(is_voice_reserved(
+        c,
+        a.w(0) as i32,
+        a.w(1) as i32,
+    )))
 }
 
 fn a_get_pan_gains(c: &mut Cpu) {
-    get_pan_gains(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_get_pan_gains)
+}
+
+fn e_get_pan_gains(c: &mut Cpu, a: &Args) -> Done {
+    get_pan_gains(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_get_fx_params(c: &mut Cpu) {
-    set_ret(c, get_fx_params(arg(c, 0), arg(c, 1)));
-    ret(c);
+    adapt(c, e_get_fx_params)
+}
+
+fn e_get_fx_params(c: &mut Cpu, a: &Args) -> Done {
+    set_ret(c, get_fx_params(a.w(0), a.w(1)));
+    Ok(Out::VOID)
 }
 
 fn a_next_voice_group(c: &mut Cpu) {
-    let v = next_voice_group(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_next_voice_group)
+}
+
+fn e_next_voice_group(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(next_voice_group(c, a.w(0), a.w(1))))
 }
 
 fn a_next_handle_serial(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = next_handle_serial(c);
-    done(c, ra, r);
+    adapt(c, e_next_handle_serial)
+}
+
+fn e_next_handle_serial(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(next_handle_serial(c)?))
 }
 
 fn a_play(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = play(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_play)
+}
+
+fn e_play(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(play(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 fn a_fade_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fade_volume(c, arg(c, 0), arg(c, 1) as i32, arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_fade_volume)
+}
+
+fn e_fade_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(fade_volume(c, a.w(0), a.w(1) as i32, a.w(2))?))
 }
 
 fn a_channel_calc_send(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_calc_send(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_channel_calc_send)
+}
+
+fn e_channel_calc_send(c: &mut Cpu, a: &Args) -> Done {
+    channel_calc_send(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_channel_apply_send(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_apply_send(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|_| 0));
+    adapt(c, e_channel_apply_send)
+}
+
+fn e_channel_apply_send(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(channel_apply_send(c, a.w(0), a.w(1)).map(|_| 0)?))
 }
 
 fn a_channel_apply_fx_enable(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_apply_fx_enable(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_channel_apply_fx_enable)
+}
+
+fn e_channel_apply_fx_enable(c: &mut Cpu, a: &Args) -> Done {
+    channel_apply_fx_enable(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_channel_stop_voices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_stop_voices(c, arg(c, 0));
-    done(c, ra, r.map(|_| 0));
+    adapt(c, e_channel_stop_voices)
+}
+
+fn e_channel_stop_voices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(channel_stop_voices(c, a.w(0)).map(|_| 0)?))
 }
 
 fn a_channel_start_voices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_start_voices(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done(c, ra, r.map(|_| 0));
+    adapt(c, e_channel_start_voices)
+}
+
+fn e_channel_start_voices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        channel_start_voices(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5), a.w(6))
+            .map(|_| 0)?,
+    ))
 }
 
 // --- List n5-snd-3: voice allocation, patch playing, configuration, bank upload. --------------
@@ -3984,149 +4086,198 @@ pub fn bank_add(c: &mut Cpu, handle_out: u32, hdr: u32) -> R<u32> {
 // Register adapters of list n5-snd-3.
 
 fn a_random_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = random_range(c, arg(c, 0) as i32);
-    done(c, ra, r.map(|v| v as u32));
+    adapt(c, e_random_range)
+}
+
+fn e_random_range(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(random_range(c, a.w(0) as i32).map(|v| v as u32)?))
 }
 
 fn a_midi_to_volume(c: &mut Cpu) {
-    let v = midi_to_volume(c, arg(c, 0) as i32);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_midi_to_volume)
+}
+
+fn e_midi_to_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(midi_to_volume(c, a.w(0) as i32)))
 }
 
 fn a_channel_apply_time_stretch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_apply_time_stretch(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_channel_apply_time_stretch)
+}
+
+fn e_channel_apply_time_stretch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(channel_apply_time_stretch(c, a.w(0), a.w(1))?))
 }
 
 fn a_channel_apply_lowpass(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_apply_lowpass(c, arg(c, 0), arg(c, 1) as i32);
-    done_void(c, ra, r);
+    adapt(c, e_channel_apply_lowpass)
+}
+
+fn e_channel_apply_lowpass(c: &mut Cpu, a: &Args) -> Done {
+    channel_apply_lowpass(c, a.w(0), a.w(1) as i32)?;
+    Ok(Out::VOID)
 }
 
 fn a_channel_apply_distortion(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_apply_distortion(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_channel_apply_distortion)
+}
+
+fn e_channel_apply_distortion(c: &mut Cpu, a: &Args) -> Done {
+    channel_apply_distortion(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_channel_apply_highpass(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_apply_highpass(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_channel_apply_highpass)
+}
+
+fn e_channel_apply_highpass(c: &mut Cpu, a: &Args) -> Done {
+    channel_apply_highpass(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_init_patch_params(c: &mut Cpu) {
-    let v = init_patch_params(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_init_patch_params)
+}
+
+fn e_init_patch_params(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(init_patch_params(c, a.w(0))))
 }
 
 fn a_iop_release_channel_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = iop_release_channel_callback(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_iop_release_channel_callback)
+}
+
+fn e_iop_release_channel_callback(c: &mut Cpu, a: &Args) -> Done {
+    iop_release_channel_callback(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_channel_start_stream_voices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = channel_start_stream_voices(
-        c,
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-        arg(c, 7),
-    );
-    done(c, ra, r.map(|_| 0));
+    adapt(c, e_channel_start_stream_voices)
+}
+
+fn e_channel_start_stream_voices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        channel_start_stream_voices(c, a.w(1), a.w(2), a.w(3), a.w(4), a.w(5), a.w(6), a.w(7))
+            .map(|_| 0)?,
+    ))
 }
 
 fn a_channel_find_max_voice(c: &mut Cpu) {
-    let v = channel_find_max_voice(c, arg(c, 0), arg(c, 1) as i32);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_channel_find_max_voice)
+}
+
+fn e_channel_find_max_voice(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        channel_find_max_voice(c, a.w(0), a.w(1) as i32) as u32
+    ))
 }
 
 fn a_alloc_voices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = alloc_voices(
-        c,
-        arg(c, 0) as i32,
-        arg(c, 1) as i32,
-        arg(c, 2),
-        arg(c, 3) as i32,
-        arg(c, 4) as i32,
-    );
-    done(c, ra, r.map(|v| v as u32));
+    adapt(c, e_alloc_voices)
+}
+
+fn e_alloc_voices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        alloc_voices(
+            c,
+            a.w(0) as i32,
+            a.w(1) as i32,
+            a.w(2),
+            a.w(3) as i32,
+            a.w(4) as i32,
+        )
+        .map(|v| v as u32)?,
+    ))
 }
 
 fn a_parse_patch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = parse_patch(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_parse_patch)
+}
+
+fn e_parse_patch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(parse_patch(c, a.w(0), a.w(1))?))
 }
 
 fn a_play_patch_voices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = play_patch_voices(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5) as i32,
-        arg(c, 6) as i32,
-        arg(c, 7) as i32,
-    );
-    done(c, ra, r.map(|v| v as u32));
+    adapt(c, e_play_patch_voices)
+}
+
+fn e_play_patch_voices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        play_patch_voices(
+            c,
+            a.w(0),
+            a.w(1),
+            a.w(2),
+            a.w(3),
+            a.w(4),
+            a.w(5) as i32,
+            a.w(6) as i32,
+            a.w(7) as i32,
+        )
+        .map(|v| v as u32)?,
+    ))
 }
 
 fn a_play_patch(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = play_patch(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r.map(|v| v as u32));
+    adapt(c, e_play_patch)
+}
+
+fn e_play_patch(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        play_patch(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4)).map(|v| v as u32)?,
+    ))
 }
 
 fn a_get_config(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = get_config(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_get_config)
+}
+
+fn e_get_config(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(get_config(c, a.w(0))?))
 }
 
 fn a_set_config(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_config(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_set_config)
+}
+
+fn e_set_config(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_config(c, a.w(0))?))
 }
 
 fn a_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = init(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_init)
+}
+
+fn e_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(init(c, a.w(0), a.w(1))?))
 }
 
 fn a_start_timer_service(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = start_timer_service(c);
-    done(c, ra, r);
+    adapt(c, e_start_timer_service)
+}
+
+fn e_start_timer_service(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(start_timer_service(c)?))
 }
 
 fn a_remove_tick_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = remove_tick_callback(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_remove_tick_callback)
+}
+
+fn e_remove_tick_callback(c: &mut Cpu, a: &Args) -> Done {
+    remove_tick_callback(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_bank_add(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_add(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_bank_add)
+}
+
+fn e_bank_add(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_add(c, a.w(0), a.w(1))?))
 }
 
 // --- List n5-snd-4: banks, pan tables, configuration, the IOP command buffer, the SIF DMA queue. --
@@ -4966,121 +5117,182 @@ pub fn bank_find_free_slot(c: &mut Cpu) -> i32 {
 // Register adapters of list n5-snd-4.
 
 fn a_bank_remove(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_remove(c, arg(c, 0) as i32);
-    done(c, ra, r.map(|v| v as u32));
+    adapt(c, e_bank_remove)
+}
+
+fn e_bank_remove(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_remove(c, a.w(0) as i32).map(|v| v as u32)?))
 }
 
 fn a_bank_move(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_move(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|v| v as u32));
+    adapt(c, e_bank_move)
+}
+
+fn e_bank_move(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_move(c, a.w(0), a.w(1)).map(|v| v as u32)?))
 }
 
 fn a_bank_relocate_patches(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bank_relocate_patches(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_bank_relocate_patches)
+}
+
+fn e_bank_relocate_patches(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bank_relocate_patches(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_set_master_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = set_master_volume(c, arg(c, 0));
-    done(c, ra, r.map(|_| 0));
+    adapt(c, e_set_master_volume)
+}
+
+fn e_set_master_volume(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(set_master_volume(c, a.w(0)).map(|_| 0)?))
 }
 
 fn a_init_pan_tables(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = init_pan_tables(c);
-    done_void(c, ra, r);
+    adapt(c, e_init_pan_tables)
+}
+
+fn e_init_pan_tables(c: &mut Cpu, _: &Args) -> Done {
+    init_pan_tables(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_random_seed(c: &mut Cpu) {
-    random_seed(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_random_seed)
+}
+
+fn e_random_seed(c: &mut Cpu, a: &Args) -> Done {
+    random_seed(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_set_default_config(c: &mut Cpu) {
-    let v = set_default_config(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_set_default_config)
+}
+
+fn e_set_default_config(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(set_default_config(c)))
 }
 
 fn a_apply_config(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = apply_config(c);
-    done(c, ra, r);
+    adapt(c, e_apply_config)
+}
+
+fn e_apply_config(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(apply_config(c)?))
 }
 
 fn a_init_iop_cmd_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = init_iop_cmd_buffer(c);
-    done_void(c, ra, r);
+    adapt(c, e_init_iop_cmd_buffer)
+}
+
+fn e_init_iop_cmd_buffer(c: &mut Cpu, _: &Args) -> Done {
+    init_iop_cmd_buffer(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_vblank_handler(c: &mut Cpu) {
-    let v = vblank_handler(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_vblank_handler)
+}
+
+fn e_vblank_handler(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(vblank_handler(c)))
 }
 
 fn a_apply_group_effect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = apply_group_effect(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_apply_group_effect)
+}
+
+fn e_apply_group_effect(c: &mut Cpu, a: &Args) -> Done {
+    apply_group_effect(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_relocate_patch_callback(c: &mut Cpu) {
-    let v = relocate_patch_callback(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_relocate_patch_callback)
+}
+
+fn e_relocate_patch_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(relocate_patch_callback(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_iop_upload(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = iop_upload(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_iop_upload)
+}
+
+fn e_iop_upload(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(iop_upload(c, a.w(0), a.w(1), a.w(2), a.w(3))?))
 }
 
 fn a_iop_upload_wait(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = iop_upload_wait(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_iop_upload_wait)
+}
+
+fn e_iop_upload_wait(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(iop_upload_wait(c, a.w(0))?))
 }
 
 fn a_sif_set_dma(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sif_set_dma(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_sif_set_dma)
+}
+
+fn e_sif_set_dma(c: &mut Cpu, a: &Args) -> Done {
+    sif_set_dma(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_sif_dma_kick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sif_dma_kick(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_sif_dma_kick)
+}
+
+fn e_sif_dma_kick(c: &mut Cpu, a: &Args) -> Done {
+    sif_dma_kick(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_sif_dma_poll(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sif_dma_poll(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_sif_dma_poll)
+}
+
+fn e_sif_dma_poll(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sif_dma_poll(c, a.w(0))?))
 }
 
 fn a_sif_dma_complete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sif_dma_complete(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_sif_dma_complete)
+}
+
+fn e_sif_dma_complete(c: &mut Cpu, a: &Args) -> Done {
+    sif_dma_complete(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_add_service_callback(c: &mut Cpu) {
-    add_service_callback(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_add_service_callback)
+}
+
+fn e_add_service_callback(c: &mut Cpu, a: &Args) -> Done {
+    add_service_callback(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_bank_find_free_slot(c: &mut Cpu) {
-    let v = bank_find_free_slot(c);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_bank_find_free_slot)
+}
+
+fn e_bank_find_free_slot(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(bank_find_free_slot(c) as u32))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

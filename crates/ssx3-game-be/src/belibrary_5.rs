@@ -25,13 +25,12 @@
 //! return values the old bodies leave in `v0` (`BELibrary_SerializeSave` leaves `0x5308b8`; the
 //! wrappers return their last callee's whole `v0`). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
@@ -956,87 +955,99 @@ pub fn bolt_int_collect_equipped_texture_names_2(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    ret(c);
-}
-
-fn done_u32_result(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        done_u32(c, ra, v);
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, v: u64) {
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    ret(c);
-}
-
-fn done_u64_result(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        done_u64(c, ra, v);
-    }
-}
-
 fn a_bolt_int_get_available_bolts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolt_int_get_available_bolts(c, arg64(c, 1), arg(c, 2));
-    done_u32_result(c, ra, r);
+    adapt(c, e_bolt_int_get_available_bolts)
+}
+
+fn e_bolt_int_get_available_bolts(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolt_int_get_available_bolts(c, a.d(1), a.w(2))?))
 }
 
 fn a_bolt_int_dispatch_category(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolt_int_dispatch_category(c, arg64(c, 1));
-    done_u32_result(c, ra, r);
+    adapt(c, e_bolt_int_dispatch_category)
+}
+
+fn e_bolt_int_dispatch_category(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolt_int_dispatch_category(c, a.d(1))?))
 }
 
 fn a_bolt_int_collect_rider_equipped_texture_names(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolt_int_collect_rider_equipped_texture_names(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64_result(c, ra, r);
+    adapt(c, e_bolt_int_collect_rider_equipped_texture_names)
+}
+
+fn e_bolt_int_collect_rider_equipped_texture_names(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolt_int_collect_rider_equipped_texture_names(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_bolt_int_get_rider_bolt_texture_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        bolt_int_get_rider_bolt_texture_name(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64_result(c, ra, r);
+    adapt(c, e_bolt_int_get_rider_bolt_texture_name)
+}
+
+fn e_bolt_int_get_rider_bolt_texture_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolt_int_get_rider_bolt_texture_name(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_bolt_int_collect_equipped_file_names(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        bolt_int_collect_equipped_file_names(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32_result(c, ra, r);
+    adapt(c, e_bolt_int_collect_equipped_file_names)
+}
+
+fn e_bolt_int_collect_equipped_file_names(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolt_int_collect_equipped_file_names(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_bolts_collect_children(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_collect_children(
+    adapt(c, e_bolts_collect_children)
+}
+
+fn e_bolts_collect_children(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolts_collect_children(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_u32_result(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.w(3),
+        a.d(4),
+        a.d(5),
+    )?))
 }
 
 fn a_be_library_serialize_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_library_serialize_save(c, arg(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_be_library_serialize_save)
+}
+
+fn e_be_library_serialize_save(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_library_serialize_save(c, a.w(0))))
 }
 
 fn a_bolt_int_collect_equipped_texture_names_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r =
-        bolt_int_collect_equipped_texture_names_2(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg(c, 3));
-    done_u32_result(c, ra, r);
+    adapt(c, e_bolt_int_collect_equipped_texture_names_2)
+}
+
+fn e_bolt_int_collect_equipped_texture_names_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolt_int_collect_equipped_texture_names_2(
+        c,
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.w(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

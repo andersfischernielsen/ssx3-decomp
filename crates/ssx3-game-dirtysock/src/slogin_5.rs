@@ -20,7 +20,7 @@
 //! remain in the structured loops but are not triggered by the 60 Hz boundary fixtures), and the
 //! stale caller-saved registers left for argumentless callees. Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::buddyapi::guest_text;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
@@ -28,7 +28,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -670,48 +670,52 @@ pub fn slogin_mc_build_file_paths(
 
 // --- Adapters. --------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_mc_req_start_read(c: &mut Cpu) {
+    adapt(c, e_mc_req_start_read)
 }
 
-fn a_mc_req_start_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_start_read(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+fn e_mc_req_start_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_start_read(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_mc_req_start_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_start_write(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_mc_req_start_write)
+}
+
+fn e_mc_req_start_write(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_start_write(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_mc_req_poll(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_poll(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_mc_req_poll)
+}
+
+fn e_mc_req_poll(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_poll(c, a.d(0), a.d(1))?))
 }
 
 fn a_mc_req_get_port_slot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_get_port_slot(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_mc_req_get_port_slot)
+}
+
+fn e_mc_req_get_port_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_get_port_slot(c, a.d(0), a.d(1))?))
 }
 
 fn a_mc_req_set_icon_sys(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_set_icon_sys(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_mc_req_set_icon_sys)
+}
+
+fn e_mc_req_set_icon_sys(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_set_icon_sys(c, a.d(0))?))
 }
 
 fn a_mc_req_is_available_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_is_available_wrapper(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_mc_req_is_available_wrapper)
+}
+
+fn e_mc_req_is_available_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_is_available_wrapper(c, a.w(0))?))
 }
 
 fn a_mc_req_ascii_to_sjis(c: &mut Cpu) {
@@ -724,41 +728,67 @@ fn a_mc_req_ascii_to_sjis(c: &mut Cpu) {
 }
 
 fn a_mc_req_calc_save_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_calc_save_size(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_mc_req_calc_save_size)
+}
+
+fn e_mc_req_calc_save_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_calc_save_size(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_mc_req_get_checksum_iface(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_get_checksum_iface(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_mc_req_get_checksum_iface)
+}
+
+fn e_mc_req_get_checksum_iface(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_get_checksum_iface(c, a.w(0))?))
 }
 
 fn a_mc_req_get_data_offset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_get_data_offset(c);
-    done_u64(c, ra, r);
+    adapt(c, e_mc_req_get_data_offset)
+}
+
+fn e_mc_req_get_data_offset(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_get_data_offset(c)?))
 }
 
 fn a_mc_req_split_device_index(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = slogin_mc_split_device_index(c, arg64(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_mc_req_split_device_index)
+}
+
+fn e_mc_req_split_device_index(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_split_device_index(c, a.d(0), a.w(1))))
 }
 
 fn a_mc_req_build_dir_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_build_dir_path(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_mc_req_build_dir_path)
+}
+
+fn e_mc_req_build_dir_path(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_build_dir_path(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_mc_req_build_file_paths(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_mc_build_file_paths(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_mc_req_build_file_paths)
+}
+
+fn e_mc_req_build_file_paths(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_build_file_paths(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

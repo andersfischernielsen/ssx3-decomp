@@ -15,7 +15,7 @@
 //! void functions other than `Update`, and stale argument registers the callees ignore (handled by
 //! the dropped-argument audit).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg64, ret, set_ret};
 use crate::call::{Unwound, gvcall};
 use crate::guest_call;
 use ssx3_ee_rt::Cpu;
@@ -23,6 +23,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{ASYNC_SYS, CircBuffer, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::view_man::{view_camera, view_count};
 use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
@@ -482,51 +483,69 @@ pub fn snd_load_queue_start_next(c: &mut Cpu, this: u32) -> R<()> {
 // --- Adapters. ------------------------------------------------------------------------------
 
 fn a_ssx_audio_system_get_instance(c: &mut Cpu) {
-    let v = ssx_audio_system_get_instance(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssx_audio_system_get_instance)
+}
+
+fn e_ssx_audio_system_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_get_instance(c)))
 }
 
 fn a_ssx_audio_system_is_in_game(c: &mut Cpu) {
-    let v = ssx_audio_system_is_in_game(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssx_audio_system_is_in_game)
+}
+
+fn e_ssx_audio_system_is_in_game(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_in_game(c)))
 }
 
 fn a_ssx_audio_system_get_app(c: &mut Cpu) {
-    let v = ssx_audio_system_get_app(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssx_audio_system_get_app)
+}
+
+fn e_ssx_audio_system_get_app(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_get_app(c)))
 }
 
 fn a_ssx_audio_system_get_be_library(c: &mut Cpu) {
-    let v = ssx_audio_system_get_be_library(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssx_audio_system_get_be_library)
+}
+
+fn e_ssx_audio_system_get_be_library(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_get_be_library(c)))
 }
 
 fn a_ssx_audio_system_get_view_count(c: &mut Cpu) {
-    let v = ssx_audio_system_get_view_count(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssx_audio_system_get_view_count)
+}
+
+fn e_ssx_audio_system_get_view_count(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_get_view_count(c)))
 }
 
 fn a_ssx_audio_system_get_view(c: &mut Cpu) {
-    let v = ssx_audio_system_get_view(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ssx_audio_system_get_view)
+}
+
+fn e_ssx_audio_system_get_view(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_get_view(c, a.w(0))))
 }
 
 fn a_audio_get_frame_rate(c: &mut Cpu) {
+    adapt(c, e_audio_get_frame_rate)
+}
+
+fn e_audio_get_frame_rate(c: &mut Cpu, _: &Args) -> Done {
     let v = audio_get_frame_rate();
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_ctor(c: &mut Cpu) {
-    let v = snd_bank_ctor(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_snd_bank_ctor)
+}
+
+fn e_snd_bank_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(snd_bank_ctor(c, a.w(0))))
 }
 
 /// Finish a void function that made calls: restore the caller's return address and return when
@@ -539,15 +558,21 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_snd_bank_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_bank_dtor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_snd_bank_dtor)
+}
+
+fn e_snd_bank_dtor(c: &mut Cpu, a: &Args) -> Done {
+    snd_bank_dtor(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_bank_unload_linked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_bank_unload_linked(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_snd_bank_unload_linked)
+}
+
+fn e_snd_bank_unload_linked(c: &mut Cpu, a: &Args) -> Done {
+    snd_bank_unload_linked(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_snd_load_queue_update(c: &mut Cpu) {
@@ -558,9 +583,12 @@ fn a_snd_load_queue_update(c: &mut Cpu) {
 }
 
 fn a_snd_load_queue_start_next(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snd_load_queue_start_next(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_snd_load_queue_start_next)
+}
+
+fn e_snd_load_queue_start_next(c: &mut Cpu, a: &Args) -> Done {
+    snd_load_queue_start_next(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

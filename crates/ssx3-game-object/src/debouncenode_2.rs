@@ -16,14 +16,13 @@
 //! argument registers for callees that ignore them, and incidental `v0` leftovers on void paths.
 //! Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::debouncenode::{CrowdGroup3d, group_count, group_key, group_mode, group_slots};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::transform_modifiers::{SplineCursor, read_cursor, with_cursor};
 
@@ -601,14 +600,6 @@ pub fn crowd_man3d_remove_instance(c: &mut Cpu, this_full: u64, id_full: u64) ->
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -617,69 +608,101 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_multi_spline_modifier_debug_draw_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = multi_spline_modifier_debug_draw_path(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_multi_spline_modifier_debug_draw_path)
+}
+
+fn e_multi_spline_modifier_debug_draw_path(c: &mut Cpu, a: &Args) -> Done {
+    multi_spline_modifier_debug_draw_path(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_update)
+}
+
+fn e_crowd_man3d_update(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_render(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_render)
+}
+
+fn e_crowd_man3d_render(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_render(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_save_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_save_state)
+}
+
+fn e_crowd_man3d_save_state(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_save_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_group_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_group_free(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_crowd_man3d_group_free)
+}
+
+fn e_crowd_man3d_group_free(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crowd_man3d_group_free(c, a.d(0))?))
 }
 
 fn a_debounce_kill_restorable(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debounce_kill_restorable(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_debounce_kill_restorable)
+}
+
+fn e_debounce_kill_restorable(c: &mut Cpu, a: &Args) -> Done {
+    debounce_kill_restorable(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_debounce_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debounce_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_debounce_save)
+}
+
+fn e_debounce_save(c: &mut Cpu, a: &Args) -> Done {
+    debounce_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_spline_modifier_init_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_init_path(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_spline_modifier_init_path)
+}
+
+fn e_spline_modifier_init_path(c: &mut Cpu, a: &Args) -> Done {
+    spline_modifier_init_path(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_debounce_v36(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = debounce_v36(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_debounce_v36)
+}
+
+fn e_debounce_v36(c: &mut Cpu, a: &Args) -> Done {
+    debounce_v36(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_add_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_add_instance(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_add_instance)
+}
+
+fn e_crowd_man3d_add_instance(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_add_instance(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man3d_remove_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man3d_remove_instance(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man3d_remove_instance)
+}
+
+fn e_crowd_man3d_remove_instance(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man3d_remove_instance(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

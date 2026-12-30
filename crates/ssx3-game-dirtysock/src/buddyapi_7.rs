@@ -29,14 +29,14 @@
 //! for callees that ignore them, and the dead `v0` leftovers of plain leaf functions that leave
 //! `v0` alone. Kernel services: none (the SIF RPC calls are guest calls by address).
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -399,81 +399,113 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_voip_rpc_call(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_rpc_call(
+    adapt(c, e_voip_rpc_call)
+}
+
+fn e_voip_rpc_call(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(voip_rpc_call(
         c,
-        arg64(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_voip_rpc_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_rpc_init(c);
-    done_void(c, ra, r);
+    adapt(c, e_voip_rpc_init)
+}
+
+fn e_voip_rpc_init(c: &mut Cpu, _: &Args) -> Done {
+    voip_rpc_init(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_voip_rpc_disable(c: &mut Cpu) {
+    adapt(c, e_voip_rpc_disable)
+}
+
+fn e_voip_rpc_disable(c: &mut Cpu, _: &Args) -> Done {
     voip_rpc_disable(c);
-    c.pc = c.g[RA][0] as u32;
+    Ok(Out::VOID)
 }
 
 fn a_voip_rpc_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_rpc_start(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_voip_rpc_start)
+}
+
+fn e_voip_rpc_start(c: &mut Cpu, a: &Args) -> Done {
+    voip_rpc_start(c, a.d(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_voip_rpc_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_rpc_stop(c);
-    done_void(c, ra, r);
+    adapt(c, e_voip_rpc_stop)
+}
+
+fn e_voip_rpc_stop(c: &mut Cpu, _: &Args) -> Done {
+    voip_rpc_stop(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_voip_rpc_enable_voice(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_rpc_enable_voice(c);
-    done_void(c, ra, r);
+    adapt(c, e_voip_rpc_enable_voice)
+}
+
+fn e_voip_rpc_enable_voice(c: &mut Cpu, _: &Args) -> Done {
+    voip_rpc_enable_voice(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_voip_rpc_disable_voice(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_rpc_disable_voice(c);
-    done_void(c, ra, r);
+    adapt(c, e_voip_rpc_disable_voice)
+}
+
+fn e_voip_rpc_disable_voice(c: &mut Cpu, _: &Args) -> Done {
+    voip_rpc_disable_voice(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_voip_rpc_is_active(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_rpc_is_active(c);
-    done_u32(c, ra, r);
+    adapt(c, e_voip_rpc_is_active)
+}
+
+fn e_voip_rpc_is_active(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(voip_rpc_is_active(c)?))
 }
 
 fn a_voip_rpc_get_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_rpc_get_status(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_voip_rpc_get_status)
+}
+
+fn e_voip_rpc_get_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(voip_rpc_get_status(c, a.w(0), a.w(1))?))
 }
 
 fn a_voip_rpc_set_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = voip_rpc_set_params(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_voip_rpc_set_params)
+}
+
+fn e_voip_rpc_set_params(c: &mut Cpu, a: &Args) -> Done {
+    voip_rpc_set_params(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_voip_rpc_get_shared_status(c: &mut Cpu) {
-    let v = voip_rpc_get_shared_status(c);
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_voip_rpc_get_shared_status)
+}
+
+fn e_voip_rpc_get_shared_status(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(voip_rpc_get_shared_status(c)))
 }
 
 fn a_dirty_rpc_intc_handler(c: &mut Cpu) {
-    let v = dirty_rpc_intc_handler(c, arg(c, 1));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_dirty_rpc_intc_handler)
+}
+
+fn e_dirty_rpc_intc_handler(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(dirty_rpc_intc_handler(c, a.w(1))))
 }
 
 fn a_proto_aries_rpc_reply_callback(c: &mut Cpu) {
@@ -486,14 +518,20 @@ fn a_proto_aries_rpc_reply_callback(c: &mut Cpu) {
 }
 
 fn a_usb_kb_null_callback(c: &mut Cpu) {
+    adapt(c, e_usb_kb_null_callback)
+}
+
+fn e_usb_kb_null_callback(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, usb_kb_null_callback());
-    c.pc = c.g[RA][0] as u32;
+    Ok(Out::VOID)
 }
 
 fn a_usbkb_copy_report(c: &mut Cpu) {
-    let v = usbkb_copy_report(c);
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_usbkb_copy_report)
+}
+
+fn e_usbkb_copy_report(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(usbkb_copy_report(c)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

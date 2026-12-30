@@ -34,13 +34,14 @@
 //! Uncertain: the 64-bit compares of the old body (the `busy` answer, `-1` for the trick) are done
 //! on 32 bits.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{SpinControl, read_spin_control, with_spin_control};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::vbase::vbase;
@@ -1254,19 +1255,13 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls and has no result: put the caller's return address back
-/// (nothing if a callee unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_spin_sub_handle_input(c: &mut Cpu) {
+    adapt(c, e_rider_spin_sub_handle_input)
 }
 
-fn a_rider_spin_sub_handle_input(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_spin_sub_handle_input(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+fn e_rider_spin_sub_handle_input(c: &mut Cpu, a: &Args) -> Done {
+    rider_spin_sub_handle_input(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

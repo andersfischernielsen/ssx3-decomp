@@ -14,12 +14,13 @@
 //! event back-edge delivery in `TexMan_EvictTexture`'s two-iteration loop at 60 Hz. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, V0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -278,23 +279,21 @@ pub fn texman_evict_texture(c: &mut Cpu, this: u32, idx: u32) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_texman_emit_tex0(c: &mut Cpu) {
+    adapt(c, e_texman_emit_tex0)
 }
 
-fn a_texman_emit_tex0(c: &mut Cpu) {
-    texman_emit_tex0(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg(c, 3));
-    ret(c);
+fn e_texman_emit_tex0(c: &mut Cpu, a: &Args) -> Done {
+    texman_emit_tex0(c, a.w(0), a.d(1), a.d(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_texman_evict_texture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = texman_evict_texture(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_texman_evict_texture)
+}
+
+fn e_texman_evict_texture(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(texman_evict_texture(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

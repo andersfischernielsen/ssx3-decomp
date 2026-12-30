@@ -17,13 +17,12 @@
 //! argument lanes for callees that ignore them. Kernel services: none.
 #![allow(unused_assignments)]
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -470,52 +469,52 @@ pub fn c_csi_cubic_spline_alloc(c: &mut Cpu, this_full: u64, points_full: u64) -
 
 // --- Adapters. ----------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_c_csi_cubic_spline_solve(c: &mut Cpu) {
+    adapt(c, e_c_csi_cubic_spline_solve)
 }
 
-fn a_c_csi_cubic_spline_solve(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let v = c_csi_cubic_spline_solve(c, this);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+fn e_c_csi_cubic_spline_solve(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(c_csi_cubic_spline_solve(c, this)))
 }
 
 fn a_dlheap_consolidate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let av = arg64(c, 1);
-    let r = dlheap_consolidate(c, av);
-    done_u64(c, ra, r);
+    adapt(c, e_dlheap_consolidate)
+}
+
+fn e_dlheap_consolidate(c: &mut Cpu, a: &Args) -> Done {
+    let av = a.d(1);
+    Ok(Out::raw(dlheap_consolidate(c, av)?))
 }
 
 fn a_mem_pool16_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pool = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = mem_pool16_alloc(c, pool, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_pool16_alloc)
+}
+
+fn e_mem_pool16_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(mem_pool16_alloc(c, pool, a1)?))
 }
 
 fn a_mem_pool128_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let pool = arg64(c, 0);
-    let a1 = arg64(c, 1);
-    let r = mem_pool128_alloc(c, pool, a1);
-    done_u64(c, ra, r);
+    adapt(c, e_mem_pool128_alloc)
+}
+
+fn e_mem_pool128_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let pool = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(mem_pool128_alloc(c, pool, a1)?))
 }
 
 fn a_c_csi_cubic_spline_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let points = arg64(c, 1);
-    let r = c_csi_cubic_spline_alloc(c, this, points);
-    done_u64(c, ra, r);
+    adapt(c, e_c_csi_cubic_spline_alloc)
+}
+
+fn e_c_csi_cubic_spline_alloc(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let points = a.d(1);
+    Ok(Out::raw(c_csi_cubic_spline_alloc(c, this, points)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

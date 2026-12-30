@@ -21,7 +21,7 @@
 //! stale argument registers for callees that do not read them, and register leftovers of void
 //! functions. Kernel services: none (the SND lock/unlock calls remain guest calls by address).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -31,7 +31,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{GP_SSX_AUDIO, SsxAudio, audio_vbase, read_audio, read_volume_at};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -536,13 +536,6 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
@@ -560,33 +553,55 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_ssx_audio_system_get_rider_rivalry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_get_rider_rivalry(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_u32(c, ra, r);
+    adapt(c, e_ssx_audio_system_get_rider_rivalry)
+}
+
+fn e_ssx_audio_system_get_rider_rivalry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_get_rider_rivalry(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_ssx_audio_system_get_fade_mask(c: &mut Cpu) {
-    let v = ssx_audio_system_get_fade_mask(arg64(c, 0));
+    adapt(c, e_ssx_audio_system_get_fade_mask)
+}
+
+fn e_ssx_audio_system_get_fade_mask(c: &mut Cpu, a: &Args) -> Done {
+    let v = ssx_audio_system_get_fade_mask(a.d(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_ssx_audio_system_get_rider_speech_mask(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_get_rider_speech_mask(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_audio_system_get_rider_speech_mask)
+}
+
+fn e_ssx_audio_system_get_rider_speech_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_get_rider_speech_mask(c, a.w(0))?))
 }
 
 fn a_ssx_audio_system_get_rider_voice_mask(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_get_rider_voice_mask(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_audio_system_get_rider_voice_mask)
+}
+
+fn e_ssx_audio_system_get_rider_voice_mask(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_get_rider_voice_mask(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_crowd_audio_start_anticipate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_start_anticipate(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_audio_start_anticipate)
+}
+
+fn e_crowd_audio_start_anticipate(c: &mut Cpu, a: &Args) -> Done {
+    crowd_audio_start_anticipate(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_audio_play_pushed_sound(c: &mut Cpu) {

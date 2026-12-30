@@ -24,12 +24,11 @@
 //! registers and callee-saved float registers, stale argument lanes for callees that ignore
 //! them, and FPU register leftovers. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -775,36 +774,36 @@ pub fn height_fog_menu_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_visual_effects_test_menu_ctor(c: &mut Cpu) {
+    adapt(c, e_visual_effects_test_menu_ctor)
 }
 
-fn a_visual_effects_test_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_test_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+fn e_visual_effects_test_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(visual_effects_test_menu_ctor(c, a.d(0))?))
 }
 
 fn a_plants_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = plants_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_plants_menu_ctor)
+}
+
+fn e_plants_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(plants_menu_ctor(c, a.d(0))?))
 }
 
 fn a_depth_fog_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = depth_fog_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_depth_fog_menu_ctor)
+}
+
+fn e_depth_fog_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(depth_fog_menu_ctor(c, a.d(0))?))
 }
 
 fn a_height_fog_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = height_fog_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_height_fog_menu_ctor)
+}
+
+fn e_height_fog_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(height_fog_menu_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

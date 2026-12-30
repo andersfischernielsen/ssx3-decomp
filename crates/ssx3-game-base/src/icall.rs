@@ -16,6 +16,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::ps2f::FpuF32;
 
 /// The integer argument registers, lane by lane: a0..a3, then t0..t3.
 const INT_REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
@@ -138,6 +139,105 @@ impl Ret {
     /// `f0` as a float.
     pub fn float(&self) -> f32 {
         f32::from_bits(self.f0)
+    }
+}
+
+/// What a port's entry leaves in the result registers: `v0` and `f0` when it sets them (a function
+/// without a result leaves them as its callees left them).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Out {
+    v0: Option<u64>,
+    f0: Option<u32>,
+}
+
+impl Out {
+    /// No result.
+    pub const VOID: Out = Out { v0: None, f0: None };
+
+    /// A word in `v0`, sign-extended as `set_ret` writes it.
+    pub fn word(v: u32) -> Out {
+        Out::raw(sx(v))
+    }
+
+    /// `v0` whole.
+    pub fn raw(v: u64) -> Out {
+        Out {
+            v0: Some(v),
+            f0: None,
+        }
+    }
+
+    /// A float in `f0`.
+    pub fn fpu(v: FpuF32) -> Out {
+        Out {
+            v0: None,
+            f0: Some(v.0),
+        }
+    }
+
+    /// The registers it sets: `v0` and `f0`.
+    pub fn v0(&self) -> Option<u64> {
+        self.v0
+    }
+
+    pub fn f0(&self) -> Option<u32> {
+        self.f0
+    }
+}
+
+/// What a port's entry ends with: its result, or the unwind a callee started.
+pub type Done = Result<Out, Unwound>;
+
+/// A port's typed entry: its arguments as lanes, its result as a value.
+pub type Entry = fn(&mut Cpu, &Args) -> Done;
+
+impl Args {
+    /// Every lane as the registers hold it (a0..a3, t0..t3 whole; f12..f19).
+    pub fn from_registers(c: &Cpu) -> Args {
+        Args {
+            ints: INT_REGS.map(|r| c.g[r][0]),
+            floats: std::array::from_fn(|lane| c.f[12 + lane]),
+            set_ints: 0xff,
+            set_floats: 0xff,
+            ..Args::new()
+        }
+    }
+
+    /// Integer lane `lane` as a word (`arg`).
+    #[inline]
+    pub fn w(&self, lane: usize) -> u32 {
+        self.ints[lane] as u32
+    }
+
+    /// Integer lane `lane` whole (`arg64`).
+    #[inline]
+    pub fn d(&self, lane: usize) -> u64 {
+        self.ints[lane]
+    }
+
+    /// Float lane `lane`, f12 first (`farg`).
+    #[inline]
+    pub fn f(&self, lane: usize) -> FpuF32 {
+        FpuF32(self.floats[lane])
+    }
+}
+
+/// The register adapter of a port with a typed entry: the lanes from the registers, the entry
+/// run, its result written and the caller's `ra` returned to (nothing on an unwind: the callee
+/// that unwound set `pc`).
+#[inline]
+pub fn adapt(c: &mut Cpu, entry: Entry) {
+    let ra = c.g[RA][0];
+    let args = Args::from_registers(c);
+    if let Ok(out) = entry(c, &args) {
+        if let Some(v) = out.v0 {
+            c.g[V0][0] = v;
+        }
+        if let Some(bits) = out.f0 {
+            c.f[0] = bits;
+        }
+        c.g[RA][0] = ra;
+        c.pc = ra as u32;
     }
 }
 
@@ -316,5 +416,45 @@ mod tests {
         assert_eq!(logged(&mut c), logged(&mut g));
         assert_eq!(logged(&mut c)[0], u64::from(OBJ + 0x10));
         assert_eq!(r.word(), v);
+    }
+
+    /// Doubles lane 1 into `v0` and passes float lane 2 on in `f0`; unwinds when lane 0 is 0.
+    fn entry(c: &mut Cpu, a: &Args) -> Done {
+        if a.w(0) == 0 {
+            c.pc = 0x1234;
+            return Err(Unwound);
+        }
+        assert_eq!(a.d(3), 0xdead_0003);
+        Ok(Out {
+            v0: Some(u64::from(a.w(1)) * 2),
+            f0: Some(a.f(2).0),
+        })
+    }
+
+    #[test]
+    fn adapt_runs_the_entry_on_the_registers() {
+        let mut c = machine();
+        c.g[A0][0] = 1;
+        c.g[A1][0] = 21;
+        c.f[14] = 2.5f32.to_bits();
+        c.g[RA][0] = 0x5000;
+        adapt(&mut c, entry);
+        assert_eq!((c.g[V0][0], c.f[0], c.pc), (42, 2.5f32.to_bits(), 0x5000));
+    }
+
+    #[test]
+    fn adapt_leaves_an_unwind_where_the_callee_set_it() {
+        let mut c = machine();
+        c.g[A0][0] = 0;
+        c.g[V0][0] = 7;
+        c.g[RA][0] = 0x5000;
+        adapt(&mut c, entry);
+        assert_eq!((c.g[V0][0], c.pc), (7, 0x1234));
+    }
+
+    #[test]
+    fn a_word_result_is_sign_extended() {
+        assert_eq!(Out::word(0x8000_0000).v0(), Some(0xffff_ffff_8000_0000));
+        assert_eq!(Out::VOID.v0(), None);
     }
 }

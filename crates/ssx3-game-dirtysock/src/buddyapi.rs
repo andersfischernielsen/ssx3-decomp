@@ -35,7 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::sprintf_slots;
 
@@ -835,64 +835,95 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_buddy_api_lookup_product(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_lookup_product(
+    adapt(c, e_buddy_api_lookup_product)
+}
+
+fn e_buddy_api_lookup_product(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_api_lookup_product(
         c,
-        arg64(c, 1),
-        arg(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-    );
-    done_u64(c, ra, r);
+        a.d(1),
+        a.w(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+    )?))
 }
 
 fn a_buddy_api_debug_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_debug_packet(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_api_debug_packet)
+}
+
+fn e_buddy_api_debug_packet(c: &mut Cpu, a: &Args) -> Done {
+    buddy_api_debug_packet(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_api_send_packet(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_send_packet(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_api_send_packet)
+}
+
+fn e_buddy_api_send_packet(c: &mut Cpu, a: &Args) -> Done {
+    buddy_api_send_packet(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_api_strip_user_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_strip_user_name(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_api_strip_user_name)
+}
+
+fn e_buddy_api_strip_user_name(c: &mut Cpu, a: &Args) -> Done {
+    buddy_api_strip_user_name(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_api_set_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_set_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_api_set_state)
+}
+
+fn e_buddy_api_set_state(c: &mut Cpu, a: &Args) -> Done {
+    buddy_api_set_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_api_set_pending_op(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_set_pending_op(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg64(c, 4));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_api_set_pending_op)
+}
+
+fn e_buddy_api_set_pending_op(c: &mut Cpu, a: &Args) -> Done {
+    buddy_api_set_pending_op(c, a.w(0), a.w(1), a.w(2), a.w(3), a.d(4))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_api_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_create(c, arg(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_api_create)
+}
+
+fn e_buddy_api_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_api_create(c, a.w(0), a.w(1))?))
 }
 
 fn a_buddy_api_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_destroy(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_buddy_api_destroy)
+}
+
+fn e_buddy_api_destroy(c: &mut Cpu, a: &Args) -> Done {
+    buddy_api_destroy(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_buddy_api_config(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_config(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_u32(c, ra, r);
+    adapt(c, e_buddy_api_config)
+}
+
+fn e_buddy_api_config(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(buddy_api_config(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_buddy_api_debug_printf(c: &mut Cpu) {
@@ -904,21 +935,32 @@ fn a_buddy_api_debug_printf(c: &mut Cpu) {
 }
 
 fn a_buddy_api_dispatch_message(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_dispatch_message(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_api_dispatch_message)
+}
+
+fn e_buddy_api_dispatch_message(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_api_dispatch_message(c, a.d(0), a.d(1))?))
 }
 
 fn a_buddy_api_parse_presence(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_parse_presence(c, arg64(c, 0), arg(c, 1), arg(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_api_parse_presence)
+}
+
+fn e_buddy_api_parse_presence(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_api_parse_presence(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_buddy_api_send_presence(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_api_send_presence(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_api_send_presence)
+}
+
+fn e_buddy_api_send_presence(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_api_send_presence(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

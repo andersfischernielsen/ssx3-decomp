@@ -26,14 +26,14 @@
 //! constructors' incidental `v0` (all four constructors return their whole incoming `this`; the
 //! transition start returns `0`/`1`). Kernel services: none.
 
-use crate::abi::{arg64, farg, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use crate::snowstate::SnowFall;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::with_speed_boost_fx;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::scratch::lend;
@@ -625,38 +625,46 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_player_pulse_fx_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = player_pulse_fx_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_player_pulse_fx_ctor)
+}
+
+fn e_player_pulse_fx_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(player_pulse_fx_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_transition_man_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_start(
+    adapt(c, e_c_transition_man_start)
+}
+
+fn e_c_transition_man_start(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_transition_man_start(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        farg(c, 0),
-        farg(c, 1),
-        farg(c, 2),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.f(0),
+        a.f(1),
+        a.f(2),
+    )?))
 }
 
 fn a_snow_fall_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = snow_fall_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_snow_fall_ctor)
+}
+
+fn e_snow_fall_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(snow_fall_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_speed_boost_streamer_fx_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_speed_boost_streamer_fx_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_speed_boost_streamer_fx_ctor)
+}
+
+fn e_c_speed_boost_streamer_fx_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_speed_boost_streamer_fx_ctor(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

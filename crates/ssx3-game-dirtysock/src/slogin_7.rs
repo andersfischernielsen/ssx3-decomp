@@ -19,7 +19,7 @@
 //! (`SetRecordHeader`, `WriteSentinel`, `GetRecordHeader`, `SetRecordCrc`, `GetAlignment`).
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::set_ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_10::finish_checksum;
@@ -27,7 +27,7 @@ use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -897,187 +897,238 @@ pub fn slogin_store_open(c: &mut Cpu, a0: u64, a1: u64, a2: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64) {
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_slogin_store_map_hash_error(c: &mut Cpu) {
-    let v = slogin_store_map_hash_error(arg64(c, 0));
+    adapt(c, e_slogin_store_map_hash_error)
+}
+
+fn e_slogin_store_map_hash_error(c: &mut Cpu, a: &Args) -> Done {
+    let v = slogin_store_map_hash_error(a.d(0));
     set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    Ok(Out::VOID)
 }
 
 fn a_slogin_store_get_alignment(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    slogin_store_get_alignment(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra);
+    adapt(c, e_slogin_store_get_alignment)
+}
+
+fn e_slogin_store_get_alignment(c: &mut Cpu, a: &Args) -> Done {
+    slogin_store_get_alignment(c, a.d(0), a.d(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_slogin_store_calc_alloc_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_calc_alloc_size(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_store_calc_alloc_size)
+}
+
+fn e_slogin_store_calc_alloc_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_store_calc_alloc_size(c, a.d(0), a.d(1))?))
 }
 
 fn a_slogin_store_get_block_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_get_block_header(c, arg(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_slogin_store_get_block_header)
+}
+
+fn e_slogin_store_get_block_header(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_store_get_block_header(c, a.w(0), a.d(1))?))
 }
 
 fn a_slogin_store_set_record_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    slogin_store_set_record_header(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra);
+    adapt(c, e_slogin_store_set_record_header)
+}
+
+fn e_slogin_store_set_record_header(c: &mut Cpu, a: &Args) -> Done {
+    slogin_store_set_record_header(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_slogin_store_write_sentinel(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    slogin_store_write_sentinel(c, arg(c, 0));
-    done_void(c, ra);
+    adapt(c, e_slogin_store_write_sentinel)
+}
+
+fn e_slogin_store_write_sentinel(c: &mut Cpu, a: &Args) -> Done {
+    slogin_store_write_sentinel(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_slogin_store_get_record_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    slogin_store_get_record_header(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra);
+    adapt(c, e_slogin_store_get_record_header)
+}
+
+fn e_slogin_store_get_record_header(c: &mut Cpu, a: &Args) -> Done {
+    slogin_store_get_record_header(c, a.w(0), a.d(1), a.d(2), a.d(3));
+    Ok(Out::VOID)
 }
 
 fn a_slogin_store_find_record(c: &mut Cpu) {
-    let v = slogin_store_find_record(c, arg64(c, 0), arg64(c, 1));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_store_find_record)
+}
+
+fn e_slogin_store_find_record(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_store_find_record(c, a.d(0), a.d(1))))
 }
 
 fn a_slogin_store_set_record_crc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    slogin_store_set_record_crc(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    done_void(c, ra);
+    adapt(c, e_slogin_store_set_record_crc)
+}
+
+fn e_slogin_store_set_record_crc(c: &mut Cpu, a: &Args) -> Done {
+    slogin_store_set_record_crc(c, a.d(0), a.d(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_slogin_store_add_record(c: &mut Cpu) {
-    let v = slogin_store_add_record(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_store_add_record)
+}
+
+fn e_slogin_store_add_record(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(slogin_store_add_record(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_slogin_store_hash(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_hash(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_hash)
+}
+
+fn e_slogin_store_hash(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_hash(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_slogin_store_encrypt(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_encrypt(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_encrypt)
+}
+
+fn e_slogin_store_encrypt(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_encrypt(c, a.d(0), a.d(1))?))
 }
 
 fn a_slogin_store_decrypt(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_decrypt(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_decrypt)
+}
+
+fn e_slogin_store_decrypt(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_decrypt(c, a.d(0), a.d(1))?))
 }
 
 fn a_slogin_store_begin_open(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_begin_open(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_begin_open)
+}
+
+fn e_slogin_store_begin_open(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_begin_open(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_store_seek_to_start(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_seek_to_start(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_seek_to_start)
+}
+
+fn e_slogin_store_seek_to_start(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_store_seek_to_start(c)?))
 }
 
 fn a_slogin_store_read_dir_header(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_read_dir_header(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_read_dir_header)
+}
+
+fn e_slogin_store_read_dir_header(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_store_read_dir_header(c)?))
 }
 
 fn a_slogin_store_load_dir_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_load_dir_entry(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_load_dir_entry)
+}
+
+fn e_slogin_store_load_dir_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_store_load_dir_entry(c)?))
 }
 
 fn a_slogin_store_write_record(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_write_record(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_write_record)
+}
+
+fn e_slogin_store_write_record(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_store_write_record(c)?))
 }
 
 fn a_slogin_store_read_record(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_read_record(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_read_record)
+}
+
+fn e_slogin_store_read_record(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_store_read_record(c)?))
 }
 
 fn a_slogin_store_is_initialized(c: &mut Cpu) {
-    let v = slogin_store_is_initialized(c);
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_slogin_store_is_initialized)
+}
+
+fn e_slogin_store_is_initialized(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(slogin_store_is_initialized(c)))
 }
 
 fn a_slogin_store_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_init(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_init)
+}
+
+fn e_slogin_store_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_init(c, a.w(0))?))
 }
 
 fn a_slogin_store_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_shutdown(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_shutdown)
+}
+
+fn e_slogin_store_shutdown(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_store_shutdown(c)?))
 }
 
 fn a_slogin_store_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_create(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_create)
+}
+
+fn e_slogin_store_create(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_create(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_slogin_store_delete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_delete(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_delete)
+}
+
+fn e_slogin_store_delete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_delete(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_slogin_store_open(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_open(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_open)
+}
+
+fn e_slogin_store_open(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_open(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_slogin_store_hash_directory(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_hash_directory(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_hash_directory)
+}
+
+fn e_slogin_store_hash_directory(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_hash_directory(c, a.w(0))?))
 }
 
 fn a_slogin_store_verify_record(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_verify_record(c);
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_verify_record)
+}
+
+fn e_slogin_store_verify_record(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(slogin_store_verify_record(c)?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

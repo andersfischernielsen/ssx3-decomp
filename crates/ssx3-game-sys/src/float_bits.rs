@@ -6,10 +6,11 @@
 //! Left out on purpose: cycle charges and the scratch registers (no caller reads anything but the
 //! result).
 
-use crate::abi::{farg, ret, set_fret, set_ret};
+use crate::abi::{ret, set_fret, set_ret};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 const SIGN: u32 = 0x8000_0000;
 /// Exponent 255 with no fraction: IEEE infinity.
@@ -69,33 +70,53 @@ pub fn floor(x: FpuF32) -> FpuF32 {
 }
 
 fn a_fabsf(c: &mut Cpu) {
-    let v = fabs(farg(c, 0));
+    adapt(c, e_fabsf)
+}
+
+fn e_fabsf(c: &mut Cpu, a: &Args) -> Done {
+    let v = fabs(a.f(0));
     set_fret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_finitef(c: &mut Cpu) {
-    let v = is_finite(farg(c, 0));
+    adapt(c, e_finitef)
+}
+
+fn e_finitef(c: &mut Cpu, a: &Args) -> Done {
+    let v = is_finite(a.f(0));
     set_ret(c, v as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_floorf(c: &mut Cpu) {
-    let v = floor(farg(c, 0));
+    adapt(c, e_floorf)
+}
+
+fn e_floorf(c: &mut Cpu, a: &Args) -> Done {
+    let v = floor(a.f(0));
     set_fret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_isnanf(c: &mut Cpu) {
-    let v = is_nan(farg(c, 0));
+    adapt(c, e_isnanf)
+}
+
+fn e_isnanf(c: &mut Cpu, a: &Args) -> Done {
+    let v = is_nan(a.f(0));
     set_ret(c, v as u32);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_copysignf(c: &mut Cpu) {
-    let v = copy_sign(farg(c, 0), farg(c, 1));
+    adapt(c, e_copysignf)
+}
+
+fn e_copysignf(c: &mut Cpu, a: &Args) -> Done {
+    let v = copy_sign(a.f(0), a.f(1));
     set_fret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, register adapter, name).

@@ -34,13 +34,14 @@
 //! trick index is `rand % 15`, so it is never -1 and always below 15). Every callee's `v0` is
 //! taken as its low 32 bits. No tick-rate conversion applies: no value here is a time step.
 
-use crate::abi::{arg, arg64, farg, set_fret, set_ret};
+use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{
     ComputerFields, OWN_FIELDS, read_computer_fields, with_computer_fields,
 };
@@ -648,27 +649,45 @@ fn done_ret(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_computer_actor_rider_pick_random_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_pick_random_trick(c, arg(c, 0), farg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_computer_actor_rider_pick_random_trick)
+}
+
+fn e_computer_actor_rider_pick_random_trick(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_pick_random_trick(
+        c,
+        a.w(0),
+        a.f(0),
+    )?))
 }
 
 fn a_rider_add_wipeout_recovery_boost(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_add_wipeout_recovery_boost(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_add_wipeout_recovery_boost)
+}
+
+fn e_rider_add_wipeout_recovery_boost(c: &mut Cpu, a: &Args) -> Done {
+    rider_add_wipeout_recovery_boost(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_compute_steer_flat(c: &mut Cpu) {
-    let v = computer_actor_rider_compute_steer_flat(c, arg(c, 0), arg(c, 1));
-    set_fret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_computer_actor_rider_compute_steer_flat)
+}
+
+fn e_computer_actor_rider_compute_steer_flat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(computer_actor_rider_compute_steer_flat(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_computer_actor_rider_cruise_chase_rival(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_cruise_chase_rival(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_cruise_chase_rival)
+}
+
+fn e_computer_actor_rider_cruise_chase_rival(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_cruise_chase_rival(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_ctor(c: &mut Cpu) {
@@ -679,9 +698,12 @@ fn a_computer_actor_rider_ctor(c: &mut Cpu) {
 }
 
 fn a_computer_actor_rider_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_init(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_init)
+}
+
+fn e_computer_actor_rider_init(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_init(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

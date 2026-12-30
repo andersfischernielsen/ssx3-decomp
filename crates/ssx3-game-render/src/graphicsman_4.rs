@@ -34,7 +34,7 @@
 //! never make an event due), and LO/HI leftovers of the two `mult` computations in
 //! `PS2GraphicsMan_AllocBlendedMatrixHistory`. Kernel services: none.
 
-use crate::abi::{arg, arg64, farg};
+use crate::abi::arg;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -44,7 +44,7 @@ use ssx3_game_base::emitter::{
     DynEmitter, PARTICLE_IN_DYNAMIC, PARTICLE_IN_STATIC, StaticEmitter, read_particle_emitter,
     with_dyn_emitter, with_particle_emitter, with_static_emitter,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -814,14 +814,6 @@ pub fn graphics_man_empty_hook() {}
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -830,46 +822,38 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_emitter_randomize_desc_seeds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_randomize_desc_seeds(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_emitter_randomize_desc_seeds)
+}
+
+fn e_emitter_randomize_desc_seeds(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(emitter_randomize_desc_seeds(c, a.d(0))?))
 }
 
 fn a_emitter_init_descriptor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    emitter_init_descriptor(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        farg(c, 0),
-        farg(c, 1),
-        farg(c, 2),
-    );
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_emitter_init_descriptor)
+}
+
+fn e_emitter_init_descriptor(c: &mut Cpu, a: &Args) -> Done {
+    emitter_init_descriptor(c, a.w(0), a.w(1), a.w(2), a.w(3), a.f(0), a.f(1), a.f(2));
+    Ok(Out::VOID)
 }
 
 fn a_emitter_set_desc_velocity_curve(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    emitter_set_desc_velocity_curve(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        farg(c, 0),
-    );
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_emitter_set_desc_velocity_curve)
+}
+
+fn e_emitter_set_desc_velocity_curve(c: &mut Cpu, a: &Args) -> Done {
+    emitter_set_desc_velocity_curve(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_emitter_setup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_setup(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_emitter_setup)
+}
+
+fn e_emitter_setup(c: &mut Cpu, a: &Args) -> Done {
+    emitter_setup(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_morton_spread8(c: &mut Cpu) {
@@ -881,42 +865,46 @@ fn a_morton_spread8(c: &mut Cpu) {
 }
 
 fn a_emitter_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = emitter_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_emitter_ctor)
+}
+
+fn e_emitter_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(emitter_ctor(c, a.d(0))?))
 }
 
 fn a_dynamic_emitter_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_emitter_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_dynamic_emitter_ctor)
+}
+
+fn e_dynamic_emitter_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(dynamic_emitter_ctor(c, a.d(0))?))
 }
 
 fn a_ps2_graphics_man_alloc_blended_matrix_history(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_alloc_blended_matrix_history(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_alloc_blended_matrix_history)
+}
+
+fn e_ps2_graphics_man_alloc_blended_matrix_history(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_alloc_blended_matrix_history(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_deferred_delete_flush_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = deferred_delete_flush_all(c);
-    done_void(c, ra, r);
+    adapt(c, e_deferred_delete_flush_all)
+}
+
+fn e_deferred_delete_flush_all(c: &mut Cpu, _: &Args) -> Done {
+    deferred_delete_flush_all(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_graphics_man_draw_indexed_triangles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = graphics_man_draw_indexed_triangles(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_graphics_man_draw_indexed_triangles)
+}
+
+fn e_graphics_man_draw_indexed_triangles(c: &mut Cpu, a: &Args) -> Done {
+    graphics_man_draw_indexed_triangles(c, a.d(0), a.d(1), a.d(3), a.d(4), a.d(5), a.d(6), a.d(7))?;
+    Ok(Out::VOID)
 }
 
 fn a_graphics_man_empty_hook(c: &mut Cpu) {

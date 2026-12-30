@@ -23,7 +23,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
@@ -588,12 +588,6 @@ fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
     c.pc = ra as u32;
 }
 
-fn done_r_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        done_u32(c, ra, v);
-    }
-}
-
 fn done_r_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -603,9 +597,11 @@ fn done_r_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_shp_clone(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_clone(c, arg64(c, 0));
-    done_r_u64(c, ra, r);
+    adapt(c, e_shp_clone)
+}
+
+fn e_shp_clone(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(shp_clone(c, a.d(0))?))
 }
 
 fn a_shp_is_palette_format(c: &mut Cpu) {
@@ -615,34 +611,54 @@ fn a_shp_is_palette_format(c: &mut Cpu) {
 }
 
 fn a_shp_calc_pixel_offset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shp_calc_pixel_offset(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_r_u32(c, ra, r);
+    adapt(c, e_shp_calc_pixel_offset)
+}
+
+fn e_shp_calc_pixel_offset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(shp_calc_pixel_offset(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_ps2_sony_codec_internal_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sony_codec_internal_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_r_u64(c, ra, r);
+    adapt(c, e_ps2_sony_codec_internal_dtor)
+}
+
+fn e_ps2_sony_codec_internal_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_sony_codec_internal_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_ps2_sony_codec_internal_open(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_sony_codec_internal_open(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_r_u32(c, ra, r);
+    adapt(c, e_ps2_sony_codec_internal_open)
+}
+
+fn e_ps2_sony_codec_internal_open(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_sony_codec_internal_open(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_av_player_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_player_ctor(
+    adapt(c, e_av_player_ctor)
+}
+
+fn e_av_player_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_player_ctor(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_r_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_av_player_ctor_3(c: &mut Cpu) {
@@ -664,19 +680,21 @@ fn a_av_player_ctor_3(c: &mut Cpu) {
 }
 
 fn a_av_player_ctor_4(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = av_player_ctor_4(
+    adapt(c, e_av_player_ctor_4)
+}
+
+fn e_av_player_ctor_4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(av_player_ctor_4(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-        arg64(c, 7),
-    );
-    done_r_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+        a.d(7),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

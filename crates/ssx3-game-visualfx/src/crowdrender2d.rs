@@ -17,12 +17,11 @@
 //! (native code charges no cycles). `cCrowdAnim2D_Update` keeps the 60 Hz frame-interval
 //! conversion at other tick rates (a no-op at 60 Hz).
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -115,21 +114,6 @@ fn sw(c: &mut Cpu, a: u32, v: u32) {
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(icall(c, target, &Args::whole(&regs))?.v0)
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 // --- cCrowdAnim2D_ctor (0x2db9c8). ------------------------------------------------------------
@@ -508,63 +492,83 @@ pub fn ccrowd_render2d_release_textures(c: &mut Cpu, this: u32) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_c_crowd_anim2d_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let data = arg64(c, 1);
-    let r = c_crowd_anim2d_ctor(c, this, data);
-    done_u64(c, ra, Ok(r));
+    adapt(c, e_c_crowd_anim2d_ctor)
+}
+
+fn e_c_crowd_anim2d_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let data = a.d(1);
+    Ok(Out::raw(c_crowd_anim2d_ctor(c, this, data)))
 }
 
 fn a_c_crowd_anim2d_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = c_crowd_anim2d_update(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_c_crowd_anim2d_update)
+}
+
+fn e_c_crowd_anim2d_update(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    c_crowd_anim2d_update(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_anim2d_step_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let frame = arg64(c, 1);
-    let count = arg64(c, 2);
-    let mode = arg(c, 3);
-    let r = crowd_anim2d_step_frame(c, frame, count, mode);
-    done_u64(c, ra, Ok(r));
+    adapt(c, e_crowd_anim2d_step_frame)
+}
+
+fn e_crowd_anim2d_step_frame(c: &mut Cpu, a: &Args) -> Done {
+    let frame = a.d(1);
+    let count = a.d(2);
+    let mode = a.w(3);
+    Ok(Out::raw(crowd_anim2d_step_frame(c, frame, count, mode)))
 }
 
 fn a_ccrowd_render2d_load_textures(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = ccrowd_render2d_load_textures(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_ccrowd_render2d_load_textures)
+}
+
+fn e_ccrowd_render2d_load_textures(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    ccrowd_render2d_load_textures(c, this)?;
+    Ok(Out::VOID)
 }
 
 fn a_ccrowd_anim2d_create(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let data = arg64(c, 0);
-    let r = ccrowd_anim2d_create(c, data);
-    done_u64(c, ra, r);
+    adapt(c, e_ccrowd_anim2d_create)
+}
+
+fn e_ccrowd_anim2d_create(c: &mut Cpu, a: &Args) -> Done {
+    let data = a.d(0);
+    Ok(Out::raw(ccrowd_anim2d_create(c, data)?))
 }
 
 fn a_crowd_render_2d_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = crowd_render_2d_ctor(c, this);
-    done_u64(c, ra, r);
+    adapt(c, e_crowd_render_2d_ctor)
+}
+
+fn e_crowd_render_2d_ctor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(crowd_render_2d_ctor(c, this)?))
 }
 
 fn a_ccrowd_render2d_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let flags = arg64(c, 1);
-    let r = ccrowd_render2d_dtor(c, this, flags);
-    done_void(c, ra, r);
+    adapt(c, e_ccrowd_render2d_dtor)
+}
+
+fn e_ccrowd_render2d_dtor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    ccrowd_render2d_dtor(c, this, flags)?;
+    Ok(Out::VOID)
 }
 
 fn a_ccrowd_render2d_release_textures(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let r = ccrowd_render2d_release_textures(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_ccrowd_render2d_release_textures)
+}
+
+fn e_ccrowd_render2d_release_textures(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    ccrowd_render2d_release_textures(c, this)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

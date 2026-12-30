@@ -19,12 +19,12 @@
 //! registers, stale argument lanes for callees that ignore them, and the incidental `v0` of
 //! void paths. Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::view_man::{view_camera, view_count};
@@ -596,23 +596,22 @@ pub fn gm_handler_set_title_a(c: &mut Cpu, overlay_low: u32, src: u64) -> R<()> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+fn a_game_module_sim_step(c: &mut Cpu) {
+    adapt(c, e_game_module_sim_step)
 }
 
-fn a_game_module_sim_step(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_module_sim_step(c, arg64(c, 0));
-    done_void(c, ra, r);
+fn e_game_module_sim_step(c: &mut Cpu, a: &Args) -> Done {
+    game_module_sim_step(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_state_conquer_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_state_conquer_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_state_conquer_init)
+}
+
+fn e_c_game_load_state_conquer_init(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_state_conquer_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_pre_start_screen_load(c: &mut Cpu) {
@@ -715,15 +714,21 @@ fn a_gm_handler9_load_state(c: &mut Cpu) {
 }
 
 fn a_gm_handler_set_title_w(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler_set_title_w(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler_set_title_w)
+}
+
+fn e_gm_handler_set_title_w(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler_set_title_w(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler_set_title_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler_set_title_a(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler_set_title_a)
+}
+
+fn e_gm_handler_set_title_a(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler_set_title_a(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_state_out_lodge_on_widget_created(c: &mut Cpu) {

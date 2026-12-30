@@ -18,7 +18,6 @@
 //! never make an event due), and stale argument lanes for callees that ignore them. Kernel
 //! services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::slogin_7::{ALIGNMENT_FIRST, directory_checksum, store_digest};
@@ -26,7 +25,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -719,92 +718,129 @@ pub fn slogin_store_get_block_size(c: &mut Cpu, payload_bytes: u64, out: u64) ->
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_slogin_store_close(c: &mut Cpu) {
+    adapt(c, e_slogin_store_close)
 }
 
-fn a_slogin_store_close(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_close(c, arg64(c, 0));
-    done_u64(c, ra, r);
+fn e_slogin_store_close(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_close(c, a.d(0))?))
 }
 
 fn a_slogin_store_write(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_write(
+    adapt(c, e_slogin_store_write)
+}
+
+fn e_slogin_store_write(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_write(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_slogin_store_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_read(
+    adapt(c, e_slogin_store_read)
+}
+
+fn e_slogin_store_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_read(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_slogin_store_count_records(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_count_records(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_count_records)
+}
+
+fn e_slogin_store_count_records(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_count_records(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_slogin_store_get_record_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_get_record_size(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_get_record_size)
+}
+
+fn e_slogin_store_get_record_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_get_record_size(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_store_get_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_get_info(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_get_info)
+}
+
+fn e_slogin_store_get_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_get_info(c, a.d(0))?))
 }
 
 fn a_slogin_store_poll(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_poll(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_poll)
+}
+
+fn e_slogin_store_poll(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_poll(c, a.d(0), a.d(1))?))
 }
 
 fn a_slogin_store_set_icon_sys(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_set_icon_sys(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_set_icon_sys)
+}
+
+fn e_slogin_store_set_icon_sys(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_set_icon_sys(c, a.d(0))?))
 }
 
 fn a_slogin_store_alloc_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_alloc_block(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_alloc_block)
+}
+
+fn e_slogin_store_alloc_block(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_alloc_block(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_store_free_block(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_free_block(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_free_block)
+}
+
+fn e_slogin_store_free_block(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_free_block(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_slogin_store_get_block_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = slogin_store_get_block_size(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_slogin_store_get_block_size)
+}
+
+fn e_slogin_store_get_block_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_store_get_block_size(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

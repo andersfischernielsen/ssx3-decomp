@@ -15,7 +15,6 @@
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored
 //! adapters are listed in the test-only `CANDIDATES`.
 
-use crate::abi;
 use crate::call::{Flow, Unwound};
 use crate::festatecharsetup::Quaternion;
 use crate::preview_support::{self, PreviewTransform};
@@ -23,10 +22,12 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
@@ -78,21 +79,6 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts.
@@ -201,11 +187,14 @@ pub fn char_select_update_rider_preview(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, RIDER_PREVIEW_SET_VISIBLE, &[rider, 1])
 }
 
-value_adapter!(
-    char_select_update_rider_preview_a,
-    char_select_update_rider_preview,
-    this = 0
-);
+pub fn char_select_update_rider_preview_a(c: &mut Cpu) {
+    adapt(c, char_select_update_rider_preview_a_entry)
+}
+
+fn char_select_update_rider_preview_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_select_update_rider_preview(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateCharEquip_UpdatePreviewCamera (0x0019bfe8, festatecharequipdetail.cpp).
@@ -517,12 +506,13 @@ pub fn char_equip_update_preview_camera(c: &mut Cpu, this: u64) -> Flow {
 }
 
 pub fn char_equip_update_preview_camera_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    if char_equip_update_preview_camera(c, this).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, char_equip_update_preview_camera_a_entry)
+}
+
+fn char_equip_update_preview_camera_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    char_equip_update_preview_camera(c, this)?;
+    Ok(Out::VOID)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -734,13 +724,12 @@ pub fn char_options_apply_cheat_code(c: &mut Cpu, code: u64) -> R<u64> {
 }
 
 pub fn char_options_apply_cheat_code_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let code = abi::arg64(c, 0);
-    if let Ok(value) = char_options_apply_cheat_code(c, code) {
-        c.g[V0][0] = value;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, char_options_apply_cheat_code_a_entry)
+}
+
+fn char_options_apply_cheat_code_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let code = a.d(0);
+    Ok(Out::raw(char_options_apply_cheat_code(c, code)?))
 }
 
 /// Authored adapters, installed by tests only (address, adapter, name).

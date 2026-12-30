@@ -35,7 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
@@ -789,21 +789,33 @@ fn done_i64(c: &mut Cpu, ra: u64, r: R<i64>) {
 }
 
 fn a_crowd_audio_add_source(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_add_source(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_crowd_audio_add_source)
+}
+
+fn e_crowd_audio_add_source(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crowd_audio_add_source(c, a.w(0), a.d(1))?))
 }
 
 fn a_crowd_audio_stop_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_audio_stop_all(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_crowd_audio_stop_all)
+}
+
+fn e_crowd_audio_stop_all(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crowd_audio_stop_all(c, a.w(0))?))
 }
 
 fn a_midi_banks_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = midi_banks_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_midi_banks_ctor)
+}
+
+fn e_midi_banks_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(midi_banks_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_ssx_audio_system_play_fe_sound(c: &mut Cpu) {

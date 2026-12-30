@@ -15,13 +15,13 @@
 //! void `v0` leftovers (the callee's `v0` stays), and stale argument registers for callees that
 //! ignore them. Kernel services: none.
 
-use crate::abi::{arg64, farg, set_fret};
+use crate::abi::set_fret;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -209,51 +209,71 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_rand_next_main(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rand_next_main(c);
-    done_u64(c, ra, r);
+    adapt(c, e_rand_next_main)
+}
+
+fn e_rand_next_main(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(rand_next_main(c)?))
 }
 
 fn a_rand_next_game(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rand_next_game(c);
-    done_u64(c, ra, r);
+    adapt(c, e_rand_next_game)
+}
+
+fn e_rand_next_game(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(rand_next_game(c)?))
 }
 
 fn a_rand_save_game_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rand_save_game_state(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rand_save_game_state)
+}
+
+fn e_rand_save_game_state(c: &mut Cpu, a: &Args) -> Done {
+    rand_save_game_state(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rand_float_range(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rand_float_range(c, farg(c, 0), farg(c, 1));
-    done_f(c, ra, r);
+    adapt(c, e_rand_float_range)
+}
+
+fn e_rand_float_range(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rand_float_range(c, a.f(0), a.f(1))?))
 }
 
 fn a_rand_seed_main(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rand_seed_main(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rand_seed_main)
+}
+
+fn e_rand_seed_main(c: &mut Cpu, a: &Args) -> Done {
+    rand_seed_main(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rand_float_spread(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rand_float_spread(c, farg(c, 0), farg(c, 1));
-    done_f(c, ra, r);
+    adapt(c, e_rand_float_spread)
+}
+
+fn e_rand_float_spread(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rand_float_spread(c, a.f(0), a.f(1))?))
 }
 
 fn a_rand_restore_game_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rand_restore_game_state(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rand_restore_game_state)
+}
+
+fn e_rand_restore_game_state(c: &mut Cpu, a: &Args) -> Done {
+    rand_restore_game_state(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rand_get_default_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rand_get_default_state(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rand_get_default_state)
+}
+
+fn e_rand_get_default_state(c: &mut Cpu, a: &Args) -> Done {
+    rand_get_default_state(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

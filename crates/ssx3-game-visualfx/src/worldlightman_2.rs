@@ -24,7 +24,6 @@
 //! Read slot gets its three arguments plus the forwarded whole stream lane the old body leaves
 //! in `a3`, and destructor callees get `this` and the masked delete flag). Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -32,7 +31,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::ParticleEmitter;
 use ssx3_game_base::fog::with_fog_man;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::rider_handler::{read_cheat_fx, with_cheat_fx};
 use ssx3_game_base::vfx_man::{with_ai_vfx_man, with_vfx_man};
 
@@ -604,33 +603,31 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u32(c: &mut Cpu, ra: u64, v: u32) {
-    c.g[V0][0] = sx(v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
 fn a_world_light_man_light_contribution(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let result = world_light_man_light_contribution(c, arg(c, 1), arg(c, 2));
-    c.f[0] = result.0;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_world_light_man_light_contribution)
+}
+
+fn e_world_light_man_light_contribution(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(world_light_man_light_contribution(
+        c,
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_world_light_man_light_distance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v =
-        world_light_man_light_distance(c, arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4), arg64(c, 5));
-    done_u32(c, ra, v);
+    adapt(c, e_world_light_man_light_distance)
+}
+
+fn e_world_light_man_light_distance(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(world_light_man_light_distance(
+        c,
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+        a.d(5),
+    )))
 }
 
 fn a_rider_base_render_cheat_code(c: &mut Cpu) {
@@ -641,149 +638,200 @@ fn a_rider_base_render_cheat_code(c: &mut Cpu) {
 }
 
 fn a_rider_base_load_cheat_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_load_cheat_code(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_load_cheat_code)
+}
+
+fn e_rider_base_load_cheat_code(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_load_cheat_code(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_clear_cheat_code_events(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = rider_base_clear_cheat_code_events(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_rider_base_clear_cheat_code_events)
+}
+
+fn e_rider_base_clear_cheat_code_events(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_base_clear_cheat_code_events(c, a.w(0))))
 }
 
 fn a_rider_base_get_cheat_code_events(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = rider_base_get_cheat_code_events(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_rider_base_get_cheat_code_events)
+}
+
+fn e_rider_base_get_cheat_code_events(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_base_get_cheat_code_events(c, a.w(0))))
 }
 
 fn a_board_spark_emitter_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = board_spark_emitter_ctor(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_board_spark_emitter_ctor)
+}
+
+fn e_board_spark_emitter_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(board_spark_emitter_ctor(c, a.d(0))))
 }
 
 fn a_ps2_visual_effects_man_is_handle_null(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = ps2_visual_effects_man_is_handle_null(c, arg(c, 0));
-    done_u32(c, ra, v);
+    adapt(c, e_ps2_visual_effects_man_is_handle_null)
+}
+
+fn e_ps2_visual_effects_man_is_handle_null(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ps2_visual_effects_man_is_handle_null(c, a.w(0))))
 }
 
 fn a_vfx_component_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_component_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_component_dtor)
+}
+
+fn e_vfx_component_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_component_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_power_up_fx_toggles_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_power_up_fx_toggles_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_power_up_fx_toggles_dtor)
+}
+
+fn e_vfx_power_up_fx_toggles_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_power_up_fx_toggles_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_ps2_fog_particle_man_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_fog_particle_man_base_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_fog_particle_man_base_dtor)
+}
+
+fn e_c_ps2_fog_particle_man_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_fog_particle_man_base_dtor(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_c_ps2_fog_particle_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_ps2_fog_particle_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_c_ps2_fog_particle_man_dtor)
+}
+
+fn e_c_ps2_fog_particle_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_ps2_fog_particle_man_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_splash_toggles_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_splash_toggles_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_splash_toggles_dtor)
+}
+
+fn e_vfx_splash_toggles_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_splash_toggles_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_transition_effect_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_effect_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_transition_effect_dtor)
+}
+
+fn e_transition_effect_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(transition_effect_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_transition_effect_fade_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_effect_fade_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_transition_effect_fade_dtor)
+}
+
+fn e_transition_effect_fade_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(transition_effect_fade_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_transition_wipe_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_wipe_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_transition_wipe_dtor)
+}
+
+fn e_transition_wipe_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(transition_wipe_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_transition_effect_random_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = transition_effect_random_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_transition_effect_random_dtor)
+}
+
+fn e_transition_effect_random_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(transition_effect_random_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_snow_fall_toggles_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_snow_fall_toggles_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_snow_fall_toggles_dtor)
+}
+
+fn e_vfx_snow_fall_toggles_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_snow_fall_toggles_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_board_trail_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_board_trail_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_board_trail_dtor)
+}
+
+fn e_vfx_board_trail_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_board_trail_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_light_glow_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_light_glow_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_light_glow_dtor)
+}
+
+fn e_vfx_light_glow_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_light_glow_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_depth_fog_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_depth_fog_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_depth_fog_dtor)
+}
+
+fn e_vfx_depth_fog_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_depth_fog_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_height_fog_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_height_fog_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_height_fog_dtor)
+}
+
+fn e_vfx_height_fog_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_height_fog_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_shadow_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_shadow_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_shadow_dtor)
+}
+
+fn e_vfx_shadow_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_shadow_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_snow_surface_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_snow_surface_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_snow_surface_dtor)
+}
+
+fn e_vfx_snow_surface_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_snow_surface_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_vfx_flags_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_flags_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_flags_dtor)
+}
+
+fn e_vfx_flags_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vfx_flags_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_visual_effects_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_visual_effects_man_dtor)
+}
+
+fn e_visual_effects_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(visual_effects_man_dtor(c, a.d(0), a.d(1))?))
 }
 
 fn a_aivisual_effects_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = aivisual_effects_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_aivisual_effects_man_dtor)
+}
+
+fn e_aivisual_effects_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(aivisual_effects_man_dtor(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

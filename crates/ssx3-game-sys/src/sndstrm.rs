@@ -34,7 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 /// The replacements of this unit: (address, register adapter, name).
@@ -3550,8 +3550,12 @@ pub fn stop(c: &mut Cpu, id: u32) -> Result<u32, Unwound> {
 // The register adapters installed in the override table.
 
 fn adapt_stop_slot_unsupported(c: &mut Cpu) {
+    adapt(c, adapt_stop_slot_unsupported_entry)
+}
+
+fn adapt_stop_slot_unsupported_entry(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, stop_slot_unsupported());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_get_request_status(c: &mut Cpu) {
@@ -3623,17 +3627,21 @@ fn adapt_push_block(c: &mut Cpu) {
 }
 
 fn adapt_get_free_blocks(c: &mut Cpu) {
-    let slot = arg(c, 0);
-    let v = get_free_blocks(c, slot);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_get_free_blocks_entry)
+}
+
+fn adapt_get_free_blocks_entry(c: &mut Cpu, a: &Args) -> Done {
+    let slot = a.w(0);
+    Ok(Out::word(get_free_blocks(c, slot)))
 }
 
 fn adapt_get_buffered_bytes(c: &mut Cpu) {
-    let slot = arg(c, 0);
-    let v = get_buffered_bytes(c, slot);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_get_buffered_bytes_entry)
+}
+
+fn adapt_get_buffered_bytes_entry(c: &mut Cpu, a: &Args) -> Done {
+    let slot = a.w(0);
+    Ok(Out::word(get_buffered_bytes(c, slot)))
 }
 
 fn adapt_handle_chunk(c: &mut Cpu) {
@@ -3652,10 +3660,12 @@ fn adapt_queue_request(c: &mut Cpu) {
 }
 
 fn adapt_calc_data_rate(c: &mut Cpu) {
-    let h = arg(c, 0);
-    let v = calc_data_rate(c, h);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_calc_data_rate_entry)
+}
+
+fn adapt_calc_data_rate_entry(c: &mut Cpu, a: &Args) -> Done {
+    let h = a.w(0);
+    Ok(Out::word(calc_data_rate(c, h)))
 }
 
 fn adapt_retire_request(c: &mut Cpu) {
@@ -3737,9 +3747,11 @@ fn adapt_close_all(c: &mut Cpu) {
 }
 
 fn adapt_count_open(c: &mut Cpu) {
-    let v = count_open(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, adapt_count_open_entry)
+}
+
+fn adapt_count_open_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(count_open(c)))
 }
 
 fn adapt_close(c: &mut Cpu) {
@@ -3783,9 +3795,13 @@ fn adapt_set_aux_send(c: &mut Cpu) {
 }
 
 fn adapt_calc_ring_size(c: &mut Cpu) {
-    let v = calc_ring_size(arg(c, 0));
+    adapt(c, adapt_calc_ring_size_entry)
+}
+
+fn adapt_calc_ring_size_entry(c: &mut Cpu, a: &Args) -> Done {
+    let v = calc_ring_size(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_calc_slot_mem_size(c: &mut Cpu) {
@@ -3804,8 +3820,12 @@ fn adapt_free_slot(c: &mut Cpu) {
 }
 
 fn adapt_platform_stub(c: &mut Cpu) {
+    adapt(c, adapt_platform_stub_entry)
+}
+
+fn adapt_platform_stub_entry(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, platform_stub());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn adapt_open(c: &mut Cpu) {

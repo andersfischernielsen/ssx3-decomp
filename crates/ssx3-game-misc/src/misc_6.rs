@@ -51,7 +51,7 @@
 //! `PATH_TrackSetVolume`), and stale argument registers for callees that ignore them. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::abi::{arg, arg64, farg};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -62,7 +62,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::hud::{Hud1P, read_hud};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::pathfinder::with_track;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
@@ -1327,46 +1327,55 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_logf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let x = farg(c, 0);
-    if let Ok(v) = logf(c, x) {
-        set_fret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_logf)
+}
+
+fn e_logf(c: &mut Cpu, a: &Args) -> Done {
+    let x = a.f(0);
+    Ok(Out::fpu(logf(c, x)?))
 }
 
 fn a_e_intr(c: &mut Cpu) {
-    let v = e_intr(c);
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_e_intr)
+}
+
+fn e_e_intr(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(e_intr(c) as u32))
 }
 
 fn a_memcmp(c: &mut Cpu) {
-    let a = arg(c, 0);
-    let b = arg(c, 1);
-    let n = arg64(c, 2);
-    let v = memcmp(c, a, b, n);
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_memcmp)
+}
+
+fn e_memcmp(c: &mut Cpu, args: &Args) -> Done {
+    let a = args.w(0);
+    let b = args.w(1);
+    let n = args.d(2);
+    Ok(Out::raw(memcmp(c, a, b, n)))
 }
 
 fn a_race_state_race_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let ai = arg64(c, 1);
-    let r = race_state_race_update(c, ai);
-    done_void(c, ra, r);
+    adapt(c, e_race_state_race_update)
+}
+
+fn e_race_state_race_update(c: &mut Cpu, a: &Args) -> Done {
+    let ai = a.d(1);
+    race_state_race_update(c, ai)?;
+    Ok(Out::VOID)
 }
 
 fn a_hud_draw_stretched_panel(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let hud = arg(c, 0);
-    let colour = arg(c, 1);
-    let pos = arg(c, 2);
-    let size = arg(c, 3);
-    let f = [farg(c, 0), farg(c, 1), farg(c, 2), farg(c, 3), farg(c, 4)];
-    let r = hud_draw_stretched_panel(c, hud, colour, pos, size, f[0], f[1], f[2], f[3], f[4]);
-    done_void(c, ra, r);
+    adapt(c, e_hud_draw_stretched_panel)
+}
+
+fn e_hud_draw_stretched_panel(c: &mut Cpu, a: &Args) -> Done {
+    let hud = a.w(0);
+    let colour = a.w(1);
+    let pos = a.w(2);
+    let size = a.w(3);
+    let f = [a.f(0), a.f(1), a.f(2), a.f(3), a.f(4)];
+    hud_draw_stretched_panel(c, hud, colour, pos, size, f[0], f[1], f[2], f[3], f[4])?;
+    Ok(Out::VOID)
 }
 
 fn a_hud_draw_meter_bar(c: &mut Cpu) {
@@ -1389,41 +1398,50 @@ fn a_hud_draw_meter_bar(c: &mut Cpu) {
 }
 
 fn a_world_light_man_light_instance_cb(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let inst = arg64(c, 0);
-    let r = world_light_man_light_instance_cb(c, inst);
-    done_void(c, ra, r);
+    adapt(c, e_world_light_man_light_instance_cb)
+}
+
+fn e_world_light_man_light_instance_cb(c: &mut Cpu, a: &Args) -> Done {
+    let inst = a.d(0);
+    world_light_man_light_instance_cb(c, inst)?;
+    Ok(Out::VOID)
 }
 
 fn a_path_track_set_volume(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let track = arg(c, 0);
-    let volume = arg(c, 1);
-    let r = path_track_set_volume(c, track, volume);
-    done_u64(c, ra, r);
+    adapt(c, e_path_track_set_volume)
+}
+
+fn e_path_track_set_volume(c: &mut Cpu, a: &Args) -> Done {
+    let track = a.w(0);
+    let volume = a.w(1);
+    Ok(Out::raw(path_track_set_volume(c, track, volume)?))
 }
 
 fn a_stream_file_consume_bytes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let st = arg(c, 0);
-    let n = arg(c, 1);
-    let r = stream_file_consume_bytes(c, st, n);
-    done_u64(c, ra, r);
+    adapt(c, e_stream_file_consume_bytes)
+}
+
+fn e_stream_file_consume_bytes(c: &mut Cpu, a: &Args) -> Done {
+    let st = a.w(0);
+    let n = a.w(1);
+    Ok(Out::raw(stream_file_consume_bytes(c, st, n)?))
 }
 
 fn a_rider_probe_rail(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = rider_probe_rail(c, arg(c, 0), arg(c, 1), arg(c, 2)) {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_probe_rail)
+}
+
+fn e_rider_probe_rail(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_probe_rail(c, a.w(0), a.w(1), a.w(2))? as u64))
 }
 
 fn a_computer_actor_rider_cruise_approach_jump(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_cruise_approach_jump(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_cruise_approach_jump)
+}
+
+fn e_computer_actor_rider_cruise_approach_jump(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_cruise_approach_jump(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- StreamFile_ReleaseChunk (0x003e13e8). -----------------------------------------------------
@@ -1492,9 +1510,12 @@ pub fn stream_file_release_chunk(c: &mut Cpu, handle: u64, chunk: u64) -> R<()> 
 }
 
 fn a_stream_file_release_chunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = stream_file_release_chunk(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_stream_file_release_chunk)
+}
+
+fn e_stream_file_release_chunk(c: &mut Cpu, a: &Args) -> Done {
+    stream_file_release_chunk(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -20,13 +20,12 @@
 //! back-edge timing (native code charges no cycles; the 60 Hz boundary fixtures never make an
 //! event due). Kernel services: none.
 
-use crate::abi::{arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -778,268 +777,402 @@ pub fn be_reward_int_is_trading_card_unlocked(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_r_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
-fn done_r_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn a_be_reward_int_get_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_instance(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_instance)
+}
+
+fn e_be_reward_int_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_instance(c)?))
 }
 
 fn a_be_reward_int_is_rewards_file_loaded(c: &mut Cpu) {
-    let v = be_reward_int_is_rewards_file_loaded(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_reward_int_is_rewards_file_loaded)
+}
+
+fn e_be_reward_int_is_rewards_file_loaded(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_is_rewards_file_loaded(c)))
 }
 
 fn a_be_reward_int_is_better_place(c: &mut Cpu) {
-    let v = be_reward_int_is_better_place(c, arg64(c, 1), arg64(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_reward_int_is_better_place)
+}
+
+fn e_be_reward_int_is_better_place(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_is_better_place(c, a.d(1), a.d(2))))
 }
 
 fn a_be_reward_int_get_section0_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_section0_entry(c, arg64(c, 1), arg64(c, 2));
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_section0_entry)
+}
+
+fn e_be_reward_int_get_section0_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_section0_entry(
+        c,
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_get_section1_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_section1_entry(c, arg64(c, 1), arg64(c, 2));
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_section1_entry)
+}
+
+fn e_be_reward_int_get_section1_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_section1_entry(
+        c,
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_get_section2_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_section2_entry(c, arg64(c, 1), arg64(c, 2));
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_section2_entry)
+}
+
+fn e_be_reward_int_get_section2_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_section2_entry(
+        c,
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_get_section0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_section0(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_section0)
+}
+
+fn e_be_reward_int_get_section0(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_section0(c)?))
 }
 
 fn a_be_reward_int_get_section1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_section1(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_section1)
+}
+
+fn e_be_reward_int_get_section1(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_section1(c)?))
 }
 
 fn a_be_reward_int_get_section2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_section2(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_section2)
+}
+
+fn e_be_reward_int_get_section2(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_section2(c)?))
 }
 
 fn a_be_reward_int_get_poster_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_poster_table(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_poster_table)
+}
+
+fn e_be_reward_int_get_poster_table(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_poster_table(c)?))
 }
 
 fn a_be_reward_int_get_trading_card_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_trading_card_table(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_trading_card_table)
+}
+
+fn e_be_reward_int_get_trading_card_table(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_trading_card_table(c)?))
 }
 
 fn a_be_reward_int_get_concept_art_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_concept_art_table(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_concept_art_table)
+}
+
+fn e_be_reward_int_get_concept_art_table(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_concept_art_table(c)?))
 }
 
 fn a_be_reward_int_get_toy_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_toy_table(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_toy_table)
+}
+
+fn e_be_reward_int_get_toy_table(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_toy_table(c)?))
 }
 
 fn a_be_reward_int_get_video_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_video_table(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_video_table)
+}
+
+fn e_be_reward_int_get_video_table(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_video_table(c)?))
 }
 
 fn a_be_reward_int_get_reward_type_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_reward_type_count(c, arg64(c, 0), arg64(c, 1));
-    done_r_u64(c, ra, r);
+    adapt(c, e_be_reward_int_get_reward_type_count)
+}
+
+fn e_be_reward_int_get_reward_type_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_get_reward_type_count(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_be_reward_int_get_poster_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_poster_count(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_poster_count)
+}
+
+fn e_be_reward_int_get_poster_count(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_poster_count(c)?))
 }
 
 fn a_be_reward_int_get_trading_card_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_trading_card_count(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_trading_card_count)
+}
+
+fn e_be_reward_int_get_trading_card_count(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_trading_card_count(c)?))
 }
 
 fn a_be_reward_int_get_concept_art_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_concept_art_count(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_concept_art_count)
+}
+
+fn e_be_reward_int_get_concept_art_count(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_concept_art_count(c)?))
 }
 
 fn a_be_reward_int_get_toy_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_toy_count(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_toy_count)
+}
+
+fn e_be_reward_int_get_toy_count(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_toy_count(c)?))
 }
 
 fn a_be_reward_int_get_video_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_video_count(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_video_count)
+}
+
+fn e_be_reward_int_get_video_count(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_video_count(c)?))
 }
 
 fn a_be_reward_int_get_cheat_char_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_get_cheat_char_count(c);
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_get_cheat_char_count)
+}
+
+fn e_be_reward_int_get_cheat_char_count(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_reward_int_get_cheat_char_count(c)?))
 }
 
 fn a_be_reward_int_count_set_bits(c: &mut Cpu) {
-    let v = be_reward_int_count_set_bits(c, arg64(c, 1), arg64(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_reward_int_count_set_bits)
+}
+
+fn e_be_reward_int_count_set_bits(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_count_set_bits(c, a.d(1), a.d(2))))
 }
 
 fn a_be_reward_int_set_bit(c: &mut Cpu) {
-    let v = be_reward_int_set_bit(c, arg64(c, 1), arg64(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_reward_int_set_bit)
+}
+
+fn e_be_reward_int_set_bit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_set_bit(c, a.d(1), a.d(2))))
 }
 
 fn a_be_reward_int_test_bit(c: &mut Cpu) {
-    let v = be_reward_int_test_bit(c, arg64(c, 1), arg64(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_be_reward_int_test_bit)
+}
+
+fn e_be_reward_int_test_bit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_test_bit(c, a.d(1), a.d(2))))
 }
 
 fn a_be_reward_int_is_reward_unlocked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_is_reward_unlocked(
+    adapt(c, e_be_reward_int_is_reward_unlocked)
+}
+
+fn e_be_reward_int_is_reward_unlocked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_reward_unlocked(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_r_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_reward_int_count_unlocked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_count_unlocked(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_r_u64(c, ra, r);
+    adapt(c, e_be_reward_int_count_unlocked)
+}
+
+fn e_be_reward_int_count_unlocked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_count_unlocked(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_count_unlocked_posters(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_count_unlocked_posters(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_r_u64(c, ra, r);
+    adapt(c, e_be_reward_int_count_unlocked_posters)
+}
+
+fn e_be_reward_int_count_unlocked_posters(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_count_unlocked_posters(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_count_unlocked_trading_cards(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_count_unlocked_trading_cards(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_r_u64(c, ra, r);
+    adapt(c, e_be_reward_int_count_unlocked_trading_cards)
+}
+
+fn e_be_reward_int_count_unlocked_trading_cards(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_count_unlocked_trading_cards(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_count_unlocked_concept_arts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_count_unlocked_concept_arts(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_r_u64(c, ra, r);
+    adapt(c, e_be_reward_int_count_unlocked_concept_arts)
+}
+
+fn e_be_reward_int_count_unlocked_concept_arts(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_count_unlocked_concept_arts(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_count_unlocked_toys(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_count_unlocked_toys(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_r_u64(c, ra, r);
+    adapt(c, e_be_reward_int_count_unlocked_toys)
+}
+
+fn e_be_reward_int_count_unlocked_toys(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_count_unlocked_toys(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_count_unlocked_videos(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_count_unlocked_videos(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_r_u64(c, ra, r);
+    adapt(c, e_be_reward_int_count_unlocked_videos)
+}
+
+fn e_be_reward_int_count_unlocked_videos(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_count_unlocked_videos(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_are_all_peaks_complete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_are_all_peaks_complete(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_are_all_peaks_complete)
+}
+
+fn e_be_reward_int_are_all_peaks_complete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_are_all_peaks_complete(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_be_reward_int_is_peak_complete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_is_peak_complete(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_r_u32(c, ra, r);
+    adapt(c, e_be_reward_int_is_peak_complete)
+}
+
+fn e_be_reward_int_is_peak_complete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_reward_int_is_peak_complete(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_is_rival_reward_pending(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_is_rival_reward_pending(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_r_u64(c, ra, r);
+    adapt(c, e_be_reward_int_is_rival_reward_pending)
+}
+
+fn e_be_reward_int_is_rival_reward_pending(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_rival_reward_pending(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_berewardint_is_rival_reward_pending_for(c: &mut Cpu) {
-    let v = berewardint_is_rival_reward_pending_for(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_berewardint_is_rival_reward_pending_for)
+}
+
+fn e_berewardint_is_rival_reward_pending_for(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(berewardint_is_rival_reward_pending_for(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )))
 }
 
 fn a_be_reward_int_is_peak_goal_complete(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_is_peak_goal_complete(
+    adapt(c, e_be_reward_int_is_peak_goal_complete)
+}
+
+fn e_be_reward_int_is_peak_goal_complete(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_peak_goal_complete(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_r_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_reward_int_is_poster_unlocked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_is_poster_unlocked(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_r_u64(c, ra, r);
+    adapt(c, e_be_reward_int_is_poster_unlocked)
+}
+
+fn e_be_reward_int_is_poster_unlocked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_poster_unlocked(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_reward_int_is_trading_card_unlocked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_reward_int_is_trading_card_unlocked(
+    adapt(c, e_be_reward_int_is_trading_card_unlocked)
+}
+
+fn e_be_reward_int_is_trading_card_unlocked(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_reward_int_is_trading_card_unlocked(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    done_r_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

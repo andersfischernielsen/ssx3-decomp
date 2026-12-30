@@ -25,13 +25,13 @@
 //! table starts at `0x004a_788e`, 6 mod 8), so the fixtures only reach the unaligned
 //! loop. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -663,13 +663,6 @@ pub fn beb_bagt_int_reset(c: &mut Cpu) {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_sx32(c: &mut Cpu, ra: u64, r: R<u32>) {
     if let Ok(v) = r {
         set_ret(c, v);
@@ -687,105 +680,181 @@ fn done_zext32(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_be_bagt_int_get_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_bagt_int_get_instance(c);
-    done_sx32(c, ra, r);
+    adapt(c, e_be_bagt_int_get_instance)
+}
+
+fn e_be_bagt_int_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(be_bagt_int_get_instance(c)?))
 }
 
 fn a_bebagt_int_set_uber_trick_button(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bebagt_int_set_uber_trick_button(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_sx32(c, ra, r);
+    adapt(c, e_bebagt_int_set_uber_trick_button)
+}
+
+fn e_bebagt_int_set_uber_trick_button(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bebagt_int_set_uber_trick_button(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_bagt_int_clear_uber_trick_bit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_bagt_int_clear_uber_trick_bit(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_sx32(c, ra, r);
+    adapt(c, e_be_bagt_int_clear_uber_trick_bit)
+}
+
+fn e_be_bagt_int_clear_uber_trick_bit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_bagt_int_clear_uber_trick_bit(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_bagt_int_get_trick_table_entry(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = be_bagt_int_get_trick_table_entry(c, arg(c, 2), arg(c, 3));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_be_bagt_int_get_trick_table_entry)
+}
+
+fn e_be_bagt_int_get_trick_table_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_bagt_int_get_trick_table_entry(
+        c,
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 fn a_bebagt_int_test_uber_trick_bit_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bebagt_int_test_uber_trick_bit_a(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_sx32(c, ra, r);
+    adapt(c, e_bebagt_int_test_uber_trick_bit_a)
+}
+
+fn e_bebagt_int_test_uber_trick_bit_a(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bebagt_int_test_uber_trick_bit_a(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_bebagt_int_test_uber_trick_bit_b(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bebagt_int_test_uber_trick_bit_b(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_sx32(c, ra, r);
+    adapt(c, e_bebagt_int_test_uber_trick_bit_b)
 }
 
-macro_rules! trick_field_adapter {
-    ($adapter:ident, $body:ident) => {
-        fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let v = $body(c, arg(c, 2));
-            c.g[V0][0] = v as u64;
-            c.g[RA][0] = ra;
-            c.pc = ra as u32;
-        }
-    };
+fn e_bebagt_int_test_uber_trick_bit_b(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bebagt_int_test_uber_trick_bit_b(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
-trick_field_adapter!(a_bebagtint_get_trick_field0, bebagtint_get_trick_field0);
-trick_field_adapter!(a_bebagtint_get_trick_field2, bebagtint_get_trick_field2);
-trick_field_adapter!(a_bebagtint_get_trick_field4, bebagtint_get_trick_field4);
-trick_field_adapter!(a_bebagtint_get_trick_field6, bebagtint_get_trick_field6);
-trick_field_adapter!(a_bebagtint_get_trick_field8, bebagtint_get_trick_field8);
-trick_field_adapter!(a_bebagtint_get_trick_fielda, bebagtint_get_trick_fielda);
+fn a_bebagtint_get_trick_field0(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_field0)
+}
+
+fn e_bebagtint_get_trick_field0(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_field0(c, a.w(2)) as u64))
+}
+
+fn a_bebagtint_get_trick_field2(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_field2)
+}
+
+fn e_bebagtint_get_trick_field2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_field2(c, a.w(2)) as u64))
+}
+
+fn a_bebagtint_get_trick_field4(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_field4)
+}
+
+fn e_bebagtint_get_trick_field4(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_field4(c, a.w(2)) as u64))
+}
+
+fn a_bebagtint_get_trick_field6(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_field6)
+}
+
+fn e_bebagtint_get_trick_field6(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_field6(c, a.w(2)) as u64))
+}
+
+fn a_bebagtint_get_trick_field8(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_field8)
+}
+
+fn e_bebagtint_get_trick_field8(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_field8(c, a.w(2)) as u64))
+}
+
+fn a_bebagtint_get_trick_fielda(c: &mut Cpu) {
+    adapt(c, e_bebagtint_get_trick_fielda)
+}
+
+fn e_bebagtint_get_trick_fielda(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bebagtint_get_trick_fielda(c, a.w(2)) as u64))
+}
 
 fn a_be_bagt_int_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_bagt_int_destroy_instance(c);
-    done_void(c, ra, r);
+    adapt(c, e_be_bagt_int_destroy_instance)
+}
+
+fn e_be_bagt_int_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    be_bagt_int_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_bebagt_int_get_uber_trick_slot_value(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bebagt_int_get_uber_trick_slot_value(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_sx32(c, ra, r);
+    adapt(c, e_bebagt_int_get_uber_trick_slot_value)
+}
+
+fn e_bebagt_int_get_uber_trick_slot_value(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bebagt_int_get_uber_trick_slot_value(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_bebagt_int_get_trick_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bebagt_int_get_trick_anim(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_zext32(c, ra, r);
+    adapt(c, e_bebagt_int_get_trick_anim)
+}
+
+fn e_bebagt_int_get_trick_anim(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        bebagt_int_get_trick_anim(c, a.d(0), a.d(1), a.d(2), a.d(3))? as u64,
+    ))
 }
 
 fn a_beb_agt_int_get_trick_points(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = beb_agt_int_get_trick_points(c, arg(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_beb_agt_int_get_trick_points)
+}
+
+fn e_beb_agt_int_get_trick_points(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(beb_agt_int_get_trick_points(c, a.w(1))))
 }
 
 fn a_beb_agt_int_get_trick_points_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = beb_agt_int_get_trick_points_2(c, arg(c, 1));
-    set_ret(c, v);
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_beb_agt_int_get_trick_points_2)
+}
+
+fn e_beb_agt_int_get_trick_points_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(beb_agt_int_get_trick_points_2(c, a.w(1))))
 }
 
 fn a_bebagt_int_init_default_tricks(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let mode = arg64(c, 0);
-    let entries = arg64(c, 1);
-    if let Ok(v) = bebagt_int_init_default_tricks(c, mode, entries) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_bebagt_int_init_default_tricks)
+}
+
+fn e_bebagt_int_init_default_tricks(c: &mut Cpu, a: &Args) -> Done {
+    let mode = a.d(0);
+    let entries = a.d(1);
+    Ok(Out::raw(bebagt_int_init_default_tricks(c, mode, entries)?))
 }
 
 fn a_beb_bagt_int_reset(c: &mut Cpu) {

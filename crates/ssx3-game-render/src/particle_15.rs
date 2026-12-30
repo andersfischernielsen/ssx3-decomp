@@ -25,16 +25,15 @@
 /// `EA_MemCopy(dst, src, n)` (0x003e6574).
 #[cfg(test)]
 const EA_MEM_COPY: u32 = 0x003e_6574;
-use crate::abi::{arg, arg64, ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{read_dyn_emitter, with_colour_emitter};
 use ssx3_game_base::emitter_rings::adopt_colour_ring;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -681,84 +680,89 @@ pub fn m_emitter_alloc_data(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ps2_graphics_man_find_display_mode(c: &mut Cpu) {
-    let v = ps2_graphics_man_find_display_mode(
+    adapt(c, e_ps2_graphics_man_find_display_mode)
+}
+
+fn e_ps2_graphics_man_find_display_mode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_find_display_mode(
         c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg64(c, 6),
-    );
-    c.g[V0][0] = v;
-    ret(c);
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.d(6),
+    )))
 }
 
 fn a_ps2_graphics_man_select_display_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_select_display_mode(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_select_display_mode)
+}
+
+fn e_ps2_graphics_man_select_display_mode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_select_display_mode(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_ps2_graphics_man_set_dither_matrix(c: &mut Cpu) {
-    let v = ps2_graphics_man_set_dither_matrix(c, arg(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_ps2_graphics_man_set_dither_matrix)
+}
+
+fn e_ps2_graphics_man_set_dither_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_set_dither_matrix(
+        c,
+        a.w(0),
+        a.w(1),
+    )))
 }
 
 fn a_ps2_graphics_man_snapshot_texture_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_snapshot_texture_table(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_snapshot_texture_table)
+}
+
+fn e_ps2_graphics_man_snapshot_texture_table(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_snapshot_texture_table(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_lock_texture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_lock_texture(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_lock_texture)
+}
+
+fn e_ps2_graphics_man_lock_texture(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_lock_texture(c, a.w(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_set_phase2_callback(c: &mut Cpu) {
-    ps2_graphics_man_set_phase2_callback(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    ret(c);
+    adapt(c, e_ps2_graphics_man_set_phase2_callback)
+}
+
+fn e_ps2_graphics_man_set_phase2_callback(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_set_phase2_callback(c, a.w(0), a.d(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_v109(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_v109(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_v109)
+}
+
+fn e_ps2_graphics_man_v109(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_v109(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5), a.w(6))?;
+    Ok(Out::VOID)
 }
 
 fn a_m_emitter_alloc_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = m_emitter_alloc_data(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_m_emitter_alloc_data)
+}
+
+fn e_m_emitter_alloc_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(m_emitter_alloc_data(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

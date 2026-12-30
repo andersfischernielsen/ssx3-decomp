@@ -18,7 +18,7 @@
 //! animation only: its one live implementation (`RiderAnim_v04`, the table of `RiderAnim_ctor`)
 //! reads `this` and the animation, and the base table holds `__pure_virtual` there.
 
-use crate::abi::{arg, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 
 /// `GetAnimTableEntry` (in `ssx3-game-ai`, which depends on this crate).
@@ -31,6 +31,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{
     NUM_GAME_ANIMS, read_anim, read_game_anim_map, with_anim, with_sequence,
 };
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 type R<T> = Result<T, Unwound>;
 
@@ -174,16 +175,28 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_anim_controller_play_anim(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let blend = farg(c, 0);
-    let r = anim_controller_play_anim(c, arg(c, 0), arg(c, 1), arg(c, 2), blend);
-    done(c, ra, r);
+    adapt(c, e_anim_controller_play_anim)
+}
+
+fn e_anim_controller_play_anim(c: &mut Cpu, a: &Args) -> Done {
+    let blend = a.f(0);
+    Ok(Out::word(anim_controller_play_anim(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        blend,
+    )?))
 }
 
 fn a_anim_sequence_set_track_time(c: &mut Cpu) {
-    let time = farg(c, 0);
-    anim_sequence_set_track_time(c, arg(c, 0), arg(c, 1), time);
-    ret(c);
+    adapt(c, e_anim_sequence_set_track_time)
+}
+
+fn e_anim_sequence_set_track_time(c: &mut Cpu, a: &Args) -> Done {
+    let time = a.f(0);
+    anim_sequence_set_track_time(c, a.w(0), a.w(1), time);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

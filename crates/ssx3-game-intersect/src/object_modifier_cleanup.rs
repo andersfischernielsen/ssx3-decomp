@@ -53,7 +53,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{BLOCK_EFFECTS, BLOCK_RAILS, mod_link_next};
 
 type R<T> = Result<T, Unwound>;
@@ -211,24 +211,33 @@ fn a_modifier_block_set_transform_bounds(c: &mut Cpu) {
 }
 
 fn a_modifier_block_free_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let block = arg(c, 0);
-    let r = modifier_block_free_transform(c, block);
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_free_transform)
+}
+
+fn e_modifier_block_free_transform(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.w(0);
+    modifier_block_free_transform(c, block)?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_free_boost(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let block = arg(c, 0);
-    let r = modifier_block_free_boost(c, block);
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_free_boost)
+}
+
+fn e_modifier_block_free_boost(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.w(0);
+    modifier_block_free_boost(c, block)?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_free_particles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let block = arg(c, 0);
-    let r = modifier_block_free_particles(c, block);
-    done_void(c, ra, r);
+    adapt(c, e_modifier_block_free_particles)
+}
+
+fn e_modifier_block_free_particles(c: &mut Cpu, a: &Args) -> Done {
+    let block = a.w(0);
+    modifier_block_free_particles(c, block)?;
+    Ok(Out::VOID)
 }
 
 fn a_modifier_block_free_rail_modifiers(c: &mut Cpu) {

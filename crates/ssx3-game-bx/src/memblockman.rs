@@ -28,13 +28,13 @@
 //! Kernel services: none directly; `sceCdTrayReq`, `sceSifLoadModule`/`RebootIop`/`SyncIop`
 //! and the module helpers remain guest calls by address.
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::ps2f::{Vec4, VuF32, madd4, vu0_scratch};
 use ssx3_game_base::scratch::lend;
 
@@ -183,22 +183,6 @@ fn forward_slot(c: &mut Cpu, this: u32, half: u32, word: u32) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -217,9 +201,11 @@ pub fn mem_get_heap_block_overhead(c: &mut Cpu, bucket: u32) -> u32 {
 }
 
 fn a_mem_get_heap_block_overhead(c: &mut Cpu) {
-    let r = mem_get_heap_block_overhead(c, arg(c, 1));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_mem_get_heap_block_overhead)
+}
+
+fn e_mem_get_heap_block_overhead(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mem_get_heap_block_overhead(c, a.w(1))))
 }
 
 // --- 2. MEM_Init. -------------------------------------------------------------------------------
@@ -256,9 +242,12 @@ pub fn mem_init(c: &mut Cpu, arena: u32, size: u32) -> R<()> {
 }
 
 fn a_mem_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_init(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mem_init)
+}
+
+fn e_mem_init(c: &mut Cpu, a: &Args) -> Done {
+    mem_init(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- 3. MEM_GetBlockSize. -----------------------------------------------------------------------
@@ -282,9 +271,11 @@ pub fn mem_get_block_size(c: &mut Cpu, ptr: u32) -> R<u64> {
 }
 
 fn a_mem_get_block_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_get_block_size(c, arg(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_mem_get_block_size)
+}
+
+fn e_mem_get_block_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mem_get_block_size(c, a.w(0))?))
 }
 
 // --- 4. MEM_ReportStatsLocked. ------------------------------------------------------------------
@@ -303,9 +294,12 @@ pub fn mem_report_stats_locked(c: &mut Cpu) -> R<()> {
 }
 
 fn a_mem_report_stats_locked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_report_stats_locked(c);
-    done_void(c, ra, r);
+    adapt(c, e_mem_report_stats_locked)
+}
+
+fn e_mem_report_stats_locked(c: &mut Cpu, _: &Args) -> Done {
+    mem_report_stats_locked(c)?;
+    Ok(Out::VOID)
 }
 
 // --- 5. MEM_IsPoolPointer. ----------------------------------------------------------------------
@@ -325,9 +319,11 @@ pub fn mem_is_pool_pointer(c: &mut Cpu, ptr: u32) -> u32 {
 }
 
 fn a_mem_is_pool_pointer(c: &mut Cpu) {
-    let r = mem_is_pool_pointer(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_mem_is_pool_pointer)
+}
+
+fn e_mem_is_pool_pointer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mem_is_pool_pointer(c, a.w(0))))
 }
 
 // --- 6. MEM_GetPoolBlockSize. -------------------------------------------------------------------
@@ -356,9 +352,11 @@ pub fn mem_get_pool_block_size(c: &mut Cpu, ptr: u32) -> u32 {
 }
 
 fn a_mem_get_pool_block_size(c: &mut Cpu) {
-    let r = mem_get_pool_block_size(c, arg(c, 0));
-    set_ret(c, r);
-    ret(c);
+    adapt(c, e_mem_get_pool_block_size)
+}
+
+fn e_mem_get_pool_block_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(mem_get_pool_block_size(c, a.w(0))))
 }
 
 // --- 7. MEM_ReportPoolStats. --------------------------------------------------------------------
@@ -377,9 +375,12 @@ pub fn mem_report_pool_stats(c: &mut Cpu) -> R<()> {
 }
 
 fn a_mem_report_pool_stats(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_report_pool_stats(c);
-    done_void(c, ra, r);
+    adapt(c, e_mem_report_pool_stats)
+}
+
+fn e_mem_report_pool_stats(c: &mut Cpu, _: &Args) -> Done {
+    mem_report_pool_stats(c)?;
+    Ok(Out::VOID)
 }
 
 // --- 8. VU0_SetSignedUnitVector. ----------------------------------------------------------------
@@ -407,8 +408,12 @@ pub fn ssx_clear_tray_opened(c: &mut Cpu) {
 }
 
 fn a_ssx_clear_tray_opened(c: &mut Cpu) {
+    adapt(c, e_ssx_clear_tray_opened)
+}
+
+fn e_ssx_clear_tray_opened(c: &mut Cpu, _: &Args) -> Done {
     ssx_clear_tray_opened(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 // --- 10. PS2ExecMan_VBlankEndIntc. --------------------------------------------------------------
@@ -425,9 +430,11 @@ pub fn ps2_exec_man_vblank_end_intc(c: &mut Cpu, arg0: u32, handler: u32) -> R<u
 }
 
 fn a_ps2_exec_man_vblank_end_intc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_exec_man_vblank_end_intc(c, arg(c, 0), arg(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_ps2_exec_man_vblank_end_intc)
+}
+
+fn e_ps2_exec_man_vblank_end_intc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_exec_man_vblank_end_intc(c, a.w(0), a.w(1))?))
 }
 
 // --- 11. ssx_CdTrayCallback. --------------------------------------------------------------------
@@ -466,9 +473,11 @@ pub fn ssx_cd_tray_callback(c: &mut Cpu) -> R<u32> {
 }
 
 fn a_ssx_cd_tray_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_cd_tray_callback(c);
-    done(c, ra, r);
+    adapt(c, e_ssx_cd_tray_callback)
+}
+
+fn e_ssx_cd_tray_callback(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(ssx_cd_tray_callback(c)?))
 }
 
 // --- 12. MEM_HeapMemalign. ----------------------------------------------------------------------
@@ -493,9 +502,11 @@ pub fn mem_heap_memalign(c: &mut Cpu, heap: u32, align: u32, size: u32) -> R<u64
 }
 
 fn a_mem_heap_memalign(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_heap_memalign(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_mem_heap_memalign)
+}
+
+fn e_mem_heap_memalign(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(mem_heap_memalign(c, a.w(0), a.w(1), a.w(2))?))
 }
 
 // --- 13. MEM_HeapFree. --------------------------------------------------------------------------
@@ -512,9 +523,12 @@ pub fn mem_heap_free(c: &mut Cpu, heap: u32, mem: u32) -> R<()> {
 }
 
 fn a_mem_heap_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = mem_heap_free(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_mem_heap_free)
+}
+
+fn e_mem_heap_free(c: &mut Cpu, a: &Args) -> Done {
+    mem_heap_free(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- 14. ssx_MountSlusOvfBig. -------------------------------------------------------------------
@@ -533,9 +547,12 @@ pub fn ssx_mount_slus_ovf_big(c: &mut Cpu) -> R<()> {
 }
 
 fn a_ssx_mount_slus_ovf_big(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_mount_slus_ovf_big(c);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_mount_slus_ovf_big)
+}
+
+fn e_ssx_mount_slus_ovf_big(c: &mut Cpu, _: &Args) -> Done {
+    ssx_mount_slus_ovf_big(c)?;
+    Ok(Out::VOID)
 }
 
 // --- 15. ssx_GetModulesDir. ---------------------------------------------------------------------
@@ -561,9 +578,12 @@ pub fn ssx_get_modules_dir(c: &mut Cpu, out: u32) -> R<()> {
 }
 
 fn a_ssx_get_modules_dir(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_get_modules_dir(c, arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_get_modules_dir)
+}
+
+fn e_ssx_get_modules_dir(c: &mut Cpu, a: &Args) -> Done {
+    ssx_get_modules_dir(c, a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- 16. ssx_BuildModulePath. -------------------------------------------------------------------
@@ -607,9 +627,12 @@ pub fn ssx_build_module_path(c: &mut Cpu, self_: u32, out: u32, name: u32) -> R<
 }
 
 fn a_ssx_build_module_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_build_module_path(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_build_module_path)
+}
+
+fn e_ssx_build_module_path(c: &mut Cpu, a: &Args) -> Done {
+    ssx_build_module_path(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 // --- 17. ssx_LoadIopModule. ---------------------------------------------------------------------
@@ -680,16 +703,18 @@ pub fn ssx_load_iop_module(
 }
 
 fn a_ssx_load_iop_module(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_load_iop_module(
+    adapt(c, e_ssx_load_iop_module)
+}
+
+fn e_ssx_load_iop_module(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_load_iop_module(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done64(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 // --- 18. ssx_LoadMsifrpc. -----------------------------------------------------------------------
@@ -708,9 +733,12 @@ pub fn ssx_load_msifrpc(c: &mut Cpu) -> R<()> {
 }
 
 fn a_ssx_load_msifrpc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_load_msifrpc(c);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_load_msifrpc)
+}
+
+fn e_ssx_load_msifrpc(c: &mut Cpu, _: &Args) -> Done {
+    ssx_load_msifrpc(c)?;
+    Ok(Out::VOID)
 }
 
 // --- 19. PS2ExecMan_SetCallback. ----------------------------------------------------------------
@@ -728,9 +756,16 @@ pub fn ps2_exec_man_set_callback(c: &mut Cpu, this: u32, cb: u32, arg0: u32) -> 
 }
 
 fn a_ps2_exec_man_set_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_exec_man_set_callback(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_ps2_exec_man_set_callback)
+}
+
+fn e_ps2_exec_man_set_callback(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_exec_man_set_callback(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 // --- 20-24. PS2ExecMan_ForwardSlot. -------------------------------------------------------------
@@ -742,9 +777,11 @@ pub fn ps2_exec_man_forward_slot05(c: &mut Cpu, this: u32) -> R<u64> {
 }
 
 fn a_ps2_exec_man_forward_slot05(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_exec_man_forward_slot05(c, arg(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_ps2_exec_man_forward_slot05)
+}
+
+fn e_ps2_exec_man_forward_slot05(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_exec_man_forward_slot05(c, a.w(0))?))
 }
 
 /// `int PS2ExecMan_ForwardSlot04(PS2ExecMan *man)` (0x3209f0): tail-call the slot-4 handler
@@ -754,9 +791,11 @@ pub fn ps2_exec_man_forward_slot04(c: &mut Cpu, this: u32) -> R<u64> {
 }
 
 fn a_ps2_exec_man_forward_slot04(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_exec_man_forward_slot04(c, arg(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_ps2_exec_man_forward_slot04)
+}
+
+fn e_ps2_exec_man_forward_slot04(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_exec_man_forward_slot04(c, a.w(0))?))
 }
 
 /// `int PS2ExecMan_ForwardSlot06(PS2ExecMan *man)` (0x320a20): tail-call the slot-6 handler
@@ -774,9 +813,11 @@ pub fn ps2_exec_man_forward_slot06(c: &mut Cpu, this: u32) -> R<u64> {
 }
 
 fn a_ps2_exec_man_forward_slot06(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_exec_man_forward_slot06(c, arg(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_ps2_exec_man_forward_slot06)
+}
+
+fn e_ps2_exec_man_forward_slot06(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_exec_man_forward_slot06(c, a.w(0))?))
 }
 
 /// `int PS2ExecMan_ForwardSlot11(PS2ExecMan *man)` (0x320a60): tail-call the slot-11 handler
@@ -786,9 +827,11 @@ pub fn ps2_exec_man_forward_slot11(c: &mut Cpu, this: u32) -> R<u64> {
 }
 
 fn a_ps2_exec_man_forward_slot11(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_exec_man_forward_slot11(c, arg(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_ps2_exec_man_forward_slot11)
+}
+
+fn e_ps2_exec_man_forward_slot11(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_exec_man_forward_slot11(c, a.w(0))?))
 }
 
 /// `int PS2ExecMan_ForwardSlot12(PS2ExecMan *man)` (0x320a90): tail-call the slot-12 handler
@@ -799,9 +842,11 @@ pub fn ps2_exec_man_forward_slot12(c: &mut Cpu, this: u32) -> R<u64> {
 }
 
 fn a_ps2_exec_man_forward_slot12(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_exec_man_forward_slot12(c, arg(c, 0));
-    done64(c, ra, r);
+    adapt(c, e_ps2_exec_man_forward_slot12)
+}
+
+fn e_ps2_exec_man_forward_slot12(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_exec_man_forward_slot12(c, a.w(0))?))
 }
 
 // --- 25. ssx_LoadNetGuiElf. ---------------------------------------------------------------------
@@ -820,9 +865,12 @@ pub fn ssx_load_net_gui_elf(c: &mut Cpu) -> R<()> {
 }
 
 fn a_ssx_load_net_gui_elf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_load_net_gui_elf(c);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_load_net_gui_elf)
+}
+
+fn e_ssx_load_net_gui_elf(c: &mut Cpu, _: &Args) -> Done {
+    ssx_load_net_gui_elf(c)?;
+    Ok(Out::VOID)
 }
 
 // --- 26. ssx_IopInit. ---------------------------------------------------------------------------
@@ -841,9 +889,12 @@ pub fn ssx_iop_init(c: &mut Cpu, self_: u32) -> R<()> {
 }
 
 fn a_ssx_iop_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_iop_init(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_iop_init)
+}
+
+fn e_ssx_iop_init(c: &mut Cpu, a: &Args) -> Done {
+    ssx_iop_init(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- 27. ssx_UnloadIopModule. -------------------------------------------------------------------
@@ -869,9 +920,12 @@ pub fn ssx_unload_iop_module(c: &mut Cpu, fd: u32) -> R<()> {
 }
 
 fn a_ssx_unload_iop_module(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_unload_iop_module(c, arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_unload_iop_module)
+}
+
+fn e_ssx_unload_iop_module(c: &mut Cpu, a: &Args) -> Done {
+    ssx_unload_iop_module(c, a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- 28. ssx_ExitMsifRpc. -----------------------------------------------------------------------
@@ -883,9 +937,12 @@ pub fn ssx_exit_msif_rpc(c: &mut Cpu, arg0: u32) -> R<()> {
 }
 
 fn a_ssx_exit_msif_rpc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_exit_msif_rpc(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_exit_msif_rpc)
+}
+
+fn e_ssx_exit_msif_rpc(c: &mut Cpu, a: &Args) -> Done {
+    ssx_exit_msif_rpc(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- 29. ssx_IopReboot. -------------------------------------------------------------------------
@@ -954,9 +1011,12 @@ pub fn ssx_iop_reboot(c: &mut Cpu, self_: u32) -> R<()> {
 }
 
 fn a_ssx_iop_reboot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_iop_reboot(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_iop_reboot)
+}
+
+fn e_ssx_iop_reboot(c: &mut Cpu, a: &Args) -> Done {
+    ssx_iop_reboot(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- 30. VU0_SaveContext. -----------------------------------------------------------------------
@@ -998,8 +1058,12 @@ pub fn vu0_save_context(c: &mut Cpu, ctx: u32) {
 }
 
 fn a_vu0_save_context(c: &mut Cpu) {
-    vu0_save_context(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_vu0_save_context)
+}
+
+fn e_vu0_save_context(c: &mut Cpu, a: &Args) -> Done {
+    vu0_save_context(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 // --- Replacements. ------------------------------------------------------------------------------

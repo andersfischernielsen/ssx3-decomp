@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -530,15 +531,19 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn process_replies_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_replies(c);
-    done(c, ra, r);
+    adapt(c, process_replies_a_entry)
+}
+
+fn process_replies_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(process_replies(c)?))
 }
 
 fn shutdown_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = shutdown(c);
-    done(c, ra, Ok(r));
+    adapt(c, shutdown_a_entry)
+}
+
+fn shutdown_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(shutdown(c)))
 }
 
 /// [`send`] from registers: a0..a3 and t0..t3, then `done` and `out` in the caller's stack

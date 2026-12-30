@@ -24,7 +24,7 @@
 //! whose last quadword load leaves its low word in `v0`, and `cDynamicSprayFX_FindBones`, whose
 //! body sets `v0 = 1`). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use crate::fx_buffers::WakeLines;
 use crate::lensfx_state::LensFx;
@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, SPRAY_STRIDE, read_particle_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::lens::{LensViews, set_lens_vptr, with_lens_views};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
@@ -522,13 +522,6 @@ pub fn lens_fx_base_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -538,51 +531,70 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_c_transition_man_script_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_transition_man_script_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_transition_man_script_dtor)
+}
+
+fn e_c_transition_man_script_dtor(c: &mut Cpu, a: &Args) -> Done {
+    c_transition_man_script_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cboardwakefx_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cboardwakefx_reset(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cboardwakefx_reset)
+}
+
+fn e_cboardwakefx_reset(c: &mut Cpu, a: &Args) -> Done {
+    cboardwakefx_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cdynamic_spray_fx_find_bones(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cdynamic_spray_fx_find_bones(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_cdynamic_spray_fx_find_bones)
+}
+
+fn e_cdynamic_spray_fx_find_bones(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cdynamic_spray_fx_find_bones(c, a.w(0))?))
 }
 
 fn a_lensfx_flare_ctor_stub(c: &mut Cpu) {
-    let v = lensfx_flare_ctor_stub(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_lensfx_flare_ctor_stub)
+}
+
+fn e_lensfx_flare_ctor_stub(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lensfx_flare_ctor_stub(c, a.d(0))))
 }
 
 fn a_cboard_wake_fx_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cboard_wake_fx_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_cboard_wake_fx_ctor)
+}
+
+fn e_cboard_wake_fx_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(cboard_wake_fx_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_board_wake_fx_reset_head(c: &mut Cpu) {
-    let v = c_board_wake_fx_reset_head(c, arg(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_c_board_wake_fx_reset_head)
+}
+
+fn e_c_board_wake_fx_reset_head(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_board_wake_fx_reset_head(c, a.w(0))))
 }
 
 fn a_spray_fx_configure_for_rider(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spray_fx_configure_for_rider(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_spray_fx_configure_for_rider)
+}
+
+fn e_spray_fx_configure_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    spray_fx_configure_for_rider(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_lens_fx_base_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lens_fx_base_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lens_fx_base_ctor)
+}
+
+fn e_lens_fx_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lens_fx_base_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

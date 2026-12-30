@@ -21,7 +21,7 @@
 //! `cMusicSys::_vb$10cStreamSys` at `+0x118` and the stream system's `_vb$12cBankManager`) are
 //! read with `audio_vbase`/`vbase`: the typed words once the creator adopted them.
 
-use crate::abi::{arg, arg64, set_fcc, set_ret};
+use crate::abi::{set_fcc, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::vbase::vbase;
 
@@ -362,9 +363,12 @@ pub fn ssx_audio_system_start_board_edge_loop(
 }
 
 fn a_ssx_audio_system_start_board_edge_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_start_board_edge_loop(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_start_board_edge_loop)
+}
+
+fn e_ssx_audio_system_start_board_edge_loop(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_start_board_edge_loop(c, a.w(0), a.w(1), a.w(2))?;
+    Ok(Out::VOID)
 }
 
 // --- SSXAudioSystem_StartObjectLoop (0x297950). ------------------------------------------------
@@ -566,9 +570,12 @@ pub fn ssx_audio_system_start_object_loop(
 }
 
 fn a_ssx_audio_system_start_object_loop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_start_object_loop(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_start_object_loop)
+}
+
+fn e_ssx_audio_system_start_object_loop(c: &mut Cpu, a: &Args) -> Done {
+    ssx_audio_system_start_object_loop(c, a.w(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 // --- SSXAudioSystem_IsSpeechVolumeOn (0x29f0a0). -----------------------------------------------
@@ -585,9 +592,11 @@ pub fn ssx_audio_system_is_speech_volume_on(c: &mut Cpu, this: u32) -> R<u32> {
 }
 
 fn a_ssx_audio_system_is_speech_volume_on(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_is_speech_volume_on(c, arg(c, 0));
-    done_value(c, ra, r);
+    adapt(c, e_ssx_audio_system_is_speech_volume_on)
+}
+
+fn e_ssx_audio_system_is_speech_volume_on(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ssx_audio_system_is_speech_volume_on(c, a.w(0))?))
 }
 
 // --- Register adapters. ------------------------------------------------------------------------

@@ -24,14 +24,13 @@
 //! (`RailModifier_FindClosestPoint` does restore its zero/segment-count `v0`). Kernel services:
 //! none.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, world_resource};
 
@@ -453,35 +452,29 @@ pub fn rail_modifier_get_world_matrix(c: &mut Cpu, this: u32, m_full: u64) -> R<
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_railmodifier_find_closest_point(c: &mut Cpu) {
+    adapt(c, e_railmodifier_find_closest_point)
 }
 
-fn a_railmodifier_find_closest_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = railmodifier_find_closest_point(
+fn e_railmodifier_find_closest_point(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(railmodifier_find_closest_point(
         c,
-        arg64(c, 0),
-        arg(c, 3),
-        arg64(c, 4),
-        arg(c, 5),
-        arg(c, 6),
-        arg(c, 7),
-    );
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+        a.d(0),
+        a.w(3),
+        a.d(4),
+        a.w(5),
+        a.w(6),
+        a.w(7),
+    )?))
 }
 
 fn a_rail_modifier_get_world_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rail_modifier_get_world_matrix(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rail_modifier_get_world_matrix)
+}
+
+fn e_rail_modifier_get_world_matrix(c: &mut Cpu, a: &Args) -> Done {
+    rail_modifier_get_world_matrix(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

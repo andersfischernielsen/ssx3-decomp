@@ -24,14 +24,13 @@
 //! event due), the unreachable placement-new `node + 8 == 0` skip branch, and stale argument
 //! registers for callees that ignore them. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -832,58 +831,78 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_buddy_man_remove_challenger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_remove_challenger(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_remove_challenger)
+}
+
+fn e_buddy_man_remove_challenger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_remove_challenger(c, a.d(0), a.d(1))?))
 }
 
 fn a_buddy_man_has_challenger_str(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_has_challenger_str(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_has_challenger_str)
+}
+
+fn e_buddy_man_has_challenger_str(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_has_challenger_str(c, a.d(0), a.d(1))?))
 }
 
 fn a_buddy_man_get_challenger_by_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_get_challenger_by_name(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_get_challenger_by_name)
+}
+
+fn e_buddy_man_get_challenger_by_name(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_get_challenger_by_name(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_buddy_man_delete_message(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_delete_message(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_delete_message)
+}
+
+fn e_buddy_man_delete_message(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_delete_message(c, a.d(0), a.d(1))?))
 }
 
 fn a_net_disconnect_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_disconnect_all(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_net_disconnect_all)
+}
+
+fn e_net_disconnect_all(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_disconnect_all(c, a.d(0), a.d(1))?))
 }
 
 fn a_net_start_game_setup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_start_game_setup(
+    adapt(c, e_net_start_game_setup)
+}
+
+fn e_net_start_game_setup(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_start_game_setup(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_net_abort_game_setup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_abort_game_setup(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_net_abort_game_setup)
+}
+
+fn e_net_abort_game_setup(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_abort_game_setup(c, a.d(0), a.d(1))?))
 }
 
 fn a_net_update_game_setup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_update_game_setup(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_update_game_setup)
+}
+
+fn e_net_update_game_setup(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_update_game_setup(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

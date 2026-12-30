@@ -21,12 +21,11 @@
 //! `TexMan_CopyToTempTex`, and the final state count for `DeferMan_Init`); `TexMan_SetAllocFlags`
 //! leaves `v0` untouched. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -391,41 +390,51 @@ pub fn tex_man_copy_to_temp_tex(c: &mut Cpu, self_full: u64, tex: u32) -> R<u32>
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_defer_man_init(c: &mut Cpu) {
+    adapt(c, e_defer_man_init)
 }
 
-fn a_defer_man_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = defer_man_init(c, arg64(c, 0));
-    done_u32(c, ra, r);
+fn e_defer_man_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(defer_man_init(c, a.d(0))?))
 }
 
 fn a_vram_heap_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vram_heap_init(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_vram_heap_init)
+}
+
+fn e_vram_heap_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(vram_heap_init(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_intc_table_clear_slots(c: &mut Cpu) {
-    let v = intc_table_clear_slots(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_intc_table_clear_slots)
+}
+
+fn e_intc_table_clear_slots(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(intc_table_clear_slots(c, a.w(0))))
 }
 
 fn a_tex_man_set_alloc_flags(c: &mut Cpu) {
-    tex_man_set_alloc_flags(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_tex_man_set_alloc_flags)
+}
+
+fn e_tex_man_set_alloc_flags(c: &mut Cpu, a: &Args) -> Done {
+    tex_man_set_alloc_flags(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_tex_man_copy_to_temp_tex(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_copy_to_temp_tex(c, arg64(c, 0), arg(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_tex_man_copy_to_temp_tex)
+}
+
+fn e_tex_man_copy_to_temp_tex(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(tex_man_copy_to_temp_tex(c, a.d(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

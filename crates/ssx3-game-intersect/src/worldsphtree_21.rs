@@ -73,13 +73,13 @@
 //! the C++ reference (`cWorldSphTree_cWorldSphTree`, `StaticObjectCallback_intersectinstance`) is a
 //! readability aid, the generated twins are the authority.
 
-use crate::abi::{arg, arg64};
+use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -356,9 +356,12 @@ fn a_coll_sphere_tree_ctor(c: &mut Cpu) {
 }
 
 fn a_cell_collide_object_ex(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cell_collide_object_ex(c, arg(c, 0), arg64(c, 1));
-    done(c, ra, r);
+    adapt(c, e_cell_collide_object_ex)
+}
+
+fn e_cell_collide_object_ex(c: &mut Cpu, a: &Args) -> Done {
+    cell_collide_object_ex(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

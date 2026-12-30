@@ -36,7 +36,7 @@
 //! argument lanes for callees that ignore them (the thunks and `RiderBase_ClearCheatCode` only
 //! forward the lanes their callees read). Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::worldlightman::find_strongest_lights_at;
@@ -44,7 +44,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, with_fog_keys, with_fog_man};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_render::particle_7::irradiance_add_dynamic_light_at;
@@ -576,49 +576,48 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_fog_particle_man_v02(c: &mut Cpu) {
+    adapt(c, e_ps2_fog_particle_man_v02)
 }
 
-fn a_ps2_fog_particle_man_v02(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_fog_particle_man_v02(c, arg(c, 0), arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+fn e_ps2_fog_particle_man_v02(c: &mut Cpu, a: &Args) -> Done {
+    ps2_fog_particle_man_v02(c, a.w(0), a.w(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_world_light_man_add_point_lights(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_light_man_add_point_lights(
-        c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4) as i64,
-    );
-    done_void(c, ra, r);
+    adapt(c, e_world_light_man_add_point_lights)
+}
+
+fn e_world_light_man_add_point_lights(c: &mut Cpu, a: &Args) -> Done {
+    world_light_man_add_point_lights(c, a.d(0), a.d(1), a.d(2), a.d(3), a.d(4) as i64)?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_reset_attack_fx_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_reset_attack_fx_thunk(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_reset_attack_fx_thunk)
+}
+
+fn e_rider_base_reset_attack_fx_thunk(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_reset_attack_fx_thunk(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_reset_power_up_trail_thunk(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_reset_power_up_trail_thunk(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_reset_power_up_trail_thunk)
+}
+
+fn e_rider_base_reset_power_up_trail_thunk(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_reset_power_up_trail_thunk(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_ctor_cheat_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_ctor_cheat_code(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_rider_base_ctor_cheat_code)
+}
+
+fn e_rider_base_ctor_cheat_code(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_base_ctor_cheat_code(c, a.d(0), a.d(1))?))
 }
 
 fn a_rider_base_reset_cheat_code(c: &mut Cpu) {
@@ -627,9 +626,12 @@ fn a_rider_base_reset_cheat_code(c: &mut Cpu) {
 }
 
 fn a_rider_base_clear_cheat_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_clear_cheat_code(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_clear_cheat_code)
+}
+
+fn e_rider_base_clear_cheat_code(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_clear_cheat_code(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

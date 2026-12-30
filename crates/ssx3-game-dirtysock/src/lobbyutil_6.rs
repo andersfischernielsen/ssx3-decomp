@@ -36,7 +36,7 @@
 //! registers for callees that do not read them, and `NetConn_ReturnTrue`'s dead variadic spills.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64, set_ret};
+use crate::abi::{arg, arg64};
 use crate::buddyapi_4::{Request, answer_at};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
@@ -48,7 +48,7 @@ use crate::waits::advance_to_event;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -530,15 +530,19 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_net_tick_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_tick_wrapper(c);
-    done_u64(c, ra, r);
+    adapt(c, e_net_tick_wrapper)
+}
+
+fn e_net_tick_wrapper(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(net_tick_wrapper(c)?))
 }
 
 fn a_net_tick_wrapper2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_tick_wrapper2(c);
-    done_u64(c, ra, r);
+    adapt(c, e_net_tick_wrapper2)
+}
+
+fn e_net_tick_wrapper2(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(net_tick_wrapper2(c)?))
 }
 
 fn a_net_conn_sleep(c: &mut Cpu) {
@@ -553,9 +557,12 @@ fn a_net_conn_sleep(c: &mut Cpu) {
 }
 
 fn a_net_conn_idle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_conn_idle(c);
-    done_void(c, ra, r);
+    adapt(c, e_net_conn_idle)
+}
+
+fn e_net_conn_idle(c: &mut Cpu, _: &Args) -> Done {
+    net_conn_idle(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_net_conn_return_true(c: &mut Cpu) {
@@ -566,69 +573,92 @@ fn a_net_conn_return_true(c: &mut Cpu) {
 }
 
 fn a_net_tick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_tick(c);
-    done_u64(c, ra, r);
+    adapt(c, e_net_tick)
+}
+
+fn e_net_tick(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(net_tick(c)?))
 }
 
 fn a_lobby_mem_alloc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_mem_alloc(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_mem_alloc)
+}
+
+fn e_lobby_mem_alloc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_mem_alloc(c, a.d(0))?))
 }
 
 fn a_lobby_mem_free(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_mem_free(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_mem_free)
+}
+
+fn e_lobby_mem_free(c: &mut Cpu, a: &Args) -> Done {
+    lobby_mem_free(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_hash_str_cmp_no_case(c: &mut Cpu) {
-    let v = lobby_hash_str_cmp_no_case(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_lobby_hash_str_cmp_no_case)
+}
+
+fn e_lobby_hash_str_cmp_no_case(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(lobby_hash_str_cmp_no_case(c, a.w(0), a.w(1))))
 }
 
 fn a_net_conn_startup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_conn_startup(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_conn_startup)
+}
+
+fn e_net_conn_startup(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_conn_startup(c, a.d(0))?))
 }
 
 fn a_net_conn_query(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_conn_query(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_net_conn_query)
+}
+
+fn e_net_conn_query(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_conn_query(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_net_conn_connect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_conn_connect(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_net_conn_connect)
+}
+
+fn e_net_conn_connect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_conn_connect(c, a.d(0))?))
 }
 
 fn a_net_conn_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_conn_status(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_net_conn_status)
+}
+
+fn e_net_conn_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(net_conn_status(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_net_conn_mac(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_conn_mac(c);
-    done_u64(c, ra, r);
+    adapt(c, e_net_conn_mac)
+}
+
+fn e_net_conn_mac(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(net_conn_mac(c)?))
 }
 
 fn a_net_conn_disconnect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_conn_disconnect(c);
-    done_u64(c, ra, r);
+    adapt(c, e_net_conn_disconnect)
+}
+
+fn e_net_conn_disconnect(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(net_conn_disconnect(c)?))
 }
 
 fn a_net_conn_shutdown(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = net_conn_shutdown(c);
-    done_u64(c, ra, r);
+    adapt(c, e_net_conn_shutdown)
+}
+
+fn e_net_conn_shutdown(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(net_conn_shutdown(c)?))
 }
 
 fn a_ds_timetosecs(c: &mut Cpu) {

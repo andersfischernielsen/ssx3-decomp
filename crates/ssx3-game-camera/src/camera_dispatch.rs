@@ -10,7 +10,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::{target_rider, with_rider_camera_target};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{GameCamera, read_chase, read_rider};
 
 const COMPUTE_VIEW: u32 = 0x0015_e668;
@@ -112,11 +112,13 @@ fn set_controller(c: &mut Cpu, camera: Addr, mode: i64) -> u64 {
 }
 
 fn a_set_controller(c: &mut Cpu) {
-    let camera = Addr(abi::arg(c, 0));
-    let mode = abi::arg64(c, 1) as i64;
-    let result = set_controller(c, camera, mode);
-    abi::set_reg(c, V0, result);
-    abi::ret(c);
+    adapt(c, e_set_controller)
+}
+
+fn e_set_controller(c: &mut Cpu, a: &Args) -> Done {
+    let camera = Addr(a.w(0));
+    let mode = a.d(1) as i64;
+    Ok(Out::raw(set_controller(c, camera, mode)))
 }
 
 /// Point the chase controller's target at `rider` and reset the controller.

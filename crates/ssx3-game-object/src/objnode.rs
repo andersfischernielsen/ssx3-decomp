@@ -23,12 +23,11 @@
 //! incidental `v0` left on the non-delete `GameProcess_dtor` path (a void result). Kernel
 //! services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{node_type, with_bucket_man, with_node};
 
 type R<T> = Result<T, Unwound>;
@@ -242,61 +241,76 @@ pub fn process_list_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_typed_process_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = typed_process_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_typed_process_save)
+}
+
+fn e_typed_process_save(c: &mut Cpu, a: &Args) -> Done {
+    typed_process_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_sync_process_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sync_process_save(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_sync_process_save)
+}
+
+fn e_sync_process_save(c: &mut Cpu, a: &Args) -> Done {
+    sync_process_save(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_process_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_process_dtor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_game_process_dtor)
+}
+
+fn e_game_process_dtor(c: &mut Cpu, a: &Args) -> Done {
+    game_process_dtor(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_typed_process_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = typed_process_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_typed_process_ctor)
+}
+
+fn e_typed_process_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(typed_process_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_typed_process_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = typed_process_dtor(c, arg64(c, 0), arg64(c, 1), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_typed_process_dtor)
+}
+
+fn e_typed_process_dtor(c: &mut Cpu, a: &Args) -> Done {
+    typed_process_dtor(c, a.d(0), a.d(1), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_sync_process_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sync_process_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_sync_process_ctor)
+}
+
+fn e_sync_process_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(sync_process_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_process_list_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = process_list_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_process_list_ctor)
+}
+
+fn e_process_list_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(process_list_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -30,13 +30,13 @@
 //! wrapper and `RemoveIntcHandler` by address, and `IntcTable_Init` forwards to its
 //! `IntcTable_*` callees by address.
 
-use crate::abi::{arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::railmodifier_12::gs_pkt_add_alpha;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -545,45 +545,30 @@ pub fn defer_man_compute_sort_key(c: &mut Cpu, entry_full: u64, key_full: u64) -
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_intc_table_install_vif_vu_handlers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intc_table_install_vif_vu_handlers(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_intc_table_install_vif_vu_handlers)
+}
+
+fn e_intc_table_install_vif_vu_handlers(c: &mut Cpu, a: &Args) -> Done {
+    intc_table_install_vif_vu_handlers(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_intc_table_remove_vif_vu_handlers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intc_table_remove_vif_vu_handlers(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_intc_table_remove_vif_vu_handlers)
+}
+
+fn e_intc_table_remove_vif_vu_handlers(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intc_table_remove_vif_vu_handlers(c, a.d(0))?))
 }
 
 fn a_intctable_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intctable_init(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_intctable_init)
+}
+
+fn e_intctable_init(c: &mut Cpu, a: &Args) -> Done {
+    intctable_init(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_intc_table_end_frame_stub(c: &mut Cpu) {
@@ -592,44 +577,59 @@ fn a_intc_table_end_frame_stub(c: &mut Cpu) {
 }
 
 fn a_intc_table_remove_handler(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = intc_table_remove_handler(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_intc_table_remove_handler)
+}
+
+fn e_intc_table_remove_handler(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(intc_table_remove_handler(c, a.d(0), a.d(1))?))
 }
 
 fn a_intc_table_vif1_handler(c: &mut Cpu) {
-    let v = intc_table_vif1_handler(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_intc_table_vif1_handler)
+}
+
+fn e_intc_table_vif1_handler(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(intc_table_vif1_handler(c)))
 }
 
 fn a_intc_table_vu1_handler(c: &mut Cpu) {
-    let v = intc_table_vu1_handler(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_intc_table_vu1_handler)
+}
+
+fn e_intc_table_vu1_handler(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(intc_table_vu1_handler(c)))
 }
 
 fn a_gs_pkt_finish(c: &mut Cpu) {
-    let w = arg64(c, 0) as u32;
-    let pp = arg64(c, 1) as u32;
-    let mode = arg64(c, 2);
+    adapt(c, e_gs_pkt_finish)
+}
+
+fn e_gs_pkt_finish(c: &mut Cpu, a: &Args) -> Done {
+    let w = a.d(0) as u32;
+    let pp = a.d(1) as u32;
+    let mode = a.d(2);
     gs_pkt_finish(c, w, pp, mode);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_defer_man_emit_default_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let self_full = arg64(c, 0);
-    let pp_full = arg64(c, 1);
+    adapt(c, e_defer_man_emit_default_state)
+}
+
+fn e_defer_man_emit_default_state(c: &mut Cpu, a: &Args) -> Done {
+    let self_full = a.d(0);
+    let pp_full = a.d(1);
     let mut pkt = c.lw(pp_full as u32) as u32;
-    let r = defer_man_emit_default_state(c, self_full, &mut pkt, pp_full);
-    done_void(c, ra, r);
+    defer_man_emit_default_state(c, self_full, &mut pkt, pp_full)?;
+    Ok(Out::VOID)
 }
 
 fn a_defer_man_compute_sort_key(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = defer_man_compute_sort_key(c, arg64(c, 0), arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_defer_man_compute_sort_key)
+}
+
+fn e_defer_man_compute_sort_key(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(defer_man_compute_sort_key(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

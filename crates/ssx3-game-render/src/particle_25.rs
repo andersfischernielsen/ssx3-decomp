@@ -22,7 +22,6 @@
 //! event back-edge delivery timing (native code charges no cycles; the 60 Hz fixtures never make
 //! an event due). Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -30,7 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -127,14 +126,6 @@ fn copy_state20(c: &mut Cpu, src: u32, dst: u32) {
     wr64_unaligned(c, dst, q0);
     wr64_unaligned(c, dst.wrapping_add(8), q1);
     c.sw(dst.wrapping_add(0x10), w);
-}
-
-fn done_ret(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
 }
 
 // --- PS2GraphicsMan_DrawSkinnedModelShadow (0x0037b548). --------------------------------------
@@ -397,12 +388,17 @@ fn rd_guest32(c: &mut Cpu, a: u32) -> u32 {
 }
 
 fn a_ps2_graphics_man_draw_skinned_model_shadow(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v =
-        ps2_graphics_man_draw_skinned_model_shadow(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ps2_graphics_man_draw_skinned_model_shadow)
+}
+
+fn e_ps2_graphics_man_draw_skinned_model_shadow(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_draw_skinned_model_shadow(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 // --- cPS2GraphicsMan_SetShadowCharMatrices (0x0037ba50). ---------------------------------------
@@ -454,12 +450,17 @@ pub fn ps2_graphics_man_set_shadow_char_matrices(
 }
 
 fn a_ps2_graphics_man_set_shadow_char_matrices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v =
-        ps2_graphics_man_set_shadow_char_matrices(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_ps2_graphics_man_set_shadow_char_matrices)
+}
+
+fn e_ps2_graphics_man_set_shadow_char_matrices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_set_shadow_char_matrices(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )))
 }
 
 // --- DrawTransition (0x0037cc98). --------------------------------------------------------------
@@ -658,9 +659,11 @@ pub fn draw_transition(c: &mut Cpu, gm: u32, tex: u32) -> R<u64> {
 }
 
 fn a_draw_transition(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = draw_transition(c, arg(c, 0), arg(c, 1));
-    done_ret(c, ra, r);
+    adapt(c, e_draw_transition)
+}
+
+fn e_draw_transition(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(draw_transition(c, a.w(0), a.w(1))?))
 }
 
 // --- PS2GraphicsMan_SetRenderTargetTexture (0x0037d348). ---------------------------------------
@@ -719,9 +722,16 @@ pub fn ps2_graphics_man_set_render_target_texture(
 }
 
 fn a_ps2_graphics_man_set_render_target_texture(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_set_render_target_texture(c, arg(c, 0), arg64(c, 1), arg64(c, 3));
-    done_ret(c, ra, r);
+    adapt(c, e_ps2_graphics_man_set_render_target_texture)
+}
+
+fn e_ps2_graphics_man_set_render_target_texture(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_set_render_target_texture(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(3),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

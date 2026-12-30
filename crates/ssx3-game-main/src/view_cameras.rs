@@ -9,6 +9,7 @@ use ssx3_ee_rt::cpu::{
     sx,
 };
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::GameCamera;
 use ssx3_game_base::view_man::{view_camera, view_count};
 
@@ -63,10 +64,14 @@ fn all_views_ready(c: &mut Cpu, manager: u32) -> bool {
 }
 
 fn a_all_views_ready(c: &mut Cpu) {
-    let manager = abi::arg(c, 0);
+    adapt(c, e_all_views_ready)
+}
+
+fn e_all_views_ready(c: &mut Cpu, a: &Args) -> Done {
+    let manager = a.w(0);
     let ready = all_views_ready(c, manager);
     abi::set_reg(c, V0, u64::from(ready));
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 /// GameViewMan_AllViewsReady called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

@@ -47,7 +47,7 @@ use ssx3_game_animation::animsequencer::{
 };
 use ssx3_game_base::anim::{read_database, with_anim, with_database};
 use ssx3_game_base::anim_model::read_model;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::wscript_state::{
@@ -142,51 +142,6 @@ fn hash_of(c: &mut Cpu, address: u32) -> R<u64> {
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
-
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A typed body that calls guest code and either returns `v0` or leaves it as the caller had it
-/// (`None`: no instruction of that path wrote `v0`).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
 
 // ---------------------------------------------------------------------------------------------
 // Addresses and layouts.
@@ -341,11 +296,14 @@ pub fn rider_preview_find_bones(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(v0)
 }
-value_adapter!(
-    rider_preview_find_bones_a,
-    rider_preview_find_bones,
-    this = 0
-);
+pub fn rider_preview_find_bones_a(c: &mut Cpu) {
+    adapt(c, rider_preview_find_bones_a_entry)
+}
+
+fn rider_preview_find_bones_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_find_bones(c, this)?))
+}
 
 /// `FEModule_RiderPreviewUnload` (0x19eba0): delete the model, the animation controller and the
 /// two effect objects (`dtor(object, 3)` through their vtables at `+0x58`, `+0xc4`, `+0xa4`),
@@ -373,7 +331,14 @@ pub fn rider_preview_unload(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, 0xc78, 0);
     Ok(u64::MAX)
 }
-value_adapter!(rider_preview_unload_a, rider_preview_unload, this = 0);
+pub fn rider_preview_unload_a(c: &mut Cpu) {
+    adapt(c, rider_preview_unload_a_entry)
+}
+
+fn rider_preview_unload_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_unload(c, this)?))
+}
 
 /// `FEModule_RiderPreviewReleaseBoltFiles` (0x19ec68): when the preview has a character and a
 /// profile, release the texture and the model BoltFile of each part of its profile record and
@@ -432,11 +397,14 @@ pub fn rider_preview_release_bolt_files(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(v0)
 }
-value_adapter!(
-    rider_preview_release_bolt_files_a,
-    rider_preview_release_bolt_files,
-    this = 0
-);
+pub fn rider_preview_release_bolt_files_a(c: &mut Cpu) {
+    adapt(c, rider_preview_release_bolt_files_a_entry)
+}
+
+fn rider_preview_release_bolt_files_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_release_bolt_files(c, this)?))
+}
 
 /// `FEModule_RiderPreviewSetupModel` (0x19ed80): flag the model set up, give the graphics manager
 /// the shape banks and texture name cache, set the rider model up, build the 0x70-byte animation
@@ -486,11 +454,14 @@ pub fn rider_preview_setup_model(c: &mut Cpu, this: u64) -> R<u64> {
     })?;
     call(c, PREVIEW_FIND_BONES, &[this])
 }
-value_adapter!(
-    rider_preview_setup_model_a,
-    rider_preview_setup_model,
-    this = 0
-);
+pub fn rider_preview_setup_model_a(c: &mut Cpu) {
+    adapt(c, rider_preview_setup_model_a_entry)
+}
+
+fn rider_preview_setup_model_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_setup_model(c, this)?))
+}
 
 /// `FEModule_RiderPreviewApplyTransform` (0x19f2d0): pose the preview's model. With the
 /// single-pose flag both halves of the pose are the first one; otherwise the pose is the
@@ -573,22 +544,28 @@ pub fn rider_preview_apply_transform(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, P_POSED, v0);
     Ok(v0)
 }
-value_adapter!(
-    rider_preview_apply_transform_a,
-    rider_preview_apply_transform,
-    this = 0
-);
+pub fn rider_preview_apply_transform_a(c: &mut Cpu) {
+    adapt(c, rider_preview_apply_transform_a_entry)
+}
+
+fn rider_preview_apply_transform_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_apply_transform(c, this)?))
+}
 
 /// `FEModule_RiderPreviewGetAnimId` (0x19f740): the animation controller's layer-2 animation id.
 pub fn rider_preview_get_anim_id(c: &mut Cpu, this: u64) -> R<u64> {
     let anim = rd(c, this, P_ANIM);
     call(c, ANIM_LAYER_ID, &[anim, 2])
 }
-value_adapter!(
-    rider_preview_get_anim_id_a,
-    rider_preview_get_anim_id,
-    this = 0
-);
+pub fn rider_preview_get_anim_id_a(c: &mut Cpu) {
+    adapt(c, rider_preview_get_anim_id_a_entry)
+}
+
+fn rider_preview_get_anim_id_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_get_anim_id(c, this)?))
+}
 
 /// `FEModule_RiderPreviewGetAnimProgress` (0x19f760): layer 2's progress (the float stays in
 /// `f0` as the callee left it).
@@ -596,11 +573,14 @@ pub fn rider_preview_get_anim_progress(c: &mut Cpu, this: u64) -> R<u64> {
     let anim = rd(c, this, P_ANIM);
     call(c, ANIM_LAYER_PROGRESS, &[anim, 2])
 }
-value_adapter!(
-    rider_preview_get_anim_progress_a,
-    rider_preview_get_anim_progress,
-    this = 0
-);
+pub fn rider_preview_get_anim_progress_a(c: &mut Cpu) {
+    adapt(c, rider_preview_get_anim_progress_a_entry)
+}
+
+fn rider_preview_get_anim_progress_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_get_anim_progress(c, this)?))
+}
 
 /// `FEModule_RiderPreviewApplyBoltMaterials` (0x19f780): hide every part of the model, then show
 /// the part variant of each of the character's parts whose flag 0x10 is set and whose bolt record
@@ -645,11 +625,14 @@ pub fn rider_preview_apply_bolt_materials(c: &mut Cpu, this: u64) -> R<u64> {
     c.sw(target as u32, 1);
     Ok(1)
 }
-value_adapter!(
-    rider_preview_apply_bolt_materials_a,
-    rider_preview_apply_bolt_materials,
-    this = 0
-);
+pub fn rider_preview_apply_bolt_materials_a(c: &mut Cpu) {
+    adapt(c, rider_preview_apply_bolt_materials_a_entry)
+}
+
+fn rider_preview_apply_bolt_materials_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_apply_bolt_materials(c, this)?))
+}
 
 /// `FEModule_RiderPreviewFindTexture` (0x19f878): the id of the first of the preview's texture
 /// table entries (`+0x1c + 0xc * i`, names at `+0x20`) whose name `strcmp`s equal to `name`, else
@@ -674,12 +657,15 @@ pub fn rider_preview_find_texture(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
         }
     }
 }
-value_adapter!(
-    rider_preview_find_texture_a,
-    rider_preview_find_texture,
-    this = 0,
-    name = 1
-);
+pub fn rider_preview_find_texture_a(c: &mut Cpu) {
+    adapt(c, rider_preview_find_texture_a_entry)
+}
+
+fn rider_preview_find_texture_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    Ok(Out::raw(rider_preview_find_texture(c, this, name)?))
+}
 
 /// `FEModule_RiderPreviewReleaseBoltTextures` (0x19fa78): release the textures of the character's
 /// parts (a part of type 6 keeps its texture and clears the done flag) and store the done flag at
@@ -749,12 +735,17 @@ pub fn rider_preview_release_bolt_textures(c: &mut Cpu, this: u64, record: u64) 
     wr(c, this, P_TEXTURES_DONE, done);
     Ok(v0)
 }
-value_adapter!(
-    rider_preview_release_bolt_textures_a,
-    rider_preview_release_bolt_textures,
-    this = 0,
-    record = 1
-);
+pub fn rider_preview_release_bolt_textures_a(c: &mut Cpu) {
+    adapt(c, rider_preview_release_bolt_textures_a_entry)
+}
+
+fn rider_preview_release_bolt_textures_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let record = a.d(1);
+    Ok(Out::raw(rider_preview_release_bolt_textures(
+        c, this, record,
+    )?))
+}
 
 /// `FEModule_RiderPreviewPollTextures` (0x19fd58): once per poll while the textures are not done
 /// (`+0xcb8`): ask whether every texture BoltFile of the character's parts is loaded; when all are,
@@ -828,11 +819,14 @@ pub fn rider_preview_poll_textures(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(loaded)
 }
-value_adapter!(
-    rider_preview_poll_textures_a,
-    rider_preview_poll_textures,
-    this = 0
-);
+pub fn rider_preview_poll_textures_a(c: &mut Cpu) {
+    adapt(c, rider_preview_poll_textures_a_entry)
+}
+
+fn rider_preview_poll_textures_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_poll_textures(c, this)?))
+}
 
 /// `FEModule_RiderPreviewRequestBoltModels` (0x19ff00): pass 1 (when `force` is 0) releases the
 /// BoltFile of every model part of the character that is not flagged 0x10 and unmaps its slot;
@@ -947,15 +941,20 @@ pub fn rider_preview_request_bolt_models(
     let character = rd(c, this, P_CHAR);
     call(c, BOLT_FILE_PRIORITIZE_MODELS, &[owner, character])
 }
-value_adapter!(
-    rider_preview_request_bolt_models_a,
-    rider_preview_request_bolt_models,
-    this = 0,
-    list = 1,
-    prev = 2,
-    force = 3,
-    keep = 4
-);
+pub fn rider_preview_request_bolt_models_a(c: &mut Cpu) {
+    adapt(c, rider_preview_request_bolt_models_a_entry)
+}
+
+fn rider_preview_request_bolt_models_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let list = a.d(1);
+    let prev = a.d(2);
+    let force = a.d(3);
+    let keep = a.d(4);
+    Ok(Out::raw(rider_preview_request_bolt_models(
+        c, this, list, prev, force, keep,
+    )?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // n47: the preview loads that used callee-written stack scratch (a texture file name, a package
@@ -1212,11 +1211,14 @@ pub fn rider_preview_request_extra_textures(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(v0)
 }
-value_adapter!(
-    rider_preview_request_extra_textures_a,
-    rider_preview_request_extra_textures,
-    this = 0
-);
+pub fn rider_preview_request_extra_textures_a(c: &mut Cpu) {
+    adapt(c, rider_preview_request_extra_textures_a_entry)
+}
+
+fn rider_preview_request_extra_textures_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_request_extra_textures(c, this)?))
+}
 
 /// `FEModule_RiderPreviewRequestBoltTextures` (0x19fbe0): release the textures
 /// (`ReleaseBoltTextures(this, list)`), clear the textures-done and materials-done flags, then
@@ -1254,13 +1256,18 @@ pub fn rider_preview_request_bolt_textures(c: &mut Cpu, this: u64, list: u64, ke
     let character = rd(c, this, P_CHAR);
     call(c, BOLT_FILE_PRIORITIZE_TEXTURES, &[owner, character])
 }
-value_adapter!(
-    rider_preview_request_bolt_textures_a,
-    rider_preview_request_bolt_textures,
-    this = 0,
-    list = 1,
-    keep = 3
-);
+pub fn rider_preview_request_bolt_textures_a(c: &mut Cpu) {
+    adapt(c, rider_preview_request_bolt_textures_a_entry)
+}
+
+fn rider_preview_request_bolt_textures_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let list = a.d(1);
+    let keep = a.d(3);
+    Ok(Out::raw(rider_preview_request_bolt_textures(
+        c, this, list, keep,
+    )?))
+}
 
 /// `FEModule_RiderPreviewLoadShapeTextures` (0x19f908): for every entry of the shape package
 /// `pkg`, take its four-byte tag as the entry name (the old body cleared an eight-byte buffer
@@ -1325,13 +1332,16 @@ pub fn rider_preview_load_shape_textures(
         }
     }
 }
-option_adapter!(
-    rider_preview_load_shape_textures_a,
-    rider_preview_load_shape_textures,
-    this = 0,
-    pkg = 1,
-    replace = 2
-);
+pub fn rider_preview_load_shape_textures_a(c: &mut Cpu) {
+    adapt(c, rider_preview_load_shape_textures_a_entry)
+}
+
+fn rider_preview_load_shape_textures_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let pkg = a.d(1);
+    let replace = a.d(2);
+    Ok(rider_preview_load_shape_textures(c, this, pkg, replace)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `FEModule_RiderPreviewPollModels` (0x1a0100): once per poll while the models are not done
 /// (`+0xcbc`): ask whether every model BoltFile of the character's parts is loaded (returns 0
@@ -1465,11 +1475,14 @@ fn poll_model_slot(
         mdf_file_dtor(c, reader, 2)
     })
 }
-value_adapter!(
-    rider_preview_poll_models_a,
-    rider_preview_poll_models,
-    this = 0
-);
+pub fn rider_preview_poll_models_a(c: &mut Cpu) {
+    adapt(c, rider_preview_poll_models_a_entry)
+}
+
+fn rider_preview_poll_models_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_poll_models(c, this)?))
+}
 
 /// `FEModule_RiderPreviewPlayPendingSpeech` (0x1a0358): the first pending speech handle
 /// (`+0xc1c`) is said with `*this` and cleared, else the second (`+0xc20`). Returns the speech
@@ -1493,11 +1506,14 @@ pub fn rider_preview_play_pending_speech(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, P_SPEECH_B, 0);
     Ok(v0)
 }
-value_adapter!(
-    rider_preview_play_pending_speech_a,
-    rider_preview_play_pending_speech,
-    this = 0
-);
+pub fn rider_preview_play_pending_speech_a(c: &mut Cpu) {
+    adapt(c, rider_preview_play_pending_speech_a_entry)
+}
+
+fn rider_preview_play_pending_speech_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_play_pending_speech(c, this)?))
+}
 
 /// `FEModule_SetRiderPreviewIndices` (0x1a0498): number the two previews' `+4` words 0 and 1
 /// (leaves the loop's last compare, 0, in `v0`).
@@ -1512,11 +1528,14 @@ pub fn set_rider_preview_indices(c: &mut Cpu, this: u64) -> u64 {
     }
     0
 }
-leaf_adapter!(
-    set_rider_preview_indices_a,
-    set_rider_preview_indices,
-    this = 0
-);
+pub fn set_rider_preview_indices_a(c: &mut Cpu) {
+    adapt(c, set_rider_preview_indices_a_entry)
+}
+
+fn set_rider_preview_indices_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(set_rider_preview_indices(c, this)))
+}
 
 // ---------------------------------------------------------------------------------------------
 // FEModule_RiderPreviewRender (0x19ee88).
@@ -1633,7 +1652,14 @@ pub fn rider_preview_render(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, state, DRAW_STATE_FLAGS, restored);
     Ok(restored)
 }
-value_adapter!(rider_preview_render_a, rider_preview_render, this = 0);
+pub fn rider_preview_render_a(c: &mut Cpu) {
+    adapt(c, rider_preview_render_a_entry)
+}
+
+fn rider_preview_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_render(c, this)?))
+}
 
 /// `FEModule_RenderRiderPreviews` (0x1a0598): point the graphics manager's render words at 0x2e /
 /// 0x2f and its saved word at `+0x1008`, then render each ready preview. Returns 0 (the loop's
@@ -1659,30 +1685,43 @@ pub fn render_rider_previews(c: &mut Cpu, this: u64) -> R<u64> {
         }
     }
 }
-value_adapter!(render_rider_previews_a, render_rider_previews, this = 0);
+pub fn render_rider_previews_a(c: &mut Cpu) {
+    adapt(c, render_rider_previews_a_entry)
+}
+
+fn render_rider_previews_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(render_rider_previews(c, this)?))
+}
 
 /// `FEModule_GetRiderPreview_2_Thunk` (0x1dcb70): `FEModule_GetRiderPreview_2(this + 0xb0, index)`
 /// (the preview address at `index`; `a1` is forwarded untouched).
 pub fn get_rider_preview_2_thunk(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
     call(c, GET_RIDER_PREVIEW_2, &[addi(this, 0xb0), index])
 }
-value_adapter!(
-    get_rider_preview_2_thunk_a,
-    get_rider_preview_2_thunk,
-    this = 0,
-    index = 1
-);
+pub fn get_rider_preview_2_thunk_a(c: &mut Cpu) {
+    adapt(c, get_rider_preview_2_thunk_a_entry)
+}
+
+fn get_rider_preview_2_thunk_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(get_rider_preview_2_thunk(c, this, index)?))
+}
 
 /// `FEModule_GetRiderPreview_Thunk` (0x1dcb90): `FEModule_GetRiderPreview(this + 0xb0, index)`.
 pub fn get_rider_preview_thunk(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
     call(c, GET_RIDER_PREVIEW, &[addi(this, 0xb0), index])
 }
-value_adapter!(
-    get_rider_preview_thunk_a,
-    get_rider_preview_thunk,
-    this = 0,
-    index = 1
-);
+pub fn get_rider_preview_thunk_a(c: &mut Cpu) {
+    adapt(c, get_rider_preview_thunk_a_entry)
+}
+
+fn get_rider_preview_thunk_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(get_rider_preview_thunk(c, this, index)?))
+}
 
 /// `FEModule_RiderPreviewUpdate` (0x19f138): the per-frame update of one preview. While a
 /// character load is pending (`+0xcd4 >= 0`) wait until the graphics manager's count (vtable
@@ -1726,7 +1765,14 @@ pub fn rider_preview_update(c: &mut Cpu, this: u64) -> R<u64> {
     let fx = rd(c, this, P_FX_B);
     call(c, BOLT_ON_FX_UPDATE, &[fx])
 }
-value_adapter!(rider_preview_update_a, rider_preview_update, this = 0);
+pub fn rider_preview_update_a(c: &mut Cpu) {
+    adapt(c, rider_preview_update_a_entry)
+}
+
+fn rider_preview_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rider_preview_update(c, this)?))
+}
 
 /// One load stage of `FEModule_RiderPreviewUpdate`: poll the models, then the textures (then set
 /// the model up), then apply the bolt materials; each stage that has work ends the update step
@@ -1878,14 +1924,19 @@ pub fn rider_preview_load_char(
     }
     Ok(1)
 }
-value_adapter!(
-    rider_preview_load_char_a,
-    rider_preview_load_char,
-    this = 0,
-    profile = 1,
-    character = 2,
-    slot = 3
-);
+pub fn rider_preview_load_char_a(c: &mut Cpu) {
+    adapt(c, rider_preview_load_char_a_entry)
+}
+
+fn rider_preview_load_char_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let profile = a.d(1);
+    let character = a.d(2);
+    let slot = a.d(3);
+    Ok(Out::raw(rider_preview_load_char(
+        c, this, profile, character, slot,
+    )?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // FEModule (fereal.cpp): the front-end application module.
@@ -1950,7 +2001,15 @@ pub fn fe_module_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
     )?;
     call(c, FE_MODULE_BASE_DTOR, &[this, flags])
 }
-value_adapter!(fe_module_dtor_a, fe_module_dtor, this = 0, flags = 1);
+pub fn fe_module_dtor_a(c: &mut Cpu) {
+    adapt(c, fe_module_dtor_a_entry)
+}
+
+fn fe_module_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(fe_module_dtor(c, this, flags)?))
+}
 
 /// `FEModule_Enter` (0x1a1dc0): when the profile reset flag (`gp - 0x1738`) is set, reset the three
 /// player profiles and clear its table; then clear the module's counters, reset the phase, snapshot
@@ -1992,7 +2051,14 @@ pub fn fe_module_enter(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, FE_FLOW_STATE_INIT, &[flow, 0x56])?;
     vcall(c, this, 0, 0x40, &[])
 }
-value_adapter!(fe_module_enter_a, fe_module_enter, this = 0);
+pub fn fe_module_enter_a(c: &mut Cpu) {
+    adapt(c, fe_module_enter_a_entry)
+}
+
+fn fe_module_enter_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_module_enter(c, this)?))
+}
 
 /// `FEModule_TryExit` (0x1a2128): when the application module may exit, destroy the video player
 /// (flags 3), clear the cursor words and `gp - 0x1724`, free the flow state. Returns 1, else 0.
@@ -2015,7 +2081,14 @@ pub fn fe_module_try_exit(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, FE_FLOW_STATE_FREE, &[flow])?;
     Ok(1)
 }
-value_adapter!(fe_module_try_exit_a, fe_module_try_exit, this = 0);
+pub fn fe_module_try_exit_a(c: &mut Cpu) {
+    adapt(c, fe_module_try_exit_a_entry)
+}
+
+fn fe_module_try_exit_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_module_try_exit(c, this)?))
+}
 
 /// `FEModule_Unload` (0x1a2190): the graphics manager's slot `+0x98`, the animation data, the rider
 /// previews (`this + 0xb0`), the BoltFile cache (`this + 0x1a70`), the irradiance set, the
@@ -2033,7 +2106,14 @@ pub fn fe_module_unload(c: &mut Cpu, this: u64) -> R<u64> {
     let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
     call(c, AUDIO_UNLOAD_FRONT_END_AUDIO, &[audio])
 }
-value_adapter!(fe_module_unload_a, fe_module_unload, this = 0);
+pub fn fe_module_unload_a(c: &mut Cpu) {
+    adapt(c, fe_module_unload_a_entry)
+}
+
+fn fe_module_unload_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_module_unload(c, this)?))
+}
 
 /// `FEModule_UnloadAnimData` (0x1a2bc0): unload the one animation bank in `gp + 0xd08`'s table:
 /// unregister it, clear its slot, free its channel caches and destroy it (flags 3). Returns the
@@ -2052,7 +2132,13 @@ pub fn fe_module_unload_anim_data(c: &mut Cpu) -> R<u64> {
     call(c, ANIM_DATA_FREE_CHAN_CACHES, &[table, bank])?;
     call(c, ADF_DATA_SOURCE_DTOR, &[bank, 3])
 }
-value_adapter!(fe_module_unload_anim_data_a, fe_module_unload_anim_data);
+pub fn fe_module_unload_anim_data_a(c: &mut Cpu) {
+    adapt(c, fe_module_unload_anim_data_a_entry)
+}
+
+fn fe_module_unload_anim_data_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(fe_module_unload_anim_data(c)?))
+}
 
 /// `FEModule_v08` (0x1a2c40, `cFERealFE_LoadStartState`): build the base UI state (0x48 bytes, the
 /// static vtable at 0x46bc58 and its slot-0x20 method), add it as the manager's background state
@@ -2115,11 +2201,14 @@ pub fn fe_module_load_start_state(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0x27)
 }
-value_adapter!(
-    fe_module_load_start_state_a,
-    fe_module_load_start_state,
-    this = 0
-);
+pub fn fe_module_load_start_state_a(c: &mut Cpu) {
+    adapt(c, fe_module_load_start_state_a_entry)
+}
+
+fn fe_module_load_start_state_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(fe_module_load_start_state(c, this)?))
+}
 
 /// The relogin start (`gp - 0x172c == 0x34`): the relogin state (0x6d4 bytes) is created and
 /// switched to, the comm channel, the voip manager and the lobby are wound down, the profile
@@ -2194,14 +2283,17 @@ pub fn rewards_room_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R
     wr(c, this, RR_REWARDS, character);
     Ok(this)
 }
-value_adapter!(
-    rewards_room_ctor_a,
-    rewards_room_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn rewards_room_ctor_a(c: &mut Cpu) {
+    adapt(c, rewards_room_ctor_a_entry)
+}
+
+fn rewards_room_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(rewards_room_ctor(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStateRewardsRoom_Init` (0x1d4c60): create and start the `"128rewardsroom"` screen on the
 /// state's engine and point the front-end music at it (screen 6). Returns the music call's answer.
@@ -2216,7 +2308,14 @@ pub fn rewards_room_init(c: &mut Cpu, this: u64) -> R<u64> {
     let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
     call(c, AUDIO_SET_FE_MUSIC_SCREEN, &[audio, 6])
 }
-value_adapter!(rewards_room_init_a, rewards_room_init, this = 0);
+pub fn rewards_room_init_a(c: &mut Cpu) {
+    adapt(c, rewards_room_init_a_entry)
+}
+
+fn rewards_room_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(rewards_room_init(c, this)?))
+}
 
 /// `cFEStateRewardsRoom_OnWidgetCreated` (0x1d4cd8): by the new widget's name hash, set its id
 /// (art 5, video 6, poster 3, toys 7, trading cards 4, cheat character 8), or fill the count text
@@ -2253,12 +2352,15 @@ pub fn rewards_room_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<
     }
     Ok(hash)
 }
-value_adapter!(
-    rewards_room_on_widget_created_a,
-    rewards_room_on_widget_created,
-    this = 0,
-    widget = 1
-);
+pub fn rewards_room_on_widget_created_a(c: &mut Cpu) {
+    adapt(c, rewards_room_on_widget_created_a_entry)
+}
+
+fn rewards_room_on_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    Ok(Out::raw(rewards_room_on_widget_created(c, this, widget)?))
+}
 
 /// `cFEStateRewardsRoom_OnWidgetAction` (0x1d4ea8): for actions 5 and 6 on a widget, ask the
 /// state's first engine object (virtual slot `+0x20` / `+0x28` of its table at `+4`) for the next
@@ -2296,13 +2398,16 @@ pub fn rewards_room_on_widget_action(
         &[addi(engine, 0x18), next],
     )?))
 }
-option_adapter!(
-    rewards_room_on_widget_action_a,
-    rewards_room_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn rewards_room_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, rewards_room_on_widget_action_a_entry)
+}
+
+fn rewards_room_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(rewards_room_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 // ---------------------------------------------------------------------------------------------
 // LobbyMenu pages (festatenethelppopup.cpp): `MenuSysPage` objects built in place. Each page
@@ -2393,25 +2498,33 @@ fn account_page(c: &mut Cpu, this: u64, data: u64, name: u64, vtable: u32) -> R<
 pub fn lobby_init_create_account_page(c: &mut Cpu, this: u64, data: u64, name: u64) -> R<u64> {
     account_page(c, this, data, name, la(0x0047_0000, -0x2970))
 }
-value_adapter!(
-    lobby_init_create_account_page_a,
-    lobby_init_create_account_page,
-    this = 0,
-    data = 1,
-    name = 2
-);
+pub fn lobby_init_create_account_page_a(c: &mut Cpu) {
+    adapt(c, lobby_init_create_account_page_a_entry)
+}
+
+fn lobby_init_create_account_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let data = a.d(1);
+    let name = a.d(2);
+    Ok(Out::raw(lobby_init_create_account_page(
+        c, this, data, name,
+    )?))
+}
 
 /// `LobbyMenu_InitLoginPage` (0x1da7e8): the account page with the login vtable.
 pub fn lobby_init_login_page(c: &mut Cpu, this: u64, data: u64, name: u64) -> R<u64> {
     account_page(c, this, data, name, la(0x0047_0000, -0x2918))
 }
-value_adapter!(
-    lobby_init_login_page_a,
-    lobby_init_login_page,
-    this = 0,
-    data = 1,
-    name = 2
-);
+pub fn lobby_init_login_page_a(c: &mut Cpu) {
+    adapt(c, lobby_init_login_page_a_entry)
+}
+
+fn lobby_init_login_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let data = a.d(1);
+    let name = a.d(2);
+    Ok(Out::raw(lobby_init_login_page(c, this, data, name)?))
+}
 
 /// `LobbyMenu_InitLoginMethodPage` (0x1da988): the create-account page at `+0x130` (data `a1`),
 /// the login page at `+0x32c` (data `a2`), a label, a spacer and two submenu items. Returns `this`.
@@ -2448,13 +2561,21 @@ pub fn lobby_init_login_method_page(
     insert_items(c, this, &[label, spacer, to_create, to_login])?;
     Ok(this)
 }
-value_adapter!(
-    lobby_init_login_method_page_a,
-    lobby_init_login_method_page,
-    this = 0,
-    create_data = 1,
-    login_data = 2
-);
+pub fn lobby_init_login_method_page_a(c: &mut Cpu) {
+    adapt(c, lobby_init_login_method_page_a_entry)
+}
+
+fn lobby_init_login_method_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let create_data = a.d(1);
+    let login_data = a.d(2);
+    Ok(Out::raw(lobby_init_login_method_page(
+        c,
+        this,
+        create_data,
+        login_data,
+    )?))
+}
 
 /// `LobbyMenu_InitCreatePersonaPage` (0x1daac8): a label, a spacer, a text edit and an action.
 pub fn lobby_init_create_persona_page(c: &mut Cpu, this: u64, data: u64) -> R<u64> {
@@ -2485,12 +2606,15 @@ pub fn lobby_init_create_persona_page(c: &mut Cpu, this: u64, data: u64) -> R<u6
     insert_items(c, this, &[label, spacer, edit, action])?;
     Ok(this)
 }
-value_adapter!(
-    lobby_init_create_persona_page_a,
-    lobby_init_create_persona_page,
-    this = 0,
-    data = 1
-);
+pub fn lobby_init_create_persona_page_a(c: &mut Cpu) {
+    adapt(c, lobby_init_create_persona_page_a_entry)
+}
+
+fn lobby_init_create_persona_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let data = a.d(1);
+    Ok(Out::raw(lobby_init_create_persona_page(c, this, data)?))
+}
 
 /// A page of a label, a spacer and `count` action items (`+0x168`, 0x24 bytes each): the delete
 /// persona and select room pages.
@@ -2529,12 +2653,15 @@ pub fn lobby_init_delete_persona_page(c: &mut Cpu, this: u64, data: u64) -> R<u6
         4,
     )
 }
-value_adapter!(
-    lobby_init_delete_persona_page_a,
-    lobby_init_delete_persona_page,
-    this = 0,
-    data = 1
-);
+pub fn lobby_init_delete_persona_page_a(c: &mut Cpu) {
+    adapt(c, lobby_init_delete_persona_page_a_entry)
+}
+
+fn lobby_init_delete_persona_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let data = a.d(1);
+    Ok(Out::raw(lobby_init_delete_persona_page(c, this, data)?))
+}
 
 /// `LobbyMenu_InitSelectRoomPage` (0x1dae20): label, spacer, twelve actions.
 pub fn lobby_init_select_room_page(c: &mut Cpu, this: u64, data: u64) -> R<u64> {
@@ -2547,12 +2674,15 @@ pub fn lobby_init_select_room_page(c: &mut Cpu, this: u64, data: u64) -> R<u64> 
         12,
     )
 }
-value_adapter!(
-    lobby_init_select_room_page_a,
-    lobby_init_select_room_page,
-    this = 0,
-    data = 1
-);
+pub fn lobby_init_select_room_page_a(c: &mut Cpu) {
+    adapt(c, lobby_init_select_room_page_a_entry)
+}
+
+fn lobby_init_select_room_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let data = a.d(1);
+    Ok(Out::raw(lobby_init_select_room_page(c, this, data)?))
+}
 
 /// `LobbyMenu_InitSelectPersonaPage` (0x1dacb8): the create-persona page at `+0x130` (data `a2`),
 /// the delete-persona page at `+0x2e8` (data `a3`), a label (data word of `a1` at `+0x4e0`), a
@@ -2603,14 +2733,23 @@ pub fn lobby_init_select_persona_page(
     insert_items(c, this, &[to_create, to_delete])?;
     Ok(this)
 }
-value_adapter!(
-    lobby_init_select_persona_page_a,
-    lobby_init_select_persona_page,
-    this = 0,
-    data = 1,
-    create_data = 2,
-    delete_data = 3
-);
+pub fn lobby_init_select_persona_page_a(c: &mut Cpu) {
+    adapt(c, lobby_init_select_persona_page_a_entry)
+}
+
+fn lobby_init_select_persona_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let data = a.d(1);
+    let create_data = a.d(2);
+    let delete_data = a.d(3);
+    Ok(Out::raw(lobby_init_select_persona_page(
+        c,
+        this,
+        data,
+        create_data,
+        delete_data,
+    )?))
+}
 
 /// `LobbyMenu_InitRoomOccupantsPage` (0x1daf08): label (data words of `a1` and `a2` at `+0x130`
 /// and `+0x134`), spacer, 24 actions and one action with id -2. Returns `this`.
@@ -2646,13 +2785,18 @@ pub fn lobby_init_room_occupants_page(c: &mut Cpu, this: u64, first: u64, second
     insert_items(c, this, &[last])?;
     Ok(this)
 }
-value_adapter!(
-    lobby_init_room_occupants_page_a,
-    lobby_init_room_occupants_page,
-    this = 0,
-    first = 1,
-    second = 2
-);
+pub fn lobby_init_room_occupants_page_a(c: &mut Cpu) {
+    adapt(c, lobby_init_room_occupants_page_a_entry)
+}
+
+fn lobby_init_room_occupants_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let first = a.d(1);
+    let second = a.d(2);
+    Ok(Out::raw(lobby_init_room_occupants_page(
+        c, this, first, second,
+    )?))
+}
 
 /// `LobbyMenu_InitChatPage` (0x1db028): label, spacer, text edit, fourteen actions whose index
 /// (`+8`) and text word (`+0x14`, from the 14-word table at 0x467d70) are set before each is
@@ -2690,12 +2834,15 @@ pub fn lobby_init_chat_page(c: &mut Cpu, this: u64, data: u64) -> R<u64> {
     }
     Ok(this)
 }
-value_adapter!(
-    lobby_init_chat_page_a,
-    lobby_init_chat_page,
-    this = 0,
-    data = 1
-);
+pub fn lobby_init_chat_page_a(c: &mut Cpu) {
+    adapt(c, lobby_init_chat_page_a_entry)
+}
+
+fn lobby_init_chat_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let data = a.d(1);
+    Ok(Out::raw(lobby_init_chat_page(c, this, data)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateLodge, the OVScreenBCStart / OVScreenTopTimes overlay screens, cFELoadHintState and
@@ -2747,7 +2894,14 @@ pub fn lodge_init(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, 0x4c, 0);
     Ok(0x12)
 }
-value_adapter!(lodge_init_a, lodge_init, this = 0);
+pub fn lodge_init_a(c: &mut Cpu) {
+    adapt(c, lodge_init_a_entry)
+}
+
+fn lodge_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(lodge_init(c, this)?))
+}
 
 /// `OVScreenBCStart_TransitionIn` (0x1f7418): with the transition flag set, put the challenge
 /// name (`"chalname"`, mission text 1 of the state's mission at `+0x9c`) and the objective
@@ -2776,12 +2930,15 @@ pub fn bcstart_transition_in(c: &mut Cpu, this: u64, flag: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(
-    bcstart_transition_in_a,
-    bcstart_transition_in,
-    this = 0,
-    flag = 1
-);
+pub fn bcstart_transition_in_a(c: &mut Cpu) {
+    adapt(c, bcstart_transition_in_a_entry)
+}
+
+fn bcstart_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(1);
+    Ok(Out::raw(bcstart_transition_in(c, this, flag)?))
+}
 
 /// The mission list cursor words the BCStart action tail updates (`gp - 0x69c`, `-0x6a0`,
 /// `-0x9f4`): step the cursor down, look the mission up in the table at 0x5366e8 and the record
@@ -2847,13 +3004,16 @@ pub fn bcstart_on_widget_action(
     call(c, WSCRIPT_REQUEST_MISSION_CANCEL, &[manager])?;
     Ok(Some(bcstart_cursor_tail(c)))
 }
-option_adapter!(
-    bcstart_on_widget_action_a,
-    bcstart_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn bcstart_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, bcstart_on_widget_action_a_entry)
+}
+
+fn bcstart_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(bcstart_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 const WSCRIPT_IS_MISSION_TYPE2_ACTIVE: u32 = 0x0030_b8c0;
 
@@ -2873,11 +3033,14 @@ pub fn wscript_is_mission_type2_active(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok((count > 0) as u64)
 }
-value_adapter!(
-    wscript_is_mission_type2_active_a,
-    wscript_is_mission_type2_active,
-    this = 0
-);
+pub fn wscript_is_mission_type2_active_a(c: &mut Cpu) {
+    adapt(c, wscript_is_mission_type2_active_a_entry)
+}
+
+fn wscript_is_mission_type2_active_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(wscript_is_mission_type2_active(c, this)?))
+}
 
 /// `OVScreenTopTimes_OnWidgetAction` (0x1f80d8): action 5 on a widget calls the screen's own
 /// virtual method at slot `+0xd0` (table at `+8`) with the widget, the action and itself; other
@@ -2896,13 +3059,16 @@ pub fn top_times_on_widget_action(
     }
     Ok(Some(vcall(c, this, VTABLE, 0xd0, &[widget, action, this])?))
 }
-option_adapter!(
-    top_times_on_widget_action_a,
-    top_times_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn top_times_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, top_times_on_widget_action_a_entry)
+}
+
+fn top_times_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(top_times_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cFELoadHintState_Init` (0x245950): create and start the hint screen, pick the next hint
 /// number (the byte counter at `gp - 0x4b8`: skipped past 11, wrapped at 15), put the
@@ -2954,7 +3120,14 @@ pub fn load_hint_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(widget)
 }
-value_adapter!(load_hint_init_a, load_hint_init, this = 0);
+pub fn load_hint_init_a(c: &mut Cpu) {
+    adapt(c, load_hint_init_a_entry)
+}
+
+fn load_hint_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(load_hint_init(c, this)?))
+}
 
 /// `OVScreenTopTimes_OnActivate` (0x1f7f08): the base activation, then, for the best-time entry
 /// (`interface 8 + 0x18`) and, when the second-mode flag (`0x535c11`) is 2, the second entry
@@ -2981,14 +3154,17 @@ pub fn top_times_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) 
     }
     top_times_animations(c, this, (second as i32).wrapping_add(1))
 }
-value_adapter!(
-    top_times_on_activate_a,
-    top_times_on_activate,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn top_times_on_activate_a(c: &mut Cpu) {
+    adapt(c, top_times_on_activate_a_entry)
+}
+
+fn top_times_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(top_times_on_activate(c, this, a1, a2, a3)?))
+}
 
 /// The four animation names of one best-time entry, each formatted into scratch and played.
 fn top_times_animations(c: &mut Cpu, this: u64, number: i32) -> R<u64> {
@@ -3030,7 +3206,14 @@ pub fn load_hint_transition_in(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(0)
 }
-value_adapter!(load_hint_transition_in_a, load_hint_transition_in, this = 0);
+pub fn load_hint_transition_in_a(c: &mut Cpu) {
+    adapt(c, load_hint_transition_in_a_entry)
+}
+
+fn load_hint_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(load_hint_transition_in(c, this)?))
+}
 
 const BE_REWARD_GET_TYPE_COUNT: u32 = 0x0015_7210;
 const BE_REWARD_COUNT_UNLOCKED: u32 = 0x0015_7518;
@@ -3058,13 +3241,18 @@ pub fn rewards_room_set_count_text(c: &mut Cpu, this: u64, kind: u64, widget: u6
         call(c, UI_TEXT_SET_STRING, &[widget, buffer as u64])
     })
 }
-value_adapter!(
-    rewards_room_set_count_text_a,
-    rewards_room_set_count_text,
-    this = 0,
-    kind = 1,
-    widget = 2
-);
+pub fn rewards_room_set_count_text_a(c: &mut Cpu) {
+    adapt(c, rewards_room_set_count_text_a_entry)
+}
+
+fn rewards_room_set_count_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let kind = a.d(1);
+    let widget = a.d(2);
+    Ok(Out::raw(rewards_room_set_count_text(
+        c, this, kind, widget,
+    )?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // Candidates.

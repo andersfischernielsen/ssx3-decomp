@@ -21,13 +21,15 @@
 //! the old body's `v0` leftovers on the no-call paths (the result is zero). Kernel services:
 //! none. Held out of `TYPED`: none.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::RA;
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -195,14 +197,6 @@ pub fn rider_base_dtor_cheat_code(c: &mut Cpu, this_full: u64, flags: u64) -> R<
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_attached_emitter_type_data_free_part1(c: &mut Cpu) {
     attached_emitter_type_data_free_part1();
     ret(c);
@@ -214,9 +208,11 @@ fn a_attached_emitter_type_data_free_part2(c: &mut Cpu) {
 }
 
 fn a_rider_base_dtor_cheat_code(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_dtor_cheat_code(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_rider_base_dtor_cheat_code)
+}
+
+fn e_rider_base_dtor_cheat_code(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_base_dtor_cheat_code(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

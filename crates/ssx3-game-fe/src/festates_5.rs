@@ -25,10 +25,9 @@ use crate::abi;
 use crate::call::Unwound;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg as PrintfArg, sprintf_guest_format};
@@ -120,51 +119,6 @@ fn hash_of(c: &mut Cpu, address: u32) -> R<u64> {
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
 
-/// A typed body that calls guest code and returns `v0`.
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A typed body that calls guest code and either returns `v0` or leaves it as the caller had it
-/// (`None`: no instruction of that path wrote `v0`).
-macro_rules! option_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                if let Some(value) = value {
-                    c.g[V0][0] = value;
-                }
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-/// A leaf (no calls) returning `v0`.
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
-
 /// A leaf that leaves `v0` alone (`jr ra; nop`).
 macro_rules! nop_adapter {
     ($adapter:ident) => {
@@ -244,14 +198,17 @@ pub fn options_hud_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> R<
     c.sw(address, 0);
     Ok(this)
 }
-value_adapter!(
-    options_hud_ctor_a,
-    options_hud_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn options_hud_ctor_a(c: &mut Cpu) {
+    adapt(c, options_hud_ctor_a_entry)
+}
+
+fn options_hud_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(options_hud_ctor(c, this, a1, a2, a3)?))
+}
 
 /// `cFEStateOptionsHUD_Init` (0x18c128): creates and starts the `"21hud_opt"` screen on the
 /// state's engine (the engine word is read before the hash call), then refreshes the selection.
@@ -266,21 +223,31 @@ pub fn options_hud_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, OPTIONS_HUD_REFRESH_SELECTION, &[this])
 }
-value_adapter!(options_hud_init_a, options_hud_init, this = 0);
+pub fn options_hud_init_a(c: &mut Cpu) {
+    adapt(c, options_hud_init_a_entry)
+}
+
+fn options_hud_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(options_hud_init(c, this)?))
+}
 
 /// `cFEStateOptionsHUD_OnActivate` (0x18c198): `cUIState::onActivate` with every lane as it came
 /// in. Returns the callee's `v0`.
 pub fn options_hud_on_activate(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     call(c, UISTATE_ON_ACTIVATE, &[a0, a1, a2, a3])
 }
-value_adapter!(
-    options_hud_on_activate_a,
-    options_hud_on_activate,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn options_hud_on_activate_a(c: &mut Cpu) {
+    adapt(c, options_hud_on_activate_a_entry)
+}
+
+fn options_hud_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(options_hud_on_activate(c, a0, a1, a2, a3)?))
+}
 
 /// `cFEStateOptionsHUD_OnChildEvent` (0x18c1b8): event 0x16 from the reset button (its id equals
 /// the hash of `"111resetopts"`) whose accept query (slot `0xb8`, argument 2) answers nonzero:
@@ -307,13 +274,16 @@ pub fn options_hud_on_child_event(c: &mut Cpu, this: u64, child: u64, event: u64
     c.sw(address, 1);
     Ok(1)
 }
-value_adapter!(
-    options_hud_on_child_event_a,
-    options_hud_on_child_event,
-    this = 0,
-    child = 1,
-    event = 2
-);
+pub fn options_hud_on_child_event_a(c: &mut Cpu) {
+    adapt(c, options_hud_on_child_event_a_entry)
+}
+
+fn options_hud_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let child = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(options_hud_on_child_event(c, this, child, event)?))
+}
 
 /// `cFEStateOptionsHUD_OnWidgetNotify` (0x18c270): `0` for notification 6, `0x100` for 9, `0x101`
 /// for everything else (whole-register compares).
@@ -324,11 +294,14 @@ pub fn options_hud_on_widget_notify(_c: &mut Cpu, notification: u64) -> u64 {
         _ => 0x101,
     }
 }
-leaf_adapter!(
-    options_hud_on_widget_notify_a,
-    options_hud_on_widget_notify,
-    notification = 2
-);
+pub fn options_hud_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, options_hud_on_widget_notify_a_entry)
+}
+
+fn options_hud_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let notification = a.d(2);
+    Ok(Out::raw(options_hud_on_widget_notify(c, notification)))
+}
 
 /// `cFEStateOptionsHUD_OnWidgetAction` (0x18c2a0): the layout buttons and the footer actions.
 /// `None` leaves `v0` as the caller had it (no widget). Action 1 selects a layout (writes the
@@ -404,13 +377,16 @@ pub fn options_hud_on_widget_action(
         _ => Ok(Some(7)),
     }
 }
-option_adapter!(
-    options_hud_on_widget_action_a,
-    options_hud_on_widget_action,
-    this = 0,
-    widget = 1,
-    action = 2
-);
+pub fn options_hud_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, options_hud_on_widget_action_a_entry)
+}
+
+fn options_hud_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(options_hud_on_widget_action(c, this, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cFEStateOptionsHUD_RefreshSelection` (0x18c478): selects the layout button of the options
 /// word's top bits in the `"Menu"` group (the buttons are named `"1"`..`"3"`; their names are
@@ -444,11 +420,14 @@ pub fn options_hud_refresh_selection(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, group, GROUP_FLAGS, flags);
     Ok(flags)
 }
-value_adapter!(
-    options_hud_refresh_selection_a,
-    options_hud_refresh_selection,
-    this = 0
-);
+pub fn options_hud_refresh_selection_a(c: &mut Cpu) {
+    adapt(c, options_hud_refresh_selection_a_entry)
+}
+
+fn options_hud_refresh_selection_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(options_hud_refresh_selection(c, this)?))
+}
 
 /// `cFEStateOptionsHUD_ctor_2` (0x1de018): the `cUIState` constructor with a null engine (the
 /// caller's `a2`/`a3` go through), then the vtable. Returns `this`.
@@ -457,13 +436,16 @@ pub fn options_hud_ctor_2(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<u64> {
     wr(c, this, VTABLE, OPTIONS_HUD_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(
-    options_hud_ctor_2_a,
-    options_hud_ctor_2,
-    this = 0,
-    a2 = 2,
-    a3 = 3
-);
+pub fn options_hud_ctor_2_a(c: &mut Cpu) {
+    adapt(c, options_hud_ctor_2_a_entry)
+}
+
+fn options_hud_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(options_hud_ctor_2(c, this, a2, a3)?))
+}
 
 /// `cFEStateOptionsHUD_dtor` (0x1de050): the base vtable, then the `cUIState` destructor with
 /// the caller's own lanes (`a1` carries the delete flags). Returns the destructor's `v0`.
@@ -471,14 +453,17 @@ pub fn options_hud_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) ->
     wr(c, this, VTABLE, UISTATE_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, flags, a2, a3])
 }
-value_adapter!(
-    options_hud_dtor_a,
-    options_hud_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn options_hud_dtor_a(c: &mut Cpu) {
+    adapt(c, options_hud_dtor_a_entry)
+}
+
+fn options_hud_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(options_hud_dtor(c, this, flags, a2, a3)?))
+}
 
 // `cFEStateOptionsHUD_OnDeactivate` (0x1de078): `jr ra; nop`.
 nop_adapter!(options_hud_on_deactivate_a);
@@ -489,6 +474,9 @@ nop_adapter!(options_hud_on_deactivate_a);
 use crate::ps2f::FpuF32;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::{A0, T0};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{RA, V0};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 /// `cFEStateCharEquip` vtable (`D_0046A548`) and the base `cUIState` vtable the destructor ends
 /// with.
@@ -746,15 +734,20 @@ pub fn char_equip_ctor(
     wr(c, this, ce::BOLT_FILE, file);
     Ok(this)
 }
-value_adapter!(
-    char_equip_ctor_a,
-    char_equip_ctor,
-    this = 0,
-    engine = 1,
-    user = 2,
-    in_store = 3,
-    can_switch = 4
-);
+pub fn char_equip_ctor_a(c: &mut Cpu) {
+    adapt(c, char_equip_ctor_a_entry)
+}
+
+fn char_equip_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let user = a.d(2);
+    let in_store = a.d(3);
+    let can_switch = a.d(4);
+    Ok(Out::raw(char_equip_ctor(
+        c, this, engine, user, in_store, can_switch,
+    )?))
+}
 
 /// `cFEStateCharEquip_dtor` (0x199148): the state vtable, the bolt file released (when held), the
 /// two preview texture slots and the old one released, the preview released, then the base vtable
@@ -781,7 +774,15 @@ pub fn char_equip_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
     wr(c, this, VTABLE, UISTATE_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, flags])
 }
-value_adapter!(char_equip_dtor_a, char_equip_dtor, this = 0, flags = 1);
+pub fn char_equip_dtor_a(c: &mut Cpu) {
+    adapt(c, char_equip_dtor_a_entry)
+}
+
+fn char_equip_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(char_equip_dtor(c, this, flags)?))
+}
 
 /// `cFEStateCharEquip_Init` (0x199240): creates and starts the screen, resets the rider preview's
 /// state (and, for a ready preview, restarts its animation with the `-1.0` blend in `f12`),
@@ -813,7 +814,14 @@ pub fn char_equip_init(c: &mut Cpu, this: u64) -> R<u64> {
     let manager = call(c, CAMERA_MANAGER, &[])?;
     call(c, CAMERA_SET_MODE, &[manager, 2])
 }
-value_adapter!(char_equip_init_a, char_equip_init, this = 0);
+pub fn char_equip_init_a(c: &mut Cpu) {
+    adapt(c, char_equip_init_a_entry)
+}
+
+fn char_equip_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_init(c, this)?))
+}
 
 /// `cFEStateCharEquip_Shutdown` (0x199350): marks the rider preview closed (`0xffffffff` at
 /// `+0xc2c`) when the real front end exists, then `cUIState::shutdown(this)`. Returns its `v0`.
@@ -831,7 +839,14 @@ pub fn char_equip_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, UISTATE_SHUTDOWN, &[this])
 }
-value_adapter!(char_equip_shutdown_a, char_equip_shutdown, this = 0);
+pub fn char_equip_shutdown_a(c: &mut Cpu) {
+    adapt(c, char_equip_shutdown_a_entry)
+}
+
+fn char_equip_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_shutdown(c, this)?))
+}
 
 /// `cFEStateCharEquip_OnActivate` (0x1993a0): the buy or equip mode screen (equip mode 1 is the
 /// buy screen), the stat bars, the full item list, then the UI event hook with the caller's `a1`.
@@ -847,12 +862,15 @@ pub fn char_equip_on_activate(c: &mut Cpu, this: u64, a1: u64) -> R<u64> {
     call(c, CE_REFRESH_ITEM_LIST, &[this, 1, 1])?;
     call(c, UI_DISPATCH_EVENT, &[this, a1])
 }
-value_adapter!(
-    char_equip_on_activate_a,
-    char_equip_on_activate,
-    this = 0,
-    a1 = 1
-);
+pub fn char_equip_on_activate_a(c: &mut Cpu) {
+    adapt(c, char_equip_on_activate_a_entry)
+}
+
+fn char_equip_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    Ok(Out::raw(char_equip_on_activate(c, this, a1)?))
+}
 
 /// `cFEStateCharEquip_OnDeactivate` (0x199420): hides the user's rider preview. Returns the
 /// callee's `v0`.
@@ -860,11 +878,14 @@ pub fn char_equip_on_deactivate(c: &mut Cpu, this: u64) -> R<u64> {
     let preview = rider_preview(c, this)?;
     call(c, RIDER_PREVIEW_SET_VISIBLE, &[preview, 0])
 }
-value_adapter!(
-    char_equip_on_deactivate_a,
-    char_equip_on_deactivate,
-    this = 0
-);
+pub fn char_equip_on_deactivate_a(c: &mut Cpu) {
+    adapt(c, char_equip_on_deactivate_a_entry)
+}
+
+fn char_equip_on_deactivate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_on_deactivate(c, this)?))
+}
 
 /// `cFEStateCharEquip_OnChildEvent` (0x199870): event 0x15 clears the "pressed" flag (8) unless
 /// the widget is kind 7; event 0x16 sets it, and a kind-7 widget with an item (`+0x6c`) buys
@@ -906,13 +927,16 @@ pub fn char_equip_on_child_event(c: &mut Cpu, this: u64, widget: u64, event: u64
         _ => Ok(0x16),
     }
 }
-value_adapter!(
-    char_equip_on_child_event_a,
-    char_equip_on_child_event,
-    this = 0,
-    widget = 1,
-    event = 2
-);
+pub fn char_equip_on_child_event_a(c: &mut Cpu) {
+    adapt(c, char_equip_on_child_event_a_entry)
+}
+
+fn char_equip_on_child_event_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let event = a.d(2);
+    Ok(Out::raw(char_equip_on_child_event(c, this, widget, event)?))
+}
 
 /// `cFEStateCharEquip_Update` (0x199938): `cUIState::update`, the bolt-file loaded check
 /// (`+0xa60` once, refreshing the item info), the preview-mode button's enabled state, the
@@ -953,7 +977,14 @@ pub fn char_equip_update(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, CE_UPDATE_PREVIEW, &[this])?;
     call(c, CE_UPDATE_PREVIEW_CAMERA, &[this])
 }
-value_adapter!(char_equip_update_a, char_equip_update, this = 0);
+pub fn char_equip_update_a(c: &mut Cpu) {
+    adapt(c, char_equip_update_a_entry)
+}
+
+fn char_equip_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_update(c, this)?))
+}
 
 /// `cFEStateCharEquip_HandleInput` (0x199a38): in the inventory/preview modes (camera state 1 or
 /// 4) the input object's three axes steer the board: the yaw (`+0xaac`, wrapped into 0..360,
@@ -1024,12 +1055,15 @@ pub fn char_equip_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     c.sw(at(this, ce::CAMERA_PITCH), value.0 as u64);
     Ok(1)
 }
-value_adapter!(
-    char_equip_handle_input_a,
-    char_equip_handle_input,
-    this = 0,
-    input = 1
-);
+pub fn char_equip_handle_input_a(c: &mut Cpu) {
+    adapt(c, char_equip_handle_input_a_entry)
+}
+
+fn char_equip_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    Ok(Out::raw(char_equip_handle_input(c, this, input)?))
+}
 
 // More `cFEStateCharEquip` fields: the item list.
 mod ci {
@@ -1095,13 +1129,16 @@ pub fn char_equip_on_widget_action(
     }
     Ok(Some(call(c, CE_REFRESH_ITEM_INFO, &[this])?))
 }
-option_adapter!(
-    char_equip_on_widget_action_a,
-    char_equip_on_widget_action,
-    this = 0,
-    widget = 1,
-    event = 2
-);
+pub fn char_equip_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, char_equip_on_widget_action_a_entry)
+}
+
+fn char_equip_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let widget = a.d(1);
+    let event = a.d(2);
+    Ok(char_equip_on_widget_action(c, this, widget, event)?.map_or(Out::VOID, Out::raw))
+}
 
 /// Event 5 of `OnWidgetAction`.
 fn char_equip_row_chosen(c: &mut Cpu, this: u64, widget: u64) -> R<u64> {
@@ -1288,13 +1325,16 @@ pub fn char_equip_on_widget_notify(c: &mut Cpu, this: u64, kind: u64, index: u64
         _ => Ok(0x100),
     }
 }
-value_adapter!(
-    char_equip_on_widget_notify_a,
-    char_equip_on_widget_notify,
-    this = 0,
-    kind = 2,
-    index = 3
-);
+pub fn char_equip_on_widget_notify_a(c: &mut Cpu) {
+    adapt(c, char_equip_on_widget_notify_a_entry)
+}
+
+fn char_equip_on_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let kind = a.d(2);
+    let index = a.d(3);
+    Ok(Out::raw(char_equip_on_widget_notify(c, this, kind, index)?))
+}
 
 /// `cUIText::setStringById(text, hash)`: the state's text widget `field` set to the string named
 /// by the constant at `string` (the widget word is read again after the hash).
@@ -1344,11 +1384,14 @@ pub fn char_equip_poll_preview_loaded(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, ce::BOLT_FILE_LOADED, 1);
     call(c, CE_REFRESH_ITEM_INFO, &[this])
 }
-value_adapter!(
-    char_equip_poll_preview_loaded_a,
-    char_equip_poll_preview_loaded,
-    this = 0
-);
+pub fn char_equip_poll_preview_loaded_a(c: &mut Cpu) {
+    adapt(c, char_equip_poll_preview_loaded_a_entry)
+}
+
+fn char_equip_poll_preview_loaded_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_poll_preview_loaded(c, this)?))
+}
 
 /// `cFEStateCharEquip_ShowEquipMode` (0x19a238): the title text, the buy-only widgets hidden
 /// (`+0x60`, `+0x88`), the equip widget (`+0x80`) shown, the rider preview shown and the camera
@@ -1363,11 +1406,14 @@ pub fn char_equip_show_equip_mode(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, ce::CAMERA_STATE, 1);
     Ok(1)
 }
-value_adapter!(
-    char_equip_show_equip_mode_a,
-    char_equip_show_equip_mode,
-    this = 0
-);
+pub fn char_equip_show_equip_mode_a(c: &mut Cpu) {
+    adapt(c, char_equip_show_equip_mode_a_entry)
+}
+
+fn char_equip_show_equip_mode_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_show_equip_mode(c, this)?))
+}
 
 /// `cFEStateCharEquip_ShowBuyMode` (0x19a308): the buy title text, the equip widgets hidden
 /// (`+0x80`, `+0x6c`), the rider preview hidden and the buy widget (`+0x60`) shown. Returns
@@ -1383,11 +1429,14 @@ pub fn char_equip_show_buy_mode(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(result)
 }
-value_adapter!(
-    char_equip_show_buy_mode_a,
-    char_equip_show_buy_mode,
-    this = 0
-);
+pub fn char_equip_show_buy_mode_a(c: &mut Cpu) {
+    adapt(c, char_equip_show_buy_mode_a_entry)
+}
+
+fn char_equip_show_buy_mode_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_show_buy_mode(c, this)?))
+}
 
 /// `cFEStateCharEquip_ToggleBuyEquip` (0x19a3d0): flips between the equip (0) and buy (1) screens
 /// (mode word, screen, the category text at `+0x50`), clears the category depth and the
@@ -1415,11 +1464,14 @@ pub fn char_equip_toggle_buy_equip(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, CE_BUILD_ITEM_LIST, &[this, none])?;
     call(c, CE_REFRESH_ITEM_LIST, &[this, 1, 1])
 }
-value_adapter!(
-    char_equip_toggle_buy_equip_a,
-    char_equip_toggle_buy_equip,
-    this = 0
-);
+pub fn char_equip_toggle_buy_equip_a(c: &mut Cpu) {
+    adapt(c, char_equip_toggle_buy_equip_a_entry)
+}
+
+fn char_equip_toggle_buy_equip_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_toggle_buy_equip(c, this)?))
+}
 
 const STRCHR: u32 = 0x0041_acc0;
 const STRNCPY: u32 = 0x0041_6ce0;
@@ -1456,11 +1508,14 @@ pub fn char_equip_release_preview(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, ce::PREVIEW_TEXTURE_FILE, u64::MAX);
     Ok(u64::MAX)
 }
-value_adapter!(
-    char_equip_release_preview_a,
-    char_equip_release_preview,
-    this = 0
-);
+pub fn char_equip_release_preview_a(c: &mut Cpu) {
+    adapt(c, char_equip_release_preview_a_entry)
+}
+
+fn char_equip_release_preview_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_release_preview(c, this)?))
+}
 
 /// `cFEStateCharEquip_RequestPreview` (0x19a4e8): `(this, flag)`. Releases the old preview, moves
 /// the current preview texture to the old slot, and for the highlighted row with a file name
@@ -1520,12 +1575,15 @@ pub fn char_equip_request_preview(c: &mut Cpu, this: u64, flag: u64) -> R<u64> {
         &[buffer, STR_PREVIEW_NAME_FORMAT as u64, buffer, digits, dot],
     )
 }
-value_adapter!(
-    char_equip_request_preview_a,
-    char_equip_request_preview,
-    this = 0,
-    flag = 1
-);
+pub fn char_equip_request_preview_a(c: &mut Cpu) {
+    adapt(c, char_equip_request_preview_a_entry)
+}
+
+fn char_equip_request_preview_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(1);
+    Ok(Out::raw(char_equip_request_preview(c, this, flag)?))
+}
 
 /// `cFEStateCharEquip_UpdatePreview` (0x19a638): in the buy screen counts the preview delay down
 /// (`+0x95c`) and, at zero, requests the preview bolt file; once the file is loaded creates the
@@ -1597,11 +1655,14 @@ pub fn char_equip_update_preview(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, ce::PREVIEW_TEXTURE_FILE, u64::MAX);
     call(c, CE_REFRESH_ITEM_INFO, &[this])
 }
-value_adapter!(
-    char_equip_update_preview_a,
-    char_equip_update_preview,
-    this = 0
-);
+pub fn char_equip_update_preview_a(c: &mut Cpu) {
+    adapt(c, char_equip_update_preview_a_entry)
+}
+
+fn char_equip_update_preview_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_update_preview(c, this)?))
+}
 
 /// `cFEStateCharEquip_ReleasePreviewBoltTextures` (0x19a758): tells the user's rider preview to
 /// release its bolt textures when the real front end exists. Returns the callee's `v0`, or the
@@ -1620,11 +1681,14 @@ pub fn char_equip_release_preview_bolt_textures(c: &mut Cpu, this: u64) -> R<u64
     )?;
     call(c, RIDER_PREVIEW_RELEASE_BOLT_TEXTURES, &[preview, 0])
 }
-value_adapter!(
-    char_equip_release_preview_bolt_textures_a,
-    char_equip_release_preview_bolt_textures,
-    this = 0
-);
+pub fn char_equip_release_preview_bolt_textures_a(c: &mut Cpu) {
+    adapt(c, char_equip_release_preview_bolt_textures_a_entry)
+}
+
+fn char_equip_release_preview_bolt_textures_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_release_preview_bolt_textures(c, this)?))
+}
 
 /// `cFEStateCharEquip_RefreshItemInfo` (0x19a9b8): the buy or equip info (equip mode 1 is buy), then
 /// the help text. Returns the help text's `v0`.
@@ -1636,11 +1700,14 @@ pub fn char_equip_refresh_item_info(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, CE_UPDATE_HELP_TEXT, &[this])
 }
-value_adapter!(
-    char_equip_refresh_item_info_a,
-    char_equip_refresh_item_info,
-    this = 0
-);
+pub fn char_equip_refresh_item_info_a(c: &mut Cpu) {
+    adapt(c, char_equip_refresh_item_info_a_entry)
+}
+
+fn char_equip_refresh_item_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_refresh_item_info(c, this)?))
+}
 
 /// `cFEStateCharEquip_RefreshRiderBolts` (0x19aca0): asks the rider preview to load the bolt
 /// textures of the shop's equipped bolts for the user and character. Returns the callee's `v0`.
@@ -1658,11 +1725,14 @@ pub fn char_equip_refresh_rider_bolts(c: &mut Cpu, this: u64) -> R<u64> {
         &[preview, bolts, 0, 1],
     )
 }
-value_adapter!(
-    char_equip_refresh_rider_bolts_a,
-    char_equip_refresh_rider_bolts,
-    this = 0
-);
+pub fn char_equip_refresh_rider_bolts_a(c: &mut Cpu) {
+    adapt(c, char_equip_refresh_rider_bolts_a_entry)
+}
+
+fn char_equip_refresh_rider_bolts_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_refresh_rider_bolts(c, this)?))
+}
 
 const FORMAT_MONEY: u32 = 0x0019_8af0;
 const SET_ASCII_STRING: u32 = 0x003a_0c50;
@@ -1690,11 +1760,14 @@ pub fn char_equip_update_money_text(c: &mut Cpu, this: u64) -> R<u64> {
     let widget = rd(c, this, 0x64);
     call(c, SET_ASCII_STRING, &[widget, text])
 }
-value_adapter!(
-    char_equip_update_money_text_a,
-    char_equip_update_money_text,
-    this = 0
-);
+pub fn char_equip_update_money_text_a(c: &mut Cpu) {
+    adapt(c, char_equip_update_money_text_a_entry)
+}
+
+fn char_equip_update_money_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_update_money_text(c, this)?))
+}
 
 /// `cFEStateCharEquip_SetCategoryTitle` (0x19bbe0): `(this, category)`. The title text (`+0x58`) is
 /// the fixed "all" string for the none category, else the name of the category's table entry
@@ -1723,12 +1796,15 @@ pub fn char_equip_set_category_title(c: &mut Cpu, this: u64, category: u64) -> R
     let widget = rd(c, this, 0x58);
     call(c, SET_STRING_ID, &[widget, name])
 }
-value_adapter!(
-    char_equip_set_category_title_a,
-    char_equip_set_category_title,
-    this = 0,
-    category = 1
-);
+pub fn char_equip_set_category_title_a(c: &mut Cpu) {
+    adapt(c, char_equip_set_category_title_a_entry)
+}
+
+fn char_equip_set_category_title_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let category = a.d(1);
+    Ok(Out::raw(char_equip_set_category_title(c, this, category)?))
+}
 
 /// `cFEStateCharEquip_UpdateStatBar` (0x19bc90): the points bar (`+0x70`) shown with its scale
 /// `(points - 1500) / (budget - 1500)` (PS2 FPU division, at least 0) written as the vector
@@ -1753,11 +1829,14 @@ pub fn char_equip_update_stat_bar(c: &mut Cpu, this: u64) -> R<Option<u64>> {
     wr(c, bar, 0x58, 0x3f80_0000);
     Ok(Some(bar))
 }
-option_adapter!(
-    char_equip_update_stat_bar_a,
-    char_equip_update_stat_bar,
-    this = 0
-);
+pub fn char_equip_update_stat_bar_a(c: &mut Cpu) {
+    adapt(c, char_equip_update_stat_bar_a_entry)
+}
+
+fn char_equip_update_stat_bar_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(char_equip_update_stat_bar(c, this)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cFEStateCharEquip_BuySelectedItem` (0x19be80): buys the highlighted row's item (`+0xc0` =
 /// the money left). Returns the callee's `v0`.
@@ -1773,11 +1852,14 @@ pub fn char_equip_buy_selected_item(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, ce::MONEY, money);
     Ok(money)
 }
-value_adapter!(
-    char_equip_buy_selected_item_a,
-    char_equip_buy_selected_item,
-    this = 0
-);
+pub fn char_equip_buy_selected_item_a(c: &mut Cpu) {
+    adapt(c, char_equip_buy_selected_item_a_entry)
+}
+
+fn char_equip_buy_selected_item_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_buy_selected_item(c, this)?))
+}
 
 /// `cFEStateCharEquip_OpenBuyPopup` (0x19c7e8): `(this, item)`. Allocates and builds the buy
 /// popup, initialises its buy record with the item's id, its price (tenfold when positive) and
@@ -1803,12 +1885,15 @@ pub fn char_equip_open_buy_popup(c: &mut Cpu, this: u64, item: u64) -> R<u64> {
     let engine = rd(c, this, ENGINE);
     call(c, PUSH_POPUP, &[addi(engine, 0x18), popup])
 }
-value_adapter!(
-    char_equip_open_buy_popup_a,
-    char_equip_open_buy_popup,
-    this = 0,
-    item = 1
-);
+pub fn char_equip_open_buy_popup_a(c: &mut Cpu) {
+    adapt(c, char_equip_open_buy_popup_a_entry)
+}
+
+fn char_equip_open_buy_popup_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let item = a.d(1);
+    Ok(Out::raw(char_equip_open_buy_popup(c, this, item)?))
+}
 
 /// The six visible rows of the item list, from the scroll top: `row(this, i)` for each row
 /// that has an item. Returns the number of rows filled.
@@ -1839,21 +1924,27 @@ fn fill_rows(c: &mut Cpu, this: u64, row_method: u32) -> R<u64> {
 pub fn char_equip_fill_equip_rows(c: &mut Cpu, this: u64) -> R<u64> {
     fill_rows(c, this, CE_SET_EQUIP_ROW)
 }
-value_adapter!(
-    char_equip_fill_equip_rows_a,
-    char_equip_fill_equip_rows,
-    this = 0
-);
+pub fn char_equip_fill_equip_rows_a(c: &mut Cpu) {
+    adapt(c, char_equip_fill_equip_rows_a_entry)
+}
+
+fn char_equip_fill_equip_rows_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_fill_equip_rows(c, this)?))
+}
 
 /// `cFEStateCharEquip_FillBuyRows` (0x19b598): fills the visible rows with `SetBuyRow`.
 pub fn char_equip_fill_buy_rows(c: &mut Cpu, this: u64) -> R<u64> {
     fill_rows(c, this, CE_SET_BUY_ROW)
 }
-value_adapter!(
-    char_equip_fill_buy_rows_a,
-    char_equip_fill_buy_rows,
-    this = 0
-);
+pub fn char_equip_fill_buy_rows_a(c: &mut Cpu) {
+    adapt(c, char_equip_fill_buy_rows_a_entry)
+}
+
+fn char_equip_fill_buy_rows_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_fill_buy_rows(c, this)?))
+}
 
 /// `cFEStateCharEquip_RemoveListItem` (0x19b458): `(this, index)`. Removes item `index`
 /// (shifting the later ones down, clearing the last), then clamps the list widget's scroll top
@@ -1909,12 +2000,15 @@ pub fn char_equip_remove_list_item(c: &mut Cpu, this: u64, index: u64) -> u64 {
     c.sb(at(list, ci::SEL_ROW), selected);
     1
 }
-leaf_adapter!(
-    char_equip_remove_list_item_a,
-    char_equip_remove_list_item,
-    this = 0,
-    index = 1
-);
+pub fn char_equip_remove_list_item_a(c: &mut Cpu) {
+    adapt(c, char_equip_remove_list_item_a_entry)
+}
+
+fn char_equip_remove_list_item_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(char_equip_remove_list_item(c, this, index)))
+}
 
 /// The colours the stat preview bar takes: over the budget and within it (`D_004C66E8`,
 /// `D_004C66F8`).
@@ -1958,12 +2052,17 @@ pub fn char_equip_update_stat_preview_bar(c: &mut Cpu, this: u64, delta: u64) ->
     wr(c, bar, 0x58, 0x3f80_0000);
     Ok(bar)
 }
-value_adapter!(
-    char_equip_update_stat_preview_bar_a,
-    char_equip_update_stat_preview_bar,
-    this = 0,
-    delta = 1
-);
+pub fn char_equip_update_stat_preview_bar_a(c: &mut Cpu) {
+    adapt(c, char_equip_update_stat_preview_bar_a_entry)
+}
+
+fn char_equip_update_stat_preview_bar_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let delta = a.d(1);
+    Ok(Out::raw(char_equip_update_stat_preview_bar(
+        c, this, delta,
+    )?))
+}
 
 /// `cFEStateCharEquip_SetBuyRow` (0x19ba60): `(this, row)`. Fills visible row `row` of the buy
 /// list: the item is `items[top + row]`; the icon texture is the category icon (`+0xaa0`) for a
@@ -2024,12 +2123,15 @@ pub fn char_equip_set_buy_row(c: &mut Cpu, this: u64, row: u64) -> R<u64> {
     }
     Ok(last)
 }
-value_adapter!(
-    char_equip_set_buy_row_a,
-    char_equip_set_buy_row,
-    this = 0,
-    row = 1
-);
+pub fn char_equip_set_buy_row_a(c: &mut Cpu) {
+    adapt(c, char_equip_set_buy_row_a_entry)
+}
+
+fn char_equip_set_buy_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let row = a.d(1);
+    Ok(Out::raw(char_equip_set_buy_row(c, this, row)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // The bolt database walks of `cFEStateCharEquip` (n47): the item pointers `Bolts_CollectByGroup`
@@ -2153,14 +2255,19 @@ pub fn char_equip_category_has_flagged_item(
     }
     0
 }
-leaf_adapter!(
-    char_equip_category_has_flagged_item_a,
-    char_equip_category_has_flagged_item,
-    this = 0,
-    library = 1,
-    profile = 2,
-    key = 3
-);
+pub fn char_equip_category_has_flagged_item_a(c: &mut Cpu) {
+    adapt(c, char_equip_category_has_flagged_item_a_entry)
+}
+
+fn char_equip_category_has_flagged_item_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let library = a.d(1);
+    let profile = a.d(2);
+    let key = a.d(3);
+    Ok(Out::raw(char_equip_category_has_flagged_item(
+        c, this, library, profile, key,
+    )))
+}
 
 /// `cFEStateCharEquip_CategoryAllFlagged(this, library, profile, key)` (0x19b098): 0 when the
 /// category holds an equippable, not yet owned item of the current store category
@@ -2195,14 +2302,19 @@ pub fn char_equip_category_all_flagged(
     }
     1
 }
-leaf_adapter!(
-    char_equip_category_all_flagged_a,
-    char_equip_category_all_flagged,
-    this = 0,
-    library = 1,
-    profile = 2,
-    key = 3
-);
+pub fn char_equip_category_all_flagged_a(c: &mut Cpu) {
+    adapt(c, char_equip_category_all_flagged_a_entry)
+}
+
+fn char_equip_category_all_flagged_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let library = a.d(1);
+    let profile = a.d(2);
+    let key = a.d(3);
+    Ok(Out::raw(char_equip_category_all_flagged(
+        c, this, library, profile, key,
+    )))
+}
 
 /// Whether the four name bytes `word` (read as a C string with a terminator after byte 4) equal
 /// the C string at `name`.
@@ -2272,12 +2384,15 @@ pub fn char_equip_get_preview_texture(c: &mut Cpu, this: u64, name: u64) -> R<u6
     }
     Ok(u64::MAX)
 }
-value_adapter!(
-    char_equip_get_preview_texture_a,
-    char_equip_get_preview_texture,
-    this = 0,
-    name = 1
-);
+pub fn char_equip_get_preview_texture_a(c: &mut Cpu) {
+    adapt(c, char_equip_get_preview_texture_a_entry)
+}
+
+fn char_equip_get_preview_texture_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let name = a.d(1);
+    Ok(Out::raw(char_equip_get_preview_texture(c, this, name)?))
+}
 
 /// `cFEStateCharEquip_BuildItemList(this, category)` (0x19b180): collects the items of the
 /// category for the character (depth unlimited, categories not descended into), keeps the ones
@@ -2338,12 +2453,15 @@ pub fn char_equip_build_item_list(c: &mut Cpu, this: u64, category: u64) -> R<u6
     call(c, QSORT, &[list, count, 4, CE_COMPARE_ITEMS as u64])?;
     Ok(rd(c, this, ci::COUNT))
 }
-value_adapter!(
-    char_equip_build_item_list_a,
-    char_equip_build_item_list,
-    this = 0,
-    category = 1
-);
+pub fn char_equip_build_item_list_a(c: &mut Cpu) {
+    adapt(c, char_equip_build_item_list_a_entry)
+}
+
+fn char_equip_build_item_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let category = a.d(1);
+    Ok(Out::raw(char_equip_build_item_list(c, this, category)?))
+}
 
 /// `cFEStateCharEquip_SetEquipRow(this, row)` (0x19b7e0): fills visible row `row` of the equip
 /// list: the item is `items[top + row]`, the row's value cell (`+0xa78`) is first marked unknown
@@ -2433,13 +2551,14 @@ pub fn char_equip_set_equip_row(c: &mut Cpu, this: u64, row: u64) -> R<()> {
     Ok(())
 }
 pub fn char_equip_set_equip_row_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let row = abi::arg64(c, 1);
-    if char_equip_set_equip_row(c, this, row).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, char_equip_set_equip_row_a_entry)
+}
+
+fn char_equip_set_equip_row_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let row = a.d(1);
+    char_equip_set_equip_row(c, this, row)?;
+    Ok(Out::VOID)
 }
 
 const CE_GET_PREVIEW_TEXTURE: u32 = 0x0019_a098;
@@ -2490,11 +2609,14 @@ pub fn char_equip_equip_selected_item(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, STORE_VISIBLE_FLAGS, &[shop, user, char_id])?;
     Ok(1)
 }
-value_adapter!(
-    char_equip_equip_selected_item_a,
-    char_equip_equip_selected_item,
-    this = 0
-);
+pub fn char_equip_equip_selected_item_a(c: &mut Cpu) {
+    adapt(c, char_equip_equip_selected_item_a_entry)
+}
+
+fn char_equip_equip_selected_item_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_equip_selected_item(c, this)?))
+}
 
 /// `cFEStateCharEquip_RefreshItemList` (0x19b618): `(this, reset, select)`. Hides the six rows'
 /// widgets, optionally resets the list menu's count (`0x39b760`), refills the rows for the
@@ -2564,13 +2686,18 @@ pub fn char_equip_refresh_item_list(c: &mut Cpu, this: u64, reset: u64, select: 
     let row = add32(top, visible as u32) & 0xff;
     call(c, SET_SELECTION, &[menu, row])
 }
-value_adapter!(
-    char_equip_refresh_item_list_a,
-    char_equip_refresh_item_list,
-    this = 0,
-    reset = 1,
-    select = 2
-);
+pub fn char_equip_refresh_item_list_a(c: &mut Cpu) {
+    adapt(c, char_equip_refresh_item_list_a_entry)
+}
+
+fn char_equip_refresh_item_list_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let reset = a.d(1);
+    let select = a.d(2);
+    Ok(Out::raw(char_equip_refresh_item_list(
+        c, this, reset, select,
+    )?))
+}
 
 /// `cFEStateCharEquip_RefreshEquipInfo` (0x19aa08): the equip screen's info: three widgets hidden
 /// (`+0x6c`, `+0x84`, `+0x7c`); an equippable, non-category highlighted row shows the info
@@ -2616,11 +2743,14 @@ pub fn char_equip_refresh_equip_info(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, CE_UPDATE_STAT_PREVIEW_BAR, &[this, cost])
 }
-value_adapter!(
-    char_equip_refresh_equip_info_a,
-    char_equip_refresh_equip_info,
-    this = 0
-);
+pub fn char_equip_refresh_equip_info_a(c: &mut Cpu) {
+    adapt(c, char_equip_refresh_equip_info_a_entry)
+}
+
+fn char_equip_refresh_equip_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_refresh_equip_info(c, this)?))
+}
 
 /// `cFEStateCharEquip_RefreshBuyInfo` (0x19ab78): the buy screen's info: the preview picture
 /// widget (`+0x88`) hidden, then shown with the preview texture (`+0xa70`) when the row has an
@@ -2674,11 +2804,14 @@ pub fn char_equip_refresh_buy_info(c: &mut Cpu, this: u64) -> R<u64> {
     let price = rd(c, this, 0x68);
     wcall(c, price, 0x48, &[1])
 }
-value_adapter!(
-    char_equip_refresh_buy_info_a,
-    char_equip_refresh_buy_info,
-    this = 0
-);
+pub fn char_equip_refresh_buy_info_a(c: &mut Cpu) {
+    adapt(c, char_equip_refresh_buy_info_a_entry)
+}
+
+fn char_equip_refresh_buy_info_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(char_equip_refresh_buy_info(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateRewardGalleryTradingCards (festaterewards.cpp).
@@ -2709,20 +2842,29 @@ pub fn trading_cards_ctor(c: &mut Cpu, this: u64, engine: u64, user: u64, a3: u6
     }
     Ok(this)
 }
-value_adapter!(
-    trading_cards_ctor_a,
-    trading_cards_ctor,
-    this = 0,
-    engine = 1,
-    user = 2,
-    a3 = 3
-);
+pub fn trading_cards_ctor_a(c: &mut Cpu) {
+    adapt(c, trading_cards_ctor_a_entry)
+}
+
+fn trading_cards_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let user = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(trading_cards_ctor(c, this, engine, user, a3)?))
+}
 
 /// `cFEStateRewardGalleryTradingCards_GetIconPath` (0x1d1330): the constant icon path string.
 pub fn trading_cards_get_icon_path(_c: &mut Cpu) -> u64 {
     la(0x0046_0000, 0x7098) as u64
 }
-leaf_adapter!(trading_cards_get_icon_path_a, trading_cards_get_icon_path);
+pub fn trading_cards_get_icon_path_a(c: &mut Cpu) {
+    adapt(c, trading_cards_get_icon_path_a_entry)
+}
+
+fn trading_cards_get_icon_path_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(trading_cards_get_icon_path(c)))
+}
 
 /// `cFEStateRewardGalleryTradingCards_InitButtons` (0x1d1390): the card list from the `BELibrary`
 /// interface 13: the count, the first record, and a slot per card (`first + 16 * i`). Returns
@@ -2754,11 +2896,14 @@ pub fn trading_cards_init_buttons(c: &mut Cpu, this: u64) -> R<u64> {
     }
     Ok(result)
 }
-value_adapter!(
-    trading_cards_init_buttons_a,
-    trading_cards_init_buttons,
-    this = 0
-);
+pub fn trading_cards_init_buttons_a(c: &mut Cpu) {
+    adapt(c, trading_cards_init_buttons_a_entry)
+}
+
+fn trading_cards_init_buttons_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(trading_cards_init_buttons(c, this)?))
+}
 
 /// `cFEStateRewardGalleryTradingCards_ClearItemFlags` (0x1d1428): clears the count, the first
 /// record and the 116 card slots. Returns `this + 0xa24` (the old body's last pointer).
@@ -2770,11 +2915,14 @@ pub fn trading_cards_clear_item_flags(c: &mut Cpu, this: u64) -> u64 {
     }
     addi(this, tc::FIRST as i32)
 }
-leaf_adapter!(
-    trading_cards_clear_item_flags_a,
-    trading_cards_clear_item_flags,
-    this = 0
-);
+pub fn trading_cards_clear_item_flags_a(c: &mut Cpu) {
+    adapt(c, trading_cards_clear_item_flags_a_entry)
+}
+
+fn trading_cards_clear_item_flags_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(trading_cards_clear_item_flags(c, this)))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateVideoPlayer.
@@ -2815,7 +2963,15 @@ pub fn video_player_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
     wr(c, this, VTABLE, UISTATE_VTABLE as u64);
     call(c, UISTATE_DTOR, &[this, flags])
 }
-value_adapter!(video_player_dtor_a, video_player_dtor, this = 0, flags = 1);
+pub fn video_player_dtor_a(c: &mut Cpu) {
+    adapt(c, video_player_dtor_a_entry)
+}
+
+fn video_player_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    Ok(Out::raw(video_player_dtor(c, this, flags)?))
+}
 
 /// `cFEStateVideoPlayer_Init` (0x1d23e0): allocates and builds the 0x44-byte video stream into
 /// `+0x248` and starts playback. Returns the start's `v0`.
@@ -2825,7 +2981,14 @@ pub fn video_player_init(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, vp::STREAM, stream);
     call(c, VP_START_PLAYBACK, &[this])
 }
-value_adapter!(video_player_init_a, video_player_init, this = 0);
+pub fn video_player_init_a(c: &mut Cpu) {
+    adapt(c, video_player_init_a_entry)
+}
+
+fn video_player_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(video_player_init(c, this)?))
+}
 
 /// `cFEStateVideoPlayer_Shutdown` (0x1d2430): releases the stream (mode 3) when present and
 /// clears the word. `None` without a stream (`v0` untouched), else the release's `v0`.
@@ -2838,7 +3001,14 @@ pub fn video_player_shutdown(c: &mut Cpu, this: u64) -> R<Option<u64>> {
     wr(c, this, vp::STREAM, 0);
     Ok(result)
 }
-option_adapter!(video_player_shutdown_a, video_player_shutdown, this = 0);
+pub fn video_player_shutdown_a(c: &mut Cpu) {
+    adapt(c, video_player_shutdown_a_entry)
+}
+
+fn video_player_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(video_player_shutdown(c, this)?.map_or(Out::VOID, Out::raw))
+}
 
 /// `cFEStateVideoPlayer_Render` (0x1d2468): draws the stream (marking it drawn) when present,
 /// then `cUIState::render`. Returns that call's `v0`.
@@ -2850,7 +3020,14 @@ pub fn video_player_render(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, UISTATE_RENDER, &[this])
 }
-value_adapter!(video_player_render_a, video_player_render, this = 0);
+pub fn video_player_render_a(c: &mut Cpu) {
+    adapt(c, video_player_render_a_entry)
+}
+
+fn video_player_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(video_player_render(c, this)?))
+}
 
 /// `cFEStateVideoPlayer_Update` (0x1d24a8): updates the stream; once it has been drawn and the
 /// skip flag is set, or the stream reports it is done (its first word), finishes playback;
@@ -2872,7 +3049,14 @@ pub fn video_player_update(c: &mut Cpu, this: u64) -> R<u64> {
     }
     call(c, UISTATE_UPDATE, &[this])
 }
-value_adapter!(video_player_update_a, video_player_update, this = 0);
+pub fn video_player_update_a(c: &mut Cpu) {
+    adapt(c, video_player_update_a_entry)
+}
+
+fn video_player_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(video_player_update(c, this)?))
+}
 
 /// `cFEStateVideoPlayer_HandleInput` (0x1d2518): `(this, input)`. With input enabled, either of the
 /// input object's two slots (`+0x28`, `+0x30`) answering true sets the skip flag. Returns 1/0.
@@ -2886,12 +3070,15 @@ pub fn video_player_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     wr(c, this, vp::SKIP, 1);
     Ok(1)
 }
-value_adapter!(
-    video_player_handle_input_a,
-    video_player_handle_input,
-    this = 0,
-    input = 1
-);
+pub fn video_player_handle_input_a(c: &mut Cpu) {
+    adapt(c, video_player_handle_input_a_entry)
+}
+
+fn video_player_handle_input_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let input = a.d(1);
+    Ok(Out::raw(video_player_handle_input(c, this, input)?))
+}
 
 /// `cFEStateVideoPlayer_StartPlayback` (0x1d25e8): mutes the sound effects, marks the player
 /// active, hands the stream its surface and starts it; clears the update and drawn flags.
@@ -2912,11 +3099,14 @@ pub fn video_player_start_playback(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, vp::DRAWN, 0);
     Ok(result)
 }
-value_adapter!(
-    video_player_start_playback_a,
-    video_player_start_playback,
-    this = 0
-);
+pub fn video_player_start_playback_a(c: &mut Cpu) {
+    adapt(c, video_player_start_playback_a_entry)
+}
+
+fn video_player_start_playback_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(video_player_start_playback(c, this)?))
+}
 
 /// `cFEStateVideoPlayer_Finish` (0x1d2638): unmutes, clears the skip flag and pops the state
 /// (`0x39f190(engine + 0x18, 1)`). Returns the pop's `v0`.
@@ -2927,7 +3117,14 @@ pub fn video_player_finish(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, vp::SKIP, 0);
     call(c, POP_STATE, &[addi(engine, 0x18), 1])
 }
-value_adapter!(video_player_finish_a, video_player_finish, this = 0);
+pub fn video_player_finish_a(c: &mut Cpu) {
+    adapt(c, video_player_finish_a_entry)
+}
+
+fn video_player_finish_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(video_player_finish(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // cFEStateNetHelpPopup.
@@ -2947,14 +3144,17 @@ pub fn net_help_popup_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) ->
     call(c, NET_HELP_POPUP_CLEAR_FIELDS, &[this])?;
     Ok(this)
 }
-value_adapter!(
-    net_help_popup_ctor_a,
-    net_help_popup_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn net_help_popup_ctor_a(c: &mut Cpu) {
+    adapt(c, net_help_popup_ctor_a_entry)
+}
+
+fn net_help_popup_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(net_help_popup_ctor(c, this, a1, a2, a3)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenMultiFreestylePre, OVScreenSaveRecords and OVScreenRewardList (ovstatepause.cpp): the
@@ -3006,14 +3206,17 @@ pub fn mf_pre_on_activate(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<
     let manager = call(c, CAMERA_MANAGER, &[])?;
     call(c, SOUND_PLAY_SET, &[manager, 0x0e])
 }
-value_adapter!(
-    mf_pre_on_activate_a,
-    mf_pre_on_activate,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn mf_pre_on_activate_a(c: &mut Cpu) {
+    adapt(c, mf_pre_on_activate_a_entry)
+}
+
+fn mf_pre_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(mf_pre_on_activate(c, a0, a1, a2, a3)?))
+}
 
 /// `OVScreenMultiFreestylePre_OnDeactivate` (0x1fd118): clears the pending pause screen's timer
 /// (`-1`) and stops the sound with the caller's `a1`..`a3` (the getter 0x28b180 is a leaf that
@@ -3027,13 +3230,16 @@ pub fn mf_pre_on_deactivate(c: &mut Cpu, a1: u64, a2: u64, a3: u64) -> R<u64> {
     let manager = call(c, CAMERA_MANAGER, &[])?;
     call(c, SOUND_STOP, &[manager, a1, a2, a3])
 }
-value_adapter!(
-    mf_pre_on_deactivate_a,
-    mf_pre_on_deactivate,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn mf_pre_on_deactivate_a(c: &mut Cpu) {
+    adapt(c, mf_pre_on_deactivate_a_entry)
+}
+
+fn mf_pre_on_deactivate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(mf_pre_on_deactivate(c, a1, a2, a3)?))
+}
 
 /// `OVScreenMultiFreestylePre_Update` (0x1fd150): the overlay update with the caller's lanes, then
 /// with a pending pause screen whose timer is clear: timer `-1` and the rewards-seen word set.
@@ -3051,14 +3257,17 @@ pub fn mf_pre_update(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> 
     }
     Ok(u64::MAX)
 }
-value_adapter!(
-    mf_pre_update_a,
-    mf_pre_update,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn mf_pre_update_a(c: &mut Cpu) {
+    adapt(c, mf_pre_update_a_entry)
+}
+
+fn mf_pre_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(mf_pre_update(c, a0, a1, a2, a3)?))
+}
 
 /// `OVScreenSaveRecords_ctor` (0x1fe968): the screen base constructor with `a2 = 2` and the
 /// caller's `a2` moved to `a3`, the page word cleared, the vtable. Returns `this`.
@@ -3068,27 +3277,33 @@ pub fn save_records_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64) -> R<u64> {
     wr(c, this, VTABLE, SAVE_RECORDS_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(
-    save_records_ctor_a,
-    save_records_ctor,
-    this = 0,
-    a1 = 1,
-    a2 = 2
-);
+pub fn save_records_ctor_a(c: &mut Cpu) {
+    adapt(c, save_records_ctor_a_entry)
+}
+
+fn save_records_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    Ok(Out::raw(save_records_ctor(c, this, a1, a2)?))
+}
 
 /// `OVScreenSaveRecords_Shutdown` (0x1fec40): the screen base shutdown with every lane as it came
 /// in. Returns its `v0`.
 pub fn save_records_shutdown(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     call(c, OVS_BASE_SHUTDOWN, &[a0, a1, a2, a3])
 }
-value_adapter!(
-    save_records_shutdown_a,
-    save_records_shutdown,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn save_records_shutdown_a(c: &mut Cpu) {
+    adapt(c, save_records_shutdown_a_entry)
+}
+
+fn save_records_shutdown_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(save_records_shutdown(c, a0, a1, a2, a3)?))
+}
 
 /// `OVScreenSaveRecords_v33` (0x1fec60): the first call pops the engine's screen stack
 /// (`0x39f718(engine + 0x18)`), once; the opened word is set. Returns 1.
@@ -3100,7 +3315,14 @@ pub fn save_records_v33(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, ovs::RECORDS_OPENED, 1);
     Ok(1)
 }
-value_adapter!(save_records_v33_a, save_records_v33, this = 0);
+pub fn save_records_v33_a(c: &mut Cpu) {
+    adapt(c, save_records_v33_a_entry)
+}
+
+fn save_records_v33_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(save_records_v33(c, this)?))
+}
 
 /// Sets the visibility of the screen's widget named by the constant at `string`:
 /// `FindObject(screen, StrHash(string))->vtable[0x48](flag)`. Returns the call's `v0`.
@@ -3121,7 +3343,15 @@ pub fn save_records_v38(c: &mut Cpu, this: u64, flag: u64) -> R<u64> {
     wr(c, this, ovs::RECORDS_FLAG_220, visible);
     Ok(result)
 }
-value_adapter!(save_records_v38_a, save_records_v38, this = 0, flag = 1);
+pub fn save_records_v38_a(c: &mut Cpu) {
+    adapt(c, save_records_v38_a_entry)
+}
+
+fn save_records_v38_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(1);
+    Ok(Out::raw(save_records_v38(c, this, flag)?))
+}
 
 /// `OVScreenSaveRecords_v39` (0x1ff310): `(this, a1, flag)` with the flag in `a2`: the widgets
 /// `0x4a2090` and `0x4a2568` get visibility `flag ^ 1` (the first found widget is set after the
@@ -3135,7 +3365,15 @@ pub fn save_records_v39(c: &mut Cpu, this: u64, flag: u64) -> R<u64> {
     wr(c, this, ovs::RECORDS_FLAG_224, visible);
     wcall(c, first, 0x48, &[visible])
 }
-value_adapter!(save_records_v39_a, save_records_v39, this = 0, flag = 2);
+pub fn save_records_v39_a(c: &mut Cpu) {
+    adapt(c, save_records_v39_a_entry)
+}
+
+fn save_records_v39_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flag = a.d(2);
+    Ok(Out::raw(save_records_v39(c, this, flag)?))
+}
 
 /// `OVScreenSaveRecords_v37` (0x1ff170): `(this, page)`: when the page changed, the four page
 /// widgets (`0x4a2090`, `0x4a2568`, `0x470188`, `0x4a20a0`) get visibility `page ^ 1` and the page
@@ -3158,7 +3396,15 @@ pub fn save_records_v37(c: &mut Cpu, this: u64, page: u64) -> R<u64> {
     wr(c, this, ovs::RECORDS_PAGE, page);
     Ok(result)
 }
-value_adapter!(save_records_v37_a, save_records_v37, this = 0, page = 1);
+pub fn save_records_v37_a(c: &mut Cpu) {
+    adapt(c, save_records_v37_a_entry)
+}
+
+fn save_records_v37_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let page = a.d(1);
+    Ok(Out::raw(save_records_v37(c, this, page)?))
+}
 
 /// `OVScreenRewardList_OnActivate` (0x1ff6d0): `cUIState::onActivate` with the caller's lanes, then
 /// `ShowPage(this, 0)`. Returns its `v0`.
@@ -3166,14 +3412,17 @@ pub fn reward_list_on_activate(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) 
     call(c, UISTATE_ON_ACTIVATE, &[a0, a1, a2, a3])?;
     call(c, REWARD_LIST_SHOW_PAGE, &[a0, 0])
 }
-value_adapter!(
-    reward_list_on_activate_a,
-    reward_list_on_activate,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn reward_list_on_activate_a(c: &mut Cpu) {
+    adapt(c, reward_list_on_activate_a_entry)
+}
+
+fn reward_list_on_activate_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(reward_list_on_activate(c, a0, a1, a2, a3)?))
+}
 
 /// `OVScreenRewardList_OnWidgetAction` (0x1ff700): `(this, widget, action)`. `None` leaves `v0`
 /// without a widget; any action but 5 leaves 5; action 5 marks the rewards seen and notifies
@@ -3190,12 +3439,15 @@ pub fn reward_list_on_widget_action(c: &mut Cpu, widget: u64, action: u64) -> R<
     let interface = be_interface(c, 0x0d)?;
     Ok(Some(call(c, BE_LIBRARY_NOTIFY, &[interface])?))
 }
-option_adapter!(
-    reward_list_on_widget_action_a,
-    reward_list_on_widget_action,
-    widget = 1,
-    action = 2
-);
+pub fn reward_list_on_widget_action_a(c: &mut Cpu) {
+    adapt(c, reward_list_on_widget_action_a_entry)
+}
+
+fn reward_list_on_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let widget = a.d(1);
+    let action = a.d(2);
+    Ok(reward_list_on_widget_action(c, widget, action)?.map_or(Out::VOID, Out::raw))
+}
 
 /// A `cUIState`-derived destructor: the state's own vtable, then `target` with every lane as it
 /// came in (`a1` carries the delete flags).
@@ -3210,31 +3462,47 @@ fn overlay_dtor(c: &mut Cpu, vtable: u32, target: u32, args: [u64; 4]) -> R<u64>
 pub fn mf_pre_dtor(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     overlay_dtor(c, OV_STATE_VTABLE, UISTATE_DTOR, [a0, a1, a2, a3])
 }
-value_adapter!(mf_pre_dtor_a, mf_pre_dtor, a0 = 0, a1 = 1, a2 = 2, a3 = 3);
+pub fn mf_pre_dtor_a(c: &mut Cpu) {
+    adapt(c, mf_pre_dtor_a_entry)
+}
+
+fn mf_pre_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(mf_pre_dtor(c, a0, a1, a2, a3)?))
+}
 
 pub fn reward_list_dtor(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     overlay_dtor(c, OV_STATE_VTABLE, UISTATE_DTOR, [a0, a1, a2, a3])
 }
-value_adapter!(
-    reward_list_dtor_a,
-    reward_list_dtor,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn reward_list_dtor_a(c: &mut Cpu) {
+    adapt(c, reward_list_dtor_a_entry)
+}
+
+fn reward_list_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(reward_list_dtor(c, a0, a1, a2, a3)?))
+}
 
 pub fn save_records_dtor(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     overlay_dtor(c, SAVE_RECORDS_VTABLE, OVS_BASE_DTOR, [a0, a1, a2, a3])
 }
-value_adapter!(
-    save_records_dtor_a,
-    save_records_dtor,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn save_records_dtor_a(c: &mut Cpu) {
+    adapt(c, save_records_dtor_a_entry)
+}
+
+fn save_records_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(save_records_dtor(c, a0, a1, a2, a3)?))
+}
 
 /// `OVScreenSaveRecords_ctor_2` (0x2220c0): the screen base constructor with `a1 = a2 = 0` and the
 /// caller's `a3`, then the vtable. Returns `this`.
@@ -3243,7 +3511,15 @@ pub fn save_records_ctor_2(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
     wr(c, this, VTABLE, SAVE_RECORDS_VTABLE as u64);
     Ok(this)
 }
-value_adapter!(save_records_ctor_2_a, save_records_ctor_2, this = 0, a3 = 3);
+pub fn save_records_ctor_2_a(c: &mut Cpu) {
+    adapt(c, save_records_ctor_2_a_entry)
+}
+
+fn save_records_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let a3 = a.d(3);
+    Ok(Out::raw(save_records_ctor_2(c, this, a3)?))
+}
 
 /// The `cOVState`-derived constructors (`OVScreenMultiFreestylePre_ctor` 0x221f38,
 /// `OVScreenRewardList_ctor` 0x222218): the `cUIState` constructor with the caller's lanes, the
@@ -3266,19 +3542,32 @@ fn overlay_ctor(c: &mut Cpu, vtable: u32, args: [u64; 4]) -> R<u64> {
 pub fn mf_pre_ctor(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     overlay_ctor(c, MULTI_FREESTYLE_PRE_VTABLE, [a0, a1, a2, a3])
 }
-value_adapter!(mf_pre_ctor_a, mf_pre_ctor, a0 = 0, a1 = 1, a2 = 2, a3 = 3);
+pub fn mf_pre_ctor_a(c: &mut Cpu) {
+    adapt(c, mf_pre_ctor_a_entry)
+}
+
+fn mf_pre_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(mf_pre_ctor(c, a0, a1, a2, a3)?))
+}
 
 pub fn reward_list_ctor(c: &mut Cpu, a0: u64, a1: u64, a2: u64, a3: u64) -> R<u64> {
     overlay_ctor(c, REWARD_LIST_VTABLE, [a0, a1, a2, a3])
 }
-value_adapter!(
-    reward_list_ctor_a,
-    reward_list_ctor,
-    a0 = 0,
-    a1 = 1,
-    a2 = 2,
-    a3 = 3
-);
+pub fn reward_list_ctor_a(c: &mut Cpu) {
+    adapt(c, reward_list_ctor_a_entry)
+}
+
+fn reward_list_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let a0 = a.d(0);
+    let a1 = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    Ok(Out::raw(reward_list_ctor(c, a0, a1, a2, a3)?))
+}
 
 const OV_STATE_INIT: u32 = 0x0020_a380;
 const REWARD_LIST_GET_ENTRY_TEXT: u32 = 0x001f_f7b8;
@@ -3335,7 +3624,14 @@ pub fn reward_list_init(c: &mut Cpu, this: u64) -> R<u64> {
         &[this, la(0x004a_0000, 0x2578) as u64],
     )
 }
-value_adapter!(reward_list_init_a, reward_list_init, this = 0);
+pub fn reward_list_init_a(c: &mut Cpu) {
+    adapt(c, reward_list_init_a_entry)
+}
+
+fn reward_list_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(reward_list_init(c, this)?))
+}
 
 // ---------------------------------------------------------------------------------------------
 // n47: the trading cards icon, OVScreenRewardList_GetEntryText / _ShowPage and
@@ -3343,20 +3639,6 @@ value_adapter!(reward_list_init_a, reward_list_init, this = 0);
 // `UStr_Sprintf`, `UStr_Copy`, `MCManager_GetCardErrorText`) are Rust values: the entry text of
 // the reward list is one owned core, the card error text comes from the movie crate's owned core,
 // and a stack buffer is only lent (filled by this code) to the one call that reads it.
-
-/// A guest-written `void`: the adapter leaves `v0` alone and returns.
-macro_rules! void_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
 
 /// The UTF-16 units of the guest string at `at`, up to its NUL (at most 0x400 units).
 fn units_at(c: &mut Cpu, at: u64) -> Vec<u16> {
@@ -3481,12 +3763,15 @@ pub fn trading_cards_get_icon_id(c: &mut Cpu, this: u64, slot: u64) -> R<u64> {
         call(c, GALLERY_FIND_TEXTURE_BY_NAME, &[this, sx(buffer)])
     })
 }
-value_adapter!(
-    trading_cards_get_icon_id_a,
-    trading_cards_get_icon_id,
-    this = 0,
-    slot = 1
-);
+pub fn trading_cards_get_icon_id_a(c: &mut Cpu) {
+    adapt(c, trading_cards_get_icon_id_a_entry)
+}
+
+fn trading_cards_get_icon_id_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let slot = a.d(1);
+    Ok(Out::raw(trading_cards_get_icon_id(c, this, slot)?))
+}
 
 /// What one run of `OVScreenRewardList_GetEntryText` leaves: the line count (asked with index
 /// -1: it goes into the screen's `+0x9c` word) or the text of the entry.
@@ -3775,13 +4060,17 @@ pub fn reward_list_get_entry_text(c: &mut Cpu, this: u64, out: u64, index: u64) 
     }
     Ok(())
 }
-void_adapter!(
-    reward_list_get_entry_text_a,
-    reward_list_get_entry_text,
-    this = 0,
-    out = 1,
-    index = 2
-);
+pub fn reward_list_get_entry_text_a(c: &mut Cpu) {
+    adapt(c, reward_list_get_entry_text_a_entry)
+}
+
+fn reward_list_get_entry_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let out = a.d(1);
+    let index = a.d(2);
+    reward_list_get_entry_text(c, this, out, index)?;
+    Ok(Out::VOID)
+}
 
 /// The text of line `index` for a caller that shows it at once; the line count of index -1 goes
 /// into `this + 0x9c`, and the text stays empty (the old buffer was left unwritten).
@@ -3858,12 +4147,16 @@ pub fn reward_list_show_page(c: &mut Cpu, this: u64, which: u64) -> R<()> {
     wcall_if(c, arrow, WIDGET_SET_VISIBLE, &[u64::from(more)])?;
     Ok(())
 }
-void_adapter!(
-    reward_list_show_page_a,
-    reward_list_show_page,
-    this = 0,
-    which = 1
-);
+pub fn reward_list_show_page_a(c: &mut Cpu) {
+    adapt(c, reward_list_show_page_a_entry)
+}
+
+fn reward_list_show_page_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let which = a.d(1);
+    reward_list_show_page(c, this, which)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // n47 (g2): OVScreenRewardList_TransitionIn and OVScreenMultiFreestylePre_Init. The wide and ASCII
@@ -3988,11 +4281,14 @@ pub fn reward_list_transition_in(c: &mut Cpu, this: u64) -> R<u64> {
     wr(c, this, RL_DONE, 1);
     Ok(0)
 }
-value_adapter!(
-    reward_list_transition_in_a,
-    reward_list_transition_in,
-    this = 0
-);
+pub fn reward_list_transition_in_a(c: &mut Cpu) {
+    adapt(c, reward_list_transition_in_a_entry)
+}
+
+fn reward_list_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(reward_list_transition_in(c, this)?))
+}
 
 /// The pre-event screen's string keys and widget names (`MFI_*`).
 const MFI_SCREEN_NAME: u32 = la(0x0047_0000, -0x1f8);
@@ -4185,7 +4481,14 @@ pub fn mf_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
         })
     }
 }
-value_adapter!(mf_pre_init_a, mf_pre_init, this = 0);
+pub fn mf_pre_init_a(c: &mut Cpu) {
+    adapt(c, mf_pre_init_a_entry)
+}
+
+fn mf_pre_init_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(mf_pre_init(c, this)?))
+}
 
 const MC_MANAGER_GET: u32 = 0x0022_7f80;
 const MC_ON_NO_CARDS: u32 = 0x001d_8240;
@@ -4331,7 +4634,15 @@ pub fn save_records_v26(c: &mut Cpu, this: u64) -> R<()> {
     }
     Ok(())
 }
-void_adapter!(save_records_v26_a, save_records_v26, this = 0);
+pub fn save_records_v26_a(c: &mut Cpu) {
+    adapt(c, save_records_v26_a_entry)
+}
+
+fn save_records_v26_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    save_records_v26(c, this)?;
+    Ok(Out::VOID)
+}
 
 // ---------------------------------------------------------------------------------------------
 // Candidates.

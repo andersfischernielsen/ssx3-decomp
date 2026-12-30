@@ -22,7 +22,6 @@
 //! allocation returns null (the write lands at address 0, as the old body does). Kernel
 //! services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::gamemode::man_word;
@@ -35,7 +34,7 @@ use ssx3_game_base::gamemode::{
     read_point_handler, read_race_handler, with_game_mode_man, with_point_handler,
     with_race_handler,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -679,14 +678,6 @@ pub fn game_mode_man_start_mode(c: &mut Cpu, self_full: u64, type_full: u64) -> 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -695,33 +686,46 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_gm_handler7_v06(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler7_v06(c, arg64(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_gm_handler7_v06)
+}
+
+fn e_gm_handler7_v06(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(gm_handler7_v06(c, a.d(0))?))
 }
 
 fn a_game_rand_shuffle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_rand_shuffle(c, arg64(c, 0) as u32, arg64(c, 1) as u32);
-    done_void(c, ra, r);
+    adapt(c, e_game_rand_shuffle)
+}
+
+fn e_game_rand_shuffle(c: &mut Cpu, a: &Args) -> Done {
+    game_rand_shuffle(c, a.d(0) as u32, a.d(1) as u32)?;
+    Ok(Out::VOID)
 }
 
 fn a_game_mode_man_get_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_mode_man_get_instance(c);
-    done_u32(c, ra, r);
+    adapt(c, e_game_mode_man_get_instance)
+}
+
+fn e_game_mode_man_get_instance(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(game_mode_man_get_instance(c)?))
 }
 
 fn a_gm_handler1_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler1_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler1_reset)
+}
+
+fn e_gm_handler1_reset(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler1_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_mode_man_start_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_mode_man_start_mode(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_mode_man_start_mode)
+}
+
+fn e_game_mode_man_start_mode(c: &mut Cpu, a: &Args) -> Done {
+    game_mode_man_start_mode(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

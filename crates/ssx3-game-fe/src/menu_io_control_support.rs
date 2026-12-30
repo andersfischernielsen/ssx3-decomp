@@ -1,12 +1,15 @@
 //! Menu file loading and the movie player's live runtime bookkeeping.
 
+#[cfg(test)]
 use crate::abi;
 use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::bolt_file::{self, slot_addr, totals_addr, with_bolt_slot, with_bolt_totals};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 /// The cache's words as the fixtures address them (`tBoltFile` and the totals).
 #[cfg(test)]
@@ -105,14 +108,15 @@ pub fn bolt_file_load_slot(c: &mut Cpu, cache: u64, bank: u64, index: u32) -> Fl
 }
 
 fn load_slot_adapter(c: &mut Cpu) {
-    let cache = abi::arg64(c, 0);
-    let bank = abi::arg64(c, 1);
-    let index = abi::arg(c, 2);
-    let ra = c.g[RA][0];
-    if bolt_file_load_slot(c, cache, bank, index).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, load_slot_adapter_entry)
+}
+
+fn load_slot_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let cache = a.d(0);
+    let bank = a.d(1);
+    let index = a.w(2);
+    bolt_file_load_slot(c, cache, bank, index)?;
+    Ok(Out::VOID)
 }
 
 pub fn av_player_set_rate(c: &mut Cpu, player: u64, rate: u64) -> Result<u32, Unwound> {
@@ -144,14 +148,13 @@ pub fn av_player_set_rate(c: &mut Cpu, player: u64, rate: u64) -> Result<u32, Un
 }
 
 fn set_rate_adapter(c: &mut Cpu) {
-    let player = abi::arg64(c, 0);
-    let rate = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if let Ok(result) = av_player_set_rate(c, player, rate) {
-        abi::set_ret(c, result);
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, set_rate_adapter_entry)
+}
+
+fn set_rate_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    let rate = a.d(1);
+    Ok(Out::word(av_player_set_rate(c, player, rate)?))
 }
 
 pub fn av_audio_set_pitch(c: &mut Cpu, audio: u64, pitch: u64) -> Result<u64, Unwound> {
@@ -167,14 +170,13 @@ pub fn av_audio_set_pitch(c: &mut Cpu, audio: u64, pitch: u64) -> Result<u64, Un
 }
 
 fn audio_pitch_adapter(c: &mut Cpu) {
-    let audio = abi::arg64(c, 0);
-    let pitch = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if let Ok(result) = av_audio_set_pitch(c, audio, pitch) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, audio_pitch_adapter_entry)
+}
+
+fn audio_pitch_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let audio = a.d(0);
+    let pitch = a.d(1);
+    Ok(Out::raw(av_audio_set_pitch(c, audio, pitch)?))
 }
 
 pub fn ps2_sony_codec_internal_release_frame(c: &mut Cpu, codec: u32, frame: u64) {
@@ -204,10 +206,14 @@ pub fn ps2_sony_codec_internal_release_frame(c: &mut Cpu, codec: u32, frame: u64
 }
 
 fn release_frame_adapter(c: &mut Cpu) {
-    let codec = abi::arg(c, 0);
-    let frame = abi::arg64(c, 1);
+    adapt(c, release_frame_adapter_entry)
+}
+
+fn release_frame_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let codec = a.w(0);
+    let frame = a.d(1);
     ps2_sony_codec_internal_release_frame(c, codec, frame);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

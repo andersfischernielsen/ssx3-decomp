@@ -57,7 +57,7 @@
 //! exactly when the tile is painted).
 //! Dependency added: `ssx3-game-render` (`irradiance_samples`, `particle_6`).
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
@@ -69,7 +69,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::section_active;
@@ -826,14 +826,6 @@ pub fn world_painter_update_view(c: &mut Cpu, view: u64, x: FpuF32, y: FpuF32, z
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32_result(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        ret(c);
-    }
-}
-
 fn done_u64_result(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -843,82 +835,134 @@ fn done_u64_result(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_be_get_char_profile_data(c: &mut Cpu) {
-    let v = be_get_char_profile_data(arg(c, 1), arg(c, 2));
+    adapt(c, e_be_get_char_profile_data)
+}
+
+fn e_be_get_char_profile_data(c: &mut Cpu, a: &Args) -> Done {
+    let v = be_get_char_profile_data(a.w(1), a.w(2));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_bolts_get_db(c: &mut Cpu) {
+    adapt(c, e_bolts_get_db)
+}
+
+fn e_bolts_get_db(c: &mut Cpu, _: &Args) -> Done {
     set_ret(c, bolts_get_db());
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_bolts_get_char_bolts(c: &mut Cpu) {
-    let v = bolts_get_char_bolts(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_bolts_get_char_bolts)
+}
+
+fn e_bolts_get_char_bolts(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolts_get_char_bolts(c, a.w(0), a.w(1))))
 }
 
 fn a_c_bolt_on_fx_interface_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_bolt_on_fx_interface_ctor(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64_result(c, ra, r);
+    adapt(c, e_c_bolt_on_fx_interface_ctor)
+}
+
+fn e_c_bolt_on_fx_interface_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_bolt_on_fx_interface_ctor(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_c_bolt_on_fx_interface_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_bolt_on_fx_interface_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64_result(c, ra, r);
+    adapt(c, e_c_bolt_on_fx_interface_ctor_2)
+}
+
+fn e_c_bolt_on_fx_interface_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_bolt_on_fx_interface_ctor_2(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_c_bolt_on_fx_interface_clear_emitters(c: &mut Cpu) {
-    let v = c_bolt_on_fx_interface_clear_emitters(c, arg64(c, 0));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_c_bolt_on_fx_interface_clear_emitters)
+}
+
+fn e_c_bolt_on_fx_interface_clear_emitters(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_bolt_on_fx_interface_clear_emitters(c, a.d(0))))
 }
 
 fn a_c_bolt_on_fx_interface_find_or_create_emitter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_bolt_on_fx_interface_find_or_create_emitter(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64_result(c, ra, r);
+    adapt(c, e_c_bolt_on_fx_interface_find_or_create_emitter)
+}
+
+fn e_c_bolt_on_fx_interface_find_or_create_emitter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_bolt_on_fx_interface_find_or_create_emitter(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_c_bolt_on_fx_interface_create_emitter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_bolt_on_fx_interface_create_emitter(c, arg(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u32_result(c, ra, r);
+    adapt(c, e_c_bolt_on_fx_interface_create_emitter)
+}
+
+fn e_c_bolt_on_fx_interface_create_emitter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(c_bolt_on_fx_interface_create_emitter(
+        c,
+        a.w(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_world_painter_free_view_queries(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_free_view_queries(c);
-    done_u64_result(c, ra, r);
+    adapt(c, e_world_painter_free_view_queries)
+}
+
+fn e_world_painter_free_view_queries(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(world_painter_free_view_queries(c)?))
 }
 
 fn a_world_painter_lerp_view_colours(c: &mut Cpu) {
-    world_painter_lerp_view_colours(c, arg(c, 0), arg(c, 1), arg(c, 2), farg(c, 0));
-    ret(c);
+    adapt(c, e_world_painter_lerp_view_colours)
+}
+
+fn e_world_painter_lerp_view_colours(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_lerp_view_colours(c, a.w(0), a.w(1), a.w(2), a.f(0));
+    Ok(Out::VOID)
 }
 
 fn a_world_painter_get_view_irradiance(c: &mut Cpu) {
-    let v = world_painter_get_view_irradiance(arg(c, 0));
+    adapt(c, e_world_painter_get_view_irradiance)
+}
+
+fn e_world_painter_get_view_irradiance(c: &mut Cpu, a: &Args) -> Done {
+    let v = world_painter_get_view_irradiance(a.w(0));
     set_ret(c, v);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_irradiance_ref_resolve(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = irradiance_ref_resolve(c, arg64(c, 0));
-    done_u64_result(c, ra, r);
+    adapt(c, e_irradiance_ref_resolve)
+}
+
+fn e_irradiance_ref_resolve(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(irradiance_ref_resolve(c, a.d(0))?))
 }
 
 fn a_world_painter_update_view(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_painter_update_view(c, arg64(c, 0), farg(c, 0), farg(c, 1), farg(c, 2));
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_world_painter_update_view)
+}
+
+fn e_world_painter_update_view(c: &mut Cpu, a: &Args) -> Done {
+    world_painter_update_view(c, a.d(0), a.f(0), a.f(1), a.f(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

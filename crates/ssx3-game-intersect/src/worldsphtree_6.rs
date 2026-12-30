@@ -67,14 +67,13 @@
 //! nonzero upper half is negative or huge, a test result `1 << 32` is a hit), and the message
 //! and event codes are compared whole.
 
-use crate::abi::{arg, arg64, farg, ret, set_fret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::{
     AnimObjectPart, is_typed_node, node_flags, node_instance, node_type, read_anim_node,
     read_anim_object, set_node_flags, with_anim_node, with_anim_object,
@@ -870,142 +869,186 @@ pub fn boost_modifier_base_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: the whole 64-bit result and the caller's return address
-/// back (nothing if a callee unwound).
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_coll_sphere_get_diameter(c: &mut Cpu) {
-    let v = coll_sphere_get_diameter(c, arg(c, 0));
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_coll_sphere_get_diameter)
+}
+
+fn e_coll_sphere_get_diameter(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(coll_sphere_get_diameter(c, a.w(0))))
 }
 
 fn a_boost_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_boost_ctor_2)
+}
+
+fn e_boost_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(boost_ctor_2(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_boost_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_boost_update)
+}
+
+fn e_boost_update(c: &mut Cpu, a: &Args) -> Done {
+    boost_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_boost_v48(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_v48(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boost_v48)
+}
+
+fn e_boost_v48(c: &mut Cpu, a: &Args) -> Done {
+    boost_v48(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_boost_handle_event(c: &mut Cpu) {
-    boost_handle_event(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_boost_handle_event)
+}
+
+fn e_boost_handle_event(c: &mut Cpu, a: &Args) -> Done {
+    boost_handle_event(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_boost_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boost_save)
+}
+
+fn e_boost_save(c: &mut Cpu, a: &Args) -> Done {
+    boost_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_anim_object_ctor_2)
+}
+
+fn e_anim_object_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_object_ctor_2(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_anim_object_step_loop(c: &mut Cpu) {
-    anim_object_step_loop(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_anim_object_step_loop)
+}
+
+fn e_anim_object_step_loop(c: &mut Cpu, a: &Args) -> Done {
+    anim_object_step_loop(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_step_ping_pong(c: &mut Cpu) {
-    anim_object_step_ping_pong(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_anim_object_step_ping_pong)
+}
+
+fn e_anim_object_step_ping_pong(c: &mut Cpu, a: &Args) -> Done {
+    anim_object_step_ping_pong(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_step_clamp(c: &mut Cpu) {
-    anim_object_step_clamp(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_anim_object_step_clamp)
+}
+
+fn e_anim_object_step_clamp(c: &mut Cpu, a: &Args) -> Done {
+    anim_object_step_clamp(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_kill_restorable(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_kill_restorable(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_anim_object_kill_restorable)
+}
+
+fn e_anim_object_kill_restorable(c: &mut Cpu, a: &Args) -> Done {
+    anim_object_kill_restorable(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_object_v36(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_v36(c, arg(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_anim_object_v36)
+}
+
+fn e_anim_object_v36(c: &mut Cpu, a: &Args) -> Done {
+    anim_object_v36(c, a.w(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_anim_teeter_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_teeter_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done64(c, ra, r);
+    adapt(c, e_anim_teeter_ctor_2)
+}
+
+fn e_anim_teeter_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_teeter_ctor_2(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_anim_teeter_v53(c: &mut Cpu) {
-    let v = anim_teeter_v53(c, arg(c, 0));
-    set_fret(c, v);
-    ret(c);
+    adapt(c, e_anim_teeter_v53)
+}
+
+fn e_anim_teeter_v53(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(anim_teeter_v53(c, a.w(0))))
 }
 
 fn a_boost_modifier_ctor(c: &mut Cpu) {
-    let this = boost_modifier_ctor(c, arg64(c, 0), arg64(c, 1), arg(c, 2));
-    c.g[V0][0] = this;
-    ret(c);
+    adapt(c, e_boost_modifier_ctor)
+}
+
+fn e_boost_modifier_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(boost_modifier_ctor(c, a.d(0), a.d(1), a.w(2))))
 }
 
 fn a_boost_modifier_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_modifier_ctor_2(c, arg64(c, 0), arg64(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_boost_modifier_ctor_2)
+}
+
+fn e_boost_modifier_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(boost_modifier_ctor_2(c, a.d(0), a.d(1))?))
 }
 
 fn a_boost_modifier_v02(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_modifier_v02(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_boost_modifier_v02)
+}
+
+fn e_boost_modifier_v02(c: &mut Cpu, a: &Args) -> Done {
+    boost_modifier_v02(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_boost_modifier_v08(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_modifier_v08(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boost_modifier_v08)
+}
+
+fn e_boost_modifier_v08(c: &mut Cpu, a: &Args) -> Done {
+    boost_modifier_v08(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_boost_modifier_handle_event(c: &mut Cpu) {
-    boost_modifier_handle_event(c, arg(c, 0), arg64(c, 1));
-    ret(c);
+    adapt(c, e_boost_modifier_handle_event)
+}
+
+fn e_boost_modifier_handle_event(c: &mut Cpu, a: &Args) -> Done {
+    boost_modifier_handle_event(c, a.w(0), a.d(1));
+    Ok(Out::VOID)
 }
 
 fn a_boost_modifier_v06(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_modifier_v06(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boost_modifier_v06)
+}
+
+fn e_boost_modifier_v06(c: &mut Cpu, a: &Args) -> Done {
+    boost_modifier_v06(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_boost_modifier_base_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = boost_modifier_base_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_boost_modifier_base_save)
+}
+
+fn e_boost_modifier_base_save(c: &mut Cpu, a: &Args) -> Done {
+    boost_modifier_base_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

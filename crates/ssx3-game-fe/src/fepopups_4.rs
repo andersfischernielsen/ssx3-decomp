@@ -18,7 +18,7 @@ use ssx3_ee_rt::cpu::reg::{A0, T0};
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::{is_playback, replay_state};
 
@@ -1549,133 +1549,204 @@ pub fn check_event_messages(c: &mut Cpu) -> Flow {
 // ---------------------------------------------------------------------------------------------
 // Register adapters (authored; not installed: `TYPED` stays empty until the batch qualifies).
 
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! leaf_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        pub fn $adapter(c: &mut Cpu) {
-            $(let $arg = abi::arg64(c, $index);)*
-            let value = $native(c $(, $arg)*);
-            c.g[V0][0] = value;
-            abi::ret(c);
-        }
-    };
-}
-
 // States.
-value_adapter!(chat_room_ctor_2_a, chat_room_ctor_2, this = 0);
-value_adapter!(lobby_menu_ctor_2_a, lobby_menu_ctor_2, this = 0);
-flow_adapter!(lobby_menu_dtor_a, lobby_menu_dtor, this = 0, flags = 1);
-value_adapter!(
-    reward_gallery_videos_ctor_2_a,
-    reward_gallery_videos_ctor_2,
-    this = 0
-);
-flow_adapter!(
-    reward_gallery_videos_dtor_a,
-    reward_gallery_videos_dtor,
-    this = 0,
-    flags = 1
-);
-leaf_adapter!(
-    reward_gallery_videos_get_item_record_a,
-    reward_gallery_videos_get_item_record,
-    this = 0,
-    index = 1
-);
-leaf_adapter!(
-    reward_gallery_videos_get_item_price_a,
-    reward_gallery_videos_get_item_price,
-    record = 1
-);
-leaf_adapter!(
-    reward_gallery_videos_get_item_field0e_a,
-    reward_gallery_videos_get_item_field0e,
-    record = 1
-);
-leaf_adapter!(
-    reward_gallery_videos_get_item_name_a,
-    reward_gallery_videos_get_item_name,
-    record = 1
-);
-value_adapter!(request_line_ctor_2_a, request_line_ctor_2, this = 0);
-flow_adapter!(
-    request_line_dtor_a,
-    request_line_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(screen_sel_multi_ctor_2_a, screen_sel_multi_ctor_2, this = 0);
-flow_adapter!(
-    screen_sel_multi_dtor_a,
-    screen_sel_multi_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(
-    online_character_select_ctor_2_a,
-    online_character_select_ctor_2,
-    this = 0
-);
-flow_adapter!(
-    online_character_select_dtor_a,
-    online_character_select_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(create_duplicate_ctor_2_a, create_duplicate_ctor_2, this = 0);
-flow_adapter!(
-    create_duplicate_dtor_a,
-    create_duplicate_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
-flow_adapter!(
-    stats_dtor_a,
-    stats_dtor,
-    this = 0,
-    flags = 1,
-    a2 = 2,
-    a3 = 3
-);
-value_adapter!(
-    read_message_popup_ctor_2_a,
-    read_message_popup_ctor_2,
-    this = 0
-);
+pub fn chat_room_ctor_2_a(c: &mut Cpu) {
+    adapt(c, chat_room_ctor_2_a_entry)
+}
+
+fn chat_room_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(chat_room_ctor_2(c, this)?))
+}
+
+pub fn lobby_menu_ctor_2_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_ctor_2_a_entry)
+}
+
+fn lobby_menu_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(lobby_menu_ctor_2(c, this)?))
+}
+
+pub fn lobby_menu_dtor_a(c: &mut Cpu) {
+    adapt(c, lobby_menu_dtor_a_entry)
+}
+
+fn lobby_menu_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    lobby_menu_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn reward_gallery_videos_ctor_2_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_videos_ctor_2_a_entry)
+}
+
+fn reward_gallery_videos_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(reward_gallery_videos_ctor_2(c, this)?))
+}
+
+pub fn reward_gallery_videos_dtor_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_videos_dtor_a_entry)
+}
+
+fn reward_gallery_videos_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    reward_gallery_videos_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+pub fn reward_gallery_videos_get_item_record_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_videos_get_item_record_a_entry)
+}
+
+fn reward_gallery_videos_get_item_record_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.d(1);
+    Ok(Out::raw(reward_gallery_videos_get_item_record(
+        c, this, index,
+    )))
+}
+
+pub fn reward_gallery_videos_get_item_price_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_videos_get_item_price_a_entry)
+}
+
+fn reward_gallery_videos_get_item_price_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let record = a.d(1);
+    Ok(Out::raw(reward_gallery_videos_get_item_price(c, record)))
+}
+
+pub fn reward_gallery_videos_get_item_field0e_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_videos_get_item_field0e_a_entry)
+}
+
+fn reward_gallery_videos_get_item_field0e_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let record = a.d(1);
+    Ok(Out::raw(reward_gallery_videos_get_item_field0e(c, record)))
+}
+
+pub fn reward_gallery_videos_get_item_name_a(c: &mut Cpu) {
+    adapt(c, reward_gallery_videos_get_item_name_a_entry)
+}
+
+fn reward_gallery_videos_get_item_name_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let record = a.d(1);
+    Ok(Out::raw(reward_gallery_videos_get_item_name(c, record)))
+}
+
+pub fn request_line_ctor_2_a(c: &mut Cpu) {
+    adapt(c, request_line_ctor_2_a_entry)
+}
+
+fn request_line_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(request_line_ctor_2(c, this)?))
+}
+
+pub fn request_line_dtor_a(c: &mut Cpu) {
+    adapt(c, request_line_dtor_a_entry)
+}
+
+fn request_line_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    request_line_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn screen_sel_multi_ctor_2_a(c: &mut Cpu) {
+    adapt(c, screen_sel_multi_ctor_2_a_entry)
+}
+
+fn screen_sel_multi_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(screen_sel_multi_ctor_2(c, this)?))
+}
+
+pub fn screen_sel_multi_dtor_a(c: &mut Cpu) {
+    adapt(c, screen_sel_multi_dtor_a_entry)
+}
+
+fn screen_sel_multi_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    screen_sel_multi_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn online_character_select_ctor_2_a(c: &mut Cpu) {
+    adapt(c, online_character_select_ctor_2_a_entry)
+}
+
+fn online_character_select_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(online_character_select_ctor_2(c, this)?))
+}
+
+pub fn online_character_select_dtor_a(c: &mut Cpu) {
+    adapt(c, online_character_select_dtor_a_entry)
+}
+
+fn online_character_select_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    online_character_select_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn create_duplicate_ctor_2_a(c: &mut Cpu) {
+    adapt(c, create_duplicate_ctor_2_a_entry)
+}
+
+fn create_duplicate_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(create_duplicate_ctor_2(c, this)?))
+}
+
+pub fn create_duplicate_dtor_a(c: &mut Cpu) {
+    adapt(c, create_duplicate_dtor_a_entry)
+}
+
+fn create_duplicate_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    create_duplicate_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn stats_dtor_a(c: &mut Cpu) {
+    adapt(c, stats_dtor_a_entry)
+}
+
+fn stats_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    let a2 = a.d(2);
+    let a3 = a.d(3);
+    stats_dtor(c, this, flags, a2, a3)?;
+    Ok(Out::VOID)
+}
+
+pub fn read_message_popup_ctor_2_a(c: &mut Cpu) {
+    adapt(c, read_message_popup_ctor_2_a_entry)
+}
+
+fn read_message_popup_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(read_message_popup_ctor_2(c, this)?))
+}
 
 pub fn chat_room_v13_a(c: &mut Cpu) {
     chat_room_v13();
@@ -1698,119 +1769,402 @@ pub fn read_message_popup_transition_out_a(c: &mut Cpu) {
 }
 
 // MessageCenter.
-flow_adapter!(update_a, update);
-flow_adapter!(trigger_groups_a, trigger_groups, kind = 0);
-flow_adapter!(check_event_messages_a, check_event_messages);
-flow_adapter!(post_foreshadow_a, post_foreshadow, peak = 0);
-flow_adapter!(
-    set_peak_event_flag_a,
-    set_peak_event_flag,
-    kind = 1,
-    alt = 2
-);
-flow_adapter!(process_pending_peak_flags_a, process_pending_peak_flags);
-flow_adapter!(
-    post_peak_message_b_a,
-    post_peak_message_b,
-    peak = 0,
-    flag = 1
-);
-flow_adapter!(
-    post_peak_message_a_a,
-    post_peak_message_a,
-    peak = 0,
-    flag = 1
-);
-flow_adapter!(
-    set_peak_foreshadow_done_a,
-    set_peak_foreshadow_done,
-    peak = 0
-);
-flow_adapter!(
-    post_peak_unlock_message_a,
-    post_peak_unlock_message,
-    peak = 0
-);
-flow_adapter!(post_once_3c_a, post_once_3c);
-flow_adapter!(post_once_38_a, post_once_38);
-flow_adapter!(
-    on_bc_finish_a,
-    on_bc_finish,
-    mode = 0,
-    location = 1,
-    result = 2
-);
-flow_adapter!(
-    post_bc_finish_message_a_a,
-    post_bc_finish_message_a,
-    location = 0,
-    flag = 1
-);
-flow_adapter!(
-    post_bc_finish_message_b_a,
-    post_bc_finish_message_b,
-    location = 0,
-    flag = 1
-);
-flow_adapter!(
-    check_aggression_message_a,
-    check_aggression_message,
-    character = 0,
-    level = 1
-);
-value_adapter!(
-    pick_foreshadow_message_a,
-    pick_foreshadow_message,
-    group_ptr = 0,
-    skip = 1
-);
-value_adapter!(
-    count_group_messages_a,
-    count_group_messages,
-    kind = 0,
-    all = 1
-);
-value_adapter!(
-    get_group_message_id_a,
-    get_group_message_id,
-    kind = 0,
-    row = 1,
-    mode = 2
-);
-value_adapter!(get_sender_name_hash_a, get_sender_name_hash, kind = 0);
-flow_adapter!(post_message_a, post_message, id = 0, flag = 1);
-value_adapter!(pick_variant_a, pick_variant, id = 0);
-flow_adapter!(remove_message_a, remove_message, index = 0);
-flow_adapter!(remove_message_by_id_a, remove_message_by_id, id = 0);
-flow_adapter!(
-    remove_messages_of_group_a,
-    remove_messages_of_group,
-    group_index = 0
-);
-value_adapter!(find_message_a, find_message, id = 0);
-value_adapter!(get_message_count_a, get_message_count);
-value_adapter!(get_unread_count_a, get_unread_count);
-value_adapter!(get_first_unread_a, get_first_unread, out = 0);
-value_adapter!(get_entry_a, get_entry, index = 0);
-value_adapter!(get_message_id_a, get_message_id, index = 0);
-value_adapter!(get_message_variant_a, get_message_variant, index = 0);
-value_adapter!(get_list_index_a, get_list_index, id = 0);
-flow_adapter!(
-    check_cash_messages_a,
-    check_cash_messages,
-    rider = 0,
-    amount = 1
-);
-flow_adapter!(check_peak_messages_a, check_peak_messages, player = 0);
-value_adapter!(get_inbox_a, get_inbox);
-value_adapter!(is_flag_set_a, is_flag_set, group = 0);
-flow_adapter!(set_flag_a, set_flag, group = 0, enabled = 1);
-flow_adapter!(reset_new_player_flag_a, reset_new_player_flag);
-value_adapter!(is_new_player_flag_clear_a, is_new_player_flag_clear);
+pub fn update_a(c: &mut Cpu) {
+    adapt(c, update_a_entry)
+}
+
+fn update_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    update(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn trigger_groups_a(c: &mut Cpu) {
+    adapt(c, trigger_groups_a_entry)
+}
+
+fn trigger_groups_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let kind = a.d(0);
+    trigger_groups(c, kind)?;
+    Ok(Out::VOID)
+}
+
+pub fn check_event_messages_a(c: &mut Cpu) {
+    adapt(c, check_event_messages_a_entry)
+}
+
+fn check_event_messages_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    check_event_messages(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn post_foreshadow_a(c: &mut Cpu) {
+    adapt(c, post_foreshadow_a_entry)
+}
+
+fn post_foreshadow_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let peak = a.d(0);
+    post_foreshadow(c, peak)?;
+    Ok(Out::VOID)
+}
+
+pub fn set_peak_event_flag_a(c: &mut Cpu) {
+    adapt(c, set_peak_event_flag_a_entry)
+}
+
+fn set_peak_event_flag_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let kind = a.d(1);
+    let alt = a.d(2);
+    set_peak_event_flag(c, kind, alt)?;
+    Ok(Out::VOID)
+}
+
+pub fn process_pending_peak_flags_a(c: &mut Cpu) {
+    adapt(c, process_pending_peak_flags_a_entry)
+}
+
+fn process_pending_peak_flags_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    process_pending_peak_flags(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn post_peak_message_b_a(c: &mut Cpu) {
+    adapt(c, post_peak_message_b_a_entry)
+}
+
+fn post_peak_message_b_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let peak = a.d(0);
+    let flag = a.d(1);
+    post_peak_message_b(c, peak, flag)?;
+    Ok(Out::VOID)
+}
+
+pub fn post_peak_message_a_a(c: &mut Cpu) {
+    adapt(c, post_peak_message_a_a_entry)
+}
+
+fn post_peak_message_a_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let peak = a.d(0);
+    let flag = a.d(1);
+    post_peak_message_a(c, peak, flag)?;
+    Ok(Out::VOID)
+}
+
+pub fn set_peak_foreshadow_done_a(c: &mut Cpu) {
+    adapt(c, set_peak_foreshadow_done_a_entry)
+}
+
+fn set_peak_foreshadow_done_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let peak = a.d(0);
+    set_peak_foreshadow_done(c, peak)?;
+    Ok(Out::VOID)
+}
+
+pub fn post_peak_unlock_message_a(c: &mut Cpu) {
+    adapt(c, post_peak_unlock_message_a_entry)
+}
+
+fn post_peak_unlock_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let peak = a.d(0);
+    post_peak_unlock_message(c, peak)?;
+    Ok(Out::VOID)
+}
+
+pub fn post_once_3c_a(c: &mut Cpu) {
+    adapt(c, post_once_3c_a_entry)
+}
+
+fn post_once_3c_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    post_once_3c(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn post_once_38_a(c: &mut Cpu) {
+    adapt(c, post_once_38_a_entry)
+}
+
+fn post_once_38_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    post_once_38(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn on_bc_finish_a(c: &mut Cpu) {
+    adapt(c, on_bc_finish_a_entry)
+}
+
+fn on_bc_finish_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let mode = a.d(0);
+    let location = a.d(1);
+    let result = a.d(2);
+    on_bc_finish(c, mode, location, result)?;
+    Ok(Out::VOID)
+}
+
+pub fn post_bc_finish_message_a_a(c: &mut Cpu) {
+    adapt(c, post_bc_finish_message_a_a_entry)
+}
+
+fn post_bc_finish_message_a_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let location = a.d(0);
+    let flag = a.d(1);
+    post_bc_finish_message_a(c, location, flag)?;
+    Ok(Out::VOID)
+}
+
+pub fn post_bc_finish_message_b_a(c: &mut Cpu) {
+    adapt(c, post_bc_finish_message_b_a_entry)
+}
+
+fn post_bc_finish_message_b_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let location = a.d(0);
+    let flag = a.d(1);
+    post_bc_finish_message_b(c, location, flag)?;
+    Ok(Out::VOID)
+}
+
+pub fn check_aggression_message_a(c: &mut Cpu) {
+    adapt(c, check_aggression_message_a_entry)
+}
+
+fn check_aggression_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let character = a.d(0);
+    let level = a.d(1);
+    check_aggression_message(c, character, level)?;
+    Ok(Out::VOID)
+}
+
+pub fn pick_foreshadow_message_a(c: &mut Cpu) {
+    adapt(c, pick_foreshadow_message_a_entry)
+}
+
+fn pick_foreshadow_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let group_ptr = a.d(0);
+    let skip = a.d(1);
+    Ok(Out::raw(pick_foreshadow_message(c, group_ptr, skip)?))
+}
+
+pub fn count_group_messages_a(c: &mut Cpu) {
+    adapt(c, count_group_messages_a_entry)
+}
+
+fn count_group_messages_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let kind = a.d(0);
+    let all = a.d(1);
+    Ok(Out::raw(count_group_messages(c, kind, all)?))
+}
+
+pub fn get_group_message_id_a(c: &mut Cpu) {
+    adapt(c, get_group_message_id_a_entry)
+}
+
+fn get_group_message_id_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let kind = a.d(0);
+    let row = a.d(1);
+    let mode = a.d(2);
+    Ok(Out::raw(get_group_message_id(c, kind, row, mode)?))
+}
+
+pub fn get_sender_name_hash_a(c: &mut Cpu) {
+    adapt(c, get_sender_name_hash_a_entry)
+}
+
+fn get_sender_name_hash_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let kind = a.d(0);
+    Ok(Out::raw(get_sender_name_hash(c, kind)?))
+}
+
+pub fn post_message_a(c: &mut Cpu) {
+    adapt(c, post_message_a_entry)
+}
+
+fn post_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(0);
+    let flag = a.d(1);
+    post_message(c, id, flag)?;
+    Ok(Out::VOID)
+}
+
+pub fn pick_variant_a(c: &mut Cpu) {
+    adapt(c, pick_variant_a_entry)
+}
+
+fn pick_variant_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(0);
+    Ok(Out::raw(pick_variant(c, id)?))
+}
+
+pub fn remove_message_a(c: &mut Cpu) {
+    adapt(c, remove_message_a_entry)
+}
+
+fn remove_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(0);
+    remove_message(c, index)?;
+    Ok(Out::VOID)
+}
+
+pub fn remove_message_by_id_a(c: &mut Cpu) {
+    adapt(c, remove_message_by_id_a_entry)
+}
+
+fn remove_message_by_id_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(0);
+    remove_message_by_id(c, id)?;
+    Ok(Out::VOID)
+}
+
+pub fn remove_messages_of_group_a(c: &mut Cpu) {
+    adapt(c, remove_messages_of_group_a_entry)
+}
+
+fn remove_messages_of_group_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let group_index = a.d(0);
+    remove_messages_of_group(c, group_index)?;
+    Ok(Out::VOID)
+}
+
+pub fn find_message_a(c: &mut Cpu) {
+    adapt(c, find_message_a_entry)
+}
+
+fn find_message_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(0);
+    Ok(Out::raw(find_message(c, id)?))
+}
+
+pub fn get_message_count_a(c: &mut Cpu) {
+    adapt(c, get_message_count_a_entry)
+}
+
+fn get_message_count_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(get_message_count(c)?))
+}
+
+pub fn get_unread_count_a(c: &mut Cpu) {
+    adapt(c, get_unread_count_a_entry)
+}
+
+fn get_unread_count_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(get_unread_count(c)?))
+}
+
+pub fn get_first_unread_a(c: &mut Cpu) {
+    adapt(c, get_first_unread_a_entry)
+}
+
+fn get_first_unread_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.d(0);
+    Ok(Out::raw(get_first_unread(c, out)?))
+}
+
+pub fn get_entry_a(c: &mut Cpu) {
+    adapt(c, get_entry_a_entry)
+}
+
+fn get_entry_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(0);
+    Ok(Out::raw(get_entry(c, index)?))
+}
+
+pub fn get_message_id_a(c: &mut Cpu) {
+    adapt(c, get_message_id_a_entry)
+}
+
+fn get_message_id_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(0);
+    Ok(Out::raw(get_message_id(c, index)?))
+}
+
+pub fn get_message_variant_a(c: &mut Cpu) {
+    adapt(c, get_message_variant_a_entry)
+}
+
+fn get_message_variant_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(0);
+    Ok(Out::raw(get_message_variant(c, index)?))
+}
+
+pub fn get_list_index_a(c: &mut Cpu) {
+    adapt(c, get_list_index_a_entry)
+}
+
+fn get_list_index_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(0);
+    Ok(Out::raw(get_list_index(c, id)?))
+}
+
+pub fn check_cash_messages_a(c: &mut Cpu) {
+    adapt(c, check_cash_messages_a_entry)
+}
+
+fn check_cash_messages_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let rider = a.d(0);
+    let amount = a.d(1);
+    check_cash_messages(c, rider, amount)?;
+    Ok(Out::VOID)
+}
+
+pub fn check_peak_messages_a(c: &mut Cpu) {
+    adapt(c, check_peak_messages_a_entry)
+}
+
+fn check_peak_messages_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let player = a.d(0);
+    check_peak_messages(c, player)?;
+    Ok(Out::VOID)
+}
+
+pub fn get_inbox_a(c: &mut Cpu) {
+    adapt(c, get_inbox_a_entry)
+}
+
+fn get_inbox_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(get_inbox(c)?))
+}
+
+pub fn is_flag_set_a(c: &mut Cpu) {
+    adapt(c, is_flag_set_a_entry)
+}
+
+fn is_flag_set_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let group = a.d(0);
+    Ok(Out::raw(is_flag_set(c, group)?))
+}
+
+pub fn set_flag_a(c: &mut Cpu) {
+    adapt(c, set_flag_a_entry)
+}
+
+fn set_flag_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let group = a.d(0);
+    let enabled = a.d(1);
+    set_flag(c, group, enabled)?;
+    Ok(Out::VOID)
+}
+
+pub fn reset_new_player_flag_a(c: &mut Cpu) {
+    adapt(c, reset_new_player_flag_a_entry)
+}
+
+fn reset_new_player_flag_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    reset_new_player_flag(c)?;
+    Ok(Out::VOID)
+}
+
+pub fn is_new_player_flag_clear_a(c: &mut Cpu) {
+    adapt(c, is_new_player_flag_clear_a_entry)
+}
+
+fn is_new_player_flag_clear_a_entry(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(is_new_player_flag_clear(c)?))
+}
 
 pub fn init_group_table_a(c: &mut Cpu) {
+    adapt(c, init_group_table_a_entry)
+}
+
+fn init_group_table_a_entry(c: &mut Cpu, _: &Args) -> Done {
     init_group_table(c);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 pub fn empty_trigger_a(c: &mut Cpu) {
@@ -1831,14 +2185,33 @@ pub fn character_flag_id_a(c: &mut Cpu) {
     abi::ret(c);
 }
 
-leaf_adapter!(
-    is_message_of_type_a,
-    is_message_of_type,
-    category = 0,
-    message_index = 1
-);
-leaf_adapter!(get_index_in_type_a, get_index_in_type, message_index = 0);
-leaf_adapter!(get_next_in_group_a, get_next_in_group, message_index = 0);
+pub fn is_message_of_type_a(c: &mut Cpu) {
+    adapt(c, is_message_of_type_a_entry)
+}
+
+fn is_message_of_type_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let category = a.d(0);
+    let message_index = a.d(1);
+    Ok(Out::raw(is_message_of_type(c, category, message_index)))
+}
+
+pub fn get_index_in_type_a(c: &mut Cpu) {
+    adapt(c, get_index_in_type_a_entry)
+}
+
+fn get_index_in_type_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let message_index = a.d(0);
+    Ok(Out::raw(get_index_in_type(c, message_index)))
+}
+
+pub fn get_next_in_group_a(c: &mut Cpu) {
+    adapt(c, get_next_in_group_a_entry)
+}
+
+fn get_next_in_group_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let message_index = a.d(0);
+    Ok(Out::raw(get_next_in_group(c, message_index)))
+}
 
 /// This unit's replacements: none yet. The orchestrator installs a candidate only after its
 /// boundary test, its argument audit and the runtime gate pass.

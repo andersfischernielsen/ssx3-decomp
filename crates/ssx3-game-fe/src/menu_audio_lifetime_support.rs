@@ -14,7 +14,7 @@ use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, STREAM_SYS, read_audio_base, with_audio_base};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::vbase::vbase;
 
 const BANK_LOADED: u32 = 0;
@@ -208,42 +208,66 @@ pub fn fade_out_song(c: &mut Cpu, song: u64, seconds: FpuF32) -> Flow {
     Ok(())
 }
 
-macro_rules! adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let return_address = c.g[RA][0];
-            let object = abi::arg64(c, 0);
-            if $body(c, object).is_ok() {
-                c.g[RA][0] = return_address;
-                abi::ret(c);
-            }
-        }
-    };
+fn unload_bank_adapter(c: &mut Cpu) {
+    adapt(c, unload_bank_adapter_entry)
 }
 
-adapter!(unload_bank_adapter, unload_bank);
-adapter!(resume_instance_adapter, resume_instance);
-adapter!(pause_all_adapter, pause_all);
-adapter!(kill_all_timers_adapter, kill_all_timers);
+fn unload_bank_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    unload_bank(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn resume_instance_adapter(c: &mut Cpu) {
+    adapt(c, resume_instance_adapter_entry)
+}
+
+fn resume_instance_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    resume_instance(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn pause_all_adapter(c: &mut Cpu) {
+    adapt(c, pause_all_adapter_entry)
+}
+
+fn pause_all_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    pause_all(c, object)?;
+    Ok(Out::VOID)
+}
+
+fn kill_all_timers_adapter(c: &mut Cpu) {
+    adapt(c, kill_all_timers_adapter_entry)
+}
+
+fn kill_all_timers_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let object = a.d(0);
+    kill_all_timers(c, object)?;
+    Ok(Out::VOID)
+}
 
 fn stop_stream_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let streams = abi::arg64(c, 0);
-    let index = abi::arg(c, 1);
-    if stop_stream(c, streams, index).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, stop_stream_adapter_entry)
+}
+
+fn stop_stream_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let streams = a.d(0);
+    let index = a.w(1);
+    stop_stream(c, streams, index)?;
+    Ok(Out::VOID)
 }
 
 fn kill_timers_by_callback_adapter(c: &mut Cpu) {
-    let return_address = c.g[RA][0];
-    let monitor = abi::arg64(c, 0);
-    let callback = abi::arg64(c, 1);
-    if kill_timers_by_callback(c, monitor, callback).is_ok() {
-        c.g[RA][0] = return_address;
-        abi::ret(c);
-    }
+    adapt(c, kill_timers_by_callback_adapter_entry)
+}
+
+fn kill_timers_by_callback_adapter_entry(c: &mut Cpu, a: &Args) -> Done {
+    let monitor = a.d(0);
+    let callback = a.d(1);
+    kill_timers_by_callback(c, monitor, callback)?;
+    Ok(Out::VOID)
 }
 
 fn destroy_song_adapter(c: &mut Cpu) {

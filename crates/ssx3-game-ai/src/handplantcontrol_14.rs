@@ -23,12 +23,13 @@
 //! spills (`sp+0x200..0x21c`), stale `a2`/`a3`/`t*` for callees that read only `(this, in_chrg)`.
 //! Kernel services: none.
 
-use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
@@ -242,12 +243,12 @@ pub fn rider_base_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> {
 }
 
 fn a_rider_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let res = rider_base_dtor(c, arg(c, 0), arg64(c, 1));
-    if res.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_base_dtor)
+}
+
+fn e_rider_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_dtor(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

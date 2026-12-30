@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     BOARD_WAKE_FX, CHEAT_FX, CheatFx, RIDER_HANDLER_STATE, with_rider_handler_state,
 };
@@ -419,11 +420,12 @@ pub fn rider_reset(c: &mut Cpu, rider: u32) -> R<()> {
 }
 
 fn a_rider_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if rider_reset(c, arg(c, 0)).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_rider_reset)
+}
+
+fn e_rider_reset(c: &mut Cpu, a: &Args) -> Done {
+    rider_reset(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_Place. -------------------------------------------------------------------------------

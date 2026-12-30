@@ -32,12 +32,13 @@
 //! old bodies left stale for callees that do not read them. `f12` is set where the old body
 //! leaves it for the next call. Kernel services: none.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::set_ret;
 use crate::call::{Unwound, VSlot, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::lighting::{HANDLER_PLAYER_LIGHTS, read_player_lights};
 use ssx3_game_base::race::rider::PLAYER_IRRADIANCE;
 use ssx3_game_base::race::{Ai, GameModule, OcclusionMan, read_rider, with_rider};
@@ -265,9 +266,12 @@ pub fn rider_update_slewed_params(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_update_slewed_params(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_slewed_params(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_update_slewed_params)
+}
+
+fn e_rider_update_slewed_params(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_slewed_params(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_UpdateHeadingAndAudio. --------------------------------------------------------------
@@ -329,9 +333,12 @@ pub fn rider_update_heading_and_audio(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_update_heading_and_audio(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_heading_and_audio(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_update_heading_and_audio)
+}
+
+fn e_rider_update_heading_and_audio(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_heading_and_audio(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_ComputeLOD. -------------------------------------------------------------------------
@@ -391,9 +398,12 @@ pub fn rider_compute_lod(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_compute_lod(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_compute_lod(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_compute_lod)
+}
+
+fn e_rider_compute_lod(c: &mut Cpu, a: &Args) -> Done {
+    rider_compute_lod(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_UpdateVisibility. -------------------------------------------------------------------
@@ -496,9 +506,11 @@ pub fn rider_update_visibility(c: &mut Cpu, r: u32) -> R<u32> {
 }
 
 fn a_rider_update_visibility(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_visibility(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_rider_update_visibility)
+}
+
+fn e_rider_update_visibility(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_update_visibility(c, a.w(0))?))
 }
 
 // --- Rider_RenderModel. ------------------------------------------------------------------------
@@ -580,9 +592,12 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_render_model(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_render_model(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_render_model)
+}
+
+fn e_rider_render_model(c: &mut Cpu, a: &Args) -> Done {
+    rider_render_model(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_GetStartMarkerPos. ------------------------------------------------------------------
@@ -605,9 +620,11 @@ pub fn rider_get_start_marker_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32> {
 }
 
 fn a_rider_get_start_marker_pos(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_get_start_marker_pos(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_rider_get_start_marker_pos)
+}
+
+fn e_rider_get_start_marker_pos(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_get_start_marker_pos(c, a.w(0), a.w(1))?))
 }
 
 // --- Rider_IsSpinningFast. ---------------------------------------------------------------------
@@ -621,9 +638,11 @@ pub fn rider_is_spinning_fast(c: &mut Cpu, r: u32) -> bool {
 }
 
 fn a_rider_is_spinning_fast(c: &mut Cpu) {
-    let v = rider_is_spinning_fast(c, arg(c, 0));
-    set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_rider_is_spinning_fast)
+}
+
+fn e_rider_is_spinning_fast(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_is_spinning_fast(c, a.w(0)) as u32))
 }
 
 // --- Rider_UpdateDangerState. ------------------------------------------------------------------
@@ -655,9 +674,12 @@ pub fn rider_update_danger_state(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_update_danger_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_update_danger_state(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_update_danger_state)
+}
+
+fn e_rider_update_danger_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_update_danger_state(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -20,12 +20,11 @@
 //! and stale argument lanes for callees that ignore them. Kernel services:
 //! none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -386,18 +385,12 @@ pub fn splash_toggles_menu_ctor(c: &mut Cpu, this: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_splash_toggles_menu_ctor(c: &mut Cpu) {
+    adapt(c, e_splash_toggles_menu_ctor)
 }
 
-fn a_splash_toggles_menu_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = splash_toggles_menu_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+fn e_splash_toggles_menu_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(splash_toggles_menu_ctor(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

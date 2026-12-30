@@ -16,7 +16,7 @@
 //! register lanes left for callees that do not read them, and `v0` leftovers of void functions.
 //! Kernel services: none (the sound-lock calls are guest calls by address).
 
-use crate::abi::{arg, arg64, ret, set_ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
@@ -26,10 +26,10 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
 };
-use ssx3_game_base::icall::{Args, icall};
 use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -389,26 +389,12 @@ pub fn ssx_audio_system_restart_handle_sound(c: &mut Cpu, this64: u64) -> R<u64>
 
 // --- Register adapters. ------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_ini_parser_read_token(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ini_parser_read_token(c, arg(c, 0));
-    done_u32(c, ra, r);
+    adapt(c, e_ini_parser_read_token)
+}
+
+fn e_ini_parser_read_token(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ini_parser_read_token(c, a.w(0))?))
 }
 
 fn a_oc817_ssx_audio_system_on_countdown_enter(c: &mut Cpu) {
@@ -416,15 +402,19 @@ fn a_oc817_ssx_audio_system_on_countdown_enter(c: &mut Cpu) {
 }
 
 fn a_audio_on_delayed_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = audio_on_delayed_sound(c, arg64(c, 1));
-    done_u32(c, ra, r);
+    adapt(c, e_audio_on_delayed_sound)
+}
+
+fn e_audio_on_delayed_sound(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(audio_on_delayed_sound(c, a.d(1))?))
 }
 
 fn a_ssx_audio_system_restart_handle_sound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ssx_audio_system_restart_handle_sound(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_ssx_audio_system_restart_handle_sound)
+}
+
+fn e_ssx_audio_system_restart_handle_sound(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ssx_audio_system_restart_handle_sound(c, a.d(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

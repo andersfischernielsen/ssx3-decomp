@@ -24,14 +24,13 @@
 //! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
 //! Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::script_engine::read_script_engine;
 use ssx3_game_base::vbase::vbase;
@@ -692,30 +691,33 @@ pub fn wscript_fn_start_event(c: &mut Cpu, out_full: u64, count: u64, params: u6
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_wof_add_particle_data(c: &mut Cpu) {
+    adapt(c, e_wof_add_particle_data)
 }
 
-fn a_wof_add_particle_data(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wof_add_particle_data(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+fn e_wof_add_particle_data(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wof_add_particle_data(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_wscript_fn_collect_item(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_collect_item(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_collect_item)
+}
+
+fn e_wscript_fn_collect_item(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_collect_item(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_wscript_fn_start_event(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = wscript_fn_start_event(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_wscript_fn_start_event)
+}
+
+fn e_wscript_fn_start_event(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(wscript_fn_start_event(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

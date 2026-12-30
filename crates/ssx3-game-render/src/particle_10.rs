@@ -31,7 +31,6 @@
 //! polls the GIF channel register with a bounded wait that advances through the machine's events
 //! instead of spinning forever (the test hardware model completes a start immediately).
 
-use crate::abi::{arg, arg64, farg, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -39,7 +38,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Hardware};
 use ssx3_game_base::emitter::{read_dyn_emitter, with_dyn_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -764,90 +763,130 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_ps2_graphics_man_v92(c: &mut Cpu) {
+    adapt(c, e_ps2_graphics_man_v92)
 }
 
-fn a_ps2_graphics_man_v92(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_v92(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+fn e_ps2_graphics_man_v92(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_v92(c, a.d(0), a.d(1), a.d(2))?))
 }
 
 fn a_ps2_graphics_man_set_tex_function(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_set_tex_function(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_ps2_graphics_man_set_tex_function)
+}
+
+fn e_ps2_graphics_man_set_tex_function(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(ps2_graphics_man_set_tex_function(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_fixunssfdi(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fixunssfdi(c, farg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_fixunssfdi)
+}
+
+fn e_fixunssfdi(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(fixunssfdi(c, a.f(0))?))
 }
 
 fn a_defer_man_reset_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = defer_man_reset_frame(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_defer_man_reset_frame)
+}
+
+fn e_defer_man_reset_frame(c: &mut Cpu, a: &Args) -> Done {
+    defer_man_reset_frame(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_emitter_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_emitter_render(c, arg64(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_emitter_render)
+}
+
+fn e_dynamic_emitter_render(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_emitter_render(c, a.d(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_dma_send_gif_normal(c: &mut Cpu) {
-    dma_send_gif_normal(c, arg64(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_dma_send_gif_normal)
+}
+
+fn e_dma_send_gif_normal(c: &mut Cpu, a: &Args) -> Done {
+    dma_send_gif_normal(c, a.d(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_bezier_patch_cache_tess_uvs(c: &mut Cpu) {
-    bezier_patch_cache_tess_uvs(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_bezier_patch_cache_tess_uvs)
+}
+
+fn e_bezier_patch_cache_tess_uvs(c: &mut Cpu, a: &Args) -> Done {
+    bezier_patch_cache_tess_uvs(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_bezier_patch_cache_release_unused(c: &mut Cpu) {
-    bezier_patch_cache_release_unused(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_bezier_patch_cache_release_unused)
+}
+
+fn e_bezier_patch_cache_release_unused(c: &mut Cpu, a: &Args) -> Done {
+    bezier_patch_cache_release_unused(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_vfx_tube_update_color_table(c: &mut Cpu) {
+    adapt(c, e_vfx_tube_update_color_table)
+}
+
+fn e_vfx_tube_update_color_table(c: &mut Cpu, _: &Args) -> Done {
     vfx_tube_update_color_table(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_bezier_patch_cache_tess_uv2(c: &mut Cpu) {
-    bezier_patch_cache_tess_uv2(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_bezier_patch_cache_tess_uv2)
+}
+
+fn e_bezier_patch_cache_tess_uv2(c: &mut Cpu, a: &Args) -> Done {
+    bezier_patch_cache_tess_uv2(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_bezier_patch_cache_mark_used2(c: &mut Cpu) {
-    bezier_patch_cache_mark_used2(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    ret(c);
+    adapt(c, e_bezier_patch_cache_mark_used2)
+}
+
+fn e_bezier_patch_cache_mark_used2(c: &mut Cpu, a: &Args) -> Done {
+    bezier_patch_cache_mark_used2(c, a.w(0), a.d(1), a.w(2), a.w(3), a.w(4));
+    Ok(Out::VOID)
 }
 
 fn a_ps2_graphics_man_reset_view_effects(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ps2_graphics_man_reset_view_effects(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_ps2_graphics_man_reset_view_effects)
+}
+
+fn e_ps2_graphics_man_reset_view_effects(c: &mut Cpu, a: &Args) -> Done {
+    ps2_graphics_man_reset_view_effects(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_vfx_tube_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vfx_tube_update(c);
-    done_u64(c, ra, r);
+    adapt(c, e_vfx_tube_update)
+}
+
+fn e_vfx_tube_update(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(vfx_tube_update(c)?))
 }
 
 fn a_renderer_vblank_start_intc(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = renderer_vblank_start_intc(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_renderer_vblank_start_intc)
+}
+
+fn e_renderer_vblank_start_intc(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(renderer_vblank_start_intc(c, a.d(0), a.d(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

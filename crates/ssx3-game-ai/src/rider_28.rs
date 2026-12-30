@@ -41,6 +41,7 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::metrix::RiderStats;
 use ssx3_game_base::race::rider_handler::{WIPEOUT_MOTION, read_wipeout_motion};
 use ssx3_game_base::race::{
@@ -269,10 +270,13 @@ pub fn player_load_state(c: &mut Cpu, a: [u32; 4]) -> R<()> {
 }
 
 fn a_player_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let args = [arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3)];
-    let r = player_load_state(c, args);
-    done_void(c, ra, r);
+    adapt(c, e_player_load_state)
+}
+
+fn e_player_load_state(c: &mut Cpu, a: &Args) -> Done {
+    let args = [a.w(0), a.w(1), a.w(2), a.w(3)];
+    player_load_state(c, args)?;
+    Ok(Out::VOID)
 }
 
 // --- cRider_isIntersecting. --------------------------------------------------------------------
@@ -383,9 +387,12 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
 }
 
 fn a_rider_on_finish_race(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_on_finish_race(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_on_finish_race)
+}
+
+fn e_rider_on_finish_race(c: &mut Cpu, a: &Args) -> Done {
+    rider_on_finish_race(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_DispatchQueryTable. -----------------------------------------------------------------
@@ -462,9 +469,11 @@ pub fn rider_dispatch_query_table(c: &mut Cpu, r: u32, query: u32) -> R<u32> {
 }
 
 fn a_rider_dispatch_query_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_dispatch_query_table(c, arg(c, 0), arg(c, 1));
-    done_word(c, ra, r);
+    adapt(c, e_rider_dispatch_query_table)
+}
+
+fn e_rider_dispatch_query_table(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_dispatch_query_table(c, a.w(0), a.w(1))?))
 }
 
 // --- Rider_ResetAtMatrix. ----------------------------------------------------------------------
@@ -564,9 +573,12 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
 }
 
 fn a_rider_reset_at_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_reset_at_matrix(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_reset_at_matrix)
+}
+
+fn e_rider_reset_at_matrix(c: &mut Cpu, a: &Args) -> Done {
+    rider_reset_at_matrix(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 // --- Rider_GetEventSwitchStartPos. -------------------------------------------------------------
@@ -677,9 +689,15 @@ pub fn rider_get_event_switch_start_pos(c: &mut Cpu, out: u32, r: u32) -> R<u32>
 }
 
 fn a_rider_get_event_switch_start_pos(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_get_event_switch_start_pos(c, arg(c, 0), arg(c, 1));
-    done_word(c, ra, r);
+    adapt(c, e_rider_get_event_switch_start_pos)
+}
+
+fn e_rider_get_event_switch_start_pos(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_get_event_switch_start_pos(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

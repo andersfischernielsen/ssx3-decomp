@@ -30,13 +30,14 @@
 //! `VramHeap_FreeBlock`, `VramHeap_FreeAll`, `TexMan_InitTable`, `VramHeap_Init` and `EA_MemSet`
 //! calls are left by address because those callees are still register-level.
 
-use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A2, A3, GP, RA};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
 type R<T> = Result<T, Unwound>;
@@ -562,67 +563,75 @@ pub fn uv_scroll_modifier_get_matrix(c: &mut Cpu, this: u32, m_full: u64) -> u64
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, v: u64) {
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
 fn a_defer_man_intern_matrix_record(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    defer_man_intern_matrix_record(c, arg(c, 0), arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_defer_man_intern_matrix_record)
+}
+
+fn e_defer_man_intern_matrix_record(c: &mut Cpu, a: &Args) -> Done {
+    defer_man_intern_matrix_record(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_defer_man_set_scissor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    defer_man_set_scissor(c, arg(c, 0), arg(c, 1));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_defer_man_set_scissor)
+}
+
+fn e_defer_man_set_scissor(c: &mut Cpu, a: &Args) -> Done {
+    defer_man_set_scissor(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_vram_heap_free_unlocked(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vram_heap_free_unlocked(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vram_heap_free_unlocked)
+}
+
+fn e_vram_heap_free_unlocked(c: &mut Cpu, a: &Args) -> Done {
+    vram_heap_free_unlocked(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_vramheap_free_all(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = vramheap_free_all(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_vramheap_free_all)
+}
+
+fn e_vramheap_free_all(c: &mut Cpu, a: &Args) -> Done {
+    vramheap_free_all(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_tex_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_ctor(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_tex_man_ctor)
+}
+
+fn e_tex_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    tex_man_ctor(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_texman_reset_vram(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = texman_reset_vram(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_texman_reset_vram)
+}
+
+fn e_texman_reset_vram(c: &mut Cpu, a: &Args) -> Done {
+    texman_reset_vram(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_tex_man_init_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tex_man_init_table(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_tex_man_init_table)
+}
+
+fn e_tex_man_init_table(c: &mut Cpu, a: &Args) -> Done {
+    tex_man_init_table(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_uv_scroll_modifier_get_matrix(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = uv_scroll_modifier_get_matrix(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, v);
+    adapt(c, e_uv_scroll_modifier_get_matrix)
+}
+
+fn e_uv_scroll_modifier_get_matrix(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(uv_scroll_modifier_get_matrix(c, a.w(0), a.d(1))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

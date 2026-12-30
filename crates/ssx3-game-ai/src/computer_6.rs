@@ -28,13 +28,14 @@
 //! and the stale argument registers of calls whose callee does not take them (the vtable pointer
 //! left in `a1` of the virtual calls, the zero-argument BE calls).
 
-use crate::abi::{arg, arg64, farg, set_fret, set_ret};
+use crate::abi::{set_fret, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{
     DYNAMIC_SPRAY_FX, RIDER_HANDLER_STATE, read_rider_handler_state,
 };
@@ -783,68 +784,107 @@ fn done_ret(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_rider_select_ai_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_select_ai_path(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_select_ai_path)
+}
+
+fn e_rider_select_ai_path(c: &mut Cpu, a: &Args) -> Done {
+    rider_select_ai_path(c, a.w(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_get_path_class_weight(c: &mut Cpu) {
-    let v = computer_actor_rider_get_path_class_weight(
+    adapt(c, e_computer_actor_rider_get_path_class_weight)
+}
+
+fn e_computer_actor_rider_get_path_class_weight(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(computer_actor_rider_get_path_class_weight(
         c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-    );
-    set_fret(c, v);
-    c.pc = c.g[RA][0] as u32;
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )))
 }
 
 fn a_rider_base_exit_sub_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_exit_sub_state(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_exit_sub_state)
+}
+
+fn e_rider_base_exit_sub_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_exit_sub_state(c, a.w(0), a.w(1), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_enter_sub_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_enter_sub_state(c, arg(c, 0), arg(c, 1), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_enter_sub_state)
+}
+
+fn e_rider_base_enter_sub_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_enter_sub_state(c, a.w(0), a.w(1), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_trigger_dynamic_spray(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_trigger_dynamic_spray(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_trigger_dynamic_spray)
+}
+
+fn e_rider_base_trigger_dynamic_spray(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_trigger_dynamic_spray(c, a.w(0), a.w(1), a.w(2), a.w(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_save_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_computer_actor_rider_save_state)
+}
+
+fn e_computer_actor_rider_save_state(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_crouch_and_boost(c: &mut Cpu) {
-    computer_actor_rider_crouch_and_boost(c, arg(c, 0), arg(c, 1));
-    c.pc = c.g[RA][0] as u32;
+    adapt(c, e_computer_actor_rider_crouch_and_boost)
+}
+
+fn e_computer_actor_rider_crouch_and_boost(c: &mut Cpu, a: &Args) -> Done {
+    computer_actor_rider_crouch_and_boost(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_computer_actor_rider_choose_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_choose_trick(c, arg(c, 0), farg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_computer_actor_rider_choose_trick)
+}
+
+fn e_computer_actor_rider_choose_trick(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_choose_trick(
+        c,
+        a.w(0),
+        a.f(0),
+    )?))
 }
 
 fn a_computer_actor_rider_pick_fitted_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_pick_fitted_trick(c, arg(c, 0), farg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_computer_actor_rider_pick_fitted_trick)
+}
+
+fn e_computer_actor_rider_pick_fitted_trick(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_pick_fitted_trick(
+        c,
+        a.w(0),
+        a.f(0),
+    )?))
 }
 
 fn a_computer_actor_rider_pick_uber_trick(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = computer_actor_rider_pick_uber_trick(c, arg(c, 0), farg(c, 0));
-    done_ret(c, ra, r);
+    adapt(c, e_computer_actor_rider_pick_uber_trick)
+}
+
+fn e_computer_actor_rider_pick_uber_trick(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(computer_actor_rider_pick_uber_trick(
+        c,
+        a.w(0),
+        a.f(0),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

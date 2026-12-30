@@ -7,11 +7,13 @@ use crate::widget_support::{UiColor, ui_object_set_color_virtual};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::V0;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 mod state {
     pub const VTABLE: u32 = 0x08;
@@ -380,96 +382,113 @@ pub fn set_fe_music_screen(c: &mut Cpu, this: u64, screen: u64) -> Flow {
     Ok(())
 }
 
-macro_rules! value_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if let Ok(value) = $native(c $(, $arg)*) {
-                c.g[V0][0] = value;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! flow_adapter {
-    ($adapter:ident, $native:ident $(, $arg:ident = $index:literal)*) => {
-        fn $adapter(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            $(let $arg = abi::arg64(c, $index);)*
-            if $native(c $(, $arg)*).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 fn cheat_ctor_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let engine = abi::arg64(c, 1);
-    let owner = abi::arg64(c, 2);
-    let player = abi::arg(c, 3) as u8;
-    let slot = abi::arg64(c, 4);
-    if let Ok(result) = cheat_char_select_ctor(c, this, engine, owner, player, slot) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, cheat_ctor_a_entry)
 }
 
-value_adapter!(
-    options_ctor_a,
-    options_ctor,
-    this = 0,
-    engine = 1,
-    reset = 2
-);
+fn cheat_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let owner = a.d(2);
+    let player = a.w(3) as u8;
+    let slot = a.d(4);
+    Ok(Out::raw(cheat_char_select_ctor(
+        c, this, engine, owner, player, slot,
+    )?))
+}
 
-flow_adapter!(show_clamp_a, show_clamp_alpha_half, this = 0);
+fn options_ctor_a(c: &mut Cpu) {
+    adapt(c, options_ctor_a_entry)
+}
+
+fn options_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let reset = a.d(2);
+    Ok(Out::raw(options_ctor(c, this, engine, reset)?))
+}
+
+fn show_clamp_a(c: &mut Cpu) {
+    adapt(c, show_clamp_a_entry)
+}
+
+fn show_clamp_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    show_clamp_alpha_half(c, this)?;
+    Ok(Out::VOID)
+}
 
 fn keyboard_ctor_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = abi::arg64(c, 0);
-    let engine = abi::arg64(c, 1);
-    let owner = abi::arg64(c, 2);
-    let context = abi::arg64(c, 3);
-    let control = abi::arg(c, 4) as u8;
-    if let Ok(result) = keyboard_popup_ctor(c, this, engine, owner, context, control) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, keyboard_ctor_a_entry)
 }
 
-flow_adapter!(set_text_a, keyboard_popup_set_text, this = 0, text = 1);
+fn keyboard_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    let owner = a.d(2);
+    let context = a.d(3);
+    let control = a.w(4) as u8;
+    Ok(Out::raw(keyboard_popup_ctor(
+        c, this, engine, owner, context, control,
+    )?))
+}
+
+fn set_text_a(c: &mut Cpu) {
+    adapt(c, set_text_a_entry)
+}
+
+fn set_text_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let text = a.d(1);
+    keyboard_popup_set_text(c, this, text)?;
+    Ok(Out::VOID)
+}
 
 fn set_max_length_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let maximum = abi::arg64(c, 1) as i64;
+    adapt(c, set_max_length_a_entry)
+}
+
+fn set_max_length_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let maximum = a.d(1) as i64;
     keyboard_popup_set_max_length(c, this, maximum);
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn set_key_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let index = abi::arg(c, 1);
-    let value = abi::arg64(c, 2);
-    let mode = abi::arg64(c, 3);
-    keyboard_popup_set_key_enabled(c, this, index, value, mode);
-    abi::ret(c);
+    adapt(c, set_key_a_entry)
 }
 
-flow_adapter!(
-    set_digits_a,
-    keyboard_popup_set_digit_keys_disabled,
-    this = 0,
-    disabled = 1
-);
-flow_adapter!(set_music_a, set_fe_music_screen, this = 0, screen = 1);
+fn set_key_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let index = a.w(1);
+    let value = a.d(2);
+    let mode = a.d(3);
+    keyboard_popup_set_key_enabled(c, this, index, value, mode);
+    Ok(Out::VOID)
+}
+
+fn set_digits_a(c: &mut Cpu) {
+    adapt(c, set_digits_a_entry)
+}
+
+fn set_digits_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let disabled = a.d(1);
+    keyboard_popup_set_digit_keys_disabled(c, this, disabled)?;
+    Ok(Out::VOID)
+}
+
+fn set_music_a(c: &mut Cpu) {
+    adapt(c, set_music_a_entry)
+}
+
+fn set_music_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let screen = a.d(1);
+    set_fe_music_screen(c, this, screen)?;
+    Ok(Out::VOID)
+}
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0018_2220, cheat_ctor_a, "cFEStateCheatCharSelect_ctor"),

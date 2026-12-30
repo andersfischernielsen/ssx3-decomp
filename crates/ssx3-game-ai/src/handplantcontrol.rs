@@ -36,13 +36,14 @@
 const R_POS: u32 = 0x110;
 #[cfg(test)]
 const R_VEL: u32 = 0x1e0;
-use crate::abi::{arg, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::surf_prop::SurfData;
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
 use ssx3_game_base::scratch::lend;
@@ -706,25 +707,22 @@ pub fn rider_air_state_exit() {}
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the caller's return address back (nothing if a callee
-/// unwound).
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_air_state_post_update(c: &mut Cpu) {
+    adapt(c, e_rider_air_state_post_update)
 }
 
-fn a_rider_air_state_post_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_air_state_post_update(c, arg(c, 0));
-    done_void(c, ra, r);
+fn e_rider_air_state_post_update(c: &mut Cpu, a: &Args) -> Done {
+    rider_air_state_post_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_handplant_state_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_handplant_state_load_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_handplant_state_load_state)
+}
+
+fn e_rider_handplant_state_load_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_handplant_state_load_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_air_state_exit(c: &mut Cpu) {

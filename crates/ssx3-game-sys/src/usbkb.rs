@@ -23,7 +23,7 @@ use crate::waits::{self, At, MAX_WAIT};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Cpu, Time};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -930,51 +930,73 @@ fn finish(c: &mut Cpu, ra: u64, r: R<i32>) {
 }
 
 fn a_init(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_usb_kb_init(c, arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_init)
+}
+
+fn e_init(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_usb_kb_init(c, a.w(0))? as u32))
 }
 
 fn a_end(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_usb_kb_end(c);
-    finish(c, ra, r);
+    adapt(c, e_end)
+}
+
+fn e_end(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(sce_usb_kb_end(c)? as u32))
 }
 
 fn a_get_info(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_usb_kb_get_info(c, arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_get_info)
+}
+
+fn e_get_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_usb_kb_get_info(c, a.w(0))? as u32))
 }
 
 fn a_read(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_usb_kb_read(c, arg(c, 0), arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_read)
+}
+
+fn e_read(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_usb_kb_read(c, a.w(0), a.w(1))? as u32))
 }
 
 fn a_get_location(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_usb_kb_get_location(c, arg(c, 0) as i32, arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_get_location)
+}
+
+fn e_get_location(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        sce_usb_kb_get_location(c, a.w(0) as i32, a.w(1))? as u32,
+    ))
 }
 
 fn a_set_led_status(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_usb_kb_set_led_status(c, arg(c, 0) as i32, arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_set_led_status)
+}
+
+fn e_set_led_status(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        sce_usb_kb_set_led_status(c, a.w(0) as i32, a.w(1))? as u32,
+    ))
 }
 
 fn a_set_led_mode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_usb_kb_set_led_mode(c, arg(c, 0) as i32, arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_set_led_mode)
+}
+
+fn e_set_led_mode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        sce_usb_kb_set_led_mode(c, a.w(0) as i32, a.w(1))? as u32,
+    ))
 }
 
 fn a_sync(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_usb_kb_sync(c, arg(c, 0), arg(c, 1));
-    finish(c, ra, r);
+    adapt(c, e_sync)
+}
+
+fn e_sync(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_usb_kb_sync(c, a.w(0), a.w(1))? as u32))
 }
 
 fn a_sync_result(c: &mut Cpu) {
@@ -984,14 +1006,20 @@ fn a_sync_result(c: &mut Cpu) {
 }
 
 fn a_clear_rbuf(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = sce_usb_kb_clear_rbuf(c, arg(c, 0));
-    finish(c, ra, r);
+    adapt(c, e_clear_rbuf)
+}
+
+fn e_clear_rbuf(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(sce_usb_kb_clear_rbuf(c, a.w(0))? as u32))
 }
 
 fn a_rpc_end_callback(c: &mut Cpu) {
+    adapt(c, e_rpc_end_callback)
+}
+
+fn e_rpc_end_callback(c: &mut Cpu, _: &Args) -> Done {
     rpc_end_callback(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// Finish a leaf adapter (no call clobbered `ra`): the result in `v0`, back to the caller.
@@ -1001,23 +1029,43 @@ fn leaf(c: &mut Cpu, v: i32) {
 }
 
 fn a_set_repeat(c: &mut Cpu) {
-    let v = sce_usb_kb_set_repeat(c, arg(c, 0) as i32, arg(c, 1) as i32, arg(c, 2) as i32);
-    leaf(c, v);
+    adapt(c, e_set_repeat)
+}
+
+fn e_set_repeat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        sce_usb_kb_set_repeat(c, a.w(0) as i32, a.w(1) as i32, a.w(2) as i32) as u32,
+    ))
 }
 
 fn a_set_code_type(c: &mut Cpu) {
-    let v = sce_usb_kb_set_code_type(c, arg(c, 0) as i32, arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_set_code_type)
+}
+
+fn e_set_code_type(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        sce_usb_kb_set_code_type(c, a.w(0) as i32, a.w(1)) as u32,
+    ))
 }
 
 fn a_set_arrangement(c: &mut Cpu) {
-    let v = sce_usb_kb_set_arrangement(c, arg(c, 0) as i32, arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_set_arrangement)
+}
+
+fn e_set_arrangement(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        sce_usb_kb_set_arrangement(c, a.w(0) as i32, a.w(1)) as u32,
+    ))
 }
 
 fn a_set_read_mode(c: &mut Cpu) {
-    let v = sce_usb_kb_set_read_mode(c, arg(c, 0) as i32, arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_set_read_mode)
+}
+
+fn e_set_read_mode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        sce_usb_kb_set_read_mode(c, a.w(0) as i32, a.w(1)) as u32,
+    ))
 }
 
 fn a_reset_key_buf(c: &mut Cpu) {
@@ -1026,13 +1074,19 @@ fn a_reset_key_buf(c: &mut Cpu) {
 }
 
 fn a_key_buf_push(c: &mut Cpu) {
-    let v = libusbkb_key_buf_push(c, arg(c, 0), arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_key_buf_push)
+}
+
+fn e_key_buf_push(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libusbkb_key_buf_push(c, a.w(0), a.w(1)) as u32))
 }
 
 fn a_key_buf_pop(c: &mut Cpu) {
-    let v = libusbkb_key_buf_pop(c, arg(c, 0), arg(c, 1));
-    leaf(c, v);
+    adapt(c, e_key_buf_pop)
+}
+
+fn e_key_buf_pop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libusbkb_key_buf_pop(c, a.w(0), a.w(1)) as u32))
 }
 
 fn a_cnv_keypad_code(c: &mut Cpu) {
@@ -1041,8 +1095,11 @@ fn a_cnv_keypad_code(c: &mut Cpu) {
 }
 
 fn a_led_callback(c: &mut Cpu) {
-    let v = libusbkb_led_callback(c);
-    leaf(c, v);
+    adapt(c, e_led_callback)
+}
+
+fn e_led_callback(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(libusbkb_led_callback(c) as u32))
 }
 
 fn a_cnv_raw_code(c: &mut Cpu) {
@@ -1053,31 +1110,37 @@ fn a_cnv_raw_code(c: &mut Cpu) {
 }
 
 fn a_convert_key_codes(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libusbkb_convert_key_codes(
+    adapt(c, e_convert_key_codes)
+}
+
+fn e_convert_key_codes(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libusbkb_convert_key_codes(
         c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3) as i32,
-        arg(c, 4),
-        arg(c, 5),
-    );
-    finish(c, ra, r);
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3) as i32,
+        a.w(4),
+        a.w(5),
+    )? as u32))
 }
 
 fn a_read_callback(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libusbkb_read_callback(c);
-    finish(c, ra, r);
+    adapt(c, e_read_callback)
+}
+
+fn e_read_callback(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(libusbkb_read_callback(c)? as u32))
 }
 
 /// The native VBlank handler as a register-level function: its slot entry (it runs as a handler,
 /// [`on_vblank`]; nothing calls it).
 fn a_on_vblank(c: &mut Cpu) {
-    let v = on_vblank(c, INTC_CAUSE, INTC_ARG);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_on_vblank)
+}
+
+fn e_on_vblank(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(on_vblank(c, INTC_CAUSE, INTC_ARG)))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

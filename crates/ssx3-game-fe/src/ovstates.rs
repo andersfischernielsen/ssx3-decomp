@@ -6,11 +6,43 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::reg::A0;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::GP;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::input::read_input;
+
+#[cfg(test)]
+macro_rules! event_adapter {
+    ($name:ident, $body:ident) => {
+        fn $name(c: &mut Cpu) {
+            let this = abi::arg64(c, 0);
+            let object = abi::arg64(c, 1);
+            let event = abi::arg64(c, 2);
+            let ra = c.g[RA][0];
+            if $body(c, this, object, event).is_ok() {
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
+
+#[cfg(test)]
+macro_rules! void_adapter {
+    ($name:ident, $body:ident) => {
+        fn $name(c: &mut Cpu) {
+            let ra = c.g[RA][0];
+            let this = abi::arg64(c, 0);
+            if $body(c, this).is_ok() {
+                c.g[RA][0] = ra;
+                abi::ret(c);
+            }
+        }
+    };
+}
 
 const STATE_VTABLE: u32 = 8;
 const STATE_KIND: u32 = 0x0c;
@@ -503,67 +535,72 @@ pub fn main_menu_on_child_event(c: &mut Cpu, this: u64, child: u64, event: u64) 
 
 pub fn title_on_child_event() {}
 
-macro_rules! void_adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let this = abi::arg64(c, 0);
-            if $body(c, this).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
-macro_rules! result_adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let ra = c.g[RA][0];
-            let this = abi::arg64(c, 0);
-            if let Ok(result) = $body(c, this) {
-                c.g[V0][0] = result as u64;
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
-}
-
 #[cfg(test)]
 void_adapter!(title_init_a, title_init);
-result_adapter!(title_transition_in_a, title_transition_in);
-void_adapter!(title_update_a, title_update);
-void_adapter!(main_menu_update_a, main_menu_update);
-void_adapter!(main_menu_render_a, main_menu_on_render);
+fn title_transition_in_a(c: &mut Cpu) {
+    adapt(c, title_transition_in_a_entry)
+}
+
+fn title_transition_in_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(title_transition_in(c, this)? as u64))
+}
+
+fn title_update_a(c: &mut Cpu) {
+    adapt(c, title_update_a_entry)
+}
+
+fn title_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    title_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn main_menu_update_a(c: &mut Cpu) {
+    adapt(c, main_menu_update_a_entry)
+}
+
+fn main_menu_update_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    main_menu_update(c, this)?;
+    Ok(Out::VOID)
+}
+
+fn main_menu_render_a(c: &mut Cpu) {
+    adapt(c, main_menu_render_a_entry)
+}
+
+fn main_menu_render_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    main_menu_on_render(c, this)?;
+    Ok(Out::VOID)
+}
+
 #[cfg(test)]
 void_adapter!(main_menu_init_a, main_menu_init);
 
 fn title_widget_created_a(c: &mut Cpu) {
-    let item = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if title_on_widget_created(c, item).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, title_widget_created_a_entry)
 }
 
-macro_rules! event_adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let this = abi::arg64(c, 0);
-            let object = abi::arg64(c, 1);
-            let event = abi::arg64(c, 2);
-            let ra = c.g[RA][0];
-            if $body(c, this, object, event).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn title_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    title_on_widget_created(c, item)?;
+    Ok(Out::VOID)
 }
 
-event_adapter!(title_widget_action_a, title_on_widget_action);
+fn title_widget_action_a(c: &mut Cpu) {
+    adapt(c, title_widget_action_a_entry)
+}
+
+fn title_widget_action_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let object = a.d(1);
+    let event = a.d(2);
+    title_on_widget_action(c, this, object, event)?;
+    Ok(Out::VOID)
+}
+
 #[cfg(test)]
 event_adapter!(main_menu_widget_action_a, main_menu_on_widget_action);
 #[cfg(test)]
@@ -575,67 +612,93 @@ fn title_child_event_a(c: &mut Cpu) {
 }
 
 fn title_widget_notify_a(c: &mut Cpu) {
-    let event = abi::arg64(c, 2);
+    adapt(c, title_widget_notify_a_entry)
+}
+
+fn title_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let event = a.d(2);
     abi::set_ret(c, title_on_widget_notify(event));
-    abi::ret(c);
+    Ok(Out::VOID)
 }
 
 fn main_menu_ctor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let engine = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if let Ok(result) = main_menu_ctor(c, this, engine) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, main_menu_ctor_a_entry)
+}
+
+fn main_menu_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    Ok(Out::raw(main_menu_ctor(c, this, engine)?))
 }
 
 fn main_menu_widget_notify_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let event = abi::arg64(c, 2);
-    let result = main_menu_on_widget_notify(c, this, event);
-    abi::set_ret(c, result);
-    abi::ret(c);
+    adapt(c, main_menu_widget_notify_a_entry)
+}
+
+fn main_menu_widget_notify_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let event = a.d(2);
+    Ok(Out::word(main_menu_on_widget_notify(c, this, event)))
 }
 
 fn bonus_material_ctor_a(c: &mut Cpu) {
-    let this = abi::arg64(c, 0);
-    let engine = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if let Ok(result) = bonus_material_ctor(c, this, engine) {
-        c.g[V0][0] = result;
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, bonus_material_ctor_a_entry)
 }
 
-macro_rules! dtor_adapter {
-    ($name:ident, $body:ident) => {
-        fn $name(c: &mut Cpu) {
-            let this = abi::arg64(c, 0);
-            let flags = abi::arg64(c, 1);
-            let ra = c.g[RA][0];
-            if $body(c, this, flags).is_ok() {
-                c.g[RA][0] = ra;
-                abi::ret(c);
-            }
-        }
-    };
+fn bonus_material_ctor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let engine = a.d(1);
+    Ok(Out::raw(bonus_material_ctor(c, this, engine)?))
 }
 
-dtor_adapter!(title_dtor_a, title_dtor);
-dtor_adapter!(main_menu_dtor_a, main_menu_dtor);
-result_adapter!(title_ctor_2_a, title_ctor_2);
-result_adapter!(main_menu_ctor_2_a, main_menu_ctor_2);
+fn title_dtor_a(c: &mut Cpu) {
+    adapt(c, title_dtor_a_entry)
+}
+
+fn title_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    title_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+fn main_menu_dtor_a(c: &mut Cpu) {
+    adapt(c, main_menu_dtor_a_entry)
+}
+
+fn main_menu_dtor_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    let flags = a.d(1);
+    main_menu_dtor(c, this, flags)?;
+    Ok(Out::VOID)
+}
+
+fn title_ctor_2_a(c: &mut Cpu) {
+    adapt(c, title_ctor_2_a_entry)
+}
+
+fn title_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(title_ctor_2(c, this)?))
+}
+
+fn main_menu_ctor_2_a(c: &mut Cpu) {
+    adapt(c, main_menu_ctor_2_a_entry)
+}
+
+fn main_menu_ctor_2_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(main_menu_ctor_2(c, this)?))
+}
 
 fn main_menu_widget_created_a(c: &mut Cpu) {
-    let item = abi::arg64(c, 1);
-    let ra = c.g[RA][0];
-    if main_menu_on_widget_created(c, item).is_ok() {
-        c.g[RA][0] = ra;
-        abi::ret(c);
-    }
+    adapt(c, main_menu_widget_created_a_entry)
+}
+
+fn main_menu_widget_created_a_entry(c: &mut Cpu, a: &Args) -> Done {
+    let item = a.d(1);
+    main_menu_on_widget_created(c, item)?;
+    Ok(Out::VOID)
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

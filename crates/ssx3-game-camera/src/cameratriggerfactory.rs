@@ -26,7 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{ChaseAlgorithm, Rider, read_rider, with_chase};
 use ssx3_game_base::scratch::lend;
 
@@ -590,36 +590,48 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_chase_camera_algorithm_ctor(c: &mut Cpu) {
+    adapt(c, e_chase_camera_algorithm_ctor)
 }
 
-fn a_chase_camera_algorithm_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = chase_camera_algorithm_ctor(c, arg(c, 0));
-    done(c, ra, r);
+fn e_chase_camera_algorithm_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(chase_camera_algorithm_ctor(c, a.w(0))?))
 }
 
 fn a_camera_trigger_read_action_type1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_read_action_type1(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_trigger_read_action_type1)
+}
+
+fn e_camera_trigger_read_action_type1(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_read_action_type1(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_trigger_read_action_type0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_read_action_type0(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_trigger_read_action_type0)
+}
+
+fn e_camera_trigger_read_action_type0(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_read_action_type0(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_trigger_read_action_type2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_read_action_type2(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_trigger_read_action_type2)
+}
+
+fn e_camera_trigger_read_action_type2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_trigger_read_action_type2(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_trigger_read_action_type3(c: &mut Cpu) {
@@ -629,45 +641,67 @@ fn a_camera_trigger_read_action_type3(c: &mut Cpu) {
 }
 
 fn a_camera_sphere_trigger_get_bounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_sphere_trigger_get_bounds(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_sphere_trigger_get_bounds)
+}
+
+fn e_camera_sphere_trigger_get_bounds(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_sphere_trigger_get_bounds(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_sphere_trigger_contains_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_sphere_trigger_contains_point(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_sphere_trigger_contains_point)
+}
+
+fn e_camera_sphere_trigger_contains_point(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_sphere_trigger_contains_point(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_camera_box_trigger_get_bounds(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_box_trigger_get_bounds(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_box_trigger_get_bounds)
+}
+
+fn e_camera_box_trigger_get_bounds(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_box_trigger_get_bounds(c, a.w(0), a.w(1))?))
 }
 
 fn a_vec3_max_component(c: &mut Cpu) {
-    let r = vec3_max_component(c, arg(c, 0));
-    set_fret(c, r);
-    ret(c);
+    adapt(c, e_vec3_max_component)
+}
+
+fn e_vec3_max_component(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(vec3_max_component(c, a.w(0))))
 }
 
 fn a_bounded_camera_algorithm_base_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_base_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_bounded_camera_algorithm_base_ctor)
+}
+
+fn e_bounded_camera_algorithm_base_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bounded_camera_algorithm_base_ctor(c, a.w(0))?))
 }
 
 fn a_bounded_camera_algorithm_base_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_base_reset(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_bounded_camera_algorithm_base_reset)
+}
+
+fn e_bounded_camera_algorithm_base_reset(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bounded_camera_algorithm_base_reset(c, a.w(0))?))
 }
 
 fn a_bounded_camera_algorithm_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_bounded_camera_algorithm_ctor)
+}
+
+fn e_bounded_camera_algorithm_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bounded_camera_algorithm_ctor(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

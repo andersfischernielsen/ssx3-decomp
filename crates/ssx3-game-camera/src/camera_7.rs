@@ -27,7 +27,7 @@
 /// `Math_SinCos(float* sin, float* cos, float x)` (`x` in `f12`).
 #[cfg(test)]
 const SIN_COS: u32 = 0x0031_be50;
-use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
+use crate::abi::{arg, farg, ret};
 use crate::call::{Unwound, gcall, gvcall};
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::{read_chase, read_rider, with_chase};
 use ssx3_game_base::scratch::lend;
 
@@ -625,58 +626,82 @@ pub fn chase_camera_algorithm_apply_air_swing(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-macro_rules! word_getter_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let r = $f(c, arg(c, 0));
-            set_ret(c, r);
-            ret(c);
-        }
-    };
+fn a_rider_camera_target_get_surface_type(c: &mut Cpu) {
+    adapt(c, e_rider_camera_target_get_surface_type)
 }
 
-macro_rules! float_getter_adapter {
-    ($name:ident, $f:ident) => {
-        fn $name(c: &mut Cpu) {
-            let r = $f(c, arg(c, 0));
-            set_fret(c, r);
-            ret(c);
-        }
-    };
+fn e_rider_camera_target_get_surface_type(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_camera_target_get_surface_type(c, a.w(0))))
 }
 
-word_getter_adapter!(
-    a_rider_camera_target_get_surface_type,
-    rider_camera_target_get_surface_type
-);
-float_getter_adapter!(
-    a_rider_camera_target_get_takeoff_pop,
-    rider_camera_target_get_takeoff_pop
-);
-word_getter_adapter!(a_rider_camera_target_is_ollie, rider_camera_target_is_ollie);
-word_getter_adapter!(
-    a_rider_camera_target_get_rail_flag,
-    rider_camera_target_get_rail_flag
-);
-word_getter_adapter!(
-    a_rider_camera_target_get_landing_normal,
-    rider_camera_target_get_landing_normal
-);
-word_getter_adapter!(
-    a_rider_camera_target_get_landing_velocity,
-    rider_camera_target_get_landing_velocity
-);
-float_getter_adapter!(a_algorithm_get_eye_drop, algorithm_get_eye_drop);
+fn a_rider_camera_target_get_takeoff_pop(c: &mut Cpu) {
+    adapt(c, e_rider_camera_target_get_takeoff_pop)
+}
+
+fn e_rider_camera_target_get_takeoff_pop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(rider_camera_target_get_takeoff_pop(c, a.w(0))))
+}
+
+fn a_rider_camera_target_is_ollie(c: &mut Cpu) {
+    adapt(c, e_rider_camera_target_is_ollie)
+}
+
+fn e_rider_camera_target_is_ollie(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_camera_target_is_ollie(c, a.w(0))))
+}
+
+fn a_rider_camera_target_get_rail_flag(c: &mut Cpu) {
+    adapt(c, e_rider_camera_target_get_rail_flag)
+}
+
+fn e_rider_camera_target_get_rail_flag(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_camera_target_get_rail_flag(c, a.w(0))))
+}
+
+fn a_rider_camera_target_get_landing_normal(c: &mut Cpu) {
+    adapt(c, e_rider_camera_target_get_landing_normal)
+}
+
+fn e_rider_camera_target_get_landing_normal(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_camera_target_get_landing_normal(c, a.w(0))))
+}
+
+fn a_rider_camera_target_get_landing_velocity(c: &mut Cpu) {
+    adapt(c, e_rider_camera_target_get_landing_velocity)
+}
+
+fn e_rider_camera_target_get_landing_velocity(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_camera_target_get_landing_velocity(
+        c,
+        a.w(0),
+    )))
+}
+
+fn a_algorithm_get_eye_drop(c: &mut Cpu) {
+    adapt(c, e_algorithm_get_eye_drop)
+}
+
+fn e_algorithm_get_eye_drop(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::fpu(algorithm_get_eye_drop(c, a.w(0))))
+}
 
 fn a_algorithm_reset_for_rider(c: &mut Cpu) {
-    let id = arg64(c, 1);
-    algorithm_reset_for_rider(c, arg(c, 0), id);
-    ret(c);
+    adapt(c, e_algorithm_reset_for_rider)
+}
+
+fn e_algorithm_reset_for_rider(c: &mut Cpu, a: &Args) -> Done {
+    let id = a.d(1);
+    algorithm_reset_for_rider(c, a.w(0), id);
+    Ok(Out::VOID)
 }
 
 fn a_algorithm_get_tuning(c: &mut Cpu) {
-    algorithm_get_tuning(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_algorithm_get_tuning)
+}
+
+fn e_algorithm_get_tuning(c: &mut Cpu, a: &Args) -> Done {
+    algorithm_get_tuning(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_debug_printf_stub(c: &mut Cpu) {

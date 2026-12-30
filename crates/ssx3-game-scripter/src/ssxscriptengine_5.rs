@@ -39,11 +39,12 @@
 /// `ScriptEngine_GetInstance()`.
 #[cfg(test)]
 const GET_INSTANCE: u32 = 0x0027_d2e8;
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::read_script_player_entity;
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_base::script_engine::{
@@ -686,122 +687,198 @@ pub fn script_engine_script_db_ctor(c: &mut Cpu, this: u32) -> R<u32> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_cam_is_bound(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_cam_is_bound_to_process(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_cam_is_bound)
+}
+
+fn e_cam_is_bound(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_obj_cam_is_bound_to_process(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_cam_v02(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_cam_v02(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_cam_v02)
+}
+
+fn e_cam_v02(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_obj_cam_v02(c, a.w(0))?))
 }
 
 fn a_cam_v03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_cam_v03(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_cam_v03)
+}
+
+fn e_cam_v03(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_obj_cam_v03(c, a.w(0))?))
 }
 
 fn a_cam_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_cam_activate(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cam_activate)
+}
+
+fn e_cam_activate(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_cam_activate(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_cam_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_obj_cam_deactivate(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_cam_deactivate)
+}
+
+fn e_cam_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    script_obj_cam_deactivate(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_script_obj_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_rider_ctor)
+}
+
+fn e_rider_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_script_obj_ctor(c, a.w(0))?))
 }
 
 fn a_rider_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_script_obj_deactivate(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_deactivate)
+}
+
+fn e_rider_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    rider_script_obj_deactivate(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_accept_command(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_script_obj_accept_command(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_rider_accept_command)
+}
+
+fn e_rider_accept_command(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_script_obj_accept_command(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_rider_matches_slot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_script_obj_matches_rider_slot(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_rider_matches_slot)
+}
+
+fn e_rider_matches_slot(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_script_obj_matches_rider_slot(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 fn a_audio_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_audio_obj_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_audio_ctor)
+}
+
+fn e_audio_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_audio_obj_ctor(c, a.w(0))?))
 }
 
 fn a_audio_activate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_audio_obj_activate(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_audio_activate)
+}
+
+fn e_audio_activate(c: &mut Cpu, a: &Args) -> Done {
+    script_audio_obj_activate(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_audio_accept_command(c: &mut Cpu) {
-    let v = script_audio_obj_accept_command(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_audio_accept_command)
+}
+
+fn e_audio_accept_command(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_audio_obj_accept_command(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )))
 }
 
 fn a_view_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_obj_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_view_update)
+}
+
+fn e_view_update(c: &mut Cpu, a: &Args) -> Done {
+    script_view_obj_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_view_get_binding(c: &mut Cpu) {
-    let v = script_view_obj_get_binding(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_view_get_binding)
+}
+
+fn e_view_get_binding(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_view_obj_get_binding(c, a.w(0), a.w(1))))
 }
 
 fn a_view_add_cam(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_obj_add_cam(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_view_add_cam)
+}
+
+fn e_view_add_cam(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_view_obj_add_cam(c, a.w(0), a.w(1))?))
 }
 
 fn a_view_set_transition(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_obj_set_transition(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_view_set_transition)
+}
+
+fn e_view_set_transition(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_view_obj_set_transition(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_view_accept_command(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_obj_accept_command(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_view_accept_command)
+}
+
+fn e_view_accept_command(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_view_obj_accept_command(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_view_reset(c: &mut Cpu) {
-    script_view_obj_reset(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_view_reset)
+}
+
+fn e_view_reset(c: &mut Cpu, a: &Args) -> Done {
+    script_view_obj_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_view_get_slot_cam(c: &mut Cpu) {
-    let v = script_view_obj_get_slot_cam(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_view_get_slot_cam)
+}
+
+fn e_view_get_slot_cam(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_view_obj_get_slot_cam(c, a.w(0), a.w(1))))
 }
 
 fn a_script_db_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_script_db_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_script_db_ctor)
+}
+
+fn e_script_db_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_script_db_ctor(c, a.w(0))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

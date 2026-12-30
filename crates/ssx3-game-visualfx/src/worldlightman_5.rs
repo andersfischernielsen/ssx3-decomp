@@ -20,6 +20,7 @@ use crate::abi::ret;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
@@ -1003,11 +1004,11 @@ pub fn attached_emitter_type_data_init_part1(c: &mut Cpu) -> u64 {
 // --- Adapters (thin register layer). -----------------------------------------------------------
 
 fn a_attached_emitter_type_data_init_part1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = attached_emitter_type_data_init_part1(c);
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    ret(c);
+    adapt(c, e_attached_emitter_type_data_init_part1)
+}
+
+fn e_attached_emitter_type_data_init_part1(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(attached_emitter_type_data_init_part1(c)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

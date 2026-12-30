@@ -33,7 +33,6 @@
 //! that ignore them, the `qmfc2` GPR leftovers of `Fence_ctor_3`, VU0 MAC/clip flags, and
 //! incidental `v0` leftovers on void paths. Kernel services: none.
 
-use crate::abi::{arg64, farg};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::flagstate::{FlagGroup, FlagVerts};
@@ -41,7 +40,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -748,63 +747,60 @@ pub fn c_flag_manager_group_build_mesh(c: &mut Cpu, group_full: u64, item_full: 
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_c_flag_manager_group_build_mesh(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_flag_manager_group_build_mesh(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_c_flag_manager_group_build_mesh)
+}
+
+fn e_c_flag_manager_group_build_mesh(c: &mut Cpu, a: &Args) -> Done {
+    c_flag_manager_group_build_mesh(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_fence_ctor_3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_ctor_3(
+    adapt(c, e_fence_ctor_3)
+}
+
+fn e_fence_ctor_3(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(fence_ctor_3(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_fence_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_ctor(
+    adapt(c, e_fence_ctor)
+}
+
+fn e_fence_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(fence_ctor(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        farg(c, 0),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.f(0),
+    )?))
 }
 
 fn a_fence_ctor_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_ctor_2(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_fence_ctor_2)
+}
+
+fn e_fence_ctor_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(fence_ctor_2(c, a.d(0), a.d(1), a.d(2), a.d(3))?))
 }
 
 fn a_fence_propagate_to_neighbour(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_propagate_to_neighbour(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_fence_propagate_to_neighbour)
+}
+
+fn e_fence_propagate_to_neighbour(c: &mut Cpu, a: &Args) -> Done {
+    fence_propagate_to_neighbour(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

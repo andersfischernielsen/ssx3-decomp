@@ -32,7 +32,6 @@
 //! make an event due), and stale argument registers for callees that ignore them. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use crate::fx_buffers::{WAKE_LINES, read_wake_lines};
 use crate::guest::Addr;
@@ -41,7 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_particle_emitter};
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::attached_emitter_fx::read_attached_fx;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
@@ -806,40 +805,59 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_board_wake_fx_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = board_wake_fx_render(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_board_wake_fx_render)
+}
+
+fn e_board_wake_fx_render(c: &mut Cpu, a: &Args) -> Done {
+    board_wake_fx_render(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_spray_fx_add_random_velocity(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let out = arg(c, 1);
+    adapt(c, e_dynamic_spray_fx_add_random_velocity)
+}
+
+fn e_dynamic_spray_fx_add_random_velocity(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let out = a.w(1);
     scatter_emit_position(c, this, out);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_dynamic_spray_fx_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_spray_fx_reset(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_spray_fx_reset)
+}
+
+fn e_dynamic_spray_fx_reset(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_spray_fx_reset(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_dynamic_spray_fx_setup_emitters(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_dynamic_spray_fx_setup_emitters(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_dynamic_spray_fx_setup_emitters)
+}
+
+fn e_c_dynamic_spray_fx_setup_emitters(c: &mut Cpu, a: &Args) -> Done {
+    c_dynamic_spray_fx_setup_emitters(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 pub fn a_dynamic_spray_fx_update_emitter0(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_spray_fx_update_emitter0(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_spray_fx_update_emitter0)
+}
+
+fn e_dynamic_spray_fx_update_emitter0(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_spray_fx_update_emitter0(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 pub fn a_dynamic_spray_update_emitter3(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = dynamic_spray_update_emitter3(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_dynamic_spray_update_emitter3)
+}
+
+fn e_dynamic_spray_update_emitter3(c: &mut Cpu, a: &Args) -> Done {
+    dynamic_spray_update_emitter3(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// Authored adapters, installed by tests only (address, adapter, name); the orchestrator moves

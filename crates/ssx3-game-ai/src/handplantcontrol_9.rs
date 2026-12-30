@@ -35,13 +35,13 @@
 //! stale argument registers the callees do not read (`a1`-`a3` of the math calls, `a1` and up of
 //! `UpdateVelocity`). Kernel services: none.
 
-use crate::abi::{arg, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_handler::{read_handplant_motion, with_handplant_motion};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -493,44 +493,47 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-/// As [`done_void`], leaving the function's result in `v0`.
-fn done_val(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_rider_handplant_state_ctor(c: &mut Cpu) {
+    adapt(c, e_rider_handplant_state_ctor)
 }
 
-fn a_rider_handplant_state_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_handplant_state_ctor(c, arg(c, 0), arg(c, 1));
-    done_val(c, ra, r);
+fn e_rider_handplant_state_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_handplant_state_ctor(c, a.w(0), a.w(1))?))
 }
 
 fn a_rider_wipeout_sub_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_wipeout_sub_ctor(c, arg(c, 0), arg(c, 1));
-    done_val(c, ra, r);
+    adapt(c, e_rider_wipeout_sub_ctor)
+}
+
+fn e_rider_wipeout_sub_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_wipeout_sub_ctor(c, a.w(0), a.w(1))?))
 }
 
 fn a_rider_anim_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_anim_dtor(c, arg(c, 0), arg(c, 1));
-    done_val(c, ra, r);
+    adapt(c, e_rider_anim_dtor)
+}
+
+fn e_rider_anim_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rider_anim_dtor(c, a.w(0), a.w(1))?))
 }
 
 fn a_rider_handplant_state_setup(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let duration = farg(c, 0);
-    let r = rider_handplant_state_setup(c, arg(c, 0), arg(c, 1), duration);
-    done_void(c, ra, r);
+    adapt(c, e_rider_handplant_state_setup)
+}
+
+fn e_rider_handplant_state_setup(c: &mut Cpu, a: &Args) -> Done {
+    let duration = a.f(0);
+    rider_handplant_state_setup(c, a.w(0), a.w(1), duration)?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_handplant_state_exit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_handplant_state_exit(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_rider_handplant_state_exit)
+}
+
+fn e_rider_handplant_state_exit(c: &mut Cpu, a: &Args) -> Done {
+    rider_handplant_state_exit(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

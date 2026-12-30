@@ -47,6 +47,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::inseq_state::{
     read_block_entry, read_script_player, read_script_player_entity,
 };
@@ -1130,81 +1131,116 @@ pub fn script_engine_load_main_scripts(c: &mut Cpu, this: u32) -> R<()> {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_data_get_info(c: &mut Cpu) {
-    let v = script_data_get_info(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_data_get_info)
+}
+
+fn e_data_get_info(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_data_get_info(c, a.w(0))))
 }
 
 fn a_view_get_params(c: &mut Cpu) {
-    let v = script_view_get_params(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_view_get_params)
+}
+
+fn e_view_get_params(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_view_get_params(c, a.w(0))))
 }
 
 fn a_cam_get_manual_params(c: &mut Cpu) {
-    let v = script_cam_get_manual_params(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_cam_get_manual_params)
+}
+
+fn e_cam_get_manual_params(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_cam_get_manual_params(c, a.w(0))))
 }
 
 fn a_rider_get_params(c: &mut Cpu) {
-    let v = script_rider_get_params(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_rider_get_params)
+}
+
+fn e_rider_get_params(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_rider_get_params(c, a.w(0))))
 }
 
 fn a_data_get_bank_list(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_data_get_bank_list(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_data_get_bank_list)
+}
+
+fn e_data_get_bank_list(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_data_get_bank_list(c, a.w(0))?))
 }
 
 fn a_get_instance_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_instance_script(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_get_instance_script)
+}
+
+fn e_get_instance_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_instance_script(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_find_anim_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_find_anim_bank(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_find_anim_bank)
+}
+
+fn e_find_anim_bank(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_find_anim_bank(c, a.w(0), a.w(1))?))
 }
 
 fn a_find_sound_bank(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_find_sound_bank(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_find_sound_bank)
+}
+
+fn e_find_sound_bank(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_find_sound_bank(c, a.w(0), a.w(1))?))
 }
 
 fn a_rider_get_anim_bank_entry(c: &mut Cpu) {
-    rider_script_obj_get_anim_bank_entry(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    ret(c);
+    adapt(c, e_rider_get_anim_bank_entry)
+}
+
+fn e_rider_get_anim_bank_entry(c: &mut Cpu, a: &Args) -> Done {
+    rider_script_obj_get_anim_bank_entry(c, a.w(0), a.w(1), a.w(2), a.w(3));
+    Ok(Out::VOID)
 }
 
 fn a_list_stop(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_list_stop_2(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_list_stop)
+}
+
+fn e_list_stop(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_list_stop_2(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_view_obj_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_obj_ctor(c, arg(c, 0));
-    done(c, ra, r);
+    adapt(c, e_view_obj_ctor)
+}
+
+fn e_view_obj_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_view_obj_ctor(c, a.w(0))?))
 }
 
 fn a_view_obj_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_view_obj_deactivate(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_view_obj_deactivate)
+}
+
+fn e_view_obj_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    script_view_obj_deactivate(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_cut_to_shot(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let curr = crate::abi::farg(c, 0);
-    let r = script_view_obj_cut_to_shot(c, arg(c, 0), arg(c, 1), curr);
-    done_void(c, ra, r);
+    adapt(c, e_cut_to_shot)
+}
+
+fn e_cut_to_shot(c: &mut Cpu, a: &Args) -> Done {
+    let curr = a.f(0);
+    script_view_obj_cut_to_shot(c, a.w(0), a.w(1), curr)?;
+    Ok(Out::VOID)
 }
 
 fn a_view_obj_apply(c: &mut Cpu) {
@@ -1215,47 +1251,67 @@ fn a_view_obj_apply(c: &mut Cpu) {
 }
 
 fn a_audio_obj_deactivate(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_audio_obj_deactivate(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_audio_obj_deactivate)
+}
+
+fn e_audio_obj_deactivate(c: &mut Cpu, a: &Args) -> Done {
+    script_audio_obj_deactivate(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_get_transition_target(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_get_transition_target(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    done(c, ra, r);
+    adapt(c, e_get_transition_target)
+}
+
+fn e_get_transition_target(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_get_transition_target(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+    )?))
 }
 
 fn a_choose_script(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_choose_script(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done(c, ra, r);
+    adapt(c, e_choose_script)
+}
+
+fn e_choose_script(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(script_engine_choose_script(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 fn a_load_bank_sync(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_load_bank_sync(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    done_void(c, ra, r);
+    adapt(c, e_load_bank_sync)
+}
+
+fn e_load_bank_sync(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_load_bank_sync(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5))?;
+    Ok(Out::VOID)
 }
 
 fn a_load_world_scripts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_load_world_scripts(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_load_world_scripts)
+}
+
+fn e_load_world_scripts(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_load_world_scripts(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_load_main_scripts(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = script_engine_load_main_scripts(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_load_main_scripts)
+}
+
+fn e_load_main_scripts(c: &mut Cpu, a: &Args) -> Done {
+    script_engine_load_main_scripts(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

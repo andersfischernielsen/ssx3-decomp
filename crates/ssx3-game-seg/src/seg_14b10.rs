@@ -16,13 +16,12 @@
 //! boundary fixtures never make an event due), and stale argument registers for callees that
 //! ignore them. Kernel services: none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
@@ -347,69 +346,98 @@ fn done_u64(c: &mut Cpu, ra: u64, v: u64) {
     c.pc = ra as u32;
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_trick_build_name(c: &mut Cpu) {
+    adapt(c, e_trick_build_name)
 }
 
-fn a_trick_build_name(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let out = arg(c, 0);
-    let id = arg(c, 1);
-    let v = trick_build_name(c, out, id);
-    done_u64(c, ra, v);
+fn e_trick_build_name(c: &mut Cpu, a: &Args) -> Done {
+    let out = a.w(0);
+    let id = a.w(1);
+    Ok(Out::raw(trick_build_name(c, out, id)))
 }
 
 fn a_race_state_end_race_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = race_state_end_race_enter(c);
-    done_void(c, ra, r);
+    adapt(c, e_race_state_end_race_enter)
+}
+
+fn e_race_state_end_race_enter(c: &mut Cpu, _: &Args) -> Done {
+    race_state_end_race_enter(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_race_state_pre_race_enter_00113d18(c: &mut Cpu) {
-    let this = arg(c, 0);
-    let ai = arg(c, 1);
+    adapt(c, e_race_state_pre_race_enter_00113d18)
+}
+
+fn e_race_state_pre_race_enter_00113d18(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let ai = a.w(1);
     race_state_pre_race_enter_00113d18(c, this, ai);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_race_state_pre_race_update_00113d28(c: &mut Cpu) {
+    adapt(c, e_race_state_pre_race_update_00113d28)
+}
+
+fn e_race_state_pre_race_update_00113d28(c: &mut Cpu, _: &Args) -> Done {
     race_state_pre_race_update_00113d28(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_race_state_pre_race_exit_00113d30(c: &mut Cpu) {
+    adapt(c, e_race_state_pre_race_exit_00113d30)
+}
+
+fn e_race_state_pre_race_exit_00113d30(c: &mut Cpu, _: &Args) -> Done {
     race_state_pre_race_exit_00113d30(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_race_state_end_race_update_00113e40(c: &mut Cpu) {
+    adapt(c, e_race_state_end_race_update_00113e40)
+}
+
+fn e_race_state_end_race_update_00113e40(c: &mut Cpu, _: &Args) -> Done {
     race_state_end_race_update_00113e40(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_race_state_end_race_exit_00113e48(c: &mut Cpu) {
+    adapt(c, e_race_state_end_race_exit_00113e48)
+}
+
+fn e_race_state_end_race_exit_00113e48(c: &mut Cpu, _: &Args) -> Done {
     race_state_end_race_exit_00113e48(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_race_state_shutdown_enter_00113e50(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let ai = arg64(c, 1);
-    let r = race_state_shutdown_enter_00113e50(c, ai);
-    done_void(c, ra, r);
+    adapt(c, e_race_state_shutdown_enter_00113e50)
+}
+
+fn e_race_state_shutdown_enter_00113e50(c: &mut Cpu, a: &Args) -> Done {
+    let ai = a.d(1);
+    race_state_shutdown_enter_00113e50(c, ai)?;
+    Ok(Out::VOID)
 }
 
 fn a_race_state_shutdown_update_00113e70(c: &mut Cpu) {
+    adapt(c, e_race_state_shutdown_update_00113e70)
+}
+
+fn e_race_state_shutdown_update_00113e70(c: &mut Cpu, _: &Args) -> Done {
     race_state_shutdown_update_00113e70(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_race_state_shutdown_exit_00113e78(c: &mut Cpu) {
+    adapt(c, e_race_state_shutdown_exit_00113e78)
+}
+
+fn e_race_state_shutdown_exit_00113e78(c: &mut Cpu, _: &Args) -> Done {
     race_state_shutdown_exit_00113e78(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

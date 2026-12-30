@@ -4,13 +4,12 @@
 //! Not reproduced on purpose: cycle charges, the stack frame and saved registers, and the lowered
 //! `sp` that the method sees.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,10 +50,13 @@ fn done(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_be_library_get_interface(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let kind = arg64(c, 1);
-    let r = be_library_get_interface(c, kind);
-    done(c, ra, r);
+    adapt(c, e_be_library_get_interface)
+}
+
+fn e_be_library_get_interface(c: &mut Cpu, a: &Args) -> Done {
+    let kind = a.d(1);
+    be_library_get_interface(c, kind)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -22,11 +22,11 @@
 //! registers for callees that ignore them, and event back-edge delivery timing. Kernel services:
 //! none. No function is held out of `TYPED`.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
+use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
@@ -119,6 +119,9 @@ enum ColorValue {
 }
 
 use ColorValue::{Bits, Lit};
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::RA;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// The 56 `sColor_40C0` (r, g, b, a) globals at 0x4d53f0..=0x4d5760 (step 0x10) and the four
 /// words each one is set to.
@@ -218,72 +221,84 @@ pub fn visual_effects_global_ctors(c: &mut Cpu) -> R<()> {
 // --- Register adapters. ------------------------------------------------------------------------
 
 fn a_serialize_write_u32(c: &mut Cpu) {
-    let stream = arg(c, 0);
-    let value = farg(c, 0);
-    let v = serialize_write_u32(c, stream, value);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_serialize_write_u32)
+}
+
+fn e_serialize_write_u32(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let value = a.f(0);
+    Ok(Out::word(serialize_write_u32(c, stream, value)))
 }
 
 fn a_serialize_write_u32_2(c: &mut Cpu) {
-    let stream = arg(c, 0);
-    let value = arg(c, 1);
-    let v = serialize_write_u32_2(c, stream, value);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_serialize_write_u32_2)
+}
+
+fn e_serialize_write_u32_2(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let value = a.w(1);
+    Ok(Out::word(serialize_write_u32_2(c, stream, value)))
 }
 
 fn a_serialize_write_u8(c: &mut Cpu) {
-    let stream = arg(c, 0);
-    let value = arg(c, 1) as u8;
-    let v = serialize_write_u8(c, stream, value);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_serialize_write_u8)
+}
+
+fn e_serialize_write_u8(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let value = a.w(1) as u8;
+    Ok(Out::word(serialize_write_u8(c, stream, value)))
 }
 
 fn a_serialize_read_u32(c: &mut Cpu) {
-    let stream = arg(c, 0);
-    let out = arg(c, 1);
-    let v = serialize_read_u32(c, stream, out);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_serialize_read_u32)
+}
+
+fn e_serialize_read_u32(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let out = a.w(1);
+    Ok(Out::word(serialize_read_u32(c, stream, out)))
 }
 
 fn a_serialize_read_u32_2(c: &mut Cpu) {
-    let stream = arg(c, 0);
-    let out = arg(c, 1);
-    let v = serialize_read_u32_2(c, stream, out);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_serialize_read_u32_2)
+}
+
+fn e_serialize_read_u32_2(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let out = a.w(1);
+    Ok(Out::word(serialize_read_u32_2(c, stream, out)))
 }
 
 fn a_serialize_read_u8(c: &mut Cpu) {
-    let stream = arg(c, 0);
-    let out = arg(c, 1);
-    let v = serialize_read_u8(c, stream, out);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_serialize_read_u8)
+}
+
+fn e_serialize_read_u8(c: &mut Cpu, a: &Args) -> Done {
+    let stream = a.w(0);
+    let out = a.w(1);
+    Ok(Out::word(serialize_read_u8(c, stream, out)))
 }
 
 fn a_visual_effects_static_init(c: &mut Cpu) {
-    let initialize = arg64(c, 0);
-    let priority = arg64(c, 1);
-    let v = visual_effects_static_init(c, initialize, priority);
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_visual_effects_static_init)
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn e_visual_effects_static_init(c: &mut Cpu, a: &Args) -> Done {
+    let initialize = a.d(0);
+    let priority = a.d(1);
+    Ok(Out::raw(visual_effects_static_init(
+        c, initialize, priority,
+    )))
 }
 
 fn a_visual_effects_global_ctors(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = visual_effects_global_ctors(c);
-    done_void(c, ra, r);
+    adapt(c, e_visual_effects_global_ctors)
+}
+
+fn e_visual_effects_global_ctors(c: &mut Cpu, _: &Args) -> Done {
+    visual_effects_global_ctors(c)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

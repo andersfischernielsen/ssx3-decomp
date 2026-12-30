@@ -10,7 +10,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 
 /// `void GameModule_ProcessStateChange(GameModule* module)`.
@@ -72,12 +72,11 @@ fn a_request_state(c: &mut Cpu) {
 }
 
 fn a_is_overlay_state_done(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(done) = is_overlay_state_done(c, Addr(arg(c, 0))) {
-        c.g[V0][0] = done;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_is_overlay_state_done)
+}
+
+fn e_is_overlay_state_done(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(is_overlay_state_done(c, Addr(a.w(0)))?))
 }
 
 /// The replacements of this unit: (address, register adapter, name).

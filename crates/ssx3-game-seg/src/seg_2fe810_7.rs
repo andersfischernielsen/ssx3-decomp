@@ -24,7 +24,6 @@
 //! scanline and halt after about a second of rounds), and stale argument registers for callees
 //! that ignore them. Kernel services: none; every function is in `TYPED`.
 
-use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::seg_2fe810_4::lib_mpeg_setup_macroblock_value;
@@ -33,10 +32,9 @@ use crate::seg_2fe810_8::{MbHeader, libmpeg_decode_macroblock_value};
 use crate::seg_2fe810_10::{SlicePos, libmpeg_slice_header_value};
 use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -116,14 +114,6 @@ fn dispatch_callback(c: &mut Cpu, cb: u64, cmd: u64) -> R<u64> {
     })
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 // --- libmpeg_SetIpuMpeg1Bit (0x405b48). --------------------------------------------------------
 
 /// `void libmpeg_SetIpuMpeg1Bit(u32 flag)` (0x405b48): clear bit 23 of the IPU control word at
@@ -137,9 +127,11 @@ pub fn libmpeg_set_ipu_mpeg1_bit(c: &mut Cpu, flag: u32) -> u32 {
 }
 
 fn a_libmpeg_set_ipu_mpeg1_bit(c: &mut Cpu) {
-    let v = libmpeg_set_ipu_mpeg1_bit(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_libmpeg_set_ipu_mpeg1_bit)
+}
+
+fn e_libmpeg_set_ipu_mpeg1_bit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(libmpeg_set_ipu_mpeg1_bit(c, a.w(0))))
 }
 
 // --- libmpeg_WaitBdec (0x405b70). --------------------------------------------------------------
@@ -241,9 +233,11 @@ pub fn libmpeg_wait_bdec(c: &mut Cpu, dec_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_wait_bdec(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_wait_bdec(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_wait_bdec)
+}
+
+fn e_libmpeg_wait_bdec(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_wait_bdec(c, a.d(0))?))
 }
 
 // --- libmpeg_DecodeDmVector (0x405e10). --------------------------------------------------------
@@ -255,9 +249,11 @@ pub fn libmpeg_decode_dm_vector(c: &mut Cpu, dec_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_decode_dm_vector(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_decode_dm_vector(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_decode_dm_vector)
+}
+
+fn e_libmpeg_decode_dm_vector(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_decode_dm_vector(c, a.d(0))?))
 }
 
 // --- libmpeg_DualPrimeArithmetic (0x405e30). ---------------------------------------------------
@@ -401,10 +397,18 @@ pub fn libmpeg_dual_prime_arithmetic(
 }
 
 fn a_libmpeg_dual_prime_arithmetic(c: &mut Cpu) {
-    let v =
-        libmpeg_dual_prime_arithmetic(c, arg(c, 0), arg(c, 1), arg(c, 2), arg64(c, 3), arg64(c, 4));
-    c.g[V0][0] = v;
-    ret(c);
+    adapt(c, e_libmpeg_dual_prime_arithmetic)
+}
+
+fn e_libmpeg_dual_prime_arithmetic(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_dual_prime_arithmetic(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.d(3),
+        a.d(4),
+    )))
 }
 
 // --- libmpeg_MacroblockAddressIncrement (0x405fb8). --------------------------------------------
@@ -462,9 +466,11 @@ pub fn libmpeg_macroblock_address_increment(c: &mut Cpu, dec_full: u64) -> R<u64
 }
 
 fn a_libmpeg_macroblock_address_increment(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_macroblock_address_increment(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_macroblock_address_increment)
+}
+
+fn e_libmpeg_macroblock_address_increment(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_macroblock_address_increment(c, a.d(0))?))
 }
 
 // --- libmpeg_DecodeSlices (0x4060c8). ----------------------------------------------------------
@@ -560,9 +566,11 @@ pub fn libmpeg_decode_slices(c: &mut Cpu, dec_full: u64) -> R<u64> {
 }
 
 fn a_libmpeg_decode_slices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_decode_slices(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_decode_slices)
+}
+
+fn e_libmpeg_decode_slices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_decode_slices(c, a.d(0))?))
 }
 
 // --- libmpeg_SkippedMacroblock (0x406510). -----------------------------------------------------
@@ -770,15 +778,26 @@ pub fn libmpeg_decode_slice(c: &mut Cpu, dec_full: u64, n: u64) -> R<u64> {
 }
 
 fn a_libmpeg_decode_slice(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_decode_slice(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_decode_slice)
+}
+
+fn e_libmpeg_decode_slice(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_decode_slice(c, a.d(0), a.d(1))?))
 }
 
 fn a_libmpeg_skipped_macroblock(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = libmpeg_skipped_macroblock(c, arg64(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    done_u64(c, ra, r);
+    adapt(c, e_libmpeg_skipped_macroblock)
+}
+
+fn e_libmpeg_skipped_macroblock(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(libmpeg_skipped_macroblock(
+        c,
+        a.d(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+        a.w(4),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

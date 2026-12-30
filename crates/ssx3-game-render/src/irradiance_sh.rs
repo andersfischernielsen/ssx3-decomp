@@ -13,11 +13,12 @@
 //! Not reproduced on purpose: cycle charges, stack frames, the saved registers and the leftovers
 //! in registers.
 
-use crate::abi::{arg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::lighting::{Irradiance, with_irradiance};
 
 type R<T> = Result<T, Unwound>;
@@ -109,14 +110,22 @@ fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
 }
 
 fn a_irradiance_clear(c: &mut Cpu) {
-    irradiance_clear(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_irradiance_clear)
+}
+
+fn e_irradiance_clear(c: &mut Cpu, a: &Args) -> Done {
+    irradiance_clear(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_irradiance_build_sh(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = irradiance_build_sh(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|()| 0));
+    adapt(c, e_irradiance_build_sh)
+}
+
+fn e_irradiance_build_sh(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        irradiance_build_sh(c, a.w(0), a.w(1)).map(|()| 0)?,
+    ))
 }
 
 /// Irradiance_Clear called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

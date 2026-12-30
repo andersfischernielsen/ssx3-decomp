@@ -10,14 +10,13 @@
 //! Not reproduced on purpose: cycle charges, the destructor's guest stack frame and saved `ra`,
 //! and scratch `v0`/`v1` leftovers. Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -75,29 +74,21 @@ pub fn light_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: u64) {
-    c.g[V0][0] = r;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-}
-
 fn a_light_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = light_man_ctor(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_light_man_ctor)
+}
+
+fn e_light_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(light_man_ctor(c, a.d(0))))
 }
 
 fn a_light_man_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = light_man_dtor(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_light_man_dtor)
+}
+
+fn e_light_man_dtor(c: &mut Cpu, a: &Args) -> Done {
+    light_man_dtor(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

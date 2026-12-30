@@ -32,7 +32,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, SND_PLAY_OPTS, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
     with_audio_base,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{GameCamera, Rider, read_rider};
 use ssx3_game_base::vbase::vbase;
 
@@ -292,10 +292,13 @@ pub fn ssx_audio_system_update_speech_ducking(c: &mut Cpu, this: u64) -> R<()> {
 }
 
 fn a_ssx_audio_system_update_speech_ducking(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = ssx_audio_system_update_speech_ducking(c, this);
-    done_void(c, ra, r);
+    adapt(c, e_ssx_audio_system_update_speech_ducking)
+}
+
+fn e_ssx_audio_system_update_speech_ducking(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    ssx_audio_system_update_speech_ducking(c, this)?;
+    Ok(Out::VOID)
 }
 
 // --- SSXAudioSystem_UpdateMixRamp (0x2887f8). --------------------------------------------------
@@ -512,10 +515,12 @@ pub fn ssx_audio_get_view_pos(c: &mut Cpu, index: u64) -> R<u32> {
 }
 
 fn a_ssx_audio_get_view_pos(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let index = arg64(c, 1);
-    let r = ssx_audio_get_view_pos(c, index);
-    done_v0(c, ra, r);
+    adapt(c, e_ssx_audio_get_view_pos)
+}
+
+fn e_ssx_audio_get_view_pos(c: &mut Cpu, a: &Args) -> Done {
+    let index = a.d(1);
+    Ok(Out::word(ssx_audio_get_view_pos(c, index)?))
 }
 
 /// `bool SSXAudioSystem_IsAnyViewInRange(self, const Vec4* pos, float radius)` (0x288c08):

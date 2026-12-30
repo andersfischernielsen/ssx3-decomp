@@ -48,7 +48,7 @@ use crate::ssxapp::{nash_classify_instance, nash_classify_patch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::nash::{read_cell, read_hash};
 use ssx3_game_base::race::OcclusionMan;
 use ssx3_game_base::scratch::lend;
@@ -839,26 +839,15 @@ pub fn nash_gather_visible(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_nash_gather_visible(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg64(c, 0);
-    let r = nash_gather_visible(c, this, arg(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
-    done_u64(c, ra, r.map(|()| this));
+    adapt(c, e_nash_gather_visible)
+}
+
+fn e_nash_gather_visible(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.d(0);
+    Ok(Out::raw(
+        nash_gather_visible(c, this, a.w(1), a.d(2), a.d(3), a.d(4)).map(|()| this)?,
+    ))
 }
 
 fn a_nash_classify_effect(c: &mut Cpu) {
@@ -871,76 +860,100 @@ fn a_nash_classify_effect(c: &mut Cpu) {
 }
 
 fn a_world_trigger_manager_destroy_instance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_trigger_manager_destroy_instance(c);
-    done_void(c, ra, r);
+    adapt(c, e_world_trigger_manager_destroy_instance)
+}
+
+fn e_world_trigger_manager_destroy_instance(c: &mut Cpu, _: &Args) -> Done {
+    world_trigger_manager_destroy_instance(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_vu0_upload_matrix_pair(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = vu0_upload_matrix_pair(c, arg(c, 0), arg(c, 1));
-    c.g[V0][0] = v;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_vu0_upload_matrix_pair)
+}
+
+fn e_vu0_upload_matrix_pair(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(vu0_upload_matrix_pair(c, a.w(0), a.w(1))))
 }
 
 fn a_nash_collect_patches(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    nash_collect_patches(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_nash_collect_patches)
+}
+
+fn e_nash_collect_patches(c: &mut Cpu, a: &Args) -> Done {
+    nash_collect_patches(c, a.w(0), a.w(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man_2d_render_sprites(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man_2d_render_sprites(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man_2d_render_sprites)
+}
+
+fn e_crowd_man_2d_render_sprites(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man_2d_render_sprites(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_nash_classify_effects(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    nash_classify_effects(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_nash_classify_effects)
+}
+
+fn e_nash_classify_effects(c: &mut Cpu, a: &Args) -> Done {
+    nash_classify_effects(c, a.w(0), a.w(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_nash_collect_effects(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    nash_collect_effects(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_nash_collect_effects)
+}
+
+fn e_nash_collect_effects(c: &mut Cpu, a: &Args) -> Done {
+    nash_collect_effects(c, a.w(0), a.w(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_nash_classify_instances(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    nash_classify_instances(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_nash_classify_instances)
+}
+
+fn e_nash_classify_instances(c: &mut Cpu, a: &Args) -> Done {
+    nash_classify_instances(c, a.w(0), a.w(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_nash_classify_patches(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    nash_classify_patches(c, arg(c, 0), arg(c, 1), arg64(c, 2));
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
+    adapt(c, e_nash_classify_patches)
+}
+
+fn e_nash_classify_patches(c: &mut Cpu, a: &Args) -> Done {
+    nash_classify_patches(c, a.w(0), a.w(1), a.d(2));
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_remove(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_remove(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_crowd_man2d_remove)
+}
+
+fn e_crowd_man2d_remove(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crowd_man2d_remove(c, a.w(0), a.d(1))?))
 }
 
 fn a_crowd_man2d_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_save_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man2d_save_state)
+}
+
+fn e_crowd_man2d_save_state(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_crowd_man2d_bind_instance_frame(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = crowd_man2d_bind_instance_frame(c, arg(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_crowd_man2d_bind_instance_frame)
+}
+
+fn e_crowd_man2d_bind_instance_frame(c: &mut Cpu, a: &Args) -> Done {
+    crowd_man2d_bind_instance_frame(c, a.w(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

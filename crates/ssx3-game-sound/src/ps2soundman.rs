@@ -20,13 +20,14 @@
 //! copy's address), `LO`/`HI` of the address multiplies, the FPU condition bit and `f0` of
 //! `SndPlayParams_SetRadiusVanish`. Kernel services: none.
 
-use crate::abi::{arg, farg, ret};
+use crate::abi::{arg, ret};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SND_PLAY_OPTS, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
@@ -271,11 +272,15 @@ pub fn snd_play_params_set_radius_vanish(c: &mut Cpu, params: u32, radius: FpuF3
 }
 
 fn a_snd_play_params_set_radius_vanish(c: &mut Cpu) {
-    let params = arg(c, 0);
-    let radius = farg(c, 0);
-    let vanish = farg(c, 1);
+    adapt(c, e_snd_play_params_set_radius_vanish)
+}
+
+fn e_snd_play_params_set_radius_vanish(c: &mut Cpu, a: &Args) -> Done {
+    let params = a.w(0);
+    let radius = a.f(0);
+    let vanish = a.f(1);
     snd_play_params_set_radius_vanish(c, params, radius, vanish);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 // --- SndPlayParams_ctor (0x2a9350). -----------------------------------------------------------
@@ -474,13 +479,14 @@ pub fn snd_play_params_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 }
 
 fn a_snd_play_params_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let this = arg(c, 0);
-    let flags = arg(c, 1);
-    if snd_play_params_dtor(c, this, flags).is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+    adapt(c, e_snd_play_params_dtor)
+}
+
+fn e_snd_play_params_dtor(c: &mut Cpu, a: &Args) -> Done {
+    let this = a.w(0);
+    let flags = a.w(1);
+    snd_play_params_dtor(c, this, flags)?;
+    Ok(Out::VOID)
 }
 
 // --- Replacements. ----------------------------------------------------------------------------

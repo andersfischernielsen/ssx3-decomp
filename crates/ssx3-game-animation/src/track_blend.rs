@@ -10,6 +10,7 @@ use ssx3_ee_rt::{
     funcs::GuestFn,
 };
 use ssx3_game_base::anim::{read_anim, read_database, read_sequence, read_source, with_sequence};
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// AnimController_GetLayerAnimId called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
@@ -282,9 +283,11 @@ fn layer_anim_id(c: &mut Cpu, controller: u32, layer: u32) -> u32 {
 }
 
 fn get_layer_anim_id(c: &mut Cpu) {
-    let id = layer_anim_id(c, arg(c, 0), arg(c, 1));
-    set_ret(c, id);
-    ret(c);
+    adapt(c, get_layer_anim_id_entry)
+}
+
+fn get_layer_anim_id_entry(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(layer_anim_id(c, a.w(0), a.w(1))))
 }
 
 /// Move the sequence's weight towards its target in proportion to the time
@@ -331,8 +334,12 @@ fn sequence_set_weight_fade(c: &mut Cpu, sequence: u32, target: FpuF32, time: Fp
 }
 
 fn set_weight_fade(c: &mut Cpu) {
-    sequence_set_weight_fade(c, arg(c, 0), farg(c, 0), farg(c, 1));
-    ret(c);
+    adapt(c, set_weight_fade_entry)
+}
+
+fn set_weight_fade_entry(c: &mut Cpu, a: &Args) -> Done {
+    sequence_set_weight_fade(c, a.w(0), a.f(0), a.f(1));
+    Ok(Out::VOID)
 }
 
 /// Fade the sequence to nothing over `time` seconds, then remove it. A fade

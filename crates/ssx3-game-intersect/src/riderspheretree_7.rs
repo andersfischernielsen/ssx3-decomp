@@ -38,14 +38,15 @@
 //! low-word arithmetic where the old `addiu`/`addu`/`sll` have it. The other arguments are the
 //! low words the callers always pass sign-extended.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::Unwound;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+#[cfg(test)]
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::ps2f::{floats, lanes};
 use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 use ssx3_game_base::scratch::lend;
@@ -779,105 +780,115 @@ pub fn collide_mesh_leaf_triangles(
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-/// Finish a function that made calls: put the result and the caller's return address back
-/// (nothing if a callee unwound).
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-/// The same with a whole 64-bit result.
-fn done64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_rider_sphere_tree_ctor_copy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_sphere_tree_ctor_copy(c, arg64(c, 0), arg64(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_rider_sphere_tree_ctor_copy)
+}
+
+fn e_rider_sphere_tree_ctor_copy(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_sphere_tree_ctor_copy(c, a.d(0), a.d(1))?))
 }
 
 fn a_rider_sphere_tree_assign(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_sphere_tree_assign(c, arg64(c, 0), arg64(c, 1));
-    done64(c, ra, r);
+    adapt(c, e_rider_sphere_tree_assign)
+}
+
+fn e_rider_sphere_tree_assign(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_sphere_tree_assign(c, a.d(0), a.d(1))?))
 }
 
 fn a_rider_sphere_tree_translate(c: &mut Cpu) {
-    rider_sphere_tree_translate(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_rider_sphere_tree_translate)
+}
+
+fn e_rider_sphere_tree_translate(c: &mut Cpu, a: &Args) -> Done {
+    rider_sphere_tree_translate(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_coll_hull_overlaps_aabb(c: &mut Cpu) {
-    let hit = coll_hull_overlaps_aabb(c, arg(c, 0), arg(c, 1), arg(c, 2));
+    adapt(c, e_coll_hull_overlaps_aabb)
+}
+
+fn e_coll_hull_overlaps_aabb(c: &mut Cpu, a: &Args) -> Done {
+    let hit = coll_hull_overlaps_aabb(c, a.w(0), a.w(1), a.w(2));
     set_ret(c, u32::from(hit));
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_coll_hull_transform(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_hull_transform(c, arg(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_coll_hull_transform)
+}
+
+fn e_coll_hull_transform(c: &mut Cpu, a: &Args) -> Done {
+    coll_hull_transform(c, a.w(0), a.d(1), a.f(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_coll_hull_collide_triangle(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_hull_collide_triangle(
+    adapt(c, e_coll_hull_collide_triangle)
+}
+
+fn e_coll_hull_collide_triangle(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(coll_hull_collide_triangle(
         c,
-        arg(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        arg64(c, 5),
-        arg(c, 6),
-        arg64(c, 7),
-    );
-    done64(c, ra, r);
+        a.w(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.d(5),
+        a.w(6),
+        a.d(7),
+    )?))
 }
 
 fn a_coll_hull_collide_aabb(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = coll_hull_collide_aabb(c, arg(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done(c, ra, r.map(u32::from));
+    adapt(c, e_coll_hull_collide_aabb)
+}
+
+fn e_coll_hull_collide_aabb(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        coll_hull_collide_aabb(c, a.w(0), a.d(1), a.d(2), a.d(3)).map(u32::from)?,
+    ))
 }
 
 fn a_world_init_sphere_tree_cache(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = world_init_sphere_tree_cache(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_void(c, ra, r);
+    adapt(c, e_world_init_sphere_tree_cache)
+}
+
+fn e_world_init_sphere_tree_cache(c: &mut Cpu, a: &Args) -> Done {
+    world_init_sphere_tree_cache(c, a.d(0), a.d(1), a.d(2), a.d(3))?;
+    Ok(Out::VOID)
 }
 
 fn a_rle_encode(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rle_encode(c, arg64(c, 0), arg64(c, 1), arg(c, 2), arg64(c, 3));
-    done(c, ra, r);
+    adapt(c, e_rle_encode)
+}
+
+fn e_rle_encode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rle_encode(c, a.d(0), a.d(1), a.w(2), a.d(3))?))
 }
 
 fn a_rle_decode(c: &mut Cpu) {
-    let n = rle_decode(c, arg(c, 0), arg64(c, 1));
-    set_ret(c, n);
-    ret(c);
+    adapt(c, e_rle_decode)
+}
+
+fn e_rle_decode(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(rle_decode(c, a.w(0), a.d(1))))
 }
 
 fn a_collide_mesh_leaf_triangles(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = collide_mesh_leaf_triangles(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
-    done(c, ra, r);
+    adapt(c, e_collide_mesh_leaf_triangles)
+}
+
+fn e_collide_mesh_leaf_triangles(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(collide_mesh_leaf_triangles(
+        c,
+        a.w(0),
+        a.w(1),
+        a.w(2),
+        a.w(3),
+    )?))
 }
 
 /// RLE_Decode called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or

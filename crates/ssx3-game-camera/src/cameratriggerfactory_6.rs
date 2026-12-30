@@ -21,7 +21,6 @@
 //! scratch values left in registers and the argument registers the old bodies left stale for
 //! callees that do not read them.
 
-use crate::abi::{arg, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -29,7 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::{read_chase, with_chase};
 use ssx3_game_base::scratch::lend;
 
@@ -607,55 +606,44 @@ pub fn camera_trigger_read_action_2(c: &mut Cpu, reader: u32, out: u32) -> R<u64
 
 // --- Adapters. --------------------------------------------------------------------------------
 
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_chase_camera_algorithm_gather_rider_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
+    adapt(c, e_chase_camera_algorithm_gather_rider_state)
+}
+
+fn e_chase_camera_algorithm_gather_rider_state(c: &mut Cpu, a: &Args) -> Done {
     let tuning = [
-        farg(c, 0),
-        farg(c, 1),
-        farg(c, 2),
-        farg(c, 3),
-        farg(c, 4),
-        farg(c, 5),
-        farg(c, 6),
-        farg(c, 7),
+        a.f(0),
+        a.f(1),
+        a.f(2),
+        a.f(3),
+        a.f(4),
+        a.f(5),
+        a.f(6),
+        a.f(7),
     ];
-    let r = chase_camera_algorithm_gather_rider_state(c, arg(c, 0), arg(c, 1), tuning);
-    done(c, ra, r);
+    Ok(Out::word(chase_camera_algorithm_gather_rider_state(
+        c,
+        a.w(0),
+        a.w(1),
+        tuning,
+    )?))
 }
 
 fn a_default_3_chase_camera_algorithm_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = default_3_chase_camera_algorithm_update(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_default_3_chase_camera_algorithm_update)
+}
+
+fn e_default_3_chase_camera_algorithm_update(c: &mut Cpu, a: &Args) -> Done {
+    default_3_chase_camera_algorithm_update(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_camera_trigger_read_action_2(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_read_action_2(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_camera_trigger_read_action_2)
+}
+
+fn e_camera_trigger_read_action_2(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(camera_trigger_read_action_2(c, a.w(0), a.w(1))?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

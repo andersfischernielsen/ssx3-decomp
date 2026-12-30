@@ -15,7 +15,7 @@
 //! them, and event back-edge delivery timing (native code charges no cycles; the 60 Hz boundary
 //! fixtures never make an event due, though the old loop heads are kept). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
+use crate::abi::{arg, arg64, farg, ret};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::irradiance_samples::{Sample, read_sample, write_sample};
@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::lighting::{read_irradiance, with_irradiance};
 
 // --- Guest layouts and constants. --------------------------------------------------------------
@@ -590,8 +591,12 @@ pub fn ps2_graphics_man_v58(c: &mut Cpu, out: u32, gm: u32, index: u32, u: FpuF3
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_vec3_add_to(c: &mut Cpu) {
-    vec3_add_to(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_vec3_add_to)
+}
+
+fn e_vec3_add_to(c: &mut Cpu, a: &Args) -> Done {
+    vec3_add_to(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_irradiance_add_scaled(c: &mut Cpu) {
@@ -614,24 +619,23 @@ fn a_irradiance_scale(c: &mut Cpu) {
 }
 
 fn a_irradiance_spot_light_vector(c: &mut Cpu) {
-    let ok = irradiance_spot_light_vector(
-        c,
-        arg(c, 0),
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-        arg(c, 4),
-        arg(c, 5),
-    );
-    set_ret(c, ok as u32);
-    ret(c);
+    adapt(c, e_irradiance_spot_light_vector)
+}
+
+fn e_irradiance_spot_light_vector(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        irradiance_spot_light_vector(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4), a.w(5)) as u32,
+    ))
 }
 
 fn a_irradiance_point_light_vector(c: &mut Cpu) {
-    let ok =
-        irradiance_point_light_vector(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
-    set_ret(c, ok as u32);
-    ret(c);
+    adapt(c, e_irradiance_point_light_vector)
+}
+
+fn e_irradiance_point_light_vector(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        irradiance_point_light_vector(c, a.w(0), a.w(1), a.w(2), a.w(3), a.w(4)) as u32,
+    ))
 }
 
 fn a_ps2_graphics_man_v58(c: &mut Cpu) {

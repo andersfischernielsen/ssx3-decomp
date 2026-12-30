@@ -28,13 +28,12 @@
 //! zero when it runs; the typed body returns that word so the adapter preserves it. Kernel
 //! services: none.
 
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -612,93 +611,122 @@ pub fn bolts_find_table2_entries(c: &mut Cpu, db: u32, group: u32, key: u64, out
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_bolts_count_children(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let db = arg(c, 0);
-    let group = arg(c, 1);
-    let key = arg64(c, 2);
-    let r = bolts_count_children(c, db, group, key);
-    done_u32(c, ra, r);
+    adapt(c, e_bolts_count_children)
+}
+
+fn e_bolts_count_children(c: &mut Cpu, a: &Args) -> Done {
+    let db = a.w(0);
+    let group = a.w(1);
+    let key = a.d(2);
+    Ok(Out::word(bolts_count_children(c, db, group, key)?))
 }
 
 fn a_bolts_collect_by_group(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let db = arg64(c, 0);
-    let group = arg64(c, 1);
-    let key = arg64(c, 2);
-    let out = arg64(c, 3);
-    let depth = arg64(c, 4);
-    let all = arg64(c, 5);
-    let r = bolts_collect_by_group(c, db, group, key, out, depth, all);
-    done_u32(c, ra, r);
+    adapt(c, e_bolts_collect_by_group)
+}
+
+fn e_bolts_collect_by_group(c: &mut Cpu, a: &Args) -> Done {
+    let db = a.d(0);
+    let group = a.d(1);
+    let key = a.d(2);
+    let out = a.d(3);
+    let depth = a.d(4);
+    let all = a.d(5);
+    Ok(Out::word(bolts_collect_by_group(
+        c, db, group, key, out, depth, all,
+    )?))
 }
 
 fn a_bolts_find_table2_entries_by_flag(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let db = arg(c, 0);
-    let group = arg(c, 1);
-    let kind = arg64(c, 2);
-    let want = arg64(c, 3);
-    let out = arg(c, 4);
-    let v = bolts_find_table2_entries_by_flag(c, db, group, kind, want, out);
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_bolts_find_table2_entries_by_flag)
+}
+
+fn e_bolts_find_table2_entries_by_flag(c: &mut Cpu, a: &Args) -> Done {
+    let db = a.w(0);
+    let group = a.w(1);
+    let kind = a.d(2);
+    let want = a.d(3);
+    let out = a.w(4);
+    Ok(Out::word(bolts_find_table2_entries_by_flag(
+        c, db, group, kind, want, out,
+    )))
 }
 
 fn a_bolts_build_child_tables(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let db = arg(c, 0);
-    let r = bolts_build_child_tables(c, db);
-    done_u32(c, ra, r);
+    adapt(c, e_bolts_build_child_tables)
+}
+
+fn e_bolts_build_child_tables(c: &mut Cpu, a: &Args) -> Done {
+    let db = a.w(0);
+    Ok(Out::word(bolts_build_child_tables(c, db)?))
 }
 
 fn a_bolts_set_bolt_field10(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_set_bolt_field10(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_bolts_set_bolt_field10)
+}
+
+fn e_bolts_set_bolt_field10(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolts_set_bolt_field10(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_bolts_set_bolt_field1(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_set_bolt_field1(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_bolts_set_bolt_field1)
+}
+
+fn e_bolts_set_bolt_field1(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolts_set_bolt_field1(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_bolts_set_bolt_field_0c(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_set_bolt_field_0c(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_bolts_set_bolt_field_0c)
+}
+
+fn e_bolts_set_bolt_field_0c(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(bolts_set_bolt_field_0c(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_bolts_find_table2_entries_wrapper(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bolts_find_table2_entries_wrapper(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_bolts_find_table2_entries_wrapper)
+}
+
+fn e_bolts_find_table2_entries_wrapper(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bolts_find_table2_entries_wrapper(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_bolts_find_table2_entries(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let db = arg(c, 0);
-    let group = arg(c, 1);
-    let key = arg64(c, 2);
-    let out = arg(c, 3);
-    let v = bolts_find_table2_entries(c, db, group, key, out);
-    done_u32(c, ra, Ok(v));
+    adapt(c, e_bolts_find_table2_entries)
+}
+
+fn e_bolts_find_table2_entries(c: &mut Cpu, a: &Args) -> Done {
+    let db = a.w(0);
+    let group = a.w(1);
+    let key = a.d(2);
+    let out = a.w(3);
+    Ok(Out::word(bolts_find_table2_entries(c, db, group, key, out)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

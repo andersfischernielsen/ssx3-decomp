@@ -27,12 +27,12 @@
 //! the last callee result untouched), and event delivery at the old loop back edges (the 60 Hz
 //! boundary fixtures never make an event due). Kernel services: none.
 
-use crate::abi::{arg64, ret};
+use crate::abi::ret;
 use crate::call::Unwound;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -513,54 +513,64 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+fn a_c_game_load_screen_render(c: &mut Cpu) {
+    adapt(c, e_c_game_load_screen_render)
 }
 
-fn a_c_game_load_screen_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_screen_render(c, arg64(c, 0));
-    done_u64(c, ra, r);
+fn e_c_game_load_screen_render(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_game_load_screen_render(c, a.d(0))?))
 }
 
 fn a_c_game_load_screen_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_screen_update(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_screen_update)
+}
+
+fn e_c_game_load_screen_update(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_screen_update(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_start_screen_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = start_screen_ctor(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_start_screen_ctor)
+}
+
+fn e_start_screen_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(start_screen_ctor(c, a.d(0), a.d(1))?))
 }
 
 fn a_c_game_load_screen_load(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_screen_load(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_screen_load)
+}
+
+fn e_c_game_load_screen_load(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_screen_load(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_screen_load_pictures(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_screen_load_pictures(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_c_game_load_screen_load_pictures)
+}
+
+fn e_c_game_load_screen_load_pictures(c: &mut Cpu, a: &Args) -> Done {
+    c_game_load_screen_load_pictures(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_c_game_load_screen_try_exit(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_game_load_screen_try_exit(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_game_load_screen_try_exit)
+}
+
+fn e_c_game_load_screen_try_exit(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_game_load_screen_try_exit(c, a.d(0))?))
 }
 
 fn a_init_load_screen_enter(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = init_load_screen_enter(c);
-    done_void(c, ra, r);
+    adapt(c, e_init_load_screen_enter)
+}
+
+fn e_init_load_screen_enter(c: &mut Cpu, _: &Args) -> Done {
+    init_load_screen_enter(c)?;
+    Ok(Out::VOID)
 }
 
 fn a_c_pre_game_load_screen_load(c: &mut Cpu) {

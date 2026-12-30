@@ -21,6 +21,7 @@ use crate::tagsunk_2::call_through;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -250,21 +251,27 @@ fn done_u64(c: &mut Cpu, ra: u64, v: u64) {
 }
 
 fn a_slogin_mc_sync_result_cmd03(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = slogin_mc_sync_result_cmd03(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_slogin_mc_sync_result_cmd03)
+}
+
+fn e_slogin_mc_sync_result_cmd03(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd03(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd04(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = slogin_mc_sync_result_cmd04(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_slogin_mc_sync_result_cmd04)
+}
+
+fn e_slogin_mc_sync_result_cmd04(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd04(c, a.d(0))))
 }
 
 fn a_slogin_mc_sync_result_cmd17(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = slogin_mc_sync_result_cmd17(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_slogin_mc_sync_result_cmd17)
+}
+
+fn e_slogin_mc_sync_result_cmd17(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(slogin_mc_sync_result_cmd17(c, a.d(0))))
 }
 
 fn a_slogin_mc_idle_step(c: &mut Cpu) {
@@ -274,33 +281,43 @@ fn a_slogin_mc_idle_step(c: &mut Cpu) {
 }
 
 fn a_crc32_is_initialized_003fb480(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = crc32_is_initialized(c);
-    done_u64(c, ra, v);
+    adapt(c, e_crc32_is_initialized_003fb480)
+}
+
+fn e_crc32_is_initialized_003fb480(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(crc32_is_initialized(c)))
 }
 
 fn a_crc32_init_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = crc32_init_state(c);
-    done_u64(c, ra, v);
+    adapt(c, e_crc32_init_state)
+}
+
+fn e_crc32_init_state(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(crc32_init_state(c)))
 }
 
 fn a_crc32_update_buffer(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = crc32_update_buffer(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, v);
+    adapt(c, e_crc32_update_buffer)
+}
+
+fn e_crc32_update_buffer(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crc32_update_buffer(c, a.d(0), a.d(1))))
 }
 
 fn a_crc32_final_out(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = crc32_final_out(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_crc32_final_out)
+}
+
+fn e_crc32_final_out(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crc32_final_out(c, a.d(0))))
 }
 
 fn a_crc32_digest_size(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let v = crc32_digest_size(c, arg64(c, 0));
-    done_u64(c, ra, v);
+    adapt(c, e_crc32_digest_size)
+}
+
+fn e_crc32_digest_size(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(crc32_digest_size(c, a.d(0))))
 }
 
 /// The replacements of this unit: (address, adapter, name).

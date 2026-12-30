@@ -17,7 +17,6 @@
 
 /// `operator delete(void* p)` (the old body passes the masked delete flag in `a1` too).
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
-use crate::abi::{arg, arg64, set_ret};
 use crate::call::Unwound;
 use crate::call::gcall;
 use crate::ps2f::{FpuF32, VuF32};
@@ -25,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -290,14 +290,6 @@ pub fn bounded_camera_algorithm_base_dtor(c: &mut Cpu, this: u32, flags: u64) ->
 
 // --- Adapters. --------------------------------------------------------------------------------
 
-fn done(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -307,15 +299,27 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 fn a_camera_box_trigger_contains_point(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_box_trigger_contains_point(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r);
+    adapt(c, e_camera_box_trigger_contains_point)
+}
+
+fn e_camera_box_trigger_contains_point(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(camera_box_trigger_contains_point(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 fn a_bounded_camera_algorithm_base_dtor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = bounded_camera_algorithm_base_dtor(c, arg(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_bounded_camera_algorithm_base_dtor)
+}
+
+fn e_bounded_camera_algorithm_base_dtor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(bounded_camera_algorithm_base_dtor(
+        c,
+        a.w(0),
+        a.d(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

@@ -26,14 +26,14 @@
 //! (`BEScoreInt_Commit`, `BEScoreInt_SaveState`, `BEScoreInt_LoadState`) are pure returns; their
 //! adapters `jr ra`. Kernel services: none.
 
-use crate::abi::{arg64, div, ret, set_ret};
+use crate::abi::{div, ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 
 type R<T> = Result<T, Unwound>;
 
@@ -390,38 +390,45 @@ pub fn be_score_int_load_state_00155388() {}
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u32(c: &mut Cpu, ra: u64, r: R<u32>) {
-    if let Ok(v) = r {
-        set_ret(c, v);
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_be_score_int_get_event_podium_count(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_get_event_podium_count(c, arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u32(c, ra, r);
+    adapt(c, e_be_score_int_get_event_podium_count)
+}
+
+fn e_be_score_int_get_event_podium_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(be_score_int_get_event_podium_count(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_score_int_record_event_result(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_record_event_result(c, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
-    done_u64(c, ra, r);
+    adapt(c, e_be_score_int_record_event_result)
+}
+
+fn e_be_score_int_record_event_result(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_score_int_record_event_result(
+        c,
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+    )?))
 }
 
 fn a_be_score_int_update_records(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = be_score_int_update_records(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+    adapt(c, e_be_score_int_update_records)
+}
+
+fn e_be_score_int_update_records(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(be_score_int_update_records(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_be_score_int_commit_001549e0(c: &mut Cpu) {

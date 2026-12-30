@@ -2206,45 +2206,96 @@ macro_rules! adapter {
     };
 }
 
-/// An adapter for a function that makes no calls.
-macro_rules! leaf {
-    ($name:ident, |$c:ident| $value:expr) => {
-        fn $name($c: &mut Cpu) {
-            let v: u32 = $value;
-            set_ret($c, v);
-            ret($c);
-        }
-    };
+fn a_world_state_stream_reset(c: &mut Cpu) {
+    adapt(c, e_world_state_stream_reset)
 }
 
-leaf!(a_world_state_stream_reset, |c| {
-    let a = arg(c, 0);
-    world_state_stream_reset(c, a)
-});
-leaf!(a_in_seq_heap_init, |c| {
-    let (a, b, d) = (arg(c, 0), arg(c, 1), arg(c, 2));
-    in_seq_heap_init(c, a, b, d)
-});
-leaf!(a_in_seq_channel_get_track, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    in_seq_channel_get_track(c, a, b)
-});
-leaf!(a_in_seq_channel_get_length, |c| {
-    let a = arg(c, 0);
-    in_seq_channel_get_length(c, a)
-});
-leaf!(a_in_seq_channel_get_id, |c| {
-    let a = arg(c, 0);
-    in_seq_channel_get_id(c, a)
-});
-leaf!(a_is_paused, |c| {
-    let a = arg(c, 0);
-    replay_is_paused(c, a) as u32
-});
-leaf!(a_request_instant_replay, |c| {
-    let a = arg(c, 0);
-    replay_request_instant_replay(c, a)
-});
+fn e_world_state_stream_reset(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        world_state_stream_reset(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_in_seq_heap_init(c: &mut Cpu) {
+    adapt(c, e_in_seq_heap_init)
+}
+
+fn e_in_seq_heap_init(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b, d) = (a.w(0), a.w(1), a.w(2));
+        in_seq_heap_init(c, a, b, d)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_in_seq_channel_get_track(c: &mut Cpu) {
+    adapt(c, e_in_seq_channel_get_track)
+}
+
+fn e_in_seq_channel_get_track(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        in_seq_channel_get_track(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_in_seq_channel_get_length(c: &mut Cpu) {
+    adapt(c, e_in_seq_channel_get_length)
+}
+
+fn e_in_seq_channel_get_length(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_channel_get_length(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_in_seq_channel_get_id(c: &mut Cpu) {
+    adapt(c, e_in_seq_channel_get_id)
+}
+
+fn e_in_seq_channel_get_id(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_channel_get_id(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_is_paused(c: &mut Cpu) {
+    adapt(c, e_is_paused)
+}
+
+fn e_is_paused(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        replay_is_paused(c, a) as u32
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_request_instant_replay(c: &mut Cpu) {
+    adapt(c, e_request_instant_replay)
+}
+
+fn e_request_instant_replay(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        replay_request_instant_replay(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
 
 fn a_empty_rider_hook(c: &mut Cpu) {
     replay_empty_rider_hook();
@@ -2312,18 +2363,45 @@ macro_rules! leaf_void {
     };
 }
 
-leaf!(a_count_highlights, |c| {
-    let (a, b, d) = (arg(c, 0), arg(c, 1), arg(c, 2));
-    replay_count_highlights(c, a, b, d)
-});
-leaf!(a_get_max_highlights, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    replay_get_max_highlights(c, a, b)
-});
-leaf!(a_count_save_snapshots, |c| {
-    let a = arg(c, 0);
-    replay_count_save_snapshots(c, a)
-});
+fn a_count_highlights(c: &mut Cpu) {
+    adapt(c, e_count_highlights)
+}
+
+fn e_count_highlights(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b, d) = (a.w(0), a.w(1), a.w(2));
+        replay_count_highlights(c, a, b, d)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_get_max_highlights(c: &mut Cpu) {
+    adapt(c, e_get_max_highlights)
+}
+
+fn e_get_max_highlights(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        replay_get_max_highlights(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_count_save_snapshots(c: &mut Cpu) {
+    adapt(c, e_count_save_snapshots)
+}
+
+fn e_count_save_snapshots(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        replay_count_save_snapshots(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 leaf_void!(a_save_emit, |c| {
     let (a, b, d) = (arg(c, 0), arg(c, 1), arg(c, 2));
     replay_save_emit(c, a, b, d)
@@ -2404,34 +2482,80 @@ leaf_void!(a_span_track_next_key, |c| {
     let a = arg(c, 0);
     in_seq_span_track_next_key(c, a)
 });
-leaf!(a_curve_track_ctor, |c| {
-    let a = arg(c, 0);
-    in_seq_curve_track_ctor(c, a)
-});
-leaf!(a_span_track_ctor, |c| {
-    let a = arg(c, 0);
-    in_seq_span_track_ctor(c, a)
-});
-leaf!(a_event_track_ctor, |c| {
-    let a = arg(c, 0);
-    in_seq_event_track_ctor(c, a)
-});
-leaf!(a_span_track_get_next_event_time, |c| {
-    let a = arg(c, 0);
-    in_seq_span_track_get_next_event_time(c, a)
-});
-leaf!(a_span_track_activate_key, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    in_seq_span_track_activate_key(c, a, b)
-});
+fn a_curve_track_ctor(c: &mut Cpu) {
+    adapt(c, e_curve_track_ctor)
+}
+
+fn e_curve_track_ctor(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_curve_track_ctor(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_span_track_ctor(c: &mut Cpu) {
+    adapt(c, e_span_track_ctor)
+}
+
+fn e_span_track_ctor(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_span_track_ctor(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_event_track_ctor(c: &mut Cpu) {
+    adapt(c, e_event_track_ctor)
+}
+
+fn e_event_track_ctor(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_event_track_ctor(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_span_track_get_next_event_time(c: &mut Cpu) {
+    adapt(c, e_span_track_get_next_event_time)
+}
+
+fn e_span_track_get_next_event_time(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_span_track_get_next_event_time(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_span_track_activate_key(c: &mut Cpu) {
+    adapt(c, e_span_track_activate_key)
+}
+
+fn e_span_track_activate_key(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        in_seq_span_track_activate_key(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
 
 /// `float Math_EvalCubic(coeffs, f12 = t)`: the result in f0.
 fn a_math_eval_cubic(c: &mut Cpu) {
-    let coeffs = arg(c, 0);
-    let t = crate::abi::farg(c, 0);
-    let r = math_eval_cubic(c, coeffs, t);
-    crate::abi::set_fret(c, r);
-    ret(c);
+    adapt(c, e_math_eval_cubic)
+}
+
+fn e_math_eval_cubic(c: &mut Cpu, a: &Args) -> Done {
+    let coeffs = a.w(0);
+    let t = a.f(0);
+    Ok(Out::fpu(math_eval_cubic(c, coeffs, t)))
 }
 
 adapter!(a_highlight_slot_init, |c| {
@@ -2486,50 +2610,121 @@ adapter!(a_span_track_stop, |c| {
 
 // Adapters of list `list-n6-replay-replaycache-4`.
 
-leaf!(a_ramp_track_ctor, |c| {
-    let a = arg(c, 0);
-    in_seq_ramp_track_ctor(c, a)
-});
-leaf!(a_event_track_get_next_event_time, |c| {
-    let a = arg(c, 0);
-    in_seq_event_track_get_next_event_time(c, a)
-});
-leaf!(a_event_track_fire_key, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    in_seq_event_track_fire_key(c, a, b)
-});
+fn a_ramp_track_ctor(c: &mut Cpu) {
+    adapt(c, e_ramp_track_ctor)
+}
+
+fn e_ramp_track_ctor(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_ramp_track_ctor(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_event_track_get_next_event_time(c: &mut Cpu) {
+    adapt(c, e_event_track_get_next_event_time)
+}
+
+fn e_event_track_get_next_event_time(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_event_track_get_next_event_time(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_event_track_fire_key(c: &mut Cpu) {
+    adapt(c, e_event_track_fire_key)
+}
+
+fn e_event_track_fire_key(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        in_seq_event_track_fire_key(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 leaf_void!(a_event_track_next_key, |c| {
     let a = arg(c, 0);
     in_seq_event_track_next_key(c, a)
 });
-leaf!(a_ramp_track_get_next_event_time, |c| {
-    let a = arg(c, 0);
-    in_seq_ramp_track_get_next_event_time(c, a)
-});
-leaf!(a_ramp_track_activate_key, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    in_seq_ramp_track_activate_key(c, a, b)
-});
+fn a_ramp_track_get_next_event_time(c: &mut Cpu) {
+    adapt(c, e_ramp_track_get_next_event_time)
+}
+
+fn e_ramp_track_get_next_event_time(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_ramp_track_get_next_event_time(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_ramp_track_activate_key(c: &mut Cpu) {
+    adapt(c, e_ramp_track_activate_key)
+}
+
+fn e_ramp_track_activate_key(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        in_seq_ramp_track_activate_key(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 leaf_void!(a_ramp_track_next_key, |c| {
     let a = arg(c, 0);
     in_seq_ramp_track_next_key(c, a)
 });
-leaf!(a_channel_ctor, |c| {
-    let a = arg(c, 0);
-    in_seq_channel_ctor(c, a)
-});
-leaf!(a_channel_setup, |c| {
-    let (a, b, d) = (arg(c, 0), arg(c, 1), arg(c, 2));
-    in_seq_channel_setup(c, a, b, d)
-});
+fn a_channel_ctor(c: &mut Cpu) {
+    adapt(c, e_channel_ctor)
+}
+
+fn e_channel_ctor(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_channel_ctor(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a_channel_setup(c: &mut Cpu) {
+    adapt(c, e_channel_setup)
+}
+
+fn e_channel_setup(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b, d) = (a.w(0), a.w(1), a.w(2));
+        in_seq_channel_setup(c, a, b, d)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 leaf_void!(a_channel_select_block, |c| {
     let (a, b) = (arg(c, 0), arg(c, 1));
     in_seq_channel_select_block(c, a, b)
 });
-leaf!(a_instance_ctor, |c| {
-    let a = arg(c, 0);
-    in_seq_instance_ctor(c, a)
-});
+fn a_instance_ctor(c: &mut Cpu) {
+    adapt(c, e_instance_ctor)
+}
+
+fn e_instance_ctor(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_instance_ctor(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
 
 adapter!(a_event_track_dtor, |c| {
     let (a, b) = (arg(c, 0), arg(c, 1));
@@ -2583,6 +2778,7 @@ adapter!(a_channel_set_listener, |c| {
 // The event delivery inside the loops and the cycle charges are not reproduced. The typed
 // objects are read again only after a callee that can change them.
 
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::tick;
 
 const IN_SEQ_INSTANCE_GET_LENGTH: u32 = 0x0027_4c70;
@@ -3588,22 +3784,58 @@ leaf_void!(a5_instance_resume, |c| {
     let a = arg(c, 0);
     in_seq_instance_resume(c, a)
 });
-leaf!(a5_instance_get_channel, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    in_seq_instance_get_channel(c, a, b)
-});
-leaf!(a5_get_header_extra, |c| {
-    let a = arg(c, 0);
-    in_seq_get_header_extra(c, a)
-});
-leaf!(a5_instance_get_listener, |c| {
-    let a = arg(c, 0);
-    in_seq_instance_get_listener(c, a)
-});
-leaf!(a5_heap_alloc, |c| {
-    let (a, b) = (arg(c, 0), arg(c, 1));
-    in_seq_heap_alloc(c, a, b)
-});
+fn a5_instance_get_channel(c: &mut Cpu) {
+    adapt(c, a5_instance_get_channel_entry)
+}
+
+fn a5_instance_get_channel_entry(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        in_seq_instance_get_channel(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a5_get_header_extra(c: &mut Cpu) {
+    adapt(c, a5_get_header_extra_entry)
+}
+
+fn a5_get_header_extra_entry(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_get_header_extra(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a5_instance_get_listener(c: &mut Cpu) {
+    adapt(c, a5_instance_get_listener_entry)
+}
+
+fn a5_instance_get_listener_entry(c: &mut Cpu, args: &Args) -> Done {
+    let v: u32 = {
+        let a = args.w(0);
+        in_seq_instance_get_listener(c, a)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
+fn a5_heap_alloc(c: &mut Cpu) {
+    adapt(c, a5_heap_alloc_entry)
+}
+
+fn a5_heap_alloc_entry(c: &mut Cpu, a: &Args) -> Done {
+    let v: u32 = {
+        let (a, b) = (a.w(0), a.w(1));
+        in_seq_heap_alloc(c, a, b)
+    };
+    set_ret(c, v);
+    Ok(Out::VOID)
+}
+
 adapter!(a5_instance_get_length, |c| {
     let a = arg(c, 0);
     in_seq_instance_get_length(c, a)

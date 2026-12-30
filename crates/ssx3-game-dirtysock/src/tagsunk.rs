@@ -21,7 +21,7 @@
 //! delivery timing (native code charges no cycles), and the unreachable placement-new `node + 8 ==
 //! 0` skip branch (only taken for pointer `0xfffffff8`). Kernel services: none.
 
-use crate::abi::{arg, arg64, farg};
+use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
@@ -33,7 +33,7 @@ use crate::tagsunk_17::{NameLoops, assign_names, post_plain_event, reply_text};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -663,133 +663,188 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_tag_field_set_string_escaped(c: &mut Cpu) {
+    adapt(c, e_tag_field_set_string_escaped)
 }
 
-fn a_tag_field_set_string_escaped(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = tag_field_set_string_escaped(c, arg64(c, 0), arg64(c, 1), arg64(c, 2), arg64(c, 3));
-    done_u64(c, ra, r);
+fn e_tag_field_set_string_escaped(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(tag_field_set_string_escaped(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+    )?))
 }
 
 fn a_buddy_man_clear_login(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = buddy_man_clear_login(c, arg(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_buddy_man_clear_login)
+}
+
+fn e_buddy_man_clear_login(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(buddy_man_clear_login(c, a.w(0))?))
 }
 
 fn a_c_voip_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = c_voip_man_ctor(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_c_voip_man_ctor)
+}
+
+fn e_c_voip_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(c_voip_man_ctor(c, a.d(0))?))
 }
 
 fn a_lobby_man_get_language(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_get_language(c);
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_get_language)
+}
+
+fn e_lobby_man_get_language(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(lobby_man_get_language(c)?))
 }
 
 fn a_lobby_man_on_disconnect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_disconnect(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_disconnect)
+}
+
+fn e_lobby_man_on_disconnect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_disconnect(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_create_peer_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_create_peer_table(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_create_peer_table)
+}
+
+fn e_lobby_man_create_peer_table(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_create_peer_table(c, a.d(0))?))
 }
 
 fn a_lobby_man_destroy_peer_table(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_destroy_peer_table(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_lobby_man_destroy_peer_table)
+}
+
+fn e_lobby_man_destroy_peer_table(c: &mut Cpu, a: &Args) -> Done {
+    lobby_man_destroy_peer_table(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_lobby_man_lookup_peer_addr(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_lookup_peer_addr(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_lookup_peer_addr)
+}
+
+fn e_lobby_man_lookup_peer_addr(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_lookup_peer_addr(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 fn a_lobby_man_release_snapshot_lists(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_release_snapshot_lists(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_release_snapshot_lists)
+}
+
+fn e_lobby_man_release_snapshot_lists(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_release_snapshot_lists(c, a.d(0))?))
 }
 
 fn a_lobby_man_destroy_lists(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_destroy_lists(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_destroy_lists)
+}
+
+fn e_lobby_man_destroy_lists(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_destroy_lists(c, a.d(0))?))
 }
 
 fn a_lobby_man_destroy_lobby_api(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_destroy_lobby_api(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_destroy_lobby_api)
+}
+
+fn e_lobby_man_destroy_lobby_api(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_destroy_lobby_api(c, a.d(0))?))
 }
 
 fn a_lobby_man_send_request(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_send_request(
+    adapt(c, e_lobby_man_send_request)
+}
+
+fn e_lobby_man_send_request(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_send_request(
         c,
-        arg64(c, 0),
-        arg64(c, 1),
-        arg64(c, 2),
-        arg64(c, 3),
-        arg64(c, 4),
-        farg(c, 0),
-    );
-    done_u64(c, ra, r);
+        a.d(0),
+        a.d(1),
+        a.d(2),
+        a.d(3),
+        a.d(4),
+        a.f(0),
+    )?))
 }
 
 fn a_lobby_man_destroy(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_destroy(c);
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_destroy)
+}
+
+fn e_lobby_man_destroy(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::raw(lobby_man_destroy(c)?))
 }
 
 fn a_lobby_man_disconnect(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_disconnect(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_disconnect)
+}
+
+fn e_lobby_man_disconnect(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_disconnect(c, a.d(0))?))
 }
 
 fn a_lobby_man_on_edit_account_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_edit_account_reply(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_edit_account_reply)
+}
+
+fn e_lobby_man_on_edit_account_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_edit_account_reply(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_lobby_man_on_lost_by_email_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_lost_by_email_reply(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_lost_by_email_reply)
+}
+
+fn e_lobby_man_on_lost_by_email_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_lost_by_email_reply(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_lobby_man_on_lost_by_name_reply(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_on_lost_by_name_reply(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_on_lost_by_name_reply)
+}
+
+fn e_lobby_man_on_lost_by_name_reply(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_on_lost_by_name_reply(
+        c,
+        a.d(0),
+        a.d(1),
+    )?))
 }
 
 fn a_lobby_man_send_chat(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_send_chat(c, arg64(c, 0), arg64(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_send_chat)
+}
+
+fn e_lobby_man_send_chat(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_send_chat(c, a.d(0), a.d(1))?))
 }
 
 fn a_lobby_man_edit_account(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_edit_account(c, arg64(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_edit_account)
+}
+
+fn e_lobby_man_edit_account(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_edit_account(c, a.d(0), a.w(1))?))
 }
 
 fn a_tag_field_get_string_unescaped(c: &mut Cpu) {
@@ -800,9 +855,15 @@ fn a_tag_field_get_string_unescaped(c: &mut Cpu) {
 }
 
 fn a_lobby_man_parse_name_suggestions(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = lobby_man_parse_name_suggestions(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    adapt(c, e_lobby_man_parse_name_suggestions)
+}
+
+fn e_lobby_man_parse_name_suggestions(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(lobby_man_parse_name_suggestions(
+        c,
+        a.w(0),
+        a.w(1),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).

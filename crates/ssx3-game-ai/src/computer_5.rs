@@ -31,13 +31,13 @@
 //! conversion applies: the only frame-derived value is the "every sixth frame" load spreading,
 //! which stays in ticks.
 
-use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider::{Rider, RiderPair};
 use ssx3_game_base::race::rider_handler::{
     AirMotion, BoardPressControl, CheatFx, FinishLineControl, GateControl, GroundMotion,
@@ -644,27 +644,39 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_ai_update_rider_relations(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_update_rider_relations(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ai_update_rider_relations)
+}
+
+fn e_ai_update_rider_relations(c: &mut Cpu, a: &Args) -> Done {
+    ai_update_rider_relations(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_ai_update_race_positions(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = ai_update_race_positions(c, arg(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_ai_update_race_positions)
+}
+
+fn e_ai_update_race_positions(c: &mut Cpu, a: &Args) -> Done {
+    ai_update_race_positions(c, a.w(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_base_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_base_save_state(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_rider_base_save_state)
+}
+
+fn e_rider_base_save_state(c: &mut Cpu, a: &Args) -> Done {
+    rider_base_save_state(c, a.w(0), a.w(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_rider_select_race_path(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = rider_select_race_path(c, arg(c, 0), arg(c, 1) != 0);
-    done_void(c, ra, r);
+    adapt(c, e_rider_select_race_path)
+}
+
+fn e_rider_select_race_path(c: &mut Cpu, a: &Args) -> Done {
+    rider_select_race_path(c, a.w(0), a.w(1) != 0)?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

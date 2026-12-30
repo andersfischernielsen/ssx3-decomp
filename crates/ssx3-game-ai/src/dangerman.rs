@@ -26,12 +26,13 @@
 //! the scratch registers (including the FCC bit) the old bodies left behind, and the empty loop
 //! over the riders at the end of `Update`.
 
-use crate::abi::{arg, farg, ret, set_ret};
+use crate::abi::{ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::tick;
 use ssx3_game_base::world::find_instance;
 
@@ -479,48 +480,78 @@ fn done(c: &mut Cpu, ra: u64, r: R<Option<u32>>) {
 }
 
 fn a_danger_man_get_rider_danger(c: &mut Cpu) {
-    let v = danger_man_get_rider_danger(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_danger_man_get_rider_danger)
+}
+
+fn e_danger_man_get_rider_danger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(danger_man_get_rider_danger(c, a.w(0), a.w(1))))
 }
 
 fn a_danger_man_ctor(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = danger_man_ctor(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(Some));
+    adapt(c, e_danger_man_ctor)
+}
+
+fn e_danger_man_ctor(c: &mut Cpu, a: &Args) -> Done {
+    Ok(danger_man_ctor(c, a.w(0), a.w(1))
+        .map(Some)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_danger_man_reset(c: &mut Cpu) {
-    danger_man_reset(c, arg(c, 0));
-    ret(c);
+    adapt(c, e_danger_man_reset)
+}
+
+fn e_danger_man_reset(c: &mut Cpu, a: &Args) -> Done {
+    danger_man_reset(c, a.w(0));
+    Ok(Out::VOID)
 }
 
 fn a_danger_man_add_danger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = danger_man_add_danger(c, arg(c, 0), arg(c, 1), farg(c, 0), farg(c, 1));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_danger_man_add_danger)
+}
+
+fn e_danger_man_add_danger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(danger_man_add_danger(c, a.w(0), a.w(1), a.f(0), a.f(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_danger_man_remove_danger(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = danger_man_remove_danger(c, arg(c, 0), arg(c, 1));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_danger_man_remove_danger)
+}
+
+fn e_danger_man_remove_danger(c: &mut Cpu, a: &Args) -> Done {
+    Ok(danger_man_remove_danger(c, a.w(0), a.w(1))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 fn a_danger_man_acquire_zone(c: &mut Cpu) {
-    danger_man_acquire_zone(c, arg(c, 0), arg(c, 1), arg(c, 2));
-    ret(c);
+    adapt(c, e_danger_man_acquire_zone)
+}
+
+fn e_danger_man_acquire_zone(c: &mut Cpu, a: &Args) -> Done {
+    danger_man_acquire_zone(c, a.w(0), a.w(1), a.w(2));
+    Ok(Out::VOID)
 }
 
 fn a_danger_man_release_zone(c: &mut Cpu) {
-    danger_man_release_zone(c, arg(c, 0), arg(c, 1));
-    ret(c);
+    adapt(c, e_danger_man_release_zone)
+}
+
+fn e_danger_man_release_zone(c: &mut Cpu, a: &Args) -> Done {
+    danger_man_release_zone(c, a.w(0), a.w(1));
+    Ok(Out::VOID)
 }
 
 fn a_danger_man_update(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = danger_man_update(c, arg(c, 0));
-    done(c, ra, r.map(|_| None));
+    adapt(c, e_danger_man_update)
+}
+
+fn e_danger_man_update(c: &mut Cpu, a: &Args) -> Done {
+    Ok(danger_man_update(c, a.w(0))
+        .map(|_| None)?
+        .map_or(Out::VOID, Out::word))
 }
 
 /// The replacements of this unit: (address, adapter, name).

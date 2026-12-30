@@ -30,7 +30,7 @@
 //! the stale argument registers of callees that ignore them, and the static-init stack tag
 //! writes. Kernel services: none.
 
-use crate::abi::{arg, arg64, ret};
+use crate::abi::ret;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4};
@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::scratch::lend;
@@ -675,63 +676,79 @@ pub fn computer_actor_rider_think_natural_air(c: &mut Cpu, ai: u32, pad: u32) ->
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_wscript_fn_crowd2d_control(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let result_full = arg64(c, 0);
-    let argc_full = arg64(c, 1);
-    let params = arg(c, 2);
-    if let Ok(v) = wscript_fn_crowd2d_control(c, result_full, argc_full, params) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_wscript_fn_crowd2d_control)
+}
+
+fn e_wscript_fn_crowd2d_control(c: &mut Cpu, a: &Args) -> Done {
+    let result_full = a.d(0);
+    let argc_full = a.d(1);
+    let params = a.w(2);
+    Ok(Out::raw(wscript_fn_crowd2d_control(
+        c,
+        result_full,
+        argc_full,
+        params,
+    )?))
 }
 
 fn a_stream_file_classify_chunk(c: &mut Cpu) {
-    let v = stream_file_classify_chunk(c, arg(c, 0), arg(c, 1));
-    crate::abi::set_ret(c, v as u32);
-    ret(c);
+    adapt(c, e_stream_file_classify_chunk)
+}
+
+fn e_stream_file_classify_chunk(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(
+        stream_file_classify_chunk(c, a.w(0), a.w(1)) as u32
+    ))
 }
 
 fn a_rider_reset_grind_orientation(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = rider_reset_grind_orientation(c, arg(c, 0)) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_rider_reset_grind_orientation)
+}
+
+fn e_rider_reset_grind_orientation(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(rider_reset_grind_orientation(c, a.w(0))?))
 }
 
 fn a_world_obj_factory_object(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let result_full = arg64(c, 0);
-    let count_full = arg64(c, 1);
-    let params = arg(c, 2);
-    if let Ok(v) = world_obj_factory_object(c, result_full, count_full, params) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_world_obj_factory_object)
+}
+
+fn e_world_obj_factory_object(c: &mut Cpu, a: &Args) -> Done {
+    let result_full = a.d(0);
+    let count_full = a.d(1);
+    let params = a.w(2);
+    Ok(Out::raw(world_obj_factory_object(
+        c,
+        result_full,
+        count_full,
+        params,
+    )?))
 }
 
 fn a_wscript_fn_add_uv_scroll_modifier(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let result_full = arg64(c, 0);
-    let argc_full = arg64(c, 1);
-    let params = arg(c, 2);
-    if let Ok(v) = wscript_fn_add_uv_scroll_modifier(c, result_full, argc_full, params) {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_wscript_fn_add_uv_scroll_modifier)
+}
+
+fn e_wscript_fn_add_uv_scroll_modifier(c: &mut Cpu, a: &Args) -> Done {
+    let result_full = a.d(0);
+    let argc_full = a.d(1);
+    let params = a.w(2);
+    Ok(Out::raw(wscript_fn_add_uv_scroll_modifier(
+        c,
+        result_full,
+        argc_full,
+        params,
+    )?))
 }
 
 fn a_computer_actor_rider_think_natural_air(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    if let Ok(v) = computer_actor_rider_think_natural_air(c, arg(c, 0), arg(c, 1)) {
-        c.g[V0][0] = v as u64;
-        c.g[RA][0] = ra;
-        ret(c);
-    }
+    adapt(c, e_computer_actor_rider_think_natural_air)
+}
+
+fn e_computer_actor_rider_think_natural_air(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(
+        computer_actor_rider_think_natural_air(c, a.w(0), a.w(1))? as u64,
+    ))
 }
 
 /// The replacements of this unit: (address, adapter, name).

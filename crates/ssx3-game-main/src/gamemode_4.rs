@@ -28,7 +28,6 @@
 //! `OVScreenYNDialog_CopyDefaultChoice`, whose loaded word stays live in `v0` and is returned by
 //! its adapter). Floats: none. Kernel services: none.
 
-use crate::abi::{arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
@@ -37,7 +36,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::{
     RIDERS, read_game_mode_man, read_race_handler, with_game_mode_man, with_race_handler,
 };
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::scratch::lend;
@@ -583,47 +582,60 @@ pub fn game_mode_man_load_state(c: &mut Cpu, manager_full: u64, stream_full: u64
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
+fn a_gm_handler1_setup_rider_slots(c: &mut Cpu) {
+    adapt(c, e_gm_handler1_setup_rider_slots)
 }
 
-fn a_gm_handler1_setup_rider_slots(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler1_setup_rider_slots(c, arg64(c, 0));
-    done_void(c, ra, r);
+fn e_gm_handler1_setup_rider_slots(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler1_setup_rider_slots(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_gm_handler1_pick_opponents(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = gm_handler1_pick_opponents(c, arg64(c, 0));
-    done_void(c, ra, r);
+    adapt(c, e_gm_handler1_pick_opponents)
+}
+
+fn e_gm_handler1_pick_opponents(c: &mut Cpu, a: &Args) -> Done {
+    gm_handler1_pick_opponents(c, a.d(0))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_mode_man_on_rider_finished(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_mode_man_on_rider_finished(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_void(c, ra, r);
+    adapt(c, e_game_mode_man_on_rider_finished)
+}
+
+fn e_game_mode_man_on_rider_finished(c: &mut Cpu, a: &Args) -> Done {
+    game_mode_man_on_rider_finished(c, a.d(0), a.d(1), a.d(2))?;
+    Ok(Out::VOID)
 }
 
 fn a_ov_screen_yn_dialog_copy_default_choice(c: &mut Cpu) {
-    let v = ov_screen_yn_dialog_copy_default_choice(c, arg64(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_ov_screen_yn_dialog_copy_default_choice)
+}
+
+fn e_ov_screen_yn_dialog_copy_default_choice(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(ov_screen_yn_dialog_copy_default_choice(
+        c,
+        a.d(0),
+    )))
 }
 
 fn a_game_mode_man_save_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_mode_man_save_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_mode_man_save_state)
+}
+
+fn e_game_mode_man_save_state(c: &mut Cpu, a: &Args) -> Done {
+    game_mode_man_save_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_game_mode_man_load_state(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = game_mode_man_load_state(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_game_mode_man_load_state)
+}
+
+fn e_game_mode_man_load_state(c: &mut Cpu, a: &Args) -> Done {
+    game_mode_man_load_state(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 /// The replacements of this unit: (address, adapter, name).

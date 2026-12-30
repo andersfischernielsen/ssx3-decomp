@@ -7,9 +7,9 @@
 //! All of them are leaves with no calls and no memory access. Not reproduced on purpose: the
 //! cycle charges. The void slots leave `v0` alone, as the old bodies did.
 
-use crate::abi::{arg, ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::icall::{Args, Done, Out, adapt};
 
 /// `ScriptEngine_ScriptDbUnloadBank`, `ScriptDb_v10`, `v11`, `v12`: nothing to do.
 pub fn script_db_nothing(_c: &mut Cpu) {}
@@ -30,26 +30,36 @@ pub fn cam_no_binding(_c: &mut Cpu) -> u32 {
 }
 
 fn a_script_db_nothing(c: &mut Cpu) {
+    adapt(c, e_script_db_nothing)
+}
+
+fn e_script_db_nothing(c: &mut Cpu, _: &Args) -> Done {
     script_db_nothing(c);
-    ret(c);
+    Ok(Out::VOID)
 }
 
 fn a_one_binding_count(c: &mut Cpu) {
-    let v = one_binding_count(c, arg(c, 0));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_one_binding_count)
+}
+
+fn e_one_binding_count(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(one_binding_count(c, a.w(0))))
 }
 
 fn a_self_binding(c: &mut Cpu) {
-    let v = self_binding(c, arg(c, 0), arg(c, 1));
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_self_binding)
+}
+
+fn e_self_binding(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::word(self_binding(c, a.w(0), a.w(1))))
 }
 
 fn a_cam_no_binding(c: &mut Cpu) {
-    let v = cam_no_binding(c);
-    set_ret(c, v);
-    ret(c);
+    adapt(c, e_cam_no_binding)
+}
+
+fn e_cam_no_binding(c: &mut Cpu, _: &Args) -> Done {
+    Ok(Out::word(cam_no_binding(c)))
 }
 
 /// The replacements of this unit: (address, adapter, name).

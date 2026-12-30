@@ -20,14 +20,13 @@
 //! lanes for callees that ignore them, and the old loop's event back-edge (native code charges no
 //! cycles). Kernel services: none.
 
-use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::flagset::copy_render_state;
 use crate::ps2f::{FpuF32, VuF32, combine_rows};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::icall::{Args, icall};
+use ssx3_game_base::icall::{Args, Done, Out, adapt, icall};
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, instance_loaded};
@@ -368,37 +367,34 @@ pub fn fence_render(c: &mut Cpu, this_full: u64) -> R<u64> {
 
 // --- Adapters. ---------------------------------------------------------------------------------
 
-fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
-    if let Ok(v) = r {
-        c.g[V0][0] = v;
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
-fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
-    if r.is_ok() {
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_fence_save(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_save(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
+    adapt(c, e_fence_save)
+}
+
+fn e_fence_save(c: &mut Cpu, a: &Args) -> Done {
+    fence_save(c, a.d(0), a.d(1))?;
+    Ok(Out::VOID)
 }
 
 fn a_fence_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = fence_render(c, arg64(c, 0));
-    done_u64(c, ra, r);
+    adapt(c, e_fence_render)
+}
+
+fn e_fence_render(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(fence_render(c, a.d(0))?))
 }
 
 fn a_anim_object_build_matrices(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anim_object_build_matrices(c, arg64(c, 0), arg64(c, 1), arg64(c, 2));
-    done_u64(c, ra, r);
+    adapt(c, e_anim_object_build_matrices)
+}
+
+fn e_anim_object_build_matrices(c: &mut Cpu, a: &Args) -> Done {
+    Ok(Out::raw(anim_object_build_matrices(
+        c,
+        a.d(0),
+        a.d(1),
+        a.d(2),
+    )?))
 }
 
 /// The replacements of this unit: (address, adapter, name).
