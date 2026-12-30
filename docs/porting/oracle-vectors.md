@@ -142,14 +142,16 @@ SSX3_VECTORS_TRACE=/tmp/after.txt cargo test --profile game -p <crate> --lib -- 
   code reads one; game data stays out.
 - **The game's slot table.** Every test process puts every port in its override slot before any
   test starts (`difftest::install_ports`, `ssx3_game::install`, from a constructor), as the game
-  does at boot. A test's own slot setup (stubs, gated fakes) lands on top of it. Each game crate registers the table
+  does at boot. A test's fakes intercept calls beside the slots (`fakes::hook`, a stack per
+  function), so the slots keep their ports. Each game crate registers the table
   with `ssx3_game_base::test_ports!()` in its crate root, with `ssx3-game` and `ctor` as
   dev-dependencies (a new game crate needs the same three lines).
-- **A fake's cell is the fake's own.** `fakes::prev_cell(fake)` and `object_calls::testing::real`
-  take the fake itself, not a `fn` pointer to it (a pointer fails to build): the cell is keyed by
-  the fake's type, which also keeps fakes with the same code apart. rustc merges identical
-  functions, and [`hook`](../../crates/ssx3-game-base/src/difftest/fakes.rs) skips a fake it has
-  seen, so a merged fake would leave its second slot unhooked. A table of slots carries each
-  fake's cell beside it: `(slot, fake, prev_cell(fake))`.
+- **Fakes hand calls on without cells.** `fakes::hook(addr, fake)` puts a fake on top of the
+  function's interceptions; with its gate off it calls `fakes::fall_back(c)`, which runs the
+  fake below it or the port. Code that is not the fake itself (another fake, an arming function)
+  runs what is below a fake with `fakes::fall_back_from(c, fake)`. rustc merges fakes with the
+  same code into one function, so [`hook`](../../crates/ssx3-game-base/src/difftest/fakes.rs)
+  skips only a fake it has seen at the same address, and `fall_back` follows the address it is
+  intercepting.
 - Tests are keyed by name (the test thread's name) and by the order of harness calls within the
   test. Renaming a test, or reordering its harness calls, loses its outcomes.

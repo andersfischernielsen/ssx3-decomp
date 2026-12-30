@@ -19,9 +19,10 @@ changes them, and it changes nothing else.
 - **Code that re-hooks slots at run time.** About 44 production sites: plugins
   (`hookable.txt`), `career_guard`, `event_boot`, `capture`, `native_files`, `debug`,
   `pluginmenu`, the engine's LensFX hook, `shadow.rs` (`SSX3_SHADOW`, needs the oracle).
-- **Tests.** 4,863 `fakes::hook` calls on raw slots, about 19,600 slot names and 32,300
-  `f_X__generated` names (old sides), 6,049 gated-fake macro lines, 3,202 `fall_back`,
-  7,799 `prev_cell`.
+- **Tests.** Before stage 2: 4,863 `fakes::hook` calls on raw slots, about 19,600 slot names
+  and 32,300 `f_X__generated` names (old sides), 6,049 gated-fake macro lines, 3,202
+  `fall_back`, 7,799 `prev_cell`. Since stage 4b fakes intercept beside the slots and carry no
+  cells.
 - **Digests.** Calls are recorded at the dispatcher. `Digest::call` hashes a0-a3, f12/f13 and the
   extra lanes (t0-t3, f14/f15), which are not cleared in boundary mode. RAM digests hash guest
   RAM; register checks hash the register file. Stages 1 to 3 keep the recording point where
@@ -89,6 +90,13 @@ changes them, and it changes nothing else.
      - 121 dependency edges between area crates were added where they make no cycle and lengthen
        the critical path of the build by at most 0.5 s (40.8 s to 41.1 s for `ssx3-game-base`
        and the area crates).
+     - Fakes are interceptions (4b): `ports::intercept` keeps a stack of fakes per function
+       beside its slot, which the slot's entry runs before the port and a direct call notices
+       (`PortSlot::rehooked`). `fakes::hook(addr, fake)` and `fakes::fall_back(c)` take no
+       cells: a fake hands the call to the one below it or to the port, by the address being
+       intercepted. 49 places that ran what is below another fake use
+       `fakes::fall_back_from(c, fake)`. `prev_cell` and the `PREV_*` statics are gone; tests no
+       longer write slots.
      - Left: 603 calls into a crate that is not a dependency (cycles: `sys` to `misc` and
        `seg`, `util` to `fe`, `ai` to `misc`, `animation` to `ai`, ...; and `ai` to `sound`,
        2.2 s longer), 1,866 into callees with no signature (they read argument registers
