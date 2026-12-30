@@ -502,6 +502,7 @@ pub fn replay_on_rider_event(c: &mut Cpu, replay: u32, player: u32, kind: u32) -
     match kind {
         0 => {
             let metrix = read_rider(c, object, |r| r.metrix);
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(
                 c,
                 REPLAY_EMPTY_RIDER_HOOK,

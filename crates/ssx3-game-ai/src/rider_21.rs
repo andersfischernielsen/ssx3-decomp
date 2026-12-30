@@ -503,6 +503,7 @@ const SLOT_EQUIPPED: u32 = 0x10;
 /// Returns the count.
 pub fn rider_get_equipped_bolts(c: &mut Cpu, rider: u32, list: u32) -> R<u32> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let interface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
     let ai_index = read_rider(c, rider, |r| r.ai_index) as u32;
     let character = ssx3_game_be::player_slots::call_rider_character(c, ai_index)?;

@@ -312,6 +312,7 @@ pub fn superpipe_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, 
     algorithm_reset_for_rider(c, this, id)?;
     c.f[12] = lit(c, LIT_RESET_BACK).0;
     c.f[13] = 0x4396_0000;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, CHASE_CAMERA_INIT_FROM_RIDER, [this])?;
     gvcall(c, this, ALGO_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
     Ok(())
@@ -454,6 +455,7 @@ pub fn post_race_1_chase_camera_reset_for_rider(c: &mut Cpu, this: u32, id: u64)
     algorithm_reset_for_rider(c, this, id)?;
     c.f[12] = 0x42c8_0000;
     c.f[13] = c.f[12];
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, CHASE_CAMERA_INIT_FROM_RIDER, [this])?;
     gvcall(c, this, ALGO_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
     Ok(())

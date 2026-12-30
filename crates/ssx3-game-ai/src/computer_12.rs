@@ -318,6 +318,7 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
             for off in VBASE_LINKS {
                 set_vbase(c, plus(this, off), vb);
             }
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(c, RIDER_CTOR, [vb, in_chrg as u32])?;
         }
         ctor_call(c, GROUND_STATE_CTOR, plus(this, GROUND_MOTION))?;

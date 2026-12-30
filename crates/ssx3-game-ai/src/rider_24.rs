@@ -241,8 +241,10 @@ fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
 /// library, for the character at `+0x86c`) as an angle: `scale * 90 - 90` degrees.
 pub fn rider_get_start_pose_angle(c: &mut Cpu, r: u32) -> R<FpuF32> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let iface = gcall(c, BE_GET_INTERFACE, [be, 2])?;
     let character = read_rider(c, r, |x| x.ai_index) as u32;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_SCALE, [iface, character])?;
     let scale = FpuF32(c.f[0]);
     Ok(scale * NINETY - NINETY)
@@ -509,6 +511,7 @@ fn add_texture_name(c: &mut Cpu, table: u32, name: u32) -> R<()> {
 /// scratch buffer (and answers 0 when there is none). Then the texture part is sorted.
 pub fn rider_add_bolt_files_to_load_list(c: &mut Cpu, rider: u32, list: u32, n: i32) -> R<()> {
     let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let iface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
     let ai = read_rider(c, rider, |r| r.ai_index) as u32;
     let a = ssx3_game_be::belibrary::call_beb_bolt_int_get_rider_character(c, ai)?;
@@ -698,6 +701,7 @@ pub fn rider_attach_to_script(c: &mut Cpu, rider: u32, player: u32) -> R<()> {
     // definition has the hide flag, in every channel.
     if c.lb(header.wrapping_add(H_HIDE_BOLTS)) != 0 {
         let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         let iface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
         let db_table = gcall(c, BOLTS_GET_DB, NO_ARGS)?;
         let ai = read_rider(c, rider, |r| r.ai_index) as u32;

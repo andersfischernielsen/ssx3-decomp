@@ -434,6 +434,7 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
     let mode = read_game_mode_man(c, gmm, |m| m.heat_num) as u32;
     let got = gvcall(c, at(rider, R_IFACE), 0, SLOT_INDEX, &[])? as i32;
     let level = if got > -1 { got as u32 } else { 1 };
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let aggression = gcall(c, GET_AGGRESSION_MODE, [this, level, mode])?;
     let top_level = if level == 1 && mode == 3 { level } else { 0 };
     with_computer_fields(c, own(this), |f| {
@@ -443,6 +444,7 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
 
     // Race kinds 1, 5 and 6 set the race flag.
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, GET_BE_INTERFACE, [be, 0])?;
     let kind = c.lb(at(RACE_SETTINGS, RACE_KIND)) as u8;
     let race_flag = matches!(kind, 1 | 5 | 6) as i32;
@@ -450,11 +452,14 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
 
     // The individual difficulty from the player interface.
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let player = gcall(c, GET_BE_INTERFACE, [be, 1])?;
     let kind = c.lb(at(RACE_SETTINGS, RACE_KIND)) as u8;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let difficulty = gcall(c, GET_DIFFICULTY, [player, (kind == 0) as u32])?;
     crate::computer_2::call_computer_actor_rider_apply_difficulty(c, this, level, difficulty)?;
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let race = gcall(c, GET_BE_INTERFACE, [be, 0])?;
 
     // The aggression override: 4 -> 0, 5 -> 2.
@@ -487,11 +492,14 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
     // The course boost of skill B: +25% on track 4, +10% on tracks 2 and 3.
     let skill_b =
         |c: &mut Cpu| FpuF32::from_f32(read_computer_fields(c, own(this), |f| f.trick_difficulty));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let boost = if gcall(c, GET_TRACK, [race])? == 4 {
         Some((skill_b(c), QUARTER))
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     } else if gcall(c, GET_TRACK, [race])? == 2 {
         let skill = skill_b(c);
         Some((skill, lit(c, LIT_COURSE_BOOST)))
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     } else if gcall(c, GET_TRACK, [race])? == 3 {
         let skill = skill_b(c);
         Some((skill, lit(c, LIT_COURSE_BOOST)))
@@ -516,11 +524,15 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
 /// on peak 2, 4 on peak 1, else 1.
 pub fn computer_actor_rider_set_attribs_for_peak(c: &mut Cpu, this: u32) -> R<()> {
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let attribs = gcall(c, GET_BE_INTERFACE, [be, 3])?;
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let race = gcall(c, GET_BE_INTERFACE, [be, 0])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let level = if gcall(c, GET_TRACK_PEAK, [race])? == 2 {
         7
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     } else if gcall(c, GET_TRACK_PEAK, [race])? == 1 {
         4
     } else {
@@ -553,6 +565,7 @@ fn report_rider_hit(
     let aggression = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
     let index_b = gvcall(c, at(b, R_IFACE), 0, SLOT_INDEX, &[])?;
     let index_a = gvcall(c, at(a, R_IFACE), 0, SLOT_INDEX, &[])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, ADD_AGGRESSION, [aggression, index_b, index_a, event])?;
     Ok(())
 }
@@ -584,6 +597,7 @@ pub fn rider_report_rider_hit3(c: &mut Cpu, a: u32, b: u32) -> R<()> {
     let aggression = gcall(c, AGGRESSION_GET_INSTANCE, NO_ARGS)?;
     let index_b = gvcall(c, at(b, R_IFACE), 0, SLOT_INDEX, &[])?;
     let index_a = gvcall(c, at(a, R_IFACE), 0, SLOT_INDEX, &[])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, ADD_AGGRESSION, [aggression, index_b, index_a, 3])?;
     let metrix = read_rider(c, b, |x| x.metrix);
     crate::ridermetrix_3::call_on_knockdown_opponent(c, metrix)?;

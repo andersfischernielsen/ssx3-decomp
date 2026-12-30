@@ -282,6 +282,7 @@ pub fn bounded_camera_algorithm_base_dtor(c: &mut Cpu, this: u32, flags: u64) ->
     c.g[V0][0] = sx(BASE_VTABLE);
     wr32(c, this.wrapping_add(VTABLE_OFFSET), BASE_VTABLE);
     if delete != 0 {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, OPERATOR_DELETE, [this, delete as u32])?;
     }
     Ok(c.g[V0][0])

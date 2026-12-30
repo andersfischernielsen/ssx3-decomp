@@ -387,6 +387,7 @@ pub fn music_player_get_ms_to_next_beat(c: &mut Cpu, this: u32) -> R<u32> {
     if !song_playing(c, this) {
         return Ok(0);
     }
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, SND_LOCK, [this])?;
     let song = song_instance(c, this);
     crate::bankmonitor_2::call_song_instance_get_ms_to_next_beat(c, song)?;

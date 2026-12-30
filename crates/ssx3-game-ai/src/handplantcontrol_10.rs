@@ -87,6 +87,7 @@ pub fn rider_tuning_static_init(c: &mut Cpu, init: u32, priority: u32) -> R<()> 
     let f13 = c.lw(gp.wrapping_sub(CALL_F13)) as u32;
     c.f[12] = f12;
     c.f[13] = f13;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, INIT_TERMINAL_VELOCITY_TABLE, [0xa0a, 0x909, 0xd, 0x707])?;
     store_all(c, gp, POST);
     Ok(())
@@ -97,6 +98,7 @@ pub fn rider_tuning_static_init(c: &mut Cpu, init: u32, priority: u32) -> R<()> 
 pub fn rider_iface_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     c.sw(this, IFACE_VTABLE as u64);
     if flags & 1 != 0 {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, OPERATOR_DELETE, [this, 1])?;
     }
     Ok(())

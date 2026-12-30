@@ -575,6 +575,7 @@ pub fn song_instance_fade_out(c: &mut Cpu, this: u32, seconds: FpuF32) -> R<u32>
 pub fn song_instance_pick_random_loop(c: &mut Cpu, this: u32) -> R<u32> {
     let gp = c.g[GP][0] as u32;
     let rng = Addr(gp.wrapping_add(SPEECH_RNG_GP)).read_u32(c);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let rnd = gcall(c, AUDIO_RAND, [rng])?;
     let song = Addr(this.wrapping_add(SONG_OBJECT_PTR)).read_u32(c);
     let count = Addr(song.wrapping_add(SONG_LOOP_COUNT)).read_u32(c);

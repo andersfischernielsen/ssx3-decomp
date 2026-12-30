@@ -1247,6 +1247,7 @@ pub fn w_script_man_collect_item(c: &mut Cpu, man: u32, player: u32, id: u32, it
         return Ok(());
     }
     call_wscript_man_collect_set_mark_item(c, set, item)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
     ssx3_game_sound::soundsys_24::call_ssx_audio_system_play_multiplier_sfx(
         c,
@@ -1255,15 +1256,21 @@ pub fn w_script_man_collect_item(c: &mut Cpu, man: u32, player: u32, id: u32, it
         0,
         UNIT_F32,
     )?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let race = gcall(
         c,
         BE_LIBRARY_GET_INTERFACE,
         [library, BE_INTERFACE_NEW_RACE],
     )?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let reward = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_REWARD])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let peak = gcall(c, BE_TRACK_PEAK, [race])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let points = gcall(c, BE_COLLECT_ITEM_POINTS, [reward, peak])?;
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
@@ -1281,6 +1288,7 @@ pub fn wscript_man_get_collected_count(c: &mut Cpu, man: u32, id: u32) -> R<u32>
         return Ok(0);
     }
     // The callee is handed the id in its second register, as the old body left it.
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, COLLECT_SET_GET_COUNT, [set, id])
 }
 
@@ -1290,6 +1298,7 @@ pub fn wscript_man_get_collected_count(c: &mut Cpu, man: u32, id: u32) -> R<u32>
 pub fn wscript_man_add_collect_items(c: &mut Cpu, man: u32, id: u32, a: u32, b: u32) -> R<()> {
     let set = collect_set(man);
     if pool_id(c, set) == id {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, COLLECT_SET_ADD_ITEMS, [set, a, b, b])?;
     }
     Ok(())
@@ -1350,9 +1359,12 @@ pub fn wscript_man_collect_set_mark_item(c: &mut Cpu, set: u32, item: u32) -> R<
             ),
         };
         if word == item {
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             let mission = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
             let id = pool_id(c, set);
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(c, BE_MISSION_SET_COLLECTED, [mission, 0, index as u32, id])?;
             return Ok(());
         }
@@ -1363,9 +1375,12 @@ pub fn wscript_man_collect_set_mark_item(c: &mut Cpu, set: u32, item: u32) -> R<
 /// `int WScriptMan_CollectSetGetCount(CollectSet* set)` (0x30c468): the collected count of the
 /// set's id in the BE mission interface.
 pub fn wscript_man_collect_set_get_count(c: &mut Cpu, set: u32) -> R<u32> {
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let mission = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
     let id = pool_id(c, set);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_MISSION_GET_COLLECTED_COUNT, [mission, 0, id])
 }
 
@@ -1810,8 +1825,10 @@ pub fn wscript_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     let set = this.wrapping_add(WScriptMan::COLLECT_POOL);
     call_wscript_man_collect_set_save(c, set, stream)?;
     let active = this.wrapping_add(WScriptMan::ACTIVE_LIST);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, SAVE_PROCESS_LIST, [this, active, stream])?;
     let front = this.wrapping_add(WScriptMan::ADD_LIST);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, SAVE_PROCESS_LIST, [this, front, stream])?;
     let live = read_wscript_man(c, this, |m| {
         m.global_tables.iter().filter(|&&t| t != 0).count() as u32
@@ -1919,6 +1936,7 @@ pub fn wscript_man_collect_set_save(c: &mut Cpu, set: u32, stream: u32) -> R<u32
 /// `WScriptProcess* WScriptProcessList_FindByName(list, name)` (0x30b350): the node whose id
 /// is the name's hash (the hash function is handed the name in `a1` too).
 pub fn wscript_process_list_find_by_name(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let hash = gcall(c, STR_HASH, [name, name])?;
     call_wscript_process_list_find_by_id(c, this, hash)
 }
@@ -1963,6 +1981,7 @@ pub fn wscript_man_call_func_on_instance_2(
 /// the collect set, then run the shutdown functions of every world section of type 3 with the
 /// busy state cleared (and the current id set to -1, put back after).
 pub fn wscript_man_shutdown(c: &mut Cpu, this: u32) -> R<()> {
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, AVALANCHE_DESTROY_ALL, [this])?;
     let set = this.wrapping_add(WScriptMan::COLLECT_POOL);
     call_wscript_man_reset_collect_set(c, set)?;
@@ -2056,6 +2075,7 @@ pub fn wscript_man_process_command(c: &mut Cpu, this: u32, id: u32, kind: u32) -
         2 => {
             let node = command_target(c, this, id, WScriptMan::ACTIVE_LIST)?;
             if node != 0 {
+                // Stays on `gcall`: a test's fake records the argument a direct call would drop.
                 gcall(c, PROCESS_NEXT_TASK, [node, node])?;
             }
         }
@@ -2186,6 +2206,7 @@ const WM_TRICK: u32 = 0x29c;
 /// entry is collected, respawn the instance: its active node is deleted and a dead node made.
 pub fn wscript_man_collect_set_add_items(c: &mut Cpu, pool: u32, ids: u32, n: u32) -> R<()> {
     let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
     let mut left = n as i32;
     if left <= 0 {
@@ -2202,7 +2223,9 @@ pub fn wscript_man_collect_set_add_items(c: &mut Cpu, pool: u32, ids: u32, n: u3
                 // A full pool (never in the game): the old store past the array.
                 spill32(c, pool.wrapping_add(count << 2).wrapping_add(CS_ITEMS), id);
             }
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(
                 c,
                 BE_LIBRARY_GET_INTERFACE,
@@ -2237,6 +2260,7 @@ fn respawn_instance(c: &mut Cpu, id: u32) -> R<()> {
     if node != 0 {
         gvcall(c, node, EFFECT_VTABLE, 1, &[DELETE_FLAGS])?;
     }
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let mem = gcall(
         c,
         EA_MEM_ALLOC_NAMED,
@@ -2440,6 +2464,7 @@ fn mission_id(c: &mut Cpu, id: u32, current: u32) -> u32 {
 pub fn wscript_man_mission_command(c: &mut Cpu, man: u32, id: u32, cmd: u32, ctx: u32) -> R<u32> {
     let forced = cmd == 15 || cmd == 19;
     let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(
         c,
         BE_LIBRARY_GET_INTERFACE,
@@ -2483,6 +2508,7 @@ pub fn wscript_man_mission_command(c: &mut Cpu, man: u32, id: u32, cmd: u32, ctx
     call_wscript_man_get_current_mission(c, man)?;
     let current = c.g[V0][0] as u32;
     let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
     let mut answer = 0u32;
     match cmd {
@@ -2567,6 +2593,7 @@ const ONE_AND_A_HALF: u32 = 0x3fc0_0000;
 /// `WScriptProcess* WScriptProcessList_FindMissionByName(this, name)` (0x30b3f0): the mission
 /// of the name's hash (the hash function is handed the name in `a1` too).
 pub fn wscript_process_list_find_mission_by_name(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let hash = gcall(c, STR_HASH, [name, name])?;
     call_wscript_process_list_find_mission_by_id(c, this, hash)
 }
@@ -3364,6 +3391,7 @@ pub fn wscript_mission_v17(c: &mut Cpu, this: u32) -> R<()> {
 /// deactivated; the replay is reset and advanced.
 pub fn wscript_mission_v18(c: &mut Cpu, this: u32) -> R<()> {
     let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let missions = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
     let id = read_process(c, this, |p| p.process_id);
     ssx3_game_be::beintmission::call_be_mission_int_is_mission_complete(c, missions, id)?;
@@ -3374,19 +3402,25 @@ pub fn wscript_mission_v18(c: &mut Cpu, this: u32) -> R<()> {
         let id = read_process(c, this, |p| p.process_id);
         let field =
             ssx3_game_be::beintmission::call_be_mission_int_get_mission_field18(c, missions, id)?;
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         let library = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         let reward = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_REWARD])?;
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         points = gcall(c, REWARD_GET_POINTS, [reward, field])?;
     }
     let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let new_race = gcall(
         c,
         BE_LIBRARY_GET_INTERFACE,
         [library, BE_INTERFACE_NEW_RACE],
     )?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let peak = gcall(c, BE_TRACK_PEAK, [new_race])?;
     let man = read_process(c, this, |p| p.manager);
     let rider = mission_rider(c, man);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, RIDER_ON_MISSION_COMPLETED, [rider, peak, points, man])?;
     let id = read_process(c, this, |p| p.process_id);
     ssx3_game_be::beintmission::call_be_mission_int_get_mission_prereq(c, missions, id)?;
@@ -3437,6 +3471,7 @@ pub fn wscript_mission_v18(c: &mut Cpu, this: u32) -> R<()> {
 /// terminated.
 pub fn wscript_mission_v19(c: &mut Cpu, this: u32) -> R<()> {
     let library = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let missions = gcall(c, BE_LIBRARY_GET_INTERFACE, [library, BE_INTERFACE_MISSION])?;
     let id = read_process(c, this, |p| p.process_id);
     ssx3_game_be::beintmission::call_be_mission_int_get_mission_flag2(c, missions, id)?;

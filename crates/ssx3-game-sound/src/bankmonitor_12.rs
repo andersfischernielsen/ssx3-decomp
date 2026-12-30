@@ -696,6 +696,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                 let t0_u16;
                 if s0 < 0 {
                     if rd32(c, PATH_DEBUG_FLAGS) & 0x20 != 0 {
+                        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
                         gcall(c, PATHI_DEBUG_PRINTF, [BAD_NODE_FMT, s0 as u32])?;
                     }
                     s0 = -1;
@@ -706,6 +707,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
                     let count = c.lhu(hdr.wrapping_add(0x12)) as i64;
                     if count < s0 {
                         if rd32(c, PATH_DEBUG_FLAGS) & 0x20 != 0 {
+                            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
                             gcall(c, PATHI_DEBUG_PRINTF, [BAD_NODE_FMT, s0 as u32])?;
                         }
                         s0 = -1;

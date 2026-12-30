@@ -221,6 +221,7 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
     let record = gcall(c, GET_RECORD, [handle])?;
     if c.lb(record.wrapping_add(6)) != 0 {
         let be = ssx3_game_fe::profile_support::call_get_instance_adapter(c)?;
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         let iface = gcall(c, BE_GET_INTERFACE, [be, 9])?;
         let table = ssx3_game_visualfx::lensfx::call_bolts_get_db(c)?;
         let ai = read_rider(c, rider, |x| x.ai_index) as u32;

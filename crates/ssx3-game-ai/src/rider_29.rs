@@ -230,9 +230,12 @@ fn a_rider_align_stance_to_rail(c: &mut Cpu) {
 /// `float Rider_GetGateChargeAngle(Rider* r)` (0x115ab0): the knee-offset value of the rider's
 /// gate index (`+0x86c`) through the BE interface 2, as `75 + (-90) * offset`.
 pub fn rider_get_gate_charge_angle(c: &mut Cpu, r: u32) -> R<FpuF32> {
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let be = gcall(c, BE_GET_INSTANCE, [r])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let iface = gcall(c, BE_GET_INTERFACE, [be, 2])?;
     let index = read_rider(c, r, |x| x.ai_index as u32);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_KNEE_OFFSET, [iface, index])?;
     let offset = FpuF32(c.f[0]);
     Ok(offset * GATE_SCALE + GATE_BASE)

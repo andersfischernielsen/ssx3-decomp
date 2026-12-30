@@ -114,6 +114,7 @@ pub fn cplus_type_matcher(c: &mut Cpu, obj: u32, matcher: u32, desc: u32, extra:
     let found = gcall(c, matcher, [obj, matcher, desc, extra])?;
     let thrown = c.lw(obj.wrapping_add(CATCH_THROWN)) as u32;
     let rtti = c.lw(obj.wrapping_add(CATCH_RTTI)) as u32;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let r = gcall(c, THROW_TYPE_MATCH_RTTI_2, [found, thrown, rtti, extra])?;
     if r != 0 {
         c.sw(obj.wrapping_add(CATCH_MATCHED), r as u64);

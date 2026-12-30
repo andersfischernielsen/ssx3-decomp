@@ -314,9 +314,11 @@ pub fn sce_pad_init(c: &mut Cpu, arg0: u32) -> R<u32> {
         );
         return Ok(0);
     }
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let version = gcall(c, PAD_GET_MOD_VERSION, [0u32; 0])?;
     let model = (version as i32) >> 8;
     if model == PAD_MODEL_VERSION {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, LIBPAD_INIT_RPC, [arg0])
     } else {
         if rd32(c, PAD_DEBUG) != 0 {

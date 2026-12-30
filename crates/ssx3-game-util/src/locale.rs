@@ -501,6 +501,7 @@ pub fn init_flags(c: &mut Cpu, p: u32) -> u32 {
 pub fn locale_dtor(c: &mut Cpu, this: u32, flag: u32) -> R<u32> {
     wr32(c, this + LOC_VTABLE, LOCALE_DTOR_VTABLE);
     if flag & 1 != 0 {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         return gcall(c, OPERATOR_DELETE, [this, flag & 1]);
     }
     Ok(LOCALE_DTOR_VTABLE)

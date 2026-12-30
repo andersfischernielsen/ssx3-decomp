@@ -997,6 +997,7 @@ pub fn replay_save_compute_padding(c: &mut Cpu, this: u32) -> R<()> {
     let header = read_replay(c, this, |r| r.write_tmp);
     ssx3_game_libc::mem::call_ea_mem_set(c, header, 0, SAVE_HEADER_SIZE)?;
     let library = gcall(c, BELIBRARY_GET_INSTANCE, [0u32; 0])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let library_size = gcall(c, BELIBRARY_GET_SAVE_DATA_SIZE, [library])?;
     with_replay(c, this, |r| {
         let used = library_size.wrapping_add(r.write_save_size as u32);

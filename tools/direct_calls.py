@@ -19,8 +19,8 @@ and the machine only read; in a lane the callee hands on to register-level code,
 a missing a0..a3 is 0, a missing t0..t3 keeps the site as it is. Float
 lanes come from the `c.f[12..15] = value;` lines right above the call (`--fold-only`: only such
 sites), or else the register as it is. `--hold FILE` leaves the callees listed in FILE (hex
-addresses) on `gcall`. Without `--write` it only counts. `--pairs FILE` writes the
-calls skipped because the callee's crate is not a dependency: caller crate, callee crate, calls.
+addresses) on `gcall`; so does a site under a `// Stays on `gcall`: reason` line. Without
+`--write` it only counts. `--pairs FILE` writes the calls skipped because the callee's crate is not a dependency: caller crate, callee crate, calls.
 Adapters built by macros are read through `tools/rust_macros.py`; call sites inside
 `#[cfg(test)] mod` items are left alone. `--check` fails when a wrapper's parameters are not its
 callee's lanes (a direct call would record other lanes than the slot's entry).
@@ -75,6 +75,9 @@ DENY = {0x0022_4DA0, 0x0022_4DF0, 0x0022_4E50, 0x0022_5068}
 # `--fold-only`: a float lane must come from the lines right above the call (passing the register
 # as it is would read it in the caller).
 FOLD_ONLY = False
+# A site whose line above starts with this comment stays on `gcall` (a test's fake or stand-in
+# target records an argument a direct call would drop: its recorded outcome would change).
+HELD = "// Stays on `gcall`"
 # Callees left on `gcall` for this run (`--hold FILE`: one hex start per line).
 HOLD = set()
 ZERO = re.compile(r"^(0x0+|0)(u32)?$")
@@ -335,6 +338,11 @@ def main():
         my_deps = deps(crate)
         for m in GCALL.finditer(s):
             if in_spans(m.start(), tests):
+                continue
+            line0 = s.rfind("\n", 0, m.start()) + 1
+            above = s[s.rfind("\n", 0, max(line0 - 1, 0)) + 1 : max(line0 - 1, 0)]
+            if above.strip().startswith(HELD):
+                stats["held"] += 1
                 continue
             t = m.group(1)
             start = int(t.replace("_", ""), 16) if t.startswith("0x") else consts.get(t.split("::")[-1])

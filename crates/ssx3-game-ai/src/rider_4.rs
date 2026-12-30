@@ -462,8 +462,10 @@ fn pair_knock_down(c: &mut Cpu, p: Pair) -> R<()> {
 
     // The attribute factor of this rider, and the impulse.
     let instance = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let iface = gcall(c, BE_GET_INTERFACE, [instance, 3])?;
     let (index, attrib) = read_rider(c, r, |x| (x.ai_index as u32, x.stats_index as u32));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_ATTRIB5_FACTOR, [iface, index, attrib])?;
     let factor = FpuF32(c.f[0]);
     let attrib_scale = lit(c, LIT_ATTRIB_FACTOR);

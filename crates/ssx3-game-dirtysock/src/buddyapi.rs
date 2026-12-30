@@ -539,6 +539,7 @@ pub fn buddy_api_debug_packet(c: &mut Cpu, self_: u32, prefix: u32, packet: u32)
             (((code_w as i32) >> 8) as u32) as u64,
         );
         c.sw(local.wrapping_add(0x10), code_w as u64);
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(
             c,
             BUDDY_API_DEBUG_PRINTF,

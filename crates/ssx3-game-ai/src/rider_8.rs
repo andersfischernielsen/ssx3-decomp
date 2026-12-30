@@ -671,14 +671,20 @@ fn a_rider_get_main_state_name(c: &mut Cpu) {
 /// (`10 * +0x2fc + 1`).
 pub fn rider_get_mass(c: &mut Cpu, r: u32) -> R<FpuF32> {
     // weight = getWeight(getInterface(getInstance(), 2), r->aiIndex)
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let lib = gcall(c, BE_GET_INSTANCE, [r])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let iface = gcall(c, BE_GET_INTERFACE, [lib, IFACE_WEIGHT])?;
     let index = read_rider(c, r, |x| x.ai_index) as u32;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let weight = gcall(c, BE_GET_WEIGHT, [iface, index])?;
     // attrib = getAttrib(getInterface(getInstance(), 3), r->aiIndex, r->toughnessKind)
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let iface = gcall(c, BE_GET_INTERFACE, [lib, IFACE_COLLISION])?;
     let (index, kind) = read_rider(c, r, |x| (x.ai_index as u32, x.stats_index as u32));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_ATTRIB, [iface, index, kind])?;
     let attrib = FpuF32(c.f[0]);
 

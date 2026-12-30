@@ -229,6 +229,7 @@ pub fn ps2_bezier_man_emit_patch_type1(
     let cache_entry = rd32(c, self_.wrapping_add(kind_off).wrapping_add(MAN_BASE28))
         .wrapping_add(sub.wrapping_mul(CACHE_RECORD_SIZE));
     let obj = rd32(c, patch.wrapping_add(PATCH_OBJ));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let patch_copy = gcall(c, SPR_STREAM_UPLOAD, [obj, 0x1b0, 2])?;
     let base44c = rd32(c, self_.wrapping_add(kind_off).wrapping_add(MAN_BASE44C));
     let addr = base44c.wrapping_add(sub.wrapping_shl(8));
@@ -245,6 +246,7 @@ pub fn ps2_bezier_man_emit_patch_type1(
         }
     }
     let res = if kind == 2 {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, TEST_PATCH_BOUNDS, [self_, patch_copy])?
     } else {
         0
@@ -305,6 +307,7 @@ pub fn ps2_bezier_man_emit_patch_type1(
         let h = rd32(c, handle);
         wr32(c, handle, h.wrapping_add(HANDLE_ADVANCE));
         if do_a {
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(
                 c,
                 EMIT_PATCH_MATRIX_PASS,
@@ -312,6 +315,7 @@ pub fn ps2_bezier_man_emit_patch_type1(
             )?;
         }
         if do_b {
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(
                 c,
                 EMIT_PATCH_PROJECTOR_PASSES,
@@ -356,6 +360,7 @@ pub fn ps2_bezier_man_emit_patch_type2(
     let base = rd32(c, self_.wrapping_add(MAN_CACHE_BASE_30))
         .wrapping_add(sub.wrapping_mul(CACHE_RECORD_SIZE));
     let obj = rd32(c, patch.wrapping_add(PATCH_OBJ));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let patch_copy = gcall(c, SPR_STREAM_UPLOAD, [obj, 0x1b0, 2])?;
     let gm = rd32(c, GP_BASE.wrapping_add(GP_GRAPHICS_MAN));
     let addr = rd32(c, self_.wrapping_add(MAN_VIF_POS_8X8)).wrapping_add(sub.wrapping_shl(8));
@@ -364,6 +369,7 @@ pub fn ps2_bezier_man_emit_patch_type2(
     if do_a && rd32(c, GP_BASE.wrapping_add(GP_DISABLE_PATCH_REFLECTION)) != 0 {
         do_a = false;
     }
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let res = gcall(c, TEST_PATCH_BOUNDS, [self_, patch_copy])?;
     let mut do_b = res != 0;
     let tex0 = rd16u(c, patch_copy.wrapping_add(PATCH_TEX0));
@@ -431,6 +437,7 @@ pub fn ps2_bezier_man_emit_patch_type2(
         )?;
     }
     if do_b {
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(
             c,
             EMIT_PATCH_PROJECTOR_PASSES,

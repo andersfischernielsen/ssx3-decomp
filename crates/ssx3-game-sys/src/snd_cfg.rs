@@ -297,6 +297,7 @@ pub fn init_with_output_mode(c: &mut Cpu, this: u32) -> R<u32> {
         crate::snd::call_set_config(c, rec)?;
         let heap = rd32(c, HEAP_PTR);
         let size = rd32(c, HEAP_SIZE);
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(c, SND_INIT, [heap, size, this])?;
         Ok(0)
     })

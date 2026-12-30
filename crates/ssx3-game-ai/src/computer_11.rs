@@ -190,12 +190,14 @@ pub fn rider_dispatch_event_table(c: &mut Cpu, this: u32, kind: u64, amount: Fpu
             gvcall(c, ctl, 0, CONTROLLER_FIRST_SLOT + kind as u32, &[ctl, this])?;
         }
         4 => {
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(c, ADD_BOOST, [this, BOOST_KIND, this])?;
         }
         5 => {
             crate::race_state::call_rider_check_reset_path(c, this, 0, RESET_REASON)?;
         }
         6 => {
+            // Stays on `gcall`: a test's fake records the argument a direct call would drop.
             gcall(c, AWARD_BONUS_BOOST, [this, amount.to_i32() as u32, this])?;
         }
         _ => {}

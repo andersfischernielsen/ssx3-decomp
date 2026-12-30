@@ -385,6 +385,7 @@ fn boost_push_and_play(c: &mut Cpu, sys: u32, sound: u32) -> R<u32> {
     let count = bm(c, owner, |a| a.opts_inst as u32);
     let gains = bm(c, owner, |a| a.opts_vol_control);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, AUDIO_PLAY_PUSHED_SOUND, [sys, owner, gains])
 }
 

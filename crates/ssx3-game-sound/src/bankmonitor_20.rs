@@ -510,6 +510,7 @@ fn end_status(c: &mut Cpu, found: &FoundStatus) -> R<i32> {
         && rd32(c, PATH_DEBUG_FLAGS) & DEBUG_STATUS != 0
     {
         let name = track.wrapping_add(TRACK_NAME);
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         gcall(
             c,
             PATH_DEBUG_PRINTF,

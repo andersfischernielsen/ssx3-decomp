@@ -214,7 +214,9 @@ fn ai_index(c: &mut Cpu, rider: u32) -> R<u32> {
 
 /// `BELibrary_GetInterface(BELibrary_GetInstance(), id)`.
 fn be_interface(c: &mut Cpu, id: u32) -> R<u32> {
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let lib = gcall(c, BE_GET_INSTANCE, [0u32; 0])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_INTERFACE, [lib, id])
 }
 
@@ -298,6 +300,7 @@ fn a_player_apply_rumble(c: &mut Cpu) {
 /// on unchanged, and so does the result.
 pub fn rider_update_sphere_tree(c: &mut Cpu, args: [u32; 4]) -> R<u32> {
     let tree = read_rider(c, args[0], |r| r.sphere_tree);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, SPHERE_TREE_UPDATE, [tree, args[1], args[2], args[3]])
 }
 
@@ -467,6 +470,7 @@ fn a_rider_try_air_reverse(c: &mut Cpu) {
 pub fn rider_get_trick_skill_factor(c: &mut Cpu, rider: u32) -> R<FpuF32> {
     let iface = be_interface(c, 3)?;
     let (ai, stats) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_ATTRIB2_FACTOR, [iface, ai, stats])?;
     let attrib = FpuF32(c.f[0]);
     let scale = lit(c, 0x7960);
@@ -520,6 +524,7 @@ pub fn player_update_rumble(c: &mut Cpu, player: u32) -> R<()> {
     let delta = c.lh(vt.wrapping_add(AI_INDEX_SLOT * 8)) as u32;
     let method = rd32(c, vt.wrapping_add(AI_INDEX_SLOT * 8 + 4));
     let pad_id = gcall(c, method, [base.wrapping_add(delta), delta])?;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     let vibration = gcall(c, BE_GET_VIBRATION, [iface, pad_id])? != 0;
     let world = gp_word(c, GP_WORLD);
     let mut flag = 0u32;
@@ -622,6 +627,7 @@ fn a_rider_toggle_stance(c: &mut Cpu) {
 pub fn rider_get_character(c: &mut Cpu, rider: u32) -> R<u32> {
     let iface = be_interface(c, 1)?;
     let ai = read_rider(c, rider, |r| r.ai_index as u32);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_RIDER_CHAR_ID, [iface, ai])
 }
 
@@ -630,6 +636,7 @@ pub fn rider_get_character(c: &mut Cpu, rider: u32) -> R<u32> {
 pub fn rider_get_player_character_info(c: &mut Cpu, rider: u32) -> R<u32> {
     let iface = be_interface(c, 1)?;
     let ai = read_rider(c, rider, |r| r.ai_index as u32);
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, BE_GET_ALT_CHARACTER, [iface, ai])
 }
 

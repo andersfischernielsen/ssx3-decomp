@@ -63,6 +63,7 @@ fn evaluate_pose_into(c: &mut Cpu, this: u32, out: u32, tracks: u32) -> R<()> {
     let mut n = 0u32;
     for layer in 0..LAYER_COUNT {
         let lists = read_anim(c, this, |a| a.sequencer);
+        // Stays on `gcall`: a test's fake records the argument a direct call would drop.
         let got = gcall(
             c,
             ANIM_SEQ_LIST_COLLECT_TRACKS,

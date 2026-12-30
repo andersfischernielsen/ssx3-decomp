@@ -383,6 +383,7 @@ fn copy_packet(c: &mut Cpu, link: u32, read: u32, dest: u32, size: u32) -> R<u32
     let head = read_u32_unaligned(c, packet);
     write_u32_unaligned(c, dest, head);
     let len = c.lh(dest) as u32;
+    // Stays on `gcall`: a test's fake records the argument a direct call would drop.
     gcall(c, MEMCPY, [dest, packet, len.min(size), UNCACHED_BASE])?;
     Ok(len)
 }
