@@ -136,6 +136,25 @@ changes them, and it changes nothing else.
    - (c) The call sites move to `icall`/`ivcall`: scripted where the pattern is regular (`gcall`
      and `gvcall` with literal argument lists, the local helpers), writers for the rest. The
      constant calls into crates that are not dependencies become `icall` by address.
+   - **Done** (#425):
+     - (a) `icall`, `ivcall` and `method` with `Args` (eight integer and eight float lanes,
+       f12..f19 as the EABI passes them) and `Ret`. `gcall`, `gvcall` and `typed_vcall` are
+       `icall` with `Args::words`, so every call reaches the slot through the one shim.
+     - (c) 584 of the 660 local call helpers became one-line `icall`s by script (their writes
+       mapped to `Args::whole`, `Args::whole_zeroed` or the first four lanes); writers converted
+       the other register-level call sites. Production code outside `call.rs` and `icall.rs`:
+       803 `call_ptr` before, 29 now; 963 literal argument-register writes (`c.g[A0][0] = ..`)
+       before, 692 now.
+     - `signatures.py` counts the a0..a3 lanes an `icall` leaves unset as handed on (`p`); its
+       old pattern missed a loop form that writes every lane, so 15 rows changed and 162 tests
+       were re-keyed (checked against the old table first).
+   - Left: the 29 `call_ptr`, 8 `call_indirect` and 4 `Callee` sites. They are adapters that hand
+     their own incoming registers on (`CheckDistance` tail calls, `request_state`, the timer and
+     request callbacks, `__throw`), the exception-handling tail jumps and the C runtime's entry
+     jump, a 3x3 determinant call with a ninth float on the stack, a caller that reads `a3` after
+     its call, and a test that registers its own function table (where `Callee::call` reaches the
+     game's table and `icall` the registered one). They are register-level by nature and go with
+     stage 6.
    - Stage 6 then gives each port a typed erased entry (`fn(&mut Cpu, &Args) -> Result<Ret,
      Unwound>`, the typed function on the declared lanes) in place of its register adapter,
      and the shim and the register file go when no adapter is left.
