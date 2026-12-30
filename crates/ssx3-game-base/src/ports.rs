@@ -108,6 +108,14 @@ impl Direct {
         ssx3_ee_rt::census::enter(start);
         Direct(())
     }
+
+    /// [`Direct::enter`] for a callee with float lanes (f12..f15, as bits).
+    #[inline]
+    pub fn enter_f(start: u32, ints: [u64; 8], floats: [u32; 4]) -> Self {
+        ssx3_ee_rt::prof::enter_direct(start, ints, floats);
+        ssx3_ee_rt::census::enter(start);
+        Direct(())
+    }
 }
 
 impl Drop for Direct {

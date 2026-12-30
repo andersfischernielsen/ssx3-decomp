@@ -3,6 +3,7 @@
 stage 4).
 
     python3 tools/direct_calls.py [--write] [--pairs FILE] [CRATE...]
+    python3 tools/direct_calls.py --check
 
 For a callee whose signature is known (`signatures.tsv`, `tools/signatures.py`: its adapter
 reads its arguments through `arg`/`arg64` alone), it writes `call_<name>(c, lanes...) ->
@@ -18,7 +19,8 @@ register-level code below the callee are the ones `gcall` wrote), a missing a0..
 t0..t3 keeps the site as it is. Without `--write` it only counts. `--pairs FILE` writes the
 calls skipped because the callee's crate is not a dependency: caller crate, callee crate, calls.
 Adapters built by macros are read through `tools/rust_macros.py`; call sites inside
-`#[cfg(test)] mod` items are left alone.
+`#[cfg(test)] mod` items are left alone. `--check` fails when a wrapper's parameters are not its
+callee's lanes (a direct call would record other lanes than the slot's entry).
 """
 import glob
 import re
@@ -31,16 +33,47 @@ from rust_macros import definitions, expand, in_spans, test_spans  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 SIG = ROOT / "crates/ssx3-game-base/src/difftest/signatures.tsv"
+ROW_CONST = re.compile(r"\bconst ([A-Z_][A-Z0-9_]*)\s*:\s*u32\s*=\s*(0x[0-9a-fA-F_]+)\s*;")
+
+
+def row_start(text, src):
+    """A `TYPED` row's address: a hex literal, or a `u32` constant of the same file."""
+    if text.startswith("0x"):
+        return int(text.replace("_", ""), 16)
+    for name, value in ROW_CONST.findall(src):
+        if name == text:
+            return int(value.replace("_", ""), 16)
+    return None
+
 TABLE = re.compile(r"pub const TYPED: &\[\(u32, GuestFn, &str\)\] = &\[(.*?)\];", re.S)
-ENTRY = re.compile(r'\(\s*(0x[0-9a-fA-F_]+)\s*,\s*([A-Za-z_][\w:]*)\s*,\s*"([^"]*)"\s*,?\s*\)', re.S)
+ENTRY = re.compile(r'\(\s*(0x[0-9a-fA-F_]+|[A-Z_][A-Z0-9_]*)\s*,\s*([A-Za-z_][\w:]*)\s*,\s*"([^"]*)"\s*,?\s*\)', re.S)
 CONST = re.compile(r"\bconst ([A-Z_][A-Z0-9_]*)\s*:\s*u32\s*=\s*(0x[0-9a-fA-F_]+)\s*;")
 ARG = re.compile(r"(?:[\w:]*::)?\b(arg|arg64)\(\s*c\s*,\s*(\d)\s*\)")
+FARG = re.compile(r"(?:[\w:]*::)?\bfarg\(\s*c\s*,\s*(\d)\s*\)")
+# A float argument set on the line before the call: `c.f[12] = bits;`.
+FSET = re.compile(r"^\s*c\.f\[(1[2-5])\]\s*=\s*(.+?);\s*$")
+# What may stand before the call on its own line for the lines above to be folded into it.
+LEAD = re.compile(r"^\s*(let\s+[^=]+=\s*|return\s+|[\w.]+\s*=\s*)?(?:[\w:]*::)?$")
+# Reads of the machine an argument left out may make: they have no effect.
+READ = re.compile(r"\b(?:rd(?:8|16|32|64)?|read_\w+|lw|lh|lb|lwu|lhu|lbu)\(\s*c\s*,|\bc\.(?:g|f)\[")
+
+
+def pure(x):
+    """Whether the argument `x` can be left out: no `?`, macro or `&mut`, and `c` only read."""
+    if re.search(r"[?!]|&mut\b", x):
+        return False
+    return re.search(r"\bc\b", READ.sub("", x)) is None
 GCALL = re.compile(r"(?:[\w:]*::)?\bgcall\(\s*c\s*,\s*([A-Za-z_][\w:]*|0x[0-9a-fA-F_]+)\s*,\s*(&?)\[")
 LANES = ["a0", "a1", "a2", "a3", "t0", "t1", "t2", "t3"]
 # Callees kept on `gcall`: direct calls into them change an outcome for a reason not found yet
 # (#412). `cLunoTable` ctor, dtor, Alloc and Assign: `lunovm::tests::vm_execute_boundary`
 # leaves the refcount word of a typed `LunoTable` view different (seed 13).
 DENY = {0x0022_4DA0, 0x0022_4DF0, 0x0022_4E50, 0x0022_5068}
+# `--fold-only`: a float lane must come from the lines right above the call (passing the register
+# as it is would read it in the caller).
+FOLD_ONLY = False
+# Callees left on `gcall` for this run (`--hold FILE`: one hex start per line).
+HOLD = set()
 ZERO = re.compile(r"^(0x0+|0)(u32)?$")
 
 
@@ -50,8 +83,7 @@ def signatures():
         if line.startswith("#") or not line:
             continue
         start, ints, floats = line.split("\t")
-        if floats == "----":
-            out[int(start, 16)] = ints
+        out[int(start, 16)] = (ints, floats)
     return out
 
 
@@ -154,9 +186,17 @@ def split_args(text, i):
     return None, None
 
 
-def wrapper(name, title, at, ints, body, base, adapter):
+def wrapper(name, title, at, ints, floats, body, base, adapter):
     pre = "crate" if base else "ssx3_game_base"
     params = "".join(f", x{i}: u32" for i, k in enumerate(ints) if k != "-")
+    params += "".join(f", f{i}: u32" for i, k in enumerate(floats) if k != "-")
+    fregs = "".join(f"    c.f[{12 + i}] = f{i};\n" for i, k in enumerate(floats) if k != "-")
+    flanes = ", ".join("0" if k == "-" else f"f{i}" for i, k in enumerate(floats))
+    enter = (
+        f"{pre}::ports::Direct::enter({{k}}, [{{lanes}}])"
+        if fregs == ""
+        else f"{pre}::ports::Direct::enter_f({{k}}, [{{lanes}}], [{flanes}])"
+    )
     lanes = ", ".join(
         "0" if k == "-" else (f"x{i} as u64" if k == "w" else f"ssx3_ee_rt::cpu::sx(x{i})")
         for i, k in enumerate(ints)
@@ -171,25 +211,28 @@ def wrapper(name, title, at, ints, body, base, adapter):
         return f"x{i}" if m.group(1) == "arg" else f"ssx3_ee_rt::cpu::sx(x{i})"
 
     body = ARG.sub(sub, body)
+    body = FARG.sub(lambda m: f"{pre}::ps2f::FpuF32(f{m.group(1)})", body)
     regs = "".join(
         f"    c.g[ssx3_ee_rt::cpu::reg::{LANES[i].upper()}][0] = "
         + (f"ssx3_ee_rt::cpu::sx(x{i});\n" if ints[i] != "-" else "0;\n")
         for i in range(8)
         if i < 4 or ints[i] != "-"
     )
+    # The register `AT` of an adapter body must not meet the wrapper's own constant.
+    k = "START" if re.search(r"\bAT\b", body) else "AT"
     return f"""
 /// {title} called directly (`tools/direct_calls.py`): its adapter's body on these arguments, or
 /// its slot when something re-hooked it after the ports were installed.
 pub fn {name}(c: &mut Cpu{params}) -> Result<u32, {pre}::call::Unwound> {{
-    const AT: u32 = {at:#010x};
+    const {k}: u32 = {at:#010x};
     static SLOT: std::sync::OnceLock<ssx3_ee_rt::funcs::PortSlot> = std::sync::OnceLock::new();
-    if SLOT.get_or_init(|| {pre}::ports::slot(AT)).rehooked({adapter}) {{
-        return {pre}::call::gcall(c, AT, [{fallback}]);
+    if SLOT.get_or_init(|| {pre}::ports::slot({k})).rehooked({adapter}) {{
+{fregs}        return {pre}::call::gcall(c, {k}, [{fallback}]);
     }}
-    let _call = {pre}::ports::Direct::enter(AT, [{lanes}]);
+    let _call = {enter.format(lanes=lanes, k=k)};
     // The argument registers `gcall` leaves, for register-level code below the callee.
-{regs}    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx({pre}::call::JOB_RA);
-    c.pc = AT;
+{regs}{fregs}    c.g[ssx3_ee_rt::cpu::reg::RA][0] = ssx3_ee_rt::cpu::sx({pre}::call::JOB_RA);
+    c.pc = {k};
     #[allow(clippy::redundant_closure_call)]
     (|c: &mut Cpu| {{{body}}})(c);
     {pre}::call::returned(c, {pre}::call::JOB_RA)?;
@@ -198,9 +241,52 @@ pub fn {name}(c: &mut Cpu{params}) -> Result<u32, {pre}::call::Unwound> {{
 """
 
 
+def stale_wrappers(files, sig):
+    """Wrappers whose parameters are not their callee's lanes in `signatures.tsv` (a signature
+    changed after the wrapper was written): (file, start, wrapper lanes, signature or None)."""
+    out = []
+    for p in files:
+        s = Path(p).read_text()
+        for b, e in wrapper_spans(s):
+            w = s[b:e]
+            at = re.search(r"const (?:AT|START): u32 = (0x[0-9a-fA-F_]+);", w)
+            if not at:
+                continue
+            start = int(at.group(1).replace("_", ""), 16)
+            head = w[: w.find("->")]
+            xs = {int(i) for i in re.findall(r"\bx(\d): u32", head)}
+            fs = {int(i) for i in re.findall(r"\bf(\d): u32", head)}
+            got = sig.get(start)
+            want = None
+            if got is not None:
+                want = (
+                    {i for i, k in enumerate(got[0]) if k != "-"},
+                    {i for i, k in enumerate(got[1]) if k != "-"},
+                )
+            if want != (xs, fs):
+                out.append((str(Path(p).relative_to(ROOT)), start, (xs, fs), got))
+    return out
+
+
 def main():
+    if "--check" in sys.argv[1:]:
+        files = sorted(glob.glob(str(ROOT / "crates/*/src/**/*.rs"), recursive=True))
+        bad = stale_wrappers(files, signatures())
+        for p, start, have, got in bad:
+            print(f"{p}: call wrapper of {start:#x} takes {have}, signature {got}")
+        if bad:
+            sys.exit(f"{len(bad)} wrappers do not match signatures.tsv")
+        return
     write = "--write" in sys.argv[1:]
     args = sys.argv[1:]
+    if "--fold-only" in args:
+        global FOLD_ONLY
+        FOLD_ONLY = True
+        args.remove("--fold-only")
+    if "--hold" in args:
+        k = args.index("--hold")
+        HOLD.update(int(x, 16) for x in Path(args[k + 1]).read_text().split())
+        args = args[:k] + args[k + 2 :]
     if "--pairs" in args:
         k = args.index("--pairs")
         args = args[:k] + args[k + 2 :]
@@ -215,8 +301,10 @@ def main():
     for p in files:
         for t in TABLE.finditer(src[p]):
             for e in ENTRY.finditer(t.group(1)):
-                start = int(e.group(1).replace("_", ""), 16)
-                if start in sig and start not in DENY and "::" not in e.group(2):
+                start = row_start(e.group(1), src[p])
+                if start is None:
+                    continue
+                if start in sig and start not in DENY | HOLD and "::" not in e.group(2):
                     callees[start] = (p, e.group(2), e.group(3))
     stats = Counter()
     pairs = Counter()  # (caller crate, callee crate) -> calls skipped for a missing dependency
@@ -252,22 +340,62 @@ def main():
                 pairs[(crate, ccrate)] += 1
                 continue
             items, end = split_args(s, m.end())
+            if items is not None:
+                # A trailing comma after the list, then the closing parenthesis.
+                while end < len(s) and s[end] in " \t\n,":
+                    end += 1
             if items is None or end >= len(s) or s[end] != ")":
                 stats["unparsed list"] += 1
                 continue
-            ints = sig[start]
+            ints, floats = sig[start]
+            # A t lane the site does not pass is the register as the caller left it: passing it
+            # would read a register in the caller, so the site stays.
             if any(k != "-" and i >= len(items) and i >= 4 for i, k in enumerate(ints)):
                 stats["t lane not passed"] += 1
                 continue
             dropped = [(i, x) for i, x in enumerate(items) if i >= 8 or ints[i] == "-"]
-            if any(i >= 4 or not ZERO.match(x) for i, x in dropped):
-                stats["drops a nonzero argument"] += 1
+            if any(not (ZERO.match(x) or pure(x)) for i, x in dropped):
+                stats["drops an argument with an effect"] += 1
                 continue
+            # Float lanes: the `c.f[..] = bits;` lines right above the call fold into it, when
+            # nothing between them and the callee's own reads could change their value; the
+            # other declared lanes pass the register as it is.
+            line0 = s.rfind("\n", 0, m.start()) + 1
+            fargs, fold = {}, []
+            if floats.strip("-"):
+                lead = s[line0 : m.start()]
+                if LEAD.match(lead) and "c.f[" not in "".join(items):
+                    k = line0
+                    while k > 0:
+                        prev = s.rfind("\n", 0, k - 1) + 1
+                        fm = FSET.match(s[prev : k - 1])
+                        if not fm:
+                            break
+                        lane = int(fm.group(1)) - 12
+                        expr = fm.group(2)
+                        # An expression that reads the machine folds only from the line right
+                        # above the call, and only past arguments that read nothing either.
+                        safe = not re.search(r"\bc\b", expr) or (
+                            k == line0 and all("(" not in x and "?" not in x for x in items)
+                        )
+                        if floats[lane] != "-" and lane not in fargs and safe:
+                            fargs[lane] = expr
+                            fold.append((prev, k))
+                        elif lane in fargs or floats[lane] == "-":
+                            pass
+                        else:
+                            break
+                        k = prev
+            if FOLD_ONLY and any(k != "-" and i not in fargs for i, k in enumerate(floats)):
+                stats["float lane not set right above"] += 1
+                continue
+            fl = [fargs.get(i, f"c.f[{12 + i}]") for i, k in enumerate(floats) if k != "-"]
             body = adapter_body(src[cp], callees[start][1], macros[ccrate])
-            if body is None or re.search(r"\bx[0-7]\b", body[1]):
+            if body is None or re.search(r"\b[xf][0-7]\b", body[1]):
                 stats["adapter body not usable"] += 1
                 continue
             args = [items[i] if i < len(items) else "0" for i, k in enumerate(ints) if k != "-"]
+            args += fl
             name = names[start]
             if cp == p:
                 path = name
@@ -279,6 +407,8 @@ def main():
                 root = ccrate.replace("-", "_") if cross else "crate"
                 path = "::".join([root] + parts + [name])
             edits[p].append((m.start(), end + 1, f"{path}(c{''.join(', ' + a for a in args)})"))
+            for b, e in fold:
+                edits[p].append((b, e, ""))
             wanted[cp].add(start)
             stats["converted"] += 1
     print(dict(stats))
@@ -301,7 +431,10 @@ def main():
                 if re.search(r"\bfn " + names[start] + r"\b", out):
                     continue
                 body = adapter_body(out, adapter, macros[Path(p).relative_to(ROOT).parts[1]])
-                adds.append(wrapper(names[start], title, start, sig[start], body[1], base, adapter))
+                ints, floats = sig[start]
+                adds.append(
+                    wrapper(names[start], title, start, ints, floats, body[1], base, adapter)
+                )
             at = TABLE.search(out).start()
             out = out[:at] + "".join(adds).lstrip("\n") + "\n" + out[at:]
         Path(p).write_text(out)
