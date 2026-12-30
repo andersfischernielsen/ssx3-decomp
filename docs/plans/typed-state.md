@@ -142,8 +142,9 @@ is made, so the call protocols and the boundary tests stay as they are:
   write there reaches the object only through a lend that covers it too, and the guard reports it
   when there is none.
 - `c.lend_object::<T, _>(addr, f)` (`lend_rider`) and `c.lend_whole`: the whole object is written
-  back and out of its table while `f` runs (typed accessors inside see the block), then loaded
-  again; for callees that use typed accessors on bytes they also write raw.
+  back and taken out of its table while `f` runs. On return it is loaded again unless the
+  allocation was freed or reused, or typed code already adopted the object again. Once adopted,
+  the typed object owns its bytes again.
 
 Windows nest, and typed code runs inside them (a raw callee calling a typed one), so both sides
 stay coherent through a snapshot of each lent window, the bytes as the object last had them:
