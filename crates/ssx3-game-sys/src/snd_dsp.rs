@@ -20,7 +20,7 @@
 use crate::abi::{arg, div, farg, mult, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, madd4, mul4, sub4};
-use crate::snd_ee::{DryBus, RAMP_BYTES, Words, native_port, with_plane};
+use crate::snd_ee::{DryBus, RAMP_BYTES, RenderBlock, Scratch, Words, native_port, with_mix};
 use crate::snd_state::max_banks;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
@@ -464,7 +464,17 @@ const RS_STEP: u32 = 0x1c;
 const RS_POS: u32 = 0x20;
 const RS_STARTED: u32 = 0x24;
 const RS_TAKEN: u32 = 0x26;
-const RS_FRAME: u32 = 0x28;
+pub(super) const RS_FRAME: u32 = 0x28;
+
+ssx3_ee_rt::guest_struct! {
+    /// Just the four carried samples. The node, including taken and pos,
+    /// stays addressable by the chain management code.
+    pub(super) struct Frame: 0x10 {
+        0 => pub(super) samples: [u32; 4],
+    }
+    partial: true
+}
+
 /// The step that passes the input through (one input sample per output sample, 16.16).
 const RS_UNITY: u32 = 0x1_0000;
 /// Outputs per block of the interpolating loop (the old body's four VU0 quads).
@@ -481,7 +491,16 @@ fn resample_upstream(c: &mut Cpu, o: u32, a1: u32, a2: u32, a3: u32) -> R<Option
     }
     let method = lw(c, stage);
     c.g[T0][0] = c.lbu(o.wrapping_add(DSP_CHANNEL));
-    Ok(Some(call_stage(c, method, [stage, a1, a2, a3])? as i32))
+    // Interpolation swaps the buffers. The render block is the
+    // upstream stage's scratch (a2), unused by native decoders. Unity
+    // already lends the entire output, including any leading frame.
+    let run = |c: &mut Cpu| gcall(c, method, [stage, a1, a2, a3]);
+    let result = if crate::snd_dec::decoder_loan(method) {
+        crate::snd_ee::lend_mix_buffers(c, &[a2, a3, o.wrapping_add(RS_FRAME)], run)?
+    } else {
+        run(c)?
+    };
+    Ok(Some(result as i32))
 }
 
 /// The end of the input (an upstream result `<= 0`): the stage counts as started, its frame is
@@ -490,18 +509,60 @@ fn resample_ended(c: &mut Cpu, o: u32, r: i32) -> u32 {
     if lh(c, o.wrapping_add(RS_STARTED)) == 0 {
         sh(c, o.wrapping_add(RS_STARTED), 1);
     }
-    for k in 0..4 {
-        sw(c, o.wrapping_add(RS_FRAME + 4 * k), 0);
-    }
+    c.with_view::<Frame, _>(o.wrapping_add(RS_FRAME), |frame| frame.samples = [0; 4]);
     r as u32
 }
 
-/// Copy the four words at `src` to the stage's frame.
-fn resample_keep_frame(c: &mut Cpu, o: u32, src: u32) {
-    for k in 0..4 {
-        let v = lw(c, src.wrapping_add(4 * k));
-        sw(c, o.wrapping_add(RS_FRAME + 4 * k), v);
+/// Reading and updating the frame stay on opposite sides of the upstream
+/// call. Overlapping guest buffers can alias the node, so preserve word order there.
+fn keep_frame(c: &mut Cpu, o: u32, src: u32, next: Option<[u32; 4]>) {
+    let at = o.wrapping_add(RS_FRAME);
+    c.with_live::<Frame, _>(at, |bus, frame| {
+        let mut dest = Words {
+            base: at,
+            samples: frame.map(|f| &mut f.samples[..]),
+        };
+        for k in 0..4 {
+            let p = src.wrapping_add(4 * k);
+            let v = match next {
+                Some(words) => words[k as usize],
+                None => bus.read32(p),
+            };
+            dest.write(bus, at.wrapping_add(4 * k), v);
+        }
+    });
+}
+
+#[inline]
+fn sample(bus: &mut Bus, scratch: Option<&Scratch>, base: u32, at: u32) -> u32 {
+    match scratch.and_then(|s| s.samples.get((at.wrapping_sub(base) >> 2) as usize)) {
+        Some(&v) => v,
+        None => bus.read32(at),
     }
+}
+
+fn prepend(c: &mut Cpu, o: u32, input: u32, first: i32, end: i32, started: bool) -> u32 {
+    let at = o.wrapping_add(RS_FRAME);
+    c.with_live_buffers::<Scratch, Frame, _>(input, at, |bus, mut scratch, frame| {
+        let mut cur = input;
+        for k in first..end {
+            let v = if !started {
+                0
+            } else if let Some(word) = frame.as_ref().and_then(|f| f.samples.get(k as usize)) {
+                *word
+            } else {
+                bus.read32(at.wrapping_add((k as u32) << 2))
+            };
+            let i = (k - first) as usize;
+            if let Some(word) = scratch.as_mut().and_then(|s| s.samples.get_mut(i)) {
+                *word = v;
+            } else {
+                bus.write32(cur, v);
+            }
+            cur = cur.wrapping_add(4);
+        }
+        cur
+    })
 }
 
 /// `int SND_DspResample_Process(SND_DspResample *o, int n, float *in, float *out)` (0x3cb540):
@@ -528,26 +589,31 @@ fn resample_keep_frame(c: &mut Cpu, o: u32, src: u32) {
 pub fn dsp_resample_process(c: &mut Cpu, o: u32, n: u32, input: u32, out: u32) -> R<u32> {
     let step = lw(c, o.wrapping_add(RS_STEP));
     if step == RS_UNITY {
-        return resample_pass_through(c, o, n, input, out);
+        // Upstream writes directly at a possibly shifted address. Keep the
+        // prefix and the history reload in the same lend, including short returns.
+        return c.lend_whole(&[out], |c| resample_pass_through(c, o, n, input, out));
     }
+    if n > 512
+        || input.abs_diff(out) < RenderBlock::SIZE
+        || (out.wrapping_sub(input) < Scratch::SIZE && input == crate::snd_ee::scratch_base(c))
+    {
+        return c.lend_whole(&[input, out], |c| {
+            resample_interpolate(c, o, n, input, out, step)
+        });
+    }
+    resample_interpolate(c, o, n, input, out, step)
+}
+
+fn resample_interpolate(c: &mut Cpu, o: u32, n: u32, input: u32, out: u32, step: u32) -> R<u32> {
     let pos = lw(c, o.wrapping_add(RS_POS));
     let mut need = ((step as i32).wrapping_mul(n as i32) as u32).wrapping_add(pos) >> 16;
-    let mut cur = input;
-    if lh(c, o.wrapping_add(RS_STARTED)) != 0 {
-        for k in 0..4 {
-            let v = lw(c, o.wrapping_add(RS_FRAME + 4 * k));
-            sw(c, cur.wrapping_add(4 * k), v);
-        }
-        cur = cur.wrapping_add(16);
+    let mut cur = if lh(c, o.wrapping_add(RS_STARTED)) != 0 {
+        prepend(c, o, input, 0, 4, true)
     } else {
         let taken = lh(c, o.wrapping_add(RS_TAKEN));
         need = need.wrapping_add(4).wrapping_sub(taken as u32);
-        // `in` is the caller's buffer, apart from the stage object: `taken` is read once.
-        for _ in 0..taken {
-            sw(c, cur, 0);
-            cur = cur.wrapping_add(4);
-        }
-    }
+        prepend(c, o, input, 0, taken, false)
+    };
     if (need as i32) > 0
         && let Some(r) = resample_upstream(c, o, need, out, cur)?
         && r <= 0
@@ -574,32 +640,47 @@ pub fn dsp_resample_process(c: &mut Cpu, o: u32, n: u32, input: u32, out: u32) -
     let mut pos = lw(c, o.wrapping_add(RS_POS));
     let end = out.wrapping_add(n << 2);
     let scale = VuF32(RS_FRACTION);
-    let mut at = out;
-    loop {
-        // All of a block's outputs are computed before any is stored, as the old body loads
-        // its 16 inputs before its `sqc2`s: `out` may be the input buffer.
-        let mut y = [0u32; RS_BLOCK as usize];
-        for (i, y) in y.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let p: [u32; 4] =
-                std::array::from_fn(|l| pos.wrapping_add(step.wrapping_mul((4 * i + l) as u32)));
-            let t = p.map(|p| VuF32(float::from_fixed((p & 0xffff) as i32, 0)));
-            let src = p.map(|p| cur.wrapping_add((p >> 16) << 2));
-            let x0 = src.map(|src| VuF32(lw(c, src)));
-            let x1 = src.map(|src| VuF32(lw(c, src.wrapping_add(4))));
-            *y = madd4(x0, sub4(x1, x0), mul4(t, [scale; 4])).map(|y| y.0);
-        }
-        for (m, y) in y.iter().enumerate() {
-            sw(c, at.wrapping_add(4 * m as u32), *y);
-        }
-        pos = pos.wrapping_add(step.wrapping_mul(RS_BLOCK));
-        at = at.wrapping_add(4 * RS_BLOCK);
-        if at == end {
-            break;
-        }
-    }
-    let taken = lh(c, o.wrapping_add(RS_TAKEN));
-    let src = cur.wrapping_add(((pos >> 16).wrapping_sub(taken as u32)) << 2);
-    resample_keep_frame(c, o, src);
+    let (src, next) =
+        c.with_live_buffers::<RenderBlock, Scratch, _>(out, input, |bus, mut block, scratch| {
+            let mut at = out;
+            loop {
+                // All of a block's outputs are computed before any is stored, as the old body loads
+                // its 16 inputs before its `sqc2`s: `out` may be the input buffer.
+                let mut y = [0u32; RS_BLOCK as usize];
+                for (i, y) in y.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let p: [u32; 4] = std::array::from_fn(|l| {
+                        pos.wrapping_add(step.wrapping_mul((4 * i + l) as u32))
+                    });
+                    let t = p.map(|p| VuF32(float::from_fixed((p & 0xffff) as i32, 0)));
+                    let src = p.map(|p| cur.wrapping_add((p >> 16) << 2));
+                    let x0 = src.map(|src| VuF32(sample(bus, scratch.as_deref(), input, src)));
+                    let x1 = src.map(|src| {
+                        VuF32(sample(bus, scratch.as_deref(), input, src.wrapping_add(4)))
+                    });
+                    *y = madd4(x0, sub4(x1, x0), mul4(t, [scale; 4])).map(|y| y.0);
+                }
+                if let Some(block) = &mut block {
+                    let first = (at.wrapping_sub(out) >> 2) as usize;
+                    block.samples[first..first + y.len()].copy_from_slice(&y);
+                } else {
+                    for (m, y) in y.iter().enumerate() {
+                        bus.write32(at.wrapping_add(4 * m as u32), *y);
+                    }
+                }
+                pos = pos.wrapping_add(step.wrapping_mul(RS_BLOCK));
+                at = at.wrapping_add(4 * RS_BLOCK);
+                if at == end {
+                    break;
+                }
+            }
+            let taken = bus.read16(o.wrapping_add(RS_TAKEN)) as i16 as u32;
+            let src = cur.wrapping_add(((pos >> 16).wrapping_sub(taken)) << 2);
+            let next = scratch.map(|s| {
+                std::array::from_fn(|k| sample(bus, Some(s), input, src.wrapping_add(4 * k as u32)))
+            });
+            (src, next)
+        });
+    keep_frame(c, o, src, next);
     sw(c, o.wrapping_add(RS_POS), pos & 0xffff);
     Ok(n)
 }
@@ -611,11 +692,7 @@ fn resample_pass_through(c: &mut Cpu, o: u32, n: u32, input: u32, out: u32) -> R
     if lh(c, o.wrapping_add(RS_STARTED)) != 0 {
         // `out` is the caller's buffer, apart from the stage object: `taken` is read once.
         let taken = lh(c, o.wrapping_add(RS_TAKEN));
-        for k in taken..4 {
-            let v = lw(c, o.wrapping_add(RS_FRAME).wrapping_add((k as u32) << 2));
-            sw(c, at, v);
-            at = at.wrapping_add(4);
-        }
+        at = prepend(c, o, out, taken, 4, true);
     } else {
         let taken = lh(c, o.wrapping_add(RS_TAKEN));
         count = n.wrapping_add(4).wrapping_sub(taken as u32);
@@ -634,7 +711,7 @@ fn resample_pass_through(c: &mut Cpu, o: u32, n: u32, input: u32, out: u32) -> R
         sh(c, o.wrapping_add(RS_STARTED), 1);
         at.wrapping_add((n.wrapping_sub(taken as u32)) << 2)
     };
-    resample_keep_frame(c, o, src);
+    keep_frame(c, o, src, None);
     Ok(n)
 }
 
@@ -652,8 +729,12 @@ pub fn dsp_resample_init(c: &mut Cpu, this: u32) {
     sw(c, this, RESAMPLE_PROCESS);
     sh(c, this.wrapping_add(0x24), 0);
     sh(c, this.wrapping_add(0x26), 0);
-    for off in [0x34, 0x30, 0x2c, 0x28] {
-        sw(c, this.wrapping_add(off), 0);
+    if crate::snd_memory::in_heap(c, this, RS_FRAME + Frame::SIZE) {
+        c.object::<Frame>(this.wrapping_add(RS_FRAME)).samples = [0; 4];
+    } else {
+        for off in [0x34, 0x30, 0x2c, 0x28] {
+            sw(c, this.wrapping_add(off), 0);
+        }
     }
 }
 
@@ -895,13 +976,17 @@ pub fn mix_add_ramp16(c: &mut Cpu, src: u32, dst: u32, g0: FpuF32, g1: FpuF32) {
     for n in 3..=16usize {
         gain[n] = g0 + step * k(n as u32);
     }
-    with_plane(c, src, dst, RAMP_BYTES, |c, dry| {
+    with_mix(c, src, dst, RAMP_BYTES, |c, block, dry| {
+        let source = Words {
+            base: src,
+            samples: block,
+        };
         let mut dest = Words {
             base: dst,
             samples: dry,
         };
         let mix = |c: &mut Bus, dest: &mut Words<'_>, d: FpuF32, i: u32| {
-            let sample = FpuF32(c.read32(src.wrapping_add(4 * i)));
+            let sample = FpuF32(source.get(c, src.wrapping_add(4 * i)));
             dest.write(
                 c,
                 dst.wrapping_add(4 * i),
@@ -909,7 +994,7 @@ pub fn mix_add_ramp16(c: &mut Cpu, src: u32, dst: u32, g0: FpuF32, g1: FpuF32) {
             );
         };
         let mut d = [FpuF32::ZERO; 16];
-        let s0 = FpuF32(c.read32(src));
+        let s0 = FpuF32(source.get(c, src));
         for i in 0..4u32 {
             d[i as usize] = FpuF32(dest.get(c, dst.wrapping_add(4 * i)));
         }
@@ -924,7 +1009,7 @@ pub fn mix_add_ramp16(c: &mut Cpu, src: u32, dst: u32, g0: FpuF32, g1: FpuF32) {
         for i in 2..12u32 {
             mix(c, &mut dest, d[i as usize], i);
         }
-        let s12 = FpuF32(c.read32(src.wrapping_add(48)));
+        let s12 = FpuF32(source.get(c, src.wrapping_add(48)));
         for i in 12..16u32 {
             d[i as usize] = FpuF32(dest.get(c, dst.wrapping_add(4 * i)));
         }
@@ -3381,7 +3466,7 @@ pub fn call_mix_declick16(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_mix_declick16)
     {
-        // Added by hand so a replacement sees the live planes.
+        // Added by hand so a replacement sees the mixer buffers.
         return crate::snd_ee::lend_mix_buffers(c, &[x1], |c| {
             ssx3_game_base::call::gcall(c, AT, [x0, x1])
         });
@@ -3839,7 +3924,10 @@ pub fn call_dsp_resample_set_rate(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_dsp_resample_set_rate)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1]);
+        // Added by hand so a replacement sees the resampler history.
+        return crate::snd_ee::lend_mix_buffers(c, &[x0.wrapping_add(RS_FRAME)], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -4565,7 +4653,7 @@ pub fn call_mix_add_ramp16(
     {
         c.f[12] = f0;
         c.f[13] = f1;
-        // Added by hand so a replacement sees the live planes.
+        // Added by hand so a replacement sees the mixer buffers.
         return crate::snd_ee::lend_mix_buffers(c, &[x0, x1], |c| {
             ssx3_game_base::call::gcall(c, AT, [x0, x1])
         });
@@ -5046,6 +5134,116 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
+
+    #[test]
+    fn scratch_history_and_interpolation() {
+        use crate::snd_memory::{mem_alloc, mem_free};
+
+        Scratch::check_layout();
+        Frame::check_layout();
+        let mut c = crate::difftest::fresh();
+        crate::snd::mem_init_heap(&mut c, DATA, 0x1000);
+        let o = mem_alloc(&mut c, 0x38);
+        let frame = o + RS_FRAME;
+        sw(&mut c, frame, 79);
+        dsp_resample_init(&mut c, o);
+        assert_eq!(c.live_object::<Frame>(frame).unwrap().samples, [0; 4]);
+        let input = DATA + 0x2000;
+        let out = DATA + 0x5000;
+        sw(&mut c, o + RS_STEP, 0x8000);
+        sh(&mut c, o + RS_STARTED, 1);
+        let even = |i: usize| ((2 * i) as f32).to_bits();
+        c.object::<Frame>(frame).samples = std::array::from_fn(even);
+        let src = &mut c.object::<Scratch>(input).samples;
+        src.fill(77);
+        for (i, v) in src.iter_mut().enumerate().take(12).skip(4) {
+            *v = even(i);
+        }
+        c.object::<RenderBlock>(out).samples.fill(88);
+        assert_eq!(dsp_resample_process(&mut c, o, 16, input, out).unwrap(), 16);
+        assert_eq!(
+            c.object::<Scratch>(input).samples[..4],
+            [even(0), even(1), even(2), even(3)]
+        );
+        let y = &c.object::<RenderBlock>(out).samples;
+        assert_eq!(y[1], 1.0f32.to_bits());
+        assert_eq!(y[14], 14.0f32.to_bits());
+        assert_eq!(y[15], 15.0f32.to_bits());
+        assert_eq!(
+            c.object::<Frame>(frame).samples,
+            [even(8), even(9), even(10), even(11)]
+        );
+
+        // At unity only the last two words are still owed. The frame
+        // reload comes from the shifted output, even without an upstream.
+        sw(&mut c, o + RS_STEP, RS_UNITY);
+        sh(&mut c, o + RS_TAKEN, 2);
+        c.object::<RenderBlock>(out).samples[14..18].copy_from_slice(&[41, 42, 43, 44]);
+        dsp_resample_process(&mut c, o, 16, input, out).unwrap();
+        assert_eq!(
+            c.object::<RenderBlock>(out).samples[..2],
+            [even(10), even(11)]
+        );
+        assert_eq!(c.object::<Frame>(frame).samples, [41, 42, 43, 44]);
+        mem_free(&mut c, o);
+        assert!(c.live_object::<Frame>(frame).is_none());
+        assert_eq!(lw(&mut c, frame + 12), 44);
+        assert_eq!(mem_alloc(&mut c, 0x38), o);
+        dsp_resample_init(&mut c, o);
+        assert_eq!(c.live_object::<Frame>(frame).unwrap().samples, [0; 4]);
+    }
+
+    #[test]
+    fn resampler_output_inside_scratch() {
+        let c = &mut *crate::difftest::fresh();
+        let input = DATA + 0x2000;
+        sw(c, 0x0051_5bf0, input);
+        sw(c, DATA + RS_STEP, 0x8000);
+        sh(c, DATA + RS_STARTED, 1);
+        let even = |i: usize| ((2 * i) as f32).to_bits();
+        c.object::<Frame>(DATA + RS_FRAME).samples = std::array::from_fn(even);
+        let src = &mut c.object::<Scratch>(input).samples;
+        src.fill(77);
+        for (i, v) in src.iter_mut().enumerate().take(12).skip(4) {
+            *v = even(i);
+        }
+        // The output misses the first 512 words but still aliases the temporary.
+        assert_eq!(
+            dsp_resample_process(c, DATA, 16, input, input + 0x1000).unwrap(),
+            16
+        );
+        let samples = &c.object::<Scratch>(input).samples;
+        assert_eq!(samples[1023], 77);
+        assert_eq!(samples[1025], 1.0f32.to_bits());
+        assert_eq!(samples[1039], 15.0f32.to_bits());
+        assert_eq!(samples[1040], 77);
+    }
+
+    #[test]
+    fn scratch_upstream_and_end() {
+        let mut c = crate::difftest::fresh();
+        let o = DATA;
+        let input = DATA + 0x2000;
+        let out = DATA + 0x5000;
+        sw(&mut c, o + RS_STEP, 0x8000);
+        sh(&mut c, o + RS_TAKEN, 2);
+        sw(&mut c, o + DSP_UPSTREAM, o + 64);
+        sw(&mut c, o + 64, FAKE);
+        c.object::<Scratch>(input).samples.fill(33);
+        c.object::<Frame>(o + RS_FRAME).samples.fill(55);
+        c.hooks.miss = |c, _| {
+            let p = arg(c, 3);
+            assert_eq!(p, DATA + 0x2008);
+            assert_eq!(lw(c, DATA + RS_FRAME), 55);
+            assert_eq!(lw(c, p), 33);
+            sw(c, p, 44);
+            set_ret(c, 0);
+            ret(c);
+        };
+        assert_eq!(dsp_resample_process(&mut c, o, 16, input, out).unwrap(), 0);
+        assert_eq!(c.object::<Scratch>(input).samples[..3], [0, 0, 44]);
+        assert_eq!(c.object::<Frame>(o + RS_FRAME).samples, [0; 4]);
+    }
 
     /// Where the wrappers store `v0` / `f0`.
     const RES: u32 = DATA + 0x6000;

@@ -548,6 +548,30 @@ impl Cpu {
         result
     }
 
+    /// Like `with_live` for two distinct object types. Both objects stay in
+    /// their tables even if the kernel unwinds. Each missing buffer yields None.
+    pub fn with_live_buffers<T: GuestObject, U: GuestObject, R>(
+        &mut self,
+        first: u32,
+        second: u32,
+        f: impl FnOnce(&mut Bus, Option<&mut T>, Option<&mut U>) -> R,
+    ) -> R {
+        fn get<T: GuestObject>(table: Option<&mut Box<dyn Table>>, addr: u32) -> Option<&mut T> {
+            let t = table?.as_any_mut().downcast_mut::<Objects<Obj<T>>>()?;
+            Some(&mut t.0.get_mut(&addr)?.0)
+        }
+        let a = TypeId::of::<Obj<T>>();
+        let b = TypeId::of::<Obj<U>>();
+        assert_ne!(a, b, "with_live_buffers requires distinct object types");
+        self.sync_in(a, first);
+        self.sync_in(b, second);
+        let [x, y] = self.state.objects.get_disjoint_mut([&a, &b]);
+        let result = f(&mut self.bus, get(x, first), get(y, second));
+        self.sync_out(a, first);
+        self.sync_out(b, second);
+        result
+    }
+
     /// Change the guest object of type `T` at `addr` without adopting its block: the typed
     /// object when one lives there, else a value loaded from the block and written back at
     /// once (a view of an object whose other users still read the block).
@@ -1048,6 +1072,31 @@ mod tests {
     }
 
     #[test]
+    fn live_buffers_share_windows_and_stay_in_their_tables() {
+        let mut c = Cpu::detached();
+        let (a, b) = (0x10_0000, 0x10_0010);
+        c.object::<Pair>(a).0 = [3, 4];
+        c.object::<Word>(b).0 = 5;
+        c.lend_span(a, 8, |c| {
+            c.bus.write32(a, 7);
+            c.with_live_buffers::<Pair, Word, _>(a, b, |_, pair, word| {
+                let pair = pair.unwrap();
+                let word = word.unwrap();
+                pair.0[1] += word.0;
+                word.0 += pair.0[0];
+            });
+            assert_eq!(c.bus.read32(a + 4), 9);
+        });
+        assert_eq!(c.live_object::<Word>(b).unwrap().0, 12);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            c.with_live_buffers::<Pair, Word, ()>(a, b, |_, _, _| panic!("leaf"));
+        }));
+        assert!(result.is_err());
+        assert_eq!(c.live_object::<Pair>(a).unwrap().0, [7, 9]);
+        assert_eq!(c.live_object::<Word>(b).unwrap().0, 12);
+    }
+
+    #[test]
     fn single_live_buffer_respects_windows_without_adopting() {
         let mut c = Cpu::detached();
         let at = 0x10_0000;
@@ -1063,6 +1112,13 @@ mod tests {
             assert_eq!(c.bus.read32(at), 9);
         });
         assert_eq!(c.object::<Pair>(at).0[0], 9);
+    }
+
+    #[test]
+    #[should_panic(expected = "with_live_buffers requires distinct object types")]
+    fn live_buffers_require_distinct_types() {
+        let mut c = Cpu::detached();
+        c.with_live_buffers::<Word, Word, _>(0x10_0000, 0x10_0010, |_, _, _| {});
     }
 
     /// Two words, both owned while the object is live.

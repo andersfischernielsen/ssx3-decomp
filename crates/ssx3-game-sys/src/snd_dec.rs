@@ -36,9 +36,10 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
-use ssx3_ee_rt::Cpu;
+use crate::snd_ee::{Scratch, Words, native_port, scratch_base};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Bus, Cpu};
 use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
@@ -48,6 +49,10 @@ type R<T> = Result<T, Unwound>;
 /// The decoder library's allocator and deallocator function pointers (`CODANew`, `CODADelete`).
 const CODA_NEW: u32 = 0x0051_7604;
 const CODA_DELETE: u32 = 0x0051_7608;
+
+const PCM16_TO_FLOAT: u32 = 0x003c_9e50;
+#[cfg(test)]
+const PCM16_SCALAR: u32 = 0x003c_9da0;
 
 // --- Tables in the game image. -------------------------------------------------------------
 
@@ -530,21 +535,52 @@ pub fn dec_utk_decode_mem(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
     })
 }
 
+fn with_output<T>(
+    c: &mut Cpu,
+    dst: u32,
+    words: u32,
+    f: impl FnOnce(&mut Bus, Words<'_>) -> T,
+) -> T {
+    let base = scratch_base(c);
+    let offset = dst.wrapping_sub(base);
+    let raw = Words::guest();
+    if base == 0 || offset >= Scratch::SIZE {
+        f(&mut c.bus, raw)
+    } else if offset & 3 != 0 || words > (Scratch::SIZE - offset) / 4 {
+        // Preserve even a clear that runs beyond the temporary.
+        c.lend_span(dst, words << 2, |c| f(&mut c.bus, raw))
+    } else {
+        c.with_live::<Scratch, _>(base, |bus, scratch| {
+            f(
+                bus,
+                Words {
+                    base,
+                    samples: scratch.map(|s| &mut s.samples[..]),
+                },
+            )
+        })
+    }
+}
+
 /// The decoders' `memcpy`: `words` sample words forward from `src` to `dst` (the old bodies
 /// called newlib's `memcpy` with `4 * words` bytes between float buffers; they never overlap
 /// here: a decoder's own state to the caller's output).
 fn mem_copy(c: &mut Cpu, dst: u32, src: u32, words: u32) {
-    for i in 0..words {
-        let w = rw(c, src.wrapping_add(4 * i));
-        ww(c, dst.wrapping_add(4 * i), w);
-    }
+    with_output(c, dst, words, |bus, mut out| {
+        for i in 0..words {
+            let w = bus.read32(src.wrapping_add(4 * i));
+            out.write(bus, dst.wrapping_add(4 * i), w);
+        }
+    });
 }
 
 /// The decoders' `memset(dst, 0, 4 * words)` over a float buffer.
 fn mem_zero(c: &mut Cpu, dst: u32, words: u32) {
-    for i in 0..words {
-        ww(c, dst.wrapping_add(4 * i), 0);
-    }
+    with_output(c, dst, words, |bus, mut out| {
+        for i in 0..words {
+            out.write(bus, dst.wrapping_add(4 * i), 0);
+        }
+    });
 }
 
 /// `void SND_UtkDecodeExcitation(Utk *st, int voiced, float *out, int stride)` (0x3cd2b0,
@@ -1555,31 +1591,33 @@ pub fn dec_utk_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
 /// converted one at a time: the `n & 3` leading ones, then (for `n >= 4`) groups of four up to
 /// `dst + 4 n`. Conversions are exact (`cvt.s.w` of a halfword).
 pub fn pcm16_to_float_scalar(c: &mut Cpu, n: u32, src: u32, dst: u32) {
-    let mut from = src;
-    let mut to = dst;
-    for _ in 0..(n & 3) {
-        let v = c.bus.read16(from) as i16 as i32;
-        wf(c, to, FpuF32::from_i32(v));
-        from = from.wrapping_add(2);
-        to = to.wrapping_add(4);
-    }
-    if (n as i32) >= 4 {
-        let end = dst.wrapping_add(n << 2);
-        loop {
-            let mut v = [0i32; 4];
-            for (k, v) in v.iter_mut().enumerate() {
-                *v = c.bus.read16(from.wrapping_add(2 * k as u32)) as i16 as i32;
-            }
-            for (k, v) in v.iter().enumerate() {
-                wf(c, to.wrapping_add(4 * k as u32), FpuF32::from_i32(*v));
-            }
-            to = to.wrapping_add(16);
-            from = from.wrapping_add(8);
-            if to == end {
-                break;
+    with_output(c, dst, n, |bus, mut out| {
+        let mut from = src;
+        let mut to = dst;
+        for _ in 0..(n & 3) {
+            let v = bus.read16(from) as i16 as i32;
+            out.write(bus, to, FpuF32::from_i32(v).0);
+            from = from.wrapping_add(2);
+            to = to.wrapping_add(4);
+        }
+        if (n as i32) >= 4 {
+            let end = dst.wrapping_add(n << 2);
+            loop {
+                let mut v = [0i32; 4];
+                for (k, v) in v.iter_mut().enumerate() {
+                    *v = bus.read16(from.wrapping_add(2 * k as u32)) as i16 as i32;
+                }
+                for (k, v) in v.iter().enumerate() {
+                    out.write(bus, to.wrapping_add(4 * k as u32), FpuF32::from_i32(*v).0);
+                }
+                to = to.wrapping_add(16);
+                from = from.wrapping_add(8);
+                if to == end {
+                    break;
+                }
             }
         }
-    }
+    });
 }
 
 /// `void SND_Pcm16ToFloat(int n, short *src, float *dst)` (0x3c9e50, `MIXI_convert16ToFloat`):
@@ -1609,23 +1647,25 @@ pub fn pcm16_to_float(c: &mut Cpu, n: u32, src: u32, dst: u32) -> R<()> {
         }
     }
     let mut left = blocks as i32;
-    let mut from = src;
-    let mut to = dst;
-    loop {
-        let mut v = [0i32; 16];
-        for (k, v) in v.iter_mut().enumerate() {
-            *v = c.bus.read16(from.wrapping_add(2 * k as u32)) as i16 as i32;
+    with_output(c, dst, blocks.max(16), |bus, mut out| {
+        let mut from = src;
+        let mut to = dst;
+        loop {
+            let mut v = [0i32; 16];
+            for (k, v) in v.iter_mut().enumerate() {
+                *v = bus.read16(from.wrapping_add(2 * k as u32)) as i16 as i32;
+            }
+            for (k, v) in v.iter().enumerate() {
+                out.write(bus, to.wrapping_add(4 * k as u32), FpuF32::from_i32(*v).0);
+            }
+            left = left.wrapping_sub(16);
+            from = from.wrapping_add(0x20);
+            if left <= 0 {
+                break;
+            }
+            to = to.wrapping_add(0x40);
         }
-        for (k, v) in v.iter().enumerate() {
-            wf(c, to.wrapping_add(4 * k as u32), FpuF32::from_i32(*v));
-        }
-        left = left.wrapping_sub(16);
-        from = from.wrapping_add(0x20);
-        if left <= 0 {
-            break;
-        }
-        to = to.wrapping_add(0x40);
-    }
+    });
     Ok(())
 }
 
@@ -1727,6 +1767,16 @@ fn a_utk_synthesize(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = utk_synthesize(c, arg(c, 0), arg(c, 1), arg(c, 2));
     done_void(c, ra, r);
+}
+
+/// Only native PCM stages can write the live scratch buffer directly.
+pub(super) fn decoder_loan(method: u32) -> bool {
+    !match method {
+        PCM16_MEM_DECODE => native_port!(PCM16_MEM_DECODE, a_dec_pcm16_decode_mem),
+        PCM16_LOOP_DECODE => native_port!(PCM16_LOOP_DECODE, a_dec_pcm16_decode_loop),
+        PCM16_STREAM_DECODE => native_port!(PCM16_STREAM_DECODE, a_dec_pcm16_decode_stream),
+        _ => false,
+    }
 }
 
 fn a_dec_utk_decode_mem(c: &mut Cpu) {
@@ -2504,7 +2554,10 @@ pub fn call_pcm16_to_float_scalar(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_pcm16_to_float_scalar)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+        // Added by hand so a replacement sees the output buffer.
+        return crate::snd_ee::lend_mix_buffers(c, &[x2], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1, x2])
+        });
     }
     let _call =
         ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
@@ -2538,7 +2591,10 @@ pub fn call_pcm16_to_float(
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_pcm16_to_float)
     {
-        return ssx3_game_base::call::gcall(c, AT, [x0, x1, x2]);
+        // Added by hand so a replacement sees the output buffer.
+        return crate::snd_ee::lend_mix_buffers(c, &[x2], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0, x1, x2])
+        });
     }
     let _call =
         ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, x2 as u64, 0, 0, 0, 0, 0]);
@@ -3552,7 +3608,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_pcm16_to_float_scalar,
         "SND_Pcm16ToFloatScalar",
     ),
-    (0x003c_9e50, a_pcm16_to_float, "SND_Pcm16ToFloat"),
+    (PCM16_TO_FLOAT, a_pcm16_to_float, "SND_Pcm16ToFloat"),
     (
         0x003c_96f0,
         a_dec_utk_decode_stream,
@@ -3645,6 +3701,144 @@ mod tests {
     const INIT_THIS: u32 = DATA + 0x9_0000;
     const INIT_CFG: u32 = DATA + 0x9_1000;
     const INIT_IN: u32 = DATA + 0xa_0000;
+
+    const TEMPBUF: u32 = 0x0051_5bf0; // MIXER + TEMPBUF in snd_ee
+
+    // Install this test binary's adapters in the child, so nested calls
+    // borrow the same Scratch type as the test. RAM under it starts at 0.
+    fn scratch_machine() -> Box<Cpu> {
+        let mut c = crate::difftest::fresh();
+        for &(at, port, _) in TYPED {
+            assert!(ssx3_game_base::ports::set(at, port));
+        }
+        ww(&mut c, TEMPBUF, OUT);
+        c.object::<Scratch>(OUT).samples.fill(77);
+        c
+    }
+
+    fn decode(c: &mut Cpu, method: u32, n: u32, result: u32, expected: &[f32]) {
+        let got = gcall(c, method, [OBJ, n, 0, OUT + 16]).unwrap();
+        assert_eq!(got, result);
+        let data = &c.live_object::<Scratch>(OUT).unwrap().samples;
+        assert_eq!(data[..4], [77; 4]);
+        for (i, v) in expected.iter().enumerate() {
+            assert_eq!(data[4 + i], v.to_bits(), "sample {i}");
+        }
+        assert_eq!(data[4 + expected.len()], 77);
+    }
+
+    macro_rules! scratch_test {
+        ($name:ident, $c:ident, $body:block) => {
+            #[test]
+            fn $name() {
+                fakes::in_child(module_path!(), stringify!($name), || {
+                    let $c = &mut *scratch_machine();
+                    $body
+                });
+            }
+        };
+    }
+
+    // Each child replaces one stage or writer and checks the mixer's render block.
+    fn resample_with_hook(c: &mut Cpu, stage: u32) {
+        use crate::snd_ee::RenderBlock;
+        ww(c, OBJ, stage);
+        ww(c, OBJ2 + 8, OBJ);
+        ww(c, OBJ2 + 0x1c, 0x8000);
+        ww(c, TEMPBUF + 4, ARR);
+        c.object::<RenderBlock>(ARR).samples[511] = 51;
+        crate::snd_dsp::dsp_resample_process(c, OBJ2, 16, OUT, ARR).unwrap();
+        assert_eq!(c.object::<RenderBlock>(ARR).samples[511], 52);
+    }
+
+    fn change_block(c: &mut Cpu) {
+        assert_eq!(rw(c, ARR + 0x7fc), 51);
+        ww(c, ARR + 0x7fc, 52);
+    }
+
+    macro_rules! stage_hook {
+        ($name:ident, $stage:expr) => {
+            scratch_test!($name, c, {
+                hook($stage, |c| {
+                    change_block(c);
+                    set_ret(c, 0);
+                    ret(c);
+                });
+                resample_with_hook(c, $stage);
+            });
+        };
+    }
+
+    stage_hook!(hook_pcm_mem, PCM16_MEM_DECODE);
+    stage_hook!(hook_pcm_loop, PCM16_LOOP_DECODE);
+    stage_hook!(hook_pcm_stream, PCM16_STREAM_DECODE);
+
+    fn writer_hook(c: &mut Cpu) {
+        change_block(c);
+        fall_back(c);
+    }
+
+    scratch_test!(hook_pcm_writer, c, {
+        hook(PCM16_TO_FLOAT, writer_hook);
+        ww(c, OBJ + DP_TOTAL, 20);
+        ww(c, OBJ + DP_BITS16, 1);
+        ww(c, OBJ + DP_SAMPLES, IN);
+        resample_with_hook(c, PCM16_MEM_DECODE);
+    });
+
+    scratch_test!(scratch_pcm_mem, c, {
+        ww(c, OBJ + DP_TOTAL, 16);
+        ww(c, OBJ + DP_BITS16, 1);
+        ww(c, OBJ + DP_SAMPLES, IN);
+        for i in 0..8 {
+            ww(c, IN + 4 * i, 0x8000_7fff);
+        }
+        decode(c, PCM16_MEM_DECODE, 16, 1, &[32767., -32768.].repeat(8));
+    });
+
+    scratch_test!(scratch_pcm_loop, c, {
+        ww(c, OBJ + PL_END, 1);
+        ww(c, OBJ + PL_BITS16, 1);
+        ww(c, OBJ + DP_SAMPLES, IN);
+        ww(c, IN, 0xfffe_0003);
+        decode(c, PCM16_LOOP_DECODE, 4, 1, &[3., -2., 3., -2.]);
+    });
+
+    scratch_test!(scratch_pcm_stream, c, {
+        ww(c, OBJ + PS_TOTAL, 6);
+        ww(c, OBJ + PS_CURRENT, 1);
+        wb(c, OBJ + PS_BITS16, 1);
+        ww(c, OBJ + PS_SAMPLE, IN);
+        ww(c, IN, 0x0007_0000);
+        ww(c, IN + 4, 0xfffd_0002);
+        ww(c, IN + 8, 0xffff_0004);
+        decode(c, 0x003c_9c08, 5, 5, &[7., 2., -3., 4., -1.]);
+    });
+
+    scratch_test!(scratch_scalar_hook, c, {
+        // A nested replacement sees the real output even though the
+        // decoder adapter and its caller are both native.
+        hook(PCM16_SCALAR, |c| {
+            let dst = arg(c, 2);
+            assert_eq!(rw(c, dst), 77);
+            ww(c, dst, 5.0f32.to_bits());
+            ret(c);
+        });
+        ww(c, OBJ, PCM16_MEM_DECODE);
+        ww(c, OBJ + DP_TOTAL, 20);
+        ww(c, OBJ + DP_BITS16, 1);
+        ww(c, OBJ + DP_SAMPLES, IN);
+        ww(c, OBJ2 + 8, OBJ);
+        ww(c, OBJ2 + 0x1c, 0x8000);
+        crate::snd_dsp::dsp_resample_process(c, OBJ2, 16, OUT, OUT + 0x3000).unwrap();
+        assert_eq!(c.object::<Scratch>(OUT).samples[0], 5.0f32.to_bits());
+    });
+
+    scratch_test!(scratch_padding_crosses_end, c, {
+        mem_zero(c, OUT + Scratch::SIZE - 4, 2);
+        let samples = &c.live_object::<Scratch>(OUT).unwrap().samples;
+        assert_eq!(samples[2046..], [77, 0]);
+    });
 
     /// Gated fakes of the callees that are too heavy or too stateful to run for real: with the
     /// gate word off they run the generated body.
@@ -4696,7 +4890,7 @@ mod tests {
     /// zero count (one block still runs) and one large count (the `0x7ff0` mask).
     #[test]
     fn pcm16_to_float_boundary() {
-        run(a_pcm16_to_float, 0x003c_9e50, HEAVY, &|c, r, seed| {
+        run(a_pcm16_to_float, PCM16_TO_FLOAT, HEAVY, &|c, r, seed| {
             bytes(c, r, IN, 0x8100);
             let n = if seed % 20 == 5 {
                 0x4013

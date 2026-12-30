@@ -2,7 +2,7 @@
 //! mixer for the EE voices and the driver thread's pass, native (`docs/plans/single-loop.md`,
 //! cluster n5, list `list-n5-snd_ee-1.txt`).
 //!
-//! The mixer keeps the dry output planes in Rust.
+//! The mixer keeps the dry output planes, voice render block and scratch buffer in Rust.
 //! The mixer state (`sndmix`, 0x515b40, `SNDMIXSTATE`) and its voices (`SNDMIXVOICE`, 0x60 bytes
 //! each, `sndmix.smv`) stay in guest RAM where the rest of the sound library (still register
 //! level) reads and writes them; every function here reaches them through the named offsets
@@ -46,6 +46,7 @@ macro_rules! native_port {
 }
 
 pub(super) use native_port;
+
 const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still register-level (called by address). --------------------------------
@@ -59,6 +60,8 @@ const LOWPASS_SET_PARAMS: u32 = 0x003c_a8a0;
 const HIGHPASS_SET_CUTOFF: u32 = 0x003c_a9d8;
 #[cfg(test)]
 const MIX_DECLICK16: u32 = 0x003c_7600;
+#[cfg(test)]
+const RESAMPLE_SET_RATE: u32 = 0x003c_b538;
 #[cfg(test)]
 const MIX_ADD_RAMP16: u32 = 0x003c_7828;
 /// The EE mixer's own entries (called by address from each other).
@@ -715,6 +718,14 @@ pub fn mixer_init(c: &mut Cpu, cfg: u32) -> R<()> {
     for i in 0..2 {
         take_buffer(c, &mut pool, 0x2058, (UNALIGNED_TEMPBUF, TEMPBUF), i)?;
     }
+    let scratch = scratch_base(c);
+    if crate::snd_memory::in_heap(c, scratch, Scratch::SIZE) {
+        c.object::<Scratch>(scratch);
+    }
+    let block = rd32(c, MIXER + TEMPBUF + 4);
+    if crate::snd_memory::in_heap(c, block, RenderBlock::SIZE) {
+        c.object::<RenderBlock>(block);
+    }
     if buses(c) != 0 {
         let mut i = 0u32;
         loop {
@@ -769,6 +780,27 @@ ssx3_ee_rt::guest_struct! {
     partial: true
 }
 
+ssx3_ee_rt::guest_struct! {
+    /// The first 512 words of ptempbuf[1] hold a rendered voice or FX return.
+    /// A filter's extra workspace past that stays in the 0x2058 allocation.
+    pub(super) struct RenderBlock: 0x800 {
+        0 => pub(super) samples: [u32; 512],
+    }
+    partial: true
+}
+
+ssx3_ee_rt::guest_struct! {
+    /// ptempbuf[0], including room for a decoder's end padding.
+    pub(super) struct Scratch: 0x2000 {
+        0 => pub(super) samples: [u32; 2048],
+    }
+    partial: true
+}
+
+pub(super) fn scratch_base(c: &mut Cpu) -> u32 {
+    rd32(c, MIXER + TEMPBUF)
+}
+
 /// A contiguous word buffer with a guest cursor. Resolve its backing
 /// once, before entering the kernel. The caller checks the entire range.
 pub(super) struct Words<'a> {
@@ -776,6 +808,13 @@ pub(super) struct Words<'a> {
     pub(super) samples: Option<&'a mut [u32]>,
 }
 impl Words<'_> {
+    pub(super) fn guest() -> Self {
+        Self {
+            base: 0,
+            samples: None,
+        }
+    }
+
     #[inline]
     pub(super) fn get(&self, bus: &mut Bus, at: u32) -> u32 {
         match &self.samples {
@@ -798,29 +837,45 @@ pub(super) const RAMP_BYTES: u32 = 16 * 4;
 /// Fast sends start at a plane boundary or just after the 16-sample ramp.
 /// Foreign senders may use other offsets or cross an allocation boundary.
 /// Overlapping guest buffers need the original load and store order.
-pub(super) fn with_plane(
+pub(super) fn with_mix(
     c: &mut Cpu,
     src: u32,
     dst: u32,
     bytes: u32,
-    f: impl FnOnce(&mut Bus, Option<&mut [u32]>),
+    f: impl FnOnce(&mut Bus, Option<&mut [u32]>, Option<&mut [u32]>),
 ) {
-    c.lend_span(src, bytes, |c| {
-        if src.abs_diff(dst) >= bytes {
-            for offset in [0, RAMP_BYTES] {
-                if bytes > DryBus::SIZE - offset {
-                    break;
-                }
-                let base = dst.wrapping_sub(offset);
-                if c.live_object::<DryBus>(base).is_some() {
-                    return c.with_live::<DryBus, _>(base, |bus, plane| {
-                        f(bus, plane.map(|p| &mut p.samples[(offset / 4) as usize..]))
-                    });
-                }
-            }
+    let mut kernel = Some(f);
+    for offset in [0, RAMP_BYTES] {
+        if bytes > DryBus::SIZE - offset {
+            break;
         }
-        c.lend_span(dst, bytes, |c| f(&mut c.bus, None))
+        let base = dst.wrapping_sub(offset);
+        c.with_live_buffers::<RenderBlock, DryBus, _>(src, base, |bus, block, plane| {
+            if let (Some(block), Some(plane)) = (block, plane) {
+                kernel.take().unwrap()(
+                    bus,
+                    Some(&mut block.samples),
+                    Some(&mut plane.samples[(offset / 4) as usize..]),
+                );
+            }
+        });
+        if kernel.is_none() {
+            return;
+        }
+    }
+    c.lend_span(src, bytes, |c| {
+        c.lend_span(dst, bytes, |c| kernel.unwrap()(&mut c.bus, None, None))
     });
+}
+
+fn last_sample(c: &mut Cpu, block: u32, count: u32) -> u32 {
+    c.with_live::<RenderBlock, _>(block, |bus, render| {
+        let i = count.wrapping_sub(1);
+        match render.and_then(|b| b.samples.get(i as usize)) {
+            Some(&word) => word,
+            None => bus.read32(block.wrapping_add(i << 2)),
+        }
+    })
 }
 
 /// Publish the mixer buffers at replaceable audio processing entries.
@@ -832,8 +887,19 @@ pub(super) fn lend_mix_buffers<T>(
     call: impl FnOnce(&mut Cpu) -> T,
 ) -> T {
     let mut buffers = extra.to_vec();
+    buffers.push(scratch_base(c));
+    buffers.push(rd32(c, MIXER + TEMPBUF + 4));
     for i in 0..buses(c) as u32 {
         buffers.push(rd32(c, MIXER + MIXBUF + 4 * i));
+    }
+    if rd32(c, MIXER + SMV) != 0 {
+        for i in 0..rd8(c, MIXER + IN_CHANNELS) {
+            let voice = voice_at(c, i);
+            let node = rd32(c, voice + V_RESAMPLER);
+            if node != 0 {
+                buffers.push(node.wrapping_add(crate::snd_dsp::RS_FRAME));
+            }
+        }
     }
     c.lend_whole(&buffers, call)
 }
@@ -856,14 +922,27 @@ fn send(c: &mut Cpu, mix: u32, n: u32, src: u32, dst: u32) -> R<()> {
     Ok(())
 }
 
-/// Publish the planes for a replaced head. Native filters check their
-/// upstream calls separately.
-fn render_block(c: &mut Cpu, render: u32, node: u32, n: u32, scratch: u32, block: u32) -> R<i32> {
+/// Filters can use either argument as scratch. Only a replacement can
+/// also reach unrelated mixer buffers through the mixer globals.
+fn render_block(
+    c: &mut Cpu,
+    render: u32,
+    node: u32,
+    n: u32,
+    scratch: u32,
+    block: u32,
+    voice: Option<u32>,
+) -> R<i32> {
     let run = |c: &mut Cpu| gcall(c, render, [node, n, scratch, block]).map(|v| v as i32);
     if crate::snd_dsp::native_filter(render) {
-        run(c)
+        if render == crate::snd_dsp::RESAMPLE_PROCESS {
+            return run(c);
+        }
+        c.lend_whole(&[scratch, block], run)
     } else {
-        lend_mix_buffers(c, &[], run)
+        // A voice passed directly can be outside the mixer's voice list.
+        let resampler = voice.map_or(node, |v| rd32(c, v + V_RESAMPLER));
+        lend_mix_buffers(c, &[resampler.wrapping_add(crate::snd_dsp::RS_FRAME)], run)
     }
 }
 
@@ -930,13 +1009,13 @@ fn ramp_send(c: &mut Cpu, cur_at: u32, want_at: u32, buffer: u32) -> R<()> {
 /// sample is kept, the effect send (if on) and each output are mixed and the result is 16.
 pub fn voice_mix_ramp(c: &mut Cpu, voice: u32) -> R<u32> {
     let source = rd32(c, voice + V_FILTER_HEAD);
-    let scratch = rd32(c, MIXER + TEMPBUF);
+    let scratch = scratch_base(c);
     let render = rd32(c, source);
     let block = rd32(c, MIXER + TEMPBUF + 4);
-    let got = render_block(c, render, source, 16, scratch, block)?;
+    let got = render_block(c, render, source, 16, scratch, block, Some(voice))?;
     if got > 0 {
         let block = rd32(c, MIXER + TEMPBUF + 4);
-        let last = rd32(c, block + 0x3c);
+        let last = last_sample(c, block, 16);
         wr32(c, voice + V_LAST_MIXED, last);
         if rd8s(c, MIXER + WET_ACTIVE) != 0 {
             ramp_send(c, voice + V_WET_PREV, voice + V_WET_GAIN, FX_SEND_BUFFER)?;
@@ -989,10 +1068,10 @@ fn mix_voice(c: &mut Cpu, j: u32, voice: u32, n: u32) -> R<()> {
         return Ok(());
     }
     let node = rd32(c, voice + V_FILTER_HEAD);
-    let scratch = rd32(c, MIXER + TEMPBUF);
+    let scratch = scratch_base(c);
     let render = rd32(c, node);
     let block = rd32(c, MIXER + TEMPBUF + 4);
-    let got = render_block(c, render, node, left, scratch, block)?;
+    let got = render_block(c, render, node, left, scratch, block, Some(voice))?;
     if got < 0 {
         call_voice_finish(c, j)?;
         return Ok(());
@@ -1003,7 +1082,7 @@ fn mix_voice(c: &mut Cpu, j: u32, voice: u32, n: u32) -> R<()> {
     let got = got as u32;
     // The last mixed sample.
     let block = rd32(c, MIXER + TEMPBUF + 4);
-    let last = rd32(c, block.wrapping_add(got.wrapping_mul(4)).wrapping_sub(4));
+    let last = last_sample(c, block, got);
     wr32(c, voice + V_LAST_MIXED, last);
     let offset = skip << 2;
     // The outputs the voice sends to.
@@ -1100,34 +1179,42 @@ pub fn mix_block(c: &mut Cpu, outs: u32, count: u32) -> R<()> {
         loop {
             let bus = MIXER + MIXBUF + 4 * i;
             let fx = rd32(c, bus + BUS_FX);
-            let (out, src) = if fx != 0 {
+            if fx != 0 {
                 let src = rd32(c, bus);
-                let scratch = rd32(c, MIXER + TEMPBUF);
+                let scratch = scratch_base(c);
                 let render = rd32(c, fx);
                 let effect = |c: &mut Cpu| gcall(c, render, [fx, count, src, scratch]);
                 if crate::snd_dsp::native_filter(render) {
-                    c.lend_whole(&[src], effect)?;
+                    c.lend_whole(&[src, scratch], effect)?;
                 } else {
                     lend_mix_buffers(c, &[], effect)?;
                 }
                 let out = rd32(c, bus + BUS_OUT);
-                (out, rd32(c, MIXER + TEMPBUF))
+                let samples = scratch_base(c);
+                let clip = rd32(c, out);
+                let dst = rd32(c, outs.wrapping_add(4 * i));
+                let run = |c: &mut Cpu| gcall(c, clip, [out, count, samples, dst]);
+                if crate::snd_dsp::native_filter(clip) {
+                    c.lend_whole(&[samples, dst], run)?;
+                } else {
+                    lend_mix_buffers(c, &[dst], run)?;
+                }
             } else {
                 let out = rd32(c, bus + BUS_OUT);
-                (out, rd32(c, bus))
-            };
-            let render = rd32(c, out);
-            let dst = rd32(c, outs.wrapping_add(4 * i));
-            bus_call(
-                c,
-                &[src],
-                render == crate::snd_dsp::CLIP16_PROCESS
-                    && native_port!(
-                        crate::snd_dsp::CLIP16_PROCESS,
-                        crate::snd_dsp::a_dsp_clip16_process
-                    ),
-                |c| gcall(c, render, [out, count, src, dst]),
-            )?;
+                let src = rd32(c, bus);
+                let render = rd32(c, out);
+                let dst = rd32(c, outs.wrapping_add(4 * i));
+                bus_call(
+                    c,
+                    &[src],
+                    render == crate::snd_dsp::CLIP16_PROCESS
+                        && native_port!(
+                            crate::snd_dsp::CLIP16_PROCESS,
+                            crate::snd_dsp::a_dsp_clip16_process
+                        ),
+                    |c| gcall(c, render, [out, count, src, dst]),
+                )?;
+            }
             i += 1;
             if (i as i32) >= buses(c) {
                 break;
@@ -1477,9 +1564,10 @@ pub fn mix_scaled(c: &mut Cpu, words: u32, src: u32, dst: u32, scale: u32) {
     }
     let k = [VuF32(scale); 4];
     let (s, d) = (src & !0xf, dst & !0xf);
-    with_plane(c, s, d, bytes, |bus, dry| {
+    with_mix(c, s, d, bytes, |bus, block, dry| {
         // Read both groups before the first store. This also covers
         // aliases, where a later pass must see this pass's writes.
+        let src = block.map(|b| b.as_chunks::<4>().0.as_chunks::<4>().0);
         let mut dst = dry.map(|b| b.as_chunks_mut::<4>().0.as_chunks_mut::<4>().0);
         let mix = |x: [u32; 4], y: [u32; 4]| madd4(y.map(VuF32), x.map(VuF32), k).map(|v| v.0);
         for i in 0..(bytes / 64) as usize {
@@ -1491,7 +1579,7 @@ pub fn mix_scaled(c: &mut Cpu, words: u32, src: u32, dst: u32, scale: u32) {
                     })
                 })
             };
-            let [a, b, c, e] = read(s);
+            let [a, b, c, e] = src.map_or_else(|| read(s), |v| v[i]);
             let [w, x, y, z] = dst.as_ref().map_or_else(|| read(d), |v| v[i]);
             let out = [mix(a, w), mix(b, x), mix(c, y), mix(e, z)];
             if let Some(v) = &mut dst {
@@ -1611,7 +1699,7 @@ pub fn fx_process(c: &mut Cpu, n: u32) -> R<()> {
         ssx3_game_libc::mem::call_memset(c, FX_SEND_BUFFER, 0, n << 2)?;
         return Ok(());
     }
-    let scratch = rd32(c, MIXER + TEMPBUF);
+    let scratch = scratch_base(c);
     let wet_buffer = rd32(c, MIXER + TEMPBUF + 4);
     let used = rd32(c, FX_SEND_FLAG).wrapping_add(1);
     wr32(c, FX_SEND_FLAG, used);
@@ -1635,7 +1723,7 @@ pub fn fx_process(c: &mut Cpu, n: u32) -> R<()> {
                     if obj != 0 {
                         let render = rd32(c, obj);
                         c.g[T0][0] = sx(i + 1);
-                        render_block(c, render, obj, n, scratch, wet_buffer)?;
+                        render_block(c, render, obj, n, scratch, wet_buffer, None)?;
                         let mix = rd32(c, MIXER + MIX);
                         let dst = rd32(c, MIXER + MIXBUF + (i << 2));
                         c.f[12] = 0x3f80_0000;
@@ -1953,6 +2041,14 @@ pub fn mixer_shutdown(c: &mut Cpu) -> R<()> {
     if voices != 0 {
         crate::snd_memory::call_mem_free(c, voices)?;
         wr32(c, MIXER + SMV, 0);
+    }
+    let scratch = scratch_base(c);
+    if c.live_object::<Scratch>(scratch).is_some() {
+        c.release_object(scratch);
+    }
+    let block = rd32(c, MIXER + TEMPBUF + 4);
+    if c.live_object::<RenderBlock>(block).is_some() {
+        c.release_object(block);
     }
     for k in 0..2u32 {
         release_buffer(c, MIXER + UNALIGNED_TEMPBUF + 4 * k)?;
@@ -2464,8 +2560,11 @@ pub fn call_voice_mix_ramp(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_voice_mix_ramp)
     {
-        // Added by hand so a replacement sees the live planes.
-        return lend_mix_buffers(c, &[], |c| ssx3_game_base::call::gcall(c, AT, [x0]));
+        let node = rd32(c, x0 + V_RESAMPLER);
+        // Added by hand so a replacement sees the mixer buffers.
+        return lend_mix_buffers(c, &[node.wrapping_add(crate::snd_dsp::RS_FRAME)], |c| {
+            ssx3_game_base::call::gcall(c, AT, [x0])
+        });
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
     // The argument registers `gcall` leaves, for register-level code below the callee.
@@ -2591,7 +2690,7 @@ pub fn call_voice_finish(c: &mut Cpu, x0: u32) -> Result<u32, ssx3_game_base::ca
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_voice_finish)
     {
-        // Added by hand so a replacement sees the live planes.
+        // Added by hand so a replacement sees the mixer buffers.
         return lend_mix_buffers(c, &[], |c| ssx3_game_base::call::gcall(c, AT, [x0]));
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, 0, 0, 0, 0, 0, 0, 0]);
@@ -2652,7 +2751,7 @@ pub fn call_mix_block(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_ba
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_mix_block)
     {
-        // Added by hand so a replacement sees the live planes.
+        // Added by hand so a replacement sees the mixer buffers.
         return lend_mix_buffers(c, &[], |c| ssx3_game_base::call::gcall(c, AT, [x0, x1]));
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
@@ -2683,7 +2782,7 @@ pub fn call_mix(c: &mut Cpu, x0: u32, x1: u32) -> Result<u32, ssx3_game_base::ca
         .get_or_init(|| ssx3_game_base::ports::slot(AT))
         .rehooked(a_mix)
     {
-        // Added by hand so a replacement sees the live planes.
+        // Added by hand so a replacement sees the mixer buffers.
         return lend_mix_buffers(c, &[], |c| ssx3_game_base::call::gcall(c, AT, [x0, x1]));
     }
     let _call = ssx3_game_base::ports::Direct::enter(AT, [x0 as u64, x1 as u64, 0, 0, 0, 0, 0, 0]);
@@ -3082,6 +3181,7 @@ pub(crate) mod tests {
         c.object::<DryBus>(BUS_BUFFERS).samples[511] = 1.0f32.to_bits();
         wr32(c, BLOCK + 495 * 4, 2.0f32.to_bits());
         wr32(c, BLOCK + 496 * 4, 4.0f32.to_bits());
+        c.object::<RenderBlock>(BLOCK);
         mix_scaled(c, 512, BLOCK, BUS_BUFFERS + RAMP_BYTES, 1.0f32.to_bits());
         assert_eq!(
             c.object::<DryBus>(BUS_BUFFERS).samples[511],
@@ -3104,7 +3204,7 @@ pub(crate) mod tests {
                 wr32(c, MIXER + MIXBUF, BUS_BUFFERS);
                 c.object::<DryBus>(BUS_BUFFERS).samples[0] = 17;
                 fakes::hook(at, replace_plane);
-                render_block(c, at, NODES, 16, SCRATCH, BLOCK).unwrap();
+                render_block(c, at, NODES, 16, SCRATCH, BLOCK, None).unwrap();
                 assert_eq!(c.object::<DryBus>(BUS_BUFFERS).samples[0], 19, "{name}");
             }
         });
@@ -3159,7 +3259,7 @@ pub(crate) mod tests {
                     }
                     ret(c);
                 };
-                render_block(c, at, NODES, 16, SCRATCH, BLOCK).unwrap();
+                render_block(c, at, NODES, 16, SCRATCH, BLOCK, None).unwrap();
                 assert_eq!(
                     c.object::<DryBus>(BUS_BUFFERS).samples[0],
                     19,
@@ -3181,6 +3281,81 @@ pub(crate) mod tests {
         for &(at, port, _) in ssx3_game_libc::mem::TYPED {
             assert!(ssx3_game_base::ports::set(at, port));
         }
+    }
+
+    /// The voice has ended. `SND_EeVoiceFinish` frees its resampler node,
+    /// and the callback allocates the same block and writes raw bytes.
+    #[test]
+    fn wrapped_finish_keeps_reused_node() {
+        fakes::in_child(module_path!(), "wrapped_finish_keeps_reused_node", || {
+            let c = &mut *crate::difftest::fresh();
+            install_mixer_ports();
+            crate::snd::mem_init_heap(c, BASE, 0x8000);
+            wr32(c, MIXER + SMV, VOICES + 0x20_0000);
+            wr8(c, MIXER + IN_CHANNELS, 1);
+            let v = VOICES + 0x20_0000;
+            let node = crate::snd_memory::mem_alloc(c, 0x38);
+            for i in (0..0x38).step_by(4) {
+                wr32(c, node + i, 0);
+            }
+            crate::snd_dsp::dsp_resample_init(c, node);
+            wr32(c, node + 0x1c, 0x8000);
+            wr32(c, v + V_FILTER_HEAD, node);
+            wr32(c, v + V_RESAMPLER, node);
+            // Its source: ends at once. The link after the resampler, so the free loop takes it too.
+            let src = crate::snd_memory::mem_alloc(c, 0x20);
+            for i in (0..0x20).step_by(4) {
+                wr32(c, src + i, 0);
+            }
+            wr32(c, src, fake_target(9));
+            wr32(c, node + 8, src);
+            wr32(c, MIXER + CHAN_OVER_CALLBACK, fake_target(8));
+            c.hooks.miss = |c, t| {
+                if t == fake_target(9) {
+                    set_ret(c, u32::MAX);
+                } else {
+                    // The freed node's slot again, as plain guest bytes.
+                    let p = crate::snd_memory::mem_alloc(c, 0x38);
+                    wr32(c, OUTS, p);
+                    wr32(c, p + crate::snd_dsp::RS_FRAME, 77);
+                    set_ret(c, 0);
+                }
+                ret(c);
+            };
+            fakes::hook(VOICE_FINISH, fakes::fall_back);
+            mix_voice(c, 0, v, 16).unwrap();
+            assert_eq!(rd32(c, OUTS), node);
+            assert!(
+                c.live_object::<crate::snd_dsp::Frame>(node + crate::snd_dsp::RS_FRAME)
+                    .is_none()
+            );
+            c.flush_objects();
+            assert_eq!(rd32(c, node + crate::snd_dsp::RS_FRAME), 77);
+        });
+    }
+
+    #[test]
+    fn replaced_block_sees_other_voices_history() {
+        fakes::in_child(
+            module_path!(),
+            "replaced_block_sees_other_voices_history",
+            || {
+                use crate::snd_dsp::{Frame, RS_FRAME};
+                let c = &mut *crate::difftest::fresh();
+                wr32(c, MIXER + SMV, VOICES);
+                wr8(c, MIXER + IN_CHANNELS, 2);
+                let voice = voice_at(c, 1);
+                wr32(c, voice + V_RESAMPLER, NODES);
+                c.object::<Frame>(NODES + RS_FRAME).samples[0] = 8;
+                fakes::hook(MIX_BLOCK_FN, |c| {
+                    assert_eq!(rd32(c, NODES + RS_FRAME), 8);
+                    wr32(c, NODES + RS_FRAME, 10);
+                    ret(c);
+                });
+                mix(c, OUTS, 16).unwrap();
+                assert_eq!(c.object::<Frame>(NODES + RS_FRAME).samples[0], 10);
+            },
+        );
     }
 
     fn replace_plane(c: &mut Cpu) {
@@ -3247,11 +3422,14 @@ pub(crate) mod tests {
                 mixer_init(c, DATA).unwrap();
                 let plane = rd32(c, MIXER + MIXBUF);
                 c.object::<DryBus>(plane).samples[0] = 23;
-
+                let scratch = scratch_base(c);
+                c.object::<Scratch>(scratch).samples[0] = 29;
                 fakes::hook(0x003b_5e98, ret);
                 mixer_shutdown(c).unwrap();
                 assert!(c.live_object::<DryBus>(plane).is_none());
                 assert_eq!(rd32(c, plane), 23);
+                assert!(c.live_object::<Scratch>(scratch).is_none());
+                assert_eq!(rd32(c, scratch), 29);
             },
         );
     }
@@ -3480,6 +3658,276 @@ pub(crate) mod tests {
                 assert_eq!(rd32(&mut c, p + 0x7fc), planes + i);
             }
             assert_eq!(rd32(&mut c, BASE + 0x14), 0);
+        }
+    }
+
+    #[test]
+    fn render_block_feeds_last_sample_and_sends() {
+        use crate::snd_dsp::{dsp_resample_process, mix_add_ramp16};
+
+        let mut c = crate::difftest::fresh();
+        let one = 1.0f32.to_bits();
+        c.object::<RenderBlock>(BLOCK).samples.fill(77);
+        // Half speed on 0, 2, 4, ... gives exactly 0, 1, 2, ... . RAM
+        // under both live planes still contains zero.
+        wr32(&mut c, NODES + 0x1c, 0x8000);
+        for i in 0..20 {
+            wr32(&mut c, SCRATCH + 4 * i, ((2 * i) as f32).to_bits());
+        }
+        assert_eq!(
+            dsp_resample_process(&mut c, NODES, 32, SCRATCH, BLOCK).unwrap(),
+            32
+        );
+        let samples = &c.live_object::<RenderBlock>(BLOCK).unwrap().samples;
+        assert_eq!(samples[1], one);
+        assert_eq!(samples[31], 31.0f32.to_bits());
+        assert_eq!(samples[32], 77);
+        assert_eq!(last_sample(&mut c, BLOCK, 16), 15.0f32.to_bits());
+        assert_eq!(last_sample(&mut c, BLOCK, 32), 31.0f32.to_bits());
+        c.object::<DryBus>(BUS_BUFFERS).samples.fill(one);
+        mix_add_ramp16(&mut c, BLOCK, BUS_BUFFERS, FpuF32(one), FpuF32(one));
+        assert_eq!(
+            c.object::<DryBus>(BUS_BUFFERS).samples[15],
+            16.0f32.to_bits()
+        );
+        mix_scaled(&mut c, 32, BLOCK, BUS_BUFFERS + 64, one);
+        assert_eq!(
+            c.object::<DryBus>(BUS_BUFFERS).samples[47],
+            32.0f32.to_bits()
+        );
+        mix_scaled(&mut c, 16, BLOCK, FX_SEND_BUFFER, one);
+        assert_eq!(rd32(&mut c, FX_SEND_BUFFER + 60), 15.0f32.to_bits());
+        assert_eq!(
+            c.peek_span(BLOCK + 124, 4, |c| rd32(c, BLOCK + 124)),
+            31.0f32.to_bits()
+        );
+    }
+
+    #[test]
+    fn render_overlap_loads_whole_groups_before_stores() {
+        let mut c = crate::difftest::fresh();
+        let one = 1.0f32.to_bits();
+        c.object::<RenderBlock>(BLOCK).samples.fill(one);
+        mix_scaled(&mut c, 32, BLOCK, BLOCK + 16, one);
+        let samples = &c.live_object::<RenderBlock>(BLOCK).unwrap().samples;
+        assert_eq!(samples[..4], [one; 4]);
+        assert_eq!(samples[4..20], [2.0f32.to_bits(); 16]);
+        // The next group sees the previous group's final four stores.
+        assert_eq!(samples[20..24], [3.0f32.to_bits(); 4]);
+        assert_eq!(samples[24..36], [2.0f32.to_bits(); 12]);
+
+        // In-place interpolation must read all inputs before it overwrites them.
+        let samples = &mut c.object::<RenderBlock>(BLOCK).samples;
+        for i in 0..12 {
+            samples[i] = ((2 * i) as f32).to_bits();
+        }
+        wr32(&mut c, NODES + 0x1c, 0x8000);
+        crate::snd_dsp::dsp_resample_process(&mut c, NODES, 16, BLOCK, BLOCK).unwrap();
+        assert_eq!(last_sample(&mut c, BLOCK, 16), 15.0f32.to_bits());
+    }
+
+    #[test]
+    fn render_upstream_scratch_and_unity_history() {
+        use crate::snd_dsp::dsp_resample_process;
+
+        let mut c = crate::difftest::fresh();
+        c.object::<RenderBlock>(BLOCK).samples[0] = 33;
+        wr32(&mut c, NODES + 8, NODES + 64);
+        wr32(&mut c, NODES + 64, fake_target(5));
+        wr32(&mut c, NODES + 0x1c, 0x8000);
+        c.hooks.miss = |c, target| {
+            assert_eq!(target, fake_target(5));
+            let scratch = arg(c, 2);
+            let out = arg(c, 3);
+            if scratch == BLOCK {
+                assert_eq!(rd32(c, scratch), 33);
+                wr32(c, scratch, 44);
+                set_ret(c, u32::MAX);
+            } else {
+                assert_eq!(out, BLOCK + 8);
+                assert_eq!(rd32(c, out), 55);
+                for i in 0..16 {
+                    wr32(c, out + 4 * i, 100 + i);
+                }
+                set_ret(c, 16);
+            }
+            ret(c);
+        };
+        assert_eq!(
+            dsp_resample_process(&mut c, NODES, 16, SCRATCH, BLOCK).unwrap(),
+            u32::MAX
+        );
+        assert_eq!(c.live_object::<RenderBlock>(BLOCK).unwrap().samples[0], 44);
+        // Unity preserves the two untaken frame words before the shifted output.
+        wr32(&mut c, NODES + 0x1c, 0x1_0000);
+        wr16(&mut c, NODES + 0x26, 2);
+        wr32(&mut c, NODES + 0x30, 7);
+        wr32(&mut c, NODES + 0x34, 8);
+        c.object::<RenderBlock>(BLOCK).samples[2] = 55;
+        assert_eq!(
+            dsp_resample_process(&mut c, NODES, 16, SCRATCH, BLOCK).unwrap(),
+            16
+        );
+        assert_eq!(
+            c.live_object::<RenderBlock>(BLOCK).unwrap().samples[..3],
+            [7, 8, 100]
+        );
+        assert_eq!(rd32(&mut c, NODES + 0x28), 112);
+        assert_eq!(rd32(&mut c, NODES + 0x34), 115);
+    }
+
+    #[test]
+    fn render_replacements_see_the_block_and_return_it_on_unwind() {
+        let mut c = crate::difftest::fresh();
+        wr32(&mut c, MIXER + TEMPBUF + 4, BLOCK);
+        wr32(&mut c, VOICES + V_FILTER_HEAD, NODES);
+        wr32(&mut c, NODES, fake_target(6));
+        c.object::<RenderBlock>(BLOCK).samples[0] = 17;
+        c.hooks.miss = |c, target| {
+            if target == fake_target(6) {
+                let out = arg(c, 3);
+                let first = rd32(c, out);
+                wr32(c, out + 60, first + 1);
+                wr32(c, out + 8, first + 2);
+                set_ret(c, 3);
+                ret(c);
+            } else if target == fake_target(8) {
+                let block = rd32(c, MIXER + TEMPBUF + 4);
+                let word = rd32(c, block);
+                wr32(c, block, word + 1);
+                ret(c);
+            } else {
+                assert_eq!(target, fake_target(7));
+                let src = arg(c, 1);
+                assert_eq!(rd32(c, src), 31);
+                wr32(c, src, 30);
+                c.pc = 0xdead_0000;
+            }
+        };
+        assert_eq!(voice_mix_ramp(&mut c, VOICES).unwrap(), 16);
+        assert_eq!(rd32(&mut c, VOICES + V_LAST_MIXED), 18);
+        c.object::<RenderBlock>(BLOCK).samples[0] = 23;
+        mix_voice(&mut c, 0, VOICES, 32).unwrap();
+        assert_eq!(rd32(&mut c, VOICES + V_LAST_MIXED), 25);
+        c.object::<RenderBlock>(BLOCK).samples[0] = 28;
+        wr32(&mut c, MIXER + POST_MIX, fake_target(8));
+        mix_block(&mut c, OUTS, 16).unwrap();
+        assert_eq!(c.live_object::<RenderBlock>(BLOCK).unwrap().samples[0], 29);
+        // Leave RAM stale again before a replacement mixer unwinds.
+        c.object::<RenderBlock>(BLOCK).samples[0] = 31;
+        assert!(send(&mut c, fake_target(7), 16, BLOCK, BUS_BUFFERS).is_err());
+        assert_eq!(c.live_object::<RenderBlock>(BLOCK).unwrap().samples[0], 30);
+    }
+
+    #[test]
+    fn scratch_foreign_render_post_and_effect() {
+        use crate::snd_dsp::{Frame, RS_FRAME};
+        let mut c = crate::difftest::fresh();
+        let scratch = BASE + 0xa000;
+        wr32(&mut c, MIXER + TEMPBUF, scratch);
+        wr32(&mut c, MIXER + TEMPBUF + 4, BLOCK);
+        wr32(&mut c, VOICES + V_FILTER_HEAD, NODES);
+        wr32(&mut c, VOICES + V_RESAMPLER, NODES + 64);
+        wr32(&mut c, NODES, fake_target(10));
+        c.object::<Scratch>(scratch).samples[0] = 17;
+        c.object::<Frame>(NODES + 64 + RS_FRAME).samples[0] = 19;
+        c.hooks.miss = |c, target| {
+            if target == fake_target(10) {
+                let p = arg(c, 2);
+                assert_eq!(rd32(c, p), 17);
+                assert_eq!(rd32(c, NODES + 64 + RS_FRAME), 19);
+                wr32(c, p, 21);
+                wr32(c, NODES + 64 + RS_FRAME, 23);
+            } else if target == fake_target(11) {
+                let p = scratch_base(c);
+                assert_eq!(rd32(c, p), 25);
+                wr32(c, p, 27);
+            } else {
+                assert_eq!(target, fake_target(12));
+                let p = arg(c, 3);
+                assert_eq!(rd32(c, p), 29);
+                wr32(c, p, 7.0f32.to_bits());
+            }
+            set_ret(c, 0);
+            ret(c);
+        };
+        mix_voice(&mut c, 0, VOICES, 16).unwrap();
+        assert_eq!(c.object::<Scratch>(scratch).samples[0], 21);
+        assert_eq!(c.object::<Frame>(NODES + 64 + RS_FRAME).samples[0], 23);
+        c.object::<Scratch>(scratch).samples[0] = 25;
+        wr32(&mut c, MIXER + POST_MIX, fake_target(11));
+        mix_block(&mut c, OUTS, 16).unwrap();
+        assert_eq!(c.object::<Scratch>(scratch).samples[0], 27);
+        c.object::<Scratch>(scratch).samples[0] = 29;
+        wr32(&mut c, MIXER + POST_MIX, 0);
+        wr8(&mut c, MIXER + OUT_CHANNELS, 1);
+        wr32(&mut c, MIXER + MIXBUF, BUS_BUFFERS);
+        wr32(&mut c, MIXER + MIXBUF + BUS_FX, NODES + 32);
+        wr32(&mut c, NODES + 32, fake_target(12));
+        wr32(&mut c, MIXER + OUTPUT_FILTER_HEAD, NODES);
+        wr32(&mut c, NODES, crate::snd_dsp::CLIP16_PROCESS);
+        wr32(&mut c, OUTS, BLOCK);
+        mix_block(&mut c, OUTS, 16).unwrap();
+        assert_eq!(c.object::<Scratch>(scratch).samples[0], 7.0f32.to_bits());
+        assert_eq!(rd16(&mut c, BLOCK), 7);
+    }
+
+    #[test]
+    fn scratch_rate_hook() {
+        fakes::in_child(module_path!(), "scratch_rate_hook", || {
+            use crate::snd_dsp::{Frame, RS_FRAME};
+            let mut c = crate::difftest::fresh();
+            wr32(&mut c, MIXER + SMV, VOICES);
+            wr32(&mut c, VOICES + V_RESAMPLER, NODES);
+            c.object::<Frame>(NODES + RS_FRAME).samples[0] = 7;
+            fakes::hook(RESAMPLE_SET_RATE, |c| {
+                let p = arg(c, 0) + RS_FRAME;
+                assert_eq!(rd32(c, p), 7);
+                wr32(c, p, 9);
+                ret(c);
+            });
+            voice_set_pitch(&mut c, 0, 0x8000).unwrap();
+            assert_eq!(c.object::<Frame>(NODES + RS_FRAME).samples[0], 9);
+        });
+    }
+
+    #[test]
+    fn scratch_lifetime() {
+        let mut c = crate::difftest::fresh();
+        wr32(&mut c, 0x0044_c46c, MIXER_SHUTDOWN_STUB);
+        wr32(&mut c, 0x0044_c470, MIXER_SHUTDOWN_STUB);
+        crate::snd::mem_init_heap(&mut c, BASE, 0x10000);
+        let p = BASE + 0x40;
+        for value in [12, 34] {
+            wr32(&mut c, p, value);
+            mixer_init(&mut c, DATA).unwrap();
+            assert_eq!(scratch_base(&mut c), p);
+            let src = c.live_object::<Scratch>(p).unwrap();
+            assert_eq!(src.samples[0], value);
+            src.samples[2047] = value + 1;
+            mixer_shutdown(&mut c).unwrap();
+            assert!(c.live_object::<Scratch>(p).is_none());
+            assert_eq!(rd32(&mut c, p + 0x1ffc), value + 1);
+        }
+    }
+
+    #[test]
+    fn render_lifetime_tracks_the_second_temporary() {
+        let mut c = crate::difftest::fresh();
+        wr32(&mut c, 0x0044_c46c, MIXER_SHUTDOWN_STUB);
+        wr32(&mut c, 0x0044_c470, MIXER_SHUTDOWN_STUB);
+        crate::snd::mem_init_heap(&mut c, BASE, 0x10000);
+        let block = BASE + 0x2080;
+        for value in [12, 34] {
+            wr32(&mut c, block, value);
+            mixer_init(&mut c, DATA).unwrap();
+            assert_eq!(rd32(&mut c, MIXER + TEMPBUF + 4), block);
+            let plane = c.live_object::<RenderBlock>(block).unwrap();
+            assert_eq!(plane.samples[0], value);
+            plane.samples[511] = value + 1;
+            mixer_shutdown(&mut c).unwrap();
+            assert!(c.live_object::<RenderBlock>(block).is_none());
+            assert_eq!(rd32(&mut c, block + 0x7fc), value + 1);
         }
     }
 
