@@ -21,13 +21,13 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 const INT_REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
 
 /// The arguments of a call: the integer lanes (a0..a3, t0..t3, whole 64-bit values), the float
-/// lanes (f12..f15, as bits), which of them the call sets (a lane it leaves alone keeps what the
+/// lanes (f12..f19, as bits), which of them the call sets (a lane it leaves alone keeps what the
 /// caller's registers held, as the register-level call sites left them, except that `gcall`'s
 /// calls zero a0..a3), and the return address the callee sees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Args {
     ints: [u64; 8],
-    floats: [u32; 4],
+    floats: [u32; 8],
     set_ints: u8,
     set_floats: u8,
     /// a0..a3 that the call does not set are 0 (`gcall`).
@@ -39,7 +39,7 @@ impl Default for Args {
     fn default() -> Self {
         Args {
             ints: [0; 8],
-            floats: [0; 4],
+            floats: [0; 8],
             set_ints: 0,
             set_floats: 0,
             zero_a: false,
@@ -93,7 +93,7 @@ impl Args {
         self
     }
 
-    /// Float lane `lane` (f12 + `lane`) set to the bits `bits`.
+    /// Float lane `lane` (0..8: f12 + `lane`) set to the bits `bits`.
     pub fn float(mut self, lane: usize, bits: u32) -> Args {
         self.floats[lane] = bits;
         self.set_floats |= 1 << lane;
@@ -194,7 +194,7 @@ fn registers(c: &mut Cpu, target: u32, args: &Args) -> Result<Ret, Unwound> {
             c.g[r][0] = v;
         }
     }
-    for lane in 0..4 {
+    for lane in 0..8 {
         if let Some(bits) = args.float_lane(lane) {
             c.f[12 + lane] = bits;
         }
