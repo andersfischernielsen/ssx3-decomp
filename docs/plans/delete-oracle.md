@@ -176,17 +176,17 @@ changes them, and it changes nothing else.
        (`icall::adapt(c, entry)`: the lanes from the registers, the entry, the result back), and
        `icall` runs the entry directly, with the call recorded by its declared lanes, unless a test
        intercepts the function. Lanes a port hands on (`p`) are still written for the code below.
-       - **Done** for the plain adapters (#426): 7,351 of the 13,000 adapters are
-         `adapt(c, e_name)` with the entry beside them (one typed call, arguments through
-         `arg`/`arg64`/`farg` with literal lanes, a known result write and return); the finisher
-         helpers they used are gone. `signatures.py` reads an entry's lanes through `adapt`, so
-         the table and every recorded outcome are unchanged. Production code: argument-register
-         reads 19,565 before, 5,430 after; result writes 6,575 before, 2,896 after; `c.g[..]`
-         reads 14,811 before, 8,883 after.
-       - Left: about 3,400 adapters built by macros (`void_adapter!` and the like; a macro cannot
-         name the entry beside its adapter, so the macros need an entry form of their own) and
-         about 2,300 adapters of other shapes (closures handed to a job adapter, a body that
-         writes back through a pointer after the call, register-level bodies).
+       - **Done** for the plain adapters (#426): 10,356 adapters are `adapt(c, e_name)` with
+         the entry beside them (one typed call, arguments through `arg`/`arg64`/`farg` with
+         literal lanes, a known result write and return). 2,767 of them were built by macros:
+         each such macro call is now the literal adapters and entries, and the macros and
+         finisher helpers nothing uses any more are gone. `signatures.py` reads an entry's lanes
+         through `adapt`, so the table and every recorded outcome are unchanged. Production code:
+         argument-register reads 19,565 before, 4,677 after; result writes 6,575 before, 2,884
+         after; `c.g[..]` reads 14,811 before, 8,503 after.
+       - Left: about 2,700 of the 13,193 `TYPED` rows. These are adapters of other shapes: a
+         closure handed to a job adapter, a register array, a body that writes back through a
+         pointer after the call, or register-level bodies.
      - (b) **Results as values.** Typed functions return what their adapter wrote with
        `set_ret`/`set_fret`; the entries build `Ret` from it.
      - (c) **Unwinds as `Result`.** `Err(Unwound)` propagates from the entries; the `pc`/`ra`
